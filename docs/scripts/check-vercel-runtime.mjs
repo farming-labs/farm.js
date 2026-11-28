@@ -26,7 +26,7 @@ if (process.argv[2] === "--function") {
     ["/docs/renderers/react", 'id="aot-compiler"'],
     ["/blog", "Farm"],
     ["/blog/0.1.0", "0.1"],
-    ["/agents", "waitlist"],
+    ["/agents", "Copy agent prompt"],
     ["/r/button.json", "registry:ui"],
   ]) {
     const response = await handler.fetch(new Request(`https://farmjs.dev${pathname}`));
