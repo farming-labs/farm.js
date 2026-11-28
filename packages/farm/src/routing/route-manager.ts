@@ -65,7 +65,7 @@ import {
   getClientModuleMetadata,
   isFarmClientModulePlanUnchanged,
   resolveFarmIsolatedClientHydrationMode,
-  traceFarmSourceReads,
+  traceFarmSourceReadGroups,
   withFarmSourceSnapshot,
   type ClientModuleHydrationPlan,
   type IsolatedClientBoundaryReference,
@@ -359,6 +359,8 @@ export class RouteManager {
   private sourceChangeTracking = false;
   // planSourcePath of each file a plan read.
   private planSources = new Map<string, string | null>();
+  // The watched paths of the files in a list a plan read whole (a cached package inspection's).
+  private planGroupSources = new WeakMap<readonly string[], string[]>();
   // Whether each package directory under `node_modules` a plan read from links to a workspace.
   private linkedPackages = new Map<string, boolean>();
   // What the plans read, parsed and resolved, kept between dev plans while the files are unchanged.
@@ -956,6 +958,7 @@ export class RouteManager {
     this.editedSources = null;
     this.sourceSnapshot?.clear();
     this.planSources.clear();
+    this.planGroupSources = new WeakMap();
     this.linkedPackages.clear();
   }
 
@@ -986,7 +989,7 @@ export class RouteManager {
     if (previous && edited && ![...edited].some((file) => previous.files.has(file))) {
       return { ...previous.plan };
     }
-    const { result, files } = traceFarmSourceReads(compute);
+    const { result, files, groups } = traceFarmSourceReadGroups(compute);
     // Installed packages do not change while the dev server runs (an install restarts it or
     // changes a package.json, which replans everything), and an icon barrel alone is thousands of
     // files per route module, so only source files are kept.
@@ -994,6 +997,9 @@ export class RouteManager {
     for (const file of files) {
       const source = this.planSourcePath(file);
       if (source) sources.add(source);
+    }
+    for (const group of groups) {
+      for (const source of this.planGroupSourcePaths(group)) sources.add(source);
     }
     if (!this.sourceChangeTracking) {
       for (const source of sources) {
@@ -1027,6 +1033,23 @@ export class RouteManager {
       if (planKey && [...files].every(isUnchanged)) plans.set(planKey, plan);
     }
     return plans;
+  }
+
+  /**
+   * planSourcePath of each file in `group`, a list every route module that imports one package
+   * reads whole, mapped once per list instead of once per route module.
+   */
+  private planGroupSourcePaths(group: readonly string[]): string[] {
+    let sources = this.planGroupSources.get(group);
+    if (!sources) {
+      sources = [];
+      for (const file of group) {
+        const source = this.planSourcePath(file);
+        if (source) sources.push(source);
+      }
+      this.planGroupSources.set(group, sources);
+    }
+    return sources;
   }
 
   /**

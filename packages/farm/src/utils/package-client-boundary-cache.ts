@@ -144,6 +144,8 @@ class PackageClientBoundaryCache {
         else this.dirty = true;
       }
     }
+    // An inspection of one package on its own applies when it stopped nowhere, whatever it read.
+    if (visited.size === 0) return entries?.find((entry) => entry.stops.length === 0);
     return entries?.find(
       (entry) =>
         entry.stops.every((file) => visited.has(file)) &&
