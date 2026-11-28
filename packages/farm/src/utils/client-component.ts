@@ -42,9 +42,14 @@ import {
   getFarmSourceStamp,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
+  noteFarmSourceReads,
 } from "./source-snapshot";
 
-export { traceFarmSourceReads, withFarmSourceSnapshot } from "./source-snapshot";
+export {
+  traceFarmSourceReadGroups,
+  traceFarmSourceReads,
+  withFarmSourceSnapshot,
+} from "./source-snapshot";
 
 /**
  * A module's code as the plan reads it: a file in the renderer's own format is read as the module
@@ -799,7 +804,7 @@ export function getFarmClientRenderingBindings(code: string, file: string, root:
     if (!imported.path) continue;
     const metadata = imported.local
       ? inspectClientModuleMetadata(imported.path, root, new Set([path.resolve(file)]), false)
-      : inspectPackageClientBoundary(imported.path, root, new Set());
+      : inspectPackageClientBoundary(imported.path, root);
     if (metadata.isClientComponent || metadata.shouldHydrate) bindings.push(...locals);
   }
   return bindings;
@@ -1894,7 +1899,7 @@ function collectIsolatedClientBoundaries(
             if (reference) importedBoundaryCount += visit(reference);
           }
         } else {
-          const packageMetadata = inspectPackageClientBoundary(importedPath, root, new Set());
+          const packageMetadata = inspectPackageClientBoundary(importedPath, root);
           if (!packageMetadata.shouldHydrate) continue;
           const references =
             options.packageReferences && projectRoot
@@ -2098,6 +2103,8 @@ function realpathOrSelf(file: string): string {
   return real ?? file;
 }
 
+const NO_VISITED_FILES: ReadonlySet<string> = new Set();
+
 /** The packages `content` re-exports from: `export * from "pkg"`, `export { a } from "pkg"`. */
 function getBarePackageReexports(content: string | null): string[] {
   return getImportSpecifiers(content, { reexportsOnly: true }).filter((specifier) =>
@@ -2105,27 +2112,30 @@ function getBarePackageReexports(content: string | null): string[] {
   );
 }
 
+/**
+ * The client-boundary facts of the package entry `resolvedPath`. `visited` holds the files the
+ * caller's inspection already visited, and gains the ones this one reads; a caller that inspects
+ * one package on its own passes none.
+ */
 function inspectPackageClientBoundary(
   resolvedPath: string | null,
   root: string | undefined,
-  visited: Set<string>,
+  visited?: Set<string>,
 ): ClientModuleMetadata {
   const cache = getPackageClientBoundaryCache();
-  if (!cache || !resolvedPath || visited.has(resolvedPath)) {
-    return traversePackageClientBoundary(resolvedPath, root, visited);
+  if (!cache || !resolvedPath || visited?.has(resolvedPath)) {
+    return traversePackageClientBoundary(resolvedPath, root, visited ?? new Set());
   }
   const key = `${root ?? ""}\0${resolvedPath}`;
-  const cached = cache.find(key, visited);
+  const cached = cache.find(key, visited ?? NO_VISITED_FILES);
   if (cached) {
-    for (const file of cached.files) {
-      visited.add(file);
-      // The inspection read them, so a traced result depends on them as on its own reads.
-      noteFarmSourceRead(file);
-    }
+    if (visited) for (const file of cached.files) visited.add(file);
+    // The inspection read them, so a traced result depends on them as on its own reads.
+    noteFarmSourceReads(cached.files);
     return { ...cached.result };
   }
   const trace = new PackageInspectionTrace();
-  const result = traversePackageClientBoundary(resolvedPath, root, visited, trace);
+  const result = traversePackageClientBoundary(resolvedPath, root, visited ?? new Set(), trace);
   cache.add(key, trace.toEntry(result));
   return result;
 }
@@ -2782,7 +2792,7 @@ export function isFarmPackageClientBoundary(
 ): boolean {
   const imported = resolveImportedModule(importerPath, specifier, root);
   if (imported.local || !imported.path) return false;
-  return inspectPackageClientBoundary(imported.path, root, new Set()).shouldHydrate;
+  return inspectPackageClientBoundary(imported.path, root).shouldHydrate;
 }
 
 const CLIENT_PACKAGE_SCAN_EXTENSIONS = /\.(?:[cm]?[jt]sx?)$/;

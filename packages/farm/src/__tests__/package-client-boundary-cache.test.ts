@@ -14,6 +14,10 @@ import { RouteManager } from "../routing/route-manager";
 import {
   FarmSourceSnapshotStore,
   farmSourceSnapshotPathKey,
+  noteFarmSourceRead,
+  noteFarmSourceReads,
+  traceFarmSourceReadGroups,
+  traceFarmSourceReads,
   withFarmSourceSnapshotOf,
 } from "../utils/source-snapshot";
 import { isFarmPackageClientExport } from "../islands-react-server-exports";
@@ -655,6 +659,52 @@ describe("incremental dev replans", () => {
     expect(replanned).toEqual(manager.generateClientManifest(root));
   });
 
+  it("maps the files of a package inspection once per plan, however many route modules reuse it", async () => {
+    const { root, cacheFile } = createProject();
+    const iconRow = path.join(root, "src", "components", "icon-row.tsx");
+    writeFiles(root, {
+      "src/components/icon-row.tsx":
+        'import { Icon3 } from "ui-kit/icons";\nexport function IconRow() { return <Icon3 />; }\n',
+      ...Object.fromEntries(
+        Array.from({ length: 6 }, (_, index) => [
+          `src/app/icons-${index}/page.tsx`,
+          'import { IconRow } from "../../components/icon-row";\nexport default function Icons() { return <IconRow />; }\n',
+        ]),
+      ),
+    });
+    const config = await resolveConfig({ root, srcDir: "src" }, "development");
+    const routeManager = new RouteManager(config);
+    await routeManager.discoverRoutes();
+    routeManager.trackSourceChanges();
+    routeManager.usePackageClientBoundaryCacheFile(cacheFile);
+    routeManager.generateClientManifest(root);
+
+    // The six icon pages replan, and each reuses the inspection of ui-kit's icon barrel.
+    const icon = path.join(root, "node_modules", "ui-kit", "dist", "icons", "icon-7.js");
+    const planSources = (routeManager as unknown as { planSources: Map<string, unknown> })
+      .planSources;
+    const get = Map.prototype.get;
+    let lookups = 0;
+    vi.spyOn(Map.prototype, "get").mockImplementation(function (
+      this: Map<unknown, unknown>,
+      key: unknown,
+    ) {
+      if (this === planSources && key === icon) lookups++;
+      return Reflect.apply(get, this, [key]);
+    });
+    fs.writeFileSync(
+      iconRow,
+      'import { Icon4 } from "ui-kit/icons";\nexport function IconRow() { return <Icon4 />; }\n',
+    );
+    routeManager.noteSourceChange(iconRow, "update");
+    const replanned = routeManager.regenerateClientManifest(root);
+    vi.restoreAllMocks();
+    expect(lookups).toBe(1);
+    const manager = new RouteManager(config);
+    await manager.discoverRoutes();
+    expect(replanned).toEqual(manager.generateClientManifest(root));
+  });
+
   it("replans every route module without tracking", async () => {
     const { root, routeManager } = await plannedProject();
     const config = await resolveConfig({ root, srcDir: "src" }, "development");
@@ -758,6 +808,41 @@ describe("source snapshot", () => {
     expect(reads.filter((file) => file.startsWith(path.join(root, "src/ui")))).toEqual([]);
     expect(reads).toContain(path.join(root, "src/app/b/page.tsx"));
     expect(size()).toBe(filled);
+  });
+
+  it("keeps a list of files noted whole in a grouped trace, and its files in any other", () => {
+    const icons = ["/app/node_modules/ui/icon-1.js", "/app/node_modules/ui/icon-2.js"];
+    const grouped = traceFarmSourceReadGroups(() => {
+      noteFarmSourceRead("/app/src/page.tsx");
+      noteFarmSourceReads(icons);
+      noteFarmSourceReads(icons);
+      return "planned";
+    });
+    expect(grouped.result).toBe("planned");
+    expect(grouped.files).toEqual(["/app/src/page.tsx"]);
+    // The list itself, once: a plan maps each list once however many route modules note it.
+    expect(grouped.groups).toHaveLength(1);
+    expect(grouped.groups[0]).toBe(icons);
+
+    const flat = traceFarmSourceReads(() => noteFarmSourceReads(icons));
+    expect(flat.files).toEqual(icons);
+
+    // A trace inside a grouped one hands its reads to it: a memoized answer lists every file it
+    // read, and a grouped trace inside a grouped one passes the list on whole.
+    const nested = traceFarmSourceReadGroups(() => {
+      const inner = traceFarmSourceReads(() => noteFarmSourceReads(icons));
+      expect(inner.files).toEqual(icons);
+      const innerGroups = traceFarmSourceReadGroups(() => noteFarmSourceReads(icons));
+      expect(innerGroups.groups[0]).toBe(icons);
+    });
+    expect(nested.files).toEqual(icons);
+    expect(nested.groups).toEqual([icons]);
+    expect(nested.groups[0]).toBe(icons);
+
+    const outer = traceFarmSourceReads(() =>
+      traceFarmSourceReadGroups(() => noteFarmSourceReads(icons)),
+    );
+    expect(outer.files).toEqual(icons);
   });
 
   it("keys a file by one spelling, so a transform's Vite id finds what the plan stored", () => {
