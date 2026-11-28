@@ -591,6 +591,12 @@ function createFarmServerPrebundleConfig(bundledPackages: readonly FarmServerBun
   };
 }
 
+/** What the `farm` plugin shares with Farm's other plugins about package inspections. */
+interface FarmPackageInspectionPluginApi {
+  /** Runs `operation` (synchronous) with the latest dev plan's package inspections. */
+  inspectPackages<T>(operation: () => T): T;
+}
+
 /**
  * Islands mode (RFC 0006): a client component in a position that cannot hold `<f-island>` (a row in
  * a table, an option in a select, a shape in an svg, an item in a list) makes the element around it
@@ -601,11 +607,15 @@ export function farmIslandContainersPlugin(config: {
   experimental?: FarmVitePluginOptions["experimental"];
 }): Plugin {
   let root = config.root ?? process.cwd();
+  let farmApi: FarmPackageInspectionPluginApi | undefined;
   return {
     name: "farm:island-containers",
     enforce: "pre",
     configResolved(resolved) {
       root = config.root || resolved.root;
+      farmApi = resolved.plugins.find((plugin) => plugin.name === "farm")?.api as
+        | FarmPackageInspectionPluginApi
+        | undefined;
     },
     transform(code, id) {
       if (resolveFarmServerComponentsMode(config.experimental?.serverComponents) !== "islands") {
@@ -616,7 +626,10 @@ export function farmIslandContainersPlugin(config: {
       }
       if (hasUseClientDirective(code)) return null;
       const file = id.split("?", 1)[0]!;
-      const bindings = getFarmClientRenderingBindings(code, file, root);
+      // With the dev plan's package inspections, as Farm's other transforms: each server module
+      // that imports an icon barrel would otherwise read every one of its icon modules again.
+      const inspect = () => getFarmClientRenderingBindings(code, file, root);
+      const bindings = farmApi ? farmApi.inspectPackages(inspect) : inspect();
       if (bindings.length === 0) return null;
       const grown = wrapFarmIslandContainers({
         code,
@@ -2144,6 +2157,11 @@ export function farmPlugin(
   const getProgrammaticClientRoutes = () =>
     options.programmaticClientRoutes ?? farmApp?.getRouteManager().getProgrammaticClientRoutes();
 
+  const inspectPackages = <T>(operation: () => T): T => {
+    const routeManager = farmApp?.getRouteManager();
+    return routeManager ? routeManager.inspectPackages(operation) : operation();
+  };
+
   // A workspace package's source or a linked package: Node resolution from there may not reach
   // the app's dependencies.
   const isOutsideAppRoot = (file: string) => {
@@ -2155,7 +2173,10 @@ export function farmPlugin(
 
   const plugin: Plugin = {
     name: "farm",
-    api: { getProgrammaticClientRoutes } satisfies FarmProgrammaticRoutesPluginApi,
+    api: {
+      getProgrammaticClientRoutes,
+      inspectPackages,
+    } satisfies FarmProgrammaticRoutesPluginApi & FarmPackageInspectionPluginApi,
 
     config(userConfig, configEnv) {
       isBuild = configEnv.command === "build";

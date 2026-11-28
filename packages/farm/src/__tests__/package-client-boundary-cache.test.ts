@@ -17,6 +17,7 @@ import {
   withFarmSourceSnapshotOf,
 } from "../utils/source-snapshot";
 import { isFarmPackageClientExport } from "../islands-react-server-exports";
+import { farmIslandContainersPlugin } from "../vite";
 import {
   dropLatestPackageClientBoundaryCache,
   runWithPackageClientBoundaryCacheFile,
@@ -386,6 +387,40 @@ describe("package client-boundary cache", () => {
     dropLatestPackageClientBoundaryCache();
     expect(inspect()).toBe(isFarmPackageClientBoundary(toolbar, "ui-kit", root));
     expect(modules.length).toBeGreaterThan(0);
+  });
+
+  it("gives the island containers transform the latest dev plan's inspections", async () => {
+    const { root, cacheFile } = createProject();
+    const experimental = { serverComponents: { mode: "islands" as const } };
+    const config = await resolveConfig({ root, srcDir: "src", experimental }, "development");
+    const routeManager = new RouteManager(config);
+    await routeManager.discoverRoutes();
+    routeManager.usePackageClientBoundaryCacheFile(cacheFile);
+    routeManager.generateClientManifest(root);
+
+    const transformer = (plugins: unknown[]) => {
+      const plugin = farmIslandContainersPlugin({ root, experimental });
+      (plugin.configResolved as (config: unknown) => void)({ root, plugins });
+      return (file: string) =>
+        (plugin.transform as (code: string, id: string) => unknown)(
+          fs.readFileSync(file, "utf8"),
+          file,
+        );
+    };
+    const farm = {
+      name: "farm",
+      api: { inspectPackages: <T>(operation: () => T) => routeManager.inspectPackages(operation) },
+    };
+    const transform = transformer([farm]);
+    const files = ["src/components/toolbar.tsx", "src/app/page.tsx", "src/app/docs/page.tsx"].map(
+      (file) => path.join(root, file),
+    );
+    const expected = files.map(transformer([]));
+
+    // Each server module the dev server transforms reads none of the packages the plan inspected.
+    const { reads } = countPackageReads();
+    expect(files.map(transform)).toEqual(expected);
+    expect(reads).toEqual([]);
   });
 });
 
