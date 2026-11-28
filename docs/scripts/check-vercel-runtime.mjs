@@ -24,6 +24,8 @@ if (process.argv[2] === "--function") {
     ["/docs", 'id="nd-docs-layout"'],
     ["/docs/upgrading", "Upgrading"],
     ["/docs/renderers/react", 'id="aot-compiler"'],
+    // The 0.1 docs are a second docs root whose pages live outside src/app.
+    ["/docs/0.1/routing", "Docs version: v0.1"],
     ["/blog", "Farm"],
     ["/blog/0.1.0", "0.1"],
     ["/agents", "Copy agent prompt"],

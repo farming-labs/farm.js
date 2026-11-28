@@ -4,6 +4,7 @@
     "benchmarks/compiler/src/lib/api.generated.ts",
     "benchmarks/frameworks/apps/tanstack/src/routeTree.gen.ts",
     "dist/**",
+    "docs/versions/**",
     "examples/**",
     "packages/farm-cli/test/fixtures/**"
   ]

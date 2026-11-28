@@ -70,6 +70,10 @@ Before a stable release, run the **App Scale Diagnostic** (`benchmarks/app-scale
 commit and on the previous release's tag, and compare the dev-startup and build medians. A
 regression that grows with an app's route count does not show on the small example apps.
 
+A stable release that starts a new minor line moves `/docs` to that line. Freeze the previous
+line's docs from its last tag first, so farmjs.dev keeps serving them under `/docs/<line>`; see
+"Docs versions" in `docs/README.md`.
+
 ## Islands server components
 
 Before releasing changes to the ISLX integration or updating `@farm.js/islx`, record these checks
