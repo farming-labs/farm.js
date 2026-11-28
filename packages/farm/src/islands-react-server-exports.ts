@@ -57,11 +57,21 @@ function packageNameOf(specifier: string): { name: string; subpath: string } | n
 }
 
 function findPackageDirectory(importer: string, name: string): string | null {
-  for (let current = path.dirname(importer); ; current = path.dirname(current)) {
-    const directory = path.join(current, "node_modules", name);
-    if (fs.existsSync(path.join(directory, "package.json"))) return fs.realpathSync(directory);
-    if (path.dirname(current) === current) return null;
-  }
+  const start = path.dirname(importer);
+  // Every route module that reaches a module asks again for the packages it imports. A package
+  // installed later can fill a miss, so a miss holds for this plan only.
+  return memoizeInFarmSourceSnapshot(
+    "package-directory",
+    `${farmSourceSnapshotPathKey(start)}\0${name}`,
+    () => {
+      for (let current = start; ; current = path.dirname(current)) {
+        const directory = path.join(current, "node_modules", name);
+        if (fs.existsSync(path.join(directory, "package.json"))) return fs.realpathSync(directory);
+        if (path.dirname(current) === current) return null;
+      }
+    },
+    (directory) => directory !== null,
+  );
 }
 
 /** Node's conditional export resolution: the first key, in object order, that matches. */
