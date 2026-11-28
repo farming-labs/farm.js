@@ -536,6 +536,54 @@ describe("incremental dev replans", () => {
     expect(replanned).toEqual(await fresh());
   });
 
+  it("resolves each package entry's real path once, and none when an edit replans", async () => {
+    const { root } = createProject();
+    const badge = path.join(root, "workspace", "linked-ui", "index.js");
+    writeFiles(root, {
+      "workspace/linked-ui/package.json": JSON.stringify({ name: "linked-ui", main: "./index.js" }),
+      "workspace/linked-ui/index.js": "export function Badge() { return null; }\n",
+      "src/app/linked/page.tsx":
+        'import { Badge } from "linked-ui";\nexport default function Linked() { return <Badge />; }\n',
+      "src/app/linked/again/page.tsx":
+        'import { Badge } from "linked-ui";\nexport default function Again() { return <Badge />; }\n',
+    });
+    fs.symlinkSync(path.dirname(badge), path.join(root, "node_modules", "linked-ui"), "junction");
+    // Islands mode resolves the packages a server module imports, to write client references.
+    const config = await resolveConfig(
+      { root, srcDir: "src", experimental: { serverComponents: { mode: "islands" } } },
+      "development",
+    );
+    const routeManager = new RouteManager(config);
+    await routeManager.discoverRoutes();
+    routeManager.trackSourceChanges();
+    const realpaths: string[] = [];
+    const realpathSync = fs.realpathSync;
+    vi.spyOn(fs, "realpathSync").mockImplementation(((file: fs.PathLike, ...rest: []) => {
+      realpaths.push(path.relative(root, String(file)));
+      return realpathSync.call(fs, file, ...rest);
+    }) as typeof fs.realpathSync);
+    routeManager.generateClientManifest(root);
+    const count = (file: string) => realpaths.filter((entry) => entry === file).length;
+    // Several route modules import each package.
+    expect(count(path.join("node_modules", "ui-kit", "dist", "index.js"))).toBe(1);
+    expect(count(path.join("node_modules", "server-utils", "lib", "index.js"))).toBe(1);
+
+    // The docs and blog pages replan, importing the same packages from the same directories.
+    realpaths.length = 0;
+    const clientNav = path.join(root, "src", "components", "client-nav.tsx");
+    fs.writeFileSync(
+      clientNav,
+      '"use client";\nimport { Icon1 } from "ui-kit/icons";\nexport const island = "idle";\nexport function ClientNav() { return <Icon1 />; }\n',
+    );
+    routeManager.noteSourceChange(clientNav, "update");
+    const replanned = routeManager.regenerateClientManifest(root);
+    vi.restoreAllMocks();
+    expect(realpaths).toEqual([]);
+    const manager = new RouteManager(config);
+    await manager.discoverRoutes();
+    expect(replanned).toEqual(manager.generateClientManifest(root));
+  });
+
   it("maps each file plans read to its watched path once, however many route modules read it", async () => {
     const { root } = createProject();
     const config = await resolveConfig({ root, srcDir: "src" }, "development");

@@ -2081,11 +2081,21 @@ function farmWorkspaceServerEntry(entry: string): string | null {
 }
 
 function realpathOrSelf(file: string): string {
-  try {
-    return fs.realpathSync(file);
-  } catch {
-    return file;
-  }
+  // Every route module that imports a package resolves its entry's real path again. A path that
+  // does not exist yet can appear later, so a miss holds for this plan only.
+  const real = memoizeInFarmSourceSnapshot(
+    "realpath",
+    farmSourceSnapshotPathKey(file),
+    () => {
+      try {
+        return fs.realpathSync(file);
+      } catch {
+        return null;
+      }
+    },
+    (resolved) => resolved !== null,
+  );
+  return real ?? file;
 }
 
 /** The packages `content` re-exports from: `export * from "pkg"`, `export { a } from "pkg"`. */
