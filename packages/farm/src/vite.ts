@@ -163,9 +163,9 @@ import {
   getFarmClientReachableModules,
   getFarmClientRenderingBindings,
   hasUseClientDirective,
-  invalidateFarmClientReachableModules,
   isFarmPackageClientBoundary,
   isIsolatableClientBoundarySource,
+  noteFarmClientReachableModuleChange,
   resolveFarmIsolatedClientHydrationMode,
   stripUseClientDirective,
 } from "./utils/client-component";
@@ -6181,11 +6181,10 @@ if (import.meta.hot) {
       // The next hydration plan replans only the route modules that read an edited source file.
       // Generated output (client references, caches, Vite's deps) is not the app's source.
       const watched = toPosixPath(id);
-      if (!watched.includes("/node_modules/") && !isFarmGeneratedOutput(watched)) {
-        farmApp?.getRouteManager().noteSourceChange(id, change.event);
-      }
+      const appSource = !watched.includes("/node_modules/") && !isFarmGeneratedOutput(watched);
+      if (appSource) farmApp?.getRouteManager().noteSourceChange(id, change.event);
       // A module that gains or loses "use client", or an import, changes what client code reaches.
-      invalidateFarmClientReachableModules();
+      noteFarmClientReachableModuleChange(id, change.event, { appSource });
       invalidateFarmClientOnlyScan();
       invalidateFarmRouteRootInferences();
       dropLatestPackageClientBoundaryCache();

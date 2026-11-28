@@ -2928,11 +2928,67 @@ export function collectFarmServerBundledPackageInfo(directory: string): FarmServ
   return [...found.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-const clientReachableModules = new Map<string, Set<string>>();
+/** What a client-reachability scan read from one file. */
+interface ClientReachableRead {
+  /** Under the scanned directory: whether the file is a client entry (`"use client"` or `hydrate`). */
+  entry?: boolean;
+  /** Reached by client code: the imports the scan followed from it. */
+  imports?: string;
+}
+
+interface ClientReachableScan {
+  modules: Set<string>;
+  reads: Map<string, ClientReachableRead>;
+}
+
+const clientReachableModules = new Map<string, ClientReachableScan>();
 
 /** Forgets the modules client code reaches (a file changed in development). */
 export function invalidateFarmClientReachableModules(): void {
   clientReachableModules.clear();
+}
+
+function isClientEntrySource(content: string | null): boolean {
+  return hasUseClientDirective(content) || hasHydrateExport(content);
+}
+
+function getClientReachableImports(content: string | null): string[] {
+  return getImportSpecifiers(content, { dynamic: true });
+}
+
+/**
+ * Forgets the modules client code reaches when a change to `file` can change them. An update
+ * that keeps what a scan read from the file (whether it is a client entry, and the imports client
+ * code follows from it) keeps the scan, as does an update to a file that is not the app's source
+ * (`appSource: false`: a package file, Farm's own output) and no scan read. Anything else scans
+ * again: a file added or removed, or another app file, such as a `tsconfig.json` that changes how
+ * imports resolve.
+ */
+export function noteFarmClientReachableModuleChange(
+  file: string,
+  event: "create" | "update" | "delete",
+  options: { appSource: boolean },
+): void {
+  if (event !== "update") {
+    invalidateFarmClientReachableModules();
+    return;
+  }
+  const resolved = path.resolve(file);
+  let content: string | null | undefined;
+  for (const [key, scan] of clientReachableModules) {
+    const read = scan.reads.get(resolved);
+    if (!read) {
+      if (options.appSource) clientReachableModules.delete(key);
+      continue;
+    }
+    if (content === undefined) content = readIfExists(resolved);
+    if (
+      (read.entry !== undefined && read.entry !== isClientEntrySource(content)) ||
+      (read.imports !== undefined && read.imports !== getClientReachableImports(content).join("\0"))
+    ) {
+      clientReachableModules.delete(key);
+    }
+  }
 }
 
 /**
@@ -2944,8 +3000,9 @@ export function invalidateFarmClientReachableModules(): void {
 export function getFarmClientReachableModules(directory: string, root: string): Set<string> {
   const key = `${path.resolve(root)}\0${path.resolve(directory)}`;
   const cached = clientReachableModules.get(key);
-  if (cached) return cached;
+  if (cached) return cached.modules;
   const reachable = new Set<string>();
+  const reads = new Map<string, ClientReachableRead>();
   const queue: string[] = [];
   const walk = (current: string) => {
     let entries: fs.Dirent[];
@@ -2959,8 +3016,9 @@ export function getFarmClientReachableModules(directory: string, root: string): 
       if (entry.isDirectory()) {
         if (!entry.name.startsWith(".") && !CLIENT_PACKAGE_SCAN_SKIP.has(entry.name)) walk(file);
       } else if (isScannedSourceFile(entry.name)) {
-        const content = readIfExists(file);
-        if (hasUseClientDirective(content) || hasHydrateExport(content)) queue.push(file);
+        const clientEntry = isClientEntrySource(readIfExists(file));
+        reads.set(path.resolve(file), { entry: clientEntry });
+        if (clientEntry) queue.push(file);
       }
     }
   };
@@ -2969,14 +3027,18 @@ export function getFarmClientReachableModules(directory: string, root: string): 
     const file = path.resolve(queue.pop()!);
     if (reachable.has(file)) continue;
     reachable.add(file);
-    for (const specifier of getImportSpecifiers(readIfExists(file), { dynamic: true })) {
+    const imports = getClientReachableImports(readIfExists(file));
+    const read = reads.get(file);
+    if (read) read.imports = imports.join("\0");
+    else reads.set(file, { imports: imports.join("\0") });
+    for (const specifier of imports) {
       const imported = resolveImportedModule(file, specifier, root);
       if (imported.local && imported.path && !reachable.has(path.resolve(imported.path))) {
         queue.push(imported.path);
       }
     }
   }
-  clientReachableModules.set(key, reachable);
+  clientReachableModules.set(key, { modules: reachable, reads });
   return reachable;
 }
 
