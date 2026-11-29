@@ -1344,6 +1344,82 @@ export function isFarmClientModulePlanUnchanged(
   );
 }
 
+const SERVER_PLAN_SIGNATURE_SOURCE = /\.[cm]?[jt]sx?$/;
+
+/**
+ * What a hydration plan reads from a server module at `file`: how it reads as a page or layout
+ * (getClientModuleHydrationPlan, resolveOwnerSourcePath), as a module a route imports
+ * (inspectClientModuleMetadata, collectIsolatedClientBoundaries) and as a workspace package's file
+ * (traversePackageClientBoundary), and, for each module it imports, everything the walks read of
+ * that import's uses. The walks read a module through these alone and only while visiting it, so
+ * an edit that keeps them (markup text, attributes, logic) cannot change a plan. Keep it in step
+ * with the walks. Null for a client module, whose plan reads stop at its directive, and for a file
+ * a renderer compiles first.
+ */
+function serverModulePlanSignature(
+  content: string | null | undefined,
+  file: string,
+): string | null {
+  if (
+    !content ||
+    !SERVER_PLAN_SIGNATURE_SOURCE.test(file) ||
+    mayCompileFarmRendererSource(file) ||
+    hasUseClientDirective(content)
+  ) {
+    return null;
+  }
+  try {
+    const bindings = getStaticImportBindings(content);
+    const specifiers = getImportSpecifiers(content);
+    return JSON.stringify([
+      parseClientModuleMetadata(content, false),
+      parseClientModuleMetadata(content, true, file),
+      DEFAULT_REEXPORT.exec(content)?.[2] ?? null,
+      hasAsyncDefaultExport(content),
+      specifiers,
+      getImportSpecifiers(content, { dynamic: true }),
+      getImportSpecifiers(content, { reexportsOnly: true }),
+      [...bindings],
+      [...new Set(specifiers)].map((specifier) => {
+        const locals = bindings.get(specifier) ?? [];
+        return [
+          countStaticJsxUses(content, locals),
+          findParserSensitiveJsxContainer(content, locals) ?? null,
+          passesElementValuedProps(content, locals),
+          hasDynamicJsxCardinality(content, locals),
+          rendersOnlyLeafElements(content, locals),
+          (findFarmIslandContainers(content, file, locals)?.length ?? 0) > 0,
+          findFarmPackageClientImports(content, file, (candidate) => candidate === specifier).map(
+            farmPackageClientImportExports,
+          ),
+          findFarmReactServerClientNames(content, file, specifier),
+          findFarmReactServerClientModules(content, file, specifier),
+        ];
+      }),
+    ]);
+  } catch {
+    // A module a plan rejects (a `hydrate` export it cannot read): replan, so the plan reports it.
+    return null;
+  }
+}
+
+/**
+ * @internal Whether `file`, a server module whose source was `previous`, still reads the same to
+ * every hydration plan, so route modules that render it can keep their plans after the edit. For a
+ * file plans read at this path alone: the walks resolve a module's package imports from the path
+ * they reach it by.
+ */
+export function isFarmServerModulePlanUnchanged(
+  file: string,
+  previous: string | undefined,
+): boolean {
+  const signature = serverModulePlanSignature(previous, file);
+  return (
+    signature !== null &&
+    signature === serverModulePlanSignature(readSourceFileContents(file), file)
+  );
+}
+
 /** The exported names of `export { ... }` lists, re-exports included, type-only entries excluded. */
 function exportListNames(content: string): string[] {
   const names: string[] = [];

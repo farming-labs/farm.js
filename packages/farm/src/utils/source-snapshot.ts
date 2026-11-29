@@ -174,6 +174,25 @@ export function withFarmSourceSnapshotOf<T>(store: FarmSourceSnapshotStore, oper
 }
 
 /**
+ * @internal Runs `operation` (synchronous) on what `store` holds, outside any active snapshot or
+ * trace: it reuses the store's entries and keeps nothing it learns besides. For a check of source
+ * text no plan reads again, such as an edited file's text before the edit, whose parses would
+ * otherwise stay in the store for good.
+ */
+export function withFarmSourceSnapshotAside<T>(
+  store: FarmSourceSnapshotStore | undefined,
+  operation: () => T,
+): T {
+  const saved = { snapshot, base, volatile, trace, traceGroups };
+  snapshot = base = volatile = trace = traceGroups = undefined;
+  try {
+    return store ? withFarmSourceSnapshotOf(store, operation) : withFarmSourceSnapshot(operation);
+  } finally {
+    ({ snapshot, base, volatile, trace, traceGroups } = saved);
+  }
+}
+
+/**
  * @internal `compute()`, memoized by `scope` and `key` while a snapshot is active, and computed
  * every time outside one. A memoized answer reports the files its computation read to the active
  * trace again, so a result traced inside a snapshot depends on the same files as outside one. An
