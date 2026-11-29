@@ -2,6 +2,7 @@
 title: "Privacy"
 description: "What farmjs.dev collects, where it goes, and how to reach Farming Labs about it: hosting, analytics, the agent-ready check, the waitlist, and Farm.js CLI telemetry."
 ---
+
 export const dynamic = "force-static";
 
 # Privacy

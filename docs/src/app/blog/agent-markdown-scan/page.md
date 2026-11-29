@@ -2,6 +2,7 @@
 title: "I asked 105 developer sites for Markdown. A third answered with HTML."
 description: "What 105 developer-tool sites send an AI agent that asks for Markdown, measured on November 16, 2026."
 ---
+
 export const dynamic = "force-static";
 
 # I asked 105 developer sites for Markdown. A third answered with HTML.

@@ -2,6 +2,7 @@
 title: "About Farm.js"
 description: "Farm.js is an open source, MIT-licensed full-stack framework for the web and agents, built by Farming Labs on Vite and Nitro."
 ---
+
 export const dynamic = "force-static";
 
 # About Farm.js

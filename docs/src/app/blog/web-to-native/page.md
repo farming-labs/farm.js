@@ -2,6 +2,7 @@
 title: "Your web app, native"
 description: "Farm's analyzer reads each page and picks a tier: a native screen with no JavaScript, a React Native screen, or a web screen."
 ---
+
 export const dynamic = "force-static";
 
 # Your web app, native
