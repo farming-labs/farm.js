@@ -30,6 +30,8 @@ export type RoutePath =
   | "/contact"
   | "/design"
   | "/docs"
+  | "/docs/0.1"
+  | `/docs/0.1/${string}`
   | `/docs/${string}`
   | "/docs/after"
   | "/docs/api-client"
@@ -167,6 +169,8 @@ export type RoutePattern =
   | "/contact"
   | "/design"
   | "/docs"
+  | "/docs/0.1"
+  | "/docs/0.1/[...docs]"
   | "/docs/[...docs]"
   | "/docs/after"
   | "/docs/api-client"
@@ -304,6 +308,8 @@ export type RouteModulePattern =
   | "/contact"
   | "/design"
   | "/docs"
+  | "/docs/0.1"
+  | "/docs/0.1/[...docs]"
   | "/docs/[...docs]"
   | "/docs/after"
   | "/docs/api-client"

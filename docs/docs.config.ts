@@ -4,8 +4,11 @@ import type { FarmDocsSidebarItem, FarmDocsSocialImageConfig } from "@farm.js/co
 import { FARM_VERSION } from "@farm.js/core/version";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { createElement } from "react";
+import { DocsVersionSelect } from "./src/components/docs-version-select";
 import { agentSupportInvitation } from "./src/lib/agent-support";
 import { agentFeedbackPayloadSchema } from "./src/lib/agent-feedback-schema";
+import { docsVersions } from "./src/lib/docs-versions";
 import {
   siCloudflare,
   siConvex,
@@ -550,6 +553,24 @@ const config = {
   navigation: {
     sidebar,
   },
+  sidebar: {
+    banner: createElement(DocsVersionSelect, { line: docsVersions[0]!.line }),
+  },
+  // Older release lines keep their docs, frozen by scripts/snapshot-docs-version.mjs, under
+  // /docs/<line> with this config's navigation and their own search.
+  roots: [
+    {
+      entry: "docs/0.1",
+      contentDir: "versions/0.1",
+      metadata: {
+        titleTemplate: "%s – Farm.js 0.1 Docs",
+        description: "Farm.js 0.1 framework documentation.",
+      },
+      sidebar: {
+        banner: createElement(DocsVersionSelect, { line: "0.1" }),
+      },
+    },
+  ],
   theme: pixelBorder({
     ui: {
       codeBlock: {
