@@ -71,7 +71,26 @@ describe("production Markdown pages", () => {
       production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
       const prerendered = await fetch(`${production.origin}/docs/installation`);
       expect(prerendered.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+      expect(
+        prerendered.headers
+          .get("vary")
+          ?.split(",")
+          .map((name) => name.trim()),
+      ).toContain("Accept");
       expect(await prerendered.text()).toBe(artifact);
+
+      // The file is the page's HTML. A request for Markdown at the page's URL gets the Markdown,
+      // as it does from a page that renders on request; a browser's Accept gets the file.
+      const negotiated = await fetch(`${production.origin}/docs/installation`, {
+        headers: { accept: "text/markdown" },
+      });
+      expect(negotiated.status).toBe(200);
+      expect(negotiated.headers.get("content-type")).toContain("text/markdown");
+      expect(await negotiated.text()).toContain("# Install the docs");
+      const browser = await fetch(`${production.origin}/docs/installation`, {
+        headers: { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
+      });
+      expect(await browser.text()).toBe(artifact);
 
       // The export tells Farm to prerender the page. The Markdown copy is the page's content,
       // and the example in its code block stays.
