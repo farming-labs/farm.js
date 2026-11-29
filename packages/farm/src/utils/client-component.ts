@@ -708,6 +708,17 @@ function isAsyncLocalDeclaration(tokens: readonly ModuleSourceToken[], name: str
   return false;
 }
 
+/**
+ * `parseClientModuleMetadata` for a module a route imports. Every route that reaches the module
+ * parses the same content, a workspace package's client entry included, so it is parsed once a plan.
+ */
+function parseImportedModuleMetadata(content: string | null): Readonly<ParsedClientModuleMetadata> {
+  if (!content) return parseClientModuleMetadata(content, false);
+  return memoizeInFarmSourceSnapshot("imported-module-metadata", content, () =>
+    parseClientModuleMetadata(content, false),
+  );
+}
+
 /** `inspectIslandExport` is true for the route's own page or layout, at `sourcePath`. */
 function parseClientModuleMetadata(
   content: string | null,
@@ -1820,7 +1831,7 @@ function collectIsolatedClientBoundaries(
     if (visiting.has(moduleSourcePath)) return 0;
     visiting.add(moduleSourcePath);
     const content = readModuleCode(moduleSourcePath);
-    const parsed = parseClientModuleMetadata(content, false);
+    const parsed = parseImportedModuleMetadata(content);
 
     if (parsed.isClientComponent) {
       if (!isIsolatableClientBoundarySource(content)) {
@@ -2081,7 +2092,7 @@ function inspectClientModuleMetadata(
 function farmWorkspaceServerEntry(entry: string): string | null {
   const real = realpathOrSelf(entry);
   if (real.split(path.sep).includes("node_modules")) return null;
-  if (parseClientModuleMetadata(readIfExists(real), false).isClientComponent) return null;
+  if (parseImportedModuleMetadata(readIfExists(real)).isClientComponent) return null;
   return real;
 }
 
@@ -2158,7 +2169,7 @@ function traversePackageClientBoundary(
   visited.add(resolvedPath);
   trace?.visit(resolvedPath);
   const content = readIfExists(resolvedPath);
-  const parsed = parseClientModuleMetadata(content, false);
+  const parsed = parseImportedModuleMetadata(content);
   let importsClientBoundary = false;
   let importedIslandStrategy: FarmIslandStrategy | null = null;
 

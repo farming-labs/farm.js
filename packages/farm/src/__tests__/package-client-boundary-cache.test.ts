@@ -756,6 +756,48 @@ describe("incremental dev replans", () => {
     expect(reads).toContain(path.join(root, "src", "app", "about", "page.tsx"));
     expect(routeManager).toBeDefined();
   });
+
+  it("parses a workspace package's entry once in a plan, however many routes import it", async () => {
+    const entry = "// linked-ui\nexport function Badge() { return null; }\n";
+    const plan = async (routes: string[]) => {
+      const { root } = createProject();
+      const ui = path.join(root, "workspace", "linked-ui");
+      writeFiles(root, {
+        "workspace/linked-ui/package.json": JSON.stringify({
+          name: "linked-ui",
+          main: "./index.js",
+        }),
+        "workspace/linked-ui/index.js": entry,
+        ...Object.fromEntries(
+          routes.map((route) => [
+            `src/app/${route}/page.tsx`,
+            'import { Badge } from "linked-ui";\nexport default function Page() { return <Badge />; }\n',
+          ]),
+        ),
+      });
+      fs.symlinkSync(ui, path.join(root, "node_modules", "linked-ui"), "junction");
+      const config = await resolveConfig(
+        { root, srcDir: "src", experimental: { serverComponents: { mode: "islands" } } },
+        "development",
+      );
+      const routeManager = new RouteManager(config);
+      await routeManager.discoverRoutes();
+      // Parsing a module's client metadata starts by trimming its source.
+      const trimStart = String.prototype.trimStart;
+      let parses = 0;
+      vi.spyOn(String.prototype, "trimStart").mockImplementation(function (this: string) {
+        if (String(this) === entry) parses++;
+        return trimStart.call(this);
+      });
+      routeManager.generateClientManifest(root);
+      vi.restoreAllMocks();
+      return parses;
+    };
+    const one = await plan(["a"]);
+    const three = await plan(["a", "b", "c"]);
+    expect(one).toBeGreaterThan(0);
+    expect(three).toBe(one);
+  });
 });
 
 describe("source snapshot", () => {
