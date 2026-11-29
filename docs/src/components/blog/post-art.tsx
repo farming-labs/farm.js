@@ -47,7 +47,7 @@ export const POST_ART: Record<string, PostArt> = {
   [durableAgentsPost.href]: {
     heading: (
       <>
-        Build durable agents <span>with your framework and Farm Infra.</span>
+        Build durable agents with Farm.js. <span>Wait for a person, resume after a deploy.</span>
       </>
     ),
     header: (
