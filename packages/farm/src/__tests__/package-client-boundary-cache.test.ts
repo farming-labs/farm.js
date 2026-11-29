@@ -1084,4 +1084,45 @@ describe("source snapshot", () => {
     expect(reads).toBe(2);
     expect(fs.existsSync(reference)).toBe(true);
   });
+
+  it("traces a package export once in a plan, however many route directories import it", () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "farm-source-snapshot-")));
+    tempDirs.push(root);
+    writeFiles(root, {
+      "node_modules/icon-kit/package.json": JSON.stringify({
+        name: "icon-kit",
+        type: "module",
+        exports: { ".": "./index.js" },
+      }),
+      "node_modules/icon-kit/index.js":
+        'export { default as Book } from "./icons/book.js";\nexport { default as Code } from "./icons/code.js";\n',
+      "node_modules/icon-kit/icons/book.js": "export default function Book() { return null; }\n",
+      "node_modules/icon-kit/icons/code.js": "export default function Code() { return null; }\n",
+    });
+    const book = path.join(root, "node_modules/icon-kit/icons/book.js");
+    const statSync = fs.statSync;
+    let stats = 0;
+    vi.spyOn(fs, "statSync").mockImplementation(((file: fs.PathLike, ...rest: []) => {
+      if (file === book) stats++;
+      return statSync.call(fs, file, ...rest);
+    }) as typeof fs.statSync);
+    const plan = (routes: string[]) => {
+      stats = 0;
+      const answers = withFarmSourceSnapshot(() =>
+        routes.map((route) =>
+          isFarmPackageClientExport(
+            path.join(root, "src/app", route, "page.tsx"),
+            "icon-kit",
+            "Book",
+          ),
+        ),
+      );
+      return { answers, stats };
+    };
+    const one = plan(["a"]);
+    const three = plan(["a", "b", "c"]);
+    expect(three.answers).toEqual([false, false, false]);
+    expect(one.stats).toBeGreaterThan(0);
+    expect(three.stats).toBe(one.stats);
+  });
 });

@@ -224,11 +224,22 @@ async function linkReact18(root: string): Promise<void> {
   await fs.symlink(reactDOMPath, path.join(root, "node_modules", "react-dom"), "junction");
 }
 
+/** The client entry and the chunks it imports statically, which run before it. */
 async function readClientBundle(root: string): Promise<string> {
   const clientDir = path.join(root, ".farm", "client");
   const entries = await fs.readdir(clientDir);
   const fingerprinted = entries.find((name) => /^farm-client-h[0-9a-f]+\.js$/.test(name));
-  return fs.readFile(path.join(clientDir, fingerprinted ?? "farm-client.js"), "utf8");
+  const manifest = JSON.parse(
+    await fs.readFile(path.join(root, ".farm", "client-module-preloads.json"), "utf8"),
+  ) as { files: string[]; entry: number[] } | null;
+  const files = [
+    fingerprinted ?? "farm-client.js",
+    ...(manifest?.entry ?? []).map((index) => manifest!.files[index]!),
+  ];
+  const contents = await Promise.all(
+    files.map((file) => fs.readFile(path.join(clientDir, file), "utf8")),
+  );
+  return contents.join("\n");
 }
 
 /** The client route table chunk, which the entry imports on the first navigation. */
@@ -885,8 +896,16 @@ export default function Page() {
       const entryCode = await fs.readFile(path.join(publicDir, entry!), "utf8");
       const manifest = JSON.parse(
         await fs.readFile(path.join(root, ".farm", "client-module-preloads.json"), "utf8"),
-      ) as { files: string[]; entry: number[]; modules: Record<string, number[]> };
+      ) as {
+        files: string[];
+        entry: number[];
+        entryCode?: number[];
+        modules: Record<string, number[]>;
+      };
       const entryImports = manifest.entry.map((index) => manifest.files[index]!);
+      // The app's own chunk groups keep the entry chunk holding its code, so every preload is low
+      // (production-client-chunks covers the stub entry the default output leaves).
+      expect(manifest.entryCode).toBeUndefined();
       const moduleChunk = (moduleId: string) => manifest.files[manifest.modules[moduleId]![0]!]!;
       expect(entryImports.length).toBeGreaterThan(0);
       // Every file the manifest can list was written, including after Vite removed the
@@ -905,6 +924,7 @@ export default function Page() {
         const files = [
           ...head.matchAll(/<link rel="modulepreload" href="\/([^"]+)" fetchpriority="low">/g),
         ].map(([, file]) => file!);
+        expect(head.match(/<link rel="modulepreload"/g) ?? []).toHaveLength(files.length);
         expect(new Set(files).size).toBe(files.length);
         expect(files).not.toContain(entry);
         await Promise.all(files.map((file) => fs.access(path.join(publicDir, file))));

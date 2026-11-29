@@ -327,7 +327,13 @@ function traceExport(file: string, name: string, depth: number): TracedExport | 
  * packages.
  */
 export function traceFarmExport(file: string, name: string): "client" | "server" | undefined {
-  return traceExport(file, name, 0)?.kind;
+  // Every route that imports a name from a package traces it from the same entry, through an icon
+  // barrel's thousands of export statements.
+  return memoizeInFarmSourceSnapshot(
+    "export-kind",
+    `${farmSourceSnapshotPathKey(file)}\0${name}`,
+    () => traceExport(file, name, 0)?.kind,
+  );
 }
 
 /**
