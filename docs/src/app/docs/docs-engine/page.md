@@ -362,6 +362,10 @@ The docs runtime can serve human pages and machine-readable output from the same
 
 That means docs content only needs to be written once.
 
+A page's own URL also answers `Accept: text/markdown` with the page's Markdown. Every docs page the
+server renders, from the built-in renderer, an adapter, or any docs root, sends `Vary: Accept`, so
+a CDN keeps the HTML and the Markdown apart.
+
 An app's own root `sitemap.ts`, `robots.ts`, `llms.ts`, or `llms-full.ts`
 [metadata route](/docs/routing#application-metadata-routes), or the same file in `public/`, takes
 `/sitemap.xml`, `/robots.txt`, `/llms.txt`, or `/llms-full.txt` from the docs runtime, and so does a
