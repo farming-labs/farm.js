@@ -16,6 +16,9 @@ const AI_USER_AGENTS = [
   "Google-Extended",
 ];
 
+// The policy changes only with a deploy, so the CDN may keep it instead of asking the server.
+export const revalidate = 3600;
+
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: [
