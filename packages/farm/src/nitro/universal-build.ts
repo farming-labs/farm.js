@@ -1341,6 +1341,29 @@ function resolveBuildDocsContentDir(
   return existsSync(rootDocsDir) ? rootDocsDir : null;
 }
 
+/**
+ * Where each extra docs root's content sits inside its farm-docs-roots/<index> directory: its
+ * path from the app root, so the adapter derives the same page source paths that the compiled
+ * page modules are keyed by. Content outside the app root sits at the top of the directory.
+ */
+export function getFarmDocsBundledRootPaths(
+  docs: FarmDocsResolvedConfig,
+  root: string,
+  srcDir: string | undefined,
+): string[] {
+  return getFarmDocsRoots(docs)
+    .slice(1)
+    .map((docsRoot) => {
+      const contentDir = resolveBuildDocsContentDir(docsRoot, root, srcDir);
+      const relativePath = contentDir ? path.relative(root, contentDir) : "";
+      return relativePath === ".." ||
+        relativePath.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relativePath)
+        ? ""
+        : relativePath.split(path.sep).join("/");
+    });
+}
+
 function hasProjectPostcssConfig(root: string): boolean {
   const candidates = [
     "postcss.config.js",
@@ -7508,9 +7531,15 @@ export function generateFarmDocsAdapterHandlerArguments(
   contentDir: ${root}.contentDir || ${root}.config?.contentDir,
 }`;
   if (docs?.roots?.length) {
+    // The adapter takes a page's source path relative to its root's rootDir and looks its
+    // compiled module up by it. A bundled extra root carries its own rootDir, so the handler
+    // options leave rootDir out; the adapter would prefer theirs over every config's.
     return {
       factory: "createFarmDocsAdapterMultiRuntimeHandler",
-      config: `[farmDocsResolvedConfig, ...farmDocsResolvedConfig.roots].map((farmDocsRoot) => (${runtimeConfig("farmDocsRoot")}))`,
+      config: `[farmDocsResolvedConfig, ...farmDocsResolvedConfig.roots].map((farmDocsRoot) => ({
+  ...${runtimeConfig("farmDocsRoot")},
+  rootDir: farmDocsRoot.rootDir || farmDocsRuntimeRoot,
+}))`,
     };
   }
   return {
@@ -7526,6 +7555,7 @@ export function generateFarmDocsAdapterHandlerArguments(
 export function generateFarmDocsRuntimeConfigExpression(
   docs: ResolvedFarmConfig["docs"],
   precompiled = false,
+  bundledRootPaths: readonly string[] = [],
 ): string {
   if (!docs.enabled) return "null";
 
@@ -7570,18 +7600,20 @@ export function generateFarmDocsRuntimeConfigExpression(
   if (!docs.roots?.length) return expression;
 
   // Each extra root's content is bundled under farm-docs-roots/<index>, beside the main
-  // root's, when the deployment carries the content with it.
-  return `((farmDocs) => ({
+  // root's, when the deployment carries the content with it. It keeps its path from the app
+  // root there (see getFarmDocsBundledRootPaths), and that directory is the root's rootDir.
+  return `((farmDocs, farmDocsBundledRootPaths) => ({
   ...farmDocs,
   roots: farmDocs.roots.map((farmDocsRoot, index) => {
-    const contentDir = farmDocsBundledRootsDir
+    const rootDir = farmDocsBundledRootsDir
       ? farmDocsJoin(farmDocsBundledRootsDir, String(index))
       : null;
+    const contentDir = rootDir && farmDocsJoin(rootDir, farmDocsBundledRootPaths[index] || "");
     return contentDir && farmDocsExistsSync(contentDir)
-      ? { ...farmDocsRoot, contentDir, config: { ...farmDocsRoot.config, contentDir } }
+      ? { ...farmDocsRoot, rootDir, contentDir, config: { ...farmDocsRoot.config, contentDir } }
       : farmDocsRoot;
   }),
-}))(${expression})`;
+}))(${expression}, ${JSON.stringify(bundledRootPaths)})`;
 }
 
 /**
@@ -9384,7 +9416,13 @@ const farmDocsBundledRootsDir = (() => {
 })();`
       : ""
   }
-const farmDocsResolvedConfig = ${generateFarmDocsRuntimeConfigExpression(config.docs, hasPrecompiledDocs)};
+const farmDocsResolvedConfig = ${generateFarmDocsRuntimeConfigExpression(
+    config.docs,
+    hasPrecompiledDocs,
+    config.docs?.enabled && config.docs.roots?.length
+      ? getFarmDocsBundledRootPaths(config.docs, config.root, config.srcDir)
+      : [],
+  )};
 const farmDocsRuntimeRoot = ${hasPrecompiledDocs ? '"."' : `farmDocsBundledContentDir || ${JSON.stringify(config.root)}`};
 // Docs pages a path-specific guard covers, decided at build time. The docs API and the
 // root llms/sitemap files answer anyone, so they leave these pages out.
@@ -9441,8 +9479,12 @@ const farmDocsAppRenderer = ${
       ? hasPrecompiledDocs
         ? "farmDocsPrecompiledRuntime.handleDocsRequest"
         : adapterOwnsDocsRuntime
-          ? `${adapterHandler.factory}(${adapterHandler.config}, {
-  rootDir: farmDocsRuntimeRoot,
+          ? `${adapterHandler.factory}(${adapterHandler.config}, {${
+              config.docs.roots?.length
+                ? ""
+                : `
+  rootDir: farmDocsRuntimeRoot,`
+            }
   // A production build's content cannot change, so the adapter reads its
   // navigation once instead of scanning the content directory per request.
   immutableContent: true,
@@ -16173,12 +16215,15 @@ async function copyFarmDocsContentForVercel(
     path.join(nitroFuncDir, "farm-docs-content"),
     fs,
   );
+  const bundledRootPaths = getFarmDocsBundledRootPaths(config.docs, root, config.srcDir);
   for (const [index, docsRoot] of extraRoots.entries()) {
+    const bundledRootDir = path.join(nitroFuncDir, "farm-docs-roots", String(index));
+    await fs.rm(bundledRootDir, { recursive: true, force: true });
     await copyFarmDocsRootContent(
       docsRoot,
       root,
       config.srcDir,
-      path.join(nitroFuncDir, "farm-docs-roots", String(index)),
+      path.join(bundledRootDir, ...bundledRootPaths[index]!.split("/")),
       fs,
     );
   }

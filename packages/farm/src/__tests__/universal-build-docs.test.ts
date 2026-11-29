@@ -1,5 +1,7 @@
 // @vitest-environment node
 
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { transform } from "esbuild";
 import { describe, expect, it } from "vitest";
@@ -10,6 +12,7 @@ import {
   generateFarmDocsAdapterHandlerArguments,
   generateFarmDocsRuntimeConfigExpression,
   getFarmAppOwnedDocsEnginePaths,
+  getFarmDocsBundledRootPaths,
 } from "../nitro/universal-build";
 import { resolveFarmLlmsTxtConfig } from "../llms-txt";
 import { resolveFarmAgentCrawlers } from "../agent-crawlers";
@@ -123,7 +126,10 @@ describe("universal docs build", () => {
       bundled: { main: string | null; roots: string | null; existing: string[] },
       configModule?: Record<string, unknown>,
     ) {
-      const expression = generateFarmDocsRuntimeConfigExpression(multiRootDocs);
+      const expression = generateFarmDocsRuntimeConfigExpression(multiRootDocs, false, [
+        "src/app/statewire/docs",
+        "content/pinboard",
+      ]);
       const handler = generateFarmDocsAdapterHandlerArguments(
         multiRootDocs,
         configModule ? "/workspace/docs/docs.config.ts" : undefined,
@@ -136,7 +142,9 @@ describe("universal docs build", () => {
         "farmDocsExistsSync",
         "farmDocsConfigModule",
         "getFarmDocsConfigModuleRoot",
-        `const farmDocsResolvedConfig = ${expression}; return ${handler.config};`,
+        `const farmDocsResolvedConfig = ${expression};
+        const farmDocsRuntimeRoot = farmDocsBundledContentDir || "/app";
+        return ${handler.config};`,
       )(
         bundled.main,
         bundled.roots,
@@ -149,14 +157,26 @@ describe("universal docs build", () => {
 
     it("hands the adapter one runtime config per root, main root first", () => {
       expect(resolveAdapterConfigs({ main: null, roots: null, existing: [] })).toEqual([
-        { ...docsConfig.config, entry: "docs", docsPath: "/docs", contentDir: "src/app/docs" },
+        {
+          ...docsConfig.config,
+          entry: "docs",
+          docsPath: "/docs",
+          contentDir: "src/app/docs",
+          rootDir: "/app",
+        },
         {
           entry: "statewire/docs",
           docsPath: "/statewire/docs",
           contentDir: "src/app/statewire/docs",
           nav: { title: "Statewire" },
+          rootDir: "/app",
         },
-        { entry: "pinboard/docs", docsPath: "/pinboard/docs", contentDir: "content/pinboard" },
+        {
+          entry: "pinboard/docs",
+          docsPath: "/pinboard/docs",
+          contentDir: "content/pinboard",
+          rootDir: "/app",
+        },
       ]);
       // The config module carries what JSON cannot: each root reads its own root from the
       // module's roots, and its farm.config overrides apply over it.
@@ -182,13 +202,46 @@ describe("universal docs build", () => {
         main: "/fn/farm-docs-content",
         roots: "/fn/farm-docs-roots",
         // The second root has no bundled copy, so it keeps its configured directory.
-        existing: ["/fn/farm-docs-roots/0"],
+        existing: ["/fn/farm-docs-roots/0/src/app/statewire/docs"],
       });
-      expect(configs.map((config) => config.contentDir)).toEqual([
-        "/fn/farm-docs-content",
-        "/fn/farm-docs-roots/0",
-        "content/pinboard",
+      expect(configs.map(({ rootDir, contentDir }) => ({ rootDir, contentDir }))).toEqual([
+        { rootDir: "/fn/farm-docs-content", contentDir: "/fn/farm-docs-content" },
+        {
+          rootDir: "/fn/farm-docs-roots/0",
+          contentDir: "/fn/farm-docs-roots/0/src/app/statewire/docs",
+        },
+        { rootDir: "/fn/farm-docs-content", contentDir: "content/pinboard" },
       ]);
+      // The adapter takes a page's source path from its root's rootDir. A bundled extra root's
+      // must match the path its compiled page modules are keyed by, as it does in development.
+      expect(
+        path.posix.relative(configs[1]!.rootDir as string, configs[1]!.contentDir as string),
+      ).toBe("src/app/statewire/docs");
+    });
+
+    it("bundles each extra root under its path from the app root", () => {
+      const root = mkdtempSync(path.join(os.tmpdir(), "farm-docs-bundled-roots-"));
+      const outside = mkdtempSync(path.join(os.tmpdir(), "farm-docs-outside-"));
+      try {
+        mkdirSync(path.join(root, "src", "app", "statewire", "docs"), { recursive: true });
+        mkdirSync(path.join(root, "content", "pinboard"), { recursive: true });
+        const docs: FarmDocsResolvedConfig = {
+          ...multiRootDocs,
+          roots: [
+            ...multiRootDocs.roots!,
+            { entry: "/outside/docs", contentDir: outside, config: { entry: "outside/docs" } },
+          ],
+        };
+        expect(getFarmDocsBundledRootPaths(docs, root, "src")).toEqual([
+          "src/app/statewire/docs",
+          "content/pinboard",
+          // Content outside the app has no compiled page modules to match, so it keeps the top.
+          "",
+        ]);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(outside, { recursive: true, force: true });
+      }
     });
 
     it("leaves every root's unserializable runtime config out of the bundled JSON", () => {
