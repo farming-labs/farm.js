@@ -364,9 +364,34 @@ Farm keeps the output options the server reads or that would publish private dat
 `output` to one object; an array of outputs fails the build. The server build keeps Farm's own
 output options.
 
-In islands mode, a React app's client build puts React, its JSX runtime, and React DOM in one
-chunk. Setting `codeSplitting`, `advancedChunks`, `manualChunks`, or `inlineDynamicImports`, in
-`vite.build` or from a Vite plugin's `config` hook, replaces that chunk with the app's own split.
+By default, the web client copies small shared code into the chunks that use it. The bundler's
+automatic chunking gives each set of pages that share a module a chunk of its own, so an app whose
+pages share components in different combinations builds hundreds of tiny chunks, and each page
+loads dozens of them, one request each. Farm sets Rolldown's
+`codeSplitting.experimentalInlineCommonChunks` with a 4 KB limit: a shared chunk under that size is
+copied into each chunk that reads it instead of being emitted as a file. Rolldown registers each copy
+once at runtime, so the module still runs once and keeps one state, and no page downloads code it
+couldn't reach otherwise. Chunks that hold styles stay files, and the client build runs with
+`strictExecutionOrder`, which the copies require.
+
+On the [client-chunking benchmark](https://github.com/farming-labs/farm.js/tree/main/benchmarks/client-chunking)'s
+337 pages, this cut a page's script requests from 62 to 12 and its time to hydrate by 47% to 68%.
+Every page downloaded less JavaScript and a client navigation about 2 KB more. The client's
+`chunks/` output grew from 1 MB to 19 MB, because each copy is stored once per chunk that reads it.
+Strict execution order leaves the client entry a stub that runs the chunk holding its code. A
+document preloads that chunk and Rolldown's runtime at the entry's priority, and its other chunks
+at low priority.
+
+In islands mode, a React app's client build also puts React, its JSX runtime, and React DOM in one
+chunk.
+
+Setting `codeSplitting`, `advancedChunks`, `manualChunks`, or `inlineDynamicImports`, in
+`vite.build` or from a Vite plugin's `config` hook, replaces both with the app's own split.
+`codeSplitting: true` restores the bundler's automatic chunking. An output that sets
+`strictExecutionOrder: false` or `preserveModules` keeps automatic chunking too. Rolldown's strict
+execution order has an open issue with top-level `await` inside a static import cycle
+([rolldown#9548](https://github.com/rolldown/rolldown/issues/9548)); an app with one can set
+`codeSplitting: true`.
 
 A production document lists the chunks its page needs before it hydrates as
 `<link rel="modulepreload">`: the static imports of the client entry (Farm's runtime and the

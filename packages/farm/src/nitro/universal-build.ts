@@ -212,7 +212,6 @@ import {
   FARM_CLIENT_MODULE_PRELOADS_PLACEHOLDER,
   readFarmClientModulePreloads,
 } from "./client-module-preloads";
-import { createFarmIslandsReactChunkPlugin } from "./islands-react-chunk";
 import { createFarmRouter } from "../router";
 import {
   createFarmClientRouteTable,
@@ -299,6 +298,7 @@ import {
   resolveFarmClientSourcemap,
 } from "./client-sourcemaps";
 import { writeFarmClientBrotliAssets } from "./client-brotli-assets";
+import { createFarmClientChunksPlugin } from "./client-chunks";
 import { resolveFarmInstrumentationFile } from "../instrumentation";
 import { getFarmPresetRuntime, resolveCloudflareProcessEnvFlags } from "../deployment";
 import { isFarmPreviewDeploymentEnvironment } from "../deployment-environment";
@@ -2686,10 +2686,12 @@ async function buildClient(
           ...(tailwindVitePlugin ? [tailwindVitePlugin] : []),
           ...(rendererVitePlugins as any[]),
           ...(config.vite.plugins || []),
-          // React in one chunk, unless the app's config or one of its plugins splits chunks.
-          ...(islandsMode && isReactRenderer(config.renderer)
-            ? [createFarmIslandsReactChunkPlugin()]
-            : []),
+          // Small shared chunks copied into their readers, and React in one chunk in islands mode,
+          // unless the app's config or one of its plugins splits chunks.
+          createFarmClientChunksPlugin({
+            inlineCommonChunks: platform === "web",
+            islandsReact: islandsMode && isReactRenderer(config.renderer),
+          }),
           farmServerOnlyEntriesPlugin({ platform, distDir: config.distDir || ".farm" }),
           farmNavigationPlugin(config.renderer),
           farmDocsClientConfigPlugin(
@@ -10659,10 +10661,13 @@ const FARM_ACTION_REFERENCE_PATTERN = /"\\$":"a"|name="\\$F_REF_/;
 // A server tree in a document's markup: the payload a page or layout root rebuilds from.
 const FARM_SERVER_TREE_PATTERN = /<script type="f\\/tree"/;
 
+// The entry's own code, when the entry chunk is a stub that runs it, loads at the entry script's
+// priority. The other preloads are low, so they don't hold back the first paint's CSS and fonts.
 function renderFarmClientModulePreload(index) {
+  const entryCode = farmClientModulePreloads.entryCode;
   return '\\n  <link rel="modulepreload" href="/' +
     escapeFarmHtmlAttribute(farmClientModulePreloads.files[index]) +
-    '" fetchpriority="low">';
+    (entryCode && entryCode.includes(index) ? '">' : '" fetchpriority="low">');
 }
 
 // The manifest indexes of the modules a document's hydrating page and its markup
