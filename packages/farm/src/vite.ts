@@ -171,6 +171,7 @@ import {
 } from "./utils/client-component";
 import { type FarmSourceSnapshotStore, withFarmSourceSnapshotOf } from "./utils/source-snapshot";
 import {
+  bindPackageClientBoundaryCache,
   dropLatestPackageClientBoundaryCache,
   resolvePackageClientBoundaryCacheFile,
 } from "./utils/package-client-boundary-cache";
@@ -593,7 +594,7 @@ function createFarmServerPrebundleConfig(bundledPackages: readonly FarmServerBun
 
 /** What the `farm` plugin shares with Farm's other plugins about package inspections. */
 interface FarmPackageInspectionPluginApi {
-  /** Runs `operation` (synchronous) with the latest dev plan's package inspections. */
+  /** Runs `operation` (synchronous) with the latest dev plan's or the build's package inspections. */
   inspectPackages<T>(operation: () => T): T;
 }
 
@@ -2157,9 +2158,13 @@ export function farmPlugin(
   const getProgrammaticClientRoutes = () =>
     options.programmaticClientRoutes ?? farmApp?.getRouteManager().getProgrammaticClientRoutes();
 
+  // A build creates this plugin inside its package inspection scope, which its hooks run outside.
+  const inBuildPackageCache = bindPackageClientBoundaryCache();
   const inspectPackages = <T>(operation: () => T): T => {
     const routeManager = farmApp?.getRouteManager();
-    return routeManager ? routeManager.inspectPackages(operation) : operation();
+    return inBuildPackageCache(() =>
+      routeManager ? routeManager.inspectPackages(operation) : operation(),
+    );
   };
 
   // A workspace package's source or a linked package: Node resolution from there may not reach
@@ -5706,11 +5711,8 @@ export { manifest };
                 isFarmPackageClientBoundary(file, specifier, projectRoot),
             });
           // Each module that imports a package would otherwise read the package's whole entry graph.
-          const routeManager = farmApp?.getRouteManager();
           const source = code;
-          const referenced = routeManager
-            ? routeManager.inspectPackages(() => rewritePackageImports(source))
-            : rewritePackageImports(source);
+          const referenced = inspectPackages(() => rewritePackageImports(source));
           if (referenced !== null) {
             code = referenced;
             rewrotePackageImports = true;
