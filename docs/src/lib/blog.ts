@@ -277,10 +277,32 @@ export const polyrouteBetaSections = [
   ["limits-of-the-beta", "Limits of the beta"],
 ] as const satisfies BlogSections;
 
+export const serverFnToolsPost: BlogPost = {
+  href: "/blog/server-functions-as-mcp-tools",
+  title: "Your server functions are already MCP tools.",
+  description:
+    "Give a server function a tool name and list it once. An agent then calls the same schema, middleware, and handler as your form, and Farm keeps the defaults safe.",
+  ...AUTHOR,
+  date: "Nov 2026",
+  dateTime: "2026-11-29",
+  category: "Engineering",
+};
+
+export const serverFnToolsSections = [
+  ["why-a-second-server-drifts", "The problem", "Why a second server drifts"],
+  ["give-the-function-a-tool-name", "Tool name", "Give the function a tool name"],
+  ["what-the-agent-sees-when-a-call-fails", "Failures", "What the agent sees when a call fails"],
+  ["what-an-agent-cannot-do", "Defaults", "What an agent can't do"],
+  ["see-what-agents-did", "Observe", "See what agents did"],
+  ["limits", "Limits"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
 /** Every post. The index features the first and lists the rest. */
 // The index features the first entry, so the 0.2 preview stays pinned above newer posts.
 export const posts: readonly { post: BlogPost; sections: BlogSections }[] = [
   { post: releasePreviewPost, sections: releasePreviewSections },
+  { post: serverFnToolsPost, sections: serverFnToolsSections },
   { post: polyrouteBetaPost, sections: polyrouteBetaSections },
   { post: durableAgentsPost, sections: durableAgentsSections },
   { post: rendererPost, sections: rendererSections },

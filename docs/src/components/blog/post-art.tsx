@@ -11,6 +11,7 @@ import {
   polyrouteBetaPost,
   releasePreviewPost,
   rendererPost,
+  serverFnToolsPost,
 } from "../../lib/blog";
 
 /**
@@ -27,6 +28,23 @@ export interface PostArt {
 }
 
 export const POST_ART: Record<string, PostArt> = {
+  [serverFnToolsPost.href]: {
+    heading: (
+      <>
+        Your server functions <span>are already MCP tools.</span>
+      </>
+    ),
+    header: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="server-fn-tool" />
+      </div>
+    ),
+    card: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="server-fn-tool" />
+      </div>
+    ),
+  },
   [polyrouteBetaPost.href]: {
     heading: (
       <>

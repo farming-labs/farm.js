@@ -35,7 +35,8 @@ export type FigureKind =
   | "polyroute-languages"
   | "islands-flight"
   | "compiler-click"
-  | "durable-refund";
+  | "durable-refund"
+  | "server-fn-tool";
 export type IconKey =
   | "stripe"
   | "cloudflare"
@@ -3315,6 +3316,97 @@ const durableRefund: FigureSpec = {
   },
 };
 
+// One server function, two callers. The ticket form calls openTicket through the action transport
+// and an MCP client calls it as open_ticket. Both runs pass the same schema, middleware and handler,
+// and only the agent's call shows up in Farm Infra as a tool call.
+const SF = { form: 0.2, submit: 0.9, saved: 1.6, agent: 2.3, call: 2.9, done: 3.6 };
+
+const serverFnTool: FigureSpec = {
+  duration: SF.done + PULSE + 0.6,
+  stage: { w: 760, h: 288 },
+  label:
+    "A ticket form and an MCP client both call the openTicket server function. Each call passes the same input schema, the withAccount middleware, which reads the form's cookie or the agent's token, and the handler. The form's call opens T-101, the agent's call opens T-102, and Farm Infra records the agent's call as an open_ticket tool call",
+  panels: [
+    { id: "form", x: 16, y: 16, w: 212, h: 112, title: "Ticket form" },
+    { id: "agent", x: 16, y: 160, w: 212, h: 112, title: "MCP client" },
+    { id: "fn", x: 268, y: 16, w: 220, h: 256, title: "openTicket" },
+    { id: "tickets", x: 528, y: 16, w: 216, h: 112, title: "Tickets" },
+    { id: "infra", x: 528, y: 160, w: 216, h: 112, title: "Farm Infra" },
+  ],
+  wires: {
+    submit: [
+      [228, 72],
+      [268, 72],
+    ],
+    call: [
+      [228, 216],
+      [268, 216],
+    ],
+    save: [
+      [488, 72],
+      [528, 72],
+    ],
+    report: [
+      [488, 216],
+      [528, 216],
+    ],
+  },
+  frame: (t) => {
+    const at = (beat: number) => beat + PULSE;
+    const agentRun = t >= at(SF.call);
+    const handled = agentRun ? t >= SF.done : t >= SF.saved;
+    return {
+      slots: {
+        form:
+          maSub("ada@example.com", t, SF.form) +
+          maSub("Refund for order 123", t, SF.form + 0.15, GREY) +
+          until(t, SF.submit, at(SF.saved), "sending", "T-101 opened"),
+        "form:meta": t < SF.form ? "" : "browser",
+        agent:
+          maSub("tools/call open_ticket", t, SF.agent) +
+          maSub("grace@example.com", t, SF.agent + 0.15, GREY) +
+          until(t, SF.call, at(SF.done), "sending", "T-102 opened"),
+        "agent:meta": t < SF.agent ? "" : "bearer token",
+        fn:
+          pageRow("caller", agentRun ? "MCP" : "form", GREY, t, at(SF.submit)) +
+          pageRow("input schema", "valid", GREEN, t, at(SF.submit) + 0.15) +
+          pageRow("withAccount", agentRun ? "token" : "cookie", GREEN, t, at(SF.submit) + 0.3) +
+          pageRow(
+            "handler",
+            handled ? (agentRun ? "T-102" : "T-101") : spinner(t),
+            handled ? GREEN : GREY,
+            t,
+            at(SF.submit) + 0.45,
+          ) +
+          maSub("one pipeline for both", t, at(SF.done), GREY),
+        "fn:meta": t < at(SF.submit) ? "" : "server function",
+        tickets:
+          pageRow("T-101", "form", GREY, t, at(SF.saved)) +
+          pageRow("T-102", "MCP", GREY, t, at(SF.done)),
+        "tickets:meta": "",
+        infra:
+          maSub("open_ticket", t, at(SF.done)) +
+          maSub("success", t, at(SF.done) + 0.15, GREEN) +
+          maSub("arguments &middot; result", t, at(SF.done) + 0.3, GREY),
+        "infra:meta": t < at(SF.done) ? "" : "tool call",
+      },
+      wires: {
+        submit: wire(t, 0.4, [[SF.submit], [SF.saved, false]]),
+        call: wire(t, SF.call - 0.4, [[SF.call], [SF.done, false]]),
+        save: wire(t, SF.saved - 0.4, [[SF.saved], [SF.done]]),
+        report: wire(t, SF.done - 0.4, [[SF.done]]),
+      },
+      states: {
+        form: during(t, SF.submit, at(SF.saved)),
+        agent: t < SF.agent ? "dim" : during(t, SF.call, at(SF.done)),
+        fn: hotAfter(t, [SF.submit, SF.call]) ? "hot" : undefined,
+        tickets: hotAfter(t, [SF.saved, SF.done]) ? "hot" : undefined,
+        infra: t < at(SF.done) ? "dim" : hotAfter(t, [SF.done]) ? "hot" : undefined,
+      },
+    };
+  },
+};
+
 export const FIGURES: Record<FigureKind, FigureSpec> = {
   integration,
   agents,
@@ -3347,6 +3439,7 @@ export const FIGURES: Record<FigureKind, FigureSpec> = {
   "islands-flight": islandsFlight,
   "compiler-click": compilerClick,
   "durable-refund": durableRefund,
+  "server-fn-tool": serverFnTool,
 };
 
 // Build above request, in the order they happen; the rail is the build mounting the Go handler.
