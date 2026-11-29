@@ -22,6 +22,7 @@ import {
   traceFarmSourceReads,
   withFarmSourceSnapshotOf,
 } from "../utils/source-snapshot";
+import { ensureFarmPackageClientReference } from "../islands-package-references";
 import { isFarmPackageClientExport } from "../islands-react-server-exports";
 import { farmIslandContainersPlugin, farmPlugin } from "../vite";
 import {
@@ -1049,5 +1050,38 @@ describe("source snapshot", () => {
     expect(withFarmSourceSnapshotOf(store, () => ask(id))).toEqual(planned);
     // Both answers come from the plan's entries: the manifest is not read again.
     expect(reads.filter((file) => file === manifest)).toEqual([]);
+  });
+
+  it("checks a client reference file once in a plan, and again in the next plan", () => {
+    const { root } = createProject();
+    const reference = path.join(root, ".farm", "client-references", "ui-kit", "Button.tsx");
+    const readFileSync = fs.readFileSync;
+    let reads = 0;
+    vi.spyOn(fs, "readFileSync").mockImplementation(((
+      file: fs.PathOrFileDescriptor,
+      ...rest: []
+    ) => {
+      if (file === reference) reads++;
+      return readFileSync.call(fs, file, ...rest);
+    }) as typeof fs.readFileSync);
+    // Every route module that imports Button asks for its reference.
+    const plan = () =>
+      ["a", "b", "c"].map((route) =>
+        ensureFarmPackageClientReference(
+          root,
+          "ui-kit",
+          "Button",
+          path.join(root, "src/app", route, "page.tsx"),
+        ),
+      );
+    const store = new FarmSourceSnapshotStore(false);
+    expect(withFarmSourceSnapshot(plan, store)).toEqual([reference, reference, reference]);
+    expect(reads).toBe(1);
+
+    // A reference removed between plans is written again.
+    fs.rmSync(reference);
+    withFarmSourceSnapshot(plan, store);
+    expect(reads).toBe(2);
+    expect(fs.existsSync(reference)).toBe(true);
   });
 });
