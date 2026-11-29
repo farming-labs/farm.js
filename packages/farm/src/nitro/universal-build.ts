@@ -12367,6 +12367,10 @@ ${
       // In place for a page the adapter built with createHtmlResponse, so its HTML string stays.
       const bufferedDocsResponse = farmPreloadHeadersResponse(wrappedDocsResponse, (headers) => {
         headers.set("x-farm-preload-buffered", "1");
+        // The docs engine answers this URL with Markdown for an Accept that asks for it, so a
+        // shared cache keys the page on Accept. An adapter's page does not always say so, and
+        // only a page that is also an app route gets it from Markdown negotiation.
+        appendFarmVary(headers, "Accept");
       });
       return applyProductionMiddlewareHeaders(bufferedDocsResponse, middlewareHeaders);
     }
