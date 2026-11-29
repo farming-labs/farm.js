@@ -136,16 +136,20 @@ function parseRange(header, size) {
  * same module id, so its `h3`, `ufo` and `#nitro/virtual/*` imports resolve as Nitro's own do.
  * Only presets that serve public files from the server (`serveStatic`) import that handler.
  *
- * With `canonicalPages`, the handler first answers each page's other slash spelling with a 308 to
- * the canonical URL, keeping the query. It compares the exact request pathname, so the canonical
- * URL itself is always served.
+ * With `canonicalPages`, the prerendered pages, the handler first answers each page's other slash
+ * spelling with a 308 to the canonical URL, keeping the query. It compares the exact request
+ * pathname, so the canonical URL itself is always served. A request at a page's URL that asks for
+ * Markdown (`Accept` names `text/markdown` or `text/plain`, as on Vercel) skips the file, so the
+ * server negotiates it as it would for a page that renders on request. The file's HTML is sent
+ * with `Vary: Accept`, since that URL now answers either.
  */
 export function createNitroStaticRangePlugin(
   nitroPackageEntry: string,
   canonicalPages: readonly string[] = [],
 ): Rollup.Plugin {
-  const redirects = canonicalPages
-    .filter((url) => url !== "/" && !url.startsWith("//"))
+  const pages = [...new Set(canonicalPages.filter((url) => !url.startsWith("//")))];
+  const redirects = pages
+    .filter((url) => url !== "/")
     .map((url) => [url.endsWith("/") ? url.slice(0, -1) : url + "/", url]);
   const original = "?farm-static-handler";
   const handlerFile = path.join(path.dirname(nitroPackageEntry), "internal", "static.mjs");
@@ -166,15 +170,21 @@ export function createNitroStaticRangePlugin(
       handler(id) {
         const file = id.split("?", 1)[0];
         if (!handlerIds.has(toPosix(file))) return null;
-        if (redirects.length && !id.endsWith(original)) {
+        if (pages.length && !id.endsWith(original)) {
           // Nitro matches route rules without the trailing slash. Match the actual URL before
           // its file handler tries both the directory and its index.
           return `import serve from ${JSON.stringify(toPosix(file) + original)};
 const redirects = new Map(${JSON.stringify(redirects)});
+const pages = new Set(${JSON.stringify(pages)});
+const MARKDOWN_ACCEPT = /text\\/(?:markdown|plain)/i;
 export default function(event) {
   const url = new URL(event.req.url);
   const target = redirects.get(url.pathname);
   if (target !== undefined) return new Response(null, { status: 308, headers: { Location: target + url.search } });
+  if (pages.has(url.pathname)) {
+    if (MARKDOWN_ACCEPT.test(event.req.headers.get("accept") || "")) return;
+    event.res.headers.append("Vary", "Accept");
+  }
   return serve(event);
 }`;
         }
