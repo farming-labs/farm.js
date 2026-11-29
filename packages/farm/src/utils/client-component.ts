@@ -708,6 +708,17 @@ function isAsyncLocalDeclaration(tokens: readonly ModuleSourceToken[], name: str
   return false;
 }
 
+/**
+ * `parseClientModuleMetadata` for a module a route imports. Every route that reaches the module
+ * parses the same content, a workspace package's client entry included, so it is parsed once a plan.
+ */
+function parseImportedModuleMetadata(content: string | null): Readonly<ParsedClientModuleMetadata> {
+  if (!content) return parseClientModuleMetadata(content, false);
+  return memoizeInFarmSourceSnapshot("imported-module-metadata", content, () =>
+    parseClientModuleMetadata(content, false),
+  );
+}
+
 /** `inspectIslandExport` is true for the route's own page or layout, at `sourcePath`. */
 function parseClientModuleMetadata(
   content: string | null,
@@ -1347,9 +1358,21 @@ function exportListNames(content: string): string[] {
   return names;
 }
 
-function getStaticImportBindings(content: string | null): Map<string, string[]> {
+const NO_IMPORT_BINDINGS: ReadonlyMap<string, readonly string[]> = new Map();
+
+/**
+ * The local names `content`'s static imports bind, by specifier. Every route that reaches a module
+ * asks again, so the answer is kept for the plan, as the module's tokens are.
+ */
+function getStaticImportBindings(content: string | null): ReadonlyMap<string, readonly string[]> {
+  if (!content) return NO_IMPORT_BINDINGS;
+  return memoizeInFarmSourceSnapshot("import-bindings", content, () =>
+    scanStaticImportBindings(content),
+  );
+}
+
+function scanStaticImportBindings(content: string): Map<string, string[]> {
   const bindings = new Map<string, string[]>();
-  if (!content) return bindings;
   const tokens = tokenizeModuleSource(content);
 
   for (let index = 0; index < tokens.length; index++) {
@@ -1449,7 +1472,7 @@ const PARSER_SENSITIVE_FLOW_HINTS: Record<string, string> = {
  */
 function findParserSensitiveJsxContainer(
   content: string | null,
-  localBindings: string[],
+  localBindings: readonly string[],
 ): string | undefined {
   if (!content || localBindings.length === 0) return undefined;
   const names = new Set(localBindings);
@@ -1499,7 +1522,7 @@ function findParserSensitiveJsxContainer(
   return undefined;
 }
 
-function countStaticJsxUses(content: string | null, localBindings: string[]): number {
+function countStaticJsxUses(content: string | null, localBindings: readonly string[]): number {
   if (!content || localBindings.length === 0) return 0;
   const names = new Set(localBindings);
   const tokens = tokenizeModuleSource(content);
@@ -1657,7 +1680,10 @@ function getClientRenderingHelpers(
  * no browser-visible diagnostic. String and number children serialize fine and
  * are deliberately not flagged.
  */
-function passesElementValuedProps(content: string | null, localBindings: string[]): boolean {
+function passesElementValuedProps(
+  content: string | null,
+  localBindings: readonly string[],
+): boolean {
   if (!content || localBindings.length === 0) return false;
   const names = new Set(localBindings);
   const tokens = tokenizeModuleSource(content);
@@ -1697,7 +1723,10 @@ function passesElementValuedProps(content: string | null, localBindings: string[
 }
 
 /** Whether every element of these bindings closes itself and takes no element-valued prop. */
-function rendersOnlyLeafElements(content: string | null, localBindings: string[]): boolean {
+function rendersOnlyLeafElements(
+  content: string | null,
+  localBindings: readonly string[],
+): boolean {
   if (!content) return false;
   const names = new Set(localBindings);
   const tokens = tokenizeModuleSource(content);
@@ -1717,7 +1746,10 @@ function rendersOnlyLeafElements(content: string | null, localBindings: string[]
   return true;
 }
 
-function hasDynamicJsxCardinality(content: string | null, localBindings: string[]): boolean {
+function hasDynamicJsxCardinality(
+  content: string | null,
+  localBindings: readonly string[],
+): boolean {
   if (!content || localBindings.length === 0) return false;
   const clientBindings = new Set(localBindings);
   const tokens = tokenizeModuleSource(content);
@@ -1820,7 +1852,7 @@ function collectIsolatedClientBoundaries(
     if (visiting.has(moduleSourcePath)) return 0;
     visiting.add(moduleSourcePath);
     const content = readModuleCode(moduleSourcePath);
-    const parsed = parseClientModuleMetadata(content, false);
+    const parsed = parseImportedModuleMetadata(content);
 
     if (parsed.isClientComponent) {
       if (!isIsolatableClientBoundarySource(content)) {
@@ -2081,7 +2113,7 @@ function inspectClientModuleMetadata(
 function farmWorkspaceServerEntry(entry: string): string | null {
   const real = realpathOrSelf(entry);
   if (real.split(path.sep).includes("node_modules")) return null;
-  if (parseClientModuleMetadata(readIfExists(real), false).isClientComponent) return null;
+  if (parseImportedModuleMetadata(readIfExists(real)).isClientComponent) return null;
   return real;
 }
 
@@ -2158,7 +2190,7 @@ function traversePackageClientBoundary(
   visited.add(resolvedPath);
   trace?.visit(resolvedPath);
   const content = readIfExists(resolvedPath);
-  const parsed = parseClientModuleMetadata(content, false);
+  const parsed = parseImportedModuleMetadata(content);
   let importsClientBoundary = false;
   let importedIslandStrategy: FarmIslandStrategy | null = null;
 

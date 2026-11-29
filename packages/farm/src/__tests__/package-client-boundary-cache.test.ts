@@ -22,6 +22,7 @@ import {
   traceFarmSourceReads,
   withFarmSourceSnapshotOf,
 } from "../utils/source-snapshot";
+import { ensureFarmPackageClientReference } from "../islands-package-references";
 import { isFarmPackageClientExport } from "../islands-react-server-exports";
 import { farmIslandContainersPlugin, farmPlugin } from "../vite";
 import {
@@ -756,6 +757,86 @@ describe("incremental dev replans", () => {
     expect(reads).toContain(path.join(root, "src", "app", "about", "page.tsx"));
     expect(routeManager).toBeDefined();
   });
+
+  it("parses a workspace package's entry once in a plan, however many routes import it", async () => {
+    const entry = "// linked-ui\nexport function Badge() { return null; }\n";
+    const plan = async (routes: string[]) => {
+      const { root } = createProject();
+      const ui = path.join(root, "workspace", "linked-ui");
+      writeFiles(root, {
+        "workspace/linked-ui/package.json": JSON.stringify({
+          name: "linked-ui",
+          main: "./index.js",
+        }),
+        "workspace/linked-ui/index.js": entry,
+        ...Object.fromEntries(
+          routes.map((route) => [
+            `src/app/${route}/page.tsx`,
+            'import { Badge } from "linked-ui";\nexport default function Page() { return <Badge />; }\n',
+          ]),
+        ),
+      });
+      fs.symlinkSync(ui, path.join(root, "node_modules", "linked-ui"), "junction");
+      const config = await resolveConfig(
+        { root, srcDir: "src", experimental: { serverComponents: { mode: "islands" } } },
+        "development",
+      );
+      const routeManager = new RouteManager(config);
+      await routeManager.discoverRoutes();
+      // Parsing a module's client metadata starts by trimming its source.
+      const trimStart = String.prototype.trimStart;
+      let parses = 0;
+      vi.spyOn(String.prototype, "trimStart").mockImplementation(function (this: string) {
+        if (String(this) === entry) parses++;
+        return trimStart.call(this);
+      });
+      routeManager.generateClientManifest(root);
+      vi.restoreAllMocks();
+      return parses;
+    };
+    const one = await plan(["a"]);
+    const three = await plan(["a", "b", "c"]);
+    expect(one).toBeGreaterThan(0);
+    expect(three).toBe(one);
+  });
+
+  it("reads a shared module's import bindings once in a plan, however many routes reach it", async () => {
+    const plan = async (routes: string[]) => {
+      const { root } = createProject();
+      writeFiles(root, {
+        "src/components/shared-widget.tsx":
+          '"use client";\nexport function SharedWidget() { return null; }\n',
+        "src/components/shared-panel.tsx":
+          'import { SharedWidget } from "./shared-widget";\nexport function SharedPanel() { return <SharedWidget />; }\n',
+        ...Object.fromEntries(
+          routes.map((route) => [
+            `src/app/${route}/page.tsx`,
+            'import { SharedPanel } from "../../components/shared-panel";\nexport default function Page() { return <SharedPanel />; }\n',
+          ]),
+        ),
+      });
+      const config = await resolveConfig(
+        { root, srcDir: "src", experimental: { serverComponents: { mode: "islands" } } },
+        "development",
+      );
+      const routeManager = new RouteManager(config);
+      await routeManager.discoverRoutes();
+      // Reading a module's import bindings collects each specifier's names from a set.
+      const from = Array.from;
+      let reads = 0;
+      vi.spyOn(Array, "from").mockImplementation(((...args: Parameters<typeof Array.from>) => {
+        if (args[0] instanceof Set && args[0].has("SharedWidget")) reads++;
+        return from.apply(Array, args);
+      }) as typeof Array.from);
+      routeManager.generateClientManifest(root);
+      vi.restoreAllMocks();
+      return reads;
+    };
+    const one = await plan(["a"]);
+    const three = await plan(["a", "b", "c"]);
+    expect(one).toBeGreaterThan(0);
+    expect(three).toBe(one);
+  });
 });
 
 describe("source snapshot", () => {
@@ -969,6 +1050,39 @@ describe("source snapshot", () => {
     expect(withFarmSourceSnapshotOf(store, () => ask(id))).toEqual(planned);
     // Both answers come from the plan's entries: the manifest is not read again.
     expect(reads.filter((file) => file === manifest)).toEqual([]);
+  });
+
+  it("checks a client reference file once in a plan, and again in the next plan", () => {
+    const { root } = createProject();
+    const reference = path.join(root, ".farm", "client-references", "ui-kit", "Button.tsx");
+    const readFileSync = fs.readFileSync;
+    let reads = 0;
+    vi.spyOn(fs, "readFileSync").mockImplementation(((
+      file: fs.PathOrFileDescriptor,
+      ...rest: []
+    ) => {
+      if (file === reference) reads++;
+      return readFileSync.call(fs, file, ...rest);
+    }) as typeof fs.readFileSync);
+    // Every route module that imports Button asks for its reference.
+    const plan = () =>
+      ["a", "b", "c"].map((route) =>
+        ensureFarmPackageClientReference(
+          root,
+          "ui-kit",
+          "Button",
+          path.join(root, "src/app", route, "page.tsx"),
+        ),
+      );
+    const store = new FarmSourceSnapshotStore(false);
+    expect(withFarmSourceSnapshot(plan, store)).toEqual([reference, reference, reference]);
+    expect(reads).toBe(1);
+
+    // A reference removed between plans is written again.
+    fs.rmSync(reference);
+    withFarmSourceSnapshot(plan, store);
+    expect(reads).toBe(2);
+    expect(fs.existsSync(reference)).toBe(true);
   });
 
   it("traces a package export once in a plan, however many route directories import it", () => {
