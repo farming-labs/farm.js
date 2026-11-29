@@ -3,6 +3,8 @@ title: "Making your site agent-native"
 description: "Four layers an agent meets at your origin, and the two most sites never reach."
 ---
 
+export const dynamic = "force-static";
+
 # Making your site agent-native
 
 KinfeMichael Tariku · Nov 2026

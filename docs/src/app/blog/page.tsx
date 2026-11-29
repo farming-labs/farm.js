@@ -6,6 +6,8 @@ import { POST_ART } from "../../components/blog/post-art";
 import { IndexedLabel } from "../../components/site-chrome";
 import { posts } from "../../lib/blog";
 
+export const dynamic = "force-static";
+
 export const metadata = {
   openGraph: { title: "Blog — Farm.js", url: "/blog" },
   title: "Blog — Farm.js",

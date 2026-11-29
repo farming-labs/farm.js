@@ -3,6 +3,8 @@ title: "Farm.js 0.2 preview. From an API route to a native screen."
 description: "What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm Infra."
 ---
 
+export const dynamic = "force-static";
+
 # Farm.js 0.2 preview. From an API route to a native screen.
 
 KinfeMichael Tariku · Nov 2026

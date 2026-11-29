@@ -21,6 +21,9 @@ export default defineConfig({
   mdx: {
     components: "./src/markdown-components.tsx",
   },
+  // The homepage has no page.md, so its Markdown copy is converted from the rendered HTML on
+  // each request. Let the CDN keep a public page's copy; a private page's copy stays private.
+  md: { cache: 300 },
   // The config is imported by the production server. Keep the docs compiler
   // in vite.config.ts so a cold start never requires Vite or its plugins.
   docs: {

@@ -3,6 +3,8 @@ title: "Privacy"
 description: "What farmjs.dev collects, where it goes, and how to reach Farming Labs about it: hosting, analytics, the agent-ready check, the waitlist, and Farm.js CLI telemetry."
 ---
 
+export const dynamic = "force-static";
+
 # Privacy
 
 This page describes what farmjs.dev, the Farm.js website and documentation run by [Farming Labs](https://farming-labs.dev), collects when you visit it and when you use its tools. It is written from the site's source code, which is public in the [`docs/`](https://github.com/farming-labs/farm.js/tree/main/docs) folder of the Farm.js repository. Last updated November 21, 2026.

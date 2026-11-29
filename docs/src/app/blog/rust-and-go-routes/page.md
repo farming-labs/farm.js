@@ -3,6 +3,8 @@ title: "Rust and Go API routes are in public beta"
 description: "Farm now serves route.rs and route.go next to route.ts through the experimental Polyroute plugin. How to try it, how it works, what the numbers say, and what the beta does not do yet."
 ---
 
+export const dynamic = "force-static";
+
 # Rust and Go API routes are in public beta
 
 KinfeMichael Tariku · Nov 2026

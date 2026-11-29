@@ -3,6 +3,8 @@ title: "Build your own renderer, build your own full-stack framework"
 description: "How to plug any UI library into Farm, one piece at a time: a descriptor, three small modules, a few hooks, islands, and two ways to use a component library. The working example is farming-labs/leaf."
 ---
 
+export const dynamic = "force-static";
+
 # Build your own renderer, build your own full-stack framework
 
 KinfeMichael Tariku · Nov 2026

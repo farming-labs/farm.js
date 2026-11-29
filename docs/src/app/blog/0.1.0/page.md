@@ -3,6 +3,8 @@ title: "Farm.js v0.1.0: Stable, Integrated, and Agent-Native"
 description: "Our first stable release. Built for apps and agents."
 ---
 
+export const dynamic = "force-static";
+
 # Farm.js v0.1.0: Stable, Integrated, and Agent-Native
 
 KinfeMichael Tariku · Oct 2026

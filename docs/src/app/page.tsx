@@ -85,6 +85,8 @@ const homepageTitle = "Farm.js - The framework for the web and agents";
 const homepageDescription =
   "Farm.js is the full-stack framework for the web and agents: apps are agent-ready by default and run any agent runtime you bring. Built on Vite and Nitro.";
 
+export const dynamic = "force-static";
+
 export const metadata = {
   metadataBase: "https://farmjs.dev",
   title: homepageTitle,
