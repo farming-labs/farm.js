@@ -23,7 +23,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { FarmPlugin, FarmPluginRuntimeAfterEvent } from "../plugin";
 import { validateIntegrationRequestOrigin } from "../integration-request-security";
 import {
-  _classifyFarmMCPSession,
+  _classifyFarmMCPClient,
   _farmMCPClientSession,
   _isFarmMCPRequest,
   classifyFarmAgent,
@@ -455,7 +455,10 @@ interface State {
 interface RequestMetadata {
   id: string;
   agent: FarmClientIdentity;
-  /** For an MCP client's `initialize`: the session ID naming it, once the body is read. */
+  /**
+   * For an MCP request that can name its client: settles once the body is read and `agent`
+   * names the client, with the session ID to answer an `initialize` with.
+   */
   mcpSession: Promise<string | undefined> | undefined;
   /** Read from the request as it arrived, before a handler can rewrite it. */
   path: string | undefined;
@@ -472,28 +475,43 @@ function beginRequest(
   route: object | undefined,
   waitUntil: (promise: Promise<unknown>) => void,
 ): RequestMetadata {
-  return {
+  const metadata: RequestMetadata = {
     id: uuid(),
     agent: classifyFarmClient(request),
-    mcpSession: readMCPClientSession(request),
+    mcpSession: undefined,
     path: requestPath(request),
     route,
     completed: false,
     waitUntil,
   };
+  metadata.mcpSession = readMCPClient(request)?.then((client) => {
+    if (!client) return undefined;
+    metadata.agent = client.agent;
+    return client.session;
+  });
+  return metadata;
 }
 
-/** An `initialize` is a few hundred bytes; a larger body isn't read. */
+/** A request that names its client is a few hundred bytes; a larger body isn't read. */
 const MAX_MCP_BODY = 64 * 1024;
+/** The first MCP revision without `initialize`, whose requests each name their client. */
+const STATELESS_MCP_VERSION = "2026-07-28";
+const CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo";
 
 /**
- * An MCP client names itself only in `initialize`, and Farm's MCP servers are stateless, so a
- * later tool call can't say which client made it. Reads the client's name from a clone of an
- * `initialize` POST while the server answers; see withMCPClientSession and rfcs/0009.
+ * Reads the client's name from a clone of an MCP POST while the server answers. Until MCP
+ * 2026-07-28 a client names itself only in `initialize`, so a later tool call to Farm's
+ * stateless servers carries the session ID Farm answered with (see withMCPClientSession and
+ * rfcs/0009). From 2026-07-28 on, each request names its client in `_meta`. A 2025 request
+ * after `initialize` names nothing, so its body isn't read.
  */
-function readMCPClientSession(request: Request): Promise<string | undefined> | undefined {
+function readMCPClient(
+  request: Request,
+): Promise<{ agent: FarmClientIdentity; session?: string } | undefined> | undefined {
+  const version = request.headers.get("mcp-protocol-version");
   if (
     request.headers.has("mcp-session-id") ||
+    (version !== null && version < STATELESS_MCP_VERSION) ||
     !_isFarmMCPRequest(request) ||
     !request.body ||
     request.bodyUsed ||
@@ -507,10 +525,12 @@ function readMCPClientSession(request: Request): Promise<string | undefined> | u
   } catch {
     return undefined;
   }
-  return readMCPInitialize(body).catch(() => undefined);
+  return readMCPClientInfo(body).catch(() => undefined);
 }
 
-async function readMCPInitialize(body: ReadableStream<Uint8Array>): Promise<string | undefined> {
+async function readMCPClientInfo(
+  body: ReadableStream<Uint8Array>,
+): Promise<{ agent: FarmClientIdentity; session?: string } | undefined> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let text = "";
@@ -525,10 +545,18 @@ async function readMCPInitialize(body: ReadableStream<Uint8Array>): Promise<stri
     reader.cancel().catch(() => {});
   }
   const parsed: unknown = JSON.parse(text + decoder.decode());
-  const initialize = (Array.isArray(parsed) ? parsed : [parsed]).find(
-    (message) => message?.method === "initialize",
-  ) as { params?: { clientInfo?: { name?: unknown } } } | undefined;
-  return _farmMCPClientSession(initialize?.params?.clientInfo?.name);
+  for (const message of Array.isArray(parsed) ? parsed : [parsed]) {
+    const { method, params } = (message ?? {}) as {
+      method?: unknown;
+      params?: { clientInfo?: { name?: unknown }; _meta?: Record<string, { name?: unknown }> };
+    };
+    const name =
+      method === "initialize" ? params?.clientInfo?.name : params?._meta?.[CLIENT_INFO_META]?.name;
+    const agent = _classifyFarmMCPClient(name);
+    if (!agent) continue;
+    return method === "initialize" ? { agent, session: _farmMCPClientSession(name) } : { agent };
+  }
+  return undefined;
 }
 
 /**
@@ -542,8 +570,6 @@ async function withMCPClientSession(
 ): Promise<Response | undefined> {
   const session = await metadata.mcpSession;
   if (!session || !response.ok || response.headers.has("mcp-session-id")) return undefined;
-  // The initialize request names its client too, as the calls after it will.
-  metadata.agent = _classifyFarmMCPSession(session) ?? metadata.agent;
   const headers = new Headers(response.headers);
   headers.set("Mcp-Session-Id", session);
   return new Response(response.body, {
@@ -815,6 +841,20 @@ export function _farmWebMCPReportsEnabled(plugins: readonly unknown[] | undefine
   });
 }
 
+/** Sends a tool call once the request's body has named its client, if it can. */
+function reportToolCall(
+  exporter: ReturnType<typeof createFarmInfraAnalyticsExporter>,
+  metadata: RequestMetadata,
+  event: { tool: string; outcome: "success" | "error"; durationMs: number },
+  options: FarmInfraAnalyticsExporterOptions,
+): Promise<unknown> {
+  const report = () => {
+    exporter.enqueue(toolEvent(metadata, event, options.toolPayloads !== false));
+    return exporter.flush();
+  };
+  return metadata.mcpSession ? metadata.mcpSession.then(report) : report();
+}
+
 /** The runtime plugin for already-resolved options, for servers with a plugin runtime. */
 export function farmInfraAnalyticsPlugin(
   options: FarmInfraAnalyticsExporterOptions,
@@ -865,8 +905,7 @@ export function farmInfraAnalyticsPlugin(
             const metadata = context.requestContext.get<RequestMetadata>(request, contextKey);
             // Streaming MCP transports can return their HTTP Response before the tool finishes.
             if (!metadata) return;
-            exporter.enqueue(toolEvent(metadata, event, options.toolPayloads !== false));
-            metadata.waitUntil(exporter.flush());
+            metadata.waitUntil(reportToolCall(exporter, metadata, event, options));
           },
           { unfiltered: true },
         );
@@ -948,8 +987,7 @@ export function farmInfraAnalyticsRecorder(
       if (!isToolEvent(event)) return;
       const metadata = requests.getStore();
       if (!metadata) return;
-      exporter.enqueue(toolEvent(metadata, event, options.toolPayloads !== false));
-      metadata.waitUntil(exporter.flush());
+      metadata.waitUntil(reportToolCall(exporter, metadata, event, options));
     },
     { unfiltered: true },
   );
