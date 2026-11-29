@@ -133,6 +133,8 @@ test("docs version picker keeps the page across release lines", async ({ page })
 
   await expect(page).toHaveURL(/\/docs\/0\.1\/routing$/);
   await expect(page).toHaveTitle(/Farm\.js 0\.1 Docs/);
+  await expect(page.locator("#file-routes")).toBeVisible();
+  await expect(page.getByText("Page module missing")).toHaveCount(0);
   await expect(picker.locator("summary")).toHaveAttribute("aria-label", /^Docs version: v0\.1/);
   await expect(page.locator('#nd-sidebar a[data-active="true"]')).toHaveAttribute(
     "href",
@@ -153,6 +155,14 @@ test("docs version picker keeps the page across release lines", async ({ page })
   await expect(current).toHaveAttribute("href", "/docs/routing");
   await current.click();
   await expect(page).toHaveURL(/\/docs\/routing$/);
+  await expect(page.locator("#file-routes")).toBeVisible();
+
+  // A second trip into 0.1 must render the page too, not only the sidebar.
+  await picker.locator("summary").click();
+  await picker.getByRole("link", { name: /^v0\.1/ }).click();
+  await expect(page).toHaveURL(/\/docs\/0\.1\/routing$/);
+  await expect(page.locator("#file-routes")).toBeVisible();
+  await expect(page.getByText("Page module missing")).toHaveCount(0);
   expect(browserErrors).toEqual([]);
 });
 
@@ -172,6 +182,7 @@ test("docs version picker opens and links each line without JavaScript", async (
     await v01.click();
     await expect(page).toHaveURL(/\/docs\/0\.1$/);
     await expect(picker.locator("summary")).toHaveAttribute("aria-label", /^Docs version: v0\.1/);
+    await expect(page.getByText("Page module missing")).toHaveCount(0);
   } finally {
     await context.close();
   }
