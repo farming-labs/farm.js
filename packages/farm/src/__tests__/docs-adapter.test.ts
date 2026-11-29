@@ -10,6 +10,7 @@ import {
   createFarmDocsAdapterHandler,
   hasFarmDocsRuntimeAdapter,
   listFarmDocsAdapterPages,
+  listFarmDocsAdapterRoutes,
   listFarmDocsPagePaths,
 } from "../docs/adapter";
 import { assertFarmDocsAdapterRenderer } from "../docs/adapter-descriptor";
@@ -70,6 +71,25 @@ function createMultiRootDocs(): FarmDocsResolvedConfig {
   };
 }
 
+/** An app with `fake-docs-adapter/server` in its node_modules, built from `serverSource`. */
+async function createFakeAdapter(serverSource: string): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "farm-docs-adapter-"));
+  tempDirs.push(root);
+  const adapterDir = path.join(root, "node_modules", "fake-docs-adapter");
+  await mkdir(adapterDir, { recursive: true });
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "app" }));
+  await writeFile(
+    path.join(adapterDir, "package.json"),
+    JSON.stringify({
+      name: "fake-docs-adapter",
+      type: "module",
+      exports: { "./server": "./server.js" },
+    }),
+  );
+  await writeFile(path.join(adapterDir, "server.js"), serverSource);
+  return root;
+}
+
 describe("Farm docs runtime adapters", () => {
   it("lists the pages of every docs root for prerendering", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "farm-docs-adapter-roots-pages-"));
@@ -103,6 +123,37 @@ describe("Farm docs runtime adapters", () => {
       "/pinboard/docs",
       "/pinboard/docs/guide",
     ]);
+  });
+
+  it("lists the paths every docs root answers, for a static 404 page", async () => {
+    const root = await createFakeAdapter(
+      `export function listFarmDocsRoutes(config) {
+  const base = "/" + String(config.entry).replace(/^\\/+/, "");
+  return { prefixes: [base, "/mcp"], paths: ["/llms.txt"] };
+}`,
+    );
+    const docs = createMultiRootDocs();
+    docs.adapter = { ...docs.adapter!, server: "fake-docs-adapter/server" };
+
+    expect(await listFarmDocsAdapterRoutes(docs, { root })).toEqual({
+      paths: ["/llms.txt"],
+      prefixes: ["/docs", "/mcp", "/statewire/docs", "/pinboard/docs"],
+    });
+  });
+
+  it("lists no paths for an adapter that does not list them, and refuses relative ones", async () => {
+    const docs = createAdapterDocs();
+    docs.adapter = { ...docs.adapter!, server: "fake-docs-adapter/server" };
+
+    const older = await createFakeAdapter(`export function listFarmDocsPages() { return []; }`);
+    expect(await listFarmDocsAdapterRoutes(docs, { root: older })).toBeNull();
+
+    const relative = await createFakeAdapter(
+      `export function listFarmDocsRoutes() { return { prefixes: ["docs"] }; }`,
+    );
+    await expect(listFarmDocsAdapterRoutes(docs, { root: relative })).rejects.toThrow(
+      /listed routes that are not absolute paths/,
+    );
   });
 
   it("lists the published pages from the renderer that serves them", async () => {

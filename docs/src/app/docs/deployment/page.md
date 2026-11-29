@@ -100,6 +100,50 @@ A page that middleware guards renders on request on every target. On Vercel, a m
 guards, so those pages prerender and the CDN serves them after the middleware lets a request
 through. See [Edge middleware on Vercel](/docs/middleware#edge-middleware-on-vercel).
 
+### Static 404 page on Vercel
+
+By default every URL that isn't a static file reaches the server function on Vercel, so a
+`/wp-login.php` probe or a stale link costs a function invocation just to answer `404`. With
+`experimental.staticNotFound`, the build renders the not-found page once and Vercel serves that
+file, with status `404`, to any URL no route could answer, as Next.js does:
+
+```ts
+export default defineConfig({
+  deploy: { target: "vercel" },
+  experimental: { staticNotFound: true },
+});
+```
+
+The build lists every path the server may answer, and those still reach it:
+
+- Pages, metadata files and images, and everything below `/api` and `api.basePath`.
+- Farm's own paths: `/_farm`, `/__farm`, `/.well-known`, `/mcp`, `/robots.txt`, `/sitemap.xml`,
+  `/llms.txt`, `/llms-full.txt`, `images.path`, the health paths, and the OpenAPI routes.
+- Whatever middleware folders and matchers, redirects, rewrites, integration routes, plugin
+  endpoints, Nitro handlers that plugins add, and the docs runtime may match.
+- Any `.md` URL, and any request asking for Markdown, so agents still get a Markdown `404`.
+
+When something may answer any path, the build keeps sending every URL to the server and logs why:
+
+```txt
+↪ Keeping missing URLs server-handled: experimental.staticNotFound is off because the rewrite source `/:path*` may match any path
+```
+
+That happens with `i18n`, with middleware (yours or an integration's) that has no path `matcher`,
+with a root `middleware.ts` whose `config.matcher` isn't literal, with a redirect or rewrite like
+`/:path*`, with a catch-all page at the root such as `[...slug]/page.tsx`, with a server plugin
+that runs on every request or a Nitro handler it adds for every path, with a docs entry of `/` or
+a docs adapter that doesn't list its paths, and with a not-found page that reads cookies, headers
+or its `pathname` prop. The option does nothing on other targets, with `renderer: false`, or in RSC mode.
+
+Known limits:
+
+- Farm Infra analytics doesn't count the misses Vercel answers from the file.
+- The file is the same for every URL, so a layout that prints the current path shows `/404.html`
+  on it.
+- The client loads its route table when the page starts, instead of when a link is first pointed
+  at.
+
 ## Preset showcase
 
 Use `deploy.target` when you want one config file to control the platform output. Farm maps that target to the Nitro preset, default output directory, and deploy command shape.
