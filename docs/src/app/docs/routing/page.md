@@ -227,6 +227,12 @@ export const generateStaticParams: GenerateStaticParams<"/users/[id]"> = async (
 ];
 ```
 
+The list is used only when the route renders statically: add `export const dynamic =
+"force-static";` (or a positive `revalidate`) to prerender one page per entry. Without it, the
+route still renders on each request. `farm build` names every route that exports a list and reads
+no request data (cookies, headers, search params) as eligible for static rendering. It doesn't
+change how the route renders, since imported code it can't inspect may still read the request.
+
 For an optional catch-all such as `/docs/[[...slug]]`, omit `slug` or return `slug: []` to
 generate the parent `/docs` page. Farm exposes that empty capture as `params.slug === ""`, the
 same value produced by request-time routing. JavaScript callers that return `{ slug: undefined }`
