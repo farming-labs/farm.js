@@ -181,10 +181,12 @@ export async function generateFarmArtifacts(options: GenerateFarmOptions = {}) {
     srcDir: resolvedConfig.srcDir,
     configPath: options.configPath,
     layers: resolvedConfig.layers,
+    storage: resolvedConfig.storage,
     plugins: resolvedConfig.plugins,
     extraRoutes,
     suppressLintOnLink: resolvedConfig.suppressLintOnLink,
     componentExtensions: resolvedConfig.renderer.componentExtensions,
+    renderer: resolvedConfig.renderer,
     i18nConfig: resolvedConfig.i18n,
     check: options.check,
   });

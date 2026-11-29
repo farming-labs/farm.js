@@ -6,6 +6,7 @@ import type { FarmConfig } from "../types";
 import {
   farmI18nClientBridgePlugin,
   farmIslandContainersPlugin,
+  farmNavigationPlugin,
   farmPlugin,
   farmServerOnlyEntriesPlugin,
 } from "../vite";
@@ -28,19 +29,24 @@ import {
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import fs from "fs";
 import path from "path";
+import { farmDevServerStylesheetsPlugin } from "./dev-styles";
 import {
   createRedirectsPlugin,
   createHeadersPlugin,
   createRewritesPlugin,
   createCompressionPlugin,
 } from "../plugins";
-import { createFarmInfraAnalyticsPlugin } from "../plugins/infra-analytics";
+import {
+  _farmWebMCPReportsEnabled,
+  createFarmInfraAnalyticsPlugin,
+} from "../plugins/infra-analytics";
 import {
   createFarmClientOptimizeDepsConfig,
   createFarmClientOptimizeDepsEntries,
   mergeFarmViteConfig,
 } from "./vite-config";
 import { FARM_VERSION } from "../version";
+import { hasPolyroutePlugin, isPolyrouteRouteFileName } from "../api/route-files";
 import { getFarmAppDirectories } from "../layers";
 import { createCliColors } from "../cli-colors";
 import { createFarmThemeCssPlugin } from "../theme/vite";
@@ -353,8 +359,15 @@ export async function createServer(
     pluginManager.addPlugins(resolvedConfig.plugins);
 
     // Only an app whose environment links it to a Farm Infra project gets this plugin.
+    // The Vite plugin gives it the route matcher for WebMCP reports once the routes are known.
     const infraAnalytics =
-      resolvedConfig.analytics !== false ? createFarmInfraAnalyticsPlugin() : null;
+      resolvedConfig.analytics !== false
+        ? createFarmInfraAnalyticsPlugin(
+            undefined,
+            undefined,
+            _farmWebMCPReportsEnabled(resolvedConfig.plugins) ? { webmcp: {} } : undefined,
+          )
+        : null;
     if (infraAnalytics) pluginManager.addPlugin(infraAnalytics);
 
     // Run config hooks
@@ -395,14 +408,33 @@ export async function createServer(
           root: projectRoot,
           css: shouldUseProjectPostcss ? undefined : { postcss: { plugins: [] } },
           plugins: [
+            {
+              name: "farm:experimental-polyroute-hmr",
+              applyToEnvironment: (env) =>
+                env.name === "ssr" && hasPolyroutePlugin(env.getTopLevelConfig().plugins),
+              hotUpdate({ type, file }) {
+                if (type !== "delete" || !isPolyrouteRouteFileName(path.basename(file))) return;
+                const mounted = getFarmAppDirectories(finalConfig).some((dir) => {
+                  const relative = path.relative(path.join(dir, "api"), file);
+                  return !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+                });
+                // Discovery removes the endpoint. The runner must not import the deleted entry again.
+                if (mounted) return [];
+              },
+            },
             farmDesktopDevGuardPlugin(finalConfig.basePath),
             createFarmThemeCssPlugin(finalConfig.theme, finalConfig.basePath),
             ...(tailwindVitePlugin ? [tailwindVitePlugin] : []),
             ...(rendererVitePlugins as any[]),
             ...reactRefreshPlugins,
             createDevDependencyStubsPlugin(),
+            farmDevServerStylesheetsPlugin(),
             farmI18nClientBridgePlugin(),
-            farmServerOnlyEntriesPlugin({ prebundleServerPackages: true }),
+            farmServerOnlyEntriesPlugin({
+              prebundleServerPackages: true,
+              distDir: resolvedConfig.distDir || ".farm",
+            }),
+            farmNavigationPlugin(finalConfig.renderer),
             farmIslandContainersPlugin(finalConfig),
             farmPlugin(finalConfig, pluginManager, deferredSetup),
             farmEnvironmentFunctionsPlugin(finalConfig),
@@ -423,6 +455,7 @@ export async function createServer(
             ...createFarmClientOptimizeDepsConfig(
               createFarmClientOptimizeDepsEntries(projectRoot, getFarmAppDirectories(finalConfig)),
               finalConfig.renderer,
+              projectRoot,
             ),
             exclude: [
               "@farm.js/core/server",

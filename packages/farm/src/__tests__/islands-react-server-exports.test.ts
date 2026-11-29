@@ -1,11 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ensureFarmInternalClientReference } from "../islands-package-references";
 import {
   findFarmClientOnlyImport,
   findFarmPackageManifest,
+  invalidateFarmClientOnlyScan,
   findFarmReactServerClientModules,
   isFarmClientExport,
   resolveFarmReactServerExport,
@@ -363,6 +364,99 @@ describe("react-server builds in islands mode", () => {
       const page = path.join(root, "src/page.tsx");
       expect(findFarmClientOnlyImport('import { b } from "boundary-kit";\n', page)).toBeNull();
       expect(findFarmClientOnlyImport('import { a } from "deep-kit";\n', page)).not.toBeNull();
+    });
+
+    describe("after a file changes", () => {
+      const clean = {
+        "node_modules/clean-kit/package.json": '{"name":"clean-kit","exports":"./index.js"}',
+        "node_modules/clean-kit/index.js": 'export { a } from "./a.js";\n',
+        "node_modules/clean-kit/a.js": "export const a = 1;\n",
+      };
+
+      // How many times a check reads `file` again (a walked file is read once per walk).
+      function readsDuring(file: string, check: () => unknown): number {
+        const stat = vi.spyOn(fs, "statSync");
+        try {
+          check();
+          return stat.mock.calls.filter(([target]) => String(target) === file).length;
+        } finally {
+          stat.mockRestore();
+        }
+      }
+
+      it("keeps the walked files when the change cannot alter what they reach", () => {
+        const root = project({
+          ...clean,
+          "src/page.tsx": "export default function Page() {}\n",
+          "src/styles.css": "body {}\n",
+          ".farm/client-references/x.tsx": '"use client";\n',
+        });
+        const leaf = path.join(root, "node_modules/clean-kit/a.js");
+        const check = () =>
+          findFarmClientOnlyImport(
+            'import { a } from "clean-kit";\n',
+            path.join(root, "src/page.tsx"),
+          );
+        expect(check()).toBeNull();
+        expect(readsDuring(leaf, check)).toBe(0);
+
+        // A page, a stylesheet and Farm's generated output are not files a walk reads.
+        for (const file of ["src/page.tsx", "src/styles.css", ".farm/client-references/x.tsx"]) {
+          invalidateFarmClientOnlyScan(path.join(root, file), "update");
+        }
+        expect(readsDuring(leaf, check)).toBe(0);
+
+        for (const [file, event] of [
+          ["node_modules/clean-kit/a.js", "update"],
+          ["node_modules/clean-kit/package.json", "update"],
+          ["src/new.tsx", "create"],
+          ["src/old.tsx", "delete"],
+        ] as const) {
+          invalidateFarmClientOnlyScan(path.join(root, file), event);
+          expect(readsDuring(leaf, check), `${event} ${file}`).toBeGreaterThan(0);
+        }
+        invalidateFarmClientOnlyScan();
+        expect(readsDuring(leaf, check)).toBeGreaterThan(0);
+      });
+
+      it("finds client-only once a walked file imports it", () => {
+        const root = project(clean);
+        const page = path.join(root, "src/page.tsx");
+        const leaf = path.join(root, "node_modules/clean-kit/a.js");
+        expect(findFarmClientOnlyImport('import { a } from "clean-kit";\n', page)).toBeNull();
+
+        fs.writeFileSync(leaf, 'import "client-only";\nexport const a = 1;\n');
+        invalidateFarmClientOnlyScan(leaf, "update");
+        expect(findFarmClientOnlyImport('import { a } from "clean-kit";\n', page)).toEqual({
+          specifier: "clean-kit",
+          chain: [path.join(root, "node_modules/clean-kit/index.js"), leaf],
+        });
+      });
+
+      it("knows a linked workspace package's file by either path", () => {
+        const root = project({
+          "packages/ui/package.json": '{"name":"ui","exports":"./index.js"}',
+          "packages/ui/index.js": 'export { a } from "./a.js";\n',
+          "packages/ui/a.js": "export const a = 1;\n",
+        });
+        fs.mkdirSync(path.join(root, "app/node_modules"), { recursive: true });
+        // Linked the way pnpm links a workspace package.
+        fs.symlinkSync(
+          path.join(root, "packages/ui"),
+          path.join(root, "app/node_modules/ui"),
+          "junction",
+        );
+        const leaf = path.join(root, "packages/ui/a.js");
+        const check = () =>
+          findFarmClientOnlyImport('import { a } from "ui";\n', path.join(root, "app/page.tsx"));
+        expect(check()).toBeNull();
+
+        for (const file of [leaf, path.join(root, "app/node_modules/ui/a.js")]) {
+          expect(readsDuring(leaf, check)).toBe(0);
+          invalidateFarmClientOnlyScan(file, "update");
+          expect(readsDuring(leaf, check), file).toBeGreaterThan(0);
+        }
+      });
     });
   });
 });

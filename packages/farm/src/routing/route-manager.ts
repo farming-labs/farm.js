@@ -51,7 +51,7 @@ import {
   resolveFarmMdxComponentsModulePath,
   resolveMdxConfig,
 } from "../app-markdown";
-import { realpathSync } from "fs";
+import fs from "fs";
 import path from "path";
 import type { ViteDevServer } from "vite";
 import { toFileModuleUrl } from "../utils/file-module";
@@ -65,15 +65,15 @@ import {
   getClientModuleMetadata,
   isFarmClientModulePlanUnchanged,
   resolveFarmIsolatedClientHydrationMode,
-  traceFarmSourceReads,
+  traceFarmSourceReadGroups,
   withFarmSourceSnapshot,
   type ClientModuleHydrationPlan,
   type IsolatedClientBoundaryReference,
 } from "../utils/client-component";
-import { getIntegrationProviders } from "../integrations";
+import { getIntegrationProviders, providerSupportsIslands } from "../integrations";
 import type { MetadataImageKind } from "../metadata";
 import type { FarmIslandStrategy } from "../island";
-import type { FarmServerRendererRuntime } from "../renderer";
+import type { FarmRendererServerModule } from "../renderer";
 import { createFarmRouteRenderPlan, type FarmRouteRenderPlan } from "../navigation/render-plan";
 import { getFarmSourceRoots, type FarmSourceRoot } from "../layers";
 import {
@@ -119,6 +119,9 @@ import {
   type FarmRenderer,
 } from "../renderer";
 import type { ApplicationMetadataRouteKind } from "../metadata-route";
+import { resolveFarmRendererRoutes } from "./renderer-routes";
+import { setFarmRendererHydrationScope } from "../utils/renderer-hydration";
+import type { FarmRendererHydration } from "../renderer";
 import {
   AmbiguousRouteError,
   assertUniqueRouteParameters,
@@ -282,6 +285,22 @@ function compareRouteEntries(left: RouteEntry, right: RouteEntry): number {
 const PLAN_SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/;
 const NODE_MODULES_SEGMENT = `${path.sep}node_modules${path.sep}`;
 
+/** `<...>/node_modules/<name>` or `<...>/node_modules/@scope/<name>` for a file below `start`. */
+function getInstalledPackageDirectory(file: string, start: number): string {
+  let end = file.indexOf(path.sep, start);
+  if (end !== -1 && file[start] === "@") end = file.indexOf(path.sep, end + 1);
+  return end === -1 ? file : file.slice(0, end);
+}
+
+function realPathOutsideNodeModules(target: string): string | null {
+  try {
+    const real = fs.realpathSync(target);
+    return real.includes(NODE_MODULES_SEGMENT) ? null : real;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Manages route discovery and matching for the Farm.js application
  */
@@ -301,8 +320,18 @@ export class RouteManager {
   private programmaticPages: Map<string, ProgrammaticPageRoute> = new Map();
   private programmaticLayouts: Map<string, ProgrammaticLayoutRoute> = new Map();
   private programmaticClientRoutes: ProgrammaticClientRoutes = mergeProgrammaticClientRoutes([]);
+  // The not-found page a renderer's `routes()` found: undefined when the renderer has no route
+  // rules, so Farm's own `not-found` lookup applies.
+  private rendererNotFoundPath: string | null | undefined;
+  // The hydration settings each route rule returned, by file.
+  private rendererRouteHydration = new Map<string, FarmRendererHydration>();
+  private disposeRendererHydration: () => void = () => {};
+  // The directories a renderer's route rules scan, and the files they mapped, absolute with `/`
+  // separators.
+  private rendererRouteDirs: string[] = [];
+  private rendererRouteModules = new Set<string>();
   private discovery: Promise<void> = Promise.resolve();
-  private rendererRuntime?: FarmServerRendererRuntime;
+  private rendererRuntime?: FarmRendererServerModule;
   private viteServer?: ViteDevServer;
   private packageClientBoundaryCacheFile?: string;
   private clientManifestCache?: {
@@ -328,7 +357,12 @@ export class RouteManager {
   // read, so a production build can tell whether a route module's plan still holds.
   private planStamps = new Map<string, string>();
   private sourceChangeTracking = false;
-  private linkedSources = new Map<string, string | null>();
+  // planSourcePath of each file a plan read.
+  private planSources = new Map<string, string | null>();
+  // The watched paths of the files in a list a plan read whole (a cached package inspection's).
+  private planGroupSources = new WeakMap<readonly string[], string[]>();
+  // Whether each package directory under `node_modules` a plan read from links to a workspace.
+  private linkedPackages = new Map<string, boolean>();
   // What the plans read, parsed and resolved, kept between dev plans while the files are unchanged.
   private sourceSnapshot?: FarmSourceSnapshotStore;
   // Source files edited since the last plan; null when the next plan must recompute every module.
@@ -342,7 +376,7 @@ export class RouteManager {
     if (viteServer) trackProgrammaticRouteSources();
   }
 
-  setRendererRuntime(rendererRuntime: FarmServerRendererRuntime): void {
+  setRendererRuntime(rendererRuntime: FarmRendererServerModule): void {
     this.rendererRuntime = rendererRuntime;
   }
 
@@ -375,9 +409,74 @@ export class RouteManager {
         this.programmaticPages = next.programmaticPages;
         this.programmaticLayouts = next.programmaticLayouts;
         this.programmaticClientRoutes = next.programmaticClientRoutes;
+        this.rendererNotFoundPath = next.rendererNotFoundPath;
+        this.rendererRouteHydration = next.rendererRouteHydration;
+        this.rendererRouteDirs = next.rendererRouteDirs;
+        this.rendererRouteModules = next.rendererRouteModules;
+        this.recordRendererHydration();
       });
     this.discovery = discovery;
     return discovery;
+  }
+
+  /**
+   * Hands the client-module reader the renderer's hydration levels for this scan's pages and
+   * layouts (`hydration` and route rules on the renderer descriptor).
+   */
+  private recordRendererHydration(): void {
+    this.disposeRendererHydration();
+    const renderer = this.config.renderer;
+    const routeModules: Array<{
+      modulePath: string;
+      kind: "page" | "layout";
+      hydration?: FarmRendererHydration;
+    }> = [];
+    for (const [kind, entries] of [
+      ["page", this.routes.values()],
+      ["layout", this.layouts.values()],
+    ] as const) {
+      for (const entry of entries) {
+        if (entry.source === "programmatic") continue;
+        routeModules.push({
+          modulePath: entry.modulePath,
+          kind,
+          hydration: this.rendererRouteHydration.get(entry.modulePath),
+        });
+      }
+    }
+    this.disposeRendererHydration = setFarmRendererHydrationScope(
+      getFarmSourceRoots(this.config).map((source) => source.root),
+      renderer,
+      routeModules,
+    );
+  }
+
+  /**
+   * The not-found page a renderer's `routes()` mapped, null when it mapped none, or undefined when
+   * the renderer has no route rules and Farm looks for `src/app/not-found.*` itself.
+   */
+  getRendererNotFoundPath(): string | null | undefined {
+    return this.rendererNotFoundPath;
+  }
+
+  /**
+   * Whether `file` is under a directory a renderer's route rules scan, where adding or removing a
+   * file can change the routes.
+   */
+  isRendererRouteFile(file: string): boolean {
+    if (this.rendererRouteDirs.length === 0) return false;
+    const normalized = file.replace(/\\/g, "/");
+    return this.rendererRouteDirs.some((dir) => normalized.startsWith(`${dir}/`));
+  }
+
+  /**
+   * Whether `file` is a page, layout, loading, error or not-found file a renderer's route rules
+   * mapped, where an edit can change what the route renders or whether it hydrates.
+   */
+  isRendererRouteModule(file: string): boolean {
+    return (
+      this.rendererRouteModules.size > 0 && this.rendererRouteModules.has(file.replace(/\\/g, "/"))
+    );
   }
 
   /** Fill this manager's empty route tables. Only a fresh manager made by discoverRoutes runs it. */
@@ -858,7 +957,9 @@ export class RouteManager {
     }
     this.editedSources = null;
     this.sourceSnapshot?.clear();
-    this.linkedSources.clear();
+    this.planSources.clear();
+    this.planGroupSources = new WeakMap();
+    this.linkedPackages.clear();
   }
 
   /**
@@ -888,7 +989,7 @@ export class RouteManager {
     if (previous && edited && ![...edited].some((file) => previous.files.has(file))) {
       return { ...previous.plan };
     }
-    const { result, files } = traceFarmSourceReads(compute);
+    const { result, files, groups } = traceFarmSourceReadGroups(compute);
     // Installed packages do not change while the dev server runs (an install restarts it or
     // changes a package.json, which replans everything), and an icon barrel alone is thousands of
     // files per route module, so only source files are kept.
@@ -896,6 +997,9 @@ export class RouteManager {
     for (const file of files) {
       const source = this.planSourcePath(file);
       if (source) sources.add(source);
+    }
+    for (const group of groups) {
+      for (const source of this.planGroupSourcePaths(group)) sources.add(source);
     }
     if (!this.sourceChangeTracking) {
       for (const source of sources) {
@@ -932,21 +1036,45 @@ export class RouteManager {
   }
 
   /**
+   * planSourcePath of each file in `group`, a list every route module that imports one package
+   * reads whole, mapped once per list instead of once per route module.
+   */
+  private planGroupSourcePaths(group: readonly string[]): string[] {
+    let sources = this.planGroupSources.get(group);
+    if (!sources) {
+      sources = [];
+      for (const file of group) {
+        const source = this.planSourcePath(file);
+        if (source) sources.push(source);
+      }
+      this.planGroupSources.set(group, sources);
+    }
+    return sources;
+  }
+
+  /**
    * The path the watcher reports for a file a plan read: itself, or the real path of a workspace
    * package's source read through its `node_modules` link. Null for an installed package's file.
+   * Package managers link whole package directories, so one realpath of the directory rules out an
+   * installed package; a plan reads thousands of files of an icon package.
    */
   private planSourcePath(file: string): string | null {
-    if (!file.includes(NODE_MODULES_SEGMENT)) return file;
-    let source = this.linkedSources.get(file);
-    if (source === undefined) {
-      try {
-        const real = realpathSync(file);
-        source = real.includes(NODE_MODULES_SEGMENT) ? null : real;
-      } catch {
-        source = null;
+    // Every route module that imports a package reads the same files of it, so each file is
+    // answered once: a replan after an edit to a shared component maps them again for each route.
+    let source = this.planSources.get(file);
+    if (source !== undefined) return source;
+    source = file;
+    const index = file.lastIndexOf(NODE_MODULES_SEGMENT);
+    if (index !== -1) {
+      const directory = getInstalledPackageDirectory(file, index + NODE_MODULES_SEGMENT.length);
+      let linked = this.linkedPackages.get(directory);
+      if (linked === undefined) {
+        linked = realPathOutsideNodeModules(directory) !== null;
+        this.linkedPackages.set(directory, linked);
       }
-      this.linkedSources.set(file, source);
+      source = linked ? realPathOutsideNodeModules(file) : null;
     }
+    this.planSources.set(file, source);
     return source;
   }
 
@@ -983,7 +1111,7 @@ export class RouteManager {
       (provider) => provider.component || provider.type === "clerk",
     );
     const unsupportedIntegrationProvider = integrationProviders.find(
-      (provider) => provider.supportsIsolatedHydration !== true,
+      (provider) => !providerSupportsIslands(provider),
     );
     if (
       this.config.experimental?.isolatedClientHydration === "enabled" &&
@@ -991,7 +1119,7 @@ export class RouteManager {
       unsupportedIntegrationProvider
     ) {
       logger.warn(
-        `[Farm.js] isolated hydration kept route-wide because integration provider "${unsupportedIntegrationProvider.name}" does not declare supportsIsolatedHydration: true.`,
+        `[Farm.js] Client components hydrate with their route, not as islands, because integration provider "${unsupportedIntegrationProvider.name}" doesn't declare \`islands: true\`.`,
       );
     }
     const isolatedMode = resolveFarmIsolatedClientHydrationMode(
@@ -1355,6 +1483,7 @@ export class RouteManager {
                 : undefined,
             }),
           config: mdxConfig,
+          renderer: isReactRenderer(this.config.renderer) ? undefined : this.rendererRuntime,
         });
       }
 
@@ -1428,11 +1557,54 @@ export class RouteManager {
       (extension) => extension.slice(1),
     );
     const componentGlob = componentExtensions.join(",");
-    const pageFiles = await safeGlobFiles(`**/page.{${componentGlob},md,mdx}`, appDir);
+    // A renderer's route rules name the page, layout, loading and error files, and the URL each
+    // one serves. Route parsing reads each as Farm's folders would name it (`blog/[slug]/page.leaf`)
+    // while its module path stays the file itself.
+    const rendererRoutes = await resolveFarmRendererRoutes({
+      renderer: this.config.renderer,
+      root: source.root,
+      srcDir: source.srcDir,
+    });
+    const routeModulePaths = new Map<string, string>();
+    const modulePathOf = (file: string) => routeModulePaths.get(file) ?? path.join(appDir, file);
+    const rendererFiles = (kind: "page" | "layout" | "loading" | "error") =>
+      (rendererRoutes?.entries ?? [])
+        .filter((entry) => entry.kind === kind)
+        .map((entry) => {
+          routeModulePaths.set(entry.routeFile, entry.modulePath);
+          if (entry.hydration.hydrate !== undefined || entry.hydration.strategy !== undefined) {
+            this.rendererRouteHydration.set(entry.modulePath, entry.hydration);
+          }
+          return entry.routeFile;
+        });
+    if (rendererRoutes) {
+      this.rendererRouteDirs.push(rendererRoutes.dir.replace(/\\/g, "/"));
+      for (const entry of rendererRoutes.entries) {
+        this.rendererRouteModules.add(entry.modulePath.replace(/\\/g, "/"));
+      }
+      const notFound = rendererRoutes.entries.find((entry) => entry.kind === "not-found");
+      // A later source root (the app over its layers) replaces an earlier one's page.
+      if (notFound || this.rendererNotFoundPath === undefined) {
+        this.rendererNotFoundPath = notFound?.modulePath ?? null;
+      }
+    }
+    // Named slots stay in src/app's folders either way.
+    const pageFiles = rendererRoutes
+      ? [
+          ...rendererFiles("page"),
+          ...(await safeGlobFiles(`**/@*/**/page.{${componentGlob},md,mdx}`, appDir)),
+        ]
+      : await safeGlobFiles(`**/page.{${componentGlob},md,mdx}`, appDir);
     const slotDefaultFiles = await safeGlobFiles(`**/@*/**/default.{${componentGlob}}`, appDir);
-    const layoutFiles = await safeGlobFiles(`**/layout.{${componentGlob}}`, appDir);
-    const loadingFiles = await safeGlobFiles(`**/loading.{${componentGlob}}`, appDir);
-    const errorFiles = await safeGlobFiles(`**/error.{${componentGlob}}`, appDir);
+    const layoutFiles = rendererRoutes
+      ? rendererFiles("layout")
+      : await safeGlobFiles(`**/layout.{${componentGlob}}`, appDir);
+    const loadingFiles = rendererRoutes
+      ? rendererFiles("loading")
+      : await safeGlobFiles(`**/loading.{${componentGlob}}`, appDir);
+    const errorFiles = rendererRoutes
+      ? rendererFiles("error")
+      : await safeGlobFiles(`**/error.{${componentGlob}}`, appDir);
     const metadataImageFiles = await safeGlobFiles(
       `**/{opengraph-image,twitter-image}.{${componentGlob},png,jpg,jpeg,gif,webp}`,
       appDir,
@@ -1469,14 +1641,14 @@ export class RouteManager {
       if (componentFiles.length > 1) {
         throw new Error(
           `Duplicate page route "${pattern}". Found ${componentFiles
-            .map((file) => path.join(appDir, file))
+            .map(modulePathOf)
             .join(" and ")}.`,
         );
       }
       if (markdownFiles.length > 1) {
         throw new Error(
           `Duplicate markdown representation for page route "${pattern}". Found ${markdownFiles
-            .map((file) => path.join(appDir, file))
+            .map(modulePathOf)
             .join(" and ")}.`,
         );
       }
@@ -1486,7 +1658,7 @@ export class RouteManager {
       const primaryFile = componentFile || markdownFile;
       if (!primaryFile) continue;
 
-      const modulePath = path.join(appDir, primaryFile);
+      const modulePath = modulePathOf(primaryFile);
       const existing = this.routes.get(pattern);
       if (existing?.sourceRoot === source.root) {
         throw new Error(
@@ -1498,7 +1670,7 @@ export class RouteManager {
         modulePath,
         ...(markdownFile
           ? {
-              markdownSourcePath: path.join(appDir, markdownFile),
+              markdownSourcePath: modulePathOf(markdownFile),
             }
           : {}),
         pattern,
@@ -1515,7 +1687,7 @@ export class RouteManager {
     ] as const) {
       for (const file of files) {
         const route = parseRoutePath(file);
-        const modulePath = path.join(appDir, file);
+        const modulePath = modulePathOf(file);
         // Keyed by directory: `(auth)/layout.tsx` and `layout.tsx` share the URL "/".
         const pattern = createRouteDirectoryPattern(route);
         const existing = target.get(pattern);
@@ -1896,10 +2068,8 @@ export class RouteManager {
     | undefined {
     const docs = this.config.docs;
     if (!docs || typeof docs !== "object" || !docs.enabled) return undefined;
-    // The docs runtime answers its paths before page routes: Farm's built-in renderer always,
-    // an adapter when the app renders with React.
-    const usesAdapter = Boolean(docs.adapter && docs.adapter.server && docs.adapter.react);
-    if (usesAdapter && !isReactRenderer(this.config.renderer)) return undefined;
+    // The docs runtime answers its paths before page routes, Farm's built-in renderer and an
+    // adapter alike: config resolution stops an adapter whose UI the app's renderer cannot run.
     const entry = `/${String(docs.entry || "docs").replace(/^\/+|\/+$/g, "")}`;
     return {
       owns: (routePath) =>
@@ -2158,7 +2328,7 @@ async function safeGlobFiles(pattern: string, cwd: string): Promise<string[]> {
 
 function toRealPath(filePath: string): string {
   try {
-    return realpathSync(filePath);
+    return fs.realpathSync(filePath);
   } catch {
     return filePath;
   }

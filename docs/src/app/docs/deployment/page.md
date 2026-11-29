@@ -238,9 +238,11 @@ pnpm build
 HOST=0.0.0.0 PORT=3000 pnpm start
 ```
 
-`farm start` is equivalent for the `node` target and adds `--port`/`--host` flags plus clear errors when the configured target has no local server. It runs through the `farm` CLI, which is a devDependency, so on hosts that remove devDependencies before starting the app, use the `node` command instead. New starters use it as their `start` script.
+`farm start` is equivalent for the `node` target and adds `--port`/`--host` flags plus clear errors when the configured target has no local server. After a build, `farm start` reads the target and output directory from `.farm/start.json` and runs the server in its own process. Keep that manifest with custom output directories when moving a build. Older builds use config-based output discovery. Production dotenv files and host environment variables still apply. It runs through the `farm` CLI, which is a devDependency, so on hosts that remove devDependencies before starting the app, use the `node` command instead. New starters use it as their `start` script.
 
 For a VPS, run the same start command behind nginx, Caddy, systemd, or a process manager such as PM2. Environment variables should be provided by the host at runtime, not committed into the bundle.
+
+The Node server sends static files itself, compressed when the app is built. Every public file of 1 KB or more that compresses well (scripts, stylesheets, HTML, JSON, SVG) gets a gzip copy. Client scripts and stylesheets also get a brotli copy at brotli's top quality, about 12% smaller than gzip for the [payload benchmark](https://github.com/farming-labs/farm.js/tree/main/benchmarks/server-components-payload)'s scripts. The server picks a copy from the browser's `Accept-Encoding`. A `.gz` or `.br` file the app ships in `public/` beside its original is kept. The other targets leave static compression to the platform's CDN. A build with the `rsc` server components engine gets the gzip copies but no brotli copies yet.
 
 The server sets `NODE_ENV=production` when the environment leaves it unset, as `next start` does, so packages that read it at runtime agree with the browser bundle. A value the host sets wins.
 
@@ -333,6 +335,8 @@ farm build --preset my-company-preset
 ```
 
 For built-in Nitro presets, the generated output follows Nitro's provider shape. For custom presets, Farm passes the preset name through to Nitro, so the preset must be installed or otherwise resolvable by Nitro in the project.
+
+A `bun` build writes the same gzip and brotli copies of its static files as a `node` build, and the Bun server picks one from the browser's `Accept-Encoding`.
 
 ### Nitro version compatibility
 

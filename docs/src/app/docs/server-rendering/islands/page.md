@@ -62,6 +62,9 @@ lets the browser give `useId` the ids in the HTML. The full contract is islx's
   components hydrated. A value that refers to itself arrives with the same cycle, through a
   promise or stream too. A plain function fails the render with an error that names the component
   and the prop.
+- **MDX.** The client components an MDX file imports are islands too, whether a page imports the
+  file or loads it with `import()`, as a content collection does. Farm reads the file's `import`
+  and `export` blocks for them, not its frontmatter or its fenced code examples.
 - **Tables, selects, SVG and lists.** A client component that renders a row, an option, a shape or
   a list item directly inside its parent makes that parent (the whole `<table>`, `<select>`,
   `<svg>` or `<ul>`) the island, since `<f-island>` cannot sit between them. The parent's server
@@ -69,15 +72,32 @@ lets the browser give `useId` the ids in the HTML. The full contract is islx's
   React Server Components'.
 - **Browser.** Farm's client entry hands every `<f-island>` to islx's hydration runtime, which
   imports the island's module when its strategy is due and hydrates it in place. A page whose
-  islands all wait loads a 1.7 KB boot script instead of the runtime.
+  islands all wait loads a 2.4 KB boot script instead of the runtime. Once the page has loaded and
+  the browser is idle, the boot script fetches the runtime's entry and the router without running
+  them, so a first tap waits for its page alone (a connection that asks to save data skips this).
+  When the page first needs the runtime, the boot script runs it and fetches what comes next with
+  it: the router when a link starts it, and the modules of a layout that hydrates as one root when
+  another interaction inside it does. They arrive in one round trip instead of one after another.
+  A link clicked before the runtime runs has its page requested with the click, so the page and
+  the runtime travel together and the router renders the response once it runs. A `Link` that
+  prefetches has its page requested as soon as it is pressed, a tap's length before the click;
+  any other link waits for the click, since its page may change something on the server. That first
+  response carries every island value the page needs, including ones the current page already
+  has. The next page renders before React DOM and islx arrive: they load beside it and hydrate its
+  islands, which hold a click until then.
 - **Layouts.** A layout that needs one React root (a client provider around the pages) renders as
   an islx server tree: the browser rebuilds it from the HTML, so its module stays on the server,
   and a navigation keeps the provider's state. The pages below it, Markdown pages included, join
   that tree, so every client component on them reads the provider, one that declares a deferred
-  `island` strategy too: it hydrates with the layout instead of waiting.
+  `island` strategy too: it hydrates with the layout instead of waiting. Until the layout hydrates,
+  a navigation swaps the next page's HTML in, as for a page without one, and the layout keeps
+  waiting for its strategy. Once it has hydrated, navigations render in its root.
 - **Actions.** `"use server"` functions compile to islx action references. A form posts its action
   without a page load, or without JavaScript, and the page refreshes with its islands' state kept,
   including islands in Suspense content that streams in after the page.
+  The browser sends action calls one at a time, in the order it receives them. A server query
+  that calls a server function uses the same queue and refreshes the page when the call succeeds.
+  A redirect returned by an action navigates to its destination instead.
   An action called from a client component can return elements, promises and streams, as under
   RSC: elements render on the server, and promises and streams settle in the browser after the
   call returns. Its arguments and result can refer to themselves, through a promise or stream in
@@ -89,6 +109,8 @@ lets the browser give `useId` the ids in the HTML. The full contract is islx's
 - **Navigation.** A navigation fetches the page's HTML, streamed, with only the layouts the
   browser does not keep, and hydrates the islands it brings. A kept layout still runs on the
   server, so a guard in it (`redirect()`, `notFound()`, an auth check) decides the navigation.
+  When a page request returns an HTTP redirect, the browser follows it with a full document
+  navigation. This also handles redirect chains that end on another origin.
   The build skips that run for a layout that cannot decide a request: one whose modules, followed
   through every import, never throw, await, read `headers()`, `cookies()` or another
   per-request value, and import no package besides React and `Link`.
@@ -99,44 +121,77 @@ lets the browser give `useId` the ids in the HTML. The full contract is islx's
 same or less everywhere else.** These are the numbers for one app built in both modes
 (`benchmarks/server-components-payload`), each cell `"rsc"` then `"islands"`.
 
-| Measure                    | Docs page       | Shop page      | Blog post      |
-| -------------------------- | --------------- | -------------- | -------------- |
-| First-load JavaScript      | 70.9 to 1.7 KB  | 70.9 to 1.7 KB | 70.9 to 1.7 KB |
-| HTML document              | 16.3 to 16.0 KB | 5.5 to 5.8 KB  | 17.9 to 9.0 KB |
-| Data per navigation        | 12.0 to 2.6 KB  | 3.8 to 1.9 KB  | 10.8 to 9.1 KB |
-| First-load main thread     | 154 to 86 ms    | 145 to 72 ms   | 211 to 96 ms   |
-| Navigation until painted   | 45 to 46 ms     | 45 to 45 ms    | 71 to 68 ms    |
-| Server requests per second | 441 to 470      | 628 to 628     | 56 to 426      |
+| Measure                    | Docs page       | Shop page       | Blog post       | Guide post      |
+| -------------------------- | --------------- | --------------- | --------------- | --------------- |
+| First-load JavaScript      | 71.0 to 27.6 KB | 71.0 to 27.6 KB | 71.0 to 27.6 KB | 71.0 to 27.6 KB |
+| HTML document              | 16.3 to 16.2 KB | 5.5 to 5.9 KB   | 17.9 to 9.1 KB  | 18.0 to 9.5 KB  |
+| Data per navigation        | 12.0 to 2.7 KB  | 3.8 to 4.4 KB   | 10.8 to 9.2 KB  | 10.9 to 9.6 KB  |
+| First-load main thread     | 168 to 87 ms    | 162 to 80 ms    | 216 to 106 ms   | 216 to 105 ms   |
+| First navigation           | 85 to 38 ms     | 87 to 47 ms     | 139 to 67 ms    | 134 to 77 ms    |
+| First tap, 150 ms latency  | 199 to 102 ms   | 198 to 109 ms   | 232 to 137 ms   | 237 to 139 ms   |
+| First tap, at 1.6 Mbit/s   | 265 to 119 ms   | 217 to 139 ms   | 281 to 180 ms   | 282 to 189 ms   |
+| Navigation until painted   | 44 to 45 ms     | 43 to 44 ms     | 76 to 71 ms     | 73 to 77 ms     |
+| Server requests per second | 246 to 256      | 564 to 701      | 31 to 224       | 52 to 176       |
 
-Sizes are brotli at quality 5. Times are medians with Chrome at 4x CPU throttling. Requests per
-second are the median of 8 rounds alternating between the modes, on one Node process. Measured
-2026-11-17 on an Apple M1 with other work running: times at commit `cb949b16a` with the prefetch fix
-of [#2961](https://github.com/farming-labs/farm.js/pull/2961), sizes at `310cdfe5e` with the first
-navigation of a layout that has not hydrated yet carrying only the next page's payload.
+A guide post is a blog post under a layout that hydrates as one root around a client theme
+provider. Sizes are brotli at quality 5. Times are medians with Chrome at 4x CPU throttling; the
+first navigation is the first click after a cold visit, with the pointer on the link for 100 ms,
+over an emulated network that adds 50 ms to every response. The first tap is that click made as
+an 80 ms tap, with 150 ms added to every response, with unlimited bandwidth or at 1.6 Mbit/s. Both
+are served over HTTP/2 and compressed as a CDN would (`first-navigation.mjs`); navigation paint is
+from a server on the same machine.
+Requests per second are the median of 8 rounds alternating between the modes, on one Node process.
+Measured 2026-11-20 on an Apple M1 with other work running (load average 11 to 20): times at
+commit `33b402362` (Farm 0.1.77, islx 0.0.25), sizes, first navigations and first taps on
+2026-11-22 (load average 7 to 71), once a layout that hydrates as one root kept waiting through a
+navigation, and sizes again that day once a navigation named the island values the page holds
+before islx loads. Sizes and first taps at 1.6 Mbit/s once more that day (load average 3 to 5),
+once React loaded with React DOM, and the JavaScript of ten navigations once React DOM and islx
+waited for an island that is due. First-load JavaScript and first taps at 1.6 Mbit/s again on
+2026-11-23 (load average 3 to 4), once the boot script fetched the runtime's entry and router while
+the page was idle, and first-load JavaScript and both first taps again that day (load average 4 to 5) once a `Link`'s page was requested on its press.
 
-- **First load.** 41 times less JavaScript and about half the main-thread work, because these pages'
-  client components wait for a click.
-- **Navigation data.** A fifth of the data on docs pages, half on shop pages, and
-  slightly less on blog posts. A navigation carries the page as islx HTML (or its server tree,
-  under a layout that hydrates) and leaves out the layouts and values the browser already holds.
+- **First load.** 2.4 KB of JavaScript runs instead of 71.0 KB, with about half the main-thread
+  work, because these pages' client components wait for a click. Once the page is idle the boot
+  script fetches the runtime's entry and router, 25.3 KB, without running them.
+- **Navigation data.** A fifth of the data on docs pages, and slightly less on blog and guide
+  posts. A navigation carries the page as islx HTML and leaves out the layouts and values the
+  browser already holds. Under a layout that hydrates as one root, once the layout has hydrated, it
+  carries only the page's server tree: half of RSC's data on shop pages.
 - **Navigation on the server.** A docs navigation renders in 0.58 ms against 0.66 to 0.69 ms for
   RSC's `.rsc` request (medians of 1,495 interleaved requests, uncompressed), and sends 7.3 KB
   instead of 37.3 KB. The build skips the run of kept layouts that cannot decide a request.
-- **Server.** 7% more requests per second on docs pages, the same on shop pages, and 7.6 times more
-  on a long blog post, where Flight serializes every token.
-- **Navigation paint.** Within a millisecond of `"rsc"` on docs and shop pages, and 3 ms sooner on
-  blog posts.
+- **Server.** 4% more requests per second on docs pages, 24% more on shop pages, 7.2 times more on
+  a long blog post, where Flight serializes every token, and 3.4 times more on a guide post.
+- **Navigation paint.** After the first navigation, within a millisecond of `"rsc"` on docs and shop
+  pages, 5 ms sooner on blog posts and 4 ms later on guide posts.
 
 Where islands mode does not win:
 
-- **The runtime still has to arrive.** It is about 92 KB, and it loads on the first navigation or
-  interaction, so a visitor who navigates has downloaded more JavaScript in total than with
-  `"rsc"`. The savings are in what a visit pays before the page can be used.
+- **The runtime still has to arrive.** It is about 95 KB. The entry and router load on the first
+  navigation or interaction, and React, React DOM and islx, three quarters of it, once a client
+  component renders or hydrates: an island when its trigger fires, not a navigation to it. A visit
+  that only navigates loads about 27 KB in ten pages, but a visitor who interacts has downloaded
+  more JavaScript in total than with `"rsc"`. The savings are in what a visit pays before the page
+  can be used.
 - **A client component that hydrates at load** starts the runtime at once, so that page sends more
   JavaScript than `"rsc"`, not less: about 77 to 80 KB against 69.5 KB on a small app. The
   production build keeps navigation code in a separate 8 KB chunk, loaded on the first link hover,
   focus, tap, or navigation.
-- **A small page's HTML is a little larger.** The shop page is 0.3 KB larger, for islx's island
+- **The first navigation pays for the runtime on a slow connection.** It loads the entry and the
+  router that the first load left out, and the page renders before React DOM arrives. On a fast
+  network a 100 ms hover loads them before the click, and with 150 ms of latency and unlimited
+  bandwidth they travel with the page, so both are faster than `"rsc"`. At 1.6 Mbit/s the
+  download decides: a first tap is 37 to 104 ms slower than with `"rsc"`, whose first load already
+  brought its 71 KB. An instant tap (finger down and up at once) on a fast network (50 ms) is
+  within a few ms of `"rsc"` on docs and blog pages, and 12 to 15 ms slower under a layout that
+  hydrates as one root.
+- **Until a layout that hydrates as one root does, its navigations carry more data.** The router
+  swaps the next page's HTML in, so the layout keeps waiting, and the response carries that HTML as
+  well as the page's server tree. That is 4.4 KB per navigation on shop pages against 3.8 KB with
+  `"rsc"`, three quarters of it the page's HTML. React, React DOM and islx stay unloaded meanwhile,
+  which saves more: 2.5 KB of JavaScript per navigation instead of 9.7, averaged over ten.
+- **A small page's HTML is a little larger.** The shop page is 0.4 KB larger, for islx's island
   markers and props.
 
 To measure it yourself, see the benchmark's

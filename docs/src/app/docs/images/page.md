@@ -6,11 +6,11 @@ section: "Core"
 
 # Images
 
-Farm turns local raster imports into typed image metadata and serves responsive variants through one secure optimizer URL.
+Farm turns local image imports into typed image metadata and serves responsive variants through one secure optimizer URL.
 
 ## Static images
 
-Import PNG, JPEG, GIF, WebP, or AVIF files and pass the import directly to `Image`. Farm reads the dimensions at build time, emits the original file as a public asset, and generates a small blur placeholder.
+Import PNG, JPEG, GIF, WebP, AVIF, or SVG files and pass the import directly to `Image`. Farm reads the dimensions at build time, emits the original file as a public asset, and generates a small blur placeholder. An SVG takes its size from its `width` and `height` attributes, or its `viewBox`, and is served as it is, with no placeholder and no optimized variants.
 
 **src/app/products/page.tsx**
 
@@ -30,10 +30,11 @@ export default function ProductsPage() {
 }
 ```
 
-Farm provides static image declarations directly from `@farm.js/core`, so image imports are typed as `StaticImageData` without generating an application file. The metadata includes `src`, `width`, `height`, and `blurDataURL`. Import with `?url` when a library needs only the original asset URL:
+Farm provides static image declarations directly from `@farm.js/core`, so image imports are typed as `StaticImageData` without generating an application file. The metadata includes `src`, `width`, `height`, and `blurDataURL`. Import with `?url` when a library needs only the original asset URL, such as an `<img>` or a CSS `url()`:
 
 ```ts
 import jacketUrl from "./jacket.png?url";
+import logoUrl from "./logo.svg?url";
 ```
 
 ## Files and remote URLs
@@ -113,6 +114,10 @@ elements themselves. Configure or audit the budget with `performance.preload` in
 
 `placeholder="blur"` uses the placeholder generated for a static import. A string source must provide `blurDataURL` explicitly. Use `unoptimized` to preserve the original URL for a particular image.
 
+## Other renderers
+
+`Image` is a React component. A renderer of your own can build its `Image` from `resolveImageAttributes()` in `@farm.js/core/renderer-client`, which takes the same options and returns the same attributes without loading React. The attributes are named as React names them (`srcSet`, `fetchPriority`, and a `style` object with camelCased keys), as a renderer's `createElement()` takes them. See [Custom renderers](/docs/renderers/custom#images).
+
 ## Configuration
 
 Optimization on Node, Vercel, Netlify, and in development uses [Sharp](https://sharp.pixelplumbing.com/), which the app installs:
@@ -172,7 +177,7 @@ replace that response with a `500`.
 Formats explicitly rejected with `q=0` are never emitted. Farm uses the configured format order to
 break equal-quality ties and keeps the source format when the client only sends wildcard ranges.
 
-SVG optimization and private-network sources are disabled by default. Every optimized response carries `Content-Security-Policy: default-src 'none'; sandbox` and `X-Content-Type-Options: nosniff`, and a transformer's result (including Cloudflare's) is served only when it is a single PNG, JPEG, GIF, WebP, or AVIF type and its bytes match that type. `dangerouslyAllowSVG` lets SVG through under the same policy but should still be enabled only for trusted files. `dangerouslyAllowLocalIP` is intended for controlled private deployments and weakens SSRF protection.
+SVG optimization and private-network sources are disabled by default. Every optimized response carries `Content-Security-Policy: default-src 'none'; sandbox` and `X-Content-Type-Options: nosniff`, and a transformer's result (including Cloudflare's) is served only when it is a single PNG, JPEG, GIF, WebP, or AVIF type and its bytes match that type. `dangerouslyAllowSVG` lets SVG through under the same policy but should still be enabled only for trusted files. `dangerouslyAllowLocalIP` is intended for controlled private deployments and weakens SSRF protection. Remote sources are fetched with [`safeFetch`](/docs/safe-fetch), which checks each address when it connects and on every redirect; on Bun, where that check can't run, each hop's addresses are checked before the request instead.
 
 ## Deployment providers
 

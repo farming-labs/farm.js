@@ -14,6 +14,8 @@ uses `.vue`, and Svelte uses `.svelte`. The route tree and server contracts stay
 
 ## File routes
 
+When you add or remove a page in `farm dev`, Farm refreshes the route manifest before it reloads open pages.
+
 | File                            | URL           |
 | ------------------------------- | ------------- |
 | src/app/page.tsx                | /             |
@@ -225,6 +227,12 @@ export const generateStaticParams: GenerateStaticParams<"/users/[id]"> = async (
 ];
 ```
 
+The list is used only when the route renders statically: add `export const dynamic =
+"force-static";` (or a positive `revalidate`) to prerender one page per entry. Without it, the
+route still renders on each request. `farm build` names every route that exports a list and reads
+no request data (cookies, headers, search params) as eligible for static rendering. It doesn't
+change how the route renders, since imported code it can't inspect may still read the request.
+
 For an optional catch-all such as `/docs/[[...slug]]`, omit `slug` or return `slug: []` to
 generate the parent `/docs` page. Farm exposes that empty capture as `params.slug === ""`, the
 same value produced by request-time routing. JavaScript callers that return `{ slug: undefined }`
@@ -236,6 +244,13 @@ or an empty array.
 Farm writes the route union into the consolidated `src/farm.d.ts` declaration file. Link hrefs and route component props accept real routes without widening everything to plain string. Link hrefs can also include query strings and hash fragments.
 Changing only the fragment preserves SPA state, honors push versus replace history, and does not
 request route data again.
+Links inherit the first `<base target>` in the document when the anchor has no target or an empty
+`target`. For example, `<base target="_blank">` opens links in a new tab, and
+`<a href="/about" target="_self">` opens in the current tab.
+
+A click handler can cancel link navigation with `event.preventDefault()`. Links with a
+`download` attribute use the browser's download behavior, including when the attribute has no filename.
+
 Relative navigation, prefetch, and shallow history URLs resolve against the current document in
 development and production. For example, `?tab=settings` from `/users/123?tab=profile` keeps
 `/users/123`, and `456` from `/users/123` resolves to `/users/456`.
@@ -299,10 +314,67 @@ export function Nav() {
 }
 ```
 
-Same-page fragment links (such as `#settings`) and Back/Forward between those
-fragments keep the current page mounted without loading route data. Native
-anchor scrolling and `hashchange` listeners still work. A different pathname,
-query string, or intercepted-route context still performs route navigation.
+On `/docs`, both `#settings` and `/docs#settings` scroll to the anchor without loading
+route data. Back and Forward between fragments keep the page mounted. Native
+`hashchange` listeners still work, and `<a href="#">` scrolls to the top. A different
+pathname, query string, or intercepted-route context still performs route navigation.
+
+#### Link in Solid, Vue, and Svelte
+
+Preact apps use the `Link` above through `preact/compat`. Solid, Vue, and Svelte each have their
+own `Link` with the same props: `href` or a route pattern with `params`, `query`, `hash`,
+`prefetch`, `prefetchDelay`, `replace`, `scroll`, `viewTransition`, `locale`, and
+`trailingSlash`. Other attributes and event handlers go on the `<a>`.
+
+```tsx
+// Solid
+import { Link } from "@farm.js/solid/bindings";
+
+<Link href="/products/[id]" params={{ id: product.id }} prefetch="intent">
+  {product.name}
+</Link>;
+```
+
+```vue
+<!-- Vue -->
+<script setup lang="ts">
+import { Link } from "@farm.js/vue/bindings";
+</script>
+
+<template>
+  <Link href="/products/[id]" :params="{ id: product.id }" prefetch="intent">
+    {{ product.name }}
+  </Link>
+</template>
+```
+
+```svelte
+<!-- Svelte -->
+<script lang="ts">
+  import Link from "@farm.js/svelte/link";
+</script>
+
+<Link href="/products/[id]" params={{ id: product.id }} prefetch="intent">{product.name}</Link>
+```
+
+All three render the same anchor as the React `Link`, and the router does the rest: a click
+navigates in place, and the anchor prefetches as `prefetch` says, in development and production.
+The Solid `Link` checks `params` against the route pattern, as the React one does. Vue and Svelte
+components are not generic over their props, so there `href` is typed and `params` is not checked
+against it. A `javascript:` href renders without an `href`, so a click on it does nothing.
+
+`@farm.js/svelte/link` is a `.svelte` file that your app's Svelte plugin compiles, so the package
+carries a `svelte` export condition. A custom renderer gets the same anchor from
+`resolveLinkAttributes`:
+
+```ts
+import { resolveLinkAttributes } from "@farm.js/core/renderer-client";
+
+resolveLinkAttributes({ href: "/products/[id]", params: { id: 42 }, replace: true });
+// { href: "/products/42", "data-farm-link": "", "data-replace": "", ... }
+```
+
+Spread the result onto an `<a>`. Values that are `undefined` mean the attribute is absent.
 
 ## Lightweight router helpers
 
@@ -1151,6 +1223,8 @@ X ignores `og:video` and plays a link's video only in a Player Card, which loads
 
 The player uses the first entry whose `type` is unset or starts with `video/`, and its `width` and `height`, or 1200 by 630 when they are unset. A first `openGraph.images` entry on the same origin becomes the player's poster. The player autoplays muted and loops videos up to 10 seconds long, as X's Player Card policy allows; longer videos wait for the play button. X also asks for `twitter:site` on a Player Card, so set it to your X handle.
 
+A click on a Player Card plays the video rather than opening your site, so the player links back to the page when `openGraph.url` is set on the same origin. Once a video of 10 seconds or less is autoplaying, the player hides its controls and a click opens that page in a new tab. Opened directly instead of inside a card, the player page redirects to that page. A longer video, or one the browser refuses to autoplay, keeps its controls and no link.
+
 Only videos on the page's own origin get a player, so the player page never plays a URL your app did not serve: a relative URL, or one on the `metadataBase` origin. The player page is a static file, so a site-wide `X-Frame-Options: DENY` from `headers()` does not keep X from framing it. Files in `public/` are served before it, so a `public/_farm/video-player.html` replaces it.
 
 A `twitter.card` other than `"player"`, including one a layout sets, keeps that card, and `twitter: { players: [] }` turns the player off. Set `twitter.players` to use your own player page instead, such as one your video host provides:
@@ -1445,9 +1519,6 @@ serves a file added while it runs.
 
 ### Generated metadata images
 
-Generated JSX metadata images currently use the React image renderer. Every renderer can use static
-`opengraph-image.png`, `twitter-image.png`, and explicit metadata image URLs.
-
 Place `opengraph-image.tsx` or `twitter-image.tsx` next to a route segment when the image needs data or route params. Return ordinary stateless JSX: Farm owns the image endpoint and PNG renderer, so the component does not import `ImageResponse` or declare an API URL. The renderer is `@vercel/og`, which the app installs with `pnpm add @vercel/og`; `farm build` fails with that command when a generated image exists and the package is missing. Farm also adds the nearest matching image to the page head when `openGraph.images` or `twitter.images` is not already set.
 
 **src/app/products/[id]/opengraph-image.tsx**
@@ -1497,7 +1568,42 @@ Satori-compatible TTF, OTF, and WOFF files are supported; WOFF2 is not. Set `fon
 
 Generated images revalidate on every request by default. Export `revalidate = 300` to let a CDN cache the route for five minutes, or `revalidate = false` only when the output is permanently immutable. Farm emits an `ETag`, supports conditional requests and `HEAD`, and performs JSX-to-image rendering internally.
 
-For advanced renderers, the default export may still return a `Response`, string, or bytes. To preserve the earlier React-to-SVG behavior, export `contentType = "image/svg+xml"` and return an SVG React element. A returned `Response` keeps its own status, headers, and body.
+For advanced renderers, the default export may still return a `Response`, string, or bytes. To preserve the earlier React-to-SVG behavior, export `contentType = "image/svg+xml"` and return an SVG element. A returned `Response` keeps its own status, headers, and body.
+
+#### With Preact, Solid, Vue, and Svelte
+
+Write the image with the app's renderer. Preact and Solid use JSX in `opengraph-image.tsx`, as
+above. Vue and Svelte can also use a component in their own file type:
+
+**src/app/products/[id]/opengraph-image.vue**
+
+```vue
+<script lang="ts">
+export const size = { width: 1200, height: 630 };
+export const alt = "Product preview";
+</script>
+
+<script setup lang="ts">
+const props = defineProps<{ params: { id: string } }>();
+</script>
+
+<template>
+  <div class="flex h-full w-full flex-col justify-between bg-[#09090b] p-20 text-white">
+    <span class="text-3xl font-medium text-emerald-400">Acme</span>
+    <span class="text-8xl font-bold tracking-tight">Product {{ props.params.id }}</span>
+  </div>
+</template>
+```
+
+An `opengraph-image.svelte` works the same way, with `params`, `searchParams`, and `path` from
+`$props()`. A component file gets those three as props. A default-exported function is called
+with them and can be async, so load data there and return the renderer's elements: Vue's `h()`, for
+example, in `opengraph-image.ts`.
+
+Farm renders the image with the app's renderer, as it renders a page, and draws that markup. Inline
+`style` attributes become the image's styles, and `class` takes the same utilities as `className`.
+The supported CSS is the same as above, and the image renders once on the server, so there are no
+hooks, effects, or client state.
 
 Keep only one implementation for each image kind in a segment. For example, defining both `opengraph-image.png` and `opengraph-image.tsx` produces a build error. For broad social-platform compatibility, use 1200 by 630; generated JSX routes emit PNG automatically.
 

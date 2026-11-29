@@ -168,7 +168,9 @@ export function analyzeStaticRouteCandidate(
     blockers.push("route source is unavailable");
   }
 
-  if (options.isDynamic) {
+  // A dynamic route that lists its params can be prerendered once per entry, which
+  // `force-static` does with the list.
+  if (options.isDynamic && !listsStaticPaths(mod)) {
     blockers.push("the route has dynamic path segments");
   }
 
@@ -404,6 +406,13 @@ function sanitizeSource(source: string, maskLiterals: boolean): string {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Whether a route module exports the list of params it can be prerendered with. */
+function listsStaticPaths(mod: RouteModule | null | undefined): boolean {
+  return (
+    typeof mod?.getStaticPaths === "function" || typeof mod?.generateStaticParams === "function"
+  );
 }
 
 function hasExplicitRenderingConfig(

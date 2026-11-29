@@ -2,10 +2,10 @@
 
 import { Writable } from "node:stream";
 import {
-  defineRendererDescriptorConformance,
-  defineRendererNativeTreeConformance,
-  defineRendererServerConformance,
-  defineRendererServerQueryConformance,
+  testDescriptor,
+  testNativeTree,
+  testServer,
+  testServerQuery,
 } from "@farm.js/renderer-tests";
 import { createFarmNativeTreeResponse } from "@farm.js/core/internal/production-runtime";
 import { Suspense, createResource, createSignal, createUniqueId } from "solid-js";
@@ -22,9 +22,13 @@ import {
   renderToReadableStream,
   renderToString,
 } from "../server";
-import { SERVER_LAYOUT_ISLAND_HTML, UNIQUE_ID_ISLAND_HTML } from "./unique-id-island.fixture";
+import {
+  ROOT_RENDER_HTML,
+  SERVER_LAYOUT_ISLAND_HTML,
+  UNIQUE_ID_ISLAND_HTML,
+} from "./unique-id-island.fixture";
 
-defineRendererDescriptorConformance({
+testDescriptor({
   name: "solid",
   createDescriptor: solid,
   expected: {
@@ -39,8 +43,8 @@ defineRendererDescriptorConformance({
   },
 });
 
-defineRendererServerConformance(serverRuntime);
-defineRendererNativeTreeConformance(serverRuntime, async (html) => {
+testServer(serverRuntime);
+testNativeTree(serverRuntime, async (html) => {
   // As a mobile app's server answers a native-tier screen: the page's HTML read into a tree.
   const response = await createFarmNativeTreeResponse({
     request: new Request("https://app.example/trails", {
@@ -56,7 +60,7 @@ defineRendererNativeTreeConformance(serverRuntime, async (html) => {
   return response.json();
 });
 
-defineRendererServerQueryConformance({
+testServerQuery({
   name: "solid",
   renderQuery(query) {
     const Account = () => {
@@ -198,6 +202,18 @@ describe("Solid renderer", () => {
     );
 
     expect(html).toBe(UNIQUE_ID_ISLAND_HTML);
+  });
+
+  it("keys a root render's outermost element after its children", async () => {
+    const html = await renderToString(
+      createElement(
+        "div",
+        { id: "root" },
+        ...Array.from({ length: 10 }, (_, index) => createElement("span", null, String(index))),
+      ),
+    );
+
+    expect(html).toBe(ROOT_RENDER_HTML);
   });
 
   describe("server-only segments", () => {

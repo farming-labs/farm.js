@@ -19,6 +19,7 @@ import {
   isFarmFullDocument,
   opensFarmFullDocument,
   takeFarmHoistedHead,
+  takeFarmNavigationOutlet,
   appendFarmHead,
   removeFarmDocumentTitles,
 } from "../server/full-document";
@@ -85,7 +86,7 @@ async function renderLayout(head: React.ReactNode): Promise<string> {
 function productionEnsureHead(): typeof ensureFarmDocumentHead {
   const source = readFileSync(new URL("../nitro/universal-build.ts", import.meta.url), "utf8");
   const start = source.indexOf("function ensureFarmDocumentHead(markup)");
-  const end = source.indexOf("function createFarmErrorDocument(html, title)", start);
+  const end = source.indexOf("function createFarmErrorDocument(", start);
   expect(start).toBeGreaterThan(-1);
   expect(end).toBeGreaterThan(start);
   const generated = new Function("return `" + source.slice(start, end) + "`;")();
@@ -95,7 +96,7 @@ function productionEnsureHead(): typeof ensureFarmDocumentHead {
 function productionEnsureRoot(): typeof ensureFarmDocumentRoot {
   const source = readFileSync(new URL("../nitro/universal-build.ts", import.meta.url), "utf8");
   const start = source.indexOf("function ensureFarmDocumentRoot(markup)");
-  const end = source.indexOf("function createFarmErrorDocument(html, title)", start);
+  const end = source.indexOf("function createFarmErrorDocument(", start);
   expect(start).toBeGreaterThan(-1);
   expect(end).toBeGreaterThan(start);
   const generated = new Function("return `" + source.slice(start, end) + "`;")();
@@ -392,6 +393,25 @@ describe.each([
     } finally {
       stream.abort();
     }
+  });
+});
+
+describe("navigation outlets", () => {
+  const tag = "farm-fragment-test";
+  const outlet = "<farm-fragment-test><main>Pricing</main></farm-fragment-test>";
+
+  it("retains hoisted resources while omitting shared layout markup", () => {
+    const preload = '<link rel="preload" as="image" href="/pricing.png"/>';
+    expect(takeFarmNavigationOutlet(preload + "<aside>shared</aside>" + outlet, tag)).toBe(
+      preload + "<main>Pricing</main>",
+    );
+  });
+
+  it("keeps what a layout renders when it omits or repeats its outlet", () => {
+    expect(takeFarmNavigationOutlet("<main>Closed</main>", tag)).toBe("<main>Closed</main>");
+    expect(takeFarmNavigationOutlet("<section>" + outlet + outlet + "</section>", tag)).toBe(
+      "<section><main>Pricing</main><main>Pricing</main></section>",
+    );
   });
 });
 

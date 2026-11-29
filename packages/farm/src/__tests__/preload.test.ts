@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearReportedFarmPreloadWarnings,
+  hasFarmHtmlPreloadToken,
   manageFarmDocumentPreloads,
   manageFarmHtmlPreloads,
   manageFarmLinkHeaderPreloads,
@@ -76,6 +77,32 @@ describe("smart preload manager", () => {
       warnings: [],
     });
     expect(lowercase.mock.contexts).not.toContain(html);
+  });
+
+  it("scans a cached shell once while budgeting each response's Link header", () => {
+    const config = resolveFarmPerformanceConfig({ preload: { maxImages: 1 } }).preload;
+    const hint = '<link rel="preload" as="image" href="/cover.webp">';
+    const shell = { html: hint + "<main>first</main>" };
+    const header = "</hero.webp>; rel=preload; as=image; fetchpriority=high";
+    const indexOf = vi.spyOn(String.prototype, "indexOf");
+    const scans = (html: string) =>
+      indexOf.mock.calls.filter(
+        (args, index) => indexOf.mock.contexts[index] === html && args[0] === "<" && args[1] === 0,
+      ).length;
+
+    expect(manageFarmDocumentPreloads(shell.html, "", config, shell).html).toBe(shell.html);
+    const withHeader = manageFarmDocumentPreloads(shell.html, header, config, shell);
+    expect(withHeader.html).toBe("<main>first</main>");
+    expect(withHeader.linkHeader).toBe(header);
+    expect(withHeader.warnings).toEqual([{ kind: "image", count: 2, budget: 1, removed: 1 }]);
+    expect(manageFarmDocumentPreloads(shell.html, "", config, shell).html).toBe(shell.html);
+    expect(scans(shell.html)).toBe(1);
+
+    const replacement = { html: "<main>replacement</main>" + hint };
+    expect(manageFarmDocumentPreloads(replacement.html, header, config, replacement).html).toBe(
+      "<main>replacement</main>",
+    );
+    expect(scans(replacement.html)).toBe(1);
   });
 
   it("stops scanning after the last preload token when hints sit in the head", () => {
@@ -307,6 +334,20 @@ describe("smart preload manager", () => {
       });
     },
   );
+
+  it.each([
+    ['<link rel="preload" as="font">', true],
+    ["<link rel='preload' as=font>", true],
+    ["<link rel=preload as=font>", true],
+    ["<link rel=preload>", true],
+    ['<link rel = "alternate\u00a0PRELOAD" as="image">', true],
+    ['<link rel="stylesheet\npreload" as="font">', true],
+    ['<script data-farm-preload="chunks/a.js" data-farm-preload-router="b.js"></script>', false],
+    ['<link rel="modulepreload" href="/app.js">', false],
+    ['<img src="/preload/hero.webp" alt="preloaded">', false],
+  ])("finds a preload relation token in %j: %s", (html, expected) => {
+    expect(hasFarmHtmlPreloadToken(html)).toBe(expected);
+  });
 
   it("does not mistake preload-looking content for budgeted links", () => {
     const config = resolveFarmPerformanceConfig({

@@ -222,6 +222,10 @@ trigger.
 | `visible`     | When the route boundary approaches the viewport.               |
 | `idle`        | During browser idle time, with a timeout fallback.             |
 
+Until a page hydrates, Farm holds clicks on its buttons and its form submissions, and replays them
+once it has, in development and in production builds. An early submit runs the page's own handler
+instead of going to the server as a native form post.
+
 With [isolated client hydration](/docs/configuration#isolated-client-hydration), each eligible
 client module keeps its own strategy, including after SPA navigation. Sibling boundaries can mix
 all four strategies: one boundary's trigger never hydrates another, and an interaction click is
@@ -237,8 +241,8 @@ Farm uses the same isolated boundary metadata for Vite development, streamed or 
 statically generated HTML. In development, updating a client module rerenders every live boundary
 created from that module without importing or replacing its server-owned layout; sibling boundary
 state stays mounted. If one page needs the route-wide fallback, that fallback stays on the page
-boundary and does not promote otherwise eligible client leaves in its server-owned layout.
-Farm also keeps graphs above four statically bounded isolated roots route-wide. Data-dependent
+boundary, and the islands in its server-owned layout stay islands.
+Farm also keeps graphs above four statically bounded islands route-wide. Data-dependent
 boundary lists use the same fallback because their root count is unknown before streaming. This
 measured guard prevents request, marker, root, and hydration overhead from growing past the first
 observed crossover; the [benchmark report](https://github.com/farming-labs/farm.js/blob/main/benchmarks/isolated-hydration/results/latest.md) includes route-wide, isolated, and RSC controls with raw samples.
@@ -293,7 +297,7 @@ Navigating away cancels pending island work and unmounts its roots without waiti
 React's early-update diagnostic during that synchronous cancellation is expected; hydration
 mismatches, updates to live roots, and other errors are still reported.
 
-Islands have the same limits as [isolated client leaves](#isolated-client-leaves-without-rsc):
+Islands have the same limits as [islands without server components](#islands-without-server-components):
 
 - Props must be serializable. Server-rendered JSX passed as `children` or another prop
   (`<ClientShell><ServerList /></ClientShell>`) crosses only under a hydrating layout (above);
@@ -301,8 +305,8 @@ Islands have the same limits as [isolated client leaves](#isolated-client-leaves
 - A client component must export each component by name (`export function Name`,
   `export { Name }`, `export { Name } from "./name"`, or `export default`), not through
   `export *`.
-- An integration provider that wraps the whole route, and does not declare
-  `supportsIsolatedHydration: true`, keeps its routes route-wide.
+- An integration provider that wraps the whole route, and does not declare `islands: true`, keeps
+  its routes route-wide.
 
 When one of these applies, the route stays server-rendered, its client components are not
 interactive, and Farm logs a warning naming the module and the reason. Fix the reason, or render
@@ -330,16 +334,16 @@ so does a layout where each element of the package closes itself and takes no el
 icons do. A package component that wraps content, such as a provider, fails the build instead: render
 it from a local `"use client"` module.
 
-### Isolated client leaves without RSC
+### Islands without server components
 
 `"use client"` also remains available in a normal React SSR application. Set
-`experimental.isolatedClientHydration` to `"analyze"` to audit which local client leaves Farm can
-split without changing runtime behavior, or to `"enabled"` to hydrate safe leaves independently.
+`experimental.isolatedClientHydration` to `"analyze"` to audit which local client components Farm
+can split without changing runtime behavior, or to `"enabled"` to hydrate them as islands.
 Unsupported routes keep the existing route-wide ownership model. See
 [Isolated client hydration](/docs/configuration#isolated-client-hydration) for the modes and safety
 rules. This experiment is disabled when RSC owns the route. Integration providers also keep the
-route-wide root unless they explicitly declare that they can be recreated around independent
-isolated roots.
+route-wide root unless they declare `islands: true`: that they can be created again around each
+island.
 
 ## React Server Components
 
@@ -444,19 +448,23 @@ pass the same checks. Copy buttons, like buttons, menu toggles and tables of con
 qualify; anything else hydrates at load, and an explicit `island` export always wins (see
 [Deferred route islands](#deferred-route-islands)). A layout that hydrates as one root (a client
 provider around the pages) waits the same way when every client component inside it, on the page
-too, passes. A page whose client components all wait, or
-that has none, starts with a 1.6 KB script, and loads the runtime when one is clicked, pressed or
-focused, when one that waits for `"visible"` or `"idle"` is due, when the pointer reaches a link,
-or when a form gets focus. A click made before then is held and replayed once the component has
+too, passes; it hydrates when the pointer reaches one of its links, so the click's navigation
+updates it. A page whose client components all wait, or
+that has none, starts with a 2.4 KB script, fetches the runtime once the page is idle without
+running it, and runs it when one is clicked, pressed or focused, when one that waits for
+`"visible"` or `"idle"` is due, when the pointer reaches a link, or when a form gets focus. A click
+made before then is held and replayed once the component has
 hydrated, and a `<form>` written in a server component posts natively until the runtime runs. An
 app with client plugins, a `src/client.ts`, or `docs` loads the runtime on every page. On
-`benchmarks/server-components-payload`, with no change to the app, docs, blog and shop pages load
-1.7 KB of JavaScript (`"rsc"`: 69.9 KB). See
+`benchmarks/server-components-payload`, with no change to the app, docs, blog, guide and shop
+pages run 2.4 KB of JavaScript and fetch 27.6 KB in all (`"rsc"`: 71.0 KB). See
 [how the two modes compare](/docs/server-rendering/islands#how-it-compares-with-react-server-components).
 
 The app's `vite` options and plugins apply as in other Farm apps, and so does built-in Tailwind.
 The build goes to the deploy target's
-output directory, so `farm start` and platform deploys work unchanged.
+output directory, so `farm start` and platform deploys work unchanged. On the `node` target the
+build writes gzip copies of its static files, as other Farm apps' builds do, and the server sends
+them to browsers that accept gzip.
 
 The RSC pipeline (`serverComponents: { mode: "rsc" }`) does not run every Farm feature
 yet:

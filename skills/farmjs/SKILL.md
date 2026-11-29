@@ -78,6 +78,9 @@ React and Preact routes use `.tsx`/`.jsx`, Solid uses `.tsx`/`.jsx`, Vue uses `.
 uses `.svelte`. Do not mix renderer component formats in one route tree. Use renderer-native client
 bindings from `@farm.js/solid/bindings`, `@farm.js/vue/bindings`, or
 `@farm.js/svelte/bindings`; keep APIs, middleware, secrets, storage, and deployment renderer-neutral.
+Shared client state uses `createStore` from `@farm.js/core/renderer-client`, bound with `useStore`
+(Solid, Vue) or `createReadable` (Svelte); React and Preact import it from `@farm.js/core/client`,
+which adds `store.use()`.
 
 Upgrade every published Farm package together:
 
@@ -469,7 +472,9 @@ const appStore = getStorage("app");
 await appStore.setItem("settings", { theme: "light" });
 ```
 
-Known helpers include memory, local, sqlite, postgres, mysql, redis, mongodb, s3, upstash, vercelKV, pglite, and libsql.
+Use `farmStorage({ type: "kv" })` for a Farm-hosted key-value mount read with `getStorage(name)`, and `farmStorage({ type: "sql", schema })` for a hosted SQL mount read with `getDatabase(name)`. A mount holds one kind: the other API throws. `farmStorage()` without `type` is deprecated. Use `farmStorage({ type: "sql", namespace: "drafts" })` to keep the hosted resource name when renaming the mount. `@farm.js/core` includes the hosted client, so do not add `@libsql/client` for a Farm-hosted mount; only the self-hosted `libsql` drivers need it.
+
+Named provider helpers opt into the same Farm-hosted SQLite service with `managed: true`, and the driver decides the kind: database drivers such as `postgresStorage({ managed: true })` make SQL mounts, and other drivers such as `redisStorage({ managed: true })` make key-value mounts. Pass a Farming Labs ORM schema once to a SQL mount, e.g. `farmStorage({ type: "sql", schema })`. In a server handler, `await getDatabase(name)` returns its typed models and `await getDatabase(name, { raw: true })` returns its SQL client. The hosted service provides SQLite SQL or Farm KV, one per mount. Omit the flag to use the native driver and its connection options. Run `farm storage apply` to update the project dashboard with each namespace’s declared mount names and drivers.
 
 ## Cron Spec
 
@@ -579,6 +584,9 @@ A static page any middleware guards renders on request. On Vercel, a middleware 
 `export const config = { runtime: "edge" }` runs in front of the pages it guards, so they prerender;
 it may import only web APIs and the Edge runtime's Node modules (`async_hooks`, `events`, `buffer`,
 `assert`, `util`), and the build stops on any other Node import.
+
+Use `farm agent commands --json` to discover the installed CLI's built-in commands before
+choosing flags. For example, look up `["doctor"]` in `commands[].path` for its options.
 
 Current diagnostic and migration commands include:
 

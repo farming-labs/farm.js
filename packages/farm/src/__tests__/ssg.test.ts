@@ -310,6 +310,61 @@ describe("route rendering config", () => {
     expect(warn.mock.calls[0]?.[0]).toContain('dynamic = "force-static"');
   });
 
+  it("suggests static rendering for a dynamic route that lists its params", async () => {
+    const source = `export function generateStaticParams() { return [{ slug: ["intro"] }]; }
+export default function Docs({ params }) { return <main>{params.slug}</main>; }`;
+    const listed = { generateStaticParams: () => [{ slug: ["intro"] }] } as RouteModule;
+
+    expect(analyzeStaticRouteCandidate(listed, source, { isDynamic: true })).toEqual({
+      candidate: true,
+      blockers: [],
+    });
+    expect(
+      analyzeStaticRouteCandidate(
+        { getStaticPaths: () => [{ slug: ["intro"] }] } as RouteModule,
+        source,
+        { isDynamic: true },
+      ),
+    ).toEqual({ candidate: true, blockers: [] });
+    // Without the list there is nothing to prerender.
+    expect(analyzeStaticRouteCandidate({}, source, { isDynamic: true })).toMatchObject({
+      candidate: false,
+      blockers: ["the route has dynamic path segments"],
+    });
+    // A dynamic route that reads request data is still left alone.
+    expect(
+      analyzeStaticRouteCandidate(
+        listed,
+        `import { cookies } from "@farm.js/core";
+export default async function Docs() { return (await cookies()).get("theme"); }`,
+        { isDynamic: true },
+      ),
+    ).toMatchObject({ candidate: false, blockers: ["the route reads request cookies"] });
+
+    const dir = await createTempDir("farm-static-candidate-dynamic-");
+    const pagePath = path.join(dir, "page.tsx");
+    await writeFile(pagePath, source);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const result = await collectSSGPages(
+      [
+        {
+          path: "/docs/[[...slug]]",
+          filePath: pagePath,
+          isDynamic: true,
+          pattern: "/docs/[[...slug]]",
+        },
+      ],
+      async () => listed,
+    );
+
+    // A suggestion only: the route keeps rendering per request until it opts in.
+    expect(result).toEqual({ ssg: [], ssr: ["/docs/[[...slug]]"] });
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]?.[0]).toContain("/docs/[[...slug]]");
+    expect(warn.mock.calls[0]?.[0]).toContain('dynamic = "force-static"');
+  });
+
   it("can suppress static suggestions when locale routing must remain dynamic", async () => {
     const dir = await createTempDir("farm-static-candidate-i18n-");
     const pagePath = path.join(dir, "page.tsx");
