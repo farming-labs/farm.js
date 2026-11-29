@@ -365,6 +365,78 @@ export default async function Docs() { return (await cookies()).get("theme"); }`
     expect(warn.mock.calls[0]?.[0]).toContain('dynamic = "force-static"');
   });
 
+  it("lists the pages experimental.staticPages may prerender, one per URL", async () => {
+    const dir = await createTempDir("farm-static-pages-candidates-");
+    const write = async (name: string, source: string) => {
+      const filePath = path.join(dir, name);
+      await writeFile(filePath, source);
+      return filePath;
+    };
+    const home = await write("home.tsx", `export default function Home() { return <main />; }`);
+    const auto = await write(
+      "auto.tsx",
+      `export const dynamic = "auto";
+export default function About() { return <main />; }`,
+    );
+    const posts = await write(
+      "posts.tsx",
+      `export function generateStaticParams() { return [{ slug: "a" }, { slug: "b" }]; }
+export default function Post({ params }) { return <main>{params.slug}</main>; }`,
+    );
+    const live = await write(
+      "live.tsx",
+      `export const dynamic = "force-dynamic";
+export default function Live() { return <main />; }`,
+    );
+    const reads = await write(
+      "reads.tsx",
+      `import { cookies } from "@farm.js/core";
+export default async function Reads() { return (await cookies()).get("theme"); }`,
+    );
+    const broken = await write(
+      "broken.tsx",
+      `export function generateStaticParams() { throw new Error("offline"); }
+export default function Broken() { return <main />; }`,
+    );
+    const modules: Record<string, RouteModule> = {
+      [auto]: { dynamic: "auto" } as RouteModule,
+      [posts]: { generateStaticParams: () => [{ slug: "a" }, { slug: "b" }] } as RouteModule,
+      [live]: { dynamic: "force-dynamic" } as RouteModule,
+      [broken]: {
+        generateStaticParams: () => {
+          throw new Error("offline");
+        },
+      } as RouteModule,
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const result = await collectSSGPages(
+      [
+        { path: "/", filePath: home, isDynamic: false, pattern: "/" },
+        { path: "/about", filePath: auto, isDynamic: false, pattern: "/about" },
+        { path: "/blog/[slug]", filePath: posts, isDynamic: true, pattern: "/blog/[slug]" },
+        { path: "/live", filePath: live, isDynamic: false, pattern: "/live" },
+        { path: "/reads", filePath: reads, isDynamic: false, pattern: "/reads" },
+        { path: "/broken/[id]", filePath: broken, isDynamic: true, pattern: "/broken/[id]" },
+      ],
+      async (filePath) => modules[filePath] ?? ({} as RouteModule),
+      { staticCandidates: true },
+    );
+
+    expect(result.ssg).toEqual([]);
+    expect(result.staticCandidates?.map((page) => page.urlPath)).toEqual([
+      "/",
+      "/about",
+      "/blog/a",
+      "/blog/b",
+    ]);
+    expect(result.staticCandidates?.[2]).toMatchObject({ filePath: posts, params: { slug: "a" } });
+    // Candidates replace the hint. A list that fails to load keeps its route on the server.
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]?.[0]).toContain('keeping "/broken/[id]" server-handled');
+    expect(warn.mock.calls[0]?.[0]).toContain("offline");
+  });
+
   it("can suppress static suggestions when locale routing must remain dynamic", async () => {
     const dir = await createTempDir("farm-static-candidate-i18n-");
     const pagePath = path.join(dir, "page.tsx");

@@ -90,6 +90,52 @@ Review each suggestion, including its imported code, then add the static export 
 keeps personalized pages dynamic while making stable pages easy to move onto the fastest rendering
 and caching path.
 
+### Let the build decide
+
+`experimental.staticPages` turns that report into a decision, as Next.js makes it: the build renders
+each candidate once and writes it as a file only when the render read no request state.
+
+```ts
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  experimental: {
+    staticPages: "enabled",
+  },
+});
+```
+
+| Mode        | Behavior                                                                    |
+| ----------- | --------------------------------------------------------------------------- |
+| `"off"`     | Pages without a rendering mode render on each request. This is the default. |
+| `"analyze"` | Renders the candidates and prints the verdicts. Writes no new files.        |
+| `"enabled"` | Writes the candidates whose render read no request state.                   |
+
+A page is a candidate when it sets no rendering mode (or sets `dynamic = "auto"`), lists its params
+if it has dynamic segments, and passes the source check above. The build keeps it on the server
+without rendering it when middleware, a redirect or rewrite, i18n, a route context, a server plugin,
+or a route rule or runtime control applies to its path.
+
+The build-time render then decides:
+
+- A render that reads headers or cookies keeps the page on the server. That includes reads in an
+  imported helper, an auth helper, the server `api` client and integration clients, which the source
+  check can't see.
+- So does a render that answers an error status, throws, or gets middleware data. A page that throws
+  logs a warning, and the build carries on.
+- Every other candidate is written and served like a `force-static` page.
+
+```txt
+↪ Keeping /account server-handled (the render read cookies through a helper, such as an auth or api client)
+📄 Prerendered 12 page(s) that read no request state (experimental.staticPages)
+```
+
+Data the render fetched stays as built until the next deploy. Export `revalidate` for a page that
+should refresh on a schedule, or `dynamic = "force-dynamic"` for one that must render on every
+request. Start with `"analyze"` to see which pages would change. `farm dev` renders every page on
+each request in every mode, and the option does nothing on the RSC pipeline
+(`experimental.serverComponents: { mode: "rsc" }`).
+
 If an explicitly static route directly reads request APIs or request props, Farm.js reports the unsafe
 read and keeps the route dynamic instead of freezing request-specific HTML into a shared artifact.
 This check covers the route module itself; continue reviewing imported components and data loaders,

@@ -1,6 +1,6 @@
 # Static pages for routes that read no request state
 
-Status: Draft, open for discussion. Nothing here is implemented.
+Status: Implemented as `experimental.staticPages` (#3259), off by default.
 
 ## Problem
 
@@ -159,6 +159,10 @@ reads cookies). That shows an app what `"enabled"` would change before anything 
    ran per request on farmjs.dev. Should the same rule cover them, in this RFC or a separate one?
 5. **When the default flips.** No earlier than the minor after the option ships, with a release
    note and `"off"` kept as the way out.
+
+As implemented in #3259: the name is `experimental.staticPages`. A streamed page prerenders in full,
+as `force-static` does. The build doesn't flag renders that fetched data. Metadata routes and the
+Markdown mirror aren't covered. The default hasn't flipped.
 
 ## Verification plan
 

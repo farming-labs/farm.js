@@ -160,7 +160,14 @@ export async function resolveRouteRenderingConfigFromFile(
 export function analyzeStaticRouteCandidate(
   mod: RouteModule | null | undefined,
   source: string | undefined,
-  options: { isDynamic?: boolean } = {},
+  options: {
+    isDynamic?: boolean;
+    /**
+     * Count `dynamic = "auto"` as no rendering config. It renders per request like no export
+     * today, and experimental.staticPages reads it as "let Farm decide", as Next.js does.
+     */
+    dynamicAutoIsUnset?: boolean;
+  } = {},
 ): StaticRouteCandidateAnalysis {
   const blockers: string[] = [];
 
@@ -174,7 +181,12 @@ export function analyzeStaticRouteCandidate(
     blockers.push("the route has dynamic path segments");
   }
 
-  if (hasExplicitRenderingConfig(mod, source)) {
+  if (
+    hasExplicitRenderingConfig(
+      options.dynamicAutoIsUnset && mod?.dynamic === "auto" ? { ...mod, dynamic: undefined } : mod,
+      source,
+    )
+  ) {
     blockers.push("the route already has explicit rendering config");
   }
 
@@ -616,10 +628,17 @@ export async function collectSSGPages(
      * is pointed at `docs.prerender` instead of `force-static`, or not at all once it is set.
      */
     docsAdapterRoutes?: { owns: (routePath: string) => boolean; prerender: boolean };
+    /**
+     * experimental.staticPages: also list the pages that set no rendering mode and pass
+     * {@link analyzeStaticRouteCandidate}, one entry per URL. The build renders each once and
+     * writes only those whose render read no request state. They take the hint's place.
+     */
+    staticCandidates?: boolean;
   } = {},
 ): Promise<SSGCollectionResult> {
   const ssgPages: SSGPage[] = [];
   const ssrRoutes: string[] = [];
+  const staticCandidates: SSGPage[] = [];
   const staticCandidateRoutes: string[] = [];
   let staticCandidateDocsPages = 0;
 
@@ -699,6 +718,15 @@ export async function collectSSGPages(
         ssrRoutes.push(route.path);
 
         if (
+          options.staticCandidates &&
+          !options.docsAdapterRoutes?.owns(route.path) &&
+          analyzeStaticRouteCandidate(mod, source, {
+            isDynamic: route.isDynamic,
+            dynamicAutoIsUnset: true,
+          }).candidate
+        ) {
+          staticCandidates.push(...(await listStaticCandidatePages(route, mod)));
+        } else if (
           options.suggestStaticRendering !== false &&
           analyzeStaticRouteCandidate(mod, source, { isDynamic: route.isDynamic }).candidate
         ) {
@@ -736,7 +764,39 @@ export async function collectSSGPages(
     );
   }
 
-  return { ssg: ssgPages, ssr: ssrRoutes };
+  return {
+    ssg: ssgPages,
+    ssr: ssrRoutes,
+    ...(options.staticCandidates ? { staticCandidates } : {}),
+  };
+}
+
+/**
+ * One page per URL of a static candidate. Listing a dynamic route's params runs app code, so a
+ * list that fails keeps the route server-handled with a warning instead of failing the build: the
+ * page asked for nothing.
+ */
+async function listStaticCandidatePages(
+  route: { path: string; filePath: string; isDynamic?: boolean },
+  mod: RouteModule,
+): Promise<SSGPage[]> {
+  if (!route.isDynamic) return [{ urlPath: route.path, filePath: route.filePath, params: {} }];
+  try {
+    const getStaticPaths = mod.getStaticPaths || mod.generateStaticParams;
+    const paths = getStaticPaths ? await getStaticPaths() : [];
+    const optionalCatchAllParams = getOptionalCatchAllParameterNames(route.path);
+    return paths.map((params) => ({
+      urlPath: materializeSSGRoutePath(route.path, params),
+      filePath: route.filePath,
+      params: normalizeStaticPathParams(params, optionalCatchAllParams),
+    }));
+  } catch (error) {
+    console.warn(
+      `[Farm.js] experimental.staticPages: keeping "${route.path}" server-handled because ` +
+        `listing its params failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return [];
+  }
 }
 
 /**

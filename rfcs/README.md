@@ -21,4 +21,4 @@ implementation changes default behavior.
 | [0014: Experimental Rust, Go, and Python API routes](./0014-experimental-rust-api-routes.md)             | Experimental, opt-in                       |                                                            |
 | [0015: Report invalid doctor invocations as JSON](./0015-doctor-json-usage-errors.md)                    | Implemented in CLI                         |                                                            |
 | [0016: Compiling shared store fields in React](./0016-react-store-field-bindings.md)                     | Experimental prototype                     |                                                            |
-| [0017: Static pages for routes that read no request state](./0017-static-pages-by-default.md)            | Draft, open for discussion                 |                                                            |
+| [0017: Static pages for routes that read no request state](./0017-static-pages-by-default.md)            | Implemented (experimental, off by default) |                                                            |
