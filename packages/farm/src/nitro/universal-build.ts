@@ -275,7 +275,7 @@ import {
   generateFarmIntegrationProviderServerModules,
   isRendererCompiledComponent,
 } from "../integration-provider-build";
-import { hasPolyroutePlugin } from "../api/route-files";
+import { hasPolyroutePlugin, isPolyrouteRouteFileName } from "../api/route-files";
 import { loadFarmProductionVite, type FarmProductionViteRuntime } from "../build/production-vite";
 import {
   includesTailwindVitePlugin,
@@ -8248,6 +8248,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   // Generate imports for all API routes
   const apiImports: string[] = [];
   const apiRegistrations: string[] = [];
+  const nativeAPIRoutes: string[] = [];
 
   apiRoutes.forEach((route, index) => {
     if (!route.filePath) return;
@@ -8255,6 +8256,9 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
     apiImports.push(
       `import * as ${varName} from ${toVirtualEntryImportSpecifier(route.filePath)};`,
     );
+    if (isPolyrouteRouteFileName(path.basename(route.filePath))) {
+      nativeAPIRoutes.push(`[${JSON.stringify(route.path)}, ${varName}]`);
+    }
     apiRegistrations.push(`
   {
     path: ${JSON.stringify(route.path)},
@@ -9511,6 +9515,26 @@ const farmDocsAPIHandler = ${
           : `createFarmDocsAPIHandler({ rootDir: farmDocsRuntimeRoot, srcDir: ${JSON.stringify(config.srcDir)}, docs: farmDocsResolvedConfig, isPathGuarded: isFarmDocsPathGuarded, basePath: ${JSON.stringify(config.basePath)} })`
       : "null"
   };
+
+// A long-running server calls this before it listens, so a Polyroute route's first request
+// doesn't wait for its WebAssembly to compile and its instance to start. Polyroute releases
+// without \`prepare()\` skip it. Polyroute doesn't keep a failed start, so a route that
+// fails here tries again on its first request, as it did before this step existed.
+export async function farmPrepareNativeRoutes() {${
+    nativeAPIRoutes.length > 0
+      ? `
+  await Promise.all(
+    [${nativeAPIRoutes.join(", ")}].map(async ([routePath, routeModule]) => {
+      try {
+        await routeModule.default?.prepare?.();
+      } catch (error) {
+        console.error(\`[Farm] Couldn't prepare route \${routePath} before listening; its first request will try again:\`, error);
+      }
+    }),
+  );
+`
+      : ""
+  }}
 
 // API routes bundled at build time
 const apiRoutes = ${apiRoutes.length > 0 ? "mergePluginAPIRoutes(" : ""}[${apiRegistrations.join(",")}
@@ -14950,7 +14974,7 @@ async function buildNitroUniversal(
 // This file adapts Farm's Web fetch handler to Nitro's event handler contract.
 
 import { useNitroHooks } from '#nitro/runtime/app'
-import handler, { farmProductionLifecycle, createFarmNodeRequestAbortSignal${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
+import handler, { farmPrepareNativeRoutes, farmProductionLifecycle, createFarmNodeRequestAbortSignal${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
     nodeAdapterModule
       ? `
 import { FastResponse } from ${JSON.stringify(nodeAdapterModule)}
@@ -14959,7 +14983,7 @@ useFarmNodePageResponse(FastResponse)`
       : ""
   }
 
-export { farmProductionLifecycle }
+export { farmPrepareNativeRoutes, farmProductionLifecycle }
 
 let farmCloseHookRegistered = false
 function registerFarmCloseHook() {
