@@ -30,19 +30,20 @@ Routes, rendering, layouts, and request flow.
 - [Solid Renderer](/docs/renderers/solid): Use Solid signals, SSR, hydration, and renderer-neutral FARMJS server primitives.
 - [Vue Renderer](/docs/renderers/vue): Use Vue SFCs, SSR, hydration, and typed FARMJS server calls.
 - [Svelte Renderer](/docs/renderers/svelte): Use Svelte 5 components, runes, SSR, hydration, and typed FARMJS server calls.
+- [Custom Renderers](/docs/renderers/custom): Render pages with another UI library: the descriptor, its three modules, streaming, client hooks, and the conformance suite.
 - [Built-in Authentication](/docs/auth): Enable email/password auth, sessions, server helpers, and React APIs with the top-level `auth` framework config.
 - [Middleware](/docs/middleware): Run request behavior before routes, pass request-scoped data to pages, and short-circuit with redirects or responses.
 - [Environment Functions](/docs/environment-functions): Remove server-only or client-only implementations from the opposite bundle while preserving one typed interface.
 
 ### Data and APIs
 
-Typed params, API routes, API callers, KV storage, and database access.
+Typed params, API routes, API callers, KV storage, SQL databases, and hosted storage.
 
 - [Query and Params](/docs/query): Parse search params and route params with typed helpers on the server and synchronized state on the client.
 - [API Routes](/docs/api-routes): Expose HTTP handlers from src/app/api and validate input with schemas before handler code runs.
 - [API Client](/docs/api-client): Define one shared `{ api, apiClient }` pair for typed local server calls and HTTP calls, with cache policies, invalidation, retries, callbacks, and optimistic updates.
 - [Server Queries](/docs/server-queries): Define typed server reads once, deduplicate requests, prefetch browser data, use SWR, and share invalidation keys with routes and APIs.
-- [KV Storage](/docs/storage): Use `getStorage()` for caches, settings, counters, idempotency records, and object-backed values.
+- [Storage](/docs/storage): Store key/value data with `getStorage()`, query SQL models with `@farming-labs/orm` on PostgreSQL, MySQL, or SQLite, and let Farm.js Infra host the database.
 
 ### Integrations
 

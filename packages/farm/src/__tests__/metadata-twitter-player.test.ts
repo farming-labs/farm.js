@@ -138,6 +138,21 @@ describe("automatic player cards from openGraph.videos", () => {
     ]);
   });
 
+  it("passes a same-origin openGraph.url to the player page", () => {
+    const player = (url: unknown) =>
+      twitterLines({ ...home, openGraph: { ...home.openGraph, url } }).find((tag) =>
+        tag.startsWith('<meta name="twitter:player"'),
+      );
+
+    expect(player("https://farm.test/")).toBe(
+      '<meta name="twitter:player" content="https://farm.test/_farm/video-player.html?src=%2Fog%2Fhome.mp4&amp;poster=%2Fopengraph-image&amp;page=%2F">',
+    );
+    expect(player("/blog/launch?ref=x")).toContain("&amp;page=%2Fblog%2Flaunch%3Fref%3Dx");
+    for (const url of ["https://evil.test/", "//evil.test/", "javascript:alert(1)"]) {
+      expect(player(url)).not.toContain("page=");
+    }
+  });
+
   it("keeps the page's twitter fields and an explicit player card", () => {
     const tags = twitterLines({ ...home, twitter: { card: "player", site: "@farm" } });
     expect(tags.slice(0, 2)).toEqual([
@@ -239,5 +254,92 @@ describe("Farm's video player page", () => {
       expect(video.getAttribute("src")).toBeNull();
       expect(video.getAttribute("poster")).toBeNull();
     }
+  });
+
+  /** Loads the player in an iframe, the way X frames it in a card. */
+  async function loadFramedPlayer(search: string) {
+    const { JSDOM, ResourceLoader } = await import("jsdom");
+    class PlayerLoader extends ResourceLoader {
+      override fetch(url: string, options: Parameters<ResourceLoader["fetch"]>[1]) {
+        if (new URL(url).pathname !== "/_farm/video-player.html") return super.fetch(url, options);
+        return Promise.resolve(Buffer.from(FARM_VIDEO_PLAYER_HTML)) as ReturnType<
+          ResourceLoader["fetch"]
+        >;
+      }
+    }
+    const dom = new JSDOM(
+      `<iframe src="https://farm.test/_farm/video-player.html${search}"></iframe>`,
+      { url: "https://x.test/status/1", runScripts: "dangerously", resources: new PlayerLoader() },
+    );
+    const iframe = dom.window.document.querySelector("iframe")!;
+    await new Promise((resolve) => iframe.addEventListener("load", resolve, { once: true }));
+    const frame = iframe.contentDocument!;
+    return { video: frame.querySelector("video")!, link: frame.querySelector("a")! };
+  }
+
+  async function startAutoplay(
+    video: HTMLVideoElement,
+    duration: number,
+    play = () => Promise.resolve(),
+  ) {
+    Object.defineProperty(video, "duration", { value: duration });
+    video.play = play;
+    video.dispatchEvent(new video.ownerDocument.defaultView!.Event("loadedmetadata"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  it("opens the page in a new tab when a framed short video is clicked", async () => {
+    const { video, link } = await loadFramedPlayer("?src=%2Fog%2Fhome.mp4&page=%2Fblog");
+    expect(link.hidden).toBe(true);
+
+    await startAutoplay(video, 10);
+    expect(video.loop).toBe(true);
+    expect(video.controls).toBe(false);
+    expect(link.hidden).toBe(false);
+    expect(link.href).toBe("https://farm.test/blog");
+    expect(link.target).toBe("_blank");
+    expect(link.rel).toBe("noopener");
+    expect(link.getAttribute("aria-label")).toBe("Open https://farm.test/blog");
+  });
+
+  it("keeps the controls for a long video, a refused autoplay, or no page", async () => {
+    const long = await loadFramedPlayer("?src=%2Fog%2Fhome.mp4&page=%2F");
+    await startAutoplay(long.video, 11);
+    expect(long.video.controls).toBe(true);
+    expect(long.link.hidden).toBe(true);
+
+    const refused = await loadFramedPlayer("?src=%2Fog%2Fhome.mp4&page=%2F");
+    await startAutoplay(refused.video, 5, () => Promise.reject(new Error("NotAllowedError")));
+    expect(refused.video.controls).toBe(true);
+    expect(refused.link.hidden).toBe(true);
+
+    for (const page of ["", "https://evil.test/", "javascript:alert(1)"]) {
+      const player = await loadFramedPlayer(
+        `?src=%2Fog%2Fhome.mp4&page=${encodeURIComponent(page)}`,
+      );
+      await startAutoplay(player.video, 5);
+      expect(player.video.controls).toBe(true);
+      expect(player.link.hidden).toBe(true);
+      expect(player.link.getAttribute("href")).toBeNull();
+    }
+  });
+
+  it("sends a visitor who opens the player page directly to the page", async () => {
+    const { JSDOM, VirtualConsole } = await import("jsdom");
+    const errors: string[] = [];
+    const virtualConsole = new VirtualConsole();
+    virtualConsole.on("jsdomError", (error) => errors.push(error.message));
+    const dom = new JSDOM(FARM_VIDEO_PLAYER_HTML, {
+      url: "https://farm.test/_farm/video-player.html?src=%2Fog%2Fhome.mp4&page=%2Fblog",
+      runScripts: "dangerously",
+      virtualConsole,
+    });
+
+    // jsdom does not navigate; it reports that the page asked to.
+    expect(errors).toEqual(["Not implemented: navigation (except hash changes)"]);
+    expect(dom.window.document.querySelector("video")!.getAttribute("src")).toBeNull();
+
+    const offOrigin = await loadPlayer("?src=%2Fog%2Fhome.mp4&page=https%3A%2F%2Fevil.test%2F");
+    expect(offOrigin.src).toBe("https://farm.test/og/home.mp4");
   });
 });

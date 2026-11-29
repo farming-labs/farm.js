@@ -224,11 +224,22 @@ async function linkReact18(root: string): Promise<void> {
   await fs.symlink(reactDOMPath, path.join(root, "node_modules", "react-dom"), "junction");
 }
 
+/** The client entry and the chunks it imports statically, which run before it. */
 async function readClientBundle(root: string): Promise<string> {
   const clientDir = path.join(root, ".farm", "client");
   const entries = await fs.readdir(clientDir);
   const fingerprinted = entries.find((name) => /^farm-client-h[0-9a-f]+\.js$/.test(name));
-  return fs.readFile(path.join(clientDir, fingerprinted ?? "farm-client.js"), "utf8");
+  const manifest = JSON.parse(
+    await fs.readFile(path.join(root, ".farm", "client-module-preloads.json"), "utf8"),
+  ) as { files: string[]; entry: number[] } | null;
+  const files = [
+    fingerprinted ?? "farm-client.js",
+    ...(manifest?.entry ?? []).map((index) => manifest!.files[index]!),
+  ];
+  const contents = await Promise.all(
+    files.map((file) => fs.readFile(path.join(clientDir, file), "utf8")),
+  );
+  return contents.join("\n");
 }
 
 /** The client route table chunk, which the entry imports on the first navigation. */
@@ -441,6 +452,11 @@ export default { plugins: [
           `export default function Layout({ children }) { return <section data-layout-order="${name}">{children}</section>; }`,
         );
       }
+      // Layout discovery uses this app's renderer extensions in both bundle graphs.
+      await fs.writeFile(
+        path.join(root, "src/app/reports/layout.vue"),
+        "<template><slot /></template>",
+      );
       const leaf = path.join(root, "src", "app", "reports", "[id]", "activity");
       await fs.mkdir(leaf, { recursive: true });
       await fs.writeFile(
@@ -880,8 +896,20 @@ export default function Page() {
       const entryCode = await fs.readFile(path.join(publicDir, entry!), "utf8");
       const manifest = JSON.parse(
         await fs.readFile(path.join(root, ".farm", "client-module-preloads.json"), "utf8"),
-      ) as { files: string[]; entry: number[]; modules: Record<string, number[]> };
+      ) as {
+        files: string[];
+        entry: number[];
+        entryCode?: number[];
+        modules: Record<string, number[]>;
+      };
       const entryImports = manifest.entry.map((index) => manifest.files[index]!);
+      // The app's own chunk groups keep the entry chunk holding its code, so the only preload at
+      // the entry's priority is Rolldown's runtime, which the entry imports
+      // (production-client-chunks covers a stub entry).
+      expect((manifest.entryCode ?? []).map((index) => manifest.files[index])).toEqual([
+        expect.stringMatching(/^chunks\/rolldown-runtime-h[0-9a-f]+\.js$/),
+      ]);
+      const runtime = manifest.files[manifest.entryCode![0]!]!;
       const moduleChunk = (moduleId: string) => manifest.files[manifest.modules[moduleId]![0]!]!;
       expect(entryImports.length).toBeGreaterThan(0);
       // Every file the manifest can list was written, including after Vite removed the
@@ -897,9 +925,12 @@ export default function Page() {
 
       const preloadsIn = async (html: string) => {
         const head = html.slice(0, html.indexOf("</head>"));
-        const files = [
-          ...head.matchAll(/<link rel="modulepreload" href="\/([^"]+)" fetchpriority="low">/g),
-        ].map(([, file]) => file!);
+        const links = [
+          ...head.matchAll(/<link rel="modulepreload" href="\/([^"]+)"( fetchpriority="low")?>/g),
+        ];
+        expect(head.match(/<link rel="modulepreload"/g) ?? []).toHaveLength(links.length);
+        const files = links.map(([, file]) => file!);
+        for (const [, file, low] of links) if (!low) expect(file).toBe(runtime);
         expect(new Set(files).size).toBe(files.length);
         expect(files).not.toContain(entry);
         await Promise.all(files.map((file) => fs.access(path.join(publicDir, file))));
@@ -1165,10 +1196,12 @@ export default async function Page({ searchParams }) {
         path.join(root, "src", "components", "counter.tsx"),
         `
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 export default function Counter() {
   const [count, setCount] = useState(0);
-  return <button data-counter onClick={() => setCount((value) => value + 1)}>count:{count}</button>;
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  return <button data-counter data-hydrated={hydrated ? "true" : "false"} onClick={() => setCount((value) => value + 1)}>count:{count}</button>;
 }`,
       );
       await fs.writeFile(
@@ -1235,14 +1268,23 @@ export default async function Page({ searchParams }) {
             page.on("console", (message) => {
               if (/Content Security Policy/.test(message.text())) violations.push(message.text());
             });
+            // The server HTML shows the counter and the streamed content before React hydrates
+            // the page, and a click before then is lost. Click once the counter has mounted.
+            const counter = page.locator("[data-counter]");
+            const clickCounter = async () => {
+              await expect
+                .poll(() => counter.getAttribute("data-hydrated"), { timeout: 15_000 })
+                .toBe("true");
+              await counter.click();
+              await expect.poll(() => counter.textContent()).toBe("count:1");
+            };
             const bio = encodeURIComponent(
               '<script>window.pwned="script"</script>' +
                 '<script nonce="guess">window.pwned="guessed"</script>',
             );
             await page.goto(new URL(`/?bio=${bio}`, response.url).toString());
             await page.locator("#nonce-reveal").waitFor({ state: "visible" });
-            await page.locator("[data-counter]").click();
-            await expect.poll(() => page.locator("[data-counter]").textContent()).toBe("count:1");
+            await clickCounter();
             expect(await page.evaluate(() => (window as any).appReady)).toBe(true);
             expect(await page.evaluate(() => (window as any).pwned)).toBeUndefined();
             expect(violations.length).toBeGreaterThanOrEqual(2);
@@ -1267,8 +1309,7 @@ export default async function Page({ searchParams }) {
               }
               expect(tags.length).toBeGreaterThanOrEqual(2);
               expect(isrHtml).toContain('<script>window.pwned="isr"</script>');
-              await page.locator("[data-counter]").click();
-              await expect.poll(() => page.locator("[data-counter]").textContent()).toBe("count:1");
+              await clickCounter();
               expect(await page.evaluate(() => (window as any).pwned)).toBeUndefined();
             }
             expect(isrNonces[1]).not.toBe(isrNonces[0]);
@@ -1369,6 +1410,118 @@ export default function Page() {
     },
     120_000,
   );
+
+  it("holds a submit made before a production page hydrates and stops holding once it has", async () => {
+    const root = await createProductionFixture();
+    try {
+      await fs.mkdir(path.join(root, "src", "app", "hold"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "hold", "page.tsx"),
+        `
+"use client";
+import { useState } from "react";
+export default function HoldPage() {
+  const [submitted, setSubmitted] = useState("");
+  return (
+    <main>
+      <form
+        id="hold-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSubmitted(String(new FormData(event.currentTarget).get("name")));
+        }}
+      >
+        <input name="name" defaultValue="wheat" />
+        <button id="hold-submit" type="submit">Save</button>
+      </form>
+      <p id="hold-result">{submitted}</p>
+      <a id="hold-next-link" href="/hold-next">Next</a>
+    </main>
+  );
+}`,
+      );
+      await fs.mkdir(path.join(root, "src", "app", "hold-next"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "hold-next", "page.tsx"),
+        `
+"use client";
+import { useState } from "react";
+export default function HoldNextPage() {
+  const [count, setCount] = useState(0);
+  return <button id="hold-next-count" onClick={() => setCount(count + 1)}>{count}</button>;
+}`,
+      );
+      await fs.mkdir(path.join(root, "src", "app", "static-form"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "static-form", "page.tsx"),
+        `export default function Page() { return <form><input name="q" /></form>; }`,
+      );
+      const config = await resolveConfig(
+        { root, srcDir: "src", images: { provider: "none" }, telemetry: false },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        // The hold runs from the head, before the page's markup can be clicked. A page nothing
+        // hydrates over has nothing to replay a held submit, so it holds none.
+        const hydrating = await (await fetch(`${production.origin}/hold`)).text();
+        const head = hydrating.slice(0, hydrating.indexOf("</head>"));
+        expect(head).toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
+        const serverOnly = await (await fetch(`${production.origin}/static-form`)).text();
+        expect(serverOnly).not.toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
+
+        const executablePath = await resolveInstalledChromiumExecutable();
+        if (!executablePath) return;
+        const browser = await chromium.launch({ headless: true, executablePath });
+        try {
+          const page = await browser.newPage();
+          const navigations: string[] = [];
+          page.on("request", (request) => {
+            if (request.isNavigationRequest()) navigations.push(request.url());
+          });
+          // Keep every script waiting until the submit is made, so the page cannot hydrate first.
+          let releaseScripts!: () => void;
+          const scriptsReleased = new Promise<void>((resolve) => {
+            releaseScripts = resolve;
+          });
+          await page.route("**/*", async (route) => {
+            if (route.request().resourceType() === "script") await scriptsReleased;
+            await route.continue();
+          });
+          await page.goto(`${production.origin}/hold`, { waitUntil: "commit" });
+          await page.locator("#hold-submit").click({ noWaitAfter: true });
+          releaseScripts();
+
+          await expect
+            .poll(() => page.locator("#hold-result").textContent(), { timeout: 15_000 })
+            .toBe("wheat");
+          expect(navigations).toEqual([`${production.origin}/hold`]);
+          expect(page.url()).toBe(`${production.origin}/hold`);
+          expect(await page.evaluate(() => document.documentElement.dataset.farmHydrated)).toBe(
+            "true",
+          );
+
+          // The page a client navigation renders is live at once: none of its clicks are held.
+          await page.locator("#hold-next-link").click();
+          await page.locator("#hold-next-count").waitFor();
+          await page.locator("#hold-next-count").click();
+          await expect
+            .poll(() => page.locator("#hold-next-count").textContent(), { timeout: 5_000 })
+            .toBe("1");
+          expect(navigations).toEqual([`${production.origin}/hold`]);
+        } finally {
+          await browser.close();
+        }
+      } catch (error) {
+        throw new Error(`${String(error)}\nProduction output:\n${production.output()}`);
+      } finally {
+        await production.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it("hashes only Farm's and opted-in inline scripts in prerendered production HTML", async () => {
     const root = await createProductionFixture();
@@ -1555,6 +1708,44 @@ export default function Page() {
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 120_000);
+
+  it("keeps a Tailwind CSS 4 app's stylesheet at Tailwind's browser floor unless the app sets a target", async () => {
+    const roots: string[] = [];
+    const buildStylesheet = async (vite?: Record<string, unknown>) => {
+      const root = await createProductionFixture();
+      roots.push(root);
+      await fs.writeFile(
+        path.join(root, "src", "app", "globals.css"),
+        ".card :is(.title, .label) { color: rgb(1, 2, 3); }\n",
+      );
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          images: { provider: "none" },
+          telemetry: false,
+          generateBuildId: () => "production-tailwind-css-target-test",
+          ...(vite ? { vite } : {}),
+        },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+      return fs.readFile(path.join(root, ".farm", "client", "farm-client.css"), "utf8");
+    };
+
+    try {
+      // The fixture has no PostCSS config, so Farm enables the installed @tailwindcss/vite.
+      const tailwindFloor = await buildStylesheet();
+      expect(tailwindFloor).toContain(":is(.title,.label)");
+      expect(tailwindFloor).not.toContain("-webkit-any");
+
+      for (const legacy of [{ cssTarget: ["chrome87"] }, { target: ["es2020", "chrome87"] }]) {
+        expect(await buildStylesheet({ build: legacy })).toContain("-webkit-any");
+      }
+    } finally {
+      await Promise.all(roots.map((root) => fs.rm(root, { recursive: true, force: true })));
+    }
+  }, 180_000);
 
   it("serves OpenAPI routes and Markdown alternates beneath the configured basePath", async () => {
     const root = await createProductionFixture();
@@ -4309,9 +4500,11 @@ await server.listen(Number(process.env.PORT));
                 observer.callback([{ isIntersecting: true, target: observer.target }], observer);
               }
             });
+            // The server HTML already reads "visible:0". Wait for the island to mount, or idle
+            // fires while its module is still loading and can mount first.
             await expect
-              .poll(() => page.locator('[data-strategy="visible"]').textContent())
-              .toBe("visible:0");
+              .poll(() => page.evaluate(() => (globalThis as any).__farmStrategyLifecycle.mounts))
+              .toEqual(["load", "interaction", "visible"]);
             expect(await boundary("idle").getAttribute("data-farm-hydrated")).toBeNull();
 
             await page.evaluate(() => {

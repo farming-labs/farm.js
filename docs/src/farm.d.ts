@@ -19,13 +19,19 @@ export type RoutePath =
   | "/agents/check"
   | "/blog"
   | "/blog/0.1.0"
+  | "/blog/0.2"
   | "/blog/agent-markdown-scan"
   | "/blog/agent-native"
+  | "/blog/bring-your-own-renderer"
+  | "/blog/durable-agents"
   | "/blog/native-internals"
+  | "/blog/rust-and-go-routes"
   | "/blog/web-to-native"
   | "/contact"
   | "/design"
   | "/docs"
+  | "/docs/0.1"
+  | `/docs/0.1/${string}`
   | `/docs/${string}`
   | "/docs/after"
   | "/docs/api-client"
@@ -74,6 +80,7 @@ export type RoutePath =
   | "/docs/integrations/trigger"
   | "/docs/integrations/ui-registry"
   | "/docs/integrations/unkey"
+  | "/docs/integrations/webhooks"
   | "/docs/internationalization"
   | "/docs/layers"
   | "/docs/layouts"
@@ -122,6 +129,7 @@ export type RoutePath =
   | "/docs/query"
   | "/docs/reference"
   | "/docs/renderers"
+  | "/docs/renderers/custom"
   | "/docs/renderers/preact"
   | "/docs/renderers/react"
   | "/docs/renderers/solid"
@@ -129,6 +137,7 @@ export type RoutePath =
   | "/docs/renderers/vue"
   | "/docs/route-runtime"
   | "/docs/routing"
+  | "/docs/safe-fetch"
   | "/docs/server-queries"
   | "/docs/server-rendering"
   | "/docs/server-rendering/islands"
@@ -149,13 +158,19 @@ export type RoutePattern =
   | "/agents/check"
   | "/blog"
   | "/blog/0.1.0"
+  | "/blog/0.2"
   | "/blog/agent-markdown-scan"
   | "/blog/agent-native"
+  | "/blog/bring-your-own-renderer"
+  | "/blog/durable-agents"
   | "/blog/native-internals"
+  | "/blog/rust-and-go-routes"
   | "/blog/web-to-native"
   | "/contact"
   | "/design"
   | "/docs"
+  | "/docs/0.1"
+  | "/docs/0.1/[...docs]"
   | "/docs/[...docs]"
   | "/docs/after"
   | "/docs/api-client"
@@ -204,6 +219,7 @@ export type RoutePattern =
   | "/docs/integrations/trigger"
   | "/docs/integrations/ui-registry"
   | "/docs/integrations/unkey"
+  | "/docs/integrations/webhooks"
   | "/docs/internationalization"
   | "/docs/layers"
   | "/docs/layouts"
@@ -252,6 +268,7 @@ export type RoutePattern =
   | "/docs/query"
   | "/docs/reference"
   | "/docs/renderers"
+  | "/docs/renderers/custom"
   | "/docs/renderers/preact"
   | "/docs/renderers/react"
   | "/docs/renderers/solid"
@@ -259,6 +276,7 @@ export type RoutePattern =
   | "/docs/renderers/vue"
   | "/docs/route-runtime"
   | "/docs/routing"
+  | "/docs/safe-fetch"
   | "/docs/server-queries"
   | "/docs/server-rendering"
   | "/docs/server-rendering/islands"
@@ -279,13 +297,19 @@ export type RouteModulePattern =
   | "/agents/check"
   | "/blog"
   | "/blog/0.1.0"
+  | "/blog/0.2"
   | "/blog/agent-markdown-scan"
   | "/blog/agent-native"
+  | "/blog/bring-your-own-renderer"
+  | "/blog/durable-agents"
   | "/blog/native-internals"
+  | "/blog/rust-and-go-routes"
   | "/blog/web-to-native"
   | "/contact"
   | "/design"
   | "/docs"
+  | "/docs/0.1"
+  | "/docs/0.1/[...docs]"
   | "/docs/[...docs]"
   | "/docs/after"
   | "/docs/api-client"
@@ -334,6 +358,7 @@ export type RouteModulePattern =
   | "/docs/integrations/trigger"
   | "/docs/integrations/ui-registry"
   | "/docs/integrations/unkey"
+  | "/docs/integrations/webhooks"
   | "/docs/internationalization"
   | "/docs/layers"
   | "/docs/layouts"
@@ -382,6 +407,7 @@ export type RouteModulePattern =
   | "/docs/query"
   | "/docs/reference"
   | "/docs/renderers"
+  | "/docs/renderers/custom"
   | "/docs/renderers/preact"
   | "/docs/renderers/react"
   | "/docs/renderers/solid"
@@ -389,6 +415,7 @@ export type RouteModulePattern =
   | "/docs/renderers/vue"
   | "/docs/route-runtime"
   | "/docs/routing"
+  | "/docs/safe-fetch"
   | "/docs/server-queries"
   | "/docs/server-rendering"
   | "/docs/server-rendering/islands"
@@ -457,6 +484,16 @@ declare module "@farm.js/core" {
   interface FarmEnvTypes {
     server: FarmResolvedEnv["server"];
     public: FarmResolvedEnv["public"];
+  }
+}
+
+type FarmMountsOf<C> = C extends { storage: { mounts: infer M } } ? M : {};
+type FarmStorageMounts0 = FarmMountsOf<typeof import("../farm.config.js").default>;
+declare global {
+  namespace FarmJS {
+    interface StorageRegistry {
+      mounts: FarmStorageMounts0;
+    }
   }
 }
 

@@ -1,12 +1,35 @@
+import { isMountSchema } from "./mount-schema";
+import type { Client } from "@libsql/core/api";
+import type { SchemaDefinition } from "@farming-labs/orm";
+import {
+  databaseAccessor,
+  mountSchema,
+  mountType,
+  managedOrm,
+  managedSqliteName,
+  managedSqliteDriver,
+  type ManagedSqliteOptions,
+  type ManagedSqliteMount,
+  type ManagedStorageType,
+} from "./managed-sqlite";
+export type {
+  ManagedSqliteOptions,
+  ManagedSqliteMount,
+  ManagedStorageType,
+} from "./managed-sqlite";
 import { createStorage, prefixStorage, builtinDrivers, type BuiltinDriverName } from "unstorage";
 import type { Driver, Storage, TransactionOptions } from "unstorage";
 import type { Database } from "db0";
 import memoryDriver from "unstorage/drivers/memory";
 import type {
+  FarmManagedDriverConfig,
+  FarmManagedStorageOptions,
+  FarmStorageNamedDriver,
   FarmStorageClient,
   FarmStorageClientConfig,
   FarmStorageConfigObject,
   FarmStorageLocalDriverConfig,
+  FarmStorageBuiltinDriverConfig,
   FarmStorageDatabaseConfig,
   FarmStorageDatabaseDriverMap,
   FarmStorageDatabaseDriverName,
@@ -18,6 +41,9 @@ import type {
 
 export type {
   FarmStorageBuiltinDriverConfig,
+  FarmManagedDriverConfig,
+  FarmManagedStorageOptions,
+  FarmStorageNamedDriver,
   FarmStorageClient,
   FarmStorageClientConfig,
   FarmStorageConfigObject,
@@ -208,6 +234,7 @@ function extractDriverOptions(config: FarmStorageClientConfig): Record<string, a
     client: _client,
     driver: _driver,
     mounts: _mounts,
+    managed: _managed,
     options,
     tableName: _tableName,
     ...inlineOptions
@@ -268,11 +295,22 @@ async function loadDatabaseDriver(config: FarmStorageDatabaseConfig): Promise<Dr
   };
 }
 
-async function resolveDriver(config?: FarmStorageMountConfig): Promise<Driver> {
+async function resolveDriver(config?: FarmStorageMountConfig, mount?: string): Promise<Driver> {
   if (config && isStorageClient(config)) {
     return config.resolveDriver();
   }
 
+  const hosted = resolveManagedStorageMount(config);
+  if (hosted) {
+    if (!mount) throw new TypeError("Register managed SQLite in storage.mounts.");
+    return managedSqliteDriver(
+      managedSqliteName(mount, hosted.managed),
+      () => import("./libsql-http"),
+      hosted.schema,
+      hosted.type,
+      mount,
+    );
+  }
   const driverInput = config?.driver ?? "memory";
 
   if (typeof driverInput === "function") {
@@ -288,7 +326,7 @@ async function resolveDriver(config?: FarmStorageMountConfig): Promise<Driver> {
   }
 
   if (driverInput === "local") {
-    return loadBuiltinDriver("fs-lite", extractDriverOptions(config as FarmStorageMountConfig));
+    return loadBuiltinDriver("fs-lite", extractDriverOptions(config as FarmStorageClientConfig));
   }
 
   return loadBuiltinDriver(
@@ -385,11 +423,32 @@ export function defineStorageClient(resolveDriver: DriverResolver): FarmStorageC
   return createStorageClientFromResolver(resolveDriver);
 }
 
-export function createStorageClient(config: FarmStorageClientConfig): FarmStorageClient {
+function configuredStorageClient(config: FarmStorageClientConfig | FarmManagedDriverConfig) {
+  const hosted = resolveManagedStorageMount(config);
+  if (hosted) return hosted;
   return createStorageClientFromResolver(
     () => resolveDriver(config),
     _collectFarmStorageModules(config as FarmStorageUserConfig),
   );
+}
+
+type BareMount = Omit<ManagedSqliteMount, "schema">;
+type MountWithSchema<S extends SchemaDefinition> = BareMount & {
+  schema: S;
+};
+
+export function createStorageClient<S extends SchemaDefinition>(
+  config: FarmManagedDriverConfig & { schema: S },
+): MountWithSchema<S>;
+export function createStorageClient(
+  config: FarmManagedDriverConfig & { schema?: undefined },
+): BareMount;
+export function createStorageClient<S extends SchemaDefinition>(
+  config: FarmManagedDriverConfig & { schema?: S },
+): BareMount | MountWithSchema<S>;
+export function createStorageClient(config: FarmStorageClientConfig): FarmStorageClient;
+export function createStorageClient(config: FarmManagedDriverConfig | FarmStorageClientConfig) {
+  return configuredStorageClient(config);
 }
 
 export function driverStorage(
@@ -415,129 +474,243 @@ export function databaseStorage(
   }, ["unstorage/drivers/db0"]);
 }
 
-export function memoryStorage(): FarmStorageClient {
-  return createStorageClient({ driver: "memory" });
+/** A hosted key-value mount, read and written with `getStorage()`. */
+export type FarmKvMount = Omit<ManagedSqliteMount, "schema" | "type"> & { type: "kv" };
+/** A hosted SQL mount, read and written with `getDatabase()`. */
+export type FarmSqlMount = Omit<ManagedSqliteMount, "schema" | "type"> & { type: "sql" };
+type FarmSqlMountWithSchema<S extends SchemaDefinition> = FarmSqlMount & { schema: S };
+/** The mount a managed driver helper returns: SQL for a database driver, key-value otherwise. */
+type HostedMount<D extends FarmStorageNamedDriver> = D extends FarmStorageDatabaseDriverName
+  ? FarmSqlMount
+  : FarmKvMount;
+
+type FarmStorageBaseOptions = { managed?: true; namespace?: string };
+/** Options for `farmStorage()`. `type` decides whether the mount holds key-value data or tables. */
+export type FarmStorageOptions =
+  | (FarmStorageBaseOptions & { type: "kv"; schema?: never })
+  | (FarmStorageBaseOptions & { type: "sql"; schema?: SchemaDefinition });
+
+function assertMountSchema(schema: unknown): asserts schema is SchemaDefinition | undefined {
+  if (schema !== undefined && !isMountSchema(schema)) {
+    throw new TypeError("Pass a schema created with defineSchema() from @farming-labs/orm.");
+  }
 }
 
-export function localStorage(options: Omit<FarmStorageLocalDriverConfig, "driver"> = {}) {
-  return createStorageClient({
-    driver: "local",
-    ...options,
-  });
+function isSqlDriver(driver: unknown): boolean {
+  return (
+    typeof driver === "string" && Object.prototype.hasOwnProperty.call(DATABASE_CONNECTORS, driver)
+  );
 }
 
-export function sqliteStorage(options: Omit<FarmStorageDatabaseConfig, "driver">) {
-  return createStorageClient({
-    driver: "sqlite",
-    ...options,
-  });
+/**
+ * A Farm-hosted mount. `type: "kv"` stores key-value data for `getStorage()`; `type: "sql"` stores
+ * tables for `getDatabase()`, optionally typed by an ORM `schema`. The mount name is its default
+ * namespace.
+ */
+export function farmStorage<S extends SchemaDefinition>(
+  options: FarmStorageBaseOptions & { type: "sql"; schema: S },
+): FarmSqlMountWithSchema<S>;
+export function farmStorage(
+  options: FarmStorageBaseOptions & { type: "sql"; schema?: undefined },
+): FarmSqlMount;
+export function farmStorage<S extends SchemaDefinition>(
+  options: FarmStorageBaseOptions & { type: "sql"; schema?: S },
+): FarmSqlMount | FarmSqlMountWithSchema<S>;
+export function farmStorage(
+  options: FarmStorageBaseOptions & { type: "kv"; schema?: never },
+): FarmKvMount;
+/**
+ * @deprecated Choose what the mount holds: `farmStorage({ type: "sql", schema })`. An untyped
+ * mount accepts both `getStorage()` and `getDatabase()`.
+ */
+export function farmStorage<S extends SchemaDefinition>(
+  options: FarmStorageBaseOptions & { type?: undefined; schema: S },
+): MountWithSchema<S>;
+/**
+ * @deprecated Choose what the mount holds: `farmStorage({ type: "kv" })` or
+ * `farmStorage({ type: "sql" })`. An untyped mount accepts both `getStorage()` and `getDatabase()`.
+ */
+export function farmStorage(
+  options?: FarmStorageBaseOptions & { type?: undefined; schema?: undefined },
+): BareMount;
+/** @deprecated Choose what the mount holds: `farmStorage({ type: "sql", schema })`. */
+export function farmStorage<S extends SchemaDefinition>(
+  options: FarmStorageBaseOptions & { type?: undefined; schema?: S },
+): BareMount | MountWithSchema<S>;
+export function farmStorage(
+  options: FarmStorageBaseOptions & { type?: ManagedStorageType; schema?: SchemaDefinition } = {},
+): ManagedSqliteMount {
+  if (
+    !options ||
+    typeof options !== "object" ||
+    Array.isArray(options) ||
+    Object.keys(options).some(
+      (key) => key !== "namespace" && key !== "managed" && key !== "schema" && key !== "type",
+    )
+  )
+    throw new TypeError(
+      'Use farmStorage({ type: "kv" }) or farmStorage({ type: "sql" }), with optional `namespace` and `schema`.',
+    );
+  if (options.managed !== undefined && options.managed !== true)
+    throw new TypeError("Set `managed` to true or omit it when using farmStorage().");
+  if (options.type !== undefined && options.type !== "kv" && options.type !== "sql")
+    throw new TypeError('Set `type` to "kv" or "sql" in farmStorage().');
+  assertMountSchema(options.schema);
+  if (options.type === "kv" && options.schema)
+    throw new TypeError(
+      'A schema describes tables, so it needs a SQL mount. Use farmStorage({ type: "sql", schema }).',
+    );
+  return createManagedMount(options.namespace, options.schema, "farm", options.type);
 }
 
-export function mysqlStorage(options: Omit<FarmStorageDatabaseConfig, "driver">) {
-  return createStorageClient({
-    driver: "mysql",
-    ...options,
-  });
+function createManagedMount(
+  namespace: string | undefined,
+  schema: SchemaDefinition | undefined,
+  declaredDriver?: string,
+  type?: ManagedStorageType,
+): ManagedSqliteMount {
+  const managed = namespace === undefined ? true : { name: namespace };
+  if (managed !== true) managedSqliteName("", managed);
+  return {
+    driver: "farm-managed-sqlite",
+    managed,
+    ...(declaredDriver && { declaredDriver }),
+    ...(type && { type }),
+    ...(schema && { schema }),
+  };
 }
 
-export function mysql2Storage(options: Omit<FarmStorageDatabaseConfig, "driver">) {
-  return mysqlStorage(options);
+/** @internal Resolve the same hosted descriptor for the CLI, the bundler, and the runtime. */
+export function resolveManagedStorageMount(config: unknown): ManagedSqliteMount | undefined {
+  if (!config || typeof config !== "object") return;
+  if (
+    "schema" in config &&
+    isMountSchema(config.schema) &&
+    (!("managed" in config) || !config.managed)
+  ) {
+    throw new TypeError(
+      "Set `managed: true` or use farmStorage({ schema }) to bind an ORM schema.",
+    );
+  }
+  if (!("managed" in config)) {
+    if ("driver" in config && config.driver === "farm-managed-sqlite")
+      throw new TypeError("Set `managed` to true on a hosted storage mount.");
+    return;
+  }
+  const { driver, managed, ...options } = config as Record<string, unknown>;
+  if ((managed === false || managed === undefined) && driver !== "farm-managed-sqlite") return;
+  if (driver !== "farm-managed-sqlite" && !isHostedDriver(driver))
+    throw new TypeError("Select a built-in storage driver to use `managed: true`.");
+  const declaredDriver = driver === "farm-managed-sqlite" ? options.declaredDriver : driver;
+  let type: unknown;
+  if (driver === "farm-managed-sqlite") {
+    type = options.type;
+    delete options.declaredDriver;
+    delete options.type;
+    if (
+      declaredDriver !== undefined &&
+      declaredDriver !== "farm" &&
+      !isHostedDriver(declaredDriver)
+    )
+      throw new TypeError("Use a known storage driver in the managed mount descriptor.");
+    if (type !== undefined && type !== "kv" && type !== "sql")
+      throw new TypeError('Use `type: "kv"` or `type: "sql"` in the managed mount descriptor.');
+    if (type === undefined && declaredDriver !== undefined && declaredDriver !== "farm")
+      type = isSqlDriver(declaredDriver) ? "sql" : "kv";
+  } else {
+    // The driver decides what a managed mount holds: a database driver stores tables, every
+    // other driver stores key-value data.
+    type = isSqlDriver(driver) ? "sql" : "kv";
+    if ("type" in options)
+      throw new TypeError(
+        `Remove \`type\`: a managed ${String(driver)} mount always holds ${type === "sql" ? "tables" : "key-value data"}. ` +
+          "Use farmStorage({ type }) to choose.",
+      );
+  }
+  if (Object.keys(options).some((key) => key !== "namespace" && key !== "schema"))
+    throw new TypeError(
+      "Remove provider connection settings and driver options when using `managed: true`.",
+    );
+  assertMountSchema(options.schema);
+  if (type === "kv" && options.schema)
+    throw new TypeError(
+      driver === "farm-managed-sqlite"
+        ? 'A schema describes tables, so it needs a SQL mount. Use farmStorage({ type: "sql", schema }).'
+        : `${String(driver)} stores key-value data, so its mount cannot take a schema. ` +
+            'Use a SQL driver such as sqliteStorage({ managed: true, schema }), or farmStorage({ type: "sql", schema }).',
+    );
+  let namespace: string | undefined;
+  if (managed === true) namespace = options.namespace as string | undefined;
+  else if ((driver === "sqlite" || driver === "farm-managed-sqlite") && !("namespace" in options))
+    namespace = managedSqliteName("", managed);
+  else
+    throw new TypeError("Set `managed` to true and use `namespace` to select a hosted resource.");
+  return createManagedMount(
+    namespace,
+    options.schema,
+    typeof declaredDriver === "string" ? declaredDriver : undefined,
+    type as ManagedStorageType | undefined,
+  );
 }
 
-export function postgresStorage(options: Omit<FarmStorageDatabaseConfig, "driver">) {
-  return createStorageClient({
-    driver: "postgres",
-    ...options,
-  });
+function isHostedDriver(driver: unknown): driver is string {
+  return (
+    typeof driver === "string" &&
+    (driver === "local" ||
+      driver === "vercel-kv" ||
+      Object.prototype.hasOwnProperty.call(DATABASE_CONNECTORS, driver) ||
+      (driver !== "db0" && Object.prototype.hasOwnProperty.call(builtinDrivers, driver)))
+  );
 }
 
-export function pgStorage(options: Omit<FarmStorageDatabaseConfig, "driver">) {
-  return postgresStorage(options);
+type NativeOptions<D extends FarmStorageNamedDriver> = (D extends FarmStorageDatabaseDriverName
+  ? Omit<FarmStorageDatabaseConfig, "driver">
+  : D extends "local"
+    ? Omit<FarmStorageLocalDriverConfig, "driver">
+    : Omit<Extract<FarmStorageBuiltinDriverConfig, { driver: D }>, "driver">) & { managed?: false };
+
+function providerStorage<D extends FarmStorageNamedDriver>(driver: D) {
+  type HostedOptions =
+    | FarmManagedStorageOptions
+    | (D extends "sqlite" ? ManagedSqliteOptions : never);
+  // Only a database driver accepts a schema: a managed key-value mount has no tables.
+  function storage<S extends SchemaDefinition>(
+    options: D extends FarmStorageDatabaseDriverName ? HostedOptions & { schema: S } : never,
+  ): FarmSqlMountWithSchema<S>;
+  function storage(options: HostedOptions & { schema?: undefined }): HostedMount<D>;
+  function storage<S extends SchemaDefinition>(
+    options: D extends FarmStorageDatabaseDriverName ? HostedOptions & { schema?: S } : never,
+  ): FarmSqlMount | FarmSqlMountWithSchema<S>;
+  function storage(
+    ...args: D extends "memory" | "local"
+      ? [options?: NativeOptions<D>]
+      : [options: NativeOptions<D>]
+  ): FarmStorageClient;
+  function storage(options?: object) {
+    return configuredStorageClient({ ...options, driver } as
+      | FarmManagedDriverConfig
+      | FarmStorageClientConfig);
+  }
+  return storage;
 }
 
-export function pgliteStorage(options: Omit<FarmStorageDatabaseConfig, "driver">) {
-  return createStorageClient({
-    driver: "pglite",
-    ...options,
-  });
-}
-
-export function planetscaleStorage(options: Omit<FarmStorageDatabaseConfig, "driver">) {
-  return createStorageClient({
-    driver: "planetscale",
-    ...options,
-  });
-}
-
-export function libsqlStorage(options: Omit<FarmStorageDatabaseConfig, "driver">) {
-  return createStorageClient({
-    driver: "libsql",
-    ...options,
-  });
-}
-
-export function redisStorage(
-  options: Omit<Extract<FarmStorageClientConfig, { driver: "redis" }>, "driver">,
-) {
-  return createStorageClient({
-    driver: "redis",
-    ...options,
-  });
-}
-
-export function s3Storage(
-  options: Omit<Extract<FarmStorageClientConfig, { driver: "s3" }>, "driver">,
-) {
-  return createStorageClient({
-    driver: "s3",
-    ...options,
-  });
-}
-
-export function mongodbStorage(
-  options: Omit<Extract<FarmStorageClientConfig, { driver: "mongodb" }>, "driver">,
-) {
-  return createStorageClient({
-    driver: "mongodb",
-    ...options,
-  });
-}
-
-export function upstashStorage(
-  options: Omit<Extract<FarmStorageClientConfig, { driver: "upstash" }>, "driver">,
-) {
-  return createStorageClient({
-    driver: "upstash",
-    ...options,
-  });
-}
-
-export function netlifyBlobsStorage(
-  options: Omit<Extract<FarmStorageClientConfig, { driver: "netlify-blobs" }>, "driver">,
-) {
-  return createStorageClient({
-    driver: "netlify-blobs",
-    ...options,
-  });
-}
-
-export function vercelKVStorage(
-  options: Omit<Extract<FarmStorageClientConfig, { driver: "vercel-kv" }>, "driver">,
-) {
-  return createStorageClient({
-    driver: "vercel-kv",
-    ...options,
-  });
-}
-
-export function vercelBlobStorage(
-  options: Omit<Extract<FarmStorageClientConfig, { driver: "vercel-blob" }>, "driver">,
-) {
-  return createStorageClient({
-    driver: "vercel-blob",
-    ...options,
-  });
-}
+export const memoryStorage = providerStorage("memory");
+export const localStorage = providerStorage("local");
+export const sqliteStorage = providerStorage("sqlite");
+export const mysqlStorage = providerStorage("mysql");
+export const mysql2Storage = mysqlStorage;
+export const postgresStorage = providerStorage("postgres");
+export const pgStorage = postgresStorage;
+export const pgliteStorage = providerStorage("pglite");
+export const planetscaleStorage = providerStorage("planetscale");
+export const libsqlStorage = providerStorage("libsql");
+export const redisStorage = providerStorage("redis");
+export const s3Storage = providerStorage("s3");
+export const mongodbStorage = providerStorage("mongodb");
+export const upstashStorage = providerStorage("upstash");
+export const netlifyBlobsStorage = providerStorage("netlify-blobs");
+export const vercelKVStorage = providerStorage("vercel-kv");
+export const vercelBlobStorage = providerStorage("vercel-blob");
 
 function collectDriverModules(config: unknown, modules: Set<string>): void {
   if (!config || typeof config !== "object") return;
@@ -553,7 +726,8 @@ function collectDriverModules(config: unknown, modules: Set<string>): void {
 
   const source = config as Record<string, unknown>;
   const driver = source.driver;
-  if (typeof driver === "string") {
+  // Core bundles the hosted client, so a managed mount adds no module of its own.
+  if (typeof driver === "string" && !resolveManagedStorageMount(config)) {
     if (isDatabaseDriverName(driver)) {
       modules.add("db0");
       modules.add(DATABASE_CONNECTORS[driver].module);
@@ -585,7 +759,7 @@ async function mountNamespaces(storage: Storage, mounts?: FarmStorageMounts): Pr
   }
 
   for (const [base, config] of Object.entries(mounts)) {
-    storage.mount(normalizeMountKey(base), await resolveDriver(config));
+    storage.mount(normalizeMountKey(base), await resolveDriver(config, base));
   }
 }
 
@@ -638,6 +812,55 @@ export async function initStorage(config: FarmStorageUserConfig = {}): Promise<S
   }
 
   return globalStorage;
+}
+
+declare global {
+  namespace FarmJS {
+    /** @internal Mount declarations registered by the application's generated farm.d.ts. */
+    interface StorageRegistry {}
+  }
+}
+
+type AppMounts = FarmJS.StorageRegistry extends { mounts: infer M } ? M : {};
+// A key-value mount has no database: getDatabase() rejects it at runtime, so its type is never.
+type DatabaseForMount<M> = M extends { type: "kv" }
+  ? never
+  : M extends { schema: infer S extends SchemaDefinition }
+    ? Awaited<ReturnType<typeof managedOrm<S>>>
+    : Client;
+type DatabaseForName<N extends string> = N extends keyof AppMounts
+  ? DatabaseForMount<AppMounts[N]>
+  : Client | DatabaseForMount<AppMounts[keyof AppMounts]>;
+
+export function getDatabase<N extends string>(name: N): Promise<DatabaseForName<N>>;
+export function getDatabase(name: string, options: { raw: true }): Promise<Client>;
+export function getDatabase<S extends SchemaDefinition<any>>(
+  name: string,
+  options: { schema: S },
+): ReturnType<typeof managedOrm<S>>;
+export async function getDatabase<S extends SchemaDefinition<any>>(
+  name: string,
+  options?: { schema: S } | { raw: true },
+) {
+  const key = normalizeMountKey(name);
+  const mount = getActiveGlobalStorage().getMount(key);
+  const driver = mount.driver as Partial<ReturnType<typeof managedSqliteDriver>>;
+  if (!key || normalizeMountKey(mount.base) !== key || !driver[databaseAccessor])
+    throw new TypeError(
+      "Configure a managed SQLite mount named " +
+        JSON.stringify(name) +
+        " before calling getDatabase().",
+    );
+  if (driver[mountType] === "kv")
+    throw new TypeError(
+      `Storage mount ${JSON.stringify(name)} is a key-value mount. ` +
+        `Use getStorage(${JSON.stringify(name)}) to read and write it, ` +
+        'or add a mount with `type: "sql"` for tables.',
+    );
+  const client = await driver[databaseAccessor]();
+  if (options && "raw" in options) return client;
+  const schema = options?.schema ?? driver[mountSchema];
+  return schema ? managedOrm(client, schema) : client;
 }
 
 export function getStorage(namespace?: string): Storage {

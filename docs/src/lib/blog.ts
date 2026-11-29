@@ -150,8 +150,135 @@ export const agentScanSections = [
   ["how-i-measured", "How I measured"],
 ] as const satisfies BlogSections;
 
+export const rendererPost: BlogPost = {
+  href: "/blog/bring-your-own-renderer",
+  title: "Build your own renderer, build your own full-stack framework",
+  description:
+    "How to plug any UI library into Farm, one piece at a time: a descriptor, three small modules, a few hooks, islands, and two ways to use a component library. The working example is farming-labs/leaf.",
+  ...AUTHOR,
+  date: "Nov 2026",
+  dateTime: "2026-11-21",
+  category: "Engineering",
+};
+
+export const rendererSections = [
+  ["what-farm-does-and-what-you-do", "What Farm does"],
+  ["step-1-the-descriptor", "The descriptor"],
+  ["step-2-the-server-module", "The server module"],
+  ["step-3-the-client-module", "The client module"],
+  ["step-4-the-vite-module", "The Vite module"],
+  ["step-5-hooks-over-farms-stores", "Hooks", "Step 5: hooks over Farm's stores"],
+  ["step-6-server-functions", "Server functions"],
+  ["step-7-optional-your-own-file-format", "Your own file format"],
+  ["step-8-optional-streaming", "Streaming"],
+  ["step-9-optional-islands", "Islands"],
+  ["step-10-test-it", "Test it"],
+  ["components-the-ui-sdk-way", "Components with ui-sdk"],
+  ["what-a-custom-renderer-doesnt-get", "Limits", "What a custom renderer doesn't get"],
+  ["what-building-leaf-fixed-in-farm", "What leaf fixed"],
+] as const satisfies BlogSections;
+
+export const releasePreviewPost: BlogPost = {
+  href: "/blog/0.2",
+  title: "Farm.js 0.2 preview. From an API route to a native screen.",
+  description:
+    "What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm Infra.",
+  ...AUTHOR,
+  date: "Nov 2026",
+  dateTime: "2026-11-26",
+  category: "Release preview",
+};
+
+export const releasePreviewSections = [
+  [
+    "try-the-checkout-example",
+    "Follow one order through the code",
+    "Follow one order through the code",
+  ],
+  ["start-with-just-an-api", "Backend-only apps", "Start with just an API"],
+  [
+    "put-one-compute-heavy-endpoint-in-rust",
+    "Rust routes with Polyroute",
+    "Put one compute-heavy endpoint in Rust",
+  ],
+  ["give-one-route-a-native-screen", "Mobile and desktop", "Give one route a native screen"],
+  [
+    "send-the-page-as-html-hydrate-the-controls-that-need-it",
+    "Islands and React Flight",
+    "Send the page as HTML. Hydrate the controls that need it.",
+  ],
+  [
+    "what-the-farm-react-compiler-does-on-a-click",
+    "React compiler",
+    "What the Farm React compiler does on a click",
+  ],
+  ["bring-your-own-renderer", "Custom renderers", "Bring your own renderer"],
+  [
+    "an-agent-can-read-part-of-a-page-or-wait-an-hour-for-an-event",
+    "Durable agents",
+    "An agent can read part of a page or wait an hour for an event",
+  ],
+  ["farm-infra", "Farm Infra", "Farm Infra, from a checkout preview to a production incident"],
+  [
+    "the-rest-of-the-release-matters-when-you-operate-the-app",
+    "Other improvements",
+    "Other improvements",
+  ],
+] as const satisfies BlogSections;
+
+export const durableAgentsPost: BlogPost = {
+  href: "/blog/durable-agents",
+  title: "Build durable agents with your framework and Farm Infra",
+  description:
+    "Keep your agent framework, make work resumable with agent-unit, and choose Farm Infra storage, wake-ups, and approvals.",
+  ...AUTHOR,
+  date: "Nov 2026",
+  dateTime: "2026-11-27",
+  category: "Tutorial",
+};
+
+export const durableAgentsSections = [
+  ["start-with-a-refund-that-waits", "Start with a refund that waits"],
+  ["make-the-real-side-effect-safe-to-repeat", "Make the real side effect safe to repeat"],
+  ["use-your-agent-framework", "Use your agent framework"],
+  ["keep-your-existing-web-app", "Keep your existing web app"],
+  ["how-farm-discovers-your-agents", "How Farm discovers your agents"],
+  ["choose-what-farm-infra-handles", "Choose what Farm Infra handles"],
+  [
+    "add-the-other-infrastructure-when-the-app-needs-it",
+    "Add the other infrastructure when the app needs it",
+  ],
+  [
+    "check-the-pause-before-adding-a-real-payment-provider",
+    "Check the pause before adding a real payment provider",
+  ],
+] as const satisfies BlogSections;
+
+export const polyrouteBetaPost: BlogPost = {
+  href: "/blog/rust-and-go-routes",
+  title: "Rust and Go API routes are in public beta",
+  description:
+    "Farm now serves route.rs and route.go next to route.ts through the experimental Polyroute plugin. How to try it, how it works, what the numbers say, and what the beta does not do yet.",
+  ...AUTHOR,
+  date: "Nov 2026",
+  dateTime: "2026-11-28",
+  category: "Release",
+};
+
+export const polyrouteBetaSections = [
+  ["try-it", "Try it"],
+  ["how-it-works", "How it works"],
+  ["measured-not-claimed", "Measured, not claimed"],
+  ["limits-of-the-beta", "Limits of the beta"],
+] as const satisfies BlogSections;
+
 /** Every post. The index features the first and lists the rest. */
+// The index features the first entry, so the 0.2 preview stays pinned above newer posts.
 export const posts: readonly { post: BlogPost; sections: BlogSections }[] = [
+  { post: releasePreviewPost, sections: releasePreviewSections },
+  { post: polyrouteBetaPost, sections: polyrouteBetaSections },
+  { post: durableAgentsPost, sections: durableAgentsSections },
+  { post: rendererPost, sections: rendererSections },
   { post: agentScanPost, sections: agentScanSections },
   { post: nativeInternalsPost, sections: nativeInternalsSections },
   { post: agentNativePost, sections: agentNativeSections },

@@ -46,6 +46,10 @@ describe("Farm production Node entry", () => {
     expect(source).toContain("startupSignalPromise");
     expect(source).toContain("await Promise.race([");
     expect(source).toContain("() => farmProductionLifecycle.start()");
+    // Native routes start before the server listens, and a shutdown signal still cuts it short.
+    expect(source).toContain(
+      ".then(() => farmProductionLifecycle.start())\n      .then(() => farmPrepareNativeRoutes()),\n    startupSignalPromise,",
+    );
     expect(source).toContain("farmProductionLifecycle.forceClose(startupSignal)");
     expect(source).toContain("Forced runtime shutdown during startup timed out");
     expect(source).toContain("farmProductionLifecycle.beginDrain(signal)");
@@ -76,6 +80,7 @@ describe("Farm production Node entry", () => {
     // srvx's own handler would keep an idle server alive for a second and skip Farm's lifecycle.
     expect(source).toContain("gracefulShutdown: false");
     expect(source).toContain("() => farmProductionLifecycle.start()");
+    expect(source).toContain(".then(() => farmPrepareNativeRoutes())");
     expect(source).toContain("farmProductionLifecycle.beginDrain(signal)");
     expect(source).toContain('useNitroHooks().hook("close"');
     expect(source).toContain("setupCloseHooks(server)");

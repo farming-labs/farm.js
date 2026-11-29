@@ -311,7 +311,7 @@ mount, and shortcut together.
 | serverActions | Restricting trusted action origins and request body size.                              |
 | images        | Configuring responsive widths, remote allowlists, formats, and optimizer limits.       |
 | performance   | Budgeting image and font preload hints without changing the rendered resources.        |
-| experimental  | Auditing or enabling opt-in rendering experiments such as isolated hydration and PPR.  |
+| experimental  | Auditing or enabling opt-in rendering experiments such as islands and PPR.             |
 | openapi       | Publishing API reference docs.                                                         |
 | vite          | Passing extra Vite options such as plugins, `define`, `resolve.alias`, and `css`.      |
 
@@ -364,6 +364,41 @@ Farm keeps the output options the server reads or that would publish private dat
 `output` to one object; an array of outputs fails the build. The server build keeps Farm's own
 output options.
 
+By default, the web client copies small shared code into the chunks that use it. The bundler's
+automatic chunking gives each set of pages that share a module a chunk of its own, so an app whose
+pages share components in different combinations builds hundreds of tiny chunks, and each page
+loads dozens of them, one request each. Farm sets Rolldown's
+`codeSplitting.experimentalInlineCommonChunks` with a 32 KB limit: a shared chunk under that size is
+copied into each chunk that reads it instead of being emitted as a file. Rolldown registers each copy
+once at runtime, so the module still runs once and keeps one state, and no page downloads code it
+couldn't reach otherwise. Chunks that hold styles stay files, and the client build runs with
+`strictExecutionOrder`, which the copies require.
+
+On the [client-chunking benchmark](https://github.com/farming-labs/farm.js/tree/main/benchmarks/client-chunking)'s
+337 pages, a page preloads 6 script files at the median instead of 62 with automatic chunking, and
+every page downloads less JavaScript. The first default, a 4 KB limit, preloaded 12 and hydrated
+pages 47% to 68% faster than automatic chunking; 32 KB hydrates the timed pages another 5% to 12%
+faster. On a large docs site, a page loads 68 script files at 32 KB against 122 at 4 KB, for 5%
+more JavaScript. The cost is output size: each copy is stored once per chunk that reads it, so the
+benchmark's `chunks/` output grows from 1 MB to 35 MB, and the docs site's client JavaScript from
+21 MB at 4 KB to 26 MB.
+
+Strict execution order puts Rolldown's runtime in a chunk of its own, which the client entry
+imports. When the entry's own code is over the limit, the entry is also a stub that runs the chunk
+holding that code. A document preloads both at the entry's priority, and its other chunks at low
+priority.
+
+In islands mode, a React app's client build also puts React, its JSX runtime, and React DOM in one
+chunk.
+
+Setting `codeSplitting`, `advancedChunks`, `manualChunks`, or `inlineDynamicImports`, in
+`vite.build` or from a Vite plugin's `config` hook, replaces both with the app's own split.
+`codeSplitting: true` restores the bundler's automatic chunking. An output that sets
+`strictExecutionOrder: false` or `preserveModules` keeps automatic chunking too. Rolldown's strict
+execution order has an open issue with top-level `await` inside a static import cycle
+([rolldown#9548](https://github.com/rolldown/rolldown/issues/9548)); an app with one can set
+`codeSplitting: true`.
+
 A production document lists the chunks its page needs before it hydrates as
 `<link rel="modulepreload">`: the static imports of the client entry (Farm's runtime and the
 hydrating layouts), of the page's hydrating module, and of the islands that hydrate at load.
@@ -379,6 +414,10 @@ page hydrates without the table. The client loads the table on the first prefetc
 or under the pointer, or a pointer or focus on any link) or, at the latest, on the first
 navigation. A navigation that cannot load the table, such as one from a page whose deployment no
 longer serves it, loads the next page as a document.
+
+Farm's hydration analysis follows path aliases from `tsconfig.json` (or `jsconfig.json`),
+including relative `extends` chains. Its alias cache tracks those config files so editing,
+removing, or creating an inherited config refreshes the next source analysis.
 
 Farm aliases `@/` to `srcDir`. Aliases in `vite.resolve.alias` come before Farm's in dev and in
 both builds, and Vite uses the first one that matches, so an app alias for part of `@/` wins for
@@ -409,6 +448,19 @@ JS names no map) and writes them to `.farm/client-sourcemaps/` instead of the pu
 them from there to your error tracker. RSC apps built with `@farm.js/plugin/rsc` do the same for
 `build.sourcemap` in `vite.config.ts`, writing the maps to `dist/client-sourcemaps/` beside
 `dist/client/`.
+
+Production client JavaScript targets Chrome 87, Edge 88, Firefox 78 and Safari 14. When Farm's
+client build includes `@tailwindcss/vite`, the stylesheet instead targets
+[Tailwind CSS 4's browsers](https://tailwindcss.com/docs/compatibility#browser-support) (Chrome
+111, Safari 16.4, Firefox 128), which its output already requires. Lowering it further only adds
+bytes, such as a `-webkit-any` and a `-moz-any` copy of every `:is()` rule. Set
+`vite.build.cssTarget`, or `vite.build.target` for both, to choose other browsers:
+
+```ts
+export default defineConfig({
+  vite: { build: { cssTarget: ["chrome87", "safari14"] } },
+});
+```
 
 During development, Farm loads server modules through Vite's `ssr` environment runner. With
 React Server Components enabled, RSC entries use a separate `rsc` runner and resolution conditions;
@@ -918,8 +970,8 @@ through `apiMcp()` in `plugins` is not listed; use the top-level `mcp` config.
 ## Isolated client hydration
 
 React applications can keep using `"use client"` without enabling React Server Components. By
-default, Farm preserves its compatible route-wide hydration behavior. The isolated hydration
-experiment lets an otherwise server-rendered page or layout ship and hydrate eligible client leaves
+default, Farm preserves its compatible route-wide hydration behavior. This experiment lets an
+otherwise server-rendered page or layout ship and hydrate its eligible client components as islands
 instead of the complete route module:
 
 ```ts
@@ -934,20 +986,24 @@ export default defineConfig({
 
 The option has three modes:
 
-| Mode        | Behavior                                                                     |
-| ----------- | ---------------------------------------------------------------------------- |
-| `"off"`     | Keeps route-wide hydration. This is the default.                             |
-| `"analyze"` | Reports eligible boundaries without changing emitted code or runtime work.   |
-| `"enabled"` | Hydrates safe client leaves independently and keeps unsupported routes safe. |
+| Mode        | Behavior                                                                      |
+| ----------- | ----------------------------------------------------------------------------- |
+| `"off"`     | Keeps route-wide hydration. This is the default.                              |
+| `"analyze"` | Reports eligible boundaries without changing emitted code or runtime work.    |
+| `"enabled"` | Hydrates safe client components as islands and keeps unsupported routes safe. |
 
 The mode applies to synchronous pages and layouts, which have a route-wide alternative. An `async`
 page or layout has none, so its eligible client components always hydrate as islands, in every
 mode. See [Async pages and client components](/docs/server-rendering#async-pages-and-client-components).
 
+With another renderer, turn islands on with `serverComponents: { mode: "islands" }`. It needs a
+renderer that declares `capabilities.islands`, and each island then hydrates through that renderer;
+see [Islands](/docs/renderers/custom#islands) for what it implements. `"enabled"` still works there.
+
 An eligible boundary is a local, statically analyzable `"use client"` module with a default or
 named capitalized component export and serializable props. Farm preserves its server-rendered HTML,
-emits the client component as a separate browser chunk, and hydrates that leaf as its own React
-root. Sibling leaves receive independent roots. Client components imported by another client
+emits the client component as a separate browser chunk, and hydrates that island as its own React
+root. Sibling islands get their own roots. Client components imported by another client
 component stay in their parent's root, so Farm never creates overlapping roots for one client
 graph. Props travel in an HTML-safe, non-executable JSON payload. Plain objects, arrays, strings,
 booleans, finite numbers, and `null` are supported.
@@ -959,21 +1015,22 @@ only while rendering, Farm preserves the SSR output and leaves that boundary ine
 development diagnostic. Module-load and root-render failures likewise restore the original server
 HTML and report the boundary reference plus the original error.
 
-An integration provider is route-wide by default because an independent root cannot inherit its
-context. A provider that is safe to instantiate around every isolated root can declare
-`supportsIsolatedHydration: true`; otherwise Farm retains route-wide hydration for the app.
+An integration provider is route-wide by default because an island's root cannot inherit its
+context. A provider that is safe to create again around every island can declare `islands: true`;
+otherwise Farm retains route-wide hydration for the app. The older name,
+`supportsIsolatedHydration: true`, still works.
 
-Farm also applies a measured graph-cost guard. Up to four statically bounded isolated roots can use
-the isolated plan. A page or layout with a larger client graph stays on route-wide hydration and
+Farm also applies a measured graph-cost guard. Up to four statically bounded islands can hydrate
+on their own. A page or layout with a larger client graph stays on route-wide hydration and
 prints the owner, detected count, and limit. Lists whose boundary count depends on runtime data also
 stay route-wide because Farm cannot prove their root cost before streaming. In the maintained
 40-sample Chrome browser benchmark, eight independent roots were the first stress shape to exceed the
 route-wide hydration budget. See the [raw samples and full cost table](https://github.com/farming-labs/farm.js/blob/main/benchmarks/isolated-hydration/results/latest.md).
 The same report includes compiler-enabled route-wide and isolated controls. It verifies that every
-measured leaf actually compiled, then checks initial hydration and repeated state updates
+measured island actually compiled, then checks initial hydration and repeated state updates
 independently.
 
-SPA navigation preserves isolated roots that live in a shared layout, including their state and DOM
+SPA navigation preserves islands that live in a shared layout, including their state and DOM
 identity. Farm unmounts roots in the outgoing route subtree before replacing it, then hydrates only
 the boundaries introduced by the incoming fragment. Superseded navigation work is aborted before it
 can hydrate stale HTML.
@@ -1243,10 +1300,12 @@ Customize both paths through `server.health`, or set `health: false` when an ada
 
 Server actions are same-origin application RPC endpoints. Farm rejects cross-origin action requests by default and limits the encoded request body to 1 MB.
 
-Server actions run with server components, which `experimental.serverComponents` turns on (see
-[React Server Components](/docs/server-rendering#react-server-components)).
+In a React app, server actions run with server components, which `experimental.serverComponents`
+turns on (see [React Server Components](/docs/server-rendering#react-server-components)). There,
 `experimental.serverActions` without `serverComponents` does not make server functions callable
-from the browser, and Farm keeps rejecting client imports of server-function modules.
+from the browser, and Farm keeps rejecting client imports of server-function modules. Apps on the
+Preact, Solid, Vue, Svelte, or a custom renderer need only `experimental.serverActions`; see
+[callable actions in other renderers](/docs/renderers#native-client-bindings).
 
 ```ts
 import { defineConfig } from "@farm.js/core";

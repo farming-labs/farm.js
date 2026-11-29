@@ -7,6 +7,20 @@ the Bumpp list keep their independently managed versions. Release preparation sy
 dependencies to the actual version of each workspace package instead of forcing those packages into
 the shared version.
 
+## How packages depend on core
+
+Every public package except `@farm.js/core` and `@farm.js/cli` declares core as a peer range,
+such as `">=0.1.78 <0.4.0 || >=0.2.0-beta.0 <0.2.0"`, with `"workspace:*"` in `devDependencies` for local development.
+Never put core in `dependencies`: pnpm publishes `workspace:*` as the exact core version of that
+release, so an app on a newer core installs a second copy of core for each such package.
+
+npm excludes prereleases from ordinary stable ranges. The second comparator set admits the
+0.2.0 beta line while the first preserves each package's stable core floor.
+The range's upper bound must accept the next core minor. Independently versioned packages are not
+republished on every release, so a package that refuses the next minor stops installing with npm
+the day it ships. `pnpm test` enforces both rules. When a release moves core to a new minor, raise
+the upper bounds past the following minor in the same change.
+
 ## Bump independently versioned packages
 
 Public packages under `packages/` that are not listed in `bump.config.ts`, such as
@@ -55,6 +69,10 @@ The first stable release moves the shared group from `0.1.0-beta.N` to `0.1.0`. 
 Before a stable release, run the **App Scale Diagnostic** (`benchmarks/app-scale`) on the release
 commit and on the previous release's tag, and compare the dev-startup and build medians. A
 regression that grows with an app's route count does not show on the small example apps.
+
+A stable release that starts a new minor line moves `/docs` to that line. Freeze the previous
+line's docs from its last tag first, so farmjs.dev keeps serving them under `/docs/<line>`; see
+"Docs versions" in `docs/README.md`.
 
 ## Islands server components
 

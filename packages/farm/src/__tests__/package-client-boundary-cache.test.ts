@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "async_hooks";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -14,9 +15,16 @@ import { RouteManager } from "../routing/route-manager";
 import {
   FarmSourceSnapshotStore,
   farmSourceSnapshotPathKey,
+  isNormalizedPosixPath,
+  noteFarmSourceRead,
+  noteFarmSourceReads,
+  traceFarmSourceReadGroups,
+  traceFarmSourceReads,
   withFarmSourceSnapshotOf,
 } from "../utils/source-snapshot";
+import { ensureFarmPackageClientReference } from "../islands-package-references";
 import { isFarmPackageClientExport } from "../islands-react-server-exports";
+import { farmIslandContainersPlugin, farmPlugin } from "../vite";
 import {
   dropLatestPackageClientBoundaryCache,
   runWithPackageClientBoundaryCacheFile,
@@ -387,6 +395,77 @@ describe("package client-boundary cache", () => {
     expect(inspect()).toBe(isFarmPackageClientBoundary(toolbar, "ui-kit", root));
     expect(modules.length).toBeGreaterThan(0);
   });
+
+  it("gives the island containers transform the latest dev plan's inspections", async () => {
+    const { root, cacheFile } = createProject();
+    const experimental = { serverComponents: { mode: "islands" as const } };
+    const config = await resolveConfig({ root, srcDir: "src", experimental }, "development");
+    const routeManager = new RouteManager(config);
+    await routeManager.discoverRoutes();
+    routeManager.usePackageClientBoundaryCacheFile(cacheFile);
+    routeManager.generateClientManifest(root);
+
+    const transformer = (plugins: unknown[]) => {
+      const plugin = farmIslandContainersPlugin({ root, experimental });
+      (plugin.configResolved as (config: unknown) => void)({ root, plugins });
+      return (file: string) =>
+        (plugin.transform as (code: string, id: string) => unknown)(
+          fs.readFileSync(file, "utf8"),
+          file,
+        );
+    };
+    const farm = {
+      name: "farm",
+      api: { inspectPackages: <T>(operation: () => T) => routeManager.inspectPackages(operation) },
+    };
+    const transform = transformer([farm]);
+    const files = ["src/components/toolbar.tsx", "src/app/page.tsx", "src/app/docs/page.tsx"].map(
+      (file) => path.join(root, file),
+    );
+    const expected = files.map(transformer([]));
+
+    // Each server module the dev server transforms reads none of the packages the plan inspected.
+    const { reads } = countPackageReads();
+    expect(files.map(transform)).toEqual(expected);
+    expect(reads).toEqual([]);
+  });
+
+  it("gives a build's transforms the build's inspections, though Rolldown runs them outside it", async () => {
+    const { root, cacheFile } = createProject();
+    const experimental = { serverComponents: { mode: "islands" as const } };
+    const transformer = (plugins: unknown[]) => {
+      const plugin = farmIslandContainersPlugin({ root, experimental });
+      (plugin.configResolved as (config: unknown) => void)({ root, plugins });
+      return (file: string) =>
+        (plugin.transform as (code: string, id: string) => unknown)(
+          fs.readFileSync(file, "utf8"),
+          file,
+        );
+    };
+    // Both import `ui-kit` and `ui-kit/extra`.
+    const files = ["src/components/toolbar.tsx", "src/app/docs/page.tsx"].map((file) =>
+      path.join(root, file),
+    );
+    const expected = files.map(transformer([]));
+
+    // Rolldown calls a build's plugin hooks from native code, in no async context of the build.
+    const outsideBuild = AsyncLocalStorage.snapshot();
+    const transformed = await withPackageClientBoundaryCache(async () => {
+      usePackageClientBoundaryCacheFile(cacheFile);
+      const transform = transformer([farmPlugin({ root, experimental })]);
+      const { reads } = countPackageReads();
+      return files.map((file) => {
+        const before = reads.length;
+        const code = outsideBuild(() => transform(file));
+        return { code, readPackageFiles: reads.length > before };
+      });
+    });
+    expect(transformed.map(({ code }) => code)).toEqual(expected);
+    // The second module reads none of the packages the first one's inspections read.
+    expect(transformed.map(({ readPackageFiles }) => readPackageFiles)).toEqual([true, false]);
+    // And the next build starts from them.
+    expect(Object.keys(JSON.parse(fs.readFileSync(cacheFile, "utf8")).entries)).not.toEqual([]);
+  });
 });
 
 describe("incremental dev replans", () => {
@@ -495,6 +574,177 @@ describe("incremental dev replans", () => {
     expect(reads).toContain(path.join(root, "src", "app", "about", "page.tsx"));
   });
 
+  it("replans after an edit to a linked workspace package, resolving each package link once", async () => {
+    const { root } = createProject();
+    const badge = path.join(root, "workspace", "linked-ui", "index.js");
+    writeFiles(root, {
+      "workspace/linked-ui/package.json": JSON.stringify({ name: "linked-ui", main: "./index.js" }),
+      "workspace/linked-ui/index.js": "export function Badge() { return null; }\n",
+      "src/app/linked/page.tsx":
+        'import { Badge } from "linked-ui";\nexport default function Linked() { return <Badge />; }\n',
+    });
+    fs.symlinkSync(path.dirname(badge), path.join(root, "node_modules", "linked-ui"), "junction");
+    const config = await resolveConfig({ root, srcDir: "src" }, "development");
+    const fresh = async () => {
+      const manager = new RouteManager(config);
+      await manager.discoverRoutes();
+      return manager.generateClientManifest(root);
+    };
+    const routeManager = new RouteManager(config);
+    await routeManager.discoverRoutes();
+    routeManager.trackSourceChanges();
+    const realpaths: string[] = [];
+    const realpathSync = fs.realpathSync;
+    vi.spyOn(fs, "realpathSync").mockImplementation(((file: fs.PathLike, ...rest: []) => {
+      realpaths.push(String(file));
+      return realpathSync.call(fs, file, ...rest);
+    }) as typeof fs.realpathSync);
+    const planned = routeManager.generateClientManifest(root);
+    vi.restoreAllMocks();
+    // The plan read every file of ui-kit's icon barrel, and resolved only the package directory.
+    const uiKit = path.join(root, "node_modules", "ui-kit");
+    expect(realpaths.filter((file) => file.startsWith(`${uiKit}${path.sep}`))).toEqual([]);
+
+    fs.writeFileSync(
+      badge,
+      '"use client";\nexport const island = "idle";\nexport function Badge() { return null; }\n',
+    );
+    routeManager.noteSourceChange(badge, "update");
+    const replanned = routeManager.regenerateClientManifest(root);
+    expect(replanned).not.toEqual(planned);
+    expect(replanned).toEqual(await fresh());
+  });
+
+  it("resolves each package entry's real path once, and none when an edit replans", async () => {
+    const { root } = createProject();
+    const badge = path.join(root, "workspace", "linked-ui", "index.js");
+    writeFiles(root, {
+      "workspace/linked-ui/package.json": JSON.stringify({ name: "linked-ui", main: "./index.js" }),
+      "workspace/linked-ui/index.js": "export function Badge() { return null; }\n",
+      "src/app/linked/page.tsx":
+        'import { Badge } from "linked-ui";\nexport default function Linked() { return <Badge />; }\n',
+      "src/app/linked/again/page.tsx":
+        'import { Badge } from "linked-ui";\nexport default function Again() { return <Badge />; }\n',
+    });
+    fs.symlinkSync(path.dirname(badge), path.join(root, "node_modules", "linked-ui"), "junction");
+    // Islands mode resolves the packages a server module imports, to write client references.
+    const config = await resolveConfig(
+      { root, srcDir: "src", experimental: { serverComponents: { mode: "islands" } } },
+      "development",
+    );
+    const routeManager = new RouteManager(config);
+    await routeManager.discoverRoutes();
+    routeManager.trackSourceChanges();
+    const realpaths: string[] = [];
+    const realpathSync = fs.realpathSync;
+    vi.spyOn(fs, "realpathSync").mockImplementation(((file: fs.PathLike, ...rest: []) => {
+      realpaths.push(path.relative(root, String(file)));
+      return realpathSync.call(fs, file, ...rest);
+    }) as typeof fs.realpathSync);
+    routeManager.generateClientManifest(root);
+    const count = (file: string) => realpaths.filter((entry) => entry === file).length;
+    // Several route modules import each package.
+    expect(count(path.join("node_modules", "ui-kit", "dist", "index.js"))).toBe(1);
+    expect(count(path.join("node_modules", "server-utils", "lib", "index.js"))).toBe(1);
+
+    // The docs and blog pages replan, importing the same packages from the same directories.
+    realpaths.length = 0;
+    const clientNav = path.join(root, "src", "components", "client-nav.tsx");
+    fs.writeFileSync(
+      clientNav,
+      '"use client";\nimport { Icon1 } from "ui-kit/icons";\nexport const island = "idle";\nexport function ClientNav() { return <Icon1 />; }\n',
+    );
+    routeManager.noteSourceChange(clientNav, "update");
+    const replanned = routeManager.regenerateClientManifest(root);
+    vi.restoreAllMocks();
+    expect(realpaths).toEqual([]);
+    const manager = new RouteManager(config);
+    await manager.discoverRoutes();
+    expect(replanned).toEqual(manager.generateClientManifest(root));
+  });
+
+  it("maps each file plans read to its watched path once, however many route modules read it", async () => {
+    const { root } = createProject();
+    const config = await resolveConfig({ root, srcDir: "src" }, "development");
+    const routeManager = new RouteManager(config);
+    await routeManager.discoverRoutes();
+    routeManager.trackSourceChanges();
+    // The layout, the home page, the docs page and both server-utils pages read ui-kit's entry.
+    const uiKit = path.join(root, "node_modules", "ui-kit", "dist", "index.js");
+    const segment = `${path.sep}node_modules${path.sep}`;
+    const lastIndexOf = String.prototype.lastIndexOf;
+    let lookups = 0;
+    vi.spyOn(String.prototype, "lastIndexOf").mockImplementation(function (
+      this: string,
+      ...args: [string, number?]
+    ) {
+      if (args[0] === segment && String(this) === uiKit) lookups++;
+      return Reflect.apply(lastIndexOf, this, args);
+    });
+    routeManager.generateClientManifest(root);
+    expect(lookups).toBe(1);
+
+    // The docs and blog pages replan; the docs page reads ui-kit's entry again.
+    const clientNav = path.join(root, "src", "components", "client-nav.tsx");
+    fs.writeFileSync(
+      clientNav,
+      '"use client";\nimport { Icon1 } from "ui-kit/icons";\nexport const island = "idle";\nexport function ClientNav() { return <Icon1 />; }\n',
+    );
+    routeManager.noteSourceChange(clientNav, "update");
+    const replanned = routeManager.regenerateClientManifest(root);
+    vi.restoreAllMocks();
+    expect(lookups).toBe(1);
+    const manager = new RouteManager(config);
+    await manager.discoverRoutes();
+    expect(replanned).toEqual(manager.generateClientManifest(root));
+  });
+
+  it("maps the files of a package inspection once per plan, however many route modules reuse it", async () => {
+    const { root, cacheFile } = createProject();
+    const iconRow = path.join(root, "src", "components", "icon-row.tsx");
+    writeFiles(root, {
+      "src/components/icon-row.tsx":
+        'import { Icon3 } from "ui-kit/icons";\nexport function IconRow() { return <Icon3 />; }\n',
+      ...Object.fromEntries(
+        Array.from({ length: 6 }, (_, index) => [
+          `src/app/icons-${index}/page.tsx`,
+          'import { IconRow } from "../../components/icon-row";\nexport default function Icons() { return <IconRow />; }\n',
+        ]),
+      ),
+    });
+    const config = await resolveConfig({ root, srcDir: "src" }, "development");
+    const routeManager = new RouteManager(config);
+    await routeManager.discoverRoutes();
+    routeManager.trackSourceChanges();
+    routeManager.usePackageClientBoundaryCacheFile(cacheFile);
+    routeManager.generateClientManifest(root);
+
+    // The six icon pages replan, and each reuses the inspection of ui-kit's icon barrel.
+    const icon = path.join(root, "node_modules", "ui-kit", "dist", "icons", "icon-7.js");
+    const planSources = (routeManager as unknown as { planSources: Map<string, unknown> })
+      .planSources;
+    const get = Map.prototype.get;
+    let lookups = 0;
+    vi.spyOn(Map.prototype, "get").mockImplementation(function (
+      this: Map<unknown, unknown>,
+      key: unknown,
+    ) {
+      if (this === planSources && key === icon) lookups++;
+      return Reflect.apply(get, this, [key]);
+    });
+    fs.writeFileSync(
+      iconRow,
+      'import { Icon4 } from "ui-kit/icons";\nexport function IconRow() { return <Icon4 />; }\n',
+    );
+    routeManager.noteSourceChange(iconRow, "update");
+    const replanned = routeManager.regenerateClientManifest(root);
+    vi.restoreAllMocks();
+    expect(lookups).toBe(1);
+    const manager = new RouteManager(config);
+    await manager.discoverRoutes();
+    expect(replanned).toEqual(manager.generateClientManifest(root));
+  });
+
   it("replans every route module without tracking", async () => {
     const { root, routeManager } = await plannedProject();
     const config = await resolveConfig({ root, srcDir: "src" }, "development");
@@ -506,6 +756,86 @@ describe("incremental dev replans", () => {
     vi.restoreAllMocks();
     expect(reads).toContain(path.join(root, "src", "app", "about", "page.tsx"));
     expect(routeManager).toBeDefined();
+  });
+
+  it("parses a workspace package's entry once in a plan, however many routes import it", async () => {
+    const entry = "// linked-ui\nexport function Badge() { return null; }\n";
+    const plan = async (routes: string[]) => {
+      const { root } = createProject();
+      const ui = path.join(root, "workspace", "linked-ui");
+      writeFiles(root, {
+        "workspace/linked-ui/package.json": JSON.stringify({
+          name: "linked-ui",
+          main: "./index.js",
+        }),
+        "workspace/linked-ui/index.js": entry,
+        ...Object.fromEntries(
+          routes.map((route) => [
+            `src/app/${route}/page.tsx`,
+            'import { Badge } from "linked-ui";\nexport default function Page() { return <Badge />; }\n',
+          ]),
+        ),
+      });
+      fs.symlinkSync(ui, path.join(root, "node_modules", "linked-ui"), "junction");
+      const config = await resolveConfig(
+        { root, srcDir: "src", experimental: { serverComponents: { mode: "islands" } } },
+        "development",
+      );
+      const routeManager = new RouteManager(config);
+      await routeManager.discoverRoutes();
+      // Parsing a module's client metadata starts by trimming its source.
+      const trimStart = String.prototype.trimStart;
+      let parses = 0;
+      vi.spyOn(String.prototype, "trimStart").mockImplementation(function (this: string) {
+        if (String(this) === entry) parses++;
+        return trimStart.call(this);
+      });
+      routeManager.generateClientManifest(root);
+      vi.restoreAllMocks();
+      return parses;
+    };
+    const one = await plan(["a"]);
+    const three = await plan(["a", "b", "c"]);
+    expect(one).toBeGreaterThan(0);
+    expect(three).toBe(one);
+  });
+
+  it("reads a shared module's import bindings once in a plan, however many routes reach it", async () => {
+    const plan = async (routes: string[]) => {
+      const { root } = createProject();
+      writeFiles(root, {
+        "src/components/shared-widget.tsx":
+          '"use client";\nexport function SharedWidget() { return null; }\n',
+        "src/components/shared-panel.tsx":
+          'import { SharedWidget } from "./shared-widget";\nexport function SharedPanel() { return <SharedWidget />; }\n',
+        ...Object.fromEntries(
+          routes.map((route) => [
+            `src/app/${route}/page.tsx`,
+            'import { SharedPanel } from "../../components/shared-panel";\nexport default function Page() { return <SharedPanel />; }\n',
+          ]),
+        ),
+      });
+      const config = await resolveConfig(
+        { root, srcDir: "src", experimental: { serverComponents: { mode: "islands" } } },
+        "development",
+      );
+      const routeManager = new RouteManager(config);
+      await routeManager.discoverRoutes();
+      // Reading a module's import bindings collects each specifier's names from a set.
+      const from = Array.from;
+      let reads = 0;
+      vi.spyOn(Array, "from").mockImplementation(((...args: Parameters<typeof Array.from>) => {
+        if (args[0] instanceof Set && args[0].has("SharedWidget")) reads++;
+        return from.apply(Array, args);
+      }) as typeof Array.from);
+      routeManager.generateClientManifest(root);
+      vi.restoreAllMocks();
+      return reads;
+    };
+    const one = await plan(["a"]);
+    const three = await plan(["a", "b", "c"]);
+    expect(one).toBeGreaterThan(0);
+    expect(three).toBe(one);
   });
 });
 
@@ -600,6 +930,82 @@ describe("source snapshot", () => {
     expect(size()).toBe(filled);
   });
 
+  it("keeps a list of files noted whole in a grouped trace, and its files in any other", () => {
+    const icons = ["/app/node_modules/ui/icon-1.js", "/app/node_modules/ui/icon-2.js"];
+    const grouped = traceFarmSourceReadGroups(() => {
+      noteFarmSourceRead("/app/src/page.tsx");
+      noteFarmSourceReads(icons);
+      noteFarmSourceReads(icons);
+      return "planned";
+    });
+    expect(grouped.result).toBe("planned");
+    expect(grouped.files).toEqual(["/app/src/page.tsx"]);
+    // The list itself, once: a plan maps each list once however many route modules note it.
+    expect(grouped.groups).toHaveLength(1);
+    expect(grouped.groups[0]).toBe(icons);
+
+    const flat = traceFarmSourceReads(() => noteFarmSourceReads(icons));
+    expect(flat.files).toEqual(icons);
+
+    // A trace inside a grouped one hands its reads to it: a memoized answer lists every file it
+    // read, and a grouped trace inside a grouped one passes the list on whole.
+    const nested = traceFarmSourceReadGroups(() => {
+      const inner = traceFarmSourceReads(() => noteFarmSourceReads(icons));
+      expect(inner.files).toEqual(icons);
+      const innerGroups = traceFarmSourceReadGroups(() => noteFarmSourceReads(icons));
+      expect(innerGroups.groups[0]).toBe(icons);
+    });
+    expect(nested.files).toEqual(icons);
+    expect(nested.groups).toEqual([icons]);
+    expect(nested.groups[0]).toBe(icons);
+
+    const outer = traceFarmSourceReads(() =>
+      traceFarmSourceReadGroups(() => noteFarmSourceReads(icons)),
+    );
+    expect(outer.files).toEqual(icons);
+  });
+
+  it("takes a normalized absolute path as its own key exactly when path.resolve would", () => {
+    const paths = [
+      "/",
+      "/app",
+      "/app/src/page.tsx",
+      "/app/node_modules/.pnpm/ui@1.0.0/node_modules/ui/index.js",
+      "/app/.farm/cache.json",
+      "/app/..hidden/file.ts",
+      "/app/file..ts",
+      "/app/.../x",
+      "/app/",
+      "/app/.",
+      "/app/..",
+      "/app/./src",
+      "/app/../src",
+      "//app",
+      "/app//src",
+      "/.",
+      "/..",
+      "app/src",
+      "./app",
+      "",
+      "C:\\app\\src",
+    ];
+    for (const file of paths) {
+      expect([file, isNormalizedPosixPath(file)]).toEqual([
+        file,
+        path.posix.resolve(file) === file,
+      ]);
+    }
+
+    // Plans key the same normalized paths many times over; only other spellings are resolved.
+    const normalized = path.resolve("/app/src/page.tsx");
+    const resolve = vi.spyOn(path, "resolve");
+    expect(farmSourceSnapshotPathKey("/app/src/page.tsx")).toBe(normalized);
+    expect(farmSourceSnapshotPathKey("/app/./src/page.tsx")).toBe(normalized);
+    const calls = resolve.mock.calls.length;
+    vi.restoreAllMocks();
+    expect(calls).toBe(path.sep === "/" ? 1 : 2);
+  });
+
   it("keys a file by one spelling, so a transform's Vite id finds what the plan stored", () => {
     // Vite's Windows ids use forward slashes; plans build paths with path.join (backslashes).
     expect(farmSourceSnapshotPathKey("C:/app/src/app/page.tsx", path.win32)).toBe(
@@ -644,5 +1050,79 @@ describe("source snapshot", () => {
     expect(withFarmSourceSnapshotOf(store, () => ask(id))).toEqual(planned);
     // Both answers come from the plan's entries: the manifest is not read again.
     expect(reads.filter((file) => file === manifest)).toEqual([]);
+  });
+
+  it("checks a client reference file once in a plan, and again in the next plan", () => {
+    const { root } = createProject();
+    const reference = path.join(root, ".farm", "client-references", "ui-kit", "Button.tsx");
+    const readFileSync = fs.readFileSync;
+    let reads = 0;
+    vi.spyOn(fs, "readFileSync").mockImplementation(((
+      file: fs.PathOrFileDescriptor,
+      ...rest: []
+    ) => {
+      if (file === reference) reads++;
+      return readFileSync.call(fs, file, ...rest);
+    }) as typeof fs.readFileSync);
+    // Every route module that imports Button asks for its reference.
+    const plan = () =>
+      ["a", "b", "c"].map((route) =>
+        ensureFarmPackageClientReference(
+          root,
+          "ui-kit",
+          "Button",
+          path.join(root, "src/app", route, "page.tsx"),
+        ),
+      );
+    const store = new FarmSourceSnapshotStore(false);
+    expect(withFarmSourceSnapshot(plan, store)).toEqual([reference, reference, reference]);
+    expect(reads).toBe(1);
+
+    // A reference removed between plans is written again.
+    fs.rmSync(reference);
+    withFarmSourceSnapshot(plan, store);
+    expect(reads).toBe(2);
+    expect(fs.existsSync(reference)).toBe(true);
+  });
+
+  it("traces a package export once in a plan, however many route directories import it", () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "farm-source-snapshot-")));
+    tempDirs.push(root);
+    writeFiles(root, {
+      "node_modules/icon-kit/package.json": JSON.stringify({
+        name: "icon-kit",
+        type: "module",
+        exports: { ".": "./index.js" },
+      }),
+      "node_modules/icon-kit/index.js":
+        'export { default as Book } from "./icons/book.js";\nexport { default as Code } from "./icons/code.js";\n',
+      "node_modules/icon-kit/icons/book.js": "export default function Book() { return null; }\n",
+      "node_modules/icon-kit/icons/code.js": "export default function Code() { return null; }\n",
+    });
+    const book = path.join(root, "node_modules/icon-kit/icons/book.js");
+    const statSync = fs.statSync;
+    let stats = 0;
+    vi.spyOn(fs, "statSync").mockImplementation(((file: fs.PathLike, ...rest: []) => {
+      if (file === book) stats++;
+      return statSync.call(fs, file, ...rest);
+    }) as typeof fs.statSync);
+    const plan = (routes: string[]) => {
+      stats = 0;
+      const answers = withFarmSourceSnapshot(() =>
+        routes.map((route) =>
+          isFarmPackageClientExport(
+            path.join(root, "src/app", route, "page.tsx"),
+            "icon-kit",
+            "Book",
+          ),
+        ),
+      );
+      return { answers, stats };
+    };
+    const one = plan(["a"]);
+    const three = plan(["a", "b", "c"]);
+    expect(three.answers).toEqual([false, false, false]);
+    expect(one.stats).toBeGreaterThan(0);
+    expect(three.stats).toBe(one.stats);
   });
 });

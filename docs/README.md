@@ -21,8 +21,10 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ## Agent waitlist database
 
-The `/agents` form posts to `/api/waitlist`. `WaitlistEntry` in `prisma/schema.prisma`
-stores the normalized email (unique), signup description, and creation/update timestamps.
+The `AgentWaitlist` form posts to `/api/waitlist`. No page renders it since `/agents` switched
+to Get started and an agent prompt; the route and table keep existing signups.
+`WaitlistEntry` in `prisma/schema.prisma` stores the normalized email (unique), signup
+description, and creation/update timestamps.
 Repeat submissions update that record instead of creating duplicates.
 
 Set a server-only `WAITLIST_DATABASE_URL` in `docs/.env.local` for a dedicated Postgres
@@ -91,3 +93,24 @@ use it for package publishing, release validation, or any workflow that consumes
 - **Getting Started** (`/docs/getting-started`) – Installation and first steps
 - **Routing** (`/docs/routing`) – File-based routing
 - **Layouts** (`/docs/layouts`) – Root and nested layouts
+
+## Docs versions
+
+`/docs` documents the release line of the workspace's `@farm.js/core`. Each older line keeps its
+docs at `/docs/<line>`, frozen from its last release tag and served as a second docs root
+(`roots` in `docs.config.ts`), with the same navigation and its own search. `llms.txt`, the
+sitemap and the docs MCP describe only the current line. The version picker at the top of the
+sidebar switches lines and keeps the page when the other line has it.
+
+When a new minor line takes over `/docs`, freeze the previous one from its last tag:
+
+```bash
+node docs/scripts/snapshot-docs-version.mjs v0.1.87 0.1
+```
+
+The script copies the tag's `docs/src/app/docs` into `docs/versions/<line>`, points the pages'
+Markdown links at `/docs/<line>`, and writes the page list the picker reads. Then add the line to
+`src/lib/docs-versions.ts` and a root for it in `docs.config.ts`. A frozen page can still take a
+small fix by hand, but running the script again for that line replaces the whole snapshot.
+`src/lib/docs-versions.test.ts` checks that every frozen page still has a page or a redirect in
+the current docs.

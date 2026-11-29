@@ -1,12 +1,16 @@
 import type { ReactNode } from "react";
 import { BlogFigure } from "./figures";
-import { ReleaseArtwork } from "./release-artwork";
+import { RELEASES, ReleaseArtwork } from "./release-artwork";
 import {
+  durableAgentsPost,
   agentNativePost,
   agentScanPost,
   launchPost,
   nativeInternalsPost,
   nativePost,
+  polyrouteBetaPost,
+  releasePreviewPost,
+  rendererPost,
 } from "../../lib/blog";
 
 /**
@@ -23,6 +27,57 @@ export interface PostArt {
 }
 
 export const POST_ART: Record<string, PostArt> = {
+  [polyrouteBetaPost.href]: {
+    heading: (
+      <>
+        Rust and Go API routes <span>are in public beta.</span>
+      </>
+    ),
+    header: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="polyroute-languages" />
+      </div>
+    ),
+    card: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="polyroute-languages" />
+      </div>
+    ),
+  },
+  [durableAgentsPost.href]: {
+    heading: (
+      <>
+        Build durable agents <span>with your framework and Farm Infra.</span>
+      </>
+    ),
+    header: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="agent-layers" />
+      </div>
+    ),
+    card: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="agent-layers" />
+      </div>
+    ),
+  },
+  [rendererPost.href]: {
+    heading: (
+      <>
+        Build your own renderer, <span>build your own full-stack framework.</span>
+      </>
+    ),
+    header: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="renderer-seams" />
+      </div>
+    ),
+    card: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="renderer-seams" />
+      </div>
+    ),
+  },
   [agentScanPost.href]: {
     heading: (
       <>
@@ -46,8 +101,17 @@ export const POST_ART: Record<string, PostArt> = {
         Farm.js v0.1.0: Stable, Integrated, <span>and Agent-Native.</span>
       </>
     ),
-    header: <ReleaseArtwork fullBleed />,
-    card: <ReleaseArtwork />,
+    header: <ReleaseArtwork release={RELEASES["0.1.0"]} fullBleed />,
+    card: <ReleaseArtwork release={RELEASES["0.1.0"]} />,
+  },
+  [releasePreviewPost.href]: {
+    heading: (
+      <>
+        Farm.js 0.2 preview. <span>From an API route to a native screen.</span>
+      </>
+    ),
+    header: <ReleaseArtwork release={RELEASES["0.2.0"]} fullBleed />,
+    card: <ReleaseArtwork release={RELEASES["0.2.0"]} />,
   },
   [agentNativePost.href]: {
     heading: (

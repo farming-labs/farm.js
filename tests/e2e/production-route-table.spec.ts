@@ -15,7 +15,7 @@ async function readClientEntry(request: APIRequestContext, pathname: string) {
   const boot = html.match(/window\.__FARM_CLIENT_ROUTES__=(.*?);(?:window\.|if\(|<\/script>)/);
   const entrySrc = html.match(/<script type="module"[^>]* src="([^"]+)"/)?.[1];
   expect(entrySrc).toBeDefined();
-  const entry = await (await request.get(entrySrc!)).text();
+  const entry = await readStaticImports(request, entrySrc!);
   const tableFile = entry.match(/chunks\/farm-client-routes-h[0-9a-f]+\.js/)?.[0];
   expect(tableFile).toBeDefined();
   return {
@@ -23,6 +23,25 @@ async function readClientEntry(request: APIRequestContext, pathname: string) {
     entry,
     tableFile: `/${tableFile}`,
   };
+}
+
+// A module and the modules it imports statically, which run before it. The client entry is a stub
+// that imports the chunk holding its code, as copying small chunks turns on strict execution order.
+async function readStaticImports(
+  request: APIRequestContext,
+  pathname: string,
+  seen = new Set<string>(),
+): Promise<string> {
+  if (seen.has(pathname)) return "";
+  seen.add(pathname);
+  const code = await (await request.get(pathname)).text();
+  const imports = [...code.matchAll(/\bimport\s*(?:[\w$*{}\s,]+from\s*)?["']([^"']+)["']/g)];
+  const imported = await Promise.all(
+    imports.map(([, specifier]) =>
+      readStaticImports(request, new URL(specifier!, `http://farm${pathname}`).pathname, seen),
+    ),
+  );
+  return [code, ...imported].join("\n");
 }
 
 function readTable(page: Page, tableFile: string): Promise<ClientRoute[]> {

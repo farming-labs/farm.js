@@ -7,6 +7,22 @@ description: "Releases, engineering notes, and ideas from the people building Fa
 
 Releases, engineering notes, and ideas.
 
+## [Farm.js 0.2 preview. From an API route to a native screen.](/blog/0.2)
+
+What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm Infra.
+
+## [Rust and Go API routes are in public beta](/blog/rust-and-go-routes)
+
+Farm now serves route.rs and route.go next to route.ts through the experimental Polyroute plugin. How to try it, how it works, what the numbers say, and what the beta does not do yet.
+
+## [Build durable agents with your framework and Farm Infra](/blog/durable-agents)
+
+Build a refund agent that waits for approval and resumes after a restart. Keep your agent framework and web app, then choose Farm Infra storage, wake-ups, and approvals.
+
+## [Build your own renderer, build your own full-stack framework](/blog/bring-your-own-renderer)
+
+A step-by-step guide to plugging any UI library into Farm: a descriptor, three small modules, hooks over Farm's stores, islands, and two ways to use ui-sdk components. Every snippet comes from a working app you can clone, farming-labs/leaf.
+
 ## [I asked 105 developer sites for Markdown. A third answered with HTML.](/blog/agent-markdown-scan)
 
 What 105 developer-tool sites send an AI agent that asks for Markdown. A third answer with only HTML, the median docs page is 35 times bigger as HTML, and the frameworks and build tools developers use are furthest behind.

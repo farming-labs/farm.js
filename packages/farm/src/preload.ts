@@ -75,22 +75,7 @@ export function manageFarmHtmlPreloads(
   html: string,
   config: ResolvedFarmPreloadConfig,
 ): FarmManagedPreloads {
-  const elements = findHtmlLinkElements(html);
-  const candidates = elements.flatMap((element, index) => {
-    const kind = getHtmlPreloadKind(element.value);
-    return kind
-      ? [
-          {
-            index,
-            kind,
-            href: readHtmlAttribute(element.value, "href"),
-            highPriority:
-              readHtmlAttribute(element.value, "fetchpriority")?.toLowerCase() === "high",
-          },
-        ]
-      : [];
-  });
-
+  const { elements, candidates } = scanHtmlPreloads(html);
   const budget = selectPreloadsWithinBudget(candidates, config);
   if (config.mode === "warn" || budget.removed.size === 0) {
     return { value: html, warnings: budget.warnings };
@@ -134,17 +119,9 @@ export function manageFarmLinkHeaderPreloads(
   };
 }
 
-/** Apply a single document budget across HTML and HTTP Link header hints. */
-export function manageFarmDocumentPreloads(
-  html: string,
-  linkHeader: string,
-  config: ResolvedFarmPreloadConfig,
-): FarmManagedDocumentPreloads {
+function scanHtmlPreloads(html: string) {
   const elements = findHtmlLinkElements(html);
-  const links = linkHeader ? splitLinkHeader(linkHeader) : [];
-  const headerOffset = elements.length;
   const candidates: PreloadCandidate[] = [];
-
   for (const [index, element] of elements.entries()) {
     const kind = getHtmlPreloadKind(element.value);
     if (!kind) continue;
@@ -155,6 +132,33 @@ export function manageFarmDocumentPreloads(
       highPriority: readHtmlAttribute(element.value, "fetchpriority")?.toLowerCase() === "high",
     });
   }
+  return { html, elements, candidates };
+}
+
+// A new shell after revalidation gets its own scan. Eviction also releases the scan.
+const shellPreloads = new WeakMap<object, ReturnType<typeof scanHtmlPreloads>>();
+
+function getShellPreloads(html: string, shell: object) {
+  const cached = shellPreloads.get(shell);
+  if (cached?.html === html) return cached;
+  const scan = scanHtmlPreloads(html);
+  shellPreloads.set(shell, scan);
+  return scan;
+}
+
+/** Apply a single document budget across HTML and HTTP Link header hints. */
+export function manageFarmDocumentPreloads(
+  html: string,
+  linkHeader: string,
+  config: ResolvedFarmPreloadConfig,
+  shell?: object,
+): FarmManagedDocumentPreloads {
+  const scan = shell ? getShellPreloads(html, shell) : scanHtmlPreloads(html);
+  const elements = scan.elements;
+  const links = linkHeader ? splitLinkHeader(linkHeader) : [];
+  const headerOffset = elements.length;
+  // Header candidates belong only to this response.
+  const candidates = shell && links.length ? scan.candidates.slice() : scan.candidates;
   for (const [index, link] of links.entries()) {
     const kind = getLinkHeaderPreloadKind(link);
     if (!kind) continue;
@@ -437,7 +441,18 @@ function findHtmlLinkElements(html: string): HtmlLinkElement[] {
 // Longest raw-text opener the scan matches at a tag start ("<template", "<textarea",
 // "<noscript") plus its boundary character, with margin.
 const RAW_TEXT_TAG_LOOKAHEAD = 16;
-const PRELOAD_TOKEN = /\bpreload\b/gi;
+// `preload` where it can be a whole token of a `rel` value, which getHtmlPreloadKind splits on
+// whitespace: after a quote, `=` or whitespace, and before a quote, whitespace, `>` or the end.
+// Attribute names such as the islands boot script's `data-farm-preload` never match, so a document
+// whose only `preload` is one of those skips the scan.
+const PRELOAD_TOKEN_SOURCE = String.raw`(?<=[\s"'=])preload(?=[\s"'>]|$)`;
+const PRELOAD_TOKEN = new RegExp(PRELOAD_TOKEN_SOURCE, "gi");
+const ANY_PRELOAD_TOKEN = new RegExp(PRELOAD_TOKEN_SOURCE, "i");
+
+/** @internal Whether `html` can hold a preload link the budget counts. */
+export function hasFarmHtmlPreloadToken(html: string): boolean {
+  return ANY_PRELOAD_TOKEN.test(html);
+}
 
 function findLastPreloadToken(html: string): number {
   let last = -1;
