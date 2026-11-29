@@ -1358,9 +1358,21 @@ function exportListNames(content: string): string[] {
   return names;
 }
 
-function getStaticImportBindings(content: string | null): Map<string, string[]> {
+const NO_IMPORT_BINDINGS: ReadonlyMap<string, readonly string[]> = new Map();
+
+/**
+ * The local names `content`'s static imports bind, by specifier. Every route that reaches a module
+ * asks again, so the answer is kept for the plan, as the module's tokens are.
+ */
+function getStaticImportBindings(content: string | null): ReadonlyMap<string, readonly string[]> {
+  if (!content) return NO_IMPORT_BINDINGS;
+  return memoizeInFarmSourceSnapshot("import-bindings", content, () =>
+    scanStaticImportBindings(content),
+  );
+}
+
+function scanStaticImportBindings(content: string): Map<string, string[]> {
   const bindings = new Map<string, string[]>();
-  if (!content) return bindings;
   const tokens = tokenizeModuleSource(content);
 
   for (let index = 0; index < tokens.length; index++) {
@@ -1460,7 +1472,7 @@ const PARSER_SENSITIVE_FLOW_HINTS: Record<string, string> = {
  */
 function findParserSensitiveJsxContainer(
   content: string | null,
-  localBindings: string[],
+  localBindings: readonly string[],
 ): string | undefined {
   if (!content || localBindings.length === 0) return undefined;
   const names = new Set(localBindings);
@@ -1510,7 +1522,7 @@ function findParserSensitiveJsxContainer(
   return undefined;
 }
 
-function countStaticJsxUses(content: string | null, localBindings: string[]): number {
+function countStaticJsxUses(content: string | null, localBindings: readonly string[]): number {
   if (!content || localBindings.length === 0) return 0;
   const names = new Set(localBindings);
   const tokens = tokenizeModuleSource(content);
@@ -1668,7 +1680,10 @@ function getClientRenderingHelpers(
  * no browser-visible diagnostic. String and number children serialize fine and
  * are deliberately not flagged.
  */
-function passesElementValuedProps(content: string | null, localBindings: string[]): boolean {
+function passesElementValuedProps(
+  content: string | null,
+  localBindings: readonly string[],
+): boolean {
   if (!content || localBindings.length === 0) return false;
   const names = new Set(localBindings);
   const tokens = tokenizeModuleSource(content);
@@ -1708,7 +1723,10 @@ function passesElementValuedProps(content: string | null, localBindings: string[
 }
 
 /** Whether every element of these bindings closes itself and takes no element-valued prop. */
-function rendersOnlyLeafElements(content: string | null, localBindings: string[]): boolean {
+function rendersOnlyLeafElements(
+  content: string | null,
+  localBindings: readonly string[],
+): boolean {
   if (!content) return false;
   const names = new Set(localBindings);
   const tokens = tokenizeModuleSource(content);
@@ -1728,7 +1746,10 @@ function rendersOnlyLeafElements(content: string | null, localBindings: string[]
   return true;
 }
 
-function hasDynamicJsxCardinality(content: string | null, localBindings: string[]): boolean {
+function hasDynamicJsxCardinality(
+  content: string | null,
+  localBindings: readonly string[],
+): boolean {
   if (!content || localBindings.length === 0) return false;
   const clientBindings = new Set(localBindings);
   const tokens = tokenizeModuleSource(content);

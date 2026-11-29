@@ -798,6 +798,44 @@ describe("incremental dev replans", () => {
     expect(one).toBeGreaterThan(0);
     expect(three).toBe(one);
   });
+
+  it("reads a shared module's import bindings once in a plan, however many routes reach it", async () => {
+    const plan = async (routes: string[]) => {
+      const { root } = createProject();
+      writeFiles(root, {
+        "src/components/shared-widget.tsx":
+          '"use client";\nexport function SharedWidget() { return null; }\n',
+        "src/components/shared-panel.tsx":
+          'import { SharedWidget } from "./shared-widget";\nexport function SharedPanel() { return <SharedWidget />; }\n',
+        ...Object.fromEntries(
+          routes.map((route) => [
+            `src/app/${route}/page.tsx`,
+            'import { SharedPanel } from "../../components/shared-panel";\nexport default function Page() { return <SharedPanel />; }\n',
+          ]),
+        ),
+      });
+      const config = await resolveConfig(
+        { root, srcDir: "src", experimental: { serverComponents: { mode: "islands" } } },
+        "development",
+      );
+      const routeManager = new RouteManager(config);
+      await routeManager.discoverRoutes();
+      // Reading a module's import bindings collects each specifier's names from a set.
+      const from = Array.from;
+      let reads = 0;
+      vi.spyOn(Array, "from").mockImplementation(((...args: Parameters<typeof Array.from>) => {
+        if (args[0] instanceof Set && args[0].has("SharedWidget")) reads++;
+        return from.apply(Array, args);
+      }) as typeof Array.from);
+      routeManager.generateClientManifest(root);
+      vi.restoreAllMocks();
+      return reads;
+    };
+    const one = await plan(["a"]);
+    const three = await plan(["a", "b", "c"]);
+    expect(one).toBeGreaterThan(0);
+    expect(three).toBe(one);
+  });
 });
 
 describe("source snapshot", () => {
