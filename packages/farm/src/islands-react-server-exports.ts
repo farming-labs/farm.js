@@ -756,9 +756,37 @@ function readModuleImports(file: string): StaticImports | null {
 /** Files already walked without reaching `client-only`. */
 const clientOnlyFreeFiles = new Set<string>();
 
-/** Forgets the walked files (a file changed in development). */
-export function invalidateFarmClientOnlyScan(): void {
+/**
+ * Forgets the walked files (a file changed in development) when the change can alter what one of
+ * them reaches: an edit to a walked file or a package manifest, or a file added or removed, which
+ * an import may resolve to now. A walk keeps every file it reads, so an edit to any other file (a
+ * page, a stylesheet, generated output) leaves their answers as they are. Without a file, forgets
+ * them all.
+ */
+export function invalidateFarmClientOnlyScan(
+  file?: string,
+  event?: "create" | "update" | "delete",
+): void {
+  if (
+    file &&
+    event === "update" &&
+    path.basename(file) !== "package.json" &&
+    !isClientOnlyScanned(file)
+  ) {
+    return;
+  }
   clientOnlyFreeFiles.clear();
+}
+
+function isClientOnlyScanned(file: string): boolean {
+  const resolved = path.resolve(file);
+  if (clientOnlyFreeFiles.has(resolved)) return true;
+  // Walks name packages' files by their real path; the watcher may name one through a link.
+  try {
+    return clientOnlyFreeFiles.has(fs.realpathSync(resolved));
+  } catch {
+    return true;
+  }
 }
 
 /** The build of `specifier` a server module loads. */

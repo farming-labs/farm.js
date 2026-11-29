@@ -6187,7 +6187,7 @@ if (import.meta.hot) {
       if (appSource) farmApp?.getRouteManager().noteSourceChange(id, change.event);
       // A module that gains or loses "use client", or an import, changes what client code reaches.
       noteFarmClientReachableModuleChange(id, change.event, { appSource });
-      invalidateFarmClientOnlyScan();
+      invalidateFarmClientOnlyScan(id, change.event);
       invalidateFarmRouteRootInferences();
       dropLatestPackageClientBoundaryCache();
     },
