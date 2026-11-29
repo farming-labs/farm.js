@@ -35,7 +35,7 @@ describe("agent infrastructure components", () => {
     const urls = (AGENT_SETUP_PROMPT.match(/https?:\/\/[^\s),]+/g) ?? []).map((url) =>
       url.replace(/\.$/, ""),
     );
-    expect(urls.length).toBeGreaterThanOrEqual(12);
+    expect(urls.length).toBeGreaterThanOrEqual(8);
     for (const url of urls) {
       const { origin, pathname } = new URL(url);
       expect(origin, url).toBe("https://farmjs.dev");
@@ -44,6 +44,17 @@ describe("agent infrastructure components", () => {
       const page = new URL(`../../app${pathname.replace(/\.md$/, "")}/page.md`, import.meta.url);
       expect(existsSync(page), `${url} has no ${page.pathname}`).toBe(true);
     }
+  });
+
+  it("has the user sign in, since farm login refuses a non-interactive terminal", () => {
+    expect(AGENT_SETUP_PROMPT).toContain(
+      "ask the user to run `npx farm login` in their own terminal",
+    );
+    expect(AGENT_SETUP_PROMPT).toContain("Run `npx farm whoami`");
+    expect(AGENT_SETUP_PROMPT).toContain("npx farm preview --port <dev port> --expires 1h");
+    expect(AGENT_SETUP_PROMPT).toContain(
+      "Never ask for the key, print it, or write it into the project.",
+    );
   });
 
   it("renders the prompt button with every label in place, so copying never resizes it", () => {

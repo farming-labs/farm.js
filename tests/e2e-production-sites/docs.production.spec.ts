@@ -961,7 +961,7 @@ test("blog and agents omit removed illustrations after navigation", async ({ pag
   await page.getByRole("link", { name: "Explore agent infrastructure", exact: true }).click();
   await expect(page).toHaveURL(/\/agents$/);
   await expect(page.locator("[data-story], .farm-story, .agents-illustration")).toHaveCount(0);
-  await expect(page.locator(".agents-cta-start")).toHaveAttribute("href", "/docs/getting-started");
+  await expect(page.locator(".agents-cta-start")).toHaveAttribute("href", "https://app.farmjs.dev");
   await expect(page.locator(".agents-cta-prompt")).toHaveCount(1);
   await expect(page.locator(".agents-capabilities article")).toHaveCount(4);
   expect(
@@ -1042,7 +1042,7 @@ test("agents page stays readable on mobile and without JavaScript", async ({
       const start = page.locator(".agents-cta-start");
       const prompt = page.locator(".agents-cta-prompt");
       await expect(page.locator('input[type="email"], [data-agent-waitlist-root]')).toHaveCount(0);
-      await expect(start).toHaveAttribute("href", "/docs/getting-started");
+      await expect(start).toHaveAttribute("href", "https://app.farmjs.dev");
       await expect(prompt).toBeVisible();
       if (javaScriptEnabled) {
         await expect(prompt).toHaveAttribute("data-sw-state", "on");
@@ -1059,7 +1059,8 @@ test("agents page stays readable on mobile and without JavaScript", async ({
         expect((await prompt.boundingBox())!.width).toBe(idleWidth);
         const copied = await page.evaluate(() => navigator.clipboard.readText());
         expect(copied).toContain("https://farmjs.dev/skill.md");
-        expect(copied).toContain("https://farmjs.dev/docs/plugins/mcp.md");
+        expect(copied).toContain("npx farm login");
+        expect(copied).toContain("https://farmjs.dev/docs/preview.md");
       }
       for (const width of [320, 390, 768, 1024, 1440]) {
         await page.setViewportSize({ width, height: 900 });

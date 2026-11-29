@@ -162,7 +162,7 @@ export default function AgentsPage() {
                   .
                 </p>
                 <div className="agents-cta">
-                  <a className="agents-cta-start" href="/docs/getting-started">
+                  <a className="agents-cta-start" href="https://app.farmjs.dev">
                     <span aria-hidden>&gt;_</span>
                     Get started
                   </a>
