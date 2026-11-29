@@ -1,0 +1,91 @@
+import type { CodeSplittingOptions, OutputOptions } from "rolldown";
+import { createFarmIslandsReactOutput } from "./islands-react-chunk";
+
+/**
+ * Shared client code under this many bytes of transformed source is copied into each chunk that
+ * reads it instead of becoming a file of its own (Rolldown's
+ * `codeSplitting.experimentalInlineCommonChunks`).
+ *
+ * Automatic chunking makes one chunk for each set of pages that reach a module, so an app whose
+ * pages share components in different combinations builds hundreds of chunks under 2 KB, and a page
+ * loads dozens of them. Each one is a request, which a CDN that bills per request and a browser on
+ * HTTP/1.1 both pay for. On the client-chunking benchmark's 337 pages, 4 KB cut a page's script
+ * requests by 81% and every page downloaded less. Larger limits removed few more requests, made
+ * client navigations download more, and multiplied the size of the output.
+ */
+export const FARM_CLIENT_INLINE_CHUNK_BYTES = 4096;
+
+/**
+ * Chunks holding styles stay files: Vite's CSS plugin emits a style module's CSS from every chunk
+ * that lists it, and a copied chunk is listed by each chunk that reads it.
+ */
+const STYLE_MODULE = /\.(?:css|scss|sass|less|styl|stylus|pcss|postcss|sss)(?:\?|$)/;
+
+/** The output options with which an app decides how the client build splits chunks. */
+const CHUNKING_OPTIONS = [
+  "manualChunks",
+  "advancedChunks",
+  "codeSplitting",
+  "inlineDynamicImports",
+] as const;
+
+/**
+ * Whether the bundler can copy common chunks into their readers with these output options: it
+ * needs ES modules, separate chunks, and strict execution order, which it turns on unless the app
+ * turned it off.
+ */
+function canInlineCommonChunks(options: OutputOptions): boolean {
+  const format = options.format ?? "es";
+  return (
+    (format === "es" || format === "esm" || format === "module") &&
+    options.strictExecutionOrder !== false &&
+    !options.preserveModules
+  );
+}
+
+export interface FarmClientChunksOptions {
+  /** Copy small common chunks into the chunks that read them (the web client). */
+  inlineCommonChunks: boolean;
+  /** Put React in one chunk ({@link createFarmIslandsReactOutput}): islands mode with React. */
+  islandsReact: boolean;
+}
+
+/**
+ * Sets how the production client build splits chunks, unless the app splits them itself.
+ *
+ * It reads the output options the bundler runs with, after every plugin's `config` hook has merged
+ * into them, so chunking a Vite plugin sets counts as the app's own: the bundler ignores
+ * `manualChunks` beside `codeSplitting`. An app that sets `codeSplitting: true` gets the bundler's
+ * automatic chunking.
+ */
+export function createFarmClientChunksPlugin(options: FarmClientChunksOptions) {
+  return {
+    name: "farm-client-chunks",
+    enforce: "post" as const,
+    outputOptions: {
+      order: "post" as const,
+      handler(output: OutputOptions): OutputOptions | null {
+        if (CHUNKING_OPTIONS.some((key) => output[key] !== undefined)) return null;
+        const inline = options.inlineCommonChunks && canInlineCommonChunks(output);
+        const islands = options.islandsReact ? createFarmIslandsReactOutput() : undefined;
+        if (!inline && !islands) return null;
+        const codeSplitting: CodeSplittingOptions = {
+          ...(islands?.codeSplitting as CodeSplittingOptions | undefined),
+          ...(inline
+            ? {
+                experimentalInlineCommonChunks: {
+                  maxSize: FARM_CLIENT_INLINE_CHUNK_BYTES,
+                  exclude: STYLE_MODULE,
+                },
+              }
+            : {}),
+        };
+        return {
+          ...output,
+          codeSplitting,
+          ...(islands ? { postBanner: output.postBanner ?? islands.postBanner } : {}),
+        };
+      },
+    },
+  };
+}

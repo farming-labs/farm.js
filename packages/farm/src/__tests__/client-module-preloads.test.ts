@@ -225,6 +225,45 @@ describe("client module preloads", () => {
     ).toBeUndefined();
   });
 
+  it("marks the chunks that hold a stub entry's own code", () => {
+    // Rolldown's strict execution order leaves the entry a stub that runs the chunk holding the
+    // entry module, which imports Rolldown's runtime.
+    const entryModule = path.join(root, ".farm/tmp/client-entry-1/farm-client-entry.tsx");
+    const stub = (moduleIds: string[]) => ({
+      "farm-client-h1.js": {
+        ...chunk("farm-client-h1.js", ["chunks/farm-client-entry.js"], { entry: "farm-client" }),
+        facadeModuleId: entryModule,
+        moduleIds,
+      },
+      "chunks/farm-client-entry.js": {
+        ...chunk("chunks/farm-client-entry.js", ["chunks/rolldown-runtime.js", "chunks/react.js"]),
+        moduleIds: [path.join(root, "src/app/layout.tsx"), entryModule],
+      },
+      "chunks/rolldown-runtime.js": {
+        ...chunk("chunks/rolldown-runtime.js"),
+        moduleIds: ["\0rolldown/runtime.js"],
+      },
+      "chunks/react.js": { ...chunk("chunks/react.js"), moduleIds: ["/app/node_modules/react.js"] },
+    });
+    const manifest = collectFarmClientModulePreloads(stub([]), { root, entryName: "farm-client" })!;
+    const files = (indexes: number[] = []) => indexes.map((index) => manifest.files[index]);
+    expect(files(manifest.entry)).toEqual([
+      "chunks/farm-client-entry.js",
+      "chunks/rolldown-runtime.js",
+      "chunks/react.js",
+    ]);
+    expect(files(manifest.entryCode)).toEqual([
+      "chunks/farm-client-entry.js",
+      "chunks/rolldown-runtime.js",
+    ]);
+    // An entry that holds its own code has none, nor one whose bundle doesn't list chunk modules.
+    for (const input of [stub([entryModule]), bundle]) {
+      expect(
+        collectFarmClientModulePreloads(input, { root, entryName: "farm-client" })!.entryCode,
+      ).toBeUndefined();
+    }
+  });
+
   it("returns null without the entry", () => {
     expect(
       collectFarmClientModulePreloads(
@@ -310,6 +349,25 @@ return { renderFarmClientModulePreloads, renderFarmClientBootPreloads };`,
     expect(hrefs(renderFarmClientModulePreloads(null, undefined, true, true))).toEqual([
       "chunks/react.js",
     ]);
+  });
+
+  it("preloads a stub entry's own code at the entry's priority and the rest low", () => {
+    const preloads = create({
+      files: ["chunks/farm-client-entry.js", "chunks/rolldown-runtime.js", "chunks/page.js"],
+      entry: [0, 1],
+      entryCode: [0, 1],
+      router: [],
+      modules: { "/src/app/page.tsx": [2] },
+    });
+    expect(preloads.renderFarmClientModulePreloads(null, "/src/app/page.tsx", false, false)).toBe(
+      '\n  <link rel="modulepreload" href="/chunks/farm-client-entry.js">' +
+        '\n  <link rel="modulepreload" href="/chunks/rolldown-runtime.js">' +
+        '\n  <link rel="modulepreload" href="/chunks/page.js" fetchpriority="low">',
+    );
+    // Without a stub, every preload is low.
+    expect(renderFarmClientModulePreloads(null, undefined, true, false)).toBe(
+      '\n  <link rel="modulepreload" href="/chunks/react.js" fetchpriority="low">',
+    );
   });
 
   it("lists the server trees with the renderer for a document that holds one", () => {

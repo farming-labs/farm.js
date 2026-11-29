@@ -20,6 +20,14 @@ export interface FarmClientModulePreloadManifest {
   /** The entry's static imports, directly or through another chunk. Every page loads them. */
   entry: number[];
   /**
+   * The files in `entry` that hold the entry's own code, when the entry chunk holds none. Under
+   * Rolldown's strict execution order, which copying small chunks into their readers turns on, the
+   * entry chunk is a stub that runs the chunk holding the entry module, and that chunk imports
+   * Rolldown's runtime. They load at the entry script's priority, not low: without the stub their
+   * code would be the entry script.
+   */
+  entryCode?: number[];
+  /**
    * The chunks of the modules the entry imports by itself to navigate (islands mode's router and
    * route table), and their static imports outside `entry`. Islands mode's boot fetches them with
    * the entry when a link starts it.
@@ -61,6 +69,9 @@ export interface FarmClientModulePreloadManifest {
 export const FARM_CLIENT_MODULE_PRELOADS_PLACEHOLDER = "__farm_client_module_preloads__";
 
 export const FARM_CLIENT_MODULE_PRELOADS_FILE = "client-module-preloads.json";
+
+/** The module id of the runtime Rolldown puts in a chunk of its own under strict execution order. */
+const ROLLDOWN_RUNTIME_MODULE = "\0rolldown/runtime.js";
 
 interface ClientBundleChunk {
   type: "chunk";
@@ -120,6 +131,15 @@ export function collectFarmClientModulePreloads(
 
   const entryFiles = staticImports(entry, new Set([entry.fileName]), []);
   const entryLoaded = new Set([entry.fileName, ...entryFiles]);
+  const entryModule = entry.facadeModuleId;
+  const entryCodeFiles =
+    entry.moduleIds?.length === 0 && entryModule
+      ? entryFiles.filter((fileName) =>
+          byFile
+            .get(fileName)
+            ?.moduleIds?.some((id) => id === entryModule || id === ROLLDOWN_RUNTIME_MODULE),
+        )
+      : [];
   const modules: Record<string, number[]> = {};
   for (const chunk of chunks) {
     if (!chunk.isDynamicEntry || !chunk.facadeModuleId || entryLoaded.has(chunk.fileName)) {
@@ -165,6 +185,7 @@ export function collectFarmClientModulePreloads(
   return {
     files,
     entry: entryFiles.map(index),
+    ...(entryCodeFiles.length > 0 ? { entryCode: entryCodeFiles.map(index) } : {}),
     router: dynamicFiles(options.routerModules).map(index),
     ...(rendererFiles.length > 0 ? { renderer: rendererFiles.map(index) } : {}),
     ...(rootFiles.length > 0 ? { root: rootFiles.map(index) } : {}),
