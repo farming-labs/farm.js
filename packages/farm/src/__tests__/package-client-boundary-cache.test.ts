@@ -14,6 +14,7 @@ import { RouteManager } from "../routing/route-manager";
 import {
   FarmSourceSnapshotStore,
   farmSourceSnapshotPathKey,
+  isNormalizedPosixPath,
   noteFarmSourceRead,
   noteFarmSourceReads,
   traceFarmSourceReadGroups,
@@ -843,6 +844,47 @@ describe("source snapshot", () => {
       traceFarmSourceReadGroups(() => noteFarmSourceReads(icons)),
     );
     expect(outer.files).toEqual(icons);
+  });
+
+  it("takes a normalized absolute path as its own key exactly when path.resolve would", () => {
+    const paths = [
+      "/",
+      "/app",
+      "/app/src/page.tsx",
+      "/app/node_modules/.pnpm/ui@1.0.0/node_modules/ui/index.js",
+      "/app/.farm/cache.json",
+      "/app/..hidden/file.ts",
+      "/app/file..ts",
+      "/app/.../x",
+      "/app/",
+      "/app/.",
+      "/app/..",
+      "/app/./src",
+      "/app/../src",
+      "//app",
+      "/app//src",
+      "/.",
+      "/..",
+      "app/src",
+      "./app",
+      "",
+      "C:\\app\\src",
+    ];
+    for (const file of paths) {
+      expect([file, isNormalizedPosixPath(file)]).toEqual([
+        file,
+        path.posix.resolve(file) === file,
+      ]);
+    }
+
+    // Plans key the same normalized paths many times over; only other spellings are resolved.
+    const normalized = path.resolve("/app/src/page.tsx");
+    const resolve = vi.spyOn(path, "resolve");
+    expect(farmSourceSnapshotPathKey("/app/src/page.tsx")).toBe(normalized);
+    expect(farmSourceSnapshotPathKey("/app/./src/page.tsx")).toBe(normalized);
+    const calls = resolve.mock.calls.length;
+    vi.restoreAllMocks();
+    expect(calls).toBe(path.sep === "/" ? 1 : 2);
   });
 
   it("keys a file by one spelling, so a transform's Vite id finds what the plan stored", () => {

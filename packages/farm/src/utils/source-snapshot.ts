@@ -35,7 +35,26 @@ export function farmSourceSnapshotPathKey(
   file: string,
   paths: Pick<typeof path, "resolve"> = path,
 ): string {
+  // Plans ask for the key of the same normalized paths many times over.
+  if (paths === path && path.sep === "/" && isNormalizedPosixPath(file)) return file;
   return paths.resolve(file);
+}
+
+/**
+ * @internal Whether `path.posix.resolve(file)` is `file`: absolute, with no empty, `.` or `..`
+ * segment and no trailing slash.
+ */
+export function isNormalizedPosixPath(file: string): boolean {
+  if (file.charCodeAt(0) !== 47) return false;
+  if (file.length === 1) return true;
+  return (
+    !file.endsWith("/") &&
+    !file.endsWith("/.") &&
+    !file.endsWith("/..") &&
+    !file.includes("//") &&
+    !file.includes("/./") &&
+    !file.includes("/../")
+  );
 }
 
 /** @internal A file's size and mtime, or `"missing"`: what tells an edit apart between two reads. */
