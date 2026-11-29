@@ -2,6 +2,7 @@
 title: "Farm.js design"
 description: "The Farm.js visual system and the Farming Labs design-engineering rules: tokens, type, layout, components, motion, SVG figures, and how to verify a design pass."
 ---
+export const dynamic = "force-static";
 
 # Farm.js design
 

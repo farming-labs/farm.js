@@ -34,6 +34,8 @@ import "../../components/agents/desk-computer.css";
 import "../../components/blog/figures.css";
 import "./agents.css";
 
+export const dynamic = "force-static";
+
 export const metadata = {
   openGraph: { title: "Agent infrastructure — Farm.js", url: "/agents" },
   title: "Agent infrastructure — Farm.js",
