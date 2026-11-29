@@ -16574,7 +16574,9 @@ export async function registerPrebuiltSSRPackageImport(
  * Move a file or directory, falling back to copy-and-remove when rename is
  * not permitted. On Windows, fs.rename fails with EPERM/EACCES when another
  * process (antivirus, indexing, a running dev server) holds a handle on the
- * directory, and with EXDEV across drives; a copy is slower but succeeds.
+ * directory, and with EXDEV across drives; a copy is slower but succeeds. A
+ * non-empty destination directory fails with ENOTEMPTY or, on Linux, EEXIST,
+ * and the copy merges into it.
  */
 export async function moveVercelOutputPath(
   src: string,
@@ -16586,7 +16588,13 @@ export async function moveVercelOutputPath(
     return;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code;
-    if (code !== "EPERM" && code !== "EACCES" && code !== "EXDEV" && code !== "ENOTEMPTY") {
+    if (
+      code !== "EPERM" &&
+      code !== "EACCES" &&
+      code !== "EXDEV" &&
+      code !== "ENOTEMPTY" &&
+      code !== "EEXIST"
+    ) {
       throw error;
     }
   }
