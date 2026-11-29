@@ -14716,6 +14716,17 @@ function hasFarmNitroCacheRouteRule(routeRules: ResolvedFarmConfig["routeRules"]
   });
 }
 
+/** The lowercased header names any of the app's routeRules sets, which keep applying over Farm's. */
+function getFarmRouteRuleHeaderNames(routeRules: ResolvedFarmConfig["routeRules"]): string[] {
+  const names = new Set<string>();
+  for (const rule of Object.values(routeRules || {})) {
+    const headers = (rule as { headers?: unknown } | undefined)?.headers;
+    if (!headers || typeof headers !== "object") continue;
+    for (const name of Object.keys(headers)) names.add(name.toLowerCase());
+  }
+  return [...names].sort();
+}
+
 async function buildNitroUniversal(
   config: ResolvedFarmConfig,
   routeManager: RouteManager,
@@ -15020,6 +15031,8 @@ async function buildNitroUniversal(
   const nodeAdapterModule =
     preset === "node-server" ? resolveNitroRuntimeDependency(root, "srvx/node") : null;
   const hasNitroCacheRouteRules = hasFarmNitroCacheRouteRule(config.routeRules);
+  const hasPrerenderedPages = prerenderRoutes.length > 0;
+  const usesNitroResponseHook = hasNitroCacheRouteRules || hasPrerenderedPages;
 
   const nitroEntryCode = `
 // Farm.js Nitro Entry
@@ -15046,13 +15059,59 @@ function registerFarmCloseHook() {
   )
 }
 ${
-  hasNitroCacheRouteRules
+  usesNitroResponseHook
     ? `
+const FARM_PRIVATE_CACHE_DIRECTIVE = /(?:^|,)\\s*(?:private|no-store)\\s*(?:[,=]|$)/i
+`
+    : ""
+}${
+    hasPrerenderedPages
+      ? `
+// A prerendered page's route rule holds its static file's headers, and H3 sets them on
+// whatever the server answers at that URL after Farm answered: a Markdown request by
+// Accept, or the URL's other trailing-slash spelling. Farm's answer keeps its own headers,
+// so a CDN caches its Markdown as it does for a page that renders on request. Headers an
+// app's routeRules set still apply, and so does the file's private policy.
+const FARM_ROUTE_RULE_HEADERS = new Set(${JSON.stringify(getFarmRouteRuleHeaderNames(config.routeRules))})
+const farmPrerenderedPageHeadersKey = Symbol.for('farm.prerenderedPageHeaders')
+let farmPrerenderedPageHookRegistered = false
+function keepFarmPrerenderedPageHeaders(event, response) {
+  const ruleHeaders = event.context?.routeRules?.headers
+  if (!ruleHeaders || !event.context) return
+  const own = []
+  for (const name of Object.keys(ruleHeaders)) {
+    const key = name.toLowerCase()
+    if (FARM_ROUTE_RULE_HEADERS.has(key)) continue
+    if (key === 'cache-control' && FARM_PRIVATE_CACHE_DIRECTIVE.test(String(ruleHeaders[name]))) continue
+    own.push([key, response.headers.get(key)])
+  }
+  if (own.length === 0) return
+  if (!farmPrerenderedPageHookRegistered) {
+    farmPrerenderedPageHookRegistered = true
+    useNitroHooks().hook('response', (response, responseEvent) => {
+      const headers = responseEvent.context?.[farmPrerenderedPageHeadersKey]
+      if (!headers) return
+      try {
+        for (const [key, value] of headers) {
+          if (value === null) response.headers.delete(key)
+          else if (response.headers.get(key) !== value) response.headers.set(key, value)
+        }
+      } catch {
+        // Immutable headers belong to a response Nitro passed through untouched.
+      }
+    })
+  }
+  event.context[farmPrerenderedPageHeadersKey] = own
+}
+`
+      : ""
+  }${
+    hasNitroCacheRouteRules
+      ? `
 // A swr route rule caches through Nitro, which writes its own public Cache-Control on
 // the event after Farm answered, and a headers route rule sets its headers there too. H3
 // lets those replace the response's. A response middleware let through keeps Farm's
 // private policy and no CDN cache header, so no CDN serves it to others.
-const FARM_PRIVATE_CACHE_DIRECTIVE = /(?:^|,)\\s*(?:private|no-store)\\s*(?:[,=]|$)/i
 const FARM_CDN_CACHE_CONTROL_HEADERS = [
   'cdn-cache-control',
   'vercel-cdn-cache-control',
@@ -15080,8 +15139,8 @@ function keepFarmPrivateCacheControl(event, cacheControl) {
   if (event.context) event.context[farmPrivateCacheControlKey] = cacheControl
 }
 `
-    : ""
-}
+      : ""
+  }
 function mergeVaryHeaders(target, source) {
   const values = new Set(
     [target.get('Vary'), source]
@@ -15205,6 +15264,11 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
   if (farmVary) {
     const nitroHeaders = event.res.headers
     if (nitroHeaders.has('Vary')) mergeVaryHeaders(nitroHeaders, farmVary)
+  }${
+    hasPrerenderedPages
+      ? `
+  if (event.context?.routeRules?.prerender) keepFarmPrerenderedPageHeaders(event, response)`
+      : ""
   }${
     hasNitroCacheRouteRules
       ? `
@@ -15397,8 +15461,8 @@ function toFarmNodeResponse(request, response) {
     ...(farmNodeServerEntryPath ? { entry: farmNodeServerEntryPath } : {}),
     ...(farmBunServerEntryPath ? { entry: farmBunServerEntryPath } : {}),
     ...(farmNetlifyEntryPath ? { entry: farmNetlifyEntryPath } : {}),
-    // The response hook that keeps a private Cache-Control under a swr or headers rule (nitro-entry).
-    ...(hasNitroCacheRouteRules ? { features: { runtimeHooks: true } } : {}),
+    // The response hooks that keep Farm's headers under a route rule's (nitro-entry).
+    ...(usesNitroResponseHook ? { features: { runtimeHooks: true } } : {}),
     rootDir: root,
     // Farm registers every handler, task, and plugin explicitly. Scanning the
     // project root would bundle an app's own `middleware/`, `api/`, `routes/`,

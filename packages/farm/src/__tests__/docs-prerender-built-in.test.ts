@@ -42,6 +42,7 @@ async function buildDocsApp(
   root: string,
   target: "node" | "vercel",
   docs: Record<string, unknown> = {},
+  app: Record<string, unknown> = {},
 ): Promise<void> {
   const config = await resolveConfig(
     {
@@ -57,6 +58,7 @@ async function buildDocsApp(
         prerender: true,
         ...docs,
       },
+      ...app,
     },
     "production",
   );
@@ -175,6 +177,20 @@ export function middleware(request: Request) {
           route.headers && route.src && new RegExp(route.src).test("/docs/guide"),
       )?.headers;
       expect(guideHeaders?.["cache-control"]).toBe("private, no-store");
+
+      // The server's own answer at the page's URL, past the guard, stays out of a CDN too.
+      const { default: handler } = await import(
+        /* @vite-ignore */ pathToFileURL(
+          path.join(outputDir, "functions", "__nitro.func", "index.mjs"),
+        ).href
+      );
+      const markdown: Response = await handler.fetch(
+        new Request("https://docs.example.com/docs/guide", {
+          headers: { accept: "text/markdown", cookie: "session=1" },
+        }),
+      );
+      expect(await markdown.text()).toContain("# Guide body");
+      expect(markdown.headers.get("cache-control")).toBe("private, no-store");
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
@@ -226,6 +242,11 @@ export function middleware(request: Request) {
       expect(markdown.status).toBe(200);
       expect(markdown.headers.get("content-type")).toContain("text/markdown");
       expect(await markdown.text()).toContain("# Guide body");
+      // The page's route rule holds its static file's headers, and Nitro applies it to whatever
+      // the server answers at that URL as well. The Markdown kept the file's
+      // `max-age=0, must-revalidate`, which no CDN caches, and the file's Link to itself.
+      expect(markdown.headers.get("cache-control")).toBe("public, max-age=60");
+      expect(markdown.headers.get("link") ?? "").not.toContain('type="text/markdown"');
       // The server still weighs the header: a refusal gets the HTML page.
       const refused: Response = await handler.fetch(
         new Request("https://docs.example.com/docs/guide", {
@@ -233,6 +254,36 @@ export function middleware(request: Request) {
         }),
       );
       expect(refused.headers.get("content-type")).toContain("text/html");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  it("applies an app's routeRules headers to what the server answers at a prerendered URL", async () => {
+    const root = await createDocsApp({});
+    try {
+      await buildDocsApp(
+        root,
+        "vercel",
+        { socialImage: { baseUrl: "https://docs.example.com" } },
+        {
+          routeRules: { "/docs/**": { headers: { "X-Docs-Rule": "kept" } } },
+        },
+      );
+      const { default: handler } = await import(
+        /* @vite-ignore */ pathToFileURL(
+          path.join(root, ".vercel", "output", "functions", "__nitro.func", "index.mjs"),
+        ).href
+      );
+      const markdown: Response = await handler.fetch(
+        new Request("https://docs.example.com/docs/guide", {
+          headers: { accept: "text/markdown" },
+        }),
+      );
+      expect(await markdown.text()).toContain("# Guide body");
+      expect(markdown.headers.get("x-docs-rule")).toBe("kept");
+      expect(markdown.headers.get("cache-control")).toBe("public, max-age=60");
+      expect(markdown.headers.get("link") ?? "").not.toContain('type="text/markdown"');
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
