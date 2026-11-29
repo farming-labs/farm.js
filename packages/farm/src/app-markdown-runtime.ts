@@ -223,19 +223,7 @@ const MARKDOWN_ROUTE_CONFIG_EXPORT =
  */
 export function readFarmMarkdownRouteConfig(body: string): FarmMarkdownRouteConfig {
   const config: Record<string, unknown> = {};
-  let fence: string | undefined;
-  for (const line of body.split(/\r?\n/)) {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
-    if (fence) {
-      if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
-      continue;
-    }
-    if (marker) {
-      fence = marker;
-      continue;
-    }
-    const match = line.match(MARKDOWN_ROUTE_CONFIG_EXPORT);
-    if (!match) continue;
+  for (const match of findFarmMarkdownRouteConfigExports(body.split("\n")).values()) {
     const literal = match[2];
     config[match[1]] =
       literal === "true"
@@ -247,6 +235,40 @@ export function readFarmMarkdownRouteConfig(body: string): FarmMarkdownRouteConf
             : literal.slice(1, -1);
   }
   return config as FarmMarkdownRouteConfig;
+}
+
+/** The route config export on each line of `lines`, by index. Fenced code blocks hold examples. */
+function findFarmMarkdownRouteConfigExports(
+  lines: readonly string[],
+): Map<number, RegExpMatchArray> {
+  const exports = new Map<number, RegExpMatchArray>();
+  let fence: string | undefined;
+  lines.forEach((raw, index) => {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (fence) {
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
+      return;
+    }
+    if (marker) {
+      fence = marker;
+      return;
+    }
+    const match = line.match(MARKDOWN_ROUTE_CONFIG_EXPORT);
+    if (match) exports.set(index, match);
+  });
+  return exports;
+}
+
+/**
+ * A Markdown page's source without its route config exports. They tell Farm how to render the
+ * page; the Markdown copy readers get is the page's content.
+ */
+export function withoutFarmMarkdownRouteConfig(source: string): string {
+  const lines = source.split("\n");
+  const exports = findFarmMarkdownRouteConfigExports(lines);
+  if (exports.size === 0) return source;
+  return lines.filter((_, index) => !exports.has(index)).join("\n");
 }
 
 export function createFarmMarkdownRouteModule(
@@ -564,7 +586,7 @@ export async function createFarmMarkdownSourceResponse(options: {
   return createFarmMarkdownViewResponse({
     request: options.request,
     requestUrl: url,
-    markdown: source.source,
+    markdown: withoutFarmMarkdownRouteConfig(source.source),
     status: 200,
     headers,
     markdownPath: headers.get("Content-Location")!,

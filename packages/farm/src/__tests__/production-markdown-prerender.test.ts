@@ -73,6 +73,24 @@ describe("production Markdown pages", () => {
       expect(prerendered.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
       expect(await prerendered.text()).toBe(artifact);
 
+      // The export tells Farm to prerender the page. The Markdown copy is the page's content,
+      // and the example in its code block stays.
+      const markdown = await fetch(`${production.origin}/docs/installation.md`);
+      expect(markdown.status).toBe(200);
+      expect(await markdown.text()).toBe(
+        [
+          "---",
+          "title: Installation",
+          "---",
+          "",
+          "# Install the docs",
+          "",
+          "```ts",
+          'export const dynamic = "force-dynamic";',
+          "```",
+        ].join("\n"),
+      );
+
       const live = await fetch(`${production.origin}/docs/live`);
       expect(live.headers.get("cache-control")).toBe("private, no-store");
       expect(await live.text()).toContain("Rendered per request");
