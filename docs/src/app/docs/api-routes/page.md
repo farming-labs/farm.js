@@ -104,6 +104,13 @@ Run `farm build --preset node-server` on a machine with the toolchain for each r
 Deploy the entire Node output so the compiled Wasm files travel with the Fetch adapter. The running
 server needs only Node. Provider deployments and Python are outside the verified Farm surface.
 
+The Node server starts each Rust and Go route before it listens, so a route's first request
+doesn't wait for its WebAssembly to compile and its instance to start. Measured locally, the slug
+route's first request dropped from 51 ms to 24 ms and the prime-counting route's from 20 ms to
+17 ms, and the server took 29 ms longer to start listening. This needs a Polyroute release whose
+routes have `prepare()`. With an older release, each route starts on its first request. A route
+that fails to start logs the error, and its first request tries again.
+
 Use this for an endpoint whose latency is dominated by computation. In the local Farm benchmark
 at ten connections, Rust lowered warm p95 for the CPU-heavy request from 57.92 ms to 35.00 ms.
 For a light request on that same route it increased p95 from 3.08 ms to 4.06 ms. Go adds more

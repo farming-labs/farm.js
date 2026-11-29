@@ -228,7 +228,7 @@ import { trapUnhandledErrors } from "#nitro/runtime/error/hooks";
 import { setupCloseHooks } from "#nitro/runtime/shutdown";
 import { startScheduleRunner } from "#nitro/runtime/task";
 import { tracingSrvxPlugins } from "#nitro/virtual/tracing";
-import { farmProductionLifecycle } from ${JSON.stringify(nitroEntryImport)};${
+import { farmPrepareNativeRoutes, farmProductionLifecycle } from ${JSON.stringify(nitroEntryImport)};${
     desktop
       ? `
 import { realpathSync } from "node:fs";
@@ -296,7 +296,9 @@ if (!shutdownConfig.disabled) {
 
 try {
   await Promise.race([
-    Promise.resolve().then(() => farmProductionLifecycle.start()),
+    Promise.resolve()
+      .then(() => farmProductionLifecycle.start())
+      .then(() => farmPrepareNativeRoutes()),
     startupSignalPromise,
   ]);
 } catch (error) {
