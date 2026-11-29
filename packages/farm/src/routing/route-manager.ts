@@ -63,6 +63,7 @@ import {
   getFarmClientHydrationPlanOptions,
   usesFarmServerTree,
   getClientModuleMetadata,
+  getInstalledPackageDirectory,
   isFarmClientModulePlanUnchanged,
   resolveFarmIsolatedClientHydrationMode,
   traceFarmSourceReadGroups,
@@ -284,13 +285,6 @@ function compareRouteEntries(left: RouteEntry, right: RouteEntry): number {
 /** Files a hydration plan reads as modules (route modules of every renderer and their imports). */
 const PLAN_SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/;
 const NODE_MODULES_SEGMENT = `${path.sep}node_modules${path.sep}`;
-
-/** `<...>/node_modules/<name>` or `<...>/node_modules/@scope/<name>` for a file below `start`. */
-function getInstalledPackageDirectory(file: string, start: number): string {
-  let end = file.indexOf(path.sep, start);
-  if (end !== -1 && file[start] === "@") end = file.indexOf(path.sep, end + 1);
-  return end === -1 ? file : file.slice(0, end);
-}
 
 function realPathOutsideNodeModules(target: string): string | null {
   try {

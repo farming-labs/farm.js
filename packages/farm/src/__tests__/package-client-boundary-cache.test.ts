@@ -224,6 +224,55 @@ describe("package client-boundary cache", () => {
     expect(build.reads.length).toBeLessThan(uncached.reads.length / 3);
   });
 
+  it("inspects a package linked into two node_modules directories once, by its real path", async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "farm-package-links-")));
+    tempDirs.push(root);
+    // pnpm installs a package once and links it beside each workspace package that depends on it.
+    const installed = path.join(
+      root,
+      "node_modules",
+      ".pnpm",
+      "icons@1.0.0",
+      "node_modules",
+      "icons",
+    );
+    writeFiles(root, {
+      "node_modules/.pnpm/icons@1.0.0/node_modules/icons/package.json": JSON.stringify({
+        name: "icons",
+        main: "./index.js",
+      }),
+      "node_modules/.pnpm/icons@1.0.0/node_modules/icons/index.js": 'export * from "./star.js";\n',
+      "node_modules/.pnpm/icons@1.0.0/node_modules/icons/star.js":
+        '"use client";\nexport function Star() { return null; }\n',
+      "workspace/ui/badge.tsx":
+        'import { Star } from "icons";\nexport function Badge() { return <Star />; }\n',
+      "src/app/page.tsx":
+        'import { Star } from "icons";\nexport default function Home() { return <Star />; }\n',
+      "src/app/badge/page.tsx":
+        'import { Badge } from "../../../workspace/ui/badge";\nexport default function Page() { return <Badge />; }\n',
+    });
+    fs.symlinkSync(installed, path.join(root, "node_modules", "icons"), "junction");
+    fs.mkdirSync(path.join(root, "workspace", "ui", "node_modules"));
+    fs.symlinkSync(
+      installed,
+      path.join(root, "workspace", "ui", "node_modules", "icons"),
+      "junction",
+    );
+    const modules = ["page.tsx", path.join("badge", "page.tsx")].map((file) =>
+      path.join(root, "src", "app", file),
+    );
+    const uncached = modules.map((modulePath) => getClientModuleMetadata(modulePath, root));
+
+    const { reads } = countPackageReads();
+    const planned = await withPackageClientBoundaryCache(async () =>
+      modules.map((modulePath) => getClientModuleMetadata(modulePath, root)),
+    );
+    expect(planned).toEqual(uncached);
+    expect(planned.map((plan) => plan.shouldHydrate)).toEqual([true, true]);
+    // The home page reaches the package through the app's link, the badge through the UI package's.
+    expect(reads).toEqual([path.join(installed, "index.js"), path.join(installed, "star.js")]);
+  });
+
   it("reinspects a package whose file changed size, content, or directory listing", async () => {
     const { root, cacheFile, modules } = createProject();
     const dist = path.join(root, "node_modules", "ui-kit", "dist");
@@ -678,7 +727,14 @@ describe("incremental dev replans", () => {
       this: string,
       ...args: [string, number?]
     ) {
-      if (args[0] === segment && String(this) === uiKit) lookups++;
+      // The package inspection also finds the entry's package directory, to read it by real path.
+      if (
+        args[0] === segment &&
+        String(this) === uiKit &&
+        /\bplanSourcePath\b/.test(String(new Error().stack))
+      ) {
+        lookups++;
+      }
       return Reflect.apply(lastIndexOf, this, args);
     });
     routeManager.generateClientManifest(root);
