@@ -225,80 +225,9 @@ The [Durable Agents guide](https://farmjs.dev/docs/integrations/agent) has the f
 
 <span id="agent-options" className="blog-heading-anchor" />
 
-## Every option, and when you need it
+## The options the refund needs
 
-`agent()` with no options serves every file in `src/agents` under `/api/agent`, loads an adapter for each agent framework in your `package.json`, and keeps runs on disk in `farm dev`. Each option changes one of those defaults or adds one behavior. Here is `AgentOptions` from `@farm.js/agent`, flattened and grouped by job.
-
-```ts
-interface AgentOptions {
-  // Which agents, and where they answer
-  basePath?: string;
-  agentsDir?: string;
-  agents?: Record<string, unknown>;
-  name?: string;
-
-  // Which framework runs them
-  framework?: "ai-sdk" | "mastra" | "langgraph" | "openai-agents";
-  adapters?: AgentAdapter[];
-
-  // Where runs live, and for how long
-  storage?: "farmjs" | "memory" | StorageConfig;
-  retention?: string | number;
-  budget?: string | number | false;
-  sweep?: string | false;
-
-  // Who can reach them
-  authorize?: (
-    request: Request,
-    context: AuthorizeContext,
-  ) => boolean | Response | Promise<boolean | Response>;
-  origin?: string;
-  maxBodyBytes?: number;
-
-  // What happens around a run
-  onInterrupt?: InterruptHook;
-  tasks?: Record<string, TaskConfig>;
-
-  // Different settings per deploy target
-  presets?: Record<string, PresetConfig>;
-}
-```
-
-**Which agents, and where they answer**
-
-- `basePath`: where the agent API is mounted. Defaults to `/api/agent` and has to sit under `/api`, so Farm middleware runs on every agent request. The API owns every path below it, and Farm throws if one of your own API routes lands there.
-- `agentsDir`: the folder of agent files. Defaults to `src/agents`.
-- `agents`: agents by name, in code, instead of a scanned folder.
-- `name`: what the manifest, the MCP server, and the A2A card call the app. Defaults to the `package.json` name.
-
-**Which framework runs them**
-
-- `framework`: serve one framework instead of every one your `package.json` declares. It has to be installed. `defineAgent` agents and plain functions work either way.
-- `adapters`: adapters you write with `defineAdapter`, tried before the built-in ones.
-
-**Where runs live, and for how long**
-
-- `storage`: `"farmjs"`, `"memory"`, or an [unstorage](https://unstorage.unjs.io) driver such as `{ driver: "redis", url: process.env.REDIS_URL }`. Leave it out and the build decides: Farm.js storage when the build has `FARMJS_API_KEY`, otherwise `.data/agent-unit` on a Node server. A Vercel, Netlify, Lambda, or Workers build without the key stops and asks you to pick one.
-- `retention`: how long finished runs are kept, as a duration like `"30d"`. Defaults to 30 days on Farm.js storage, and to forever everywhere else.
-- `budget`: how long a run works before it hands itself to a fresh invocation, so it ends inside the host's time limit. Defaults to 240 seconds on Vercel, 25 on Workers, and no limit on a long-lived server.
-- `sweep`: the cron schedule of the job that wakes sleeping runs and recovers stalled ones. Every minute by default, and `false` turns it off.
-
-**Who can reach them**
-
-- `authorize`: runs before every request except the agent card. Besides the request, it gets the action (`start`, `read`, `resume`, `cancel`, and the rest) and, for an existing run, the agent and thread from the stored run. Middleware sees a URL with a run ID in it; `authorize` sees who that run belongs to. Return `false` for a `401`, or return your own `Response`.
-- `origin`: the deployment's public URL, used to continue a long run in a fresh invocation and as the address Infra wakes. Defaults to `AGENT_UNIT_URL` or the platform's own URL. It is never read from a request's `Host` header.
-- `maxBodyBytes`: the largest request body accepted. Defaults to 1 MB.
-
-**What happens around a run**
-
-- `onInterrupt`: called with `{ run, interrupt }` once a run starts waiting on a person, so you can post to Slack or send an email. It is best effort: the engine waits at most two seconds for it, and an error is logged without failing the run. With `FARMJS_API_KEY` set, it runs alongside Infra's approval inbox.
-- `tasks`: named schedules on the host's own scheduler, which is in-process cron on Node, Bun, and Deno, Cron Triggers on Workers, and Vercel Cron on Vercel. A task starts a run of one of your agents or calls a module's default export. An agent task starts one run per scheduled time, even if the scheduler fires twice. On Vercel, set `CRON_SECRET`, because Farm answers scheduled calls without it with a `401`.
-
-**Different settings per deploy target**
-
-- `presets`: settings for one Nitro preset, such as `vercel` or `cloudflare-module`, so one app can keep runs in Redis on Vercel and on disk on a Node server. A setting there replaces the top-level value whole.
-
-Here is what the refund app adds before it goes live.
+`agent()` works with no options. Before the refund agent goes live, three are worth setting.
 
 ```ts
 // farm.config.ts
@@ -326,9 +255,11 @@ export default defineConfig({
 });
 ```
 
-Any signed-in customer can start a refund. Everything else, such as listing, reading, answering, or cancelling runs, needs a reviewer, and the team hears about each new approval in Slack. `getSessionUser` is your app's own session lookup. Infra's approval callbacks skip `authorize`, because the engine checks their signature itself.
+- **`storage`** decides where runs live: `"farmjs"` for Farm Infra, or an [unstorage](https://unstorage.unjs.io) driver such as Redis. Left out, the build picks Farm Infra when it has `FARMJS_API_KEY` and disk on a Node server, and a serverless build stops and asks you to choose.
+- **`authorize`** runs before every agent request. Along with the request, it gets the action (`start`, `read`, `resume`, `cancel`, and the rest) and, for an existing run, the agent and thread from the stored run. Here any signed-in customer can start a refund, and only a reviewer can do anything else. `getSessionUser` is your app's own session lookup.
+- **`onInterrupt`** is called once a run starts waiting on a person. Here it tells the team in Slack. It is best effort, so a Slack outage never fails the refund.
 
-Five agent-unit settings are left out on purpose. `server`, `preset`, `runtime`, `cloudflare`, and `nitro` describe the host and the build, and in a Farm app `deploy.target` and the rest of `farm.config.ts` own those.
+Two more come up as the app grows. `tasks` starts agent runs on a cron schedule, and `presets` gives one deploy target its own settings, such as Redis on Vercel and disk on a Node server. The Durable Agents guide has [every option](https://farmjs.dev/docs/integrations/agent#options).
 
 <span id="choose-what-farm-infra-handles" className="blog-heading-anchor" />
 

@@ -245,7 +245,7 @@ export const durableAgentsSections = [
   ["use-your-agent-framework", "Your framework", "Keep the agent framework you use"],
   ["keep-your-existing-web-app", "Your web app", "Mount it in the app you already have"],
   ["how-farm-discovers-your-agents", "Agents on Farm", "On Farm, a file is an agent"],
-  ["agent-options", "Options", "Every option, and when you need it"],
+  ["agent-options", "Options", "The options the refund needs"],
   [
     "choose-what-farm-infra-handles",
     "Farm Infra",
