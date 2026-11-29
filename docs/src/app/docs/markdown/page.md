@@ -47,7 +47,8 @@ This creates `/about` automatically. Because the route is source-authored markdo
 
 Like any page, a Markdown page renders on each request. Add `export const dynamic = "force-static";`
 to its source to prerender it at build time, or `export const revalidate = 300;` to revalidate it, as
-described in [Static rendering](/docs/server-rendering#static-rendering).
+described in [Static rendering](/docs/server-rendering#static-rendering). The Markdown copy at
+`/about.md` leaves these exports out, since they configure the page rather than add to it.
 
 ## Override a React page
 
