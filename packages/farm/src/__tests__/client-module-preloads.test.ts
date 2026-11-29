@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { rolldown } from "rolldown";
 import { describe, expect, it } from "vitest";
 import {
   collectFarmClientModulePreloads,
@@ -261,6 +262,54 @@ describe("client module preloads", () => {
       expect(
         collectFarmClientModulePreloads(input, { root, entryName: "farm-client" })!.entryCode,
       ).toBeUndefined();
+    }
+  });
+
+  it("lists a module the client imports from a common chunk without a facade", async () => {
+    // Under strict execution order, which copying small chunks turns on, a module imported
+    // dynamically and also statically by another dynamic import lands in a common chunk without a
+    // facade: the client imports that chunk and initializes the module.
+    const dir = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "farm-preloads-facadeless-")),
+    );
+    try {
+      const write = (file: string, code: string) => fs.writeFileSync(path.join(dir, file), code);
+      write(
+        "farm-client.js",
+        `globalThis.load = { theme: () => import("./theme.js"), later: () => import("./later.js") };`,
+      );
+      write("theme.js", `export const theme = "theme-${"x".repeat(5000)}";`);
+      write(
+        "later.js",
+        `import { theme } from "./theme.js"; export const later = theme + "later";`,
+      );
+      const bundle = await rolldown({
+        input: { "farm-client": path.join(dir, "farm-client.js") },
+        preserveEntrySignatures: false,
+        plugins: [
+          createFarmClientModulePreloadPlugin({
+            root: dir,
+            buildDir: dir,
+            entryName: "farm-client",
+          }),
+        ],
+      });
+      const { output } = await bundle.write({
+        dir: path.join(dir, "out"),
+        format: "es",
+        codeSplitting: { experimentalInlineCommonChunks: { maxSize: 4096 } },
+      });
+      const themeChunk = output.find(
+        (chunk) => chunk.type === "chunk" && chunk.moduleIds.includes(path.join(dir, "theme.js")),
+      )!;
+      expect(themeChunk.type === "chunk" && themeChunk.facadeModuleId).toBeNull();
+
+      const manifest = (await readFarmClientModulePreloads(dir))!;
+      const files = (indexes: number[] = []) => indexes.map((index) => manifest.files[index]);
+      expect(files(manifest.modules["/theme.js"])).toEqual([themeChunk.fileName]);
+      expect(files(manifest.modules["/later.js"])[0]).toMatch(/^later-/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
