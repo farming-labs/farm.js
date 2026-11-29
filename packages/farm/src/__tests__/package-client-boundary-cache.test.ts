@@ -16,10 +16,12 @@ import {
   FarmSourceSnapshotStore,
   farmSourceSnapshotPathKey,
   isNormalizedPosixPath,
+  memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
   noteFarmSourceReads,
   traceFarmSourceReadGroups,
   traceFarmSourceReads,
+  withFarmSourceSnapshotAside,
   withFarmSourceSnapshotOf,
 } from "../utils/source-snapshot";
 import { ensureFarmPackageClientReference } from "../islands-package-references";
@@ -518,9 +520,17 @@ describe("package client-boundary cache", () => {
 });
 
 describe("incremental dev replans", () => {
-  async function plannedProject() {
+  async function plannedProject(islands = false, files: Record<string, string> = {}) {
     const project = createProject();
-    const config = await resolveConfig({ root: project.root, srcDir: "src" }, "development");
+    writeFiles(project.root, files);
+    const config = await resolveConfig(
+      {
+        root: project.root,
+        srcDir: "src",
+        ...(islands ? { experimental: { serverComponents: { mode: "islands" as const } } } : {}),
+      },
+      "development",
+    );
     const fresh = async () => {
       const manager = new RouteManager(config);
       await manager.discoverRoutes();
@@ -575,6 +585,7 @@ describe("incremental dev replans", () => {
     const types = path.join(root, "src", "farm.d.ts");
     fs.writeFileSync(types, "export {};\n");
     routeManager.noteSourceChange(types, "create");
+    expect(routeManager.isEditPlanNeutral(types)).toBe(true);
     fs.writeFileSync(
       clientNav,
       original.replace("return <Icon1 />", "return <nav><Icon1 /></nav>"),
@@ -590,10 +601,161 @@ describe("incremental dev replans", () => {
       original.replace("export function", 'export const island = "idle";\nexport function'),
     );
     expect(routeManager.isEditPlanNeutral(clientNav)).toBe(false);
-    // A server module's JSX is read by plans.
-    const toolbar = path.join(root, "src", "components", "toolbar.tsx");
-    expect(routeManager.isEditPlanNeutral(toolbar)).toBe(false);
   });
+
+  it("needs no replan for an edit inside a server component that keeps what plans read", async () => {
+    const { root, routeManager, fresh } = await plannedProject();
+    const toolbar = path.join(root, "src", "components", "toolbar.tsx");
+    const original = fs.readFileSync(toolbar, "utf8");
+    fs.writeFileSync(
+      toolbar,
+      original.replace(
+        "return <><Button /><Extra /></>",
+        'return <header className="toolbar">Toolbar v2: <Button /><Extra /></header>',
+      ),
+    );
+    routeManager.noteSourceChange(toolbar, "update");
+    expect(routeManager.isEditPlanNeutral(toolbar)).toBe(true);
+    expect(routeManager.generateClientManifest(root)).toEqual(await fresh());
+
+    // Rendering a client component a data-dependent number of times changes what the plan reads.
+    const edited = fs.readFileSync(toolbar, "utf8");
+    fs.writeFileSync(
+      toolbar,
+      original.replace(
+        "return <><Button /><Extra /></>",
+        "return <>{[1, 2].map(() => <Button />)}<Extra /></>",
+      ),
+    );
+    expect(routeManager.isEditPlanNeutral(toolbar)).toBe(false);
+    fs.writeFileSync(toolbar, edited);
+
+    // A replan for another reason keeps every route module's plan: it reads the edited file alone.
+    const reads = countSourceReads();
+    const replanned = routeManager.regenerateClientManifest(root);
+    vi.restoreAllMocks();
+    expect(replanned).toEqual(await fresh());
+    expect(new Set(reads.filter((file) => file.startsWith(path.join(root, "src"))))).toEqual(
+      new Set([toolbar]),
+    );
+  });
+
+  // Each edit lands on the plan the edits before it left; whether the dev server keeps a plan or
+  // replans, it is the plan a fresh dev server makes of the files as they are.
+  for (const islands of [false, true]) {
+    it(`keeps or replans as a fresh plan would across edits to server modules${islands ? " in islands mode" : ""}`, async () => {
+      const { root, routeManager, fresh } = await plannedProject(islands);
+      const toolbar = path.join(root, "src", "components", "toolbar.tsx");
+      const layout = path.join(root, "src", "app", "layout.tsx");
+      const docs = path.join(root, "src", "app", "docs", "page.tsx");
+      const read = (file: string) => fs.readFileSync(file, "utf8");
+      const toolbarSource = read(toolbar);
+      const layoutSource = read(layout);
+      const docsSource = read(docs);
+      const body = "return <><Button /><Extra /></>";
+      const edits: Array<{ file: string; source: string; neutral?: boolean }> = [
+        {
+          file: toolbar,
+          source: toolbarSource.replace(body, "return <nav>Tools: <Button /><Extra /></nav>"),
+          neutral: true,
+        },
+        {
+          file: toolbar,
+          source: toolbarSource.replace(
+            body,
+            'return <nav data-x="1">Don\'t <Button /> {/* <Extra /> */}<Extra /></nav>',
+          ),
+        },
+        {
+          file: toolbar,
+          source: toolbarSource.replace(
+            body,
+            'return <nav title="export * from \'ui-kit\'">import x from "y"<Button /><Extra /></nav>',
+          ),
+        },
+        {
+          file: toolbar,
+          source: toolbarSource.replace(
+            body,
+            "return <table><tbody><tr><td><Button /></td></tr></tbody></table>",
+          ),
+        },
+        {
+          file: toolbar,
+          source: toolbarSource.replace(body, "return <Button icon={<Extra />} />"),
+        },
+        {
+          file: toolbar,
+          source: toolbarSource.replace(
+            body,
+            "return <>{[1, 2].map((n) => <Button key={n} />)}<Extra /></>",
+          ),
+          neutral: false,
+        },
+        {
+          file: toolbar,
+          source: toolbarSource.replace(body, "return <><Button /><Extra /><Button /></>"),
+        },
+        {
+          file: toolbar,
+          source: toolbarSource.replace(
+            "export function",
+            "export default async function Main() { return null; }\nexport function",
+          ),
+        },
+        {
+          file: toolbar,
+          source: `import { ClientNav } from "./client-nav";\n${toolbarSource.replace(body, "return <><Button /><ClientNav /></>")}`,
+          neutral: false,
+        },
+        { file: toolbar, source: `${toolbarSource}export const hydrate = true;\n`, neutral: false },
+        { file: toolbar, source: `"use client";\n${toolbarSource}`, neutral: false },
+        {
+          file: toolbar,
+          source: toolbarSource.replace(body, "return <><Button /><Extra /></> // v3"),
+        },
+        {
+          file: layout,
+          source: layoutSource.replace(
+            "<><Toolbar />{children}</>",
+            "<main><Toolbar /><p>Docs</p>{children}</main>",
+          ),
+          neutral: true,
+        },
+        {
+          file: layout,
+          source: layoutSource.replace("export default function", "export default async function"),
+        },
+        {
+          file: docs,
+          source: docsSource.replace(
+            "<><ClientNav /><Extra /><Button /></>",
+            "<section>Docs <ClientNav /><Extra /><Button /></section>",
+          ),
+          neutral: true,
+        },
+        {
+          file: docs,
+          source: docsSource.replace("export default async function", "export default function"),
+          neutral: false,
+        },
+        { file: docs, source: 'export { default } from "../blog/page";\n', neutral: false },
+        { file: toolbar, source: toolbarSource },
+        { file: layout, source: layoutSource },
+        { file: docs, source: docsSource },
+      ];
+      for (const [index, edit] of edits.entries()) {
+        fs.writeFileSync(edit.file, edit.source);
+        routeManager.noteSourceChange(edit.file, "update");
+        const neutral = routeManager.isEditPlanNeutral(edit.file);
+        if (edit.neutral !== undefined) expect([index, neutral]).toEqual([index, edit.neutral]);
+        const plan = neutral
+          ? routeManager.generateClientManifest(root)
+          : routeManager.regenerateClientManifest(root);
+        expect([index, plan]).toEqual([index, await fresh()]);
+      }
+    });
+  }
 
   it("sees an edit the watcher did not report", async () => {
     const { root, routeManager, fresh } = await plannedProject();
@@ -609,6 +771,42 @@ describe("incremental dev replans", () => {
     expect(replanned.routes.find((route) => route.pattern === "/docs")).toMatchObject({
       isolatedBoundaries: [expect.objectContaining({ islandStrategy: "visible" })],
     });
+  });
+
+  it("replans every route module after a plan fails partway", async () => {
+    const { root, routeManager, fresh } = await plannedProject(false, {
+      "src/components/widget.tsx": '"use client";\nexport function Widget() { return null; }\n',
+      "src/components/counter.tsx": '"use client";\nexport function Counter() { return null; }\n',
+      "src/components/footer.tsx":
+        'import { Widget } from "./widget";\nexport function Footer() { return <footer><Widget /></footer>; }\n',
+      "src/app/a/page.tsx":
+        'import { Footer } from "../../components/footer";\nimport { Counter } from "../../components/counter";\nexport default function A() { return <><Footer /><Counter /></>; }\n',
+      "src/app/b/page.tsx":
+        'import { Footer } from "../../components/footer";\nexport default function B() { return <Footer />; }\n',
+    });
+    const counter = path.join(root, "src", "components", "counter.tsx");
+    const footer = path.join(root, "src", "components", "footer.tsx");
+    const counterSource = fs.readFileSync(counter, "utf8");
+    const edit = (file: string, source: string) => {
+      fs.writeFileSync(file, source);
+      routeManager.noteSourceChange(file, "update");
+    };
+
+    // A half-typed strategy fails the plan.
+    edit(
+      counter,
+      counterSource.replace("export function", 'export const island = "idl";\nexport function'),
+    );
+    expect(() => routeManager.regenerateClientManifest(root)).toThrow();
+    // This plan reads the new footer for /a, fails at the counter again and never reaches /b.
+    edit(footer, "export function Footer() { return <footer>plain</footer>; }\n");
+    expect(() => routeManager.regenerateClientManifest(root)).toThrow();
+    // The plan the dev server kept is the one from before the failures, so no edit keeps it.
+    edit(footer, "export function Footer() { return <footer>plain v2</footer>; }\n");
+    expect(routeManager.isEditPlanNeutral(footer)).toBe(false);
+
+    edit(counter, counterSource);
+    expect(routeManager.regenerateClientManifest(root)).toEqual(await fresh());
   });
 
   it("replans every route module after a source file is added", async () => {
@@ -984,6 +1182,32 @@ describe("source snapshot", () => {
     expect(reads.filter((file) => file.startsWith(path.join(root, "src/ui")))).toEqual([]);
     expect(reads).toContain(path.join(root, "src/app/b/page.tsx"));
     expect(size()).toBe(filled);
+  });
+
+  it("runs a check aside from an active plan: from its store, adding and tracing nothing", () => {
+    const store = new FarmSourceSnapshotStore();
+    let computed = 0;
+    const ask = (key: string) =>
+      memoizeInFarmSourceSnapshot("check", key, () => {
+        computed++;
+        noteFarmSourceRead(`/app/src/${key}.tsx`);
+        return key;
+      });
+    withFarmSourceSnapshot(() => ask("kept"), store);
+    const size = () => [...store.entries.values()].reduce((total, scope) => total + scope.size, 0);
+    const filled = size();
+    const traced = withFarmSourceSnapshot(
+      () =>
+        traceFarmSourceReads(() =>
+          withFarmSourceSnapshotAside(store, () => [ask("kept"), ask("new"), ask("new")]),
+        ),
+      store,
+    );
+    expect(traced.result).toEqual(["kept", "new", "new"]);
+    // "kept" comes from the store; "new" is computed once and dropped when the check returns.
+    expect(computed).toBe(2);
+    expect(size()).toBe(filled);
+    expect(traced.files).toEqual([]);
   });
 
   it("keeps a list of files noted whole in a grouped trace, and its files in any other", () => {

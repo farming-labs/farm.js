@@ -6348,8 +6348,9 @@ if (import.meta.hot) {
         // edit before the new content lands. Vite's read() waits for it, so the check below reads
         // the saved file instead of an empty one, which would replan twice and reload the page.
         await ctx.read?.();
-        // An edit inside a client component (its markup, state or handlers) changes no plan, so
-        // React Fast Refresh applies it without the replan; the next replan reads the file again.
+        // An edit that keeps what plans read of a module (a client component's markup, state or
+        // handlers, a server component's markup text or logic) changes no plan, so it applies
+        // without the replan; the next replan reads the file again.
         if (routeManager?.isEditPlanNeutral(file)) {
           clientPlanCurrent = true;
         } else if (routeManager) {

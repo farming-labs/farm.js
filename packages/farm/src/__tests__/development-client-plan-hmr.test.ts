@@ -147,3 +147,103 @@ export default function Page() { return <main><Counter /></main>; }`,
     expect(computeClientManifest).toHaveBeenCalledTimes(1);
   }, 60_000);
 });
+
+describe("development client hydration plan across a server component edit", () => {
+  it("keeps the plan for an edit to its markup and replans for one that renders a client component", async () => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "farm-development-server-plan-hmr-")),
+    );
+    temporaryRoots.add(root);
+    await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
+    await fs.symlink(
+      await fs.realpath(packageRoot),
+      path.join(root, "node_modules", "@farm.js", "core"),
+      "junction",
+    );
+    for (const pkg of ["react", "react-dom"]) {
+      await fs.symlink(
+        await fs.realpath(path.join(packageRoot, "node_modules", pkg)),
+        path.join(root, "node_modules", pkg),
+        "junction",
+      );
+    }
+    await fs.writeFile(path.join(root, "package.json"), '{"private":true,"type":"module"}');
+    await writeModule(
+      root,
+      "src/app/layout.tsx",
+      `import React from "react";
+export default function Layout({ children }) { return <>{children}</>; }`,
+    );
+    await writeModule(
+      root,
+      "src/app/counter.tsx",
+      `"use client";
+import React, { useState } from "react";
+export function Counter() {
+  const [count, setCount] = useState(0);
+  return <button onClick={() => setCount(count + 1)}>count {count}</button>;
+}`,
+    );
+    const footer = await writeModule(
+      root,
+      "src/app/footer.tsx",
+      `import React from "react";
+export function Footer() { return <footer>footer v0</footer>; }`,
+    );
+    await writeModule(
+      root,
+      "src/app/page.tsx",
+      `import React from "react";
+import { Counter } from "./counter";
+import { Footer } from "./footer";
+export default function Page() { return <main><Counter /><Footer /></main>; }`,
+    );
+
+    const server = await createServer({ root, images: { provider: "none" } });
+    servers.add(server);
+    // The test runs the update hook itself after each write.
+    server.watcher.unwatch(footer);
+    await server.listen(await getAvailablePort());
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("Missing dev server address");
+    const origin = `http://localhost:${address.port}`;
+    const requestPlanReaders = async () => {
+      expect((await fetch(origin)).status).toBe(200);
+      await server.transformRequest("/@farm/manifest");
+    };
+    await requestPlanReaders();
+
+    const computeClientManifest = vi.spyOn(
+      RouteManager.prototype as unknown as { computeClientManifest(root: string): unknown },
+      "computeClientManifest",
+    );
+    const farm = server.config.plugins.find((plugin) => plugin.name === "farm") as Plugin;
+    const handleHotUpdate = farm.handleHotUpdate as (
+      context: Pick<HmrContext, "file" | "server" | "modules">,
+    ) => Promise<unknown>;
+    const hotUpdate = () =>
+      handleHotUpdate({
+        file: footer,
+        server,
+        modules: [...(server.moduleGraph.getModulesByFile(footer) ?? [])],
+      });
+    // Its markup text is nothing a plan reads, so the plan stays as it is.
+    await fs.writeFile(footer, (await fs.readFile(footer, "utf8")).replace("v0", "v1"));
+    await hotUpdate();
+    expect(computeClientManifest).not.toHaveBeenCalled();
+    await requestPlanReaders();
+    expect(computeClientManifest).not.toHaveBeenCalled();
+
+    // Rendering a client component changes what the plan reads.
+    await fs.writeFile(
+      footer,
+      `import React from "react";
+import { Counter } from "./counter";
+export function Footer() { return <footer>footer v1 <Counter /></footer>; }`,
+    );
+    await hotUpdate();
+    expect(computeClientManifest).toHaveBeenCalledTimes(1);
+    await requestPlanReaders();
+    expect(computeClientManifest).toHaveBeenCalledTimes(1);
+  }, 60_000);
+});
