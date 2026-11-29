@@ -1,5 +1,8 @@
 import { ResourceLinks } from "../components/resource-links";
 
+// The page reads no request state, so the build renders it once and serves it as a file.
+export const dynamic = "force-static";
+
 export default function HomePage() {
   return (
     <main className="landing-main">
