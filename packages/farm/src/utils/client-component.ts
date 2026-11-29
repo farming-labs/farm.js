@@ -2135,6 +2135,34 @@ function realpathOrSelf(file: string): string {
   return real ?? file;
 }
 
+const NODE_MODULES_SEGMENT = `${path.sep}node_modules${path.sep}`;
+
+/**
+ * @internal `<...>/node_modules/<name>` or `<...>/node_modules/@scope/<name>` for a file below
+ * `start`.
+ */
+export function getInstalledPackageDirectory(file: string, start: number): string {
+  let end = file.indexOf(path.sep, start);
+  if (end !== -1 && file[start] === "@") end = file.indexOf(path.sep, end + 1);
+  return end === -1 ? file : file.slice(0, end);
+}
+
+/**
+ * `file` under its installed package's real directory when that stays inside `node_modules`, else
+ * `file`. pnpm links one installed package into each workspace package that depends on it, so the
+ * app and its UI package reach the same files by two paths; inspecting by one reads them once.
+ */
+function installedRealPath(file: string): string {
+  const segment = file.lastIndexOf(NODE_MODULES_SEGMENT);
+  if (segment === -1) return file;
+  const directory = getInstalledPackageDirectory(file, segment + NODE_MODULES_SEGMENT.length);
+  const real = realpathOrSelf(directory);
+  // A linked workspace package keeps its link path: the cache stamps and persists only files read
+  // through `node_modules`.
+  if (real === directory || !real.includes(NODE_MODULES_SEGMENT)) return file;
+  return real + file.slice(directory.length);
+}
+
 const NO_VISITED_FILES: ReadonlySet<string> = new Set();
 
 /** The packages `content` re-exports from: `export * from "pkg"`, `export { a } from "pkg"`. */
@@ -2150,10 +2178,11 @@ function getBarePackageReexports(content: string | null): string[] {
  * one package on its own passes none.
  */
 function inspectPackageClientBoundary(
-  resolvedPath: string | null,
+  importedPath: string | null,
   root: string | undefined,
   visited?: Set<string>,
 ): ClientModuleMetadata {
+  const resolvedPath = importedPath && installedRealPath(importedPath);
   const cache = getPackageClientBoundaryCache();
   if (!cache || !resolvedPath || visited?.has(resolvedPath)) {
     return traversePackageClientBoundary(resolvedPath, root, visited ?? new Set());
