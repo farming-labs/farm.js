@@ -226,43 +226,61 @@ describe("client module preloads", () => {
     ).toBeUndefined();
   });
 
-  it("marks the chunks that hold a stub entry's own code", () => {
-    // Rolldown's strict execution order leaves the entry a stub that runs the chunk holding the
-    // entry module, which imports Rolldown's runtime.
+  it("marks the chunks an entry runs before its own code", () => {
+    // Under Rolldown's strict execution order the runtime is a chunk of its own. An entry whose code
+    // is too large to copy into it is a stub that runs the chunk holding the entry module.
     const entryModule = path.join(root, ".farm/tmp/client-entry-1/farm-client-entry.tsx");
-    const stub = (moduleIds: string[]) => ({
-      "farm-client-h1.js": {
-        ...chunk("farm-client-h1.js", ["chunks/farm-client-entry.js"], { entry: "farm-client" }),
-        facadeModuleId: entryModule,
-        moduleIds,
-      },
-      "chunks/farm-client-entry.js": {
-        ...chunk("chunks/farm-client-entry.js", ["chunks/rolldown-runtime.js", "chunks/react.js"]),
-        moduleIds: [path.join(root, "src/app/layout.tsx"), entryModule],
-      },
-      "chunks/rolldown-runtime.js": {
-        ...chunk("chunks/rolldown-runtime.js"),
-        moduleIds: ["\0rolldown/runtime.js"],
-      },
-      "chunks/react.js": { ...chunk("chunks/react.js"), moduleIds: ["/app/node_modules/react.js"] },
+    const layout = path.join(root, "src/app/layout.tsx");
+    const runtime = {
+      ...chunk("chunks/rolldown-runtime.js"),
+      moduleIds: ["\0rolldown/runtime.js"],
+    };
+    const react = { ...chunk("chunks/react.js"), moduleIds: ["/app/node_modules/react.js"] };
+    const entryCode = (input: Record<string, { type: string }>) => {
+      const manifest = collectFarmClientModulePreloads(input, { root, entryName: "farm-client" })!;
+      const files = (indexes: number[] = []) => indexes.map((index) => manifest.files[index]);
+      return {
+        entry: files(manifest.entry),
+        entryCode: manifest.entryCode && files(manifest.entryCode),
+      };
+    };
+    expect(
+      entryCode({
+        "farm-client-h1.js": {
+          ...chunk("farm-client-h1.js", ["chunks/farm-client-entry.js"], { entry: "farm-client" }),
+          facadeModuleId: entryModule,
+          moduleIds: [],
+        },
+        "chunks/farm-client-entry.js": {
+          ...chunk("chunks/farm-client-entry.js", [
+            "chunks/rolldown-runtime.js",
+            "chunks/react.js",
+          ]),
+          moduleIds: [layout, entryModule],
+        },
+        "chunks/rolldown-runtime.js": runtime,
+        "chunks/react.js": react,
+      }),
+    ).toEqual({
+      entry: ["chunks/farm-client-entry.js", "chunks/rolldown-runtime.js", "chunks/react.js"],
+      entryCode: ["chunks/farm-client-entry.js", "chunks/rolldown-runtime.js"],
     });
-    const manifest = collectFarmClientModulePreloads(stub([]), { root, entryName: "farm-client" })!;
-    const files = (indexes: number[] = []) => indexes.map((index) => manifest.files[index]);
-    expect(files(manifest.entry)).toEqual([
-      "chunks/farm-client-entry.js",
-      "chunks/rolldown-runtime.js",
-      "chunks/react.js",
-    ]);
-    expect(files(manifest.entryCode)).toEqual([
-      "chunks/farm-client-entry.js",
-      "chunks/rolldown-runtime.js",
-    ]);
-    // An entry that holds its own code has none, nor one whose bundle doesn't list chunk modules.
-    for (const input of [stub([entryModule]), bundle]) {
-      expect(
-        collectFarmClientModulePreloads(input, { root, entryName: "farm-client" })!.entryCode,
-      ).toBeUndefined();
-    }
+    // An entry that holds its own code runs only the runtime first.
+    expect(
+      entryCode({
+        "farm-client-h1.js": {
+          ...chunk("farm-client-h1.js", ["chunks/rolldown-runtime.js", "chunks/react.js"], {
+            entry: "farm-client",
+          }),
+          facadeModuleId: entryModule,
+          moduleIds: [layout, entryModule],
+        },
+        "chunks/rolldown-runtime.js": runtime,
+        "chunks/react.js": react,
+      }).entryCode,
+    ).toEqual(["chunks/rolldown-runtime.js"]);
+    // A bundle that doesn't list chunk modules has none.
+    expect(entryCode(bundle).entryCode).toBeUndefined();
   });
 
   it("lists a module the client imports from a common chunk without a facade", async () => {

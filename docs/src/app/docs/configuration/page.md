@@ -368,19 +368,25 @@ By default, the web client copies small shared code into the chunks that use it.
 automatic chunking gives each set of pages that share a module a chunk of its own, so an app whose
 pages share components in different combinations builds hundreds of tiny chunks, and each page
 loads dozens of them, one request each. Farm sets Rolldown's
-`codeSplitting.experimentalInlineCommonChunks` with a 4 KB limit: a shared chunk under that size is
+`codeSplitting.experimentalInlineCommonChunks` with a 32 KB limit: a shared chunk under that size is
 copied into each chunk that reads it instead of being emitted as a file. Rolldown registers each copy
 once at runtime, so the module still runs once and keeps one state, and no page downloads code it
 couldn't reach otherwise. Chunks that hold styles stay files, and the client build runs with
 `strictExecutionOrder`, which the copies require.
 
 On the [client-chunking benchmark](https://github.com/farming-labs/farm.js/tree/main/benchmarks/client-chunking)'s
-337 pages, this cut a page's script requests from 62 to 12 and its time to hydrate by 47% to 68%.
-Every page downloaded less JavaScript and a client navigation about 2 KB more. The client's
-`chunks/` output grew from 1 MB to 19 MB, because each copy is stored once per chunk that reads it.
-Strict execution order leaves the client entry a stub that runs the chunk holding its code. A
-document preloads that chunk and Rolldown's runtime at the entry's priority, and its other chunks
-at low priority.
+337 pages, a page preloads 6 script files at the median instead of 62 with automatic chunking, and
+every page downloads less JavaScript. The first default, a 4 KB limit, preloaded 12 and hydrated
+pages 47% to 68% faster than automatic chunking; 32 KB hydrates the timed pages another 5% to 12%
+faster. On a large docs site, a page loads 68 script files at 32 KB against 122 at 4 KB, for 5%
+more JavaScript. The cost is output size: each copy is stored once per chunk that reads it, so the
+benchmark's `chunks/` output grows from 1 MB to 35 MB, and the docs site's client JavaScript from
+21 MB at 4 KB to 26 MB.
+
+Strict execution order puts Rolldown's runtime in a chunk of its own, which the client entry
+imports. When the entry's own code is over the limit, the entry is also a stub that runs the chunk
+holding that code. A document preloads both at the entry's priority, and its other chunks at low
+priority.
 
 In islands mode, a React app's client build also puts React, its JSX runtime, and React DOM in one
 chunk.

@@ -9,11 +9,12 @@ import { createFarmIslandsReactOutput } from "./islands-react-chunk";
  * Automatic chunking makes one chunk for each set of pages that reach a module, so an app whose
  * pages share components in different combinations builds hundreds of chunks under 2 KB, and a page
  * loads dozens of them. Each one is a request, which a CDN that bills per request and a browser on
- * HTTP/1.1 both pay for. On the client-chunking benchmark's 337 pages, 4 KB cut a page's script
- * requests by 81% and every page downloaded less. Larger limits removed few more requests, made
- * client navigations download more, and multiplied the size of the output.
+ * HTTP/1.1 both pay for. On the client-chunking benchmark's 337 pages, a 4 KB limit cut a page's
+ * script requests from 62 to 12. A real docs app has larger shared chunks, and kept 122 script
+ * requests on a page at 4 KB against 68 at 32 KB, for 5% more JavaScript. Past 32 KB nearly every
+ * file left is a dynamically imported module, which is never copied.
  */
-export const FARM_CLIENT_INLINE_CHUNK_BYTES = 4096;
+export const FARM_CLIENT_INLINE_CHUNK_BYTES = 32 * 1024;
 
 /**
  * Chunks holding styles stay files: Vite's CSS plugin emits a style module's CSS from every chunk
