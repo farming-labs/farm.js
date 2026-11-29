@@ -86,6 +86,59 @@ load from a dynamic import, so the hydration time is the measure of a page becom
 ## Results
 
 macOS 26.2 on an Apple M1 (8 cores), Node 24.21.0, Google Chrome 158 through Playwright, on
+2026-11-28. Other work shared the machine (load average 2 to 4 during the page loads). Baseline:
+`main` at f214e8b6b, which copied shared chunks under 4 KB. 2 warmup rounds and 8 measured rounds
+per variant, profile and route. The raw report is in `results/2026-11-28-macos-m1-32kb.json`.
+`before` copies shared chunks under 4 KB; `after` copies them under 32 KB, the current default
+(see [Default chunking](#default-chunking)).
+
+- Each route preloads 6 script files at the median instead of 12 (8 instead of 17 on the heaviest
+  route). All 337 routes download less JavaScript: median -7.4 KB gzip, none larger.
+- Hydration is 5% to 12% faster: mobile 1,373 ms to 1,208 ms on the heaviest route and 1,224 ms
+  to 1,148 ms on the median route, with the A/A server within 3 ms of `before`. LCP is within the
+  A/A spread.
+- DOMContentLoaded is unchanged on desktop's heaviest route and earlier everywhere else (mobile,
+  heaviest route: 1,292 ms to 1,127 ms). A small app's entry now holds its own code; Rolldown's
+  runtime chunk, which it imports, is preloaded at the entry's priority.
+- The whole `chunks/` output grows from 18.0 MB to 35.0 MB.
+
+#### Build output
+
+| Variant | Chunks | Median chunk | Under 2 KB | `chunks/` size (gzip) | Preloads per route (median / p95 / max) | Route static JS gzip (median / p95 / max) |
+| ------- | -----: | -----------: | ---------: | --------------------: | --------------------------------------: | ----------------------------------------: |
+| before  |    367 |      47.7 KB |          4 |      18.0 MB (4.3 MB) |                            12 / 15 / 17 |            167.0 KB / 182.5 KB / 199.4 KB |
+| after   |    347 |     105.7 KB |          4 |      35.0 MB (8.0 MB) |                               6 / 7 / 8 |            159.5 KB / 169.2 KB / 179.0 KB |
+
+#### Page loads
+
+Protocols: http/1.1. Median (p95) in ms; spread is min to max of hydration.
+
+| Profile | Route       | Variant   |         DCL |       LCP |   TBT |    Hydrated | Hydrated min to max | JS requests | JS transfer |
+| ------- | ----------- | --------- | ----------: | --------: | ----: | ----------: | ------------------: | ----------: | ----------: |
+| desktop | /docs/s0/p4 | before    |   224 (227) | 108 (115) | 0 (0) |   271 (273) |          266 to 273 |          18 |    171.8 KB |
+| desktop | /docs/s0/p4 | after     |   224 (228) | 112 (119) | 0 (0) |   243 (249) |          238 to 253 |           8 |    147.6 KB |
+| desktop | /docs/s0/p4 | before-aa |   223 (228) | 108 (115) | 0 (0) |   271 (275) |          267 to 276 |          18 |    171.8 KB |
+| desktop | /docs/s7/p9 | before    |   227 (237) | 112 (116) | 0 (0) |   246 (266) |          238 to 272 |          13 |    148.5 KB |
+| desktop | /docs/s7/p9 | after     |   214 (221) | 112 (119) | 0 (0) |   233 (240) |          230 to 242 |           7 |    139.2 KB |
+| desktop | /docs/s7/p9 | before-aa |   226 (231) | 110 (115) | 0 (0) |   243 (248) |          239 to 250 |          13 |    148.5 KB |
+| mobile  | /docs/s0/p4 | before    | 1292 (1301) | 392 (404) | 0 (0) | 1373 (1387) |        1369 to 1389 |          18 |    171.8 KB |
+| mobile  | /docs/s0/p4 | after     | 1127 (1136) | 388 (400) | 0 (0) | 1208 (1221) |        1200 to 1222 |           8 |    147.6 KB |
+| mobile  | /docs/s0/p4 | before-aa | 1294 (1305) | 390 (399) | 0 (0) | 1372 (1395) |        1368 to 1401 |          18 |    171.8 KB |
+| mobile  | /docs/s7/p9 | before    | 1149 (1158) | 388 (400) | 0 (0) | 1224 (1236) |        1218 to 1238 |          13 |    148.5 KB |
+| mobile  | /docs/s7/p9 | after     | 1075 (1096) | 388 (404) | 0 (2) | 1148 (1180) |        1144 to 1187 |           7 |    139.2 KB |
+| mobile  | /docs/s7/p9 | before-aa | 1150 (1156) | 388 (403) | 0 (0) | 1225 (1232) |        1220 to 1233 |          13 |    148.5 KB |
+
+#### Correctness
+
+All five routes render the same `main` text and the lazy block in every variant, the counter
+increments after hydration, and no variant logs a console error or fails a request.
+
+## Results with a 4 KB limit (2026-11-28)
+
+These results measured the first default, copying shared chunks under 4 KB, against automatic
+chunking.
+
+macOS 26.2 on an Apple M1 (8 cores), Node 24.21.0, Google Chrome 158 through Playwright, on
 2026-11-28. Other builds and test runs shared the machine (load average about 11 to 13).
 Baseline: `main` at cfb58e14c. 2 warmup rounds and 8 measured rounds per variant, profile and
 route. The raw report is in `results/2026-11-28-macos-m1.json`. `before` is `main`; `after` copies
@@ -207,7 +260,7 @@ Protocols: http/1.1. Load average 17.53 / 16.58 / 16.34 before, 7.04 / 11.69 / 1
 
 ## Default chunking
 
-Farm's web client build copies a shared chunk under 4 KB into each chunk that reads it
+Farm's web client build copies a shared chunk under 32 KB into each chunk that reads it
 (Rolldown's `experimentalInlineCommonChunks`), and keeps chunks holding styles as files. These
 defaults were measured on this fixture against automatic chunking (`routes increased` counts
 routes whose static JS grew):
@@ -217,13 +270,20 @@ routes whose static JS grew):
 | Automatic (before)                                                                |                   629 |                          62 |                          n/a |                      n/a |                       948 KB |
 | The report's groups (React, shared `node_modules`, shared code)                   |                   345 |                           8 |                   316 of 337 |                     +32% |                      1.05 MB |
 | One group, `minShareCount: 2`, `entriesAware`, merge threshold 0 / 4 / 16 / 64 KB | 633 / 415 / 361 / 345 |            66 / 64 / 24 / 8 | 337 / 337 / 337 / 331 of 337 | +4% / +58% / +50% / +36% | 1.23 / 1.13 / 1.06 / 0.98 MB |
-| `experimentalInlineCommonChunks`, max size 1 / **4** / 32 KB                      |       587 / 366 / 346 |                 58 / 12 / 6 |           337 / 0 / 0 of 337 |          +4% / -6% / -8% |   1.5 MB / 18.8 MB / 36.7 MB |
+| `experimentalInlineCommonChunks`, max size 1 / 4 / **32** KB                      |       587 / 366 / 346 |                 58 / 12 / 6 |           337 / 0 / 0 of 337 |          +4% / -6% / -8% |   1.5 MB / 18.8 MB / 36.7 MB |
 
 Every grouping that merges chunks shared by different routes makes some routes download code
 only other routes use, which is what Rolldown's per-entry-set chunking avoids. Copying common
 chunks avoids that by putting a copy in each reader, so no route grows. The cost is total output
-(18.8 MB at 4 KB), a few more bytes on a client-side navigation, which loads copies the first page
-already ran, and Rolldown's strict execution order. 4 KB is where every route stops growing; 32 KB
-halves the requests again but doubles the output. An app that prefers another trade-off sets
+(36.7 MB at 32 KB), a few more bytes on a client-side navigation, which loads copies the first page
+already ran, and Rolldown's strict execution order. 4 KB is where every route stops growing, and
+32 KB halves the requests again for twice the output.
+
+The default was 4 KB until the docs site that motivated this benchmark showed shared chunks larger
+than this fixture's. With `main` core and Farm's default chunking, its pages loaded 100 to 169
+script files at 4 KB and 55 to 83 at 32 KB, for 4% to 6% more JavaScript (gzip) per page; its
+client JavaScript output grew from 21 MB to 26 MB. Past 32 KB nearly every file left is a
+dynamically imported module (an island, a page, or a module also imported dynamically), which
+copying never touches. An app that prefers another trade-off sets
 `vite.build.rolldownOptions.output.codeSplitting` (see the configuration docs), which turns the
 copying off.

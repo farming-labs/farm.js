@@ -10661,8 +10661,9 @@ const FARM_ACTION_REFERENCE_PATTERN = /"\\$":"a"|name="\\$F_REF_/;
 // A server tree in a document's markup: the payload a page or layout root rebuilds from.
 const FARM_SERVER_TREE_PATTERN = /<script type="f\\/tree"/;
 
-// The entry's own code, when the entry chunk is a stub that runs it, loads at the entry script's
-// priority. The other preloads are low, so they don't hold back the first paint's CSS and fonts.
+// What the entry runs before its own code (Rolldown's runtime, and the chunk holding the entry's
+// code when the entry chunk is a stub) loads at the entry script's priority. The other preloads
+// are low, so they don't hold back the first paint's CSS and fonts.
 function renderFarmClientModulePreload(index) {
   const entryCode = farmClientModulePreloads.entryCode;
   return '\\n  <link rel="modulepreload" href="/' +

@@ -903,9 +903,13 @@ export default function Page() {
         modules: Record<string, number[]>;
       };
       const entryImports = manifest.entry.map((index) => manifest.files[index]!);
-      // The app's own chunk groups keep the entry chunk holding its code, so every preload is low
-      // (production-client-chunks covers the stub entry the default output leaves).
-      expect(manifest.entryCode).toBeUndefined();
+      // The app's own chunk groups keep the entry chunk holding its code, so the only preload at
+      // the entry's priority is Rolldown's runtime, which the entry imports
+      // (production-client-chunks covers a stub entry).
+      expect((manifest.entryCode ?? []).map((index) => manifest.files[index])).toEqual([
+        expect.stringMatching(/^chunks\/rolldown-runtime-h[0-9a-f]+\.js$/),
+      ]);
+      const runtime = manifest.files[manifest.entryCode![0]!]!;
       const moduleChunk = (moduleId: string) => manifest.files[manifest.modules[moduleId]![0]!]!;
       expect(entryImports.length).toBeGreaterThan(0);
       // Every file the manifest can list was written, including after Vite removed the
@@ -921,10 +925,12 @@ export default function Page() {
 
       const preloadsIn = async (html: string) => {
         const head = html.slice(0, html.indexOf("</head>"));
-        const files = [
-          ...head.matchAll(/<link rel="modulepreload" href="\/([^"]+)" fetchpriority="low">/g),
-        ].map(([, file]) => file!);
-        expect(head.match(/<link rel="modulepreload"/g) ?? []).toHaveLength(files.length);
+        const links = [
+          ...head.matchAll(/<link rel="modulepreload" href="\/([^"]+)"( fetchpriority="low")?>/g),
+        ];
+        expect(head.match(/<link rel="modulepreload"/g) ?? []).toHaveLength(links.length);
+        const files = links.map(([, file]) => file!);
+        for (const [, file, low] of links) if (!low) expect(file).toBe(runtime);
         expect(new Set(files).size).toBe(files.length);
         expect(files).not.toContain(entry);
         await Promise.all(files.map((file) => fs.access(path.join(publicDir, file))));

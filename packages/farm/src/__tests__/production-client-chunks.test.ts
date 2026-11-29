@@ -123,12 +123,27 @@ describe("production client chunks", () => {
     expect(sharedFiles.sort()).toEqual(Object.values(pages).flat().sort());
   }, 120_000);
 
-  it("preloads the code a stub entry runs at the entry's priority", async () => {
+  it("preloads the runtime an entry imports at the entry's priority", async () => {
     const { pages, entryCode, preloads } = await buildPages();
 
-    // Strict execution order, which copying chunks turns on, leaves the entry a stub that runs the
-    // chunk holding its code, beside Rolldown's runtime. Those load at the entry script's priority,
-    // and the page's own chunk stays low.
+    // Strict execution order, which copying chunks turns on, puts Rolldown's runtime in a chunk the
+    // entry imports. The entry's own code is copied into it, so the runtime is all the entry runs
+    // first; it loads at the entry script's priority, and the page's own chunk stays low.
+    expect(entryCode).toEqual([expect.stringMatching(/^chunks\/rolldown-runtime-h[0-9a-f]+\.js$/)]);
+    expect(preloads.filter((preload) => !preload.low).map((preload) => preload.file)).toEqual(
+      entryCode,
+    );
+    expect(preloads).toContainEqual({ file: pages.a![0], low: true });
+  }, 120_000);
+
+  it("preloads the code a stub entry runs at the entry's priority", async () => {
+    // A copy limit under the size of the entry's code leaves the entry a stub.
+    const { pages, entryCode, preloads } = await buildPages(
+      `, vite: { build: { rolldownOptions: { output: { strictExecutionOrder: true, codeSplitting: { experimentalInlineCommonChunks: { maxSize: 1024 } } } } } }`,
+    );
+
+    // The stub runs the chunk holding the entry's code, beside Rolldown's runtime. Both load at the
+    // entry script's priority, and the page's own chunk stays low.
     expect(entryCode).toEqual([
       expect.stringMatching(/^chunks\/farm-client-entry-h[0-9a-f]+\.js$/),
       expect.stringMatching(/^chunks\/rolldown-runtime-h[0-9a-f]+\.js$/),
