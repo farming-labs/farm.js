@@ -180,17 +180,30 @@ Use it to understand traffic, never to grant access. `classifyFarmClient(request
 
 ### MCP clients
 
-An MCP client names itself once, in its `initialize` message (`clientInfo.name`), and Farm's MCP
-servers answer each request on its own, so a tool call that comes later can't say who made it.
-While analytics is on, Farm reads a client's `initialize` request in the app (up to 64 KiB) and,
-for a client on its list, answers with an `Mcp-Session-Id` that names it, such as
-`farm.cursor.9f2c…`. MCP clients send that header with every later request, so each tool call is
-reported as Cursor, Claude, VS Code, Windsurf, Zed, ChatGPT, Codex, Gemini CLI or another listed
-client. Claude Code is named by its user-agent either way.
+An MCP client names itself in `clientInfo.name`. While analytics is on, Farm reads that name from
+the request body in the app (up to 64 KiB) and reports each request and tool call as Cursor,
+Claude, VS Code, Windsurf, Zed, ChatGPT, Codex, Gemini CLI, the MCP Inspector or another listed
+client. Where the name is depends on the protocol version the client speaks:
 
-- A client Farm doesn't list gets no session ID and is reported as `MCP client`.
-- A server that issues its own session IDs keeps them.
-- The body never leaves the app, and the session ID grants nothing: any client can send one.
+- **MCP 2026-07-28 and later** has no `initialize` and no sessions. Each request names its client
+  in `_meta["io.modelcontextprotocol/clientInfo"]`, and Farm reads it from each request.
+- **Earlier versions** name the client once, in `initialize`, and Farm's MCP servers answer each
+  request on its own, so a tool call that comes later can't say who made it. For a client on its
+  list, Farm answers `initialize` with an `Mcp-Session-Id` that names it, such as
+  `farm.cursor.9f2c…`. MCP clients send that header with every later request.
+
+Claude Code and Codex are also named by their user-agents. Clients that reach a remote server
+through [`mcp-remote`](https://www.npmjs.com/package/mcp-remote), such as Claude Desktop, are
+named by the client it carries (`claude-ai (via mcp-remote 0.17.2)` is Claude), or as `mcp-remote`
+for a client Farm doesn't list.
+
+- A client Farm doesn't list is reported as `MCP client`, and gets no session ID.
+- A server that issues its own session IDs keeps them. Its `initialize` names the client, but the
+  calls after it are reported as `MCP client`.
+- A body larger than 64 KiB isn't read, so a larger tool call on 2026-07-28 is reported as
+  `MCP client` unless its user-agent names the client.
+- The body never leaves the app, and neither the name nor the session ID grants anything: any
+  client can send either.
 - Without `FARMJS_API_KEY`, or with `analytics: false`, Farm reads no request bodies and adds no
   header.
 

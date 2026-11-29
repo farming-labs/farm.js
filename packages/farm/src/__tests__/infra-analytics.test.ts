@@ -61,6 +61,28 @@ const toolsCall = JSON.stringify({
   method: "tools/call",
   params: { name: "search_docs", arguments: {} },
 });
+// MCP 2026-07-28 has no initialize or session: each request names its client in `_meta`.
+const MODERN_HEADERS = {
+  ...MCP_HEADERS,
+  "mcp-protocol-version": "2026-07-28",
+  "mcp-method": "tools/call",
+  "mcp-name": "search_docs",
+};
+const modernToolsCall = (name: unknown) =>
+  JSON.stringify({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/call",
+    params: {
+      name: "search_docs",
+      arguments: {},
+      _meta: {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { name, version: "1" },
+        "io.modelcontextprotocol/clientCapabilities": {},
+      },
+    },
+  });
 const CURSOR = {
   family: "other",
   category: "harness",
@@ -380,6 +402,55 @@ describe("runtime plugin", () => {
     expect(events.map(({ kind }) => kind).sort()).toEqual(["mcp.tool", "request", "request"]);
     for (const item of events) expect(item.agent).toEqual(CURSOR);
     expect(JSON.stringify(events)).not.toContain(session);
+  });
+
+  it("names an MCP client on the stateless protocol by the clientInfo each request carries", async () => {
+    const send = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 202 }));
+    const value = manager();
+    const work: Promise<unknown>[] = [];
+    const post = async (body: string, headers: Record<string, string>) => {
+      const response = await value.runRuntimeRequest(
+        new Request("https://app.example/mcp", { method: "POST", headers, body }),
+        mcpServer(),
+        {
+          kind: "api",
+          route: { pathname: "/mcp", pattern: "/mcp" },
+          waitUntil: (job) => work.push(job),
+        },
+      );
+      // The server reads the whole body, and there's no session to start.
+      expect(JSON.parse(await response.text()).result.body).toBe(body);
+      expect(response.headers.has("mcp-session-id")).toBe(false);
+    };
+    await post(modernToolsCall("cursor-vscode"), MODERN_HEADERS);
+    await post(modernToolsCall("claude-ai (via mcp-remote 0.17.2)"), MODERN_HEADERS);
+    await post(modernToolsCall("my-agent"), MODERN_HEADERS);
+    // A 2025 call names its client only through the session its initialize started.
+    await post(modernToolsCall("cursor-vscode"), {
+      ...MCP_HEADERS,
+      "mcp-protocol-version": "2025-06-18",
+    });
+    await Promise.all(work);
+    const events = sentEvents(send);
+    const names = (requestId: string) =>
+      events.filter((item) => item.requestId === requestId).map(({ kind, agent }) => [kind, agent]);
+    const requests = events.filter(({ kind }) => kind === "request").map((item) => item.requestId);
+    expect(requests).toHaveLength(4);
+    expect(names(requests[0]!)).toEqual([
+      ["mcp.tool", CURSOR],
+      ["request", CURSOR],
+    ]);
+    expect(names(requests[1]!).map(([, agent]) => (agent as { name: string }).name)).toEqual([
+      "Claude",
+      "Claude",
+    ]);
+    for (const requestId of requests.slice(2))
+      expect(names(requestId).map(([, agent]) => (agent as { name: string }).name)).toEqual([
+        "MCP client",
+        "MCP client",
+      ]);
   });
 
   it("leaves an MCP response alone unless Farm can name the client and the server has no session", async () => {
@@ -1027,6 +1098,38 @@ describe("recorder: MCP clients", () => {
       ["request", "Cursor"],
       ["mcp.tool", "Cursor"],
       ["request", "Cursor"],
+      ["request", "MCP client"],
+    ]);
+  });
+
+  it("names an MCP client on the stateless protocol by the clientInfo each request carries", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    const recorder = farmInfraAnalyticsRecorder(options, send);
+    const work: Promise<unknown>[] = [];
+    const server = mcpServer();
+    const post = (body: string) => {
+      const request = new Request("https://app.example/api/mcp", {
+        method: "POST",
+        headers: MODERN_HEADERS,
+        body,
+      });
+      return recorder.record(
+        request,
+        { route: { pattern: "/api/mcp" } },
+        (job) => work.push(job),
+        () => server(request),
+      );
+    };
+    const called = await post(modernToolsCall("cursor-vscode"));
+    expect(called.headers.has("mcp-session-id")).toBe(false);
+    expect(JSON.parse(await called.text()).result.body).toBe(modernToolsCall("cursor-vscode"));
+    await post(modernToolsCall("my-agent"));
+    await Promise.all(work);
+    await recorder.close();
+    expect(sentEvents(send).map(({ kind, agent }) => [kind, agent.name])).toEqual([
+      ["mcp.tool", "Cursor"],
+      ["request", "Cursor"],
+      ["mcp.tool", "MCP client"],
       ["request", "MCP client"],
     ]);
   });
