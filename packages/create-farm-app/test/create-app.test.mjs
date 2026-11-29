@@ -1712,3 +1712,44 @@ test("starter templates pin the @farming-labs/* versions the docs app runs", asy
 
   assert.ok(pins.length > 0, "expected at least one template to pin @farming-labs/*");
 });
+
+test("starters prerender the pages that read no request state", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-farm-app-prerender-"));
+  const starters = [
+    // The basic homepage is static. The auth homepages read the session, so they render per request.
+    { template: "basic", homepage: true },
+    { template: "auth", homepage: false },
+    { template: "better-auth", homepage: false },
+    { template: "react-compiler", homepage: false },
+  ];
+
+  try {
+    for (const { template, homepage } of starters) {
+      const projectName = `prerender-${template}-app`;
+      execFileSync(
+        process.execPath,
+        [
+          path.join(packageDir, "bin/create-farm-app.js"),
+          projectName,
+          "--template",
+          template,
+          "--typescript",
+          "--skip-install",
+        ],
+        { cwd: tempDir, stdio: "pipe" },
+      );
+      const generatedDir = path.join(tempDir, projectName);
+      const page = await readFile(path.join(generatedDir, "src/app/page.tsx"), "utf8");
+      const farmConfig = await readFile(path.join(generatedDir, "farm.config.ts"), "utf8");
+      assert.equal(/^export const dynamic = "force-static";$/m.test(page), homepage, template);
+      // Docs change only with a deploy, so every starter with docs prerenders them.
+      assert.match(
+        farmConfig,
+        /docs: \{\n\s+enabled: true,\n(?:\s+\/\/.*\n)*\s+prerender: true,/,
+        template,
+      );
+    }
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});

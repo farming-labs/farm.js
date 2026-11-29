@@ -160,6 +160,25 @@ describe("buildFarmVercelRoutes", () => {
     expect(routes.some((route) => route.dest === "/__fallback")).toBe(false);
   });
 
+  it("ends with the static 404 routes in place of the catch-all", () => {
+    const notFoundRoutes: FarmVercelRoute[] = [
+      { src: "^(?:/blog/?)$", dest: "/__nitro" },
+      { src: "/.*", dest: "/404.html", status: 404 },
+    ];
+    const routes = buildFarmVercelRoutes({
+      presetRoutes: nitroPresetRoutes(),
+      runtimeRoutes: [{ src: "/reports/(.*)", dest: "/__nitro" }],
+      notFoundRoutes,
+    });
+
+    // After static files and per-route functions, so neither ever gets the 404.
+    expect(routes.slice(-2)).toEqual(notFoundRoutes);
+    expect(routes.findIndex((route) => route.src === "/reports/(.*)")).toBeLessThan(
+      routes.length - 2,
+    );
+    expect(routes.some((route) => route.src === "/(.*)")).toBe(false);
+  });
+
   it("still produces a valid route set when the preset has no filesystem handler", () => {
     const routes = buildFarmVercelRoutes({
       presetRoutes: [{ src: "/only/(.*)", status: 302, headers: { Location: "/elsewhere" } }],

@@ -3,6 +3,8 @@ title: "Build durable agents with Farm.js. Wait for a person, resume after a dep
 description: "Keep your agent framework and your web app. agent-unit saves each finished step, and Farm Infra can store the run, wake it on time, and collect the approval."
 ---
 
+export const dynamic = "force-static";
+
 # Build durable agents with Farm.js. Wait for a person, resume after a deploy.
 
 KinfeMichael Tariku · Nov 2026

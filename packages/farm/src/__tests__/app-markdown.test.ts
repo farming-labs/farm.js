@@ -257,6 +257,43 @@ describe("app markdown pages", () => {
     await expect(response?.text()).resolves.toBe("# About\n\nRaw source.");
   });
 
+  it("leaves a page's route config exports out of its Markdown copy", async () => {
+    const source = [
+      "---",
+      "title: About",
+      "---",
+      'export const dynamic = "force-static";',
+      "export const revalidate = 300;",
+      'export const name = "Farm";',
+      "",
+      "# About {name}",
+      "",
+      "```tsx",
+      'export const dynamic = "force-dynamic";',
+      "```",
+    ].join("\r\n");
+    const response = await createFarmMarkdownSourceResponse({
+      request: new Request("https://farm.test/about.md"),
+      config: resolveMdxConfig(undefined),
+      resolveSource: () => ({ filePath: "/app/about/page.mdx", source }),
+    });
+
+    await expect(response?.text()).resolves.toBe(
+      [
+        "---",
+        "title: About",
+        "---",
+        'export const name = "Farm";',
+        "",
+        "# About {name}",
+        "",
+        "```tsx",
+        'export const dynamic = "force-dynamic";',
+        "```",
+      ].join("\r\n"),
+    );
+  });
+
   it("serves raw source through markdown content negotiation", async () => {
     const response = await createFarmMarkdownSourceResponse({
       request: new Request("https://farm.test/", {

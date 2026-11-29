@@ -3,6 +3,8 @@ title: "Contact Farm.js"
 description: "How to reach the Farm.js team at Farming Labs: GitHub issues and discussions, email, X, and private security reports."
 ---
 
+export const dynamic = "force-static";
+
 # Contact Farm.js
 
 Farm.js is built in the open by [Farming Labs](https://farming-labs.dev). Most questions get the fastest answer on GitHub, where the people who write the framework read every issue and discussion.

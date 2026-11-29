@@ -3,6 +3,8 @@ title: "Farm.js design"
 description: "The Farm.js visual system and the Farming Labs design-engineering rules: tokens, type, layout, components, motion, SVG figures, and how to verify a design pass."
 ---
 
+export const dynamic = "force-static";
+
 # Farm.js design
 
 The visual system behind farmjs.dev and the design-engineering rules Farming Labs uses to build it. Read it before you design a Farm.js page, write a component for the docs site, or draw a figure. Agents can fetch the raw file at [farmjs.dev/design.md](https://farmjs.dev/design.md).

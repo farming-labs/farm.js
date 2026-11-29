@@ -3,6 +3,8 @@ title: "How Farm.js draws a page natively, and when it bails out"
 description: "Inside Farm's native screens: the server reads page.tsx into a tree of native views, three layers of bailout fall back to the web page, and why this is not React Native's old bridge."
 ---
 
+export const dynamic = "force-static";
+
 # How Farm.js draws a page natively, and when it bails out
 
 KinfeMichael Tariku · Nov 2026
