@@ -977,13 +977,19 @@ html[data-farm-docs-runtime] #nd-subnav {
   > div:first-child {
   height: 55px;
 }
+/* The row and its menu end on the sidebar's rail lines, like the logo row above, and keep their text
+   on the logo's edges. Each value is the gap from the header's content to a rail line: the drawer
+   header pads the rail plus 8px; the desktop header pads the rail plus 18px and is the sidebar's
+   full width, 2px wider than the space inside its borders, so its left gap is 2px shorter. */
 #farm-docs-root aside#nd-sidebar-mobile .farm-docs-version {
-  --farm-docs-version-inset: calc(var(--fd-pixel-rail-width, 18px) + 8px);
+  --farm-docs-version-start: 7px;
+  --farm-docs-version-end: 7px;
 }
 #farm-docs-root .farm-docs-version {
-  --farm-docs-version-inset: calc(var(--fd-pixel-rail-width, 18px) + 12px);
+  --farm-docs-version-start: 15px;
+  --farm-docs-version-end: 17px;
   position: relative;
-  margin-inline: calc(-1 * var(--farm-docs-version-inset));
+  margin-inline: calc(-1 * var(--farm-docs-version-start)) calc(-1 * var(--farm-docs-version-end));
   border-top: 1px solid var(--color-fd-border);
 }
 #farm-docs-root .farm-docs-version summary {
@@ -991,7 +997,7 @@ html[data-farm-docs-runtime] #nd-subnav {
   min-height: 44px;
   align-items: center;
   gap: 10px;
-  padding: 0 var(--farm-docs-version-inset);
+  padding: 0 var(--farm-docs-version-end) 0 var(--farm-docs-version-start);
   color: #ededed;
   cursor: pointer;
   list-style: none;
@@ -1011,7 +1017,6 @@ html[data-farm-docs-runtime] #nd-subnav {
   outline-offset: -1px;
 }
 #farm-docs-root .farm-docs-version-kicker,
-#farm-docs-root .farm-docs-version-release,
 #farm-docs-root .farm-docs-version-badge {
   font-family: var(--font-graft-mono), ui-monospace, monospace;
   font-size: 11px;
@@ -1069,7 +1074,7 @@ html[data-farm-docs-runtime] #nd-subnav {
   min-height: 44px;
   align-items: center;
   gap: 10px;
-  padding: 0 var(--farm-docs-version-inset);
+  padding: 0 var(--farm-docs-version-end) 0 var(--farm-docs-version-start);
   color: #929292;
   text-decoration: none;
   transition:
@@ -1083,11 +1088,12 @@ html[data-farm-docs-runtime] #nd-subnav {
 #farm-docs-root .farm-docs-version-menu a[aria-current] {
   color: #ededed;
 }
+/* A release number is set like the line name beside it, not like the tracked uppercase labels. */
 #farm-docs-root .farm-docs-version-release {
   margin-left: auto;
   color: var(--farm-code-dim);
+  font-family: var(--font-graft-mono), ui-monospace, monospace;
   font-size: 10px;
-  text-transform: none;
 }
 #farm-docs-root .farm-docs-version-check {
   width: 14px;
