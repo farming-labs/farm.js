@@ -105,6 +105,89 @@ test("boots the emitted docs site and navigates into the guide", async ({ page }
   expect(browserErrors).toEqual([]);
 });
 
+test("docs version picker keeps the page across release lines", async ({ page }) => {
+  const browserErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") browserErrors.push(`console: ${message.text()}`);
+  });
+  page.on("pageerror", (error) => browserErrors.push(`page: ${error.message}`));
+
+  await page.goto("/docs/routing");
+  const picker = page.locator("#nd-sidebar .farm-docs-version");
+  await expect(picker.locator("summary")).toHaveAttribute("aria-label", /^Docs version: v0\.\d/);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const root = document.getElementById("farm-docs-root");
+        return (
+          root !== null && Object.keys(root).some((key) => key.startsWith("__reactContainer$"))
+        );
+      }),
+    )
+    .toBe(true);
+
+  await picker.locator("summary").click();
+  const v01 = picker.getByRole("link", { name: /^v0\.1/ });
+  await expect(v01).toHaveAttribute("href", "/docs/0.1/routing");
+  await v01.click();
+
+  await expect(page).toHaveURL(/\/docs\/0\.1\/routing$/);
+  await expect(page).toHaveTitle(/Farm\.js 0\.1 Docs/);
+  await expect(page.locator("#file-routes")).toBeVisible();
+  await expect(page.getByText("Page module missing")).toHaveCount(0);
+  await expect(picker.locator("summary")).toHaveAttribute("aria-label", /^Docs version: v0\.1/);
+  await expect(page.locator('#nd-sidebar a[data-active="true"]')).toHaveAttribute(
+    "href",
+    "/docs/0.1/routing",
+  );
+  await expect(
+    page.locator(".fd-docs-content a", { hasText: "Renderers" }).first(),
+  ).toHaveAttribute("href", "/docs/0.1/renderers");
+
+  await picker.locator("summary").click();
+  await expect(picker).toHaveAttribute("open", "");
+  await page.keyboard.press("Escape");
+  await expect(picker).not.toHaveAttribute("open", "");
+  await expect(picker.locator("summary")).toBeFocused();
+
+  await picker.locator("summary").click();
+  const current = picker.locator("a").first();
+  await expect(current).toHaveAttribute("href", "/docs/routing");
+  await current.click();
+  await expect(page).toHaveURL(/\/docs\/routing$/);
+  await expect(page.locator("#file-routes")).toBeVisible();
+
+  // A second trip into 0.1 must render the page too, not only the sidebar.
+  await picker.locator("summary").click();
+  await picker.getByRole("link", { name: /^v0\.1/ }).click();
+  await expect(page).toHaveURL(/\/docs\/0\.1\/routing$/);
+  await expect(page.locator("#file-routes")).toBeVisible();
+  await expect(page.getByText("Page module missing")).toHaveCount(0);
+  expect(browserErrors).toEqual([]);
+});
+
+test("docs version picker opens and links each line without JavaScript", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({ baseURL, javaScriptEnabled: false });
+  const page = await context.newPage();
+  try {
+    await page.goto("/docs/routing");
+    const picker = page.locator("#nd-sidebar .farm-docs-version");
+    await picker.locator("summary").click();
+    const v01 = picker.getByRole("link", { name: /^v0\.1/ });
+    await expect(v01).toBeVisible();
+    await expect(v01).toHaveAttribute("href", "/docs/0.1");
+    await v01.click();
+    await expect(page).toHaveURL(/\/docs\/0\.1$/);
+    await expect(picker.locator("summary")).toHaveAttribute("aria-label", /^Docs version: v0\.1/);
+    await expect(page.getByText("Page module missing")).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test("blog connects the index, article, contents, and Markdown mirror", async ({ page }) => {
   const browserErrors: string[] = [];
   page.on("pageerror", (error) => browserErrors.push(error.message));
@@ -878,7 +961,7 @@ test("blog and agents omit removed illustrations after navigation", async ({ pag
   await page.getByRole("link", { name: "Explore agent infrastructure", exact: true }).click();
   await expect(page).toHaveURL(/\/agents$/);
   await expect(page.locator("[data-story], .farm-story, .agents-illustration")).toHaveCount(0);
-  await expect(page.locator(".agents-cta-start")).toHaveAttribute("href", "/docs/getting-started");
+  await expect(page.locator(".agents-cta-start")).toHaveAttribute("href", "https://app.farmjs.dev");
   await expect(page.locator(".agents-cta-prompt")).toHaveCount(1);
   await expect(page.locator(".agents-capabilities article")).toHaveCount(4);
   expect(
@@ -959,7 +1042,7 @@ test("agents page stays readable on mobile and without JavaScript", async ({
       const start = page.locator(".agents-cta-start");
       const prompt = page.locator(".agents-cta-prompt");
       await expect(page.locator('input[type="email"], [data-agent-waitlist-root]')).toHaveCount(0);
-      await expect(start).toHaveAttribute("href", "/docs/getting-started");
+      await expect(start).toHaveAttribute("href", "https://app.farmjs.dev");
       await expect(prompt).toBeVisible();
       if (javaScriptEnabled) {
         await expect(prompt).toHaveAttribute("data-sw-state", "on");
@@ -976,7 +1059,8 @@ test("agents page stays readable on mobile and without JavaScript", async ({
         expect((await prompt.boundingBox())!.width).toBe(idleWidth);
         const copied = await page.evaluate(() => navigator.clipboard.readText());
         expect(copied).toContain("https://farmjs.dev/skill.md");
-        expect(copied).toContain("https://farmjs.dev/docs/plugins/mcp.md");
+        expect(copied).toContain("npx farm login");
+        expect(copied).toContain("https://farmjs.dev/docs/preview.md");
       }
       for (const width of [320, 390, 768, 1024, 1440]) {
         await page.setViewportSize({ width, height: 900 });

@@ -24,9 +24,12 @@ if (process.argv[2] === "--function") {
     ["/docs", 'id="nd-docs-layout"'],
     ["/docs/upgrading", "Upgrading"],
     ["/docs/renderers/react", 'id="aot-compiler"'],
+    // The 0.1 docs are a second docs root whose pages live outside src/app. The sidebar renders
+    // even when a page's compiled module is missing, so check the page body.
+    ["/docs/0.1/routing", 'id="file-routes"'],
     ["/blog", "Farm"],
     ["/blog/0.1.0", "0.1"],
-    ["/agents", "waitlist"],
+    ["/agents", "Copy agent prompt"],
     ["/r/button.json", "registry:ui"],
   ]) {
     const response = await handler.fetch(new Request(`https://farmjs.dev${pathname}`));
@@ -38,6 +41,12 @@ if (process.argv[2] === "--function") {
       // keep decorative markup (inline SVG, repeated utility lists) from crowding it out.
       const ratio = textLength(html) / html.length;
       assert.ok(ratio >= 0.055, `/ text is ${(ratio * 100).toFixed(2)}% of the HTML`);
+    }
+    if (pathname.startsWith("/docs")) {
+      assert.ok(!html.includes("Page module missing"), `${pathname} must render its page module`);
+    }
+    if (pathname === "/docs/0.1/routing") {
+      assert.ok(html.includes("Docs version: v0.1"), "0.1 pages must show the 0.1 version picker");
     }
     if (pathname === "/docs/renderers/react") {
       assert.ok(

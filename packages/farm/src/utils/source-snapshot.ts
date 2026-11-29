@@ -23,6 +23,8 @@ let volatile: Array<[scope: string, key: string]> | undefined;
 
 // The source files read while `traceFarmSourceReads` runs, so a result can say what it depends on.
 let trace: Set<string> | undefined;
+// Lists of files noted whole while `traceFarmSourceReadGroups` runs (see `noteFarmSourceReads`).
+let traceGroups: Set<readonly string[]> | undefined;
 
 /**
  * @internal A path as a snapshot key: one spelling per file. On Windows, Vite hands transforms ids
@@ -33,7 +35,26 @@ export function farmSourceSnapshotPathKey(
   file: string,
   paths: Pick<typeof path, "resolve"> = path,
 ): string {
+  // Plans ask for the key of the same normalized paths many times over.
+  if (paths === path && path.sep === "/" && isNormalizedPosixPath(file)) return file;
   return paths.resolve(file);
+}
+
+/**
+ * @internal Whether `path.posix.resolve(file)` is `file`: absolute, with no empty, `.` or `..`
+ * segment and no trailing slash.
+ */
+export function isNormalizedPosixPath(file: string): boolean {
+  if (file.charCodeAt(0) !== 47) return false;
+  if (file.length === 1) return true;
+  return (
+    !file.endsWith("/") &&
+    !file.endsWith("/.") &&
+    !file.endsWith("/..") &&
+    !file.includes("//") &&
+    !file.includes("/./") &&
+    !file.includes("/../")
+  );
 }
 
 /** @internal A file's size and mtime, or `"missing"`: what tells an edit apart between two reads. */
@@ -185,17 +206,56 @@ export function noteFarmSourceRead(file: string): void {
 }
 
 /**
+ * @internal Reports every file of `files`, a list nothing changes once it is noted, to the active
+ * trace. `traceFarmSourceReadGroups` keeps the list itself: every route module that imports a
+ * package notes the same list of the package's files, an icon barrel's thousands of them.
+ */
+export function noteFarmSourceReads(files: readonly string[]): void {
+  if (traceGroups) traceGroups.add(files);
+  else if (trace) for (const file of files) trace.add(file);
+}
+
+/**
  * @internal Runs `operation` (synchronous) and returns the source files the analysis read while
  * it ran, nested traces included, so a caller can reuse the result while they are unchanged.
  */
 export function traceFarmSourceReads<T>(operation: () => T): { result: T; files: string[] } {
+  const { result, files } = traceReads(operation, false);
+  return { result, files: [...files] };
+}
+
+/**
+ * @internal `traceFarmSourceReads`, with the lists `noteFarmSourceReads` reported kept whole in
+ * `groups` instead of copied into `files`. The files `operation` read are `files` and every file
+ * of each group.
+ */
+export function traceFarmSourceReadGroups<T>(operation: () => T): {
+  result: T;
+  files: string[];
+  groups: Array<readonly string[]>;
+} {
+  const { result, files, groups } = traceReads(operation, true);
+  return { result, files: [...files], groups: [...groups!] };
+}
+
+function traceReads<T>(
+  operation: () => T,
+  grouped: boolean,
+): { result: T; files: Set<string>; groups: Set<readonly string[]> | undefined } {
   const outer = trace;
+  const outerGroups = traceGroups;
   const files = new Set<string>();
+  const groups = grouped ? new Set<readonly string[]>() : undefined;
   trace = files;
+  traceGroups = groups;
   try {
-    return { result: operation(), files: [...files] };
+    return { result: operation(), files, groups };
   } finally {
     trace = outer;
-    if (outer) for (const file of files) outer.add(file);
+    traceGroups = outerGroups;
+    if (outer) {
+      for (const file of files) outer.add(file);
+      if (groups) for (const group of groups) noteFarmSourceReads(group);
+    }
   }
 }

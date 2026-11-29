@@ -84,6 +84,67 @@ describe("modules client code reaches", () => {
       path.join("src", "lib", "shared.ts"),
     ]);
   });
+
+  it("are scanned again only after a dev change that can change them", async () => {
+    const { getFarmClientReachableModules } = await import("../utils/client-component");
+    const { farmPlugin } = await import("../vite");
+    const page =
+      'import { read } from "../lib/server-data";\nimport { Button } from "../components/button";\nexport default () => <Button>{read()}</Button>;\n';
+    const root = project({
+      "tsconfig.json": "{}\n",
+      "src/components/button.tsx":
+        '"use client";\nimport { useLabel } from "../lib/shared";\nexport function Button() { return useLabel(); }\n',
+      "src/lib/shared.ts": "export const useLabel = () => 1;\n",
+      "src/lib/extra.ts": "export const extra = 2;\n",
+      "src/lib/server-data.ts": "export const read = () => 2;\n",
+      "src/app/page.tsx": page,
+    });
+    const src = path.join(root, "src");
+    const plugin = farmPlugin({ root }) as unknown as {
+      watchChange(id: string, change: { event: "create" | "update" | "delete" }): void;
+    };
+    const edit = (file: string, contents: string) => {
+      fs.writeFileSync(path.join(root, file), contents);
+      plugin.watchChange(path.join(root, file), { event: "update" });
+    };
+    const relative = (modules: Set<string>) =>
+      [...modules].map((file) => path.relative(root, file)).sort();
+    const reachable = getFarmClientReachableModules(src, root);
+    expect(relative(reachable)).toEqual([
+      path.join("src", "components", "button.tsx"),
+      path.join("src", "lib", "shared.ts"),
+    ]);
+
+    // Edits that keep every client entry and the imports client code follows: a server module's
+    // code, a page's imports, a reached module's code, and Farm's own output.
+    edit("src/lib/server-data.ts", "export const read = () => 3;\n");
+    edit("src/app/page.tsx", `import { extra } from "../lib/extra";\n${page}`);
+    edit("src/lib/shared.ts", "export const useLabel = () => 4;\n");
+    plugin.watchChange(path.join(root, ".farm", "cache", "client-boundaries.json"), {
+      event: "update",
+    });
+    expect(getFarmClientReachableModules(src, root)).toBe(reachable);
+
+    // A module that becomes a client entry, and a new import of a reached module, scan again.
+    edit("src/lib/server-data.ts", '"use client";\nexport const read = () => 3;\n');
+    expect(relative(getFarmClientReachableModules(src, root))).toContain(
+      path.join("src", "lib", "server-data.ts"),
+    );
+    edit(
+      "src/lib/shared.ts",
+      'import { extra } from "./extra";\nexport const useLabel = () => extra;\n',
+    );
+    const imported = getFarmClientReachableModules(src, root);
+    expect(relative(imported)).toContain(path.join("src", "lib", "extra.ts"));
+
+    // So do another app file (tsconfig `paths` decide how imports resolve) and an added file.
+    edit("tsconfig.json", '{ "compilerOptions": {} }\n');
+    const configured = getFarmClientReachableModules(src, root);
+    expect(configured).not.toBe(imported);
+    fs.writeFileSync(path.join(root, "src", "lib", "added.ts"), "export const added = 1;\n");
+    plugin.watchChange(path.join(root, "src", "lib", "added.ts"), { event: "create" });
+    expect(getFarmClientReachableModules(src, root)).not.toBe(configured);
+  });
 });
 
 describe("modules client code reaches lazily or through hydrate", () => {

@@ -42,9 +42,14 @@ import {
   getFarmSourceStamp,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
+  noteFarmSourceReads,
 } from "./source-snapshot";
 
-export { traceFarmSourceReads, withFarmSourceSnapshot } from "./source-snapshot";
+export {
+  traceFarmSourceReadGroups,
+  traceFarmSourceReads,
+  withFarmSourceSnapshot,
+} from "./source-snapshot";
 
 /**
  * A module's code as the plan reads it: a file in the renderer's own format is read as the module
@@ -799,7 +804,7 @@ export function getFarmClientRenderingBindings(code: string, file: string, root:
     if (!imported.path) continue;
     const metadata = imported.local
       ? inspectClientModuleMetadata(imported.path, root, new Set([path.resolve(file)]), false)
-      : inspectPackageClientBoundary(imported.path, root, new Set());
+      : inspectPackageClientBoundary(imported.path, root);
     if (metadata.isClientComponent || metadata.shouldHydrate) bindings.push(...locals);
   }
   return bindings;
@@ -1894,7 +1899,7 @@ function collectIsolatedClientBoundaries(
             if (reference) importedBoundaryCount += visit(reference);
           }
         } else {
-          const packageMetadata = inspectPackageClientBoundary(importedPath, root, new Set());
+          const packageMetadata = inspectPackageClientBoundary(importedPath, root);
           if (!packageMetadata.shouldHydrate) continue;
           const references =
             options.packageReferences && projectRoot
@@ -2081,12 +2086,24 @@ function farmWorkspaceServerEntry(entry: string): string | null {
 }
 
 function realpathOrSelf(file: string): string {
-  try {
-    return fs.realpathSync(file);
-  } catch {
-    return file;
-  }
+  // Every route module that imports a package resolves its entry's real path again. A path that
+  // does not exist yet can appear later, so a miss holds for this plan only.
+  const real = memoizeInFarmSourceSnapshot(
+    "realpath",
+    farmSourceSnapshotPathKey(file),
+    () => {
+      try {
+        return fs.realpathSync(file);
+      } catch {
+        return null;
+      }
+    },
+    (resolved) => resolved !== null,
+  );
+  return real ?? file;
 }
+
+const NO_VISITED_FILES: ReadonlySet<string> = new Set();
 
 /** The packages `content` re-exports from: `export * from "pkg"`, `export { a } from "pkg"`. */
 function getBarePackageReexports(content: string | null): string[] {
@@ -2095,27 +2112,30 @@ function getBarePackageReexports(content: string | null): string[] {
   );
 }
 
+/**
+ * The client-boundary facts of the package entry `resolvedPath`. `visited` holds the files the
+ * caller's inspection already visited, and gains the ones this one reads; a caller that inspects
+ * one package on its own passes none.
+ */
 function inspectPackageClientBoundary(
   resolvedPath: string | null,
   root: string | undefined,
-  visited: Set<string>,
+  visited?: Set<string>,
 ): ClientModuleMetadata {
   const cache = getPackageClientBoundaryCache();
-  if (!cache || !resolvedPath || visited.has(resolvedPath)) {
-    return traversePackageClientBoundary(resolvedPath, root, visited);
+  if (!cache || !resolvedPath || visited?.has(resolvedPath)) {
+    return traversePackageClientBoundary(resolvedPath, root, visited ?? new Set());
   }
   const key = `${root ?? ""}\0${resolvedPath}`;
-  const cached = cache.find(key, visited);
+  const cached = cache.find(key, visited ?? NO_VISITED_FILES);
   if (cached) {
-    for (const file of cached.files) {
-      visited.add(file);
-      // The inspection read them, so a traced result depends on them as on its own reads.
-      noteFarmSourceRead(file);
-    }
+    if (visited) for (const file of cached.files) visited.add(file);
+    // The inspection read them, so a traced result depends on them as on its own reads.
+    noteFarmSourceReads(cached.files);
     return { ...cached.result };
   }
   const trace = new PackageInspectionTrace();
-  const result = traversePackageClientBoundary(resolvedPath, root, visited, trace);
+  const result = traversePackageClientBoundary(resolvedPath, root, visited ?? new Set(), trace);
   cache.add(key, trace.toEntry(result));
   return result;
 }
@@ -2772,7 +2792,7 @@ export function isFarmPackageClientBoundary(
 ): boolean {
   const imported = resolveImportedModule(importerPath, specifier, root);
   if (imported.local || !imported.path) return false;
-  return inspectPackageClientBoundary(imported.path, root, new Set()).shouldHydrate;
+  return inspectPackageClientBoundary(imported.path, root).shouldHydrate;
 }
 
 const CLIENT_PACKAGE_SCAN_EXTENSIONS = /\.(?:[cm]?[jt]sx?)$/;
@@ -2908,11 +2928,67 @@ export function collectFarmServerBundledPackageInfo(directory: string): FarmServ
   return [...found.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-const clientReachableModules = new Map<string, Set<string>>();
+/** What a client-reachability scan read from one file. */
+interface ClientReachableRead {
+  /** Under the scanned directory: whether the file is a client entry (`"use client"` or `hydrate`). */
+  entry?: boolean;
+  /** Reached by client code: the imports the scan followed from it. */
+  imports?: string;
+}
+
+interface ClientReachableScan {
+  modules: Set<string>;
+  reads: Map<string, ClientReachableRead>;
+}
+
+const clientReachableModules = new Map<string, ClientReachableScan>();
 
 /** Forgets the modules client code reaches (a file changed in development). */
 export function invalidateFarmClientReachableModules(): void {
   clientReachableModules.clear();
+}
+
+function isClientEntrySource(content: string | null): boolean {
+  return hasUseClientDirective(content) || hasHydrateExport(content);
+}
+
+function getClientReachableImports(content: string | null): string[] {
+  return getImportSpecifiers(content, { dynamic: true });
+}
+
+/**
+ * Forgets the modules client code reaches when a change to `file` can change them. An update
+ * that keeps what a scan read from the file (whether it is a client entry, and the imports client
+ * code follows from it) keeps the scan, as does an update to a file that is not the app's source
+ * (`appSource: false`: a package file, Farm's own output) and no scan read. Anything else scans
+ * again: a file added or removed, or another app file, such as a `tsconfig.json` that changes how
+ * imports resolve.
+ */
+export function noteFarmClientReachableModuleChange(
+  file: string,
+  event: "create" | "update" | "delete",
+  options: { appSource: boolean },
+): void {
+  if (event !== "update") {
+    invalidateFarmClientReachableModules();
+    return;
+  }
+  const resolved = path.resolve(file);
+  let content: string | null | undefined;
+  for (const [key, scan] of clientReachableModules) {
+    const read = scan.reads.get(resolved);
+    if (!read) {
+      if (options.appSource) clientReachableModules.delete(key);
+      continue;
+    }
+    if (content === undefined) content = readIfExists(resolved);
+    if (
+      (read.entry !== undefined && read.entry !== isClientEntrySource(content)) ||
+      (read.imports !== undefined && read.imports !== getClientReachableImports(content).join("\0"))
+    ) {
+      clientReachableModules.delete(key);
+    }
+  }
 }
 
 /**
@@ -2924,8 +3000,9 @@ export function invalidateFarmClientReachableModules(): void {
 export function getFarmClientReachableModules(directory: string, root: string): Set<string> {
   const key = `${path.resolve(root)}\0${path.resolve(directory)}`;
   const cached = clientReachableModules.get(key);
-  if (cached) return cached;
+  if (cached) return cached.modules;
   const reachable = new Set<string>();
+  const reads = new Map<string, ClientReachableRead>();
   const queue: string[] = [];
   const walk = (current: string) => {
     let entries: fs.Dirent[];
@@ -2939,8 +3016,9 @@ export function getFarmClientReachableModules(directory: string, root: string): 
       if (entry.isDirectory()) {
         if (!entry.name.startsWith(".") && !CLIENT_PACKAGE_SCAN_SKIP.has(entry.name)) walk(file);
       } else if (isScannedSourceFile(entry.name)) {
-        const content = readIfExists(file);
-        if (hasUseClientDirective(content) || hasHydrateExport(content)) queue.push(file);
+        const clientEntry = isClientEntrySource(readIfExists(file));
+        reads.set(path.resolve(file), { entry: clientEntry });
+        if (clientEntry) queue.push(file);
       }
     }
   };
@@ -2949,14 +3027,18 @@ export function getFarmClientReachableModules(directory: string, root: string): 
     const file = path.resolve(queue.pop()!);
     if (reachable.has(file)) continue;
     reachable.add(file);
-    for (const specifier of getImportSpecifiers(readIfExists(file), { dynamic: true })) {
+    const imports = getClientReachableImports(readIfExists(file));
+    const read = reads.get(file);
+    if (read) read.imports = imports.join("\0");
+    else reads.set(file, { imports: imports.join("\0") });
+    for (const specifier of imports) {
       const imported = resolveImportedModule(file, specifier, root);
       if (imported.local && imported.path && !reachable.has(path.resolve(imported.path))) {
         queue.push(imported.path);
       }
     }
   }
-  clientReachableModules.set(key, reachable);
+  clientReachableModules.set(key, { modules: reachable, reads });
   return reachable;
 }
 

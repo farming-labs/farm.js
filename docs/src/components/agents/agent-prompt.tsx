@@ -4,25 +4,27 @@ import { useEffect, useRef, useState } from "react";
 import { copyText } from "../copy-text";
 import { Check, Copy } from "../icons";
 
-/** The setup prompt the agents page hands to Claude Code, Codex, Cursor, or any coding agent. */
+/**
+ * The setup prompt the agents page hands to Claude Code, Codex, Cursor, or any coding agent. It
+ * connects the app to Farm.js Infra with the CLI. `farm login` refuses to sign in without an
+ * interactive terminal, so the user runs it and the agent takes over from `farm whoami`.
+ */
 export const AGENT_SETUP_PROMPT = [
-  "Farm.js is the full-stack framework for the web and agents. Set this project up as a Farm.js app that agents can read and use.",
-  "Before editing:",
-  "1. Read the Farm.js site skill at https://farmjs.dev/skill.md, the agent working rules at https://farmjs.dev/AGENTS.md, and what Farm ships for agents today at https://farmjs.dev/agents.md.",
-  "2. Use https://farmjs.dev/llms.txt as the framework map. If there is no Farm.js app yet, create one as https://farmjs.dev/docs/getting-started.md describes (`npx @farm.js/create-app my-app`). Otherwise inspect package.json, farm.config.*, and src/app, and match the installed @farm.js/* versions.",
-  "3. Farm.js changes quickly and may not match your training data. Treat the current docs and installed packages as the source of truth, verify every import, and never invent an export or substitute another framework's conventions.",
+  "Farm.js is the full-stack framework for the web and agents. Connect this project to Farm.js Infra with the Farm CLI: sign in, get an API key, and use it on the app.",
+  "Before running anything:",
+  "1. Read the Farm.js site skill at https://farmjs.dev/skill.md and the agent working rules at https://farmjs.dev/AGENTS.md. Farm.js changes quickly and may not match your training data, so treat the current docs, the CLI's own output, and the installed packages as the source of truth.",
+  "2. If there is no Farm.js app yet, create one as https://farmjs.dev/docs/getting-started.md describes (`npx @farm.js/create-app my-app`). Otherwise inspect package.json and farm.config.*, and match the installed @farm.js/* versions. Run the CLI from the app directory as `npx farm`; its commands are at https://farmjs.dev/docs/cli.md.",
   [
-    "Then, with documented APIs only:",
-    "- Keep the agent-readable defaults working: a Markdown mirror of every page, llms.txt, sitemap.xml, JSON-LD, and the read-only /mcp server. See https://farmjs.dev/docs/markdown.md and https://farmjs.dev/docs/configuration.md.",
-    "- Expose the API routes and server functions agents should call as MCP tools with @farm.js/mcp, under one authorization policy. See https://farmjs.dev/docs/plugins/mcp.md.",
-    "- Register WebMCP tools with @farm.js/webmcp for actions that run with the signed-in user's session. See https://farmjs.dev/docs/plugins/webmcp.md.",
-    "- If the app runs agents, use @farm.js/agent for durable runs (https://farmjs.dev/docs/integrations/agent.md), Eve or Cloudflare Agents beside the app (https://farmjs.dev/docs/integrations/eve.md, https://farmjs.dev/docs/integrations/cf-agent.md), or any agent framework in an API route (https://farmjs.dev/docs/integrations/agent-frameworks.md).",
+    "Then, with the CLI:",
+    "- Sign in. `farm login` needs an interactive terminal and refuses to sign in from yours, so ask the user to run `npx farm login` in their own terminal, in the app directory. It prints a code and a link to app.farmjs.dev: they sign in or create an account, choose an organization, confirm the same code, and answer yes when it asks to create an API key for this machine. The CLI saves the key in a file only their user can read. Never ask for the key, print it, or write it into the project.",
+    "- Check. Run `npx farm whoami`. It exits 0 and names the saved key once the sign-in worked; otherwise ask the user to run `npx farm login` again.",
+    "- Use it on the app. Start `npx farm dev`, then run `npx farm preview --port <dev port> --expires 1h` beside it. The saved key opens a public preview URL through Farm.js Infra with no further sign-in. See https://farmjs.dev/docs/preview.md.",
   ].join("\n"),
   [
     "Before finishing:",
-    "- Run farm dev, fetch a page with `Accept: text/markdown`, and check /llms.txt and /mcp.",
-    "- Validate untrusted input, keep secrets server-only, and confirm every tool still checks authorization.",
-    "- Run typecheck, tests, and a production build, then list the agent surfaces you added.",
+    "- Open the preview URL, confirm the app answers there, and give the user the URL. Stop the preview and the dev server when they are done.",
+    "- `npx farm logout` forgets the key on this machine. It stays valid in Farm.js Infra until the user revokes it.",
+    "- The saved key only starts previews. Analytics, durable agent runs, cron jobs, and Infra databases read a project key from FARMJS_API_KEY instead, which the user creates in Farm.js Infra. See https://farmjs.dev/docs/infra-analytics.md, https://farmjs.dev/docs/integrations/agent.md, https://farmjs.dev/docs/cron.md, and https://farmjs.dev/docs/storage.md.",
   ].join("\n"),
 ].join("\n\n");
 

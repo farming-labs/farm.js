@@ -217,11 +217,11 @@ export interface FarmRendererCapabilities {
   /**
    * Whether the server module exports `withIsland`, so a client component rendered from server
    * output hydrates as its own island when the app sets
-   * `experimental.isolatedClientHydration: "enabled"`. Experimental.
+   * `experimental.serverComponents: { mode: "islands" }`. Experimental.
    *
    * Farm wraps each export of a client module in the server graph with `withIsland`, and the
    * browser starts each island with the client module's `createElement` and `hydrateRoot`.
-   * Without it, those apps take the path they take today.
+   * Without it, that config fails `farm dev` and `farm build`.
    */
   islands: boolean;
 }
@@ -278,7 +278,7 @@ export interface FarmRendererClientRoot {
  * Named exports of a renderer client module. Farm's development and production client entries
  * import them by name, so the module needs no default export.
  */
-export interface FarmRendererClientRuntime {
+export interface FarmRendererClientModule {
   /** Builds the route tree in the browser, as the server module's createElement() does. */
   createElement(type: unknown, props?: unknown, ...children: unknown[]): unknown;
   /** Wraps a page that has a loading file while the browser navigates to it. */
@@ -297,6 +297,9 @@ export interface FarmRendererClientRuntime {
   /** Receives the descriptor's `appSetup` module. Required when the descriptor sets `appSetup`. */
   configureApp?(setup: unknown): void;
 }
+
+/** @deprecated Use `FarmRendererClientModule`. */
+export type FarmRendererClientRuntime = FarmRendererClientModule;
 
 const DEFAULT_RENDERER_CAPABILITIES: Readonly<FarmRendererCapabilities> = Object.freeze({
   streaming: Object.freeze({ node: false, web: false }),
@@ -357,7 +360,7 @@ export function getFarmRendererStreamingCapabilitiesForRuntime(
   return streaming.runtimes?.[runtime] ?? { node: streaming.node, web: streaming.web };
 }
 
-/** The named exports Farm reads from every renderer server module (`FarmServerRendererRuntime`). */
+/** The named exports Farm reads from every renderer server module (`FarmRendererServerModule`). */
 const FARM_RENDERER_SERVER_EXPORTS = [
   "name",
   "createElement",
@@ -414,7 +417,7 @@ export function assertFarmRendererStreamingRuntime(
   name: string,
   renderer: Pick<FarmRenderer, "capabilities"> | undefined,
   runtimeModule: Pick<
-    Partial<FarmServerRendererRuntime>,
+    Partial<FarmRendererServerModule>,
     "capabilities" | "renderToPipeableStream" | "renderToReadableStream"
   >,
   runtime: FarmRendererRuntime | "unknown",
@@ -490,24 +493,31 @@ export interface FarmRendererRenderOptions {
  * Named exports of a renderer server module. Farm's development server and its production SSR
  * entry import them by name, so the module needs no default export.
  */
-export interface FarmServerRendererRuntime {
+export interface FarmRendererServerModule {
   readonly name: string;
   readonly Fragment: unknown;
   readonly Suspense: unknown;
   createElement(type: unknown, props?: unknown, ...children: unknown[]): unknown;
   isValidElement(value: unknown): boolean;
-  /** Wraps a route-owned client tree so compiled leaf boundaries stay inside that React root. */
+  /**
+   * Marks a tree that hydrates as one root: a client page, or a `"use client"` layout and what it
+   * renders. `withIsland` renders a client component inside it plain, as part of that root. Farm
+   * calls it only when the app has islands, and renders what it returns.
+   */
   wrapClientGraph?(element: unknown): unknown;
-  /** Lets a server-only page under a route-owned client tree render its own isolated islands. */
+  /**
+   * Marks a server page that a hydrating layout keeps as HTML. `withIsland` renders the client
+   * components inside it as islands again.
+   */
   isolateServerPageGraph?(element: unknown): unknown;
   /** Resolves an async page below a hydrating layout into a tree the browser rebuilds there. */
   renderServerTreePage?(element: unknown, options?: { values?: boolean }): Promise<unknown>;
   /**
    * Wraps a client component so that, rendered from server output, it starts an island: it calls
    * `resolveFarmIsland` and renders the result around the component. Inside a tree that
-   * `wrapClientGraph` marks, it renders the component plain. Farm calls it on each export of a
-   * client module in the server graph. Required when the descriptor declares
-   * `capabilities.islands`.
+   * `wrapClientGraph` marks, it renders the component plain, unless `isolateServerPageGraph`
+   * marks a page in between. Farm calls it on each export of a client module in the server graph.
+   * Required when the descriptor declares `capabilities.islands`.
    */
   withIsland?(component: unknown, reference: FarmIslandReference): unknown;
   /**
@@ -598,6 +608,9 @@ export interface FarmServerRendererRuntime {
     },
   ) => ReadableStream<Uint8Array | string> | Promise<ReadableStream<Uint8Array | string>>;
 }
+
+/** @deprecated Use `FarmRendererServerModule`. */
+export type FarmServerRendererRuntime = FarmRendererServerModule;
 
 export const REACT_RENDERER: Readonly<FarmRenderer> = Object.freeze({
   name: "react",

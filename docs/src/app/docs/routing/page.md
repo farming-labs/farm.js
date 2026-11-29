@@ -1217,6 +1217,8 @@ X ignores `og:video` and plays a link's video only in a Player Card, which loads
 
 The player uses the first entry whose `type` is unset or starts with `video/`, and its `width` and `height`, or 1200 by 630 when they are unset. A first `openGraph.images` entry on the same origin becomes the player's poster. The player autoplays muted and loops videos up to 10 seconds long, as X's Player Card policy allows; longer videos wait for the play button. X also asks for `twitter:site` on a Player Card, so set it to your X handle.
 
+A click on a Player Card plays the video rather than opening your site, so the player links back to the page when `openGraph.url` is set on the same origin. Once a video of 10 seconds or less is autoplaying, the player hides its controls and a click opens that page in a new tab. Opened directly instead of inside a card, the player page redirects to that page. A longer video, or one the browser refuses to autoplay, keeps its controls and no link.
+
 Only videos on the page's own origin get a player, so the player page never plays a URL your app did not serve: a relative URL, or one on the `metadataBase` origin. The player page is a static file, so a site-wide `X-Frame-Options: DENY` from `headers()` does not keep X from framing it. Files in `public/` are served before it, so a `public/_farm/video-player.html` replaces it.
 
 A `twitter.card` other than `"player"`, including one a layout sets, keeps that card, and `twitter: { players: [] }` turns the player off. Set `twitter.players` to use your own player page instead, such as one your video host provides:
