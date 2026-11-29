@@ -6188,7 +6188,7 @@ if (import.meta.hot) {
       // A module that gains or loses "use client", or an import, changes what client code reaches.
       noteFarmClientReachableModuleChange(id, change.event, { appSource });
       invalidateFarmClientOnlyScan(id, change.event);
-      invalidateFarmRouteRootInferences();
+      invalidateFarmRouteRootInferences(id, change.event);
       dropLatestPackageClientBoundaryCache();
     },
     async handleHotUpdate(ctx: HmrContext) {
