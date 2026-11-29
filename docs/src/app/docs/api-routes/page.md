@@ -78,7 +78,7 @@ the app.
 
 ```sh
 pnpm add --save-exact @farm.js/core@0.2.0-beta.1
-pnpm add -D --save-exact @farm.js/cli@0.2.0-beta.1 @farming-labs/polyroute@0.1.0-beta.0
+pnpm add -D --save-exact @farm.js/cli@0.2.0-beta.1 @farming-labs/polyroute@0.1.0-beta.1
 rustup target add wasm32-wasip2
 ```
 
@@ -116,12 +116,12 @@ Run `farm build --preset node-server` on a machine with the toolchain for each r
 Deploy the entire Node output so the compiled Wasm files travel with the Fetch adapter. The running
 server needs only Node. Provider deployments are outside the verified Farm surface.
 
-The Node server starts each Rust and Go route before it listens, so a route's first request
-doesn't wait for its WebAssembly to compile and its instance to start. Measured locally, the slug
-route's first request dropped from 51 ms to 24 ms and the prime-counting route's from 20 ms to
-17 ms, and the server took 29 ms longer to start listening. This needs a Polyroute release whose
-routes have `prepare()`. With an older release, each route starts on its first request. A route
-that fails to start logs the error, and its first request tries again.
+On `main`, the Node server starts each Rust, Go, and Python route before it listens, so a route's
+first request doesn't wait for its WebAssembly to compile and its instance to start. This ships in
+the next Farm beta and needs Polyroute `0.1.0-beta.1` or newer. With an older Polyroute, each route
+starts on its first request. Measured locally, the slug route's first request dropped from 51 ms to
+24 ms and the prime-counting route's from 20 ms to 17 ms, and the server took 29 ms longer to start
+listening. A route that fails to start logs the error, and its first request tries again.
 
 Use this for an endpoint whose latency is dominated by computation. In the local Farm benchmark
 at ten connections, Rust lowered warm p95 for the CPU-heavy request from 57.92 ms to 35.00 ms.
