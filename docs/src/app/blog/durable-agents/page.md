@@ -1,27 +1,37 @@
 ---
-title: "Build durable agents with your framework and Farm Infra"
-description: "Keep your agent framework, make work resumable with agent-unit, and choose Farm Infra storage, wake-ups, and approvals."
+title: "Build durable agents with Farm.js. Wait for a person, resume after a deploy."
+description: "Keep your agent framework and your web app. agent-unit saves each finished step, and Farm Infra can store the run, wake it on time, and collect the approval."
 ---
 
 export const dynamic = "force-static";
 
-# Build durable agents with your framework and Farm Infra
+# Build durable agents with Farm.js. Wait for a person, resume after a deploy.
 
 KinfeMichael Tariku · Nov 2026
 
-A customer asks for a refund. Your agent looks up the order, asks someone to approve it, and waits. The person answers tomorrow. In between, you deploy a new version of the app.
+A customer asks for a $36 refund. Your agent looks up the order, asks someone on the team to approve it, and waits. The reviewer answers the next morning. Overnight, you ship a new version of the app.
 
-That is the example I want to build here.
+**A durable agent saves its progress outside the process, so a run can continue after the request, the process, or the deployment that started it is gone.**
 
-**A durable agent saves enough progress to continue after the request, process, or deployment that started it has ended.** With `agent-unit`, a completed step has a saved result, a pending approval has a run ID, and the next server invocation can continue the work.
+This post builds that refund agent with [agent-unit](https://github.com/farming-labs/agent-unit), the open-source run engine behind Farm's agent integration. You keep the agent framework you already use and the web app you already have. Farm Infra is optional. It can store runs, wake them on time, and give reviewers a place to answer.
 
-You can use the AI SDK, Mastra, LangGraph, the OpenAI Agents SDK, or plain TypeScript. Your web app can stay on its existing framework. Farm Infra can provide the pieces you choose, including run storage, wake-ups, and a dashboard where people answer approvals.
+<span id="why-an-ordinary-agent-loop-loses-the-refund" className="blog-heading-anchor" />
+
+## Why an ordinary agent loop loses the refund
+
+Most agent code is one long `await` inside a request handler. That works until the wait is longer than the process.
+
+- **The request ends.** Serverless functions have a time limit, and people close tabs. Nobody holds an HTTP request open overnight.
+- **The process ends.** A deploy replaces the server. The order the agent loaded and the question it asked lived in memory, so they go with it.
+- **Starting over repeats work.** Running the handler again from the top calls the model again. If the process died while the refund call was in flight, the customer can be refunded twice.
+
+The fix is to write down each finished step and each open question, then continue from that record on whichever server receives the answer.
 
 <span id="start-with-a-refund-that-waits" className="blog-heading-anchor" />
 
-## Start with a refund that waits
+## Save each step, pause for the person
 
-Here is a complete small agent in `agents/refund.ts`. The order and refund result are demo data so you can see the control flow.
+Here is the whole agent, in `agents/refund.ts`. The order and the refund result are demo data, so the control flow is easy to see.
 
 ```ts
 import { defineAgent } from "agent-unit";
@@ -47,9 +57,9 @@ export default defineAgent(async (input: { orderId: string }, run) => {
 });
 ```
 
-`run.step` saves a completed operation's result. `run.interrupt` saves a pause and the information the reviewer needs. When the person answers, the agent replays the saved order lookup, receives the decision, and moves on to the refund.
+`run.step` runs a function once and saves its result in the run's journal. `run.interrupt` saves a question, with the details a reviewer needs, and parks the run. A parked run holds no request open and uses no compute.
 
-Here is the request that starts it.
+This request starts a run.
 
 ```http
 POST /agents/refund/runs
@@ -58,7 +68,7 @@ Content-Type: application/json
 {"input":{"orderId":"bag-order-123"}}
 ```
 
-The run gets an ID. Its state becomes `interrupted`, with an `approve-refund` payload containing the order ID, amount, and currency. A caller can answer that specific run.
+The run gets an ID, and its status becomes `interrupted` with the order in the `approve-refund` payload. The next day, the reviewer's answer goes to that run.
 
 ```http
 POST /runs/<run-id>/resume
@@ -67,17 +77,30 @@ Content-Type: application/json
 {"answer":{"approved":true}}
 ```
 
-The final output is `{"orderId":"bag-order-123","status":"refunded","amountCents":3600}`. Answering `false` returns `"status":"declined"` and skips the refund step.
+The run finishes with `{"orderId":"bag-order-123","status":"refunded","amountCents":3600}`. Answering `false` returns `"status":"declined"` and never reaches the refund step. These are the engine's default paths; mounting it under `/api/agents` adds that prefix.
 
-These are the engine's default paths. Mounting it under `/api/agents` adds that prefix to each path.
+Here is what the two invocations do. The second can run on a different server, a day later, after a deploy.
+
+```text
+Tuesday, app v12    POST /agents/refund/runs
+  load-order        runs, saves the order
+  approve-refund    parks the run (interrupted)
+
+Wednesday, app v13  POST /runs/<run-id>/resume
+  load-order        replays the saved order
+  approve-refund    returns { approved: true }
+  refund-order      runs, completes the run
+```
+
+On resume, agent-unit calls the function from the top again. Finished steps return their saved results without running, and the interrupt returns the answer. That is why the agent reads like an ordinary async function.
 
 <span id="make-the-real-side-effect-safe-to-repeat" className="blog-heading-anchor" />
 
-## Make the real side effect safe to repeat
+## Make the refund safe to repeat
 
-For a real shop, replace the demo lookup with your order database and the final step with your payment provider. The provider call needs the step's idempotency key, a stable identifier the provider uses to recognize a repeated operation.
+A step is saved when it finishes. If the process dies during a step, recovery runs that step again. For a lookup, that costs nothing. For a refund, it has to be harmless.
 
-For example, with an authenticated Stripe client and the payment ID loaded from your database, the final step becomes this.
+Every step gets an idempotency key: an identifier that stays the same when that step runs again and differs for every other step and run. Give it to the payment provider, and a repeated call returns the original refund instead of creating a second one.
 
 ```ts
 const refund = await run.step("refund-order", ({ idempotencyKey }) =>
@@ -85,15 +108,15 @@ const refund = await run.step("refund-order", ({ idempotencyKey }) =>
 );
 ```
 
-There is a specific failure this handles. Stripe might accept the refund just before your process dies and before the step's result is saved. Recovery executes the unfinished step again with the same key. Stripe can return the original operation.
+Here `stripe` is your authenticated client, and `order.paymentId` comes from your order database.
 
-Completed steps replay their saved results. Unfinished steps may execute again. Keep external effects and random values inside steps, and keep the decisions between them reproducible from saved values. Load the refund amount and payment ID from the order record. The request supplies the order ID.
+That leaves one rule for the code between steps: given the same saved results, it must make the same decisions. Keep network calls, the clock, and random values inside steps. Load the amount and the payment ID from the order record, and let the request supply only the order ID.
 
 <span id="use-your-agent-framework" className="blog-heading-anchor" />
 
-## Use your agent framework
+## Keep the agent framework you use
 
-The TypeScript function makes the waiting behavior visible. An AI SDK agent can ask for the same approval inside a tool.
+The plain function makes the pause easy to see. An AI SDK agent asks for the same approval inside a tool.
 
 ```ts
 // agents/support.ts
@@ -121,21 +144,9 @@ export default new ToolLoopAgent({
 });
 ```
 
-This tool returns the approval decision. Put the actual refund behind that decision and use the tool call's `useRun().idempotencyKey()` for the payment provider. The model key belongs in the server environment.
+`useRun()` gives the tool the run it belongs to. Put the real refund behind the decision, and pass `useRun().idempotencyKey()`, the key for that tool call, to the payment provider. The model key stays in the server environment.
 
-When built through the engine, agent-unit detects supported frameworks from the app's dependencies. You can also select one explicitly.
-
-```ts
-// agent-unit.config.ts
-import { defineConfig } from "agent-unit";
-
-export default defineConfig({
-  framework: "ai-sdk",
-  storage: "farmjs",
-});
-```
-
-Here is how the built-in adapters handle other frameworks.
+Each framework keeps its own way of asking.
 
 | Your agent        | Export from the agent file | How it asks for approval          |
 | ----------------- | -------------------------- | --------------------------------- |
@@ -145,15 +156,13 @@ Here is how the built-in adapters handle other frameworks.
 | LangGraph         | A compiled graph           | `interrupt()` in a node           |
 | Plain TypeScript  | `defineAgent(...)`         | `run.interrupt()`                 |
 
-The adapters preserve model and tool results or the framework's checkpoints so the engine can resume the run. Additional frameworks can provide an adapter through `defineAdapter`. A framework with its own server and persistence can also be built through agent-unit's `server` option. In that mode, the framework owns its runs and recovery. [Framework adapters and server options](https://github.com/farming-labs/agent-unit/blob/5bb0d40725236bcf436926408c37e79711ad9b7d/README.md#bring-your-framework)
+agent-unit picks the adapter from the packages in your `package.json`, or you can name one with `framework: "ai-sdk"` in `agent-unit.config.ts`. The adapters keep model and tool results, or the framework's own checkpoints, so the engine can resume the run. Other frameworks can ship an adapter through `defineAdapter`. A framework with its own server and persistence can keep both through the `server` option, and then it owns its runs and recovery. [Framework adapters and server options](https://github.com/farming-labs/agent-unit/blob/5bb0d40725236bcf436926408c37e79711ad9b7d/README.md#bring-your-framework)
 
 <span id="keep-your-existing-web-app" className="blog-heading-anchor" />
 
-## Keep your existing web app
+## Mount it in the app you already have
 
-The engine exposes a Web `Request` → `Response` handler. You can mount it inside a Fetch-based server or deploy it beside your app.
-
-For the plain TypeScript refund agent above, this server module mounts the engine under `/api/agents`.
+The engine is a Web `Request` → `Response` handler. Create it once.
 
 ```ts
 // src/agent-server.ts
@@ -167,13 +176,13 @@ export const unit = createAgentUnit({
 });
 ```
 
-In a Hono app, attach it to the matching path. Apply your existing authentication and project or user authorization before forwarding requests.
+In Hono, it is one route. Run your existing authentication and authorization before it.
 
 ```ts
 app.all("/api/agents/*", (c) => unit.handler(c.req.raw));
 ```
 
-In a Next.js App Router catch-all handler at `app/api/agents/[...path]/route.ts`, export the same handler for the methods the engine uses.
+In Next.js, it is a catch-all route at `app/api/agents/[...path]/route.ts`.
 
 ```ts
 import { unit } from "@/src/agent-server";
@@ -183,23 +192,16 @@ export const POST = GET;
 export const DELETE = GET;
 ```
 
-The import path should match your app's alias. Without a host `waitUntil` callback, start and resume requests wait for the current work to finish or pause. Hosts that support `waitUntil` can pass it in `unit.handler(request, { waitUntil })`. Sleeping runs still need a wake-up mechanism and persistent storage.
-
-When mounting an AI SDK agent this way, also pass `adapters: [aiSdkAdapter]`, imported from `agent-unit/adapters/ai-sdk`. The build command discovers adapters automatically; a manually created unit receives them explicitly.
+Without a host `waitUntil`, start and resume requests wait until the work finishes or pauses. Hosts that have one can pass it as `unit.handler(request, { waitUntil })`. A unit you create by hand receives its adapters explicitly, so an AI SDK agent also needs `adapters: [aiSdkAdapter]` from `agent-unit/adapters/ai-sdk`.
 
 <span id="how-farm-discovers-your-agents" className="blog-heading-anchor" />
 
-## How Farm discovers your agents
+## On Farm, a file is an agent
 
-In a Farm app, the integration connects the agent directory to the app's development server and production build. File discovery decides which agents exist. Framework detection decides which adapters to load. Each adapter recognizes the agent object exported by a file.
-
-### Register the integration once
-
-The app needs `@farm.js/agent` and `agent-unit`. An AI SDK agent also needs `ai` and its model provider package, such as `@ai-sdk/openai`.
-
-Start with this `farm.config.ts`.
+In a Farm app, the `@farm.js/agent` integration does the mounting. Install it with `agent-unit` and register it once.
 
 ```ts
+// farm.config.ts
 import { defineConfig } from "@farm.js/core";
 import { agent } from "@farm.js/agent";
 
@@ -210,165 +212,71 @@ export default defineConfig({
 });
 ```
 
-The defaults are `src/agents` for files and `/api/agent` for the API. If the app changes Farm's `srcDir`, the default agent folder follows that directory. In development, the default run store is local. Production storage choices are covered below.
-
-### Give each agent a file and a default export
-
-A project with the refund agent from earlier and an AI SDK support agent can look like this.
+Each file in `src/agents` becomes an agent named after the file, served under `/api/agent`.
 
 ```text
-farm.config.ts
-package.json
-src/
-  agents/
-    refund.ts
-    support.ts
+src/agents/refund.ts           POST /api/agent/agents/refund/runs
+src/agents/support/index.ts    POST /api/agent/agents/support/runs
+src/agents/support/tools.ts    a helper the support entry imports
+src/agents/_shared.ts          skipped
 ```
 
-`refund.ts` default-exports the `defineAgent(...)` function shown earlier. `support.ts` can default-export this AI SDK agent.
+`farm dev` loads agents from source and reloads them when you save. `farm build` bundles them, with the adapters your dependencies select, into the server output for your deployment target. Farm middleware runs on these paths, so your app's own rules decide who can start, read, and answer a run. Renaming a file renames the agent, so check `GET /api/agent/manifest.json` after a rename.
+
+The [Durable Agents guide](https://farmjs.dev/docs/integrations/agent) has the full request list.
+
+<span id="agent-options" className="blog-heading-anchor" />
+
+## The options the refund needs
+
+`agent()` works with no options. Before the refund agent goes live, three are worth setting.
 
 ```ts
-// src/agents/support.ts
-import { ToolLoopAgent } from "ai";
-import { openai } from "@ai-sdk/openai";
+// farm.config.ts
+import { defineConfig } from "@farm.js/core";
+import { agent } from "@farm.js/agent";
+import { getSessionUser } from "./src/server/session";
 
-export default new ToolLoopAgent({
-  model: openai("gpt-4.1-mini"),
-  instructions: "Help customers understand their orders.",
-});
-```
-
-Farm passes the discovered modules to agent-unit. The filenames become the public names `refund` and `support`.
-
-For a larger agent, use a directory with an `index.ts` entry.
-
-```text
-src/
-  agents/
-    refund.ts
-    support/
-      index.ts
-      tools.ts
-```
-
-The scanner registers `support/index.ts` as `support`. The entry can import `tools.ts` as a helper. A top-level `src/agents/tools.ts` would itself be discovered as an agent, so keep helper modules inside an agent directory or outside the discovery folder.
-
-| File                          | Discovery result                     |
-| ----------------------------- | ------------------------------------ |
-| `src/agents/refund.ts`        | Agent named `refund`                 |
-| `src/agents/support/index.ts` | Agent named `support`                |
-| `src/agents/support/tools.ts` | Helper imported by the support entry |
-| `src/agents/refund.test.ts`   | Skipped                              |
-| `src/agents/_shared.ts`       | Skipped                              |
-
-Test files, declaration files, and names beginning with `_` or `.` are excluded. Using both `support.ts` and `support/index.ts` produces a duplicate-name error. Discovery checks direct files and each immediate child directory's index entry.
-
-### Let dependencies select the framework adapters
-
-With `framework` omitted, agent-unit reads the app's own `package.json`. These declared dependencies enable the corresponding built-in adapters.
-
-| Package declared by the app | Adapter         |
-| --------------------------- | --------------- |
-| `ai`                        | `ai-sdk`        |
-| `@mastra/core`              | `mastra`        |
-| `@openai/agents`            | `openai-agents` |
-| `@langchain/langgraph`      | `langgraph`     |
-
-Detection checks `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`. Declare the frameworks the app uses in its own manifest.
-
-For example, declaring `ai` loads the AI SDK adapter. That adapter recognizes the `ToolLoopAgent` exported by `support.ts`. The plain TypeScript `refund.ts` uses agent-unit's built-in `defineAgent` support.
-
-Declaring several supported frameworks makes their adapters available together. Each agent module still needs to export an object an adapter can recognize. An installed dependency selects a candidate adapter; the exported agent object determines which adapter runs it.
-
-### Select a framework explicitly when you want to
-
-For an app using AI SDK agents, the same configuration can name the adapter.
-
-```ts
 export default defineConfig({
   integrations: {
     agent: agent({
-      framework: "ai-sdk",
+      storage: "farmjs",
+      authorize: async (request, { action }) => {
+        const user = await getSessionUser(request);
+        if (!user) return false;
+        return action === "start" || user.role === "reviewer";
+      },
+      onInterrupt: async ({ run, interrupt }) => {
+        await fetch(process.env.SLACK_WEBHOOK_URL!, {
+          method: "POST",
+          body: JSON.stringify({ text: `${run.agent} is waiting on ${interrupt.name}` }),
+        });
+      },
     }),
   },
 });
 ```
 
-The accepted framework names are `"ai-sdk"`, `"mastra"`, `"openai-agents"`, and `"langgraph"`. Explicit selection limits automatic built-in adapter loading to that framework. If the app does not declare the required package, the build reports the package to install.
+- **`storage`** decides where runs live: `"farmjs"` for Farm Infra, or an [unstorage](https://unstorage.unjs.io) driver such as Redis. Left out, the build picks Farm Infra when it has `FARMJS_API_KEY` and disk on a Node server, and a serverless build stops and asks you to choose.
+- **`authorize`** runs before every agent request. Along with the request, it gets the action (`start`, `read`, `resume`, `cancel`, and the rest) and, for an existing run, the agent and thread from the stored run. Here any signed-in customer can start a refund, and only a reviewer can do anything else. `getSessionUser` is your app's own session lookup.
+- **`onInterrupt`** is called once a run starts waiting on a person. Here it tells the team in Slack. It is best effort, so a Slack outage never fails the refund.
 
-The agent directory and framework are independent options. To keep agents elsewhere and expose them under a different API prefix, set both paths.
-
-```ts
-export default defineConfig({
-  integrations: {
-    agent: agent({
-      agentsDir: "src/workflows",
-      basePath: "/api/workflows",
-      framework: "ai-sdk",
-    }),
-  },
-});
-```
-
-`agentsDir` is relative to the app root. Farm requires `basePath` to be `/api` or a path under it. With these settings, `src/workflows/support.ts` is called through `POST /api/workflows/agents/support/runs`.
-
-### Call the discovered agent
-
-Using the default paths, the TypeScript refund agent receives this request.
-
-```http
-POST /api/agent/agents/refund/runs
-Content-Type: application/json
-
-{"input":{"orderId":"bag-order-123"}}
-```
-
-The support agent receives its own input at a different URL.
-
-```http
-POST /api/agent/agents/support/runs
-Content-Type: application/json
-
-{"input":"How can I return my order?"}
-```
-
-The agent's code determines the input it accepts. The shared API provides the operations around that input.
-
-| Request                                | Purpose                                    |
-| -------------------------------------- | ------------------------------------------ |
-| `GET /api/agent/manifest.json`         | Inspect the registered agents              |
-| `POST /api/agent/agents/refund/runs`   | Start the refund agent                     |
-| `GET /api/agent/runs/<run-id>`         | Read status, output, or a pending approval |
-| `GET /api/agent/runs/<run-id>/events`  | Read the run's event stream                |
-| `POST /api/agent/runs/<run-id>/resume` | Supply an approval answer                  |
-
-After the refund pauses, the resume request's body is `{"answer":{"approved":true}}`. Farm middleware and integration guards apply to these API paths, so use the app's authorization rules for starting, reading, and answering runs.
-
-### Follow discovery through development and production
-
-In development, `farm dev` passes the configured directory to agent-unit's development handler. It loads agents from source and reloads changes.
-
-During `farm build`, the integration adds agent-unit to Farm's Nitro build. The build discovers the agent entries, includes the selected framework adapters, and bundles the engine into the output for the app's deployment target. The deployed server executes those bundled agents.
-
-A renamed file changes the public agent name. Check the manifest when adding or renaming an agent, and update callers that use its previous name.
-
-For hosted run storage, add `storage: "farmjs"` to the same `agent({...})` options. That setting chooses where run progress is saved. File discovery and adapter selection still follow the configuration above. The next section explains the runtime key, callback URL, and optional Infra features. [Farm agent integration](https://farmjs.dev/docs/integrations/agent)
+Two more come up as the app grows. `tasks` starts agent runs on a cron schedule, and `presets` gives one deploy target its own settings, such as Redis on Vercel and disk on a Node server. The Durable Agents guide has [every option](https://farmjs.dev/docs/integrations/agent#options).
 
 <span id="choose-what-farm-infra-handles" className="blog-heading-anchor" />
 
-## Choose what Farm Infra handles
+## Let Farm Infra hold the run, the clock, and the decision
 
-Run storage, waking a run, and answering an approval are separate jobs. Pick the combination your app needs.
+Storing a run, waking it, and answering it are separate jobs. Pick the ones your app needs.
 
-| What you need                   | Configuration                              | Where it happens                                         |
-| ------------------------------- | ------------------------------------------ | -------------------------------------------------------- |
-| Hosted run history and journals | `storage: "farmjs"`                        | Farm Infra stores run state                              |
-| Your existing Redis store       | Explicit Redis storage                     | Your Redis stores run state                              |
-| Hosted wake-ups                 | Runtime key and a reachable deployment URL | Infra calls the app when work is due                     |
-| Approval inbox                  | The same runtime key and URL               | An owner or admin answers in Infra                       |
-| Approvals with your own clock   | `AGENT_UNIT_CLOCK=local`                   | Infra handles approvals; your timers and sweep wake runs |
+| What you need               | Configuration                    | Where it happens                     |
+| --------------------------- | -------------------------------- | ------------------------------------ |
+| Hosted run history          | `storage: "farmjs"`              | Farm Infra stores run state          |
+| Hosted wake-ups             | Runtime key and a deployment URL | Infra calls the app when work is due |
+| Approval inbox              | The same key and URL             | An owner or admin answers in Infra   |
+| Your Redis, Infra approvals | `AGENT_UNIT_CLOCK=local`         | Your timers wake runs                |
 
-Create a project in Farm Infra and a project-scoped API key with `agents:runtime`. Configure these values on the server.
+Create a project in [Farm Infra](https://app.farmjs.dev) and a project-scoped API key with `agents:runtime`, then set these on the server.
 
 ```dotenv
 FARMJS_API_KEY=<project-scoped-runtime-key>
@@ -376,39 +284,11 @@ AGENT_UNIT_URL=https://agents.example.com
 FARMJS_ENVIRONMENT=production
 ```
 
-Use your deployment's reachable HTTPS URL. If the engine is mounted at `/api/agents`, its configured base path is added to the callback routes. The endpoint needs to be reachable through any deployment protection.
+`AGENT_UNIT_URL` is your deployment's public HTTPS URL. The engine's base path is added to the callback routes, and they have to get through any deployment protection. By default, `agent-unit dev` stores runs on your disk and does not contact Infra. To try the hosted path, run the built deployment with the key and URL set. [Storage and runtime configuration](https://github.com/farming-labs/agent-unit/blob/5bb0d40725236bcf436926408c37e79711ad9b7d/README.md#farmjs-storage)
 
-With `storage: "farmjs"` selected explicitly, the key is read when the server runs. For the CLI build, leaving storage unspecified lets the build choose hosted storage when its environment contains the key. Explicit storage makes that choice visible in the code.
+### Answer the refund from the dashboard
 
-Development through `agent-unit dev` uses local storage and does not contact Infra by default. To try the hosted behavior, run the built deployment with the runtime key and URL configured. [Storage and runtime configuration](https://github.com/farming-labs/agent-unit/blob/5bb0d40725236bcf436926408c37e79711ad9b7d/README.md#farmjs-storage)
-
-### Keep Redis and add the approval inbox
-
-This configuration keeps your existing store and disables the hosted clock. The runtime key still enables Infra approvals.
-
-```ts
-// agent-unit.config.ts
-import { defineConfig } from "agent-unit";
-
-export default defineConfig({
-  storage: {
-    driver: "redis",
-    url: process.env.REDIS_URL,
-  },
-});
-```
-
-```dotenv
-AGENT_UNIT_CLOCK=local
-```
-
-Your host needs its own timers or scheduled sweep to recover runs and wake sleeping work. Leave the clock setting unset to use hosted wake-ups where supported.
-
-### Answer the refund in the dashboard
-
-When the refund reaches `run.interrupt`, the pending decision appears under **Agents → Approvals**. An organization owner or admin can approve, reject, add a note, or cancel the waiting run.
-
-Infra sends a signed callback to the deployed app. The engine checks it and resumes the specific pause with an answer shaped like this.
+When the run reaches `run.interrupt`, the question appears under **Agents → Approvals**. An organization owner or admin can approve, reject, add a note, or cancel the run. Infra sends a signed callback to your deployment, and the engine resumes that exact pause with this answer.
 
 ```ts
 {
@@ -418,13 +298,11 @@ Infra sends a signed callback to the deployed app. The engine checks it and resu
 }
 ```
 
-The refund function only needs `approved`. An app that wants to record the reviewer can include `by` and `note` in its decision type.
+The refund agent only reads `approved`. Add `by` and `note` to the decision type if you want them on record. A late answer cannot resume a later pause that has the same name. Keep the signed callback endpoints reachable through your middleware. [Approval callbacks](https://github.com/farming-labs/agent-unit/blob/5bb0d40725236bcf436926408c37e79711ad9b7d/README.md#approve-interrupts-in-farmjs-infra)
 
-If the app has already answered that pause, a late dashboard answer cannot resume a later pause of the same name. Keep the engine's signed callback endpoints reachable through your app's middleware. Authenticate user-facing run and approval requests with your own access rules. [Approval callbacks](https://github.com/farming-labs/agent-unit/blob/5bb0d40725236bcf436926408c37e79711ad9b7d/README.md#approve-interrupts-in-farmjs-infra)
+### Wake the run tomorrow
 
-### Wake a run tomorrow
-
-An agent can park until a reminder is due.
+An agent can also park until a time passes.
 
 ```ts
 await run.sleep("1d");
@@ -433,28 +311,28 @@ await run.step("send-reminder", ({ idempotencyKey }) =>
 );
 ```
 
-Here, `sendReminder` is your app's delivery function. It must use the supplied key to deduplicate delivery.
+`sendReminder` is your delivery function, and it uses the key to send once. With hosted wake-ups, Infra calls your deployment when the run is due and your app runs the agent code. On Node, Bun, and Deno, in-process timers also handle due work, and Cloudflare's Durable Objects runtime uses its own alarms. [Wake-up behavior by host](https://github.com/farming-labs/agent-unit/blob/5bb0d40725236bcf436926408c37e79711ad9b7d/README.md#wake-runs-with-farmjs-infra)
 
-With hosted wake-ups configured, Infra calls the deployed engine when the run is due. The app executes the agent code. On Node, Bun, and Deno, in-process timers also handle scheduled work. Cloudflare's Durable Objects runtime uses its own alarms. [Wake-up behavior by host](https://github.com/farming-labs/agent-unit/blob/5bb0d40725236bcf436926408c37e79711ad9b7d/README.md#wake-runs-with-farmjs-infra)
+### Keep your Redis
 
-<span id="add-the-other-infrastructure-when-the-app-needs-it" className="blog-heading-anchor" />
+An app that already stores runs in Redis can keep them there and still use the approval inbox.
 
-## Add the other infrastructure when the app needs it
+```ts
+// agent-unit.config.ts
+import { defineConfig } from "agent-unit";
 
-The refund flow can use more of Farm Infra as it grows.
+export default defineConfig({
+  storage: { driver: "redis", url: process.env.REDIS_URL },
+});
+```
 
-- **Previews** gives reviewers a temporary public URL for a running local app. The app and tunnel stay running while the link is in use.
-- **Webhooks** can receive provider events, track delivery attempts, and replay a failed delivery. Your app maps a verified provider event to the relevant order or agent event.
-- **Cron jobs** can call a reconciliation endpoint on a schedule.
-- **Analytics** can report requests and tool calls when the app sends telemetry. Connecting an agent runtime key does not automatically instrument every framework's routes.
-
-Choose each service for the work it owns. A refund agent may only need hosted storage and approvals. An existing Redis-backed agent may only need the approval inbox. [Farm Infra](https://app.farmjs.dev) · [Previews](https://farmjs.dev/docs/preview) · [Analytics](https://farmjs.dev/docs/infra-analytics)
+Set `AGENT_UNIT_CLOCK=local` with the same runtime key. Infra then handles approvals only, and your own timers or a scheduled sweep recover runs and wake sleeping work.
 
 <span id="check-the-pause-before-adding-a-real-payment-provider" className="blog-heading-anchor" />
 
-## Check the pause before adding a real payment provider
+## Test the restart before you ship
 
-The engine's test helper can run the TypeScript agent with an in-memory store. This checks both decisions and simulates replacing the engine while an approval is pending, using the same store.
+The engine's test helper runs the agent against an in-memory store. This test parks a run, replaces the engine while the approval is pending, and answers the saved run from the new one.
 
 ```ts
 import assert from "node:assert/strict";
@@ -477,6 +355,23 @@ assert.equal(declined.output.status, "declined");
 restarted.close();
 ```
 
-For production verification, pause a run on the actual deployment, restart it, and answer the saved run ID. Check that the completed lookup is replayed and that the provider receives the same idempotency key if an unfinished refund is retried.
+Then do it for real. Park a run on the deployed app, redeploy, and answer the saved run ID. Check that the lookup replays and that the payment provider sees the same idempotency key if an unfinished refund runs again.
 
-The agent code describes the work. The journal preserves progress. Your chosen host runs it, and Farm Infra supplies the storage, clock, or human decision your app needs.
+<span id="try-it" className="blog-heading-anchor" />
+
+## Try it
+
+Put the refund agent in `agents/refund.ts` and start the engine.
+
+```sh
+npm install agent-unit
+npx agent-unit dev
+```
+
+It serves the agents in `agents/` at `http://localhost:3000`. Send the two requests from earlier, and restart the dev server between them to watch the run continue.
+
+In a Farm app, install `@farm.js/agent` and `agent-unit`, register `agent()`, and move the file to `src/agents/refund.ts`. As the flow grows, Farm Infra's [webhooks](https://farmjs.dev/docs/integrations/webhooks) can deliver payment events to it, [cron jobs](https://farmjs.dev/docs/cron#run-by-farmjs-infra) can call a nightly reconciliation route, and [previews](https://farmjs.dev/docs/preview) let a teammate try it before it ships.
+
+[agent-unit](https://github.com/farming-labs/agent-unit) · [Durable Agents guide](https://farmjs.dev/docs/integrations/agent) · [Example app](https://github.com/farming-labs/farm.js/tree/main/examples/agent) · [Farm Infra](https://app.farmjs.dev)
+
+The agent code says what to do. The journal remembers what already happened. Whichever server is running when the answer arrives picks up from there.

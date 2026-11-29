@@ -228,30 +228,35 @@ export const releasePreviewSections = [
 
 export const durableAgentsPost: BlogPost = {
   href: "/blog/durable-agents",
-  title: "Build durable agents with your framework and Farm Infra",
+  title: "Build durable agents with Farm.js. Wait for a person, resume after a deploy.",
   description:
-    "Keep your agent framework, make work resumable with agent-unit, and choose Farm Infra storage, wake-ups, and approvals.",
+    "Keep your agent framework and your web app. agent-unit saves each finished step, and Farm Infra can store the run, wake it on time, and collect the approval.",
   ...AUTHOR,
   date: "Nov 2026",
   dateTime: "2026-11-27",
   category: "Tutorial",
 };
 
+// Headings renamed in the rewrite keep their original ids so links shared against them still work.
 export const durableAgentsSections = [
-  ["start-with-a-refund-that-waits", "Start with a refund that waits"],
-  ["make-the-real-side-effect-safe-to-repeat", "Make the real side effect safe to repeat"],
-  ["use-your-agent-framework", "Use your agent framework"],
-  ["keep-your-existing-web-app", "Keep your existing web app"],
-  ["how-farm-discovers-your-agents", "How Farm discovers your agents"],
-  ["choose-what-farm-infra-handles", "Choose what Farm Infra handles"],
+  ["why-an-ordinary-agent-loop-loses-the-refund", "The problem"],
+  ["start-with-a-refund-that-waits", "Steps and pauses", "Save each step, pause for the person"],
+  ["make-the-real-side-effect-safe-to-repeat", "Safe to repeat", "Make the refund safe to repeat"],
+  ["use-your-agent-framework", "Your framework", "Keep the agent framework you use"],
+  ["keep-your-existing-web-app", "Your web app", "Mount it in the app you already have"],
+  ["how-farm-discovers-your-agents", "Agents on Farm", "On Farm, a file is an agent"],
+  ["agent-options", "Options", "The options the refund needs"],
   [
-    "add-the-other-infrastructure-when-the-app-needs-it",
-    "Add the other infrastructure when the app needs it",
+    "choose-what-farm-infra-handles",
+    "Farm Infra",
+    "Let Farm Infra hold the run, the clock, and the decision",
   ],
   [
     "check-the-pause-before-adding-a-real-payment-provider",
-    "Check the pause before adding a real payment provider",
+    "Test a restart",
+    "Test the restart before you ship",
   ],
+  ["try-it", "Try it"],
 ] as const satisfies BlogSections;
 
 export const polyrouteBetaPost: BlogPost = {
