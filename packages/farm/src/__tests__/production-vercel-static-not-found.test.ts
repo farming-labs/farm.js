@@ -131,6 +131,47 @@ describe("experimental.staticNotFound on Vercel", () => {
     expect(markdown.headers.get("content-type")).toContain("text/markdown");
   }, 180_000);
 
+  it("sends paths that routes.ts gives API routes outside /api to the server", async () => {
+    const { outputDir, routes, logs } = await buildVercelApp({
+      "src/routes.ts": `import { defineRoutes } from "@farm.js/core";
+export default defineRoutes(({ api }) => [
+  api("/r/[item]", { GET: (request) => Response.json({ item: new URL(request.url).pathname }) }),
+  api("/feed.xml", { GET: () => new Response("<rss />", { headers: { "content-type": "application/xml" } }) }),
+]);`,
+    });
+
+    expect(logs).toContain("📄 Serving the not-found page as a file to missing URLs");
+    for (const pathname of ["/r/button.json", "/r/button.json/", "/feed.xml"]) {
+      expect(routeAfterFilesystem(routes, pathname)?.dest, pathname).toBe("/__nitro");
+    }
+    for (const pathname of ["/r", "/r/a/b", "/feed.xml.bak"]) {
+      expect(routeAfterFilesystem(routes, pathname)?.dest, pathname).toBe("/404.html");
+    }
+
+    const { default: handler } = await import(
+      /* @vite-ignore */ pathToFileURL(
+        path.join(outputDir, "functions", "__nitro.func", "index.mjs"),
+      ).href
+    );
+    const item = await handler.fetch(new Request("https://farm.test/r/button.json"));
+    expect(item.status).toBe(200);
+    expect(await item.json()).toEqual({ item: "/r/button.json" });
+  }, 180_000);
+
+  it("keeps missing URLs on the server when routes.ts gives an API route every path", async () => {
+    const { routes, logs } = await buildVercelApp({
+      "src/routes.ts": `import { defineRoutes } from "@farm.js/core";
+export default defineRoutes(({ api }) => [
+  api("/[...path]", { GET: () => new Response("proxied") }),
+]);`,
+    });
+
+    expect(logs).toContain(
+      "↪ Keeping missing URLs server-handled: experimental.staticNotFound is off because the API route `/[...path]` answers every path",
+    );
+    expect(routes.at(-1)).toEqual({ src: "/(.*)", dest: "/__nitro" });
+  }, 180_000);
+
   it("writes the not-found page below the base path", async () => {
     const { outputDir, routes, logs } = await buildVercelApp(
       {

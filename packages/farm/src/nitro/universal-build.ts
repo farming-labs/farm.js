@@ -14717,6 +14717,8 @@ async function resolveFarmStaticNotFoundPlan(options: {
   root: string;
   preset: string;
   routeManager: RouteManager;
+  /** The paths of the API routes the server matches, file and `routes.ts` ones alike. */
+  apiRoutePaths: Iterable<string>;
   routeRuntimeManifest: FarmRouteRuntimeManifest;
   middlewareRoutes: readonly UniversalMiddlewareRoute[];
   redirectSources: readonly string[];
@@ -14781,6 +14783,18 @@ async function resolveFarmStaticNotFoundPlan(options: {
   }
   for (const image of routeManager.getMetadataImages().values()) {
     routePatterns.add(`${image.pattern === "/" ? "" : image.pattern}/${image.fileName}`);
+  }
+  // File API routes are below the API prefixes, but routes.ts may give one any path.
+  const apiPrefixes = [...prefixPatterns].map(normalizeStaticNotFoundPath);
+  for (const routePath of options.apiRoutePaths) {
+    const pathname = normalizeStaticNotFoundPath(routePath);
+    if (apiPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
+      continue;
+    }
+    if (/^\/\[\[?\.\.\./.test(pathname)) {
+      return { reason: `the API route \`${routePath}\` answers every path` };
+    }
+    routePatterns.add(pathname);
   }
 
   for (const plugin of config.plugins || []) {
@@ -15177,6 +15191,7 @@ async function buildNitroUniversal(
     root,
     preset,
     routeManager,
+    apiRoutePaths: apiRouteManager.getRoutes().keys(),
     routeRuntimeManifest,
     middlewareRoutes,
     redirectSources,
