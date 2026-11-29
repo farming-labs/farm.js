@@ -86,6 +86,11 @@ export function buildFarmVercelRoutes(options: {
   middlewareRoutes?: FarmVercelRoute[];
   canonicalSlashRoutes?: FarmVercelRoute[];
   markdownRoutes?: FarmVercelRoute[];
+  /**
+   * experimental.staticNotFound: routes that send the paths the server answers to it and serve
+   * the built not-found page to every other path, in place of sending everything to the server.
+   */
+  notFoundRoutes?: FarmVercelRoute[];
 }): FarmVercelRoute[] {
   const {
     presetRoutes,
@@ -93,6 +98,7 @@ export function buildFarmVercelRoutes(options: {
     middlewareRoutes = [],
     canonicalSlashRoutes = [],
     markdownRoutes = [],
+    notFoundRoutes,
   } = options;
   const filesystemIndex = presetRoutes.findIndex((route) => route.handle === "filesystem");
   const sourceRoutes = filesystemIndex >= 0 ? presetRoutes.slice(0, filesystemIndex) : [];
@@ -110,10 +116,12 @@ export function buildFarmVercelRoutes(options: {
     createFarmVercelImmutableAssetRoute(),
     { handle: "filesystem" },
     ...runtimeRoutes,
-    {
-      src: "/(.*)",
-      dest: "/__nitro",
-    },
+    ...(notFoundRoutes ?? [
+      {
+        src: "/(.*)",
+        dest: "/__nitro",
+      },
+    ]),
   ];
 }
 
