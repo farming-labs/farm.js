@@ -34,7 +34,8 @@ export type FigureKind =
   | "polyroute"
   | "polyroute-languages"
   | "islands-flight"
-  | "compiler-click";
+  | "compiler-click"
+  | "durable-refund";
 export type IconKey =
   | "stripe"
   | "cloudflare"
@@ -3159,6 +3160,161 @@ const compilerClick: FigureSpec = {
   },
 };
 
+/* ---------- durable agents post: a refund run that outlives its deploy ---------- */
+
+// The post's opening story. A refund run on v12 saves its order lookup and pauses for approval. A
+// deploy replaces v12 before the reviewer answers the next day, and the answer resumes the run on
+// v13, which replays the saved lookup instead of loading the order again and finishes the refund.
+const DA = {
+  start: 0.2,
+  loaded: 0.8,
+  ask: 1.3,
+  surface: 2.0,
+  deploy: 2.7,
+  live: 3.4,
+  answer: 4.3,
+  resume: 5.0,
+  replay: 5.5,
+  done: 6.9,
+};
+const tone = (text: string, color: string) => `<span style="color:${color}">${text}</span>`;
+
+const durableRefund: FigureSpec = {
+  duration: DA.done + PULSE + 0.5,
+  stage: { w: 760, h: 288 },
+  label:
+    "A refund run on app v12 saves its order lookup to run storage and pauses, and the request waits in Approvals. A deploy replaces v12 with v13. The next day a reviewer approves, Infra sends a signed callback, and v13 resumes the run: it replays the saved lookup and refunds the order",
+  panels: [
+    { id: "v12", x: 16, y: 16, w: 212, h: 112, title: "App v12" },
+    { id: "store", x: 268, y: 16, w: 220, h: 112, title: "Run storage" },
+    { id: "approvals", x: 528, y: 16, w: 216, h: 112, title: "Approvals" },
+    { id: "deploy", x: 16, y: 160, w: 212, h: 112, title: "Deploy" },
+    { id: "v13", x: 268, y: 160, w: 220, h: 112, title: "App v13" },
+    { id: "callback", x: 528, y: 160, w: 216, h: 112, title: "Infra callback" },
+  ],
+  wires: {
+    save: [
+      [228, 72],
+      [268, 72],
+    ],
+    ask: [
+      [488, 72],
+      [528, 72],
+    ],
+    stop: [
+      [122, 160],
+      [122, 128],
+    ],
+    ship: [
+      [228, 216],
+      [268, 216],
+    ],
+    answer: [
+      [636, 128],
+      [636, 160],
+    ],
+    resume: [
+      [528, 216],
+      [488, 216],
+    ],
+    replay: [
+      [378, 128],
+      [378, 160],
+    ],
+  },
+  frame: (t) => {
+    const at = (beat: number) => beat + PULSE;
+    const live = at(DA.live);
+    const answered = at(DA.resume);
+    const stored = hotAfter(t, [DA.loaded, DA.ask, DA.done]);
+    return {
+      slots: {
+        v12:
+          pageRow(
+            "load-order",
+            t < DA.loaded ? spinner(t) : "$36.00",
+            t < DA.loaded ? GREY : GREEN,
+            t,
+            DA.start,
+          ) +
+          pageRow("approve-refund", "waiting", AMBER, t, DA.ask) +
+          maSub("process exited", t, live, GREY),
+        "v12:meta":
+          t < DA.start
+            ? ""
+            : t < DA.ask
+              ? "running"
+              : t < live
+                ? tone("interrupted", AMBER)
+                : tone("exited", GREY),
+        store:
+          pageRow("load-order", "saved", GREEN, t, at(DA.loaded)) +
+          pageRow(
+            "approve-refund",
+            t < answered ? "pending" : "answered",
+            t < answered ? AMBER : GREEN,
+            t,
+            at(DA.ask),
+          ) +
+          pageRow("refund-order", "saved", GREEN, t, at(DA.done)),
+        "store:meta": t < at(DA.loaded) ? "" : "run_7f3",
+        approvals:
+          maSub("Refund $36.00", t, at(DA.surface), "#ededed") +
+          maSub("bag-order-123", t, at(DA.surface) + 0.15, GREY) +
+          until(t, at(DA.surface) + 0.3, DA.answer, "waiting", "approved &middot; Maya"),
+        "approvals:meta": t < at(DA.surface) ? "" : t < DA.answer ? "Thu 16:40" : "Fri 09:12",
+        deploy:
+          maSub("git push", t, DA.deploy, GREY) +
+          until(t, DA.deploy + 0.15, DA.live, `building ${spinner(t)}`, "v13 is live") +
+          maSub("replaces v12", t, DA.live + 0.15, GREY),
+        "deploy:meta": "",
+        v13:
+          pageRow("load-order", "replayed", GREY, t, at(DA.replay)) +
+          pageRow("approve-refund", "approved", GREEN, t, at(DA.replay) + 0.2) +
+          pageRow(
+            "refund-order",
+            t < DA.done ? spinner(t) : "refunded",
+            t < DA.done ? GREY : GREEN,
+            t,
+            at(DA.replay) + 0.45,
+          ),
+        "v13:meta":
+          t < live
+            ? ""
+            : t < answered
+              ? "ready"
+              : t < at(DA.done)
+                ? "resumed"
+                : tone("completed", GREEN),
+        callback:
+          maSub("resume run_7f3", t, at(DA.answer)) +
+          maSub('{"approved": true}', t, at(DA.answer) + 0.15, GREY) +
+          maSub("signature verified", t, at(DA.answer) + 0.3, GREEN),
+        "callback:meta": t < at(DA.answer) ? "" : "signed",
+      },
+      wires: {
+        save: wire(t, 0.4, [[DA.loaded], [DA.ask]]),
+        ask: wire(t, DA.surface - 0.4, [[DA.surface]]),
+        stop: wire(t, DA.live - 0.4, [[DA.live]]),
+        ship: wire(t, DA.live - 0.35, [[DA.live]]),
+        answer: wire(t, DA.answer - 0.4, [[DA.answer]]),
+        resume: wire(t, DA.resume - 0.4, [[DA.resume]]),
+        replay: wire(t, DA.replay - 0.4, [[DA.replay], [DA.done, false]]),
+      },
+      states: {
+        v12: t >= live ? "dim" : during(t, DA.start, at(DA.ask)),
+        store: stored ? "hot" : during(t, DA.replay, at(DA.replay)),
+        approvals:
+          during(t, at(DA.surface), at(DA.surface) + 0.6) ??
+          during(t, DA.answer - 0.2, DA.answer + 0.4),
+        deploy: during(t, DA.deploy, live),
+        callback: during(t, at(DA.answer), answered),
+        v13: t < live ? "dim" : during(t, answered, at(DA.done)),
+      },
+    };
+  },
+};
+
 export const FIGURES: Record<FigureKind, FigureSpec> = {
   integration,
   agents,
@@ -3190,6 +3346,7 @@ export const FIGURES: Record<FigureKind, FigureSpec> = {
   "polyroute-languages": polyrouteLanguages,
   "islands-flight": islandsFlight,
   "compiler-click": compilerClick,
+  "durable-refund": durableRefund,
 };
 
 // Build above request, in the order they happen; the rail is the build mounting the Go handler.

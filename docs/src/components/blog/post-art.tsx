@@ -52,12 +52,12 @@ export const POST_ART: Record<string, PostArt> = {
     ),
     header: (
       <div className="blog-post-artwork">
-        <BlogFigure fit kind="agent-layers" />
+        <BlogFigure fit kind="durable-refund" />
       </div>
     ),
     card: (
       <div className="blog-post-artwork">
-        <BlogFigure fit kind="agent-layers" />
+        <BlogFigure fit kind="durable-refund" />
       </div>
     ),
   },
