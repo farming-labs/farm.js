@@ -240,6 +240,7 @@ import {
   getFarmDeploymentMismatch,
   withFarmDeploymentResponse,
 } from "./deployment";
+import { _withFarmResponseHeaders } from "./owned-response";
 import { getPublicFarmImageConfig, resolveFarmImageConfig } from "./image-config";
 import { farmImageImportsPlugin } from "./image-vite";
 import { farmFontImportsPlugin, isFarmLayoutModule } from "./font-vite";
@@ -3825,15 +3826,25 @@ export function farmPlugin(
                     await docsResponse.body?.cancel();
                     return createFarmDeploymentMismatchResponse(deploymentMismatch);
                   }
-                  return withFarmDeploymentResponse(
+                  // The docs engine answers this URL with Markdown for an Accept that asks for
+                  // it, so a shared cache keys the page on Accept, as in production.
+                  const page = _withFarmResponseHeaders(
                     await wrapFarmDocsResponseWithLayouts(docsRequest, docsResponse),
-                    farmConfig.deploymentId,
-                    {
-                      setCookie: request.method.toUpperCase() === "GET",
-                      cookiePath: farmConfig.basePath || "/",
-                      secureCookie: new URL(request.url).protocol === "https:",
+                    (headers) => {
+                      const vary = (headers.get("Vary") ?? "")
+                        .split(",")
+                        .map((value) => value.trim())
+                        .filter(Boolean);
+                      if (!vary.some((value) => value.toLowerCase() === "accept")) {
+                        headers.set("Vary", [...vary, "Accept"].join(", "));
+                      }
                     },
                   );
+                  return withFarmDeploymentResponse(page, farmConfig.deploymentId, {
+                    setCookie: request.method.toUpperCase() === "GET",
+                    cookiePath: farmConfig.basePath || "/",
+                    secureCookie: new URL(request.url).protocol === "https:",
+                  });
                 },
                 {
                   kind: "docs",
