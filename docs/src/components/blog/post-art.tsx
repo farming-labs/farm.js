@@ -52,12 +52,12 @@ export const POST_ART: Record<string, PostArt> = {
     ),
     header: (
       <div className="blog-post-artwork">
-        <BlogFigure fit kind="agent-layers" />
+        <BlogFigure fit kind="durable-refund" />
       </div>
     ),
     card: (
       <div className="blog-post-artwork">
-        <BlogFigure fit kind="agent-layers" />
+        <BlogFigure fit kind="durable-refund" />
       </div>
     ),
   },
@@ -150,7 +150,7 @@ export const POST_ART: Record<string, PostArt> = {
   [nativeInternalsPost.href]: {
     heading: (
       <>
-        How Farm draws a page natively, <span>and when it bails out.</span>
+        How Farm.js draws a page natively, <span>and when it bails out.</span>
       </>
     ),
     header: (
