@@ -107,7 +107,7 @@ export const nativeSections = [
 
 export const nativeInternalsPost: BlogPost = {
   href: "/blog/native-internals",
-  title: "How Farm draws a page natively, and when it bails out",
+  title: "How Farm.js draws a page natively, and when it bails out",
   description:
     "The server reads page.tsx into a tree of native views, three layers of bailout fall back to the web page, and why it is not React Native's old bridge.",
   ...AUTHOR,

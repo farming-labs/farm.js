@@ -150,7 +150,7 @@ export const POST_ART: Record<string, PostArt> = {
   [nativeInternalsPost.href]: {
     heading: (
       <>
-        How Farm draws a page natively, <span>and when it bails out.</span>
+        How Farm.js draws a page natively, <span>and when it bails out.</span>
       </>
     ),
     header: (
