@@ -20,6 +20,8 @@ let snapshot: SnapshotEntries | undefined;
 let base: SnapshotEntries | undefined;
 // Entries of the active snapshot that only hold for the current plan (a file that was missing).
 let volatile: Array<[scope: string, key: string]> | undefined;
+// The stats of the files the active plan checked for edits, by path: null for a missing file.
+let planStats: Map<string, fs.Stats | null> | undefined;
 
 // The source files read while `traceFarmSourceReads` runs, so a result can say what it depends on.
 let trace: Set<string> | undefined;
@@ -59,12 +61,27 @@ export function isNormalizedPosixPath(file: string): boolean {
 
 /** @internal A file's size and mtime, or `"missing"`: what tells an edit apart between two reads. */
 export function getFarmSourceStamp(file: string): string {
+  const stat = statFarmSourceFile(file);
+  return stat ? `${stat.mtimeMs}:${stat.size}` : "missing";
+}
+
+/**
+ * @internal `fs.statSync(file)`, or null when it cannot be read. While a plan runs, each file is
+ * stat'ed once: the snapshot checks every file it holds for edits, and the package cache checks
+ * the same package files again before it reuses their inspections. Nothing edits a package
+ * while a synchronous plan runs.
+ */
+export function statFarmSourceFile(file: string): fs.Stats | null {
+  const known = planStats?.get(file);
+  if (known !== undefined) return known;
+  let stat: fs.Stats | null;
   try {
-    const stat = fs.statSync(file);
-    return `${stat.mtimeMs}:${stat.size}`;
+    stat = fs.statSync(file, { throwIfNoEntry: false }) ?? null;
   } catch {
-    return "missing";
+    stat = null;
   }
+  planStats?.set(file, stat);
+  return stat;
 }
 
 /**
@@ -148,12 +165,15 @@ export function withFarmSourceSnapshot<T>(operation: () => T, store?: FarmSource
   const entries = store?.entries ?? new Map();
   snapshot = entries;
   volatile = [];
+  planStats = new Map();
   try {
     return operation();
   } finally {
     for (const [scope, key] of volatile) entries.get(scope)?.delete(key);
     snapshot = undefined;
     volatile = undefined;
+    // The plan writes client references, so the stamps of the files it read are taken afresh.
+    planStats = undefined;
     store?.stamp();
   }
 }

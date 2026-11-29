@@ -561,6 +561,37 @@ describe("incremental dev replans", () => {
     });
   });
 
+  it("stats each package file once when an edit replans", async () => {
+    const { root, cacheFile } = createProject();
+    const config = await resolveConfig({ root, srcDir: "src" }, "development");
+    const routeManager = new RouteManager(config);
+    await routeManager.discoverRoutes();
+    routeManager.trackSourceChanges();
+    routeManager.usePackageClientBoundaryCacheFile(cacheFile);
+    const planned = routeManager.generateClientManifest(root);
+
+    // The layout's toolbar imports ui-kit, so its plan asks the package cache again.
+    const toolbar = path.join(root, "src", "components", "toolbar.tsx");
+    fs.writeFileSync(toolbar, `${fs.readFileSync(toolbar, "utf8")}// edited\n`);
+    routeManager.noteSourceChange(toolbar, "update");
+    const stats: string[] = [];
+    const statSync = fs.statSync;
+    vi.spyOn(fs, "statSync").mockImplementation(((file: fs.PathLike, ...rest: []) => {
+      stats.push(String(file));
+      return statSync.call(fs, file, ...rest);
+    }) as typeof fs.statSync);
+    const replanned = routeManager.regenerateClientManifest(root);
+    vi.restoreAllMocks();
+    expect(replanned).toEqual(planned);
+    // The replan checks package files for edits, and the package cache checks them again before
+    // it reuses their inspections.
+    const packageStats = stats.filter((file) =>
+      file.includes(`${path.sep}node_modules${path.sep}`),
+    );
+    expect(packageStats).toContain(path.join(root, "node_modules", "ui-kit", "dist", "button.js"));
+    expect(packageStats.length).toBe(new Set(packageStats).size);
+  });
+
   it("replans every route module after a source file is added", async () => {
     const { root, routeManager, fresh } = await plannedProject();
     const added = path.join(root, "src", "components", "added.tsx");

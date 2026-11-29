@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isFarmIslandStrategy, type FarmIslandStrategy } from "../island";
 import { FARM_VERSION } from "../version";
+import { statFarmSourceFile } from "./source-snapshot";
 
 /** The client-boundary facts of one package entry graph. */
 export interface PackageClientBoundaryResult {
@@ -95,13 +96,9 @@ export class PackageInspectionTrace {
 
 function stampPackagePath(target: string, kind: "file" | "directory"): PathStamp | undefined {
   if (!`${target}${path.sep}`.includes(NODE_MODULES_SEGMENT)) return undefined;
-  try {
-    const stat = fs.statSync(target, { throwIfNoEntry: false });
-    if (!stat || (kind === "file" ? !stat.isFile() : !stat.isDirectory())) return undefined;
-    return [target, stat.size, stat.mtimeMs, stat.ctimeMs];
-  } catch {
-    return undefined;
-  }
+  const stat = statFarmSourceFile(target);
+  if (!stat || (kind === "file" ? !stat.isFile() : !stat.isDirectory())) return undefined;
+  return [target, stat.size, stat.mtimeMs, stat.ctimeMs];
 }
 
 /**
