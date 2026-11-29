@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "async_hooks";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -22,7 +23,7 @@ import {
   withFarmSourceSnapshotOf,
 } from "../utils/source-snapshot";
 import { isFarmPackageClientExport } from "../islands-react-server-exports";
-import { farmIslandContainersPlugin } from "../vite";
+import { farmIslandContainersPlugin, farmPlugin } from "../vite";
 import {
   dropLatestPackageClientBoundaryCache,
   runWithPackageClientBoundaryCacheFile,
@@ -426,6 +427,43 @@ describe("package client-boundary cache", () => {
     const { reads } = countPackageReads();
     expect(files.map(transform)).toEqual(expected);
     expect(reads).toEqual([]);
+  });
+
+  it("gives a build's transforms the build's inspections, though Rolldown runs them outside it", async () => {
+    const { root, cacheFile } = createProject();
+    const experimental = { serverComponents: { mode: "islands" as const } };
+    const transformer = (plugins: unknown[]) => {
+      const plugin = farmIslandContainersPlugin({ root, experimental });
+      (plugin.configResolved as (config: unknown) => void)({ root, plugins });
+      return (file: string) =>
+        (plugin.transform as (code: string, id: string) => unknown)(
+          fs.readFileSync(file, "utf8"),
+          file,
+        );
+    };
+    // Both import `ui-kit` and `ui-kit/extra`.
+    const files = ["src/components/toolbar.tsx", "src/app/docs/page.tsx"].map((file) =>
+      path.join(root, file),
+    );
+    const expected = files.map(transformer([]));
+
+    // Rolldown calls a build's plugin hooks from native code, in no async context of the build.
+    const outsideBuild = AsyncLocalStorage.snapshot();
+    const transformed = await withPackageClientBoundaryCache(async () => {
+      usePackageClientBoundaryCacheFile(cacheFile);
+      const transform = transformer([farmPlugin({ root, experimental })]);
+      const { reads } = countPackageReads();
+      return files.map((file) => {
+        const before = reads.length;
+        const code = outsideBuild(() => transform(file));
+        return { code, readPackageFiles: reads.length > before };
+      });
+    });
+    expect(transformed.map(({ code }) => code)).toEqual(expected);
+    // The second module reads none of the packages the first one's inspections read.
+    expect(transformed.map(({ readPackageFiles }) => readPackageFiles)).toEqual([true, false]);
+    // And the next build starts from them.
+    expect(Object.keys(JSON.parse(fs.readFileSync(cacheFile, "utf8")).entries)).not.toEqual([]);
   });
 });
 
