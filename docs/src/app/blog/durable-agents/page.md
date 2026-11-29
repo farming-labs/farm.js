@@ -2,6 +2,7 @@
 title: "Build durable agents with your framework and Farm Infra"
 description: "Keep your agent framework, make work resumable with agent-unit, and choose Farm Infra storage, wake-ups, and approvals."
 ---
+export const dynamic = "force-static";
 
 # Build durable agents with your framework and Farm Infra
 
