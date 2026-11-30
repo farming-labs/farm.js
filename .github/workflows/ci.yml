@@ -821,7 +821,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        react-version: [18.3.1, 19.3.1]
+        react-version: [18.3.1, 19.2.8]
 
     steps:
       - name: Checkout
@@ -842,7 +842,7 @@ jobs:
         run: pnpm --filter @farm.js/react build
 
       - name: Verify compiler runtime size budget
-        if: matrix.react-version == '19.3.1'
+        if: matrix.react-version == '19.2.8'
         run: pnpm --filter @farm.js/react test:runtime-size
 
       - name: Verify packaged renderer
