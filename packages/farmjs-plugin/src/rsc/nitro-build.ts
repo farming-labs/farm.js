@@ -451,14 +451,15 @@ function patchRscServerBundles(
       const start = manifestContent.indexOf("{");
       const end = manifestContent.lastIndexOf("}") + 1;
       if (start >= 0 && end > start) {
+        // @vitejs/plugin-rsc records the client entry's URL. Its SSR code builds the bootstrap
+        // script, `import(<url>)`, from that URL at runtime.
         const manifest = JSON.parse(manifestContent.slice(start, end)) as {
-          bootstrapScriptContent?: string;
+          clientEntryUrl?: unknown;
         };
-        bootstrapScriptContent = manifest.bootstrapScriptContent || "";
-        const importMatch = bootstrapScriptContent.match(
-          /^import\s*\(\s*["']([^"']+)["']\s*\)\s*$/,
-        );
-        if (importMatch) clientEntryHref = importMatch[1];
+        if (typeof manifest.clientEntryUrl === "string") {
+          clientEntryHref = manifest.clientEntryUrl;
+          bootstrapScriptContent = `import(${JSON.stringify(clientEntryHref)})`;
+        }
       }
     } catch {
       // ignore
@@ -467,20 +468,6 @@ function patchRscServerBundles(
   const fullBootstrap = bootstrapScriptContent
     ? RSC_CALL_SERVER_PLACEHOLDER + bootstrapScriptContent
     : "";
-  // Patch manifest so production SSR gets bootstrap with __viteRscCallServer placeholder (SSR reads assetsManifest.bootstrapScriptContent)
-  if (fullBootstrap && existsSync(manifestPath)) {
-    try {
-      let manifestCode = readFileSync(manifestPath, "utf-8");
-      const escaped = JSON.stringify(bootstrapScriptContent);
-      const escapedFull = JSON.stringify(fullBootstrap);
-      if (manifestCode.includes(escaped) && escaped !== escapedFull) {
-        manifestCode = manifestCode.replace(escaped, escapedFull);
-        writeFileSync(manifestPath, manifestCode, "utf-8");
-      }
-    } catch {
-      // ignore
-    }
-  }
   const assetsDirName = assetsDir ?? "assets";
   const assetsRoot = path.join(publicDir, assetsDirName);
   let clientCssHref = "";

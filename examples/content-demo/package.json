@@ -11,8 +11,8 @@
   "dependencies": {
     "@farm.js/content": "workspace:*",
     "@farm.js/core": "workspace:*",
-    "react": "19.2.8",
-    "react-dom": "19.2.8",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
