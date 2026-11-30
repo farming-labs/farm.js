@@ -57,6 +57,27 @@ describe("moveVercelOutputPath", () => {
     await expect(fs.stat(src)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("merges into an existing directory when rename fails with EEXIST", async () => {
+    // Linux may report a non-empty destination directory as EEXIST rather than ENOTEMPTY.
+    const { src, dest } = await createFixture();
+    await fs.mkdir(dest, { recursive: true });
+    await fs.writeFile(path.join(dest, "sharp.mjs"), "export default 2;\n");
+    const fsWithExistingDestination = {
+      ...fs,
+      rename: async () => {
+        throw Object.assign(new Error("EEXIST: file already exists, rename"), {
+          code: "EEXIST",
+        });
+      },
+    } as unknown as typeof fs;
+
+    await moveVercelOutputPath(src, dest, fsWithExistingDestination);
+
+    await expect(fs.readFile(path.join(dest, "entry.mjs"), "utf8")).resolves.toContain("default 1");
+    await expect(fs.readFile(path.join(dest, "sharp.mjs"), "utf8")).resolves.toContain("default 2");
+    await expect(fs.stat(src)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("rethrows errors the fallback cannot help with", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-vercel-output-"));
     temporaryRoots.add(root);
