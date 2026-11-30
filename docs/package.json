@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "pnpm --filter @farm.js/core build && pnpm --filter @farm.js/cli build && pnpm --filter @farm.js/devtools build && pnpm --filter @farm.js/webmcp build:runtime && pnpm run prisma:generate && farm dev",
-    "build": "sh scripts/build-packages.sh && NODE_OPTIONS=--max-old-space-size=6144 farm build && pnpm run check:vercel && pnpm run cron:sync",
+    "build": "sh scripts/build-packages.sh && NODE_OPTIONS=--max-old-space-size=6144 farm build && node scripts/check-vercel-runtime.mjs && node scripts/sync-cron.mjs",
     "check:vercel": "node scripts/check-vercel-runtime.mjs",
     "cron:sync": "node scripts/sync-cron.mjs",
     "preview": "farm preview",
