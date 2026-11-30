@@ -284,6 +284,49 @@ describe("Vercel route runtime output", () => {
     ]);
   });
 
+  // Windows junctions always store an absolute target, so only POSIX links can be relative.
+  it.runIf(process.platform !== "win32")(
+    "keeps a traced package's relative link inside each copied function",
+    async () => {
+      const root = createTempDir();
+      const outputDir = path.join(root, ".vercel/output");
+      const baseFunction = path.join(outputDir, "functions/__nitro.func");
+      // Nitro's tracer writes a package with two versions under .nf3 and links it by name.
+      const traced = path.join(baseFunction, "node_modules/.nf3/pkg@2.0.0");
+      fs.mkdirSync(traced, { recursive: true });
+      fs.writeFileSync(path.join(traced, "index.js"), "module.exports = 2;\n");
+      fs.symlinkSync(path.join(".nf3", "pkg@2.0.0"), path.join(baseFunction, "node_modules/pkg"));
+      fs.writeFileSync(
+        path.join(baseFunction, ".vc-config.json"),
+        JSON.stringify({ runtime: "nodejs22.x", handler: "index.mjs", launcherType: "Nodejs" }),
+      );
+
+      await createFarmVercelRouteRuntimeFunctions(
+        outputDir,
+        {
+          version: 1,
+          routes: [
+            {
+              kind: "api",
+              pattern: "/api/slow",
+              rendering: "dynamic",
+              runtime: "node",
+              maxDuration: 60,
+            },
+          ],
+        },
+        fsPromises,
+      );
+
+      const copy = path.join(outputDir, "functions/__farm_runtime_1.func");
+      const link = path.join(copy, "node_modules/pkg");
+      expect(fs.readlinkSync(link)).toBe(path.join(".nf3", "pkg@2.0.0"));
+      expect(fs.realpathSync(link)).toBe(
+        fs.realpathSync(path.join(copy, "node_modules/.nf3/pkg@2.0.0")),
+      );
+    },
+  );
+
   it("converts static, dynamic, and catch-all Farm patterns", () => {
     expect(farmRoutePatternToVercelSource("/")).toBe("/");
     expect(farmRoutePatternToVercelSource("/products/[id]")).toBe("/products/([^/]+)");

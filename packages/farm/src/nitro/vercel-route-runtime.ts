@@ -1,3 +1,4 @@
+import { constants as fsConstants } from "fs";
 import path from "path";
 import {
   createFarmRouteRuntimeKey,
@@ -62,7 +63,15 @@ export async function createFarmVercelRouteRuntimeFunctions(
     groupIndex += 1;
     const functionName = `__farm_runtime_${groupIndex}`;
     const functionDir = path.join(functionsDir, `${functionName}.func`);
-    await fs.cp(baseFunctionDir, functionDir, { recursive: true, force: true });
+    // Copy the way Nitro's vercel.functionRules does. Nitro's tracer links a package with two
+    // versions by a relative symlink, which must stay relative so the copy resolves its own
+    // node_modules once deployed; files are cloned where the filesystem supports it.
+    await fs.cp(baseFunctionDir, functionDir, {
+      recursive: true,
+      force: true,
+      verbatimSymlinks: true,
+      mode: fsConstants.COPYFILE_FICLONE,
+    });
     await configureVercelFunction(functionDir, group.config, fs);
     destinations.set(key, `/${functionName}`);
   }
