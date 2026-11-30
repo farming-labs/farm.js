@@ -219,6 +219,39 @@ export function memoizeInFarmSourceSnapshot<T>(
   return result;
 }
 
+/**
+ * @internal Whether `directory` has a `node_modules` entry, checked once per plan. A package lookup
+ * walks up from each importer's directory, and most directories on the way (every route's folder)
+ * have none, so one check answers every package and every importer below it.
+ */
+export function hasFarmNodeModulesDirectory(directory: string): boolean {
+  return memoizeInFarmSourceSnapshot(
+    "node-modules-directory",
+    farmSourceSnapshotPathKey(directory),
+    () => fs.existsSync(path.join(directory, "node_modules")),
+    () => false,
+  );
+}
+
+/**
+ * @internal A `package.json`, read and parsed once per plan however many importers resolve the
+ * package; null when it is missing or not JSON. Callers share the object and must not change it.
+ */
+export function readFarmPackageManifest(file: string): Record<string, any> | null {
+  return memoizeInFarmSourceSnapshot(
+    "package-manifest",
+    farmSourceSnapshotPathKey(file),
+    () => {
+      try {
+        return JSON.parse(fs.readFileSync(file, "utf8"));
+      } catch {
+        return null;
+      }
+    },
+    () => false,
+  );
+}
+
 /** @internal Reports a source file an analysis read to the active trace. */
 export function noteFarmSourceRead(file: string): void {
   trace?.add(file);

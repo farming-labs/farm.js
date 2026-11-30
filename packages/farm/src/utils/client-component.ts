@@ -40,9 +40,11 @@ import { getFarmProjectSourceDir } from "./source-dir";
 import {
   farmSourceSnapshotPathKey,
   getFarmSourceStamp,
+  hasFarmNodeModulesDirectory,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
   noteFarmSourceReads,
+  readFarmPackageManifest,
 } from "./source-snapshot";
 
 export {
@@ -2576,6 +2578,17 @@ function matchProjectImportAlias(alias: ProjectImportAlias, specifier: string): 
 }
 
 function getProjectImportAliases(projectRoot: string): ProjectImportAlias[] {
+  // Each bare import a plan resolves asks for the aliases; the config files' stamps are checked
+  // once per plan.
+  return memoizeInFarmSourceSnapshot(
+    "project-aliases",
+    farmSourceSnapshotPathKey(projectRoot),
+    () => readProjectImportAliases(projectRoot),
+    () => false,
+  );
+}
+
+function readProjectImportAliases(projectRoot: string): ProjectImportAlias[] {
   const sourceDir = getFarmProjectSourceDir(projectRoot);
   const cached = projectImportAliasCache.get(projectRoot);
   const dependencies = new Set(
@@ -2683,7 +2696,7 @@ function readTsconfigPaths(
 }
 
 function readPackageImportAliases(projectRoot: string): ProjectImportAlias[] {
-  const imports = readPackageJson(path.join(projectRoot, "package.json"))?.imports;
+  const imports = readFarmPackageManifest(path.join(projectRoot, "package.json"))?.imports;
   if (!imports || typeof imports !== "object") return [];
   return Object.entries(imports as Record<string, unknown>).flatMap(([pattern, value]) => {
     const target = resolveConditionalExportTarget(value);
@@ -2772,7 +2785,7 @@ function resolvePackageModuleSourcePath(
   if (!packageDirectory) return null;
 
   const packageJsonPath = path.join(packageDirectory, "package.json");
-  const packageJson = readPackageJson(packageJsonPath);
+  const packageJson = readFarmPackageManifest(packageJsonPath);
   const exportKey = packageSubpath ? `./${packageSubpath}` : ".";
   const exportTarget = resolvePackageExport(packageJson?.exports, exportKey);
   const candidates = new Set<string>();
@@ -2816,20 +2829,13 @@ function findPackageDirectory(
   }
 
   for (const searchRoot of searchRoots) {
+    if (!hasFarmNodeModulesDirectory(searchRoot)) continue;
     const packageDirectory = path.join(searchRoot, "node_modules", packageName);
     if (fs.existsSync(path.join(packageDirectory, "package.json"))) {
       return packageDirectory;
     }
   }
   return null;
-}
-
-function readPackageJson(packageJsonPath: string): Record<string, any> | null {
-  try {
-    return JSON.parse(fs.readFileSync(packageJsonPath, "utf8"));
-  } catch {
-    return null;
-  }
 }
 
 function resolvePackageExport(exportsField: unknown, exportKey: string): string | null {
