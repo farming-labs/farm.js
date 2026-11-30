@@ -126,6 +126,11 @@ export default defineConfig({
   deploy: {
     target: "vercel",
   },
+  experimental: {
+    // A URL nothing answers gets the not-found page as a file instead of a function run. The
+    // docs adapter lists the paths it answers, so docs URLs still reach the server.
+    staticNotFound: true,
+  },
   // Route-local schedules (`cronRoute(..., { schedule })`) run on Farm.js Infra; after a
   // production deploy, `farm cron sync --url https://farmjs.dev --apply` registers them.
   cron: { provider: "farmjs" },
