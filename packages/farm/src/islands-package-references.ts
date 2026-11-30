@@ -16,7 +16,11 @@ import {
   listFarmModuleExports,
   listFarmPackageExports,
 } from "./islands-react-server-exports";
-import { farmSourceSnapshotPathKey, memoizeInFarmSourceSnapshot } from "./utils/source-snapshot";
+import {
+  farmSourceSnapshotPathKey,
+  hasFarmNodeModulesDirectory,
+  memoizeInFarmSourceSnapshot,
+} from "./utils/source-snapshot";
 
 type AstNode = Record<string, any>;
 
@@ -271,7 +275,7 @@ function packageLookup(
     `${farmSourceSnapshotPathKey(directory)}\0${packageName}`,
     () => {
       for (let current = directory; ; current = path.dirname(current)) {
-        if (path.basename(current) !== "node_modules") {
+        if (path.basename(current) !== "node_modules" && hasFarmNodeModulesDirectory(current)) {
           const candidate = path.join(current, "node_modules", packageName);
           try {
             return { from: current, real: fs.realpathSync(candidate) };

@@ -18,8 +18,10 @@ import { parseSync } from "rolldown/utils";
 import { FARM_VERSION } from "./version";
 import {
   farmSourceSnapshotPathKey,
+  hasFarmNodeModulesDirectory,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
+  readFarmPackageManifest,
 } from "./utils/source-snapshot";
 
 type AstNode = Record<string, any>;
@@ -66,7 +68,12 @@ function findPackageDirectory(importer: string, name: string): string | null {
     () => {
       for (let current = start; ; current = path.dirname(current)) {
         const directory = path.join(current, "node_modules", name);
-        if (fs.existsSync(path.join(directory, "package.json"))) return fs.realpathSync(directory);
+        if (
+          hasFarmNodeModulesDirectory(current) &&
+          fs.existsSync(path.join(directory, "package.json"))
+        ) {
+          return fs.realpathSync(directory);
+        }
         if (path.dirname(current) === current) return null;
       }
     },
@@ -224,7 +231,8 @@ export function resolveFarmPackageDefaultEntry(
   const directory = findPackageDirectory(importer, parsed.name);
   if (!directory) return null;
   try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
+    const manifest = readFarmPackageManifest(path.join(directory, "package.json"));
+    if (manifest === null) return null;
     const target =
       pickTarget(exportEntry(manifest.exports, parsed.subpath), conditions) ??
       (!parsed.subpath ? (manifest.module ?? manifest.main ?? "index.js") : parsed.subpath);

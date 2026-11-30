@@ -8,6 +8,7 @@ import {
   getClientModuleMetadata,
   getMarkdownPageHydrationPlan,
   isFarmPackageClientBoundary,
+  resolveImportedModule,
   withFarmSourceSnapshot,
 } from "../utils/client-component";
 import { resolveConfig } from "../config";
@@ -1182,6 +1183,64 @@ describe("source snapshot", () => {
     expect(reads.filter((file) => file.startsWith(path.join(root, "src/ui")))).toEqual([]);
     expect(reads).toContain(path.join(root, "src/app/b/page.tsx"));
     expect(size()).toBe(filled);
+  });
+
+  it("checks each folder's node_modules, a package.json and the alias config once per plan", () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "farm-plan-lookups-")));
+    tempDirs.push(root);
+    const pages = Array.from({ length: 10 }, (_, index) =>
+      path.join(root, `src/app/page-${index}/page.tsx`),
+    );
+    writeFiles(root, {
+      "package.json": '{"name":"app"}',
+      "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "@ui/*": ["./src/ui/*"] } } }),
+      "src/ui/button.tsx": "export const Button = () => null;\n",
+      "src/ui2/button.tsx": "export const Button = () => null;\n",
+      "node_modules/kit/package.json": JSON.stringify({
+        name: "kit",
+        exports: { "./a": "./a.js", "./b": "./b.js" },
+      }),
+      "node_modules/kit/a.js": "export const a = 1;\n",
+      "node_modules/kit/b.js": "export const b = 1;\n",
+      ...Object.fromEntries(pages.map((page) => [path.relative(root, page), ""])),
+    });
+    const store = new FarmSourceSnapshotStore();
+    const plan = () =>
+      withFarmSourceSnapshot(
+        () =>
+          pages.map((page) =>
+            ["kit/a", "kit/b", "@ui/button"].map(
+              (specifier) => resolveImportedModule(page, specifier, root).path,
+            ),
+          ),
+        store,
+      );
+    const exists = vi.spyOn(fs, "existsSync");
+    const stat = vi.spyOn(fs, "statSync");
+    const read = vi.spyOn(fs, "readFileSync");
+    const calls = (spy: { mock: { calls: unknown[][] } }, file: string) =>
+      spy.mock.calls.filter(([target]) => target === file).length;
+
+    const ui = (directory: string) => path.join(root, directory, "button.tsx");
+    const kit = (file: string) => path.join(root, "node_modules/kit", file);
+    expect(plan()).toEqual(pages.map(() => [kit("a.js"), kit("b.js"), ui("src/ui")]));
+    // Ten route folders resolve the package twice each: every folder on the way up is asked once.
+    const inApp = exists.mock.calls.filter(
+      ([target]) => typeof target === "string" && target.startsWith(path.join(root, "src/app")),
+    );
+    expect(inApp.length).toBe(pages.length + 1);
+    expect(calls(read, kit("package.json"))).toBe(1);
+    // Read and stamped by the alias check, then stamped once more as the plan finishes.
+    expect(calls(stat, path.join(root, "tsconfig.json"))).toBeLessThanOrEqual(3);
+
+    // Every resolution through an alias depends on the config, including the ones whose plan
+    // reused the aliases another route module read: a changed tsconfig re-resolves them all.
+    fs.writeFileSync(
+      path.join(root, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { paths: { "@ui/*": ["./src/ui2/*"] } } }),
+    );
+    store.refresh();
+    expect(plan()).toEqual(pages.map(() => [kit("a.js"), kit("b.js"), ui("src/ui2")]));
   });
 
   it("runs a check aside from an active plan: from its store, adding and tracing nothing", () => {
