@@ -177,6 +177,24 @@ function countPackageReads(): { reads: string[] } {
   return { reads };
 }
 
+/** A fixture module's client components in a list, which the island grows to. */
+function inList(code: string): string {
+  return code.replace("<>", "<ul>").replace("</>", "</ul>");
+}
+
+/** The island containers transform after `configResolved`, with its hook filter. */
+function islandContainersTransform(root: string, plugins: unknown[]) {
+  const plugin = farmIslandContainersPlugin({
+    root,
+    experimental: { serverComponents: { mode: "islands" } },
+  });
+  (plugin.configResolved as (config: unknown) => void)({ root, plugins });
+  return plugin.transform as {
+    filter: { code: RegExp };
+    handler: (code: string, id: string) => { code: string } | null;
+  };
+}
+
 describe("package client-boundary cache", () => {
   it("plans identically without the cache, cold, and warm from the persisted file", async () => {
     const { root, cacheFile, modules } = createProject();
@@ -458,13 +476,8 @@ describe("package client-boundary cache", () => {
     routeManager.generateClientManifest(root);
 
     const transformer = (plugins: unknown[]) => {
-      const plugin = farmIslandContainersPlugin({ root, experimental });
-      (plugin.configResolved as (config: unknown) => void)({ root, plugins });
-      return (file: string) =>
-        (plugin.transform as (code: string, id: string) => unknown)(
-          fs.readFileSync(file, "utf8"),
-          file,
-        );
+      const { handler } = islandContainersTransform(root, plugins);
+      return (file: string) => handler(inList(fs.readFileSync(file, "utf8")), file);
     };
     const farm = {
       name: "farm",
@@ -486,13 +499,8 @@ describe("package client-boundary cache", () => {
     const { root, cacheFile } = createProject();
     const experimental = { serverComponents: { mode: "islands" as const } };
     const transformer = (plugins: unknown[]) => {
-      const plugin = farmIslandContainersPlugin({ root, experimental });
-      (plugin.configResolved as (config: unknown) => void)({ root, plugins });
-      return (file: string) =>
-        (plugin.transform as (code: string, id: string) => unknown)(
-          fs.readFileSync(file, "utf8"),
-          file,
-        );
+      const { handler } = islandContainersTransform(root, plugins);
+      return (file: string) => handler(inList(fs.readFileSync(file, "utf8")), file);
     };
     // Both import `ui-kit` and `ui-kit/extra`.
     const files = ["src/components/toolbar.tsx", "src/app/docs/page.tsx"].map((file) =>
@@ -517,6 +525,23 @@ describe("package client-boundary cache", () => {
     expect(transformed.map(({ readPackageFiles }) => readPackageFiles)).toEqual([true, false]);
     // And the next build starts from them.
     expect(Object.keys(JSON.parse(fs.readFileSync(cacheFile, "utf8")).entries)).not.toEqual([]);
+  });
+
+  it("skips a server module with no container element before reading the packages it imports", () => {
+    const { root } = createProject();
+    const transform = islandContainersTransform(root, []);
+    const file = path.join(root, "src", "app", "docs", "page.tsx");
+    const code = fs.readFileSync(file, "utf8");
+
+    // The bundler does not call the transform for it, only for its client components in a list.
+    expect(transform.filter.code.test(code)).toBe(false);
+    expect(transform.filter.code.test(inList(code))).toBe(true);
+    // Called anyway, it returns before reading `ui-kit`, which the module imports.
+    const { reads } = countPackageReads();
+    expect(transform.handler(code, file)).toBeNull();
+    expect(reads).toEqual([]);
+    expect(transform.handler(inList(code), file)?.code).toContain("<__FarmIslandContainer__><ul>");
+    expect(reads).not.toEqual([]);
   });
 });
 

@@ -264,6 +264,7 @@ import {
   rewriteFarmPackageClientImports,
 } from "./islands-package-references";
 import {
+  FARM_ISLAND_CONTAINER_TAG,
   ensureFarmIslandContainerReference,
   farmIslandContainerReferencePath,
   wrapFarmIslandContainers,
@@ -619,29 +620,39 @@ export function farmIslandContainersPlugin(config: {
         | FarmPackageInspectionPluginApi
         | undefined;
     },
-    transform(code, id) {
-      if (resolveFarmServerComponentsMode(config.experimental?.serverComponents) !== "islands") {
-        return null;
-      }
-      if (id.startsWith("\0") || id.includes("/node_modules/") || !/\.[jt]sx(?:$|\?)/.test(id)) {
-        return null;
-      }
-      if (hasUseClientDirective(code)) return null;
-      const file = id.split("?", 1)[0]!;
-      // With the dev plan's package inspections, as Farm's other transforms: each server module
-      // that imports an icon barrel would otherwise read every one of its icon modules again.
-      const inspect = () => getFarmClientRenderingBindings(code, file, root);
-      const bindings = farmApi ? farmApi.inspectPackages(inspect) : inspect();
-      if (bindings.length === 0) return null;
-      const grown = wrapFarmIslandContainers({
-        code,
-        file,
-        bindings,
-        reference: farmIslandContainerReferencePath(root),
-      });
-      if (grown === null) return null;
-      ensureFarmIslandContainerReference(root);
-      return { code: grown, map: null };
+    transform: {
+      // Most modules a build transforms open no container element. The bundler skips them
+      // without calling into JavaScript.
+      filter: {
+        id: { include: /\.[jt]sx(?:$|\?)/, exclude: /\/node_modules\// },
+        code: FARM_ISLAND_CONTAINER_TAG,
+      },
+      handler(code, id) {
+        if (resolveFarmServerComponentsMode(config.experimental?.serverComponents) !== "islands") {
+          return null;
+        }
+        if (id.startsWith("\0") || id.includes("/node_modules/") || !/\.[jt]sx(?:$|\?)/.test(id)) {
+          return null;
+        }
+        if (hasUseClientDirective(code)) return null;
+        // Before the import analysis below, which reads every package the module imports.
+        if (!FARM_ISLAND_CONTAINER_TAG.test(code)) return null;
+        const file = id.split("?", 1)[0]!;
+        // With the dev plan's package inspections, as Farm's other transforms: each server module
+        // that imports an icon barrel would otherwise read every one of its icon modules again.
+        const inspect = () => getFarmClientRenderingBindings(code, file, root);
+        const bindings = farmApi ? farmApi.inspectPackages(inspect) : inspect();
+        if (bindings.length === 0) return null;
+        const grown = wrapFarmIslandContainers({
+          code,
+          file,
+          bindings,
+          reference: farmIslandContainerReferencePath(root),
+        });
+        if (grown === null) return null;
+        ensureFarmIslandContainerReference(root);
+        return { code: grown, map: null };
+      },
     },
   };
 }
