@@ -93,7 +93,10 @@ These hooks receive their payload, then a context with `state`, `config`, `isDev
 | ----------------- | ------------------------------------------------------------------------------------------------------ |
 | `configResolved`  | In development, once the dev server's config is final                                                  |
 | `onError`         | When Farm reports an error, with `phase` (such as `"runtime"` or `"render-page"`), `error`, and `meta` |
-| `afterNitroBuild` | After the Nitro production build, with `{ root, preset, distDir, outputDir }`                          |
+| `afterNitroBuild` | After the Nitro production build, with `{ root, preset, distDir, outputDir, serverDir }`               |
+
+`serverDir` is the folder Nitro wrote the server to for the target, such as
+`.vercel/output/functions/__nitro.func` on Vercel. Write files the server reads at runtime there.
 
 ## Typed API routes
 

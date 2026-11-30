@@ -16342,6 +16342,7 @@ function toFarmNodeResponse(request, response) {
       preset,
       distDir,
       outputDir,
+      serverDir: path.resolve(nitroInstance.options.output.serverDir),
     });
   }
 

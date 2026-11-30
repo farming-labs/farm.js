@@ -669,6 +669,7 @@ async function buildNitro(
       preset,
       distDir,
       outputDir: resolveDeployOutputPath(root, config.deploy.outputDir),
+      serverDir: path.resolve(nitro.options.output.serverDir),
     });
   }
 }
