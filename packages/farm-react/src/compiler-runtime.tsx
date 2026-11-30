@@ -3384,13 +3384,16 @@ function updateAttribute(element: Element, name: string, value: unknown): void {
     const nextValue = value === null || value === undefined ? "" : String(value);
     if (element.value !== nextValue) element.value = nextValue;
     // React synchronizes controlled input values with the native reset baseline.
-    // Focused number inputs defer this to blur to preserve in-progress editing.
+    // React 18 to 19.2 defer this to blur for a focused number input, to preserve
+    // in-progress editing; React 19.3 syncs it while focused too.
     // React keeps a textarea's default value (its text content) in step with its value too.
     if (
       value != null &&
       (isTextAreaElement(element) ||
         (isInputElement(element) &&
-          (element.type !== "number" || element.ownerDocument.activeElement !== element))) &&
+          (element.type !== "number" ||
+            element.ownerDocument.activeElement !== element ||
+            !/^(18|19\.[0-2])\./.test(React.version)))) &&
       element.defaultValue !== nextValue
     ) {
       element.defaultValue = nextValue;
@@ -12916,6 +12919,10 @@ function createCompiledComponentRuntime<Props>(
       if (this.canReuseRenderedElement(currentDefinition, propValues)) {
         return this.renderedElement;
       }
+      // A hidden Activity/Suspense tree renders before it reappears, and React
+      // 19.3 commits it without getSnapshotBeforeUpdate. Hand React its text
+      // nodes back now, while the tree is still hidden.
+      if (!this.mounted) this.getSnapshotBeforeUpdate();
 
       const renderCells = this.renderCellsForProps(propValues);
       const element = currentDefinition.render(this.props, renderCells.cells, this.blockRuntime);
