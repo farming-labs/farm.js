@@ -347,7 +347,10 @@ These flat hooks are still supported and have no structured replacement:
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `configResolved(config, context)`   | In development, once the dev server's config is final                                                           |
 | `onError(payload, context)`         | When Farm reports an error; `payload` has `phase` (such as `"runtime"` or `"render-page"`), `error`, and `meta` |
-| `afterNitroBuild(payload, context)` | After the Nitro production build, with `{ root, preset, distDir, outputDir }`                                   |
+| `afterNitroBuild(payload, context)` | After the Nitro production build, with `{ root, preset, distDir, outputDir, serverDir }`                        |
+
+`serverDir` is the folder Nitro wrote the server to for the target, such as
+`.vercel/output/functions/__nitro.func` on Vercel. Write files the server reads at runtime there.
 
 ## Deprecated hooks
 
