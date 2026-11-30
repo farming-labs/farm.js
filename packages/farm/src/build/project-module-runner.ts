@@ -8,7 +8,11 @@ import type { DevEnvironment, EnvironmentOptions } from "vite";
  * a request cannot be lost. Vite's default 60 s RPC timeout can only fire when the event loop is
  * busy for that long, which the concurrent production build does on a small machine (Tailwind
  * scanning a large site on a 2-core CI runner kept a route module waiting past it, failing the
- * build). Everything else matches Vite's default server module runner.
+ * build).
+ *
+ * Its stack traces are mapped when read, as in the dev server: Vite's default "node" interceptor
+ * turns on Node's source map support for the whole process, which then reads the source map of
+ * every package file the build loads. Everything else matches Vite's default server module runner.
  */
 export async function createFarmProjectModuleSsrEnvironment(): Promise<EnvironmentOptions> {
   const vite = await import("vite");
@@ -25,7 +29,7 @@ export async function createFarmProjectModuleSsrEnvironment(): Promise<Environme
               },
               hmr: false,
               createImportMeta: createNodeImportMeta,
-              sourcemapInterceptor: "node",
+              sourcemapInterceptor: "prepareStackTrace",
             }),
         });
       },
