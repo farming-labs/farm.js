@@ -63,15 +63,8 @@ export async function createFarmVercelRouteRuntimeFunctions(
     groupIndex += 1;
     const functionName = `__farm_runtime_${groupIndex}`;
     const functionDir = path.join(functionsDir, `${functionName}.func`);
-    // Copy the way Nitro's vercel.functionRules does. Nitro's tracer links a package with two
-    // versions by a relative symlink, which must stay relative so the copy resolves its own
-    // node_modules once deployed; files are cloned where the filesystem supports it.
-    await fs.cp(baseFunctionDir, functionDir, {
-      recursive: true,
-      force: true,
-      verbatimSymlinks: true,
-      mode: fsConstants.COPYFILE_FICLONE,
-    });
+    await fs.rm(functionDir, { recursive: true, force: true });
+    await linkVercelFunctionFiles(baseFunctionDir, functionDir, fs);
     await configureVercelFunction(functionDir, group.config, fs);
     destinations.set(key, `/${functionName}`);
   }
@@ -93,6 +86,40 @@ export async function createFarmVercelRouteRuntimeFunctions(
   }
 
   return routes;
+}
+
+const LINK_FALLBACK_CODES = new Set(["EXDEV", "EPERM", "ENOTSUP", "EMLINK"]);
+
+/**
+ * Hard-link a function's files into another function directory. Every copy differs only in
+ * its `.vc-config.json`, which is copied because each function rewrites its own; a full copy
+ * of a large server bundle cost seconds per function. Nitro's tracer links a package with two
+ * versions by a relative symlink, which must stay relative so the copy resolves its own
+ * node_modules once deployed.
+ */
+async function linkVercelFunctionFiles(
+  source: string,
+  target: string,
+  fs: FileSystemPromises,
+  root = true,
+): Promise<void> {
+  await fs.mkdir(target, { recursive: true });
+  const entries = await fs.readdir(source, { withFileTypes: true });
+  await Promise.all(
+    entries.map(async (entry) => {
+      const from = path.join(source, entry.name);
+      const to = path.join(target, entry.name);
+      if (entry.isDirectory()) return linkVercelFunctionFiles(from, to, fs, false);
+      if (entry.isSymbolicLink()) return fs.cp(from, to, { verbatimSymlinks: true });
+      if (root && entry.name === ".vc-config.json") return fs.copyFile(from, to);
+      try {
+        await fs.link(from, to);
+      } catch (error) {
+        if (!LINK_FALLBACK_CODES.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
+        await fs.copyFile(from, to, fsConstants.COPYFILE_FICLONE);
+      }
+    }),
+  );
 }
 
 export function farmRoutePatternToVercelSource(pattern: string, basePath = "/"): string {

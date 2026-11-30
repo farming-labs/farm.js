@@ -327,6 +327,51 @@ describe("Vercel route runtime output", () => {
     },
   );
 
+  it("links the default function's files into each configured function", async () => {
+    const root = createTempDir();
+    const outputDir = path.join(root, ".vercel/output");
+    const baseFunction = path.join(outputDir, "functions/__nitro.func");
+    fs.mkdirSync(path.join(baseFunction, "_chunks"), { recursive: true });
+    fs.writeFileSync(path.join(baseFunction, "index.mjs"), "export default {}\n");
+    fs.writeFileSync(path.join(baseFunction, "_chunks/page.mjs"), "export {}\n");
+    fs.writeFileSync(
+      path.join(baseFunction, ".vc-config.json"),
+      JSON.stringify({ runtime: "nodejs22.x", handler: "index.mjs", launcherType: "Nodejs" }),
+    );
+    const copy = path.join(outputDir, "functions/__farm_runtime_1.func");
+    fs.mkdirSync(copy, { recursive: true });
+    fs.writeFileSync(path.join(copy, "stale.mjs"), "export {}\n");
+
+    await createFarmVercelRouteRuntimeFunctions(
+      outputDir,
+      {
+        version: 1,
+        routes: [
+          {
+            kind: "api",
+            pattern: "/api/slow",
+            rendering: "dynamic",
+            runtime: "node",
+            maxDuration: 60,
+          },
+        ],
+      },
+      fsPromises,
+    );
+
+    const inode = (file: string) => fs.statSync(file, { bigint: true }).ino;
+    for (const file of ["index.mjs", "_chunks/page.mjs"]) {
+      expect(inode(path.join(copy, file))).toBe(inode(path.join(baseFunction, file)));
+    }
+    expect(inode(path.join(copy, ".vc-config.json"))).not.toBe(
+      inode(path.join(baseFunction, ".vc-config.json")),
+    );
+    await expect(readFunctionConfig(outputDir, "__nitro")).resolves.not.toHaveProperty(
+      "maxDuration",
+    );
+    expect(fs.existsSync(path.join(copy, "stale.mjs"))).toBe(false);
+  });
+
   it("converts static, dynamic, and catch-all Farm patterns", () => {
     expect(farmRoutePatternToVercelSource("/")).toBe("/");
     expect(farmRoutePatternToVercelSource("/products/[id]")).toBe("/products/([^/]+)");
