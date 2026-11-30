@@ -572,7 +572,7 @@ The route reads that value from `ctx.data`. Browser-provided data is client cont
 | --------- | ------------------------------------------------------------------------------------------------------------------------ |
 | Payment   | Stripe, Autumn, and Polar expose checkout, subscription, portal, webhook, entitlement, and billing snapshot patterns.    |
 | Auth      | Better Auth, Auth.js, Clerk, Auth0, WorkOS, and Supabase expose routes, providers, session helpers, and auth middleware. |
-| Messaging | Resend sends transactional mail, previews templates, and receives provider webhooks.                                     |
+| Messaging | SMTP sends templated mail through any provider; Resend adds scheduling and provider webhooks.                            |
 | Workflows | Trigger.dev and Inngest expose trigger, schedule, batch, status, and cancel APIs.                                        |
 | Agents    | Eve and Cloudflare Agents run beside Farm.js in development and compose with supported deployment targets.               |
 | API Keys  | Unkey can create, verify, revoke, update, and delete customer or service keys.                                           |
