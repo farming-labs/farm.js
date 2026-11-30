@@ -1,7 +1,13 @@
 import path from "node:path";
 import { defineConfig, type Options } from "tsup";
 import { restoreDynamicImportsInDirectory } from "./scripts/restore-cjs-dynamic-imports";
+import { collectBundledPackages, writeThirdPartyLicenses } from "./scripts/third-party-licenses";
 import { writeReactServerClientEntry } from "./scripts/write-react-server-client";
+
+// The npm packages each format inlines. The Markdown compiler (`@mdx-js/mdx` and `remark-gfm`)
+// is a devDependency, so it is bundled: as about 350 installed modules, importing it took
+// ~180 ms on the first Markdown page; as a few chunks, ~15 ms.
+const bundledPackages = new Map<string, Set<string>>();
 
 const entry = {
   index: "src/index.ts",
@@ -155,6 +161,7 @@ export const farmPackageBuildOptions = {
     /^@farming-labs\/orm/,
     "@farming-labs/docs",
   ],
+  esbuildPlugins: [collectBundledPackages(bundledPackages)],
   sourcemap: false,
   // Share chunks between CommonJS entries as ESM does. Unsplit, every CommonJS
   // entry inlined its own copy of the modules it imports.
@@ -175,6 +182,7 @@ export const farmPackageBuildOptions = {
   async onSuccess() {
     await restoreDynamicImportsInDirectory(path.join(process.cwd(), "dist"));
     await writeReactServerClientEntry(path.join(process.cwd(), "dist"));
+    await writeThirdPartyLicenses(path.join(process.cwd(), "dist"), bundledPackages);
   },
 } satisfies Options;
 

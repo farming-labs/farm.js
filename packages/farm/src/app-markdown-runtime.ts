@@ -133,16 +133,8 @@ export function createMarkdownMetadata(
  * the pages it prerenders with it, so the prerender pass runs what a render would compile.
  */
 export async function compileFarmMarkdownPage(body: string): Promise<string> {
-  const [{ compile }, remarkGfmModule] = await Promise.all([
-    import("@mdx-js/mdx"),
-    import("remark-gfm"),
-  ]);
-  // What `evaluate` from @mdx-js/mdx compiles with.
-  const compiled = await compile(body, {
-    outputFormat: "function-body",
-    remarkPlugins: [remarkGfmModule.default],
-  });
-  return String(compiled);
+  const { compileMarkdownPageBody } = await import("./app-markdown-compiler");
+  return compileMarkdownPageBody(body);
 }
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
