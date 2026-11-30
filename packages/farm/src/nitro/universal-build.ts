@@ -1925,7 +1925,14 @@ async function writeSSRAssetsToClient(
     }
     const filePath = path.join(outputDir, fileName);
     await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, output.source);
+    // The client build's file wins. The SSR build emits its own `farm-client-manifest.json`, and
+    // its own `.vite/manifest.json` when the app sets `build.manifest`, both naming server chunks;
+    // an asset with a content hash in its name holds the same bytes in both builds.
+    try {
+      await fs.writeFile(filePath, output.source, { flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
   }
 }
 

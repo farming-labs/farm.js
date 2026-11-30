@@ -154,6 +154,36 @@ describe("production client chunks", () => {
     expect(preloads).toContainEqual({ file: pages.a![0], low: true });
   }, 120_000);
 
+  it("keeps the client build's manifests when the SSR build writes its own", async () => {
+    const root = await createFixture(`, vite: { build: { manifest: true } }`);
+    try {
+      const userConfig = await loadConfig(root, undefined, "production");
+      const resolved = await resolveConfig({ ...userConfig, root }, "production");
+      await build(resolved, { root, preset: "node-server" });
+      const clientDir = path.join(root, ".farm", "client");
+      const readJson = async (file: string) =>
+        JSON.parse(await fs.readFile(path.join(clientDir, file), "utf8")) as Record<
+          string,
+          { file?: string }
+        >;
+
+      // Every script the client build wrote is in its Vite manifest, which names no server entry.
+      const viteManifest = await readJson(".vite/manifest.json");
+      const listed = new Set(Object.values(viteManifest).map((entry) => entry.file));
+      const scripts = (await fs.readdir(clientDir, { recursive: true }))
+        .map((file) => String(file).replace(/\\/g, "/"))
+        .filter((file) => /^(?:chunks\/)?[^/]+-h[0-9a-f]+\.js$/.test(file));
+      expect(scripts.length).toBeGreaterThan(0);
+      expect(scripts.filter((file) => !listed.has(file))).toEqual([]);
+      expect(Object.keys(viteManifest).join("\n")).not.toContain("farm-ssr-entry");
+      expect(Object.keys(await readJson("farm-client-manifest.json")).join("\n")).not.toContain(
+        "farm-ssr-entry",
+      );
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("keeps the bundler's chunks for an app that sets codeSplitting", async () => {
     const { pages } = await buildPages(
       `, vite: { build: { rolldownOptions: { output: { codeSplitting: true } } } }`,
