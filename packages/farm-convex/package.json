@@ -64,7 +64,7 @@
     "@types/node": "^22.20.5",
     "@types/react": "^18.2.45",
     "convex": "1.48.0",
-    "react": "19.2.8",
+    "react": "19.3.1",
     "typescript": "^5.3.3",
     "vite": "8.3.4",
     "vitest": "5.0.5"
