@@ -76,6 +76,20 @@ export function ClientPlatform() {
   const [value] = useState(() => "client platform: " + platform());
   return <output>{value}</output>;
 }`,
+  // Quiet for longer than Bun.serve's default 10s idle timeout, which Bun enforces a few
+  // seconds late.
+  "src/app/api/quiet/route.ts": `export function GET() {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    async start(controller) {
+      controller.enqueue(encoder.encode("first\\n"));
+      await new Promise((resolve) => setTimeout(resolve, 15_000));
+      controller.enqueue(encoder.encode("last\\n"));
+      controller.close();
+    },
+  });
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}`,
   "src/app/api/data/route.ts": `import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { appDataDir, platform } from "@farm.js/core/platform";
@@ -156,7 +170,12 @@ function raw(
 }
 
 /** Everything a desktop guard must hold, against a running server. */
-async function expectDesktopGuard(port: number, token: string, options: { dev: boolean }) {
+/** Checks the guard and returns the window's session cookie. */
+async function expectDesktopGuard(
+  port: number,
+  token: string,
+  options: { dev: boolean },
+): Promise<string> {
   expect((await raw(port, "/")).status).toBe(403);
 
   const handshake = await raw(port, `${FARM_DESKTOP_HANDSHAKE_PATH}?t=${token}`);
@@ -221,6 +240,7 @@ async function expectDesktopGuard(port: number, token: string, options: { dev: b
       })
     ).status,
   ).toBe(403);
+  return cookie;
 }
 
 function waitForLine(
@@ -449,7 +469,12 @@ process.stdin.once("data", async () => {
     // The secret stays in the shell: start() takes it as an argument, never from the env.
     expect(output.join("")).not.toContain(session.secret);
 
-    await expectDesktopGuard(port, session.handshakeToken, { dev: false });
+    const cookie = await expectDesktopGuard(port, session.handshakeToken, { dev: false });
+    // fetch, which reports a connection closed mid-response as an error.
+    const quiet = await fetch(`${origin}/api/quiet`, { headers: { cookie } }).then(
+      async (response) => ({ status: response.status, body: await response.text() }),
+    );
+    expect(quiet).toEqual({ status: 200, body: "first\nlast\n" });
 
     const stopped = waitForLine(child, /STOPPED\n/, output);
     child.stdin?.write("stop\n");

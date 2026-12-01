@@ -147,9 +147,18 @@ if (import.meta._websocket) {
 
 // Bun.serve's graceful stop waits for in-flight requests and closes idle keep-alive
 // connections itself.
+//
+// Bun also closes a connection after 10 seconds without traffic, even while its handler is
+// still working or its streamed response is waiting for the next chunk, so an event stream or
+// a slow handler is cut off. Node never times out a response. Once Bun hands a request over,
+// lift the limit for that request; connections that send no request keep Bun's.
 const bunServerSource = (
   desktop: boolean,
 ) => `const ws = import.meta._websocket ? wsAdapter({ resolve: resolveWebsocketHooks }) : undefined;
+const farmFetch = (request) => {
+  request.runtime.bun.server.timeout(request, 0);
+  return nitroApp.fetch(request);
+};
 const server = serve({
   manual: true,
   silent: true,
@@ -163,13 +172,13 @@ const server = serve({
     farmDesktopGuard(request) ??
     (import.meta._websocket && request.headers.get("upgrade") === "websocket"
       ? ws.handleUpgrade(request, request.runtime.bun.server)
-      : nitroApp.fetch(request))`
+      : farmFetch(request))`
       : `import.meta._websocket
     ? (request) =>
         request.headers.get("upgrade") === "websocket"
           ? ws.handleUpgrade(request, request.runtime.bun.server)
-          : nitroApp.fetch(request)
-    : nitroApp.fetch`
+          : farmFetch(request)
+    : farmFetch`
   },
   bun: { websocket: import.meta._websocket ? ws?.websocket : undefined },
   plugins: [...tracingSrvxPlugins],
