@@ -48,6 +48,13 @@ export interface FarmDesktopWindowConfig {
   height?: number;
   /** Window title. Defaults to `desktop.name`. */
   title?: string;
+  /**
+   * Hide the window when the user closes it, instead of quitting the app. The app keeps running
+   * (for a menu-bar item, say); clicking its Dock icon on macOS, or calling `window.show()` from
+   * `src/desktop.ts`, shows the window again, and quitting from the app menu still quits.
+   * Defaults to `false`: closing the window quits the app.
+   */
+  hideOnClose?: boolean;
 }
 
 export interface FarmDesktopUserConfig {
@@ -100,7 +107,7 @@ export interface ResolvedFarmDesktopConfig {
   version: string;
   /** Absolute path of the app's icon PNG, or undefined for the shell's default icon. */
   icon?: string;
-  window: { width: number; height: number; title: string };
+  window: { width: number; height: number; title: string; hideOnClose: boolean };
   /** Adapter name, as configured. */
   shell: string;
   /** Module the CLI imports the adapter from, such as `@farm.js/desktop/electrobun`. */
@@ -108,7 +115,7 @@ export interface ResolvedFarmDesktopConfig {
 }
 
 const DESKTOP_KEYS = new Set(["name", "id", "version", "icon", "window", "shell"]);
-const WINDOW_KEYS = new Set(["width", "height", "title"]);
+const WINDOW_KEYS = new Set(["width", "height", "title", "hideOnClose"]);
 const APP_ID = /^[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$/;
 const SHELL_NAME = /^[a-z][a-z0-9-]*$/;
 const SHELL_PACKAGE =
@@ -168,6 +175,10 @@ export function validateFarmDesktopConfig(
     optionalSize(check, input.window.width, "window.width");
     optionalSize(check, input.window.height, "window.height");
     optionalString(input.window.title, "window.title");
+    const { hideOnClose } = input.window;
+    if (hideOnClose !== undefined && typeof hideOnClose !== "boolean") {
+      fail("window.hideOnClose must be true or false.");
+    }
   }
   const shell = optionalString(input.shell, "shell");
   if (shell !== undefined && !SHELL_NAME.test(shell) && !shell.includes("/")) {
@@ -218,6 +229,7 @@ export function resolveFarmDesktopConfig(
       width: config.window?.width ?? 1024,
       height: config.window?.height ?? 768,
       title: config.window?.title?.trim() || name,
+      hideOnClose: config.window?.hideOnClose === true,
     },
     shell,
     shellPackage: resolveFarmDesktopShellPackage(shell),
