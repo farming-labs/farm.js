@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { chromium, type Page } from "@playwright/test";
 import { imageSize } from "image-size";
@@ -3622,8 +3622,9 @@ export default function Page() {
     }
   }, 120_000);
 
-  it("prerenders a serverless target from the prebuilt SSR bundle, outside its function", async () => {
+  it("builds a Vercel function from the prebuilt SSR bundle and prerenders outside it", async () => {
     const root = await createProductionFixture();
+    const isolatedRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-vercel-prebuilt-ssr-"));
 
     try {
       await fs.writeFile(
@@ -3631,6 +3632,13 @@ export default function Page() {
         `export const ssg = true;
 export default function Page() {
   return <main data-prerendered="vercel">static</main>;
+}`,
+      );
+      await fs.mkdir(path.join(root, "src", "app", "live"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "live", "page.tsx"),
+        `export default function Page() {
+  return <main data-function="vercel">rendered by the function</main>;
 }`,
       );
       const config = await resolveConfig(
@@ -3658,15 +3666,50 @@ export default function Page() {
       );
       expect(prerenderPackage.imports?.["#farm-ssr-entry"]).toMatch(/^\.\/farm-ssr\//);
       await expect(fs.stat(path.join(prerenderServer, "farm-ssr"))).resolves.toBeTruthy();
-      // The function the deploy ships bundles the SSR graph as before and holds none of that.
+      // The function imports the same bundle rather than a second Nitro bundle of the SSR graph.
       const functionDir = path.join(output, "functions", "__nitro.func");
-      await expect(fs.stat(path.join(functionDir, "farm-ssr"))).rejects.toThrow();
-      const functionPackage = await fs
-        .readFile(path.join(functionDir, "package.json"), "utf8")
-        .catch(() => "{}");
-      expect(functionPackage).not.toContain("#farm-ssr-entry");
+      const functionPackage = JSON.parse(
+        await fs.readFile(path.join(functionDir, "package.json"), "utf8"),
+      );
+      expect(functionPackage.imports?.["#farm-ssr-entry"]).toMatch(/^\.\/farm-ssr\//);
+      await expect(fs.stat(path.join(functionDir, "farm-ssr"))).resolves.toBeTruthy();
+      await expect(
+        fs.stat(path.join(functionDir, "_virtual_farm-ssr-entry.mjs")),
+      ).rejects.toThrow();
+
+      // Run the function from outside the checkout, in its own process with its folder as the
+      // working directory and no NODE_PATH, as Vercel does, so a module it fails to ship cannot
+      // resolve from the workspace's node_modules.
+      const isolatedFunction = path.join(isolatedRoot, "function");
+      await fs.cp(functionDir, isolatedFunction, { recursive: true, dereference: true });
+      const vcConfig = JSON.parse(
+        await fs.readFile(path.join(isolatedFunction, ".vc-config.json"), "utf8"),
+      );
+      const handlerUrl = pathToFileURL(path.join(isolatedFunction, vcConfig.handler)).href;
+      const run = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "--eval",
+          `const { default: handler } = await import(${JSON.stringify(handlerUrl)});
+const response = await handler.fetch(new Request("https://farm.test/live"));
+const result = JSON.stringify({ status: response.status, body: await response.text() });
+process.stdout.write(result, () => process.exit(0));`,
+        ],
+        {
+          cwd: isolatedFunction,
+          env: { ...process.env, NODE_ENV: "production", NODE_PATH: "" },
+          encoding: "utf8",
+          timeout: 60_000,
+        },
+      );
+      expect(run.status, run.stderr).toBe(0);
+      const response = JSON.parse(run.stdout) as { status: number; body: string };
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('data-function="vercel"');
     } finally {
       await fs.rm(root, { recursive: true, force: true });
+      await fs.rm(isolatedRoot, { recursive: true, force: true });
     }
   }, 120_000);
 
