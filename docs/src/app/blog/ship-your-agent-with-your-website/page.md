@@ -115,7 +115,7 @@ export function RefundButton({ orderId }: { orderId: string }) {
 }
 ```
 
-`run.step` records what a step returned, so a run that resumes after a restart doesn't refund twice. The [durable agents post](/blog/durable-agents) covers that part.
+`run.step` saves a step when it finishes, so a run that resumes after a restart replays a finished refund instead of calling it again. A step the process died in runs again, so the refund itself has to be safe to repeat: pass the step's `idempotencyKey` to the payment provider, as the [durable agents post](/blog/durable-agents#make-the-real-side-effect-safe-to-repeat) shows.
 
 <span id="same-auth" className="blog-heading-anchor" />
 
