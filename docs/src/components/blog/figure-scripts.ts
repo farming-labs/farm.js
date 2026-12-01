@@ -52,7 +52,8 @@ export type IconKey =
   | "page"
   | "globe"
   | "react"
-  | "sheet";
+  | "sheet"
+  | "key";
 
 export interface WireFrame {
   /** 0..1 how much of the connector is drawn. */
@@ -3408,176 +3409,126 @@ const serverFnTool: FigureSpec = {
   },
 };
 
-// One refund, three callers, one app. A support agent with a token may look orders up and start the
-// refund agent, but refund_order is hidden from it and it cannot approve the run. Maya approves, the
-// run's refund step calls refundOrder inside her request, and her later click gets the declared
-// ALREADY_REFUNDED error from the same function. One build serves all of it.
-const AW = {
-  list: 0.3,
-  refused: 0.8,
-  start: 1.3,
-  deny: 2.2,
-  approve: 2.8,
-  step: 3.5,
-  saved: 4.2,
-  form: 5.0,
-  back: 5.7,
-  end: 6.5,
+// The post's title as a ladder: the agent on the left and the website on the right are wired into
+// the same three rungs. Maya's approval resumes the refund run, whose refund step calls refundOrder
+// as maya through the build's /api/agent. Her later click on the order page reaches the same
+// function as maya through the same build at /, and the function's own check refuses a second refund.
+const AW_RUNGS: [string, IconKey, string, string][] = [
+  ["fn", "tool", "Same function", "refundOrder"],
+  ["auth", "key", "Same auth", "withCaller"],
+  ["deploy", "farm", "One deploy", ".farm/.output"],
+];
+const AW_SIDES = {
+  agent: {
+    start: 0.3,
+    rows: [
+      ["refund step", "refunded", GREEN],
+      ["caller", "maya", GREEN],
+      ["served at", "/api/agent", "#c6c6c6"],
+    ],
+  },
+  page: {
+    start: 2.9,
+    rows: [
+      ["Refund button", "already refunded", AMBER],
+      ["caller", "maya", GREEN],
+      ["served at", "/", "#c6c6c6"],
+    ],
+  },
+} as const;
+type AwSide = keyof typeof AW_SIDES;
+const AW_STAGE = { w: 760, h: 272 };
+const AW_SIDE_W = 196;
+const AW_PILL = { x: 246, w: 268, h: 56 };
+const awRungY = (i: number) => 72 + i * 80;
+/** When a caller's call leaves for rung i, when the rung answers, and when the answer lands. */
+const awBeats = (side: AwSide, i: number) => {
+  const out = AW_SIDES[side].start + 0.4 + i * 0.3;
+  const back = out + PULSE + 0.15;
+  return { out, back, landed: back + PULSE };
+};
+const AW_END = awBeats("page", AW_RUNGS.length - 1).landed;
+
+/** A label over a value, pinned to its rung's height and set against the side facing the rungs. */
+const awRow = (side: AwSide, i: number, t: number) => {
+  const [name, value, color] = AW_SIDES[side].rows[i];
+  const { out, landed } = awBeats(side, i);
+  const answer =
+    t >= landed
+      ? fade(value, t, landed)
+      : t >= out
+        ? `<span style="color:${GREY}">${spinner(t)}</span>`
+        : "";
+  return `<span style="position:absolute;left:1.2em;right:1.2em;top:${((awRungY(i) / AW_STAGE.h) * 100).toFixed(2)}%;transform:translateY(-50%);display:flex;flex-direction:column;gap:0.2em;align-items:${side === "agent" ? "flex-end" : "flex-start"};white-space:nowrap"><span style="color:#6e6e6e;font-size:0.68em;letter-spacing:0.08em;text-transform:uppercase">${name}</span><span style="color:${color};min-height:1.6em">${answer}</span></span>`;
 };
 
 const agentWebsite: FigureSpec = {
-  duration: AW.end + PULSE + 0.7,
-  stage: { w: 760, h: 320 },
+  duration: AW_END + 0.6,
+  stage: AW_STAGE,
   label:
-    "A support agent with a token sees lookup_order but not refund_order, starts the refund agent, and is refused when it tries to approve the run. Maya approves it, the run's refund step calls the refundOrder server function, withCaller reads Maya's session, and order o_123 is refunded by maya. When Maya then clicks Refund on the order page, the same function answers ALREADY_REFUNDED. One build serves the page, the MCP tools, and the agent API",
+    "An agent and a website wired into the same three things in one app. Maya approves the refund run, its refund step calls the refundOrder server function, withCaller reads maya, and the build serves the call at /api/agent, so the order is refunded. When Maya then clicks Refund on the order page, the same refundOrder answers already refunded, withCaller again reads maya, and the same build serves the page at /",
   panels: [
-    { id: "support", x: 16, y: 16, w: 208, h: 136, title: "Support agent" },
-    { id: "maya", x: 16, y: 168, w: 208, h: 136, title: "Maya" },
-    { id: "run", x: 264, y: 16, w: 224, h: 136, title: "Refund agent" },
-    { id: "fn", x: 264, y: 168, w: 224, h: 136, title: "refundOrder" },
-    { id: "orders", x: 528, y: 16, w: 216, h: 136, title: "Orders" },
-    { id: "deploy", x: 528, y: 168, w: 216, h: 136, title: "One build" },
+    { id: "agent", x: 0, y: 0, w: AW_SIDE_W, h: AW_STAGE.h, title: "Agent" },
+    ...AW_RUNGS.map(([id, icon, kicker, label], i) => ({
+      id,
+      x: AW_PILL.x,
+      y: awRungY(i) - AW_PILL.h / 2,
+      w: AW_PILL.w,
+      h: AW_PILL.h,
+      flow: true,
+      icon,
+      kicker,
+      label,
+    })),
+    { id: "page", x: AW_STAGE.w - AW_SIDE_W, y: 0, w: AW_SIDE_W, h: AW_STAGE.h, title: "Website" },
   ],
-  wires: {
-    start: [
-      [224, 84],
-      [264, 84],
-    ],
-    approve: [
-      [224, 200],
-      [244, 200],
-      [244, 120],
-      [264, 120],
-    ],
-    step: [
-      [376, 152],
-      [376, 168],
-    ],
-    save: [
-      [488, 236],
-      [508, 236],
-      [508, 84],
-      [528, 84],
-    ],
-    form: [
-      [224, 272],
-      [264, 272],
-    ],
-  },
+  wires: Object.fromEntries(
+    AW_RUNGS.flatMap(([id], i): [string, [number, number][]][] => [
+      [
+        `agent-${id}`,
+        [
+          [AW_SIDE_W, awRungY(i)],
+          [AW_PILL.x, awRungY(i)],
+        ],
+      ],
+      [
+        `page-${id}`,
+        [
+          [AW_STAGE.w - AW_SIDE_W, awRungY(i)],
+          [AW_PILL.x + AW_PILL.w, awRungY(i)],
+        ],
+      ],
+    ]),
+  ),
   frame: (t) => {
-    const at = (beat: number) => beat + PULSE;
-    const approved = t >= at(AW.approve);
-    const fromPage = t >= at(AW.form);
-    const handlerTag = fromPage
-      ? t >= AW.back
-        ? "ALREADY_REFUNDED"
-        : spinner(t)
-      : t >= AW.saved
-        ? "refunded"
-        : spinner(t);
-    return {
-      slots: {
-        support:
-          pageRow("lookup_order", "allowed", GREEN, t, AW.list) +
-          pageRow("refund_order", "not found", AMBER, t, AW.refused) +
-          pageRow(
-            "start refund",
-            t < at(AW.start) ? "sending" : "started",
-            t < at(AW.start) ? GREY : GREEN,
-            t,
-            AW.start,
-          ) +
-          pageRow(
-            "approve it",
-            t < at(AW.deny) ? "sending" : "401",
-            t < at(AW.deny) ? GREY : AMBER,
-            t,
-            AW.deny,
-          ),
-        "support:meta": t < AW.list ? "" : "bearer token",
-        maya:
-          pageRow(
-            "approve o_123",
-            approved ? "approved" : "sending",
-            approved ? GREEN : GREY,
-            t,
-            AW.approve,
-          ) +
-          pageRow(
-            "Refund",
-            t < at(AW.back) ? spinner(t) : "already refunded",
-            t < at(AW.back) ? GREY : AMBER,
-            t,
-            AW.form,
-          ),
-        "maya:meta": t < AW.approve ? "" : "session cookie",
-        run:
-          pageRow("look up order", "o_123", GREY, t, at(AW.start)) +
-          pageRow(
-            "approve-refund",
-            approved ? "maya" : "waiting",
-            approved ? GREEN : AMBER,
-            t,
-            at(AW.start) + 0.2,
-          ) +
-          pageRow(
-            "refund step",
-            t < AW.saved ? spinner(t) : "done",
-            t < AW.saved ? GREY : GREEN,
-            t,
-            AW.step,
-          ),
-        "run:meta": t < at(AW.start) ? "" : "durable run",
-        fn:
-          pageRow("called by", fromPage ? "order page" : "refund agent", GREY, t, at(AW.step)) +
-          pageRow("withCaller", "maya", GREEN, t, at(AW.step) + 0.15) +
-          pageRow(
-            "handler",
-            handlerTag,
-            handlerTag === "refunded" ? GREEN : handlerTag === "ALREADY_REFUNDED" ? AMBER : GREY,
-            t,
-            at(AW.step) + 0.3,
-          ) +
-          maSub("same check for both", t, at(AW.back), GREY),
-        "fn:meta": t < at(AW.step) ? "" : "server function",
-        orders:
-          pageRow(
-            "o_123",
-            t >= at(AW.saved) ? "refunded by maya" : "open",
-            t >= at(AW.saved) ? GREEN : GREY,
-            t,
-            0.2,
-          ) + maSub("ada@example.com &middot; $42.00", t, 0.35, GREY),
-        "orders:meta": "",
-        deploy:
-          pageRow("/", "order page", GREY, t, AW.end) +
-          pageRow("/api/mcp", "tools", GREY, t, AW.end + 0.15) +
-          pageRow("/api/agent", "runs", GREY, t, AW.end + 0.3) +
-          maSub("one server", t, AW.end + 0.45, GREEN),
-        "deploy:meta": t < AW.end ? "" : ".farm/.output",
-      },
-      wires: {
-        start: wire(t, AW.start - 0.4, [[AW.start], [AW.deny]]),
-        approve: wire(t, AW.approve - 0.4, [[AW.approve]]),
-        step: wire(t, AW.step - 0.4, [[AW.step]]),
-        save: wire(t, AW.saved - 0.4, [[AW.saved]]),
-        form: wire(t, AW.form - 0.4, [[AW.form], [AW.back, false]]),
-      },
-      states: {
-        support:
-          t < AW.list
-            ? "dim"
-            : (during(t, AW.start, at(AW.start)) ?? during(t, AW.deny, at(AW.deny))),
-        maya:
-          t < AW.approve
-            ? "dim"
-            : (during(t, AW.approve, at(AW.approve)) ?? during(t, AW.form, at(AW.back))),
-        run: t < at(AW.start) ? "dim" : hotAfter(t, [AW.start, AW.approve]) ? "hot" : undefined,
-        fn: t < at(AW.step) ? "dim" : hotAfter(t, [AW.step, AW.form]) ? "hot" : undefined,
-        orders: hotAfter(t, [AW.saved]) ? "hot" : undefined,
-        deploy: t < AW.end ? "dim" : undefined,
-      },
+    const slots: Record<string, string> = {
+      agent: AW_RUNGS.map((_, i) => awRow("agent", i, t)).join(""),
+      "agent:meta": fade("refund run", t, AW_SIDES.agent.start),
+      page: AW_RUNGS.map((_, i) => awRow("page", i, t)).join(""),
+      "page:meta": fade("order page", t, AW_SIDES.page.start),
     };
+    const wires: Record<string, WireFrame> = {};
+    const states: Record<string, PanelState | undefined> = {
+      agent: busy(t, AW_SIDES.agent.start, awBeats("agent", AW_RUNGS.length - 1).landed),
+      page:
+        t < AW_SIDES.page.start - 0.3
+          ? "dim"
+          : busy(t, AW_SIDES.page.start, awBeats("page", AW_RUNGS.length - 1).landed),
+    };
+    AW_RUNGS.forEach(([id], i) => {
+      const agent = awBeats("agent", i);
+      const page = awBeats("page", i);
+      const reached = [agent.out + PULSE, page.out + PULSE];
+      slots[id] =
+        `<span style="color:#8a8a8a;font-size:0.72em;white-space:nowrap">${fade("agent", t, reached[0])}${fade(" &middot; website", t, reached[1])}</span>`;
+      states[id] = hotAfter(t, [agent.out, page.out]) ? "hot" : undefined;
+      wires[`agent-${id}`] = wire(t, 0.1 + i * 0.08, [[agent.out], [agent.back, false]]);
+      wires[`page-${id}`] = wire(t, AW_SIDES.page.start - 0.3 + i * 0.08, [
+        [page.out],
+        [page.back, false],
+      ]);
+    });
+    return { slots, wires, states };
   },
 };
 
