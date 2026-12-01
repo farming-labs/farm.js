@@ -5,6 +5,7 @@ import {
   durableAgentsPost,
   agentNativePost,
   agentScanPost,
+  agentWebsitePost,
   launchPost,
   nativeInternalsPost,
   nativePost,
@@ -28,6 +29,23 @@ export interface PostArt {
 }
 
 export const POST_ART: Record<string, PostArt> = {
+  [agentWebsitePost.href]: {
+    heading: (
+      <>
+        Ship your agent with your website. <span>Same functions. Same auth. One deploy.</span>
+      </>
+    ),
+    header: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="agent-website" />
+      </div>
+    ),
+    card: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="agent-website" />
+      </div>
+    ),
+  },
   [serverFnToolsPost.href]: {
     heading: (
       <>

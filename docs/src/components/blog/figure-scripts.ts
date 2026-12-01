@@ -36,7 +36,8 @@ export type FigureKind =
   | "islands-flight"
   | "compiler-click"
   | "durable-refund"
-  | "server-fn-tool";
+  | "server-fn-tool"
+  | "agent-website";
 export type IconKey =
   | "stripe"
   | "cloudflare"
@@ -3407,6 +3408,179 @@ const serverFnTool: FigureSpec = {
   },
 };
 
+// One refund, three callers, one app. A support agent with a token may look orders up and start the
+// refund agent, but refund_order is hidden from it and it cannot approve the run. Maya approves, the
+// run's refund step calls refundOrder inside her request, and her later click gets the declared
+// ALREADY_REFUNDED error from the same function. One build serves all of it.
+const AW = {
+  list: 0.3,
+  refused: 0.8,
+  start: 1.3,
+  deny: 2.2,
+  approve: 2.8,
+  step: 3.5,
+  saved: 4.2,
+  form: 5.0,
+  back: 5.7,
+  end: 6.5,
+};
+
+const agentWebsite: FigureSpec = {
+  duration: AW.end + PULSE + 0.7,
+  stage: { w: 760, h: 320 },
+  label:
+    "A support agent with a token sees lookup_order but not refund_order, starts the refund agent, and is refused when it tries to approve the run. Maya approves it, the run's refund step calls the refundOrder server function, withCaller reads Maya's session, and order o_123 is refunded by maya. When Maya then clicks Refund on the order page, the same function answers ALREADY_REFUNDED. One build serves the page, the MCP tools, and the agent API",
+  panels: [
+    { id: "support", x: 16, y: 16, w: 208, h: 136, title: "Support agent" },
+    { id: "maya", x: 16, y: 168, w: 208, h: 136, title: "Maya" },
+    { id: "run", x: 264, y: 16, w: 224, h: 136, title: "Refund agent" },
+    { id: "fn", x: 264, y: 168, w: 224, h: 136, title: "refundOrder" },
+    { id: "orders", x: 528, y: 16, w: 216, h: 136, title: "Orders" },
+    { id: "deploy", x: 528, y: 168, w: 216, h: 136, title: "One build" },
+  ],
+  wires: {
+    start: [
+      [224, 84],
+      [264, 84],
+    ],
+    approve: [
+      [224, 200],
+      [244, 200],
+      [244, 120],
+      [264, 120],
+    ],
+    step: [
+      [376, 152],
+      [376, 168],
+    ],
+    save: [
+      [488, 236],
+      [508, 236],
+      [508, 84],
+      [528, 84],
+    ],
+    form: [
+      [224, 272],
+      [264, 272],
+    ],
+  },
+  frame: (t) => {
+    const at = (beat: number) => beat + PULSE;
+    const approved = t >= at(AW.approve);
+    const fromPage = t >= at(AW.form);
+    const handlerTag = fromPage
+      ? t >= AW.back
+        ? "ALREADY_REFUNDED"
+        : spinner(t)
+      : t >= AW.saved
+        ? "refunded"
+        : spinner(t);
+    return {
+      slots: {
+        support:
+          pageRow("lookup_order", "allowed", GREEN, t, AW.list) +
+          pageRow("refund_order", "not found", AMBER, t, AW.refused) +
+          pageRow(
+            "start refund",
+            t < at(AW.start) ? "sending" : "started",
+            t < at(AW.start) ? GREY : GREEN,
+            t,
+            AW.start,
+          ) +
+          pageRow(
+            "approve it",
+            t < at(AW.deny) ? "sending" : "401",
+            t < at(AW.deny) ? GREY : AMBER,
+            t,
+            AW.deny,
+          ),
+        "support:meta": t < AW.list ? "" : "bearer token",
+        maya:
+          pageRow(
+            "approve o_123",
+            approved ? "approved" : "sending",
+            approved ? GREEN : GREY,
+            t,
+            AW.approve,
+          ) +
+          pageRow(
+            "Refund",
+            t < at(AW.back) ? spinner(t) : "already refunded",
+            t < at(AW.back) ? GREY : AMBER,
+            t,
+            AW.form,
+          ),
+        "maya:meta": t < AW.approve ? "" : "session cookie",
+        run:
+          pageRow("look up order", "o_123", GREY, t, at(AW.start)) +
+          pageRow(
+            "approve-refund",
+            approved ? "maya" : "waiting",
+            approved ? GREEN : AMBER,
+            t,
+            at(AW.start) + 0.2,
+          ) +
+          pageRow(
+            "refund step",
+            t < AW.saved ? spinner(t) : "done",
+            t < AW.saved ? GREY : GREEN,
+            t,
+            AW.step,
+          ),
+        "run:meta": t < at(AW.start) ? "" : "durable run",
+        fn:
+          pageRow("called by", fromPage ? "order page" : "refund agent", GREY, t, at(AW.step)) +
+          pageRow("withCaller", "maya", GREEN, t, at(AW.step) + 0.15) +
+          pageRow(
+            "handler",
+            handlerTag,
+            handlerTag === "refunded" ? GREEN : handlerTag === "ALREADY_REFUNDED" ? AMBER : GREY,
+            t,
+            at(AW.step) + 0.3,
+          ) +
+          maSub("same check for both", t, at(AW.back), GREY),
+        "fn:meta": t < at(AW.step) ? "" : "server function",
+        orders:
+          pageRow(
+            "o_123",
+            t >= at(AW.saved) ? "refunded by maya" : "open",
+            t >= at(AW.saved) ? GREEN : GREY,
+            t,
+            0.2,
+          ) + maSub("ada@example.com &middot; $42.00", t, 0.35, GREY),
+        "orders:meta": "",
+        deploy:
+          pageRow("/", "order page", GREY, t, AW.end) +
+          pageRow("/api/mcp", "tools", GREY, t, AW.end + 0.15) +
+          pageRow("/api/agent", "runs", GREY, t, AW.end + 0.3) +
+          maSub("one server", t, AW.end + 0.45, GREEN),
+        "deploy:meta": t < AW.end ? "" : ".farm/.output",
+      },
+      wires: {
+        start: wire(t, AW.start - 0.4, [[AW.start], [AW.deny]]),
+        approve: wire(t, AW.approve - 0.4, [[AW.approve]]),
+        step: wire(t, AW.step - 0.4, [[AW.step]]),
+        save: wire(t, AW.saved - 0.4, [[AW.saved]]),
+        form: wire(t, AW.form - 0.4, [[AW.form], [AW.back, false]]),
+      },
+      states: {
+        support:
+          t < AW.list
+            ? "dim"
+            : (during(t, AW.start, at(AW.start)) ?? during(t, AW.deny, at(AW.deny))),
+        maya:
+          t < AW.approve
+            ? "dim"
+            : (during(t, AW.approve, at(AW.approve)) ?? during(t, AW.form, at(AW.back))),
+        run: t < at(AW.start) ? "dim" : hotAfter(t, [AW.start, AW.approve]) ? "hot" : undefined,
+        fn: t < at(AW.step) ? "dim" : hotAfter(t, [AW.step, AW.form]) ? "hot" : undefined,
+        orders: hotAfter(t, [AW.saved]) ? "hot" : undefined,
+        deploy: t < AW.end ? "dim" : undefined,
+      },
+    };
+  },
+};
+
 export const FIGURES: Record<FigureKind, FigureSpec> = {
   integration,
   agents,
@@ -3440,6 +3614,7 @@ export const FIGURES: Record<FigureKind, FigureSpec> = {
   "compiler-click": compilerClick,
   "durable-refund": durableRefund,
   "server-fn-tool": serverFnTool,
+  "agent-website": agentWebsite,
 };
 
 // Build above request, in the order they happen; the rail is the build mounting the Go handler.
