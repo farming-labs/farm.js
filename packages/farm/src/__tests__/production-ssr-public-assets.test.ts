@@ -185,6 +185,28 @@ describe("SSR assets in the public output", () => {
     );
   }, 180_000);
 
+  it("ships an asset only server code reads inside a Vercel function's SSR bundle", async () => {
+    const root = await createServerWasmFixture({ lazy: true });
+    const config = await resolveConfig({ root, renderer: false }, "production");
+    await build(config, { root, preset: "vercel" });
+
+    const output = path.join(root, ".vercel", "output");
+    const functionDir = path.join(output, "functions", "__nitro.func");
+    const functionFiles = await listRelativeFiles(functionDir);
+    expect(
+      functionFiles.filter((file) => file.endsWith(".wasm")),
+      functionFiles.join("\n"),
+    ).toEqual([expect.stringMatching(/^farm-ssr\/assets\/math-[\w-]+\.wasm$/)]);
+    const staticFiles = await listRelativeFiles(path.join(output, "static"));
+    expect(staticFiles.filter((file) => file.endsWith(".wasm"))).toEqual([]);
+
+    const response = await requestFunctionModule(
+      path.join(functionDir, "index.mjs"),
+      "http://localhost/api/add?a=20&b=22",
+    );
+    expect(response, response.body).toEqual({ status: 200, body: '{"sum":42}' });
+  }, 180_000);
+
   it("keeps serving the assets a server-rendered page references", async () => {
     const root = await createServerWasmFixture();
     await writeModule(root, "src/app/logo.png", ONE_PIXEL_PNG);
@@ -316,7 +338,6 @@ async function expectServerReadsWasm(serverDir: string): Promise<void> {
 describe("SSR assets server code reads, once Nitro rebundles the server", () => {
   it.for([
     { preset: "bun", serverDir: ".farm/.output/server", entry: "index.mjs" },
-    { preset: "vercel", serverDir: ".vercel/output/functions/__nitro.func", entry: "index.mjs" },
     { preset: "netlify", serverDir: ".netlify/functions-internal/server", entry: "main.mjs" },
   ])(
     "deploys the binary with the $preset server code",
@@ -355,41 +376,56 @@ describe("SSR assets server code reads, once Nitro rebundles the server", () => 
     180_000,
   );
 
-  it("deploys the binary with a node-server build Nitro bundles", async () => {
-    const root = await createServerWasmFixture({ lazy: true });
-    const config = await resolveConfig(
-      {
-        root,
-        renderer: false,
-        plugins: [
-          definePlugin({
-            name: "custom-rollup-plugin",
-            build: {
-              // Any Rollup plugin keeps Nitro bundling the SSR output instead of reusing it.
-              configure: (nitroConfig) => ({
-                ...nitroConfig,
-                rollupConfig: {
-                  ...nitroConfig.rollupConfig,
-                  plugins: [{ name: "custom-rollup-plugin" }],
-                },
-              }),
-            },
-          }),
-        ],
-      },
-      "production",
-    );
-    await build(config, { root, preset: "node-server" });
+  it.for(["node-server", "vercel"])(
+    "deploys the binary with a %s build Nitro bundles",
+    async (preset) => {
+      const root = await createServerWasmFixture({ lazy: true });
+      const config = await resolveConfig(
+        {
+          root,
+          renderer: false,
+          plugins: [
+            definePlugin({
+              name: "custom-rollup-plugin",
+              build: {
+                // Any Rollup plugin keeps Nitro bundling the SSR output instead of reusing it.
+                configure: (nitroConfig) => ({
+                  ...nitroConfig,
+                  rollupConfig: {
+                    ...nitroConfig.rollupConfig,
+                    plugins: [{ name: "custom-rollup-plugin" }],
+                  },
+                }),
+              },
+            }),
+          ],
+        },
+        "production",
+      );
+      await build(config, { root, preset });
 
-    const serverDir = path.join(root, ".farm", ".output", "server");
-    await expect(fs.access(path.join(serverDir, "farm-ssr"))).rejects.toThrow();
-    await expectServerReadsWasm(serverDir);
-    await withProductionServer(serverDir, async (origin) => {
-      const sum = await fetch(`${origin}/api/add?a=20&b=22`);
-      expect(sum.status).toBe(200);
-      await expect(sum.json()).resolves.toEqual({ sum: 42 });
-    });
-  }, 180_000);
+      if (preset === "vercel") {
+        const functionDir = path.join(root, ".vercel", "output", "functions", "__nitro.func");
+        await expect(fs.access(path.join(functionDir, "farm-ssr"))).rejects.toThrow();
+        await expectServerReadsWasm(functionDir);
+        const response = await requestFunctionModule(
+          path.join(functionDir, "index.mjs"),
+          "http://localhost/api/add?a=20&b=22",
+        );
+        expect(response, response.body).toEqual({ status: 200, body: '{"sum":42}' });
+        return;
+      }
+      const serverDir = path.join(root, ".farm", ".output", "server");
+      await expect(fs.access(path.join(serverDir, "farm-ssr"))).rejects.toThrow();
+      await expectServerReadsWasm(serverDir);
+      await withProductionServer(serverDir, async (origin) => {
+        const sum = await fetch(`${origin}/api/add?a=20&b=22`);
+        expect(sum.status).toBe(200);
+        await expect(sum.json()).resolves.toEqual({ sum: 42 });
+      });
+    },
+    180_000,
+  );
 
   it("fails a Cloudflare Workers build that would read the binary at runtime", async () => {
     const root = await createServerWasmFixture();

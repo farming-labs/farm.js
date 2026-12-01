@@ -579,6 +579,10 @@ const NITRO_EXTERNAL_MODULES = new Set([
 const NITRO_REACT_RUNTIME_MODULES = new Set(["react", "react-dom", "react-dom/server"]);
 const FARM_SSR_PACKAGE_IMPORT = "#farm-ssr-entry";
 const FARM_SSR_OUTPUT_DIR = "farm-ssr";
+// Presets whose server is a Node directory that ships as built, so it can import Farm's prebuilt
+// SSR bundle through `#farm-ssr-entry` instead of Nitro bundling the SSR graph a second time.
+// Vercel deploys its Node function folder as-is, like a node-server output.
+const PREBUILT_SSR_PRESETS = new Set(["node-server", "vercel"]);
 const FARM_CLIENT_BUILD_TARGET = ["es2020", "edge88", "firefox78", "chrome87", "safari14"];
 
 function resolveNitroRuntimeDependency(root: string, specifier: string): string {
@@ -15086,7 +15090,7 @@ async function buildNitroUniversal(
   const ssrExternalsArePackaged = [...ssrExternalPackages].every((packageName) =>
     copiedRuntimePackages.has(packageName),
   );
-  const isPrebuiltSSRCandidate = preset === "node-server" && ssrExternalsArePackaged;
+  const isPrebuiltSSRCandidate = PREBUILT_SSR_PRESETS.has(preset) && ssrExternalsArePackaged;
 
   logger.info(`📦 Nitro output directory: ${outputDir}`);
   logger.info(`📦 SSR entry file: ${ssrEntryFile}`);
@@ -15917,7 +15921,7 @@ function toFarmNodeResponse(request, response) {
     nitroConfig = await pluginManager.runHookSerial("beforeNitroBuild", nitroConfig);
   }
 
-  const expectedServerDir = path.join(outputDir, "server");
+  const expectedServerDir = runtimeServerOutputDir;
   const customRollupKeys = Object.keys(nitroConfig.rollupConfig || {}).filter(
     (key) => key !== "external" && key !== "plugins",
   );
@@ -15950,7 +15954,7 @@ function toFarmNodeResponse(request, response) {
     );
   const canReusePrebuiltSSR =
     isPrebuiltSSRCandidate &&
-    nitroConfig.preset === "node-server" &&
+    PREBUILT_SSR_PRESETS.has(nitroConfig.preset ?? "") &&
     nitroBuildIsFarms &&
     path.resolve(nitroConfig.output?.serverDir || "") === path.resolve(expectedServerDir);
   // The prerenderer's temporary server always runs in Node, here, whatever the deploy target, so
@@ -16154,10 +16158,10 @@ function toFarmNodeResponse(request, response) {
   });
   await nitroBuilder.prepare(nitroInstance);
   await nitroBuilder.copyPublicAssets(nitroInstance);
-  if (prerenderReusesPrebuiltSSR && !canReusePrebuiltSSR) {
-    // The final build bundles the SSR graph for its target; only the temporary server imports
-    // the prebuilt bundle. Build that server in Nitro's own prerender directory rather than the
-    // target's server directory, which the final build does not empty, so none of it ships.
+  if (prerenderReusesPrebuiltSSR && (!canReusePrebuiltSSR || preset !== "node-server")) {
+    // Build the temporary server in Nitro's own prerender directory rather than the target's
+    // server directory, which the final build does not empty, so none of it ships in a Vercel
+    // function. A node-server output that reuses the bundle keeps its existing path.
     nitroInstance.hooks.hook("prerender:config", (prerendererConfig) => {
       const configuredPlugins = prerendererConfig.rollupConfig?.plugins;
       const plugins = Array.isArray(configuredPlugins)
@@ -16314,7 +16318,7 @@ function toFarmNodeResponse(request, response) {
     prebuiltSSRFilesResult.value
       ? writeSSRBundleFiles(
           prebuiltSSRFilesResult.value,
-          path.join(outputDir, "server", FARM_SSR_OUTPUT_DIR),
+          path.join(expectedServerDir, FARM_SSR_OUTPUT_DIR),
           fs,
         )
       : Promise.resolve(),
@@ -16326,7 +16330,7 @@ function toFarmNodeResponse(request, response) {
   if (failedCopy) throw failedCopy.reason;
 
   if (canReusePrebuiltSSR) {
-    await registerPrebuiltSSRPackageImport(path.join(outputDir, "server"), ssrEntryFile, fs);
+    await registerPrebuiltSSRPackageImport(expectedServerDir, ssrEntryFile, fs);
     logger.info("⚡ Reused Farm's prebuilt SSR bundle for the Node output");
   }
   if (useRolldownBuilder) {
