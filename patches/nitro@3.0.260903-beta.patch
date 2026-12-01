@@ -1,8 +1,8 @@
 diff --git a/dist/_chunks/nitro.mjs b/dist/_chunks/nitro.mjs
-index 9b3436b150ab4c4166dbbcc9be4f98134171fdaf..8cb5499d13fc1e0f596937481d4c1b9980ea79bf 100644
+index 9b3436b150ab4c4166dbbcc9be4f98134171fdaf..03a84e7c68ac05ece3758d2030a36c83571fe2e8 100644
 --- a/dist/_chunks/nitro.mjs
 +++ b/dist/_chunks/nitro.mjs
-@@ -705,6 +705,43 @@ function matchesIgnorePattern(path, pattern) {
+@@ -705,6 +705,63 @@ function matchesIgnorePattern(path, pattern) {
  	return false;
  }
  const JsonSigRx = /^\s*["[{]|^\s*-?\d{1,16}(\.\d{1,17})?([Ee][+-]?\d+)?\s*$/;
@@ -11,14 +11,34 @@ index 9b3436b150ab4c4166dbbcc9be4f98134171fdaf..8cb5499d13fc1e0f596937481d4c1b99
 +	return workers;
 +}
 +/**
++ * Starts one prerender worker and waits until it answers, allowing up to 60s to load the server
++ * bundle: a request sent sooner gets a 503 after about 3s. A worker that closes first fails.
++ */
++async function startPrerenderWorker(entry) {
++	const worker = await new EnvServer({
++		runner: "node-worker",
++		entry
++	}).start();
++	let onClose;
++	try {
++		await Promise.race([worker.waitForReady(6e4), new Promise((_resolve, reject) => {
++			onClose = () => reject(/* @__PURE__ */ new Error("Prerender worker closed before becoming ready"));
++			worker.onClose(onClose);
++		})]);
++	} catch (error) {
++		await worker.close();
++		throw error;
++	} finally {
++		worker.offClose(onClose);
++	}
++	return worker;
++}
++/**
 + * Starts the prerender server in `count` workers. A request goes to the worker with the fewest
 + * requests in flight, so a slow route doesn't hold up the routes queued behind it.
 + */
 +async function startPrerenderWorkers(entry, count) {
-+	const started = await Promise.allSettled(Array.from({ length: count }, () => new EnvServer({
-+		runner: "node-worker",
-+		entry
-+	}).start()));
++	const started = await Promise.allSettled(Array.from({ length: count }, () => startPrerenderWorker(entry)));
 +	const workers = started.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
 +	const failed = started.find((result) => result.status === "rejected");
 +	if (failed) {
@@ -46,7 +66,7 @@ index 9b3436b150ab4c4166dbbcc9be4f98134171fdaf..8cb5499d13fc1e0f596937481d4c1b99
  async function prerender(nitro) {
  	if (nitro.options.noPublicDir) {
  		nitro.logger.warn("Skipping prerender since `noPublicDir` option is enabled.");
-@@ -718,6 +755,7 @@ async function prerender(nitro) {
+@@ -718,6 +775,7 @@ async function prerender(nitro) {
  		if (nitro.options.prerender.crawlLinks) routes.add("/");
  		else return;
  	}
@@ -54,7 +74,7 @@ index 9b3436b150ab4c4166dbbcc9be4f98134171fdaf..8cb5499d13fc1e0f596937481d4c1b99
  	nitro.logger.info("Initializing prerenderer");
  	nitro._prerenderedRoutes = [];
  	nitro._prerenderMeta = nitro._prerenderMeta || {};
-@@ -743,10 +781,7 @@ async function prerender(nitro) {
+@@ -743,10 +801,7 @@ async function prerender(nitro) {
  	await build(nitroRenderer);
  	const serverFilename = typeof nitroRenderer.options.rollupConfig?.output?.entryFileNames === "string" ? nitroRenderer.options.rollupConfig.output.entryFileNames : "index.mjs";
  	const serverEntrypoint = resolve(nitroRenderer.options.output.serverDir, serverFilename);

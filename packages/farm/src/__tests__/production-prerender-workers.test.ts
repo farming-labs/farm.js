@@ -97,4 +97,32 @@ describe("prerender workers", () => {
     }
     expect(workers.size).toBe(3);
   }, 120_000);
+
+  it("waits for workers whose server takes seconds to start", async () => {
+    vi.spyOn(os, "availableParallelism").mockReturnValue(8);
+    const root = await createFixture(60);
+    // Longer than the ~3 s a request waits for a worker that is still starting.
+    await fs.writeFile(
+      path.join(root, "src", "instrumentation.ts"),
+      "await new Promise((resolve) => setTimeout(resolve, 4_000));\nexport function register() {}\n",
+    );
+    const config = await resolveConfig(
+      {
+        root,
+        srcDir: "src",
+        images: { provider: "none" },
+        telemetry: false,
+        deploy: { target: "node-server" },
+      },
+      "production",
+    );
+    await build(config, { root, preset: config.deploy.preset });
+
+    const publicDir = path.join(root, ".farm", ".output", "public");
+    for (let index = 0; index < 60; index++) {
+      await expect(
+        fs.readFile(path.join(publicDir, "posts", String(index), "index.html"), "utf8"),
+      ).resolves.toContain(`>post-${index}</main>`);
+    }
+  }, 120_000);
 });
