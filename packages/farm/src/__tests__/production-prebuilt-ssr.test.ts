@@ -3677,21 +3677,36 @@ export default function Page() {
         fs.stat(path.join(functionDir, "_virtual_farm-ssr-entry.mjs")),
       ).rejects.toThrow();
 
-      // Run the function from outside the checkout, as Vercel does, so a module it fails to
-      // ship cannot resolve from the workspace's node_modules.
+      // Run the function from outside the checkout, in its own process with its folder as the
+      // working directory and no NODE_PATH, as Vercel does, so a module it fails to ship cannot
+      // resolve from the workspace's node_modules.
       const isolatedFunction = path.join(isolatedRoot, "function");
       await fs.cp(functionDir, isolatedFunction, { recursive: true, dereference: true });
       const vcConfig = JSON.parse(
         await fs.readFile(path.join(isolatedFunction, ".vc-config.json"), "utf8"),
       );
-      const handler = (
-        await import(
-          /* @vite-ignore */ pathToFileURL(path.join(isolatedFunction, vcConfig.handler)).href
-        )
-      ).default;
-      const response = await handler.fetch(new Request("https://farm.test/live"));
+      const handlerUrl = pathToFileURL(path.join(isolatedFunction, vcConfig.handler)).href;
+      const run = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "--eval",
+          `const { default: handler } = await import(${JSON.stringify(handlerUrl)});
+const response = await handler.fetch(new Request("https://farm.test/live"));
+const result = JSON.stringify({ status: response.status, body: await response.text() });
+process.stdout.write(result, () => process.exit(0));`,
+        ],
+        {
+          cwd: isolatedFunction,
+          env: { ...process.env, NODE_ENV: "production", NODE_PATH: "" },
+          encoding: "utf8",
+          timeout: 60_000,
+        },
+      );
+      expect(run.status, run.stderr).toBe(0);
+      const response = JSON.parse(run.stdout) as { status: number; body: string };
       expect(response.status).toBe(200);
-      await expect(response.text()).resolves.toContain('data-function="vercel"');
+      expect(response.body).toContain('data-function="vercel"');
     } finally {
       await fs.rm(root, { recursive: true, force: true });
       await fs.rm(isolatedRoot, { recursive: true, force: true });
