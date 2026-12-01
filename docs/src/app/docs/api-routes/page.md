@@ -77,8 +77,8 @@ Farm core, the CLI, and Polyroute in your app. Add the Rust target on the machin
 the app.
 
 ```sh
-pnpm add --save-exact @farm.js/core@0.2.0-beta.1
-pnpm add -D --save-exact @farm.js/cli@0.2.0-beta.1 @farming-labs/polyroute@0.1.0-beta.1
+pnpm add --save-exact @farm.js/core@0.2.0-beta.2
+pnpm add -D --save-exact @farm.js/cli@0.2.0-beta.2 @farming-labs/polyroute@0.1.0-beta.2
 rustup target add wasm32-wasip2
 ```
 
@@ -91,14 +91,14 @@ export default defineConfig({
 });
 ```
 
-For example, put the [prime-counting handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.0/examples/polyglot/app/api/primes/route.rs)
+For example, put the [prime-counting handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.2/examples/polyglot/app/api/primes/route.rs)
 at `src/app/api/primes/route.rs`. Start `farm dev` and request `/api/primes?limit=10` to get
 `{"limit":10,"primes":4}`. The Rust handler decides which HTTP methods it accepts.
 Call it with `fetch`. Farm’s TypeScript client generator cannot infer a Rust, Go, or Python schema.
 
 A Go route is a `main` package with its own `go.mod` beside `route.go`, built with Go 1.27.1 or
 newer. Other `.go` files in that directory belong to the route, but only `route.go` defines the URL.
-Copy Polyroute’s [slug handler](https://github.com/farming-labs/polyroute/tree/v0.1.0-beta.0/examples/polyglot/app/api/slug)
+Copy Polyroute’s [slug handler](https://github.com/farming-labs/polyroute/tree/v0.1.0-beta.2/examples/polyglot/app/api/slug)
 (`route.go`, `go.mod`, and `go.sum`) into `src/app/api/slug/`, then request
 `/api/slug?text=Hello%20Farm` to get `{"slug":"hello-farm","text":"Hello Farm"}`. The first build
 downloads the route’s Go modules, so it needs the Go module proxy or a module cache that has them.
@@ -107,7 +107,7 @@ A Python route defines a function per HTTP method, such as `def POST(request: Re
 with `Request` and `Response` imported from Polyroute’s `polyroute` module. It can import the
 standard library and modules beside `route.py`, but only `route.py` defines the URL. Build it with
 componentize-py 0.25 (`pip install componentize-py==0.25.1`). Copy Polyroute’s
-[stats handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.0/examples/polyglot/app/api/stats/route.py)
+[stats handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.2/examples/polyglot/app/api/stats/route.py)
 to `src/app/api/stats/route.py`, then `POST` `[1, 2, 3, 4]` to `/api/stats` to get
 `{"count":4,"mean":2.5,"median":2.5}`. componentize-py runs the route’s top-level code once, at
 build time, and snapshots the result.
@@ -116,12 +116,12 @@ Run `farm build --preset node-server` on a machine with the toolchain for each r
 Deploy the entire Node output so the compiled Wasm files travel with the Fetch adapter. The running
 server needs only Node. Provider deployments are outside the verified Farm surface.
 
-On `main`, the Node server starts each Rust, Go, and Python route before it listens, so a route's
-first request doesn't wait for its WebAssembly to compile and its instance to start. This ships in
-the next Farm beta and needs Polyroute `0.1.0-beta.1` or newer. With an older Polyroute, each route
-starts on its first request. Measured locally, the slug route's first request dropped from 51 ms to
-24 ms and the prime-counting route's from 20 ms to 17 ms, and the server took 29 ms longer to start
-listening. A route that fails to start logs the error, and its first request tries again.
+The Node server starts each route before it listens, so a route's first request doesn't wait for
+its WebAssembly to compile and its instance to start. This shipped in Farm `0.2.0-beta.2` and needs
+Polyroute `0.1.0-beta.2` or newer. With an older Polyroute, each route starts on its first request.
+Measured locally, the slug route's first request dropped from 51 ms to 24 ms and the prime-counting
+route's from 20 ms to 17 ms, and the server took 29 ms longer to start listening. A route that fails
+to start logs the error, and its first request tries again.
 
 Use this for an endpoint whose latency is dominated by computation. In the local Farm benchmark
 at ten connections, Rust lowered warm p95 for the CPU-heavy request from 57.92 ms to 35.00 ms.
