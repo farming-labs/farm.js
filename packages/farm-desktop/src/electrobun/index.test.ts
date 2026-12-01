@@ -91,6 +91,17 @@ describe("@farm.js/desktop/electrobun", () => {
     expect(main).toContain("const farmDesktopHooks = {};");
   });
 
+  it("closes the window before draining the server on quit", async () => {
+    const main = (await generated(context("/app")))["main.ts"];
+    const quit = main.slice(main.indexOf('Electrobun.events.on("before-quit"'));
+    // The window's open streams end with it, so the drain doesn't wait them out.
+    expect(quit.indexOf("win.close();")).toBeGreaterThan(-1);
+    expect(quit.indexOf("win.close();")).toBeLessThan(quit.indexOf(".stop()"));
+    // Closing the last window asks to quit again; that second request starts nothing new.
+    expect(main).toContain('win.on("close", () => {');
+    expect(quit).toContain("if (stopping) return;");
+  });
+
   it("imports src/desktop.ts relative to the shell project", async () => {
     const files = await generated(context("/app", { hooksFile: "/app/src/desktop.ts" }));
     expect(files["main.ts"]).toContain(
