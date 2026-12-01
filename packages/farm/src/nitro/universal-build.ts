@@ -15824,6 +15824,9 @@ function toFarmNodeResponse(request, response) {
             // answered independently, as by the production server, so keeping several
             // in flight overlaps the worker's rendering with this thread's per-route work.
             concurrency: Math.min(os.availableParallelism(), 8),
+            workers: resolveFarmPrerenderWorkers(
+              prerenderRoutes.length + (staticNotFoundPrerenderPath ? 1 : 0),
+            ),
             routes: [
               ...prerenderRoutes.map(toPrerenderPublicPath),
               ...(staticNotFoundPrerenderPath ? [staticNotFoundPrerenderPath] : []),
@@ -16417,6 +16420,19 @@ function toFarmNodeResponse(request, response) {
   }
 
   logger.success(`✅ Nitro build completed with preset: ${preset}`);
+}
+
+/**
+ * Worker threads Nitro renders `routeCount` prerendered routes in. With one, a large site
+ * renders on a single core while this thread mostly waits. A page renders from its request
+ * alone, as on the production server, so routes can be split across workers. Each worker loads
+ * the server bundle before its first route and keeps its own copy in memory, so a worker is
+ * added only per 50 routes, one core stays free for this thread, which writes every page, and
+ * the count stops at four. Nitro reads `prerender.workers` through this repository's patch
+ * until it ships upstream; a Nitro without it ignores the key.
+ */
+export function resolveFarmPrerenderWorkers(routeCount: number): number {
+  return Math.max(1, Math.min(4, os.availableParallelism() - 1, Math.ceil(routeCount / 50)));
 }
 
 /**
