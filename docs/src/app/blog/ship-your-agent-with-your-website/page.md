@@ -202,25 +202,89 @@ I stopped the server while the run waited for approval and started it again. The
 
 One deploy also means one version. The agent's `refundOrder` and the page's `refundOrder` are the same code from the same commit, so a schema change can't reach one and miss the other.
 
-<span id="when-to-keep-them-apart" className="blog-heading-anchor" />
+<span id="approve-from-the-order-page" className="blog-heading-anchor" />
 
-## When to keep them apart
+## Approve from the order page
 
-A separate service is still the right call sometimes:
+The agent API is a set of ordinary routes, so the website can be the approvals inbox. The typed client from `agent-unit/client` lists the runs waiting on a person and answers them:
 
-- **Different load.** Long model calls or thousands of concurrent runs shouldn't share memory and CPU with your checkout page.
-- **Different owners.** Another team ships the agent on its own schedule, or writes it in another language.
-- **Blast radius.** You want an agent bug that crashes its process to leave the website up.
+```tsx
+// src/app/approvals.tsx
+"use client";
+import { createAgentClient, type RunRecord } from "agent-unit/client";
+import { useEffect, useState } from "react";
 
-Even then, keep the functions in one place. An agent running elsewhere can call the app's tools at `/api/mcp` with its own token. It still goes through `refundOrder` and `withCaller`, and `authorize` still decides what it may call. You give up only the shared process.
+const agents = createAgentClient({ baseUrl: "/api/agent" });
 
-<span id="limits" className="blog-heading-anchor" />
+export function Approvals() {
+  const [waiting, setWaiting] = useState<RunRecord[]>([]);
+  const [result, setResult] = useState<unknown>();
 
-## Limits
+  useEffect(() => {
+    agents.list({ agent: "refund", status: "interrupted" }).then(setWaiting);
+  }, []);
 
-- **The approver comes from the request the step runs in.** On this node server, that was Maya's resume request. An approval from [Farm.js Infra](/docs/integrations/agent#approve-runs-in-farmjs-infra) arrives as Infra's signed call, and on serverless targets a long run can continue in a fresh invocation. Neither carries Maya's cookie, so `withCaller` as written would refuse the refund step. I only ran the node server.
-- **The agents' own MCP endpoint takes a message.** `/api/agent/mcp` describes each agent as a tool with a `message` argument. Started that way, the refund agent's input was `{"messages":[{"role":"user","content":"refund o_123"}]}`, not `{ orderId }`. Use `POST /api/agent/agents/:name/runs` for typed input.
-- **`getCaller` is a stand-in.** It checks one hard-coded session and one token. Use your real session and token checks there.
+  async function approve(runId: string) {
+    for await (const event of agents.resume(runId, { approved: true })) {
+      if (event.type === "RUN_FINISHED") setResult(event.result);
+    }
+    setWaiting((runs) => runs.filter((run) => run.id !== runId));
+  }
+
+  return (
+    <section>
+      {waiting.map((run) => (
+        <button key={run.id} onClick={() => approve(run.id)}>
+          Approve refund for {(run.input as { orderId: string }).orderId}
+        </button>
+      ))}
+      {result ? <output>{JSON.stringify(result)}</output> : null}
+    </section>
+  );
+}
+```
+
+Render `<Approvals />` on the order page. When the support agent started a run, Maya saw one button, `Approve refund for o_123`. One click resumed the run and streamed its events back, and `RUN_FINISHED` carried the result:
+
+```json
+{ "id": "o_123", "email": "ada@example.com", "total": 4200, "refundedBy": "maya" }
+```
+
+Nothing changed on the server. The browser sends Maya's cookie with `list` and `resume`, so the same `authorize` let her answer and the same `withCaller` recorded her. A signed-out browser got `AgentClientError: Unauthorized.` from `agents.list`.
+
+`agents.events(runId)` follows a run someone else started. From Maya's client, a run the support agent started streamed `RUN_STARTED`, its `look up order` step, and `RUN_INTERRUPTED`, so the page can show what the agent did before it asks.
+
+<span id="give-the-approval-a-deadline" className="blog-heading-anchor" />
+
+## Give the approval a deadline
+
+A refund nobody answers shouldn't wait forever. Give the interrupt a `timeout` and decide what no answer means:
+
+```ts
+// src/agents/refund.ts
+import { defineAgent } from "agent-unit";
+import { InterruptTimeoutError } from "agent-unit/runtime";
+import { findOrder } from "../lib/orders";
+import { refundOrder } from "../features/orders/server";
+
+export default defineAgent(async (input: { orderId: string }, run) => {
+  const order = await run.step("look up order", () => findOrder(input.orderId));
+  const { approved } = await run
+    .interrupt<{ approved: boolean }>("approve-refund", order, { timeout: "24h" })
+    .catch((error) => {
+      if (error instanceof InterruptTimeoutError) return { approved: false };
+      throw error;
+    });
+  if (!approved) return { refunded: false };
+  return run.step("refund", () => refundOrder({ orderId: input.orderId }));
+});
+```
+
+I ran this with `timeout: "3s"` and didn't answer. The run showed `interrupted` with `interrupt.expiresAt` set, then finished three seconds later with `{"refunded":false}`. `refundOrder` never ran.
+
+The deadline is stored with the run. I stopped the server before a run's deadline and started it again after. The run stayed `interrupted` until agent-unit's scheduled sweep came round, 45 seconds later, and then finished the same way.
+
+The agent API has two more pieces that fit this flow, both in the [agent docs](/docs/integrations/agent#wait-for-an-external-event). `run.waitFor` parks a run until an event arrives at `POST /api/agent/events`, such as the payment provider confirming the refund, and `authorize` sees `action: "send"` with the event's name. A task with `agent` starts runs on a schedule, such as a morning digest of refunds still waiting.
 
 <span id="try-it" className="blog-heading-anchor" />
 
@@ -230,7 +294,7 @@ Even then, keep the functions in one place. An agent running elsewhere can call 
 pnpm add @farm.js/agent agent-unit @farm.js/mcp
 ```
 
-Put your session and token checks in one `getCaller`, give a server function an `mcp` name, and write an agent in `src/agents` that imports the function. Then start a run as an agent and approve it as a person.
+Put your session and token checks in one `getCaller`, give a server function an `mcp` name, and write an agent in `src/agents` that imports the function. Then start a run as an agent, and approve it from the page as a person.
 
 [Agent integration](/docs/integrations/agent) · [Server functions as MCP tools](/docs/plugins/mcp#server-functions-and-queries) · [Durable agents](/blog/durable-agents) · [Your server functions are already MCP tools](/blog/server-functions-as-mcp-tools)
 

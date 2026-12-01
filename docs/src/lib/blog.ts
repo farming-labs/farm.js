@@ -314,8 +314,8 @@ export const agentWebsiteSections = [
   ["same-functions", "Functions", "Same functions"],
   ["same-auth", "Auth", "Same auth"],
   ["one-deploy", "Deploy", "One deploy"],
-  ["when-to-keep-them-apart", "Trade-offs", "When to keep them apart"],
-  ["limits", "Limits"],
+  ["approve-from-the-order-page", "Approvals", "Approve from the order page"],
+  ["give-the-approval-a-deadline", "Deadline", "Give the approval a deadline"],
   ["try-it", "Try it"],
 ] as const satisfies BlogSections;
 
