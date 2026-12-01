@@ -4,6 +4,7 @@ import {
   Bot,
   FileText,
   Globe,
+  KeyRound,
   MessageSquare,
   Monitor,
   PanelBottomOpen,
@@ -58,6 +59,7 @@ const ICONS: Record<IconKey, ReactNode> = {
   globe: <Globe aria-hidden strokeWidth={1.5} />,
   react: brand(siReact.path),
   sheet: <PanelBottomOpen aria-hidden strokeWidth={1.5} />,
+  key: <KeyRound aria-hidden strokeWidth={1.5} />,
 };
 
 // Loop: hold on the finished frame for a beat, then play again from the start.

@@ -36,7 +36,8 @@ export type FigureKind =
   | "islands-flight"
   | "compiler-click"
   | "durable-refund"
-  | "server-fn-tool";
+  | "server-fn-tool"
+  | "agent-website";
 export type IconKey =
   | "stripe"
   | "cloudflare"
@@ -51,7 +52,8 @@ export type IconKey =
   | "page"
   | "globe"
   | "react"
-  | "sheet";
+  | "sheet"
+  | "key";
 
 export interface WireFrame {
   /** 0..1 how much of the connector is drawn. */
@@ -3407,6 +3409,129 @@ const serverFnTool: FigureSpec = {
   },
 };
 
+// The post's title as a ladder: the agent on the left and the website on the right are wired into
+// the same three rungs. Maya's approval resumes the refund run, whose refund step calls refundOrder
+// as maya through the build's /api/agent. Her later click on the order page reaches the same
+// function as maya through the same build at /, and the function's own check refuses a second refund.
+const AW_RUNGS: [string, IconKey, string, string][] = [
+  ["fn", "tool", "Same function", "refundOrder"],
+  ["auth", "key", "Same auth", "withCaller"],
+  ["deploy", "farm", "One deploy", ".farm/.output"],
+];
+const AW_SIDES = {
+  agent: {
+    start: 0.3,
+    rows: [
+      ["refund step", "refunded", GREEN],
+      ["caller", "maya", GREEN],
+      ["served at", "/api/agent", "#c6c6c6"],
+    ],
+  },
+  page: {
+    start: 2.9,
+    rows: [
+      ["Refund button", "already refunded", AMBER],
+      ["caller", "maya", GREEN],
+      ["served at", "/", "#c6c6c6"],
+    ],
+  },
+} as const;
+type AwSide = keyof typeof AW_SIDES;
+const AW_STAGE = { w: 760, h: 272 };
+const AW_SIDE_W = 196;
+const AW_PILL = { x: 246, w: 268, h: 56 };
+const awRungY = (i: number) => 72 + i * 80;
+/** When a caller's call leaves for rung i, when the rung answers, and when the answer lands. */
+const awBeats = (side: AwSide, i: number) => {
+  const out = AW_SIDES[side].start + 0.4 + i * 0.3;
+  const back = out + PULSE + 0.15;
+  return { out, back, landed: back + PULSE };
+};
+const AW_END = awBeats("page", AW_RUNGS.length - 1).landed;
+
+/** A label over a value, pinned to its rung's height and set against the side facing the rungs. */
+const awRow = (side: AwSide, i: number, t: number) => {
+  const [name, value, color] = AW_SIDES[side].rows[i];
+  const { out, landed } = awBeats(side, i);
+  const answer =
+    t >= landed
+      ? fade(value, t, landed)
+      : t >= out
+        ? `<span style="color:${GREY}">${spinner(t)}</span>`
+        : "";
+  return `<span style="position:absolute;left:1.2em;right:1.2em;top:${((awRungY(i) / AW_STAGE.h) * 100).toFixed(2)}%;transform:translateY(-50%);display:flex;flex-direction:column;gap:0.2em;align-items:${side === "agent" ? "flex-end" : "flex-start"};white-space:nowrap"><span style="color:#6e6e6e;font-size:0.68em;letter-spacing:0.08em;text-transform:uppercase">${name}</span><span style="color:${color};min-height:1.6em">${answer}</span></span>`;
+};
+
+const agentWebsite: FigureSpec = {
+  duration: AW_END + 0.6,
+  stage: AW_STAGE,
+  label:
+    "An agent and a website wired into the same three things in one app. Maya approves the refund run, its refund step calls the refundOrder server function, withCaller reads maya, and the build serves the call at /api/agent, so the order is refunded. When Maya then clicks Refund on the order page, the same refundOrder answers already refunded, withCaller again reads maya, and the same build serves the page at /",
+  panels: [
+    { id: "agent", x: 0, y: 0, w: AW_SIDE_W, h: AW_STAGE.h, title: "Agent" },
+    ...AW_RUNGS.map(([id, icon, kicker, label], i) => ({
+      id,
+      x: AW_PILL.x,
+      y: awRungY(i) - AW_PILL.h / 2,
+      w: AW_PILL.w,
+      h: AW_PILL.h,
+      flow: true,
+      icon,
+      kicker,
+      label,
+    })),
+    { id: "page", x: AW_STAGE.w - AW_SIDE_W, y: 0, w: AW_SIDE_W, h: AW_STAGE.h, title: "Website" },
+  ],
+  wires: Object.fromEntries(
+    AW_RUNGS.flatMap(([id], i): [string, [number, number][]][] => [
+      [
+        `agent-${id}`,
+        [
+          [AW_SIDE_W, awRungY(i)],
+          [AW_PILL.x, awRungY(i)],
+        ],
+      ],
+      [
+        `page-${id}`,
+        [
+          [AW_STAGE.w - AW_SIDE_W, awRungY(i)],
+          [AW_PILL.x + AW_PILL.w, awRungY(i)],
+        ],
+      ],
+    ]),
+  ),
+  frame: (t) => {
+    const slots: Record<string, string> = {
+      agent: AW_RUNGS.map((_, i) => awRow("agent", i, t)).join(""),
+      "agent:meta": fade("refund run", t, AW_SIDES.agent.start),
+      page: AW_RUNGS.map((_, i) => awRow("page", i, t)).join(""),
+      "page:meta": fade("order page", t, AW_SIDES.page.start),
+    };
+    const wires: Record<string, WireFrame> = {};
+    const states: Record<string, PanelState | undefined> = {
+      agent: busy(t, AW_SIDES.agent.start, awBeats("agent", AW_RUNGS.length - 1).landed),
+      page:
+        t < AW_SIDES.page.start - 0.3
+          ? "dim"
+          : busy(t, AW_SIDES.page.start, awBeats("page", AW_RUNGS.length - 1).landed),
+    };
+    AW_RUNGS.forEach(([id], i) => {
+      const agent = awBeats("agent", i);
+      const page = awBeats("page", i);
+      const reached = [agent.out + PULSE, page.out + PULSE];
+      slots[id] =
+        `<span style="color:#8a8a8a;font-size:0.72em;white-space:nowrap">${fade("agent", t, reached[0])}${fade(" &middot; website", t, reached[1])}</span>`;
+      states[id] = hotAfter(t, [agent.out, page.out]) ? "hot" : undefined;
+      wires[`agent-${id}`] = wire(t, 0.1 + i * 0.08, [[agent.out], [agent.back, false]]);
+      wires[`page-${id}`] = wire(t, AW_SIDES.page.start - 0.3 + i * 0.08, [
+        [page.out],
+        [page.back, false],
+      ]);
+    });
+    return { slots, wires, states };
+  },
+};
+
 export const FIGURES: Record<FigureKind, FigureSpec> = {
   integration,
   agents,
@@ -3440,6 +3565,7 @@ export const FIGURES: Record<FigureKind, FigureSpec> = {
   "compiler-click": compilerClick,
   "durable-refund": durableRefund,
   "server-fn-tool": serverFnTool,
+  "agent-website": agentWebsite,
 };
 
 // Build above request, in the order they happen; the rail is the build mounting the Go handler.

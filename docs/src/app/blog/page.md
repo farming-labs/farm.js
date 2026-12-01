@@ -11,6 +11,10 @@ Releases, engineering notes, and ideas.
 
 What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm Infra.
 
+## [Ship your agent with your website. Same functions. Same auth. One deploy.](/blog/ship-your-agent-with-your-website)
+
+Put the agent in the app it works for. It calls the server functions your pages call, passes the same auth check, and ships in the same build.
+
 ## [Your server functions are already MCP tools.](/blog/server-functions-as-mcp-tools)
 
 Give a server function a tool name and list it once. An agent then calls the same schema, middleware, and handler as your form, and Farm keeps the defaults safe.

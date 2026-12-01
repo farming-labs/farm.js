@@ -298,10 +298,32 @@ export const serverFnToolsSections = [
   ["try-it", "Try it"],
 ] as const satisfies BlogSections;
 
+export const agentWebsitePost: BlogPost = {
+  href: "/blog/ship-your-agent-with-your-website",
+  title: "Ship your agent with your website. Same functions. Same auth. One deploy.",
+  description:
+    "Put the agent in the app it works for. It calls the server functions your pages call, passes the same auth check, and ships in the same build.",
+  ...AUTHOR,
+  date: "Nov 2026",
+  dateTime: "2026-11-30",
+  category: "Engineering",
+};
+
+export const agentWebsiteSections = [
+  ["two-apps-drift", "The problem", "Two apps drift"],
+  ["same-functions", "Functions", "Same functions"],
+  ["same-auth", "Auth", "Same auth"],
+  ["one-deploy", "Deploy", "One deploy"],
+  ["approve-from-the-order-page", "Approvals", "Approve from the order page"],
+  ["give-the-approval-a-deadline", "Deadline", "Give the approval a deadline"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
 /** Every post. The index features the first and lists the rest. */
 // The index features the first entry, so the 0.2 preview stays pinned above newer posts.
 export const posts: readonly { post: BlogPost; sections: BlogSections }[] = [
   { post: releasePreviewPost, sections: releasePreviewSections },
+  { post: agentWebsitePost, sections: agentWebsiteSections },
   { post: serverFnToolsPost, sections: serverFnToolsSections },
   { post: polyrouteBetaPost, sections: polyrouteBetaSections },
   { post: durableAgentsPost, sections: durableAgentsSections },
