@@ -40,16 +40,17 @@ export default defineConfig({
 pnpm add -D @farm.js/desktop electrobun
 ```
 
-| Option          | Default                              | Notes                                                              |
-| --------------- | ------------------------------------ | ------------------------------------------------------------------ |
-| `name`          | package.json `productName` or `name` | Display name                                                       |
-| `id`            | `local.farm.<name>`                  | Reverse-DNS identifier. The OS keys the app's data directory on it |
-| `version`       | package.json `version`               |                                                                    |
-| `icon`          | the Farm icon                        | Square PNG relative to the app root; 1024×1024 recommended         |
-| `window.width`  | `1024`                               | Points                                                             |
-| `window.height` | `768`                                | Points                                                             |
-| `window.title`  | `name`                               |                                                                    |
-| `shell`         | `"electrobun"`                       | Resolves to `@farm.js/desktop/<shell>`, or a package name          |
+| Option               | Default                              | Notes                                                              |
+| -------------------- | ------------------------------------ | ------------------------------------------------------------------ |
+| `name`               | package.json `productName` or `name` | Display name                                                       |
+| `id`                 | `local.farm.<name>`                  | Reverse-DNS identifier. The OS keys the app's data directory on it |
+| `version`            | package.json `version`               |                                                                    |
+| `icon`               | the Farm icon                        | Square PNG relative to the app root; 1024×1024 recommended         |
+| `window.width`       | `1024`                               | Points                                                             |
+| `window.height`      | `768`                                | Points                                                             |
+| `window.title`       | `name`                               |                                                                    |
+| `window.hideOnClose` | `false`                              | Closing the window hides it and the app keeps running (see below)  |
+| `shell`              | `"electrobun"`                       | Resolves to `@farm.js/desktop/<shell>`, or a package name          |
 
 A web build checks a static block's shape and otherwise ignores it: Farm removes `desktop` from
 the config module a server bundle imports, so the output is byte-identical to the same app without
@@ -165,6 +166,10 @@ Bun, and uses the system WebView (WKWebView on macOS), so no Chromium ships with
   `.farm/output/desktop/dist`, with update archives in `dist/update`.
 - `appDataDir()` is Electrobun's `Utils.paths.userData`, for example
   `~/Library/Application Support/<desktop.id>/stable` on macOS.
+- Closing the window quits the app. With `window.hideOnClose: true` it hides the window instead and
+  the app keeps running: clicking the Dock icon on macOS shows it again, and so can
+  `window.show()` from `src/desktop.ts` (a menu-bar item's "Open", say). On Windows and Linux,
+  only the app's own code can bring the window back, so give it a way to.
 - Quitting the app drains requests and runs Farm's shutdown hooks before the process exits.
 - The window is sandboxed: page scripts and frames get no Electrobun RPC bridge.
 - `desktop.icon` (or the Farm icon) becomes the app's `AppIcon.icns` on macOS.

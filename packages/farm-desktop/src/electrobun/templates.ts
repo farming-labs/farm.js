@@ -57,6 +57,8 @@ export function createElectrobunMain(context: DesktopShellContext): string {
     title: desktop.window.title,
     width: desktop.window.width,
     height: desktop.window.height,
+    // A core older than this adapter resolves no hideOnClose: the window closes, as before.
+    hideOnClose: desktop.window.hideOnClose === true,
     basePath: context.basePath,
     serverEntry: `${SERVER_RESOURCE_DIR}/server/index.mjs`,
   };
@@ -127,6 +129,18 @@ Electrobun.events.on("new-window-open", (event) => {
   openOutside(typeof detail === "string" ? detail : detail?.url);
 });
 
+// desktop.window.hideOnClose: closing the window hides it and the app keeps running. The Dock
+// icon shows it again (the app's own code can call win.show() too). Quitting still closes it.
+let quitting = false;
+if (options.hideOnClose) {
+  win.on("will-close", (event) => {
+    if (quitting) return;
+    event.response = { allow: false };
+    win.hide();
+  });
+  Electrobun.events.on("reopen", () => win.show());
+}
+
 // Close the window, drain requests and run Farm's shutdown hooks, then quit for real. The window
 // goes first, as when closing it quits the app: the app is gone at once, and the page's open
 // streams end with it instead of holding the drain for server.gracefulShutdownTimeout. Closing
@@ -138,6 +152,7 @@ win.on("close", () => {
 let farmStopped = farm.mode === "development";
 let stopping = false;
 Electrobun.events.on("before-quit", (event) => {
+  quitting = true;
   if (farmStopped) return;
   event.response = { allow: false };
   if (stopping) return;
