@@ -225,6 +225,12 @@ export interface NitroBuildLifecyclePayload {
   preset: string;
   distDir: string;
   outputDir: string;
+  /**
+   * Where Nitro wrote the server bundle for this preset, such as `<outputDir>/server` for
+   * `node-server` or `<outputDir>/functions/__nitro.func` for Vercel. Files a plugin adds here
+   * ship with the server.
+   */
+  serverDir: string;
 }
 
 export interface ShutdownPayload {

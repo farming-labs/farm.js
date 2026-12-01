@@ -344,8 +344,8 @@ The only supported way to make server functions callable from the browser is Far
 Install (the RSC pipeline refuses to start unless these exact versions resolve; pin React to them even if the Next.js app used another 19.x release):
 
 ```bash
-pnpm add @farm.js/core@<version> react@19.2.8 react-dom@19.2.8 react-server-dom-webpack@19.2.8 zod
-pnpm add -D @farm.js/plugin@<version> @vitejs/plugin-rsc@0.5.32 @vitejs/plugin-react vite
+pnpm add @farm.js/core@<version> react@19.3.1 react-dom@19.3.1 react-server-dom-webpack@19.3.1 zod
+pnpm add -D @farm.js/plugin@<version> @vitejs/plugin-rsc@0.5.38 @vitejs/plugin-react vite
 ```
 
 Enable it in `farm.config.ts` (routes stay in `src/app`):

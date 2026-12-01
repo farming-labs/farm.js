@@ -16,7 +16,11 @@ import {
   listFarmModuleExports,
   listFarmPackageExports,
 } from "./islands-react-server-exports";
-import { farmSourceSnapshotPathKey, memoizeInFarmSourceSnapshot } from "./utils/source-snapshot";
+import {
+  farmSourceSnapshotPathKey,
+  hasFarmNodeModulesDirectory,
+  memoizeInFarmSourceSnapshot,
+} from "./utils/source-snapshot";
 
 type AstNode = Record<string, any>;
 
@@ -271,7 +275,7 @@ function packageLookup(
     `${farmSourceSnapshotPathKey(directory)}\0${packageName}`,
     () => {
       for (let current = directory; ; current = path.dirname(current)) {
-        if (path.basename(current) !== "node_modules") {
+        if (path.basename(current) !== "node_modules" && hasFarmNodeModulesDirectory(current)) {
           const candidate = path.join(current, "node_modules", packageName);
           try {
             return { from: current, real: fs.realpathSync(candidate) };
@@ -345,16 +349,14 @@ export function ensureFarmPackageClientReference(
     `export { __farm_reference__ as ${exportName} };`,
     "",
   ].join("\n");
-  let current: string | null = null;
-  try {
-    current = fs.readFileSync(file, "utf8");
-  } catch {
-    // Not written yet.
-  }
-  if (current !== source) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, source);
-  }
+  // Every route module that imports the export asks for its reference. The plan checks the file
+  // once, and the next plan checks it again.
+  memoizeInFarmSourceSnapshot(
+    "client-reference-file",
+    `${file}\0${source}`,
+    () => writeIfChanged(file, source),
+    () => false,
+  );
   return file;
 }
 

@@ -74,8 +74,8 @@ Verified with `pnpm dev:mobile` on an Android 15 emulator (SwiftShader software 
   with the stations from `GET /api/stations`.
 - A row on `/map` pushes the web `/stations/[id]` in 120 to 134 ms, and the back gesture returns to
   the native list. `/camera` opens the web `/notes/new` modal, and back closes it. Tabs work.
-- Fast Refresh works. React Native 0.88 runs on the example's React 19.2.8, with one React in the
-  dev bundle.
+- Fast Refresh works. React Native 0.88 ran on React 19.2.8 in this check, with one React in the dev
+  bundle.
 - Cold start takes 1.4 to 2.9 s, with 84 to 198 ms of main-thread startup work. The React Native
   runtime warms up 1.2 to 5.0 s after the first paint, loading its bundle from Metro. The first
   `/map` open takes 611 to 1413 ms (103 to 797 ms on later opens), the first `/camera` open 184 to
@@ -126,13 +126,12 @@ the photo into `farm-files`, and resolves its `file://` URI; the page gets it by
 file picker. `/kit` (a native screen) uses the same `PhotoPicker` with `Device.pickPhoto()` and
 shows the `file://` URI directly.
 
-React versions: this example pins `react` and `react-dom` 19.2.8, the version Farm core is tested
-on. React Native 0.88 declares a `react@^19.3.0` peer (its renderer is built from 19.3.0), so pnpm
-warns, but the native screens run on 19.2.8 in dev; `@farm.js/native` peers on `react@>=19.2.8`.
-The web pages and the native screens share the example's one `react`. The example cannot move to
-19.3 inside this workspace: `@farm.js/core` resolves its own 19.2.8 dev dependency here, so
-`farm dev` server rendering would load two Reacts and every page fails. An app that installs Farm
-from npm has one `react` (core only peers on it), so it can use 19.3 for both.
+React versions: this example pins `react` and `react-dom` 19.3.1, the version Farm core is tested
+on, which satisfies React Native 0.88's `react@^19.3.0` peer; `@farm.js/native` peers on
+`react@>=19.2.8`. The web pages and the native screens share the example's one `react`. Inside this
+workspace, keep it on `@farm.js/core`'s dev dependency version: core resolves its own copy here, so
+a different version makes `farm dev` server rendering load two Reacts and every page fails. An app
+that installs Farm from npm has one `react` (core only peers on it).
 
 The root layout has no stylesheet, because the analyzer checks every layout above a route. Styled
 routes import `globals.css` from the `(styled)` route group's layout; `/lab` routes use inline

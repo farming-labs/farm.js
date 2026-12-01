@@ -1409,6 +1409,26 @@ html[data-farm-docs-runtime="true"] figure.shiki code span {
   display: block !important;
 }
 
+/* Pixel Border 0.2.99 draws the line under a sidebar section title only while
+   the title has `aria-controls`, which Radix drops when the section collapses.
+   The line you then saw was the next section's top border, 3px lower (the 2px
+   gap between sections plus that border), so it jumped on every toggle. Keep
+   the title's line in both states, and while a section is collapsed, pull the
+   next section up so its top border lands on that line instead of doubling it. */
+#nd-docs-layout aside .overscroll-contain > div > div > button[aria-expanded] {
+  border-bottom: 1px solid var(--color-fd-border);
+}
+
+#nd-docs-layout aside .overscroll-contain > div > div[data-state="closed"] + * {
+  margin-top: -3px;
+}
+
+/* The last section draws its own bottom border, which would sit right under
+   the title's line once it collapses. */
+#nd-docs-layout aside .overscroll-contain > div > div[data-state="closed"]:last-child {
+  border-bottom: 0;
+}
+
 /* Pixel Border draws the sidebar's left edge itself and leaves the right edge
    to Fumadocs' `border-e` utility. That utility lives in a cascade layer, and
    this app's unlayered Tailwind base resets every border, so it never shows.

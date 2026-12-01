@@ -265,8 +265,10 @@ describe("package client references", () => {
           ),
         store,
       );
-    // Each lookup for an importer in packages/ui/src starts at its own node_modules.
-    const first = path.join(ui, "src", "node_modules", "sonner");
+    // packages/ui has its own node_modules (its other dependencies), the first a lookup for an
+    // importer in packages/ui/src tries.
+    fs.mkdirSync(path.join(ui, "node_modules"), { recursive: true });
+    const first = path.join(ui, "node_modules", "sonner");
     const realpath = vi.spyOn(fs, "realpathSync");
     const lookups = () => realpath.mock.calls.filter(([file]) => file === first).length;
     try {

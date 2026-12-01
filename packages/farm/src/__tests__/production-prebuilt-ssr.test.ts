@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { chromium, type Page } from "@playwright/test";
 import { imageSize } from "image-size";
@@ -224,11 +224,22 @@ async function linkReact18(root: string): Promise<void> {
   await fs.symlink(reactDOMPath, path.join(root, "node_modules", "react-dom"), "junction");
 }
 
+/** The client entry and the chunks it imports statically, which run before it. */
 async function readClientBundle(root: string): Promise<string> {
   const clientDir = path.join(root, ".farm", "client");
   const entries = await fs.readdir(clientDir);
   const fingerprinted = entries.find((name) => /^farm-client-h[0-9a-f]+\.js$/.test(name));
-  return fs.readFile(path.join(clientDir, fingerprinted ?? "farm-client.js"), "utf8");
+  const manifest = JSON.parse(
+    await fs.readFile(path.join(root, ".farm", "client-module-preloads.json"), "utf8"),
+  ) as { files: string[]; entry: number[] } | null;
+  const files = [
+    fingerprinted ?? "farm-client.js",
+    ...(manifest?.entry ?? []).map((index) => manifest!.files[index]!),
+  ];
+  const contents = await Promise.all(
+    files.map((file) => fs.readFile(path.join(clientDir, file), "utf8")),
+  );
+  return contents.join("\n");
 }
 
 /** The client route table chunk, which the entry imports on the first navigation. */
@@ -885,8 +896,20 @@ export default function Page() {
       const entryCode = await fs.readFile(path.join(publicDir, entry!), "utf8");
       const manifest = JSON.parse(
         await fs.readFile(path.join(root, ".farm", "client-module-preloads.json"), "utf8"),
-      ) as { files: string[]; entry: number[]; modules: Record<string, number[]> };
+      ) as {
+        files: string[];
+        entry: number[];
+        entryCode?: number[];
+        modules: Record<string, number[]>;
+      };
       const entryImports = manifest.entry.map((index) => manifest.files[index]!);
+      // The app's own chunk groups keep the entry chunk holding its code, so the only preload at
+      // the entry's priority is Rolldown's runtime, which the entry imports
+      // (production-client-chunks covers a stub entry).
+      expect((manifest.entryCode ?? []).map((index) => manifest.files[index])).toEqual([
+        expect.stringMatching(/^chunks\/rolldown-runtime-h[0-9a-f]+\.js$/),
+      ]);
+      const runtime = manifest.files[manifest.entryCode![0]!]!;
       const moduleChunk = (moduleId: string) => manifest.files[manifest.modules[moduleId]![0]!]!;
       expect(entryImports.length).toBeGreaterThan(0);
       // Every file the manifest can list was written, including after Vite removed the
@@ -902,9 +925,12 @@ export default function Page() {
 
       const preloadsIn = async (html: string) => {
         const head = html.slice(0, html.indexOf("</head>"));
-        const files = [
-          ...head.matchAll(/<link rel="modulepreload" href="\/([^"]+)" fetchpriority="low">/g),
-        ].map(([, file]) => file!);
+        const links = [
+          ...head.matchAll(/<link rel="modulepreload" href="\/([^"]+)"( fetchpriority="low")?>/g),
+        ];
+        expect(head.match(/<link rel="modulepreload"/g) ?? []).toHaveLength(links.length);
+        const files = links.map(([, file]) => file!);
+        for (const [, file, low] of links) if (!low) expect(file).toBe(runtime);
         expect(new Set(files).size).toBe(files.length);
         expect(files).not.toContain(entry);
         await Promise.all(files.map((file) => fs.access(path.join(publicDir, file))));
@@ -3596,8 +3622,9 @@ export default function Page() {
     }
   }, 120_000);
 
-  it("prerenders a serverless target from the prebuilt SSR bundle, outside its function", async () => {
+  it("builds a Vercel function from the prebuilt SSR bundle and prerenders outside it", async () => {
     const root = await createProductionFixture();
+    const isolatedRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-vercel-prebuilt-ssr-"));
 
     try {
       await fs.writeFile(
@@ -3605,6 +3632,13 @@ export default function Page() {
         `export const ssg = true;
 export default function Page() {
   return <main data-prerendered="vercel">static</main>;
+}`,
+      );
+      await fs.mkdir(path.join(root, "src", "app", "live"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "live", "page.tsx"),
+        `export default function Page() {
+  return <main data-function="vercel">rendered by the function</main>;
 }`,
       );
       const config = await resolveConfig(
@@ -3632,15 +3666,50 @@ export default function Page() {
       );
       expect(prerenderPackage.imports?.["#farm-ssr-entry"]).toMatch(/^\.\/farm-ssr\//);
       await expect(fs.stat(path.join(prerenderServer, "farm-ssr"))).resolves.toBeTruthy();
-      // The function the deploy ships bundles the SSR graph as before and holds none of that.
+      // The function imports the same bundle rather than a second Nitro bundle of the SSR graph.
       const functionDir = path.join(output, "functions", "__nitro.func");
-      await expect(fs.stat(path.join(functionDir, "farm-ssr"))).rejects.toThrow();
-      const functionPackage = await fs
-        .readFile(path.join(functionDir, "package.json"), "utf8")
-        .catch(() => "{}");
-      expect(functionPackage).not.toContain("#farm-ssr-entry");
+      const functionPackage = JSON.parse(
+        await fs.readFile(path.join(functionDir, "package.json"), "utf8"),
+      );
+      expect(functionPackage.imports?.["#farm-ssr-entry"]).toMatch(/^\.\/farm-ssr\//);
+      await expect(fs.stat(path.join(functionDir, "farm-ssr"))).resolves.toBeTruthy();
+      await expect(
+        fs.stat(path.join(functionDir, "_virtual_farm-ssr-entry.mjs")),
+      ).rejects.toThrow();
+
+      // Run the function from outside the checkout, in its own process with its folder as the
+      // working directory and no NODE_PATH, as Vercel does, so a module it fails to ship cannot
+      // resolve from the workspace's node_modules.
+      const isolatedFunction = path.join(isolatedRoot, "function");
+      await fs.cp(functionDir, isolatedFunction, { recursive: true, dereference: true });
+      const vcConfig = JSON.parse(
+        await fs.readFile(path.join(isolatedFunction, ".vc-config.json"), "utf8"),
+      );
+      const handlerUrl = pathToFileURL(path.join(isolatedFunction, vcConfig.handler)).href;
+      const run = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "--eval",
+          `const { default: handler } = await import(${JSON.stringify(handlerUrl)});
+const response = await handler.fetch(new Request("https://farm.test/live"));
+const result = JSON.stringify({ status: response.status, body: await response.text() });
+process.stdout.write(result, () => process.exit(0));`,
+        ],
+        {
+          cwd: isolatedFunction,
+          env: { ...process.env, NODE_ENV: "production", NODE_PATH: "" },
+          encoding: "utf8",
+          timeout: 60_000,
+        },
+      );
+      expect(run.status, run.stderr).toBe(0);
+      const response = JSON.parse(run.stdout) as { status: number; body: string };
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('data-function="vercel"');
     } finally {
       await fs.rm(root, { recursive: true, force: true });
+      await fs.rm(isolatedRoot, { recursive: true, force: true });
     }
   }, 120_000);
 

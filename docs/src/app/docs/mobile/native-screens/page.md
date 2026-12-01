@@ -15,7 +15,7 @@ Part of [Mobile Apps](/docs/mobile). A route can be more than a WebView in two w
 
 Either way the route keeps its `page.tsx`, and the app shows that web page whenever a native screen
 cannot draw. How this works inside, including the three layers of fallback, is in
-[How Farm draws a page natively](/blog/native-internals).
+[How Farm.js draws a page natively](/blog/native-internals).
 
 ## Pages drawn natively
 

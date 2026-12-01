@@ -63,7 +63,9 @@ import {
   getFarmClientHydrationPlanOptions,
   usesFarmServerTree,
   getClientModuleMetadata,
+  getInstalledPackageDirectory,
   isFarmClientModulePlanUnchanged,
+  isFarmServerModulePlanUnchanged,
   resolveFarmIsolatedClientHydrationMode,
   traceFarmSourceReadGroups,
   withFarmSourceSnapshot,
@@ -104,7 +106,11 @@ import {
   runWithLatestPackageClientBoundaryCache,
   runWithPackageClientBoundaryCacheFile,
 } from "../utils/package-client-boundary-cache";
-import { FarmSourceSnapshotStore, getFarmSourceStamp } from "../utils/source-snapshot";
+import {
+  FarmSourceSnapshotStore,
+  getFarmSourceStamp,
+  withFarmSourceSnapshotAside,
+} from "../utils/source-snapshot";
 import {
   createRouteDirectoryPattern,
   formatRouteSegment,
@@ -285,13 +291,6 @@ function compareRouteEntries(left: RouteEntry, right: RouteEntry): number {
 const PLAN_SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/;
 const NODE_MODULES_SEGMENT = `${path.sep}node_modules${path.sep}`;
 
-/** `<...>/node_modules/<name>` or `<...>/node_modules/@scope/<name>` for a file below `start`. */
-function getInstalledPackageDirectory(file: string, start: number): string {
-  let end = file.indexOf(path.sep, start);
-  if (end !== -1 && file[start] === "@") end = file.indexOf(path.sep, end + 1);
-  return end === -1 ? file : file.slice(0, end);
-}
-
 function realPathOutsideNodeModules(target: string): string | null {
   try {
     const real = fs.realpathSync(target);
@@ -363,6 +362,8 @@ export class RouteManager {
   private planGroupSources = new WeakMap<readonly string[], string[]>();
   // Whether each package directory under `node_modules` a plan read from links to a workspace.
   private linkedPackages = new Map<string, boolean>();
+  // The source files plans read through a workspace package's `node_modules` link.
+  private linkedSources = new Set<string>();
   // What the plans read, parsed and resolved, kept between dev plans while the files are unchanged.
   private sourceSnapshot?: FarmSourceSnapshotStore;
   // Source files edited since the last plan; null when the next plan must recompute every module.
@@ -899,11 +900,20 @@ export class RouteManager {
     }
     const cacheFile = this.packageClientBoundaryCacheFile;
     // One plan reads each shared module once, however many routes import it.
-    const compute = () =>
-      withFarmSourceSnapshot(
-        () => this.computeClientManifest(normalizedProjectRoot),
-        this.sourceSnapshot,
-      );
+    const compute = () => {
+      try {
+        return withFarmSourceSnapshot(
+          () => this.computeClientManifest(normalizedProjectRoot),
+          this.sourceSnapshot,
+        );
+      } catch (error) {
+        // A plan that failed partway read some edits and kept the plans of the route modules it
+        // did not reach, so what it read no longer tells what changed since the last plan that
+        // finished: the next one recomputes every route module.
+        this.forgetSourceReads();
+        throw error;
+      }
+    };
     return cacheFile ? runWithPackageClientBoundaryCacheFile(cacheFile, compute) : compute();
   }
 
@@ -955,24 +965,52 @@ export class RouteManager {
     } else if (!/\.jsonc?$/.test(file)) {
       return;
     }
+    this.forgetSourceReads();
+  }
+
+  /** Forgets what plans read, so the next plan recomputes every route module. */
+  private forgetSourceReads(): void {
     this.editedSources = null;
     this.sourceSnapshot?.clear();
     this.planSources.clear();
     this.planGroupSources = new WeakMap();
     this.linkedPackages.clear();
+    this.linkedSources.clear();
   }
 
   /**
-   * @internal Whether an edit to `file` leaves the current plan as it is: a client module the
-   * last plan read whose directive, island and hydrate exports, export shape and imports the edit
-   * kept. The next replan reads it again (the watcher reported it).
+   * @internal Whether an edit to `file` leaves the current plan as it is (isPlanNeutralEdit). The
+   * next replan reads it again (the watcher reported it).
    */
   isEditPlanNeutral(file: string): boolean {
+    // Declarations (Farm writes src/farm.d.ts as the server starts) are never read as modules.
+    if (file.endsWith(".d.ts")) return true;
     if (!this.sourceChangeTracking || !this.editedSources || !this.clientManifestCache) {
       return false;
     }
-    const previous = this.sourceSnapshot?.peekSource(path.resolve(file));
-    return previous !== undefined && isFarmClientModulePlanUnchanged(file, previous);
+    const resolved = path.resolve(file);
+    return this.isPlanNeutralEdit(resolved, this.sourceSnapshot?.peekSource(resolved));
+  }
+
+  /**
+   * Whether an edit to `file`, which the last plan read as `previous`, leaves every plan as it was:
+   * a client module whose directive, island and hydrate exports, export shape and imports the edit
+   * kept, or a server module whose imports, exports and uses of what it imports the edit kept (its
+   * markup text, attributes and logic changed). A workspace package's file is read through its
+   * `node_modules` link as well, where its imports resolve from another path, so it replans.
+   */
+  private isPlanNeutralEdit(file: string, previous: string | undefined): boolean {
+    if (previous === undefined) return false;
+    // Reuse what the plans parsed and resolved; no plan reads the previous text again, so keep
+    // its parses out of the snapshot.
+    return withFarmSourceSnapshotAside(
+      this.sourceSnapshot,
+      () =>
+        isFarmClientModulePlanUnchanged(file, previous) ||
+        (!file.includes(NODE_MODULES_SEGMENT) &&
+          !this.linkedSources.has(file) &&
+          isFarmServerModulePlanUnchanged(file, previous)),
+    );
   }
 
   /**
@@ -1073,6 +1111,7 @@ export class RouteManager {
         this.linkedPackages.set(directory, linked);
       }
       source = linked ? realPathOutsideNodeModules(file) : null;
+      if (source) this.linkedSources.add(source);
     }
     this.planSources.set(file, source);
     return source;
@@ -1144,8 +1183,9 @@ export class RouteManager {
     if (this.sourceChangeTracking && this.editedSources && this.ownerPlans.size > 0) {
       edited = new Set();
       for (const [file, previous] of changed ?? []) {
-        // An edit inside a client component (markup, state, handlers) leaves every plan as it was.
-        if (isFarmClientModulePlanUnchanged(file, previous)) continue;
+        // An edit that keeps what plans read of a module (its markup, state, handlers) leaves every
+        // plan as it was.
+        if (this.isPlanNeutralEdit(file, previous)) continue;
         const source = this.planSourcePath(file);
         if (source) edited.add(source);
       }

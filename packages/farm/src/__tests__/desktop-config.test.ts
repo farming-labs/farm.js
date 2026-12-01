@@ -65,6 +65,9 @@ describe("desktop config", () => {
     expect(() => validateFarmDesktopConfig({ window: { widht: 900 } })).toThrow(
       /unknown option window.widht/,
     );
+    expect(() => validateFarmDesktopConfig({ window: { hideOnClose: "yes" } })).toThrow(
+      /window.hideOnClose must be true or false/,
+    );
     expect(() => validateFarmDesktopConfig({ shell: "Electron App" })).toThrow(/adapter name/);
     expect(validateFarmDesktopConfig({ shell: "@acme/desktop-shell" })).toEqual({
       shell: "@acme/desktop-shell",
@@ -81,19 +84,24 @@ describe("desktop config", () => {
       name: "notes-app",
       id: "local.farm.notes-app",
       version: "2.3.4",
-      window: { width: 1024, height: 768, title: "notes-app" },
+      window: { width: 1024, height: 768, title: "notes-app", hideOnClose: false },
       shell: "electrobun",
       shellPackage: "@farm.js/desktop/electrobun",
     });
     expect(
       resolveFarmDesktopConfig(
-        { name: "Notes", id: "com.acme.notes", window: { width: 900 }, shell: "@acme/shell" },
+        {
+          name: "Notes",
+          id: "com.acme.notes",
+          window: { width: 900, hideOnClose: true },
+          shell: "@acme/shell",
+        },
         root,
       ),
     ).toMatchObject({
       name: "Notes",
       id: "com.acme.notes",
-      window: { width: 900, height: 768, title: "Notes" },
+      window: { width: 900, height: 768, title: "Notes", hideOnClose: true },
       shellPackage: "@acme/shell",
     });
   });

@@ -172,8 +172,12 @@ describe("production caching of content-hashed client assets (node-server)", () 
         const html = await (await fetch(`${production.origin}/`)).text();
         const entry = pick(files, /^farm-client-h[0-9a-f]+\.js$/);
         expect(html).toContain(`/${entry}`);
+        // The chunk holding the entry's code: the entry itself is a stub under the compression
+        // threshold, as copying small chunks turns on strict execution order.
+        const entryCode = pick(files, /^chunks\/farm-client-entry-h[0-9a-f]+\.js$/);
         const hashed = [
           entry,
+          entryCode,
           pick(files, /^chunks\/lazy-h[0-9a-f]+\.js$/),
           pick(files, /^assets\/pixel-h[0-9a-f]+\.png$/),
           pick(files, /^assets\/farm-client-h[0-9a-f]+\.css$/),
@@ -201,11 +205,11 @@ describe("production caching of content-hashed client assets (node-server)", () 
         // The server sends a client file's brotli copy to a browser that accepts brotli,
         // and its gzip copy to one that accepts only gzip.
         const source = await fs.readFile(
-          path.join(root, ".farm", ".output", "public", entry),
+          path.join(root, ".farm", ".output", "public", entryCode),
           "utf8",
         );
         for (const encoding of ["br", "gzip"]) {
-          const compressed = await fetch(`${production.origin}/${entry}`, {
+          const compressed = await fetch(`${production.origin}/${entryCode}`, {
             headers: { "accept-encoding": encoding === "br" ? "gzip, br" : "gzip" },
           });
           expect(compressed.headers.get("content-encoding"), encoding).toBe(encoding);

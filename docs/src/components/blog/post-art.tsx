@@ -5,12 +5,14 @@ import {
   durableAgentsPost,
   agentNativePost,
   agentScanPost,
+  agentWebsitePost,
   launchPost,
   nativeInternalsPost,
   nativePost,
   polyrouteBetaPost,
   releasePreviewPost,
   rendererPost,
+  serverFnToolsPost,
 } from "../../lib/blog";
 
 /**
@@ -27,6 +29,40 @@ export interface PostArt {
 }
 
 export const POST_ART: Record<string, PostArt> = {
+  [agentWebsitePost.href]: {
+    heading: (
+      <>
+        Ship your agent with your website. <span>Same functions. Same auth. One deploy.</span>
+      </>
+    ),
+    header: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="agent-website" />
+      </div>
+    ),
+    card: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="agent-website" />
+      </div>
+    ),
+  },
+  [serverFnToolsPost.href]: {
+    heading: (
+      <>
+        Your server functions <span>are already MCP tools.</span>
+      </>
+    ),
+    header: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="server-fn-tool" />
+      </div>
+    ),
+    card: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="server-fn-tool" />
+      </div>
+    ),
+  },
   [polyrouteBetaPost.href]: {
     heading: (
       <>
@@ -47,17 +83,17 @@ export const POST_ART: Record<string, PostArt> = {
   [durableAgentsPost.href]: {
     heading: (
       <>
-        Build durable agents <span>with your framework and Farm Infra.</span>
+        Build durable agents with Farm.js. <span>Wait for a person, resume after a deploy.</span>
       </>
     ),
     header: (
       <div className="blog-post-artwork">
-        <BlogFigure fit kind="agent-layers" />
+        <BlogFigure fit kind="durable-refund" />
       </div>
     ),
     card: (
       <div className="blog-post-artwork">
-        <BlogFigure fit kind="agent-layers" />
+        <BlogFigure fit kind="durable-refund" />
       </div>
     ),
   },
@@ -150,7 +186,7 @@ export const POST_ART: Record<string, PostArt> = {
   [nativeInternalsPost.href]: {
     heading: (
       <>
-        How Farm draws a page natively, <span>and when it bails out.</span>
+        How Farm.js draws a page natively, <span>and when it bails out.</span>
       </>
     ),
     header: (

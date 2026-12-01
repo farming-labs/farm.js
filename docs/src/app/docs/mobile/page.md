@@ -17,7 +17,7 @@ you can add a React Native screen next to the page, one route at a time.
 > **Preview.** The Android shell shipped in Farm 0.1.50 with `@farm.js/mobile`. The iOS shell,
 > native screens, and React Native screens shipped in Farm 0.1.65 (`@farm.js/mobile`
 > 0.1.0-beta.10). All of it runs on emulators and simulators in CI, not yet on physical devices. The design is [RFC 0004](https://github.com/farming-labs/farm.js/pull/2352),
-> and how it works inside is in [How Farm draws a page natively](/blog/native-internals).
+> and how it works inside is in [How Farm.js draws a page natively](/blog/native-internals).
 
 ## Quick start
 

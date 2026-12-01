@@ -203,6 +203,7 @@ import {
   farmDocsAdapterServesGuardedPages,
   hasFarmDocsRuntimeAdapter,
   listFarmDocsAdapterPages,
+  listFarmDocsAdapterRoutes,
   listFarmDocsPagePaths,
 } from "../docs/adapter";
 import {
@@ -212,7 +213,6 @@ import {
   FARM_CLIENT_MODULE_PRELOADS_PLACEHOLDER,
   readFarmClientModulePreloads,
 } from "./client-module-preloads";
-import { createFarmIslandsReactChunkPlugin } from "./islands-react-chunk";
 import { createFarmRouter } from "../router";
 import {
   createFarmClientRouteTable,
@@ -238,7 +238,20 @@ import {
 } from "../route-runtime-manifest";
 import type { FarmRouteRuntimeManifest, FarmRouteRuntimeManifestEntry } from "../route-runtime";
 import { createFarmVercelRouteRuntimeFunctions } from "./vercel-route-runtime";
-import { buildFarmVercelRoutes, createFarmVercelCanonicalSlashRoutes } from "./vercel-assets";
+import {
+  createFarmVercelStaticNotFoundRoutes,
+  FARM_STATIC_NOT_FOUND_PATH,
+  FARM_STATIC_NOT_FOUND_REFUSAL_TYPE,
+  getFarmMatcherSourceAlternative,
+  getFarmStaticNotFoundHandlerSources,
+  type FarmVercelStaticNotFoundInput,
+} from "./vercel-not-found";
+import {
+  buildFarmVercelRoutes,
+  createFarmVercelCanonicalSlashRoutes,
+  createFarmVercelMarkdownRoutes,
+  type FarmVercelRoute,
+} from "./vercel-assets";
 import { listFarmClientOutputFiles, planFarmImmutableAssets } from "./immutable-assets";
 import {
   assertServerReadSSRAssetsSupported,
@@ -299,6 +312,7 @@ import {
   resolveFarmClientSourcemap,
 } from "./client-sourcemaps";
 import { writeFarmClientBrotliAssets } from "./client-brotli-assets";
+import { createFarmClientChunksPlugin } from "./client-chunks";
 import { resolveFarmInstrumentationFile } from "../instrumentation";
 import { getFarmPresetRuntime, resolveCloudflareProcessEnvFlags } from "../deployment";
 import { isFarmPreviewDeploymentEnvironment } from "../deployment-environment";
@@ -336,7 +350,11 @@ import {
 } from "../middleware/path";
 import type { FarmRenderer } from "../renderer";
 import { usesFarmRendererIslands } from "../renderer-islands";
-import { farmPluginMayAffectRuntimePath } from "../plugin-runtime-endpoint";
+import {
+  farmPluginMayAffectRuntimePath,
+  normalizeFarmPluginRuntimeEndpointPath,
+} from "../plugin-runtime-endpoint";
+import { isFarmIntegration } from "../integration-middleware-matcher";
 
 export { appMiddlewareMayHandlePath, configMiddlewareMayHandlePath };
 
@@ -561,6 +579,10 @@ const NITRO_EXTERNAL_MODULES = new Set([
 const NITRO_REACT_RUNTIME_MODULES = new Set(["react", "react-dom", "react-dom/server"]);
 const FARM_SSR_PACKAGE_IMPORT = "#farm-ssr-entry";
 const FARM_SSR_OUTPUT_DIR = "farm-ssr";
+// Presets whose server is a Node directory that ships as built, so it can import Farm's prebuilt
+// SSR bundle through `#farm-ssr-entry` instead of Nitro bundling the SSR graph a second time.
+// Vercel deploys its Node function folder as-is, like a node-server output.
+const PREBUILT_SSR_PRESETS = new Set(["node-server", "vercel"]);
 const FARM_CLIENT_BUILD_TARGET = ["es2020", "edge88", "firefox78", "chrome87", "safari14"];
 
 function resolveNitroRuntimeDependency(root: string, specifier: string): string {
@@ -1907,7 +1929,14 @@ async function writeSSRAssetsToClient(
     }
     const filePath = path.join(outputDir, fileName);
     await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, output.source);
+    // The client build's file wins. The SSR build emits its own `farm-client-manifest.json`, and
+    // its own `.vite/manifest.json` when the app sets `build.manifest`, both naming server chunks;
+    // an asset with a content hash in its name holds the same bytes in both builds.
+    try {
+      await fs.writeFile(filePath, output.source, { flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
   }
 }
 
@@ -2686,11 +2715,17 @@ async function buildClient(
           ...(tailwindVitePlugin ? [tailwindVitePlugin] : []),
           ...(rendererVitePlugins as any[]),
           ...(config.vite.plugins || []),
-          // React in one chunk, unless the app's config or one of its plugins splits chunks.
-          ...(islandsMode && isReactRenderer(config.renderer)
-            ? [createFarmIslandsReactChunkPlugin()]
-            : []),
-          farmServerOnlyEntriesPlugin({ platform, distDir: config.distDir || ".farm" }),
+          // Small shared chunks copied into their readers, and React in one chunk in islands mode,
+          // unless the app's config or one of its plugins splits chunks.
+          createFarmClientChunksPlugin({
+            inlineCommonChunks: platform === "web",
+            islandsReact: islandsMode && isReactRenderer(config.renderer),
+          }),
+          farmServerOnlyEntriesPlugin({
+            // A desktop app's client is the web target, and its `platform()` says "desktop".
+            platform: platform === "web" && config.desktop ? "desktop" : platform,
+            distDir: config.distDir || ".farm",
+          }),
           farmNavigationPlugin(config.renderer),
           farmDocsClientConfigPlugin(
             adapterOwnsDocsRuntime ? getFarmDocsAdapterConfigModule(config.docs) : undefined,
@@ -8015,6 +8050,9 @@ function generateVirtualEntryCode(
 ): string {
   // `renderer: false`: no pages, so every miss answers JSON rather than a rendered page.
   const farmRendererDisabled = isFarmRendererDisabled(config.renderer);
+  // experimental.staticNotFound: the build renders the not-found page once for Vercel to serve.
+  const farmStaticNotFoundBuild =
+    preset === "vercel" && config.experimental?.staticNotFound === true && !farmRendererDisabled;
   // Pages whose search.preserve Farm links honor; none leaves the runtime and documents unchanged.
   const searchPreserveRoutes = pageRoutes.flatMap((route) =>
     route.searchPreserve ? [route.searchPreserve] : [],
@@ -9137,7 +9175,28 @@ const FarmDefault404Page = typeof React.markFunctionComponent === "function"
 function createFarmNotFoundElement(pathname) {
   const NotFoundPage = hasCustomNotFound && CustomNotFoundComponent ? CustomNotFoundComponent : FarmDefault404Page;
   return React.createElement(NotFoundPage, { pathname: pathname });
+}${
+    farmStaticNotFoundBuild
+      ? `
+
+// The build's own request for the not-found page it writes for Vercel. Nitro's prerender worker
+// sets the variable, so no visitor's request is mistaken for it.
+function isFarmStaticNotFoundPrerender(pathname) {
+  return (
+    typeof process !== "undefined" &&
+    process.env?.${FARM_PRERENDER_ENV} === "1" &&
+    pathname === ${JSON.stringify(applyFarmBasePath(FARM_STATIC_NOT_FOUND_PATH, config.basePath))}
+  );
 }
+
+function createFarmStaticNotFoundRefusal(reason) {
+  return new Response(reason, {
+    status: 404,
+    headers: { "Content-Type": ${JSON.stringify(FARM_STATIC_NOT_FOUND_REFUSAL_TYPE)} },
+  });
+}`
+      : ""
+  }
 ${nativeMCP.registerSource}
 // Config middleware from layers is appended in layer order ahead of the
 // project's, the same merge development applies (mergeFarmLayerConfig).
@@ -10659,10 +10718,14 @@ const FARM_ACTION_REFERENCE_PATTERN = /"\\$":"a"|name="\\$F_REF_/;
 // A server tree in a document's markup: the payload a page or layout root rebuilds from.
 const FARM_SERVER_TREE_PATTERN = /<script type="f\\/tree"/;
 
+// What the entry runs before its own code (Rolldown's runtime, and the chunk holding the entry's
+// code when the entry chunk is a stub) loads at the entry script's priority. The other preloads
+// are low, so they don't hold back the first paint's CSS and fonts.
 function renderFarmClientModulePreload(index) {
+  const entryCode = farmClientModulePreloads.entryCode;
   return '\\n  <link rel="modulepreload" href="/' +
     escapeFarmHtmlAttribute(farmClientModulePreloads.files[index]) +
-    '" fetchpriority="low">';
+    (entryCode && entryCode.includes(index) ? '">' : '" fetchpriority="low">');
 }
 
 // The manifest indexes of the modules a document's hydrating page and its markup
@@ -12357,6 +12420,10 @@ ${
       // In place for a page the adapter built with createHtmlResponse, so its HTML string stays.
       const bufferedDocsResponse = farmPreloadHeadersResponse(wrappedDocsResponse, (headers) => {
         headers.set("x-farm-preload-buffered", "1");
+        // The docs engine answers this URL with Markdown for an Accept that asks for it, so a
+        // shared cache keys the page on Accept. An adapter's page does not always say so, and
+        // only a page that is also an app route gets it from Markdown negotiation.
+        appendFarmVary(headers, "Accept");
       });
       return applyProductionMiddlewareHeaders(bufferedDocsResponse, middlewareHeaders);
     }
@@ -14025,7 +14092,12 @@ ${
     ), middlewareHeaders);
   }
 
-  try {
+  try {${
+    farmStaticNotFoundBuild
+      ? `
+    const farmNotFoundRequestReads = _getRequestReadCount() + _getRequestCookieReadCount();`
+      : ""
+  }
     // Wrap 404 page with root layout if available
     let notFoundElement = createFarmNotFoundElement(pathname);
     // No page matched, so a layout inside a route group cannot apply.
@@ -14049,8 +14121,20 @@ ${
         hasCustomNotFound ? CustomNotFoundModule : null,
       ),
       { pathname },
-    );
-    
+    );${
+      farmStaticNotFoundBuild
+        ? `
+    // experimental.staticNotFound: Vercel serves this render to every missing URL. A render that
+    // read cookies or headers, here or through an auth helper, belongs to one visitor.
+    if (
+      isFarmStaticNotFoundPrerender(pathname) &&
+      _getRequestReadCount() + _getRequestCookieReadCount() !== farmNotFoundRequestReads
+    ) {
+      return createFarmStaticNotFoundRefusal("the not-found page reads cookies or headers");
+    }`
+        : ""
+    }
+
     // Check if layout provides full HTML document
     const fullDocument = extractFarmFullDocument(html);
     const hasFullDocument = fullDocument !== null;
@@ -14119,7 +14203,15 @@ ${
       }
     }), middlewareHeaders), fullHtml);
   } catch (error) {
-    console.error("404 render error:", error);
+    console.error("404 render error:", error);${
+      farmStaticNotFoundBuild
+        ? `
+    // The fallback names this request's path, which a file served at every URL can't.
+    if (isFarmStaticNotFoundPrerender(pathname)) {
+      return createFarmStaticNotFoundRefusal("the not-found page failed to render");
+    }`
+        : ""
+    }
     const fallbackDocument = applyFarmThemeDocument(
       \`<!DOCTYPE html><html><head><title>404</title></head><body><h1>404 - Page Not Found</h1><p>The page \${pathname} doesn't exist.</p><a href="\${escapeFarmHtmlAttribute(applyFarmBasePath("/", farmResolvedRuntimeConfig.basePath))}">Go Home</a></body></html>\`,
       farmThemeConfig,
@@ -14617,6 +14709,235 @@ function getPhysicalPrerenderBypassReason(options: {
   return undefined;
 }
 
+type FarmStaticNotFoundPlan = { input: FarmVercelStaticNotFoundInput } | { reason: string };
+
+function normalizeStaticNotFoundPath(pathname: string): string {
+  const normalized = pathname.startsWith("/") ? pathname : `/${pathname}`;
+  return normalized.replace(/\/+$/, "") || "/";
+}
+
+// A path no app route uses: anything that meets it may answer any path.
+const FARM_STATIC_NOT_FOUND_PROBE = "/__farm-static-not-found-probe__/0";
+
+/**
+ * experimental.staticNotFound: every path Farm's server could answer on Vercel, so the route
+ * table sends those to it and serves the built not-found page to the rest, or why the build
+ * can't list them. Each check errs toward the server: a path left off the list would turn a
+ * working URL into a 404, where an extra one only costs a function invocation. Paths a Nitro
+ * module or plugin adds as handlers are checked after Nitro is set up
+ * (`getFarmStaticNotFoundHandlerSources`).
+ */
+async function resolveFarmStaticNotFoundPlan(options: {
+  config: ResolvedFarmConfig;
+  root: string;
+  preset: string;
+  routeManager: RouteManager;
+  /** The paths of the API routes the server matches, file and `routes.ts` ones alike. */
+  apiRoutePaths: Iterable<string>;
+  routeRuntimeManifest: FarmRouteRuntimeManifest;
+  middlewareRoutes: readonly UniversalMiddlewareRoute[];
+  redirectSources: readonly string[];
+  rewriteSources: readonly string[];
+}): Promise<FarmStaticNotFoundPlan | null> {
+  const { config, routeManager } = options;
+  if (config.experimental?.staticNotFound !== true) return null;
+  if (options.preset !== "vercel") {
+    return { reason: `it applies to the vercel target, not "${options.preset}"` };
+  }
+  if (isFarmRendererDisabled(config.renderer)) {
+    return { reason: "the app sets `renderer: false`, so a missing URL gets a JSON 404" };
+  }
+  if (config.i18n.enabled) return { reason: "i18n may redirect any path to a locale" };
+
+  const routePatterns = new Set<string>();
+  // Farm's own endpoints, the default MCP server, AI catalog and agent files, the docs API
+  // (always below /api), and API routes in both their spellings.
+  const prefixPatterns = new Set<string>([
+    "/api",
+    resolveFarmAPIServerBasePath(config.api),
+    "/_farm",
+    "/__farm",
+    "/.well-known",
+    "/mcp",
+  ]);
+  const paths = new Set<string>([
+    "/robots.txt",
+    "/sitemap.xml",
+    "/llms.txt",
+    "/llms-full.txt",
+    config.images.path,
+  ]);
+  const matcherSources = new Set<string>();
+  const addMatcherSource = (source: string, owner: string): string | null => {
+    if (getFarmMatcherSourceAlternative(source) === null) {
+      return `${owner} \`${source}\` may match any path`;
+    }
+    matcherSources.add(source);
+    return null;
+  };
+  const addMatchers = (matcher: unknown, owner: string): string | null => {
+    const matchers = matcher === undefined ? [] : Array.isArray(matcher) ? matcher : [matcher];
+    if (matchers.length === 0) return `${owner} has no \`matcher\`, so it runs for every path`;
+    for (const entry of matchers) {
+      if (typeof entry !== "string") {
+        return `${owner} has a function or regular-expression \`matcher\``;
+      }
+      const refusal = addMatcherSource(entry, `${owner}'s matcher`);
+      if (refusal) return refusal;
+    }
+    return null;
+  };
+
+  for (const entry of options.routeRuntimeManifest.routes) {
+    // API routes are below the API prefixes; a route rule answers no path of its own.
+    if (entry.kind !== "page" && entry.kind !== "metadata") continue;
+    if (/^\/\[\[?\.\.\./.test(entry.pattern)) {
+      return { reason: `the page \`${entry.pattern}\` answers every path` };
+    }
+    routePatterns.add(entry.pattern);
+  }
+  for (const image of routeManager.getMetadataImages().values()) {
+    routePatterns.add(`${image.pattern === "/" ? "" : image.pattern}/${image.fileName}`);
+  }
+  // File API routes are below the API prefixes, but routes.ts may give one any path.
+  const apiPrefixes = [...prefixPatterns].map(normalizeStaticNotFoundPath);
+  for (const routePath of options.apiRoutePaths) {
+    const pathname = normalizeStaticNotFoundPath(routePath);
+    if (apiPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
+      continue;
+    }
+    if (/^\/\[\[?\.\.\./.test(pathname)) {
+      return { reason: `the API route \`${routePath}\` answers every path` };
+    }
+    routePatterns.add(pathname);
+  }
+
+  for (const plugin of config.plugins || []) {
+    if (getFarmIntegrationPluginServerRuntime(plugin) === false) continue;
+    // Its endpoints live under /__farm/.
+    if (plugin.name === FARM_MOBILE_SESSION_PLUGIN) continue;
+    if (farmPluginMayAffectRuntimePath(plugin, FARM_STATIC_NOT_FOUND_PROBE)) {
+      return { reason: `the server plugin "${plugin.name}" may answer any path` };
+    }
+    for (const endpoint of plugin.runtime?.endpoints ?? []) {
+      paths.add(
+        normalizeFarmPluginRuntimeEndpointPath(
+          endpoint.path,
+          `Farm plugin "${plugin.name}" runtime endpoint`,
+        ),
+      );
+    }
+  }
+
+  if (hasFarmMiddlewareConfig(config.middleware)) {
+    const entries = (
+      Array.isArray(config.middleware) ? config.middleware : [config.middleware]
+    ) as Array<{ matcher?: unknown }>;
+    for (const entry of entries) {
+      const refusal = addMatchers(entry.matcher, "middleware in the config");
+      if (refusal) return { reason: refusal };
+    }
+  }
+  for (const route of options.middlewareRoutes) {
+    if (normalizeStaticNotFoundPath(route.path) !== "/") {
+      prefixPatterns.add(route.path);
+      continue;
+    }
+    const fileConfig = route.config ?? (await readMiddlewareFileConfig(route.filePath));
+    if (!fileConfig || fileConfig === "unknown") {
+      return {
+        reason:
+          "middleware.ts at the app root has no literal `config.matcher`, so it runs for every path",
+      };
+    }
+    const refusal = addMatchers(fileConfig.matcher, "middleware.ts at the app root");
+    if (refusal) return { reason: refusal };
+  }
+
+  for (const [key, integration] of Object.entries(config.integrations || {})) {
+    if (!isFarmIntegration(integration)) continue;
+    for (const entry of integration.middleware ?? []) {
+      const refusal = addMatchers(entry.matcher, `the "${key}" integration's middleware`);
+      if (refusal) return { reason: refusal };
+    }
+    for (const route of integration.routes ?? []) {
+      const refusal = addMatcherSource(route.path, `the "${key}" integration's route`);
+      if (refusal) return { reason: refusal };
+    }
+  }
+
+  for (const source of options.redirectSources) {
+    const refusal = addMatcherSource(source, "the redirect source");
+    if (refusal) return { reason: refusal };
+  }
+  for (const source of options.rewriteSources) {
+    const refusal = addMatcherSource(source, "the rewrite source");
+    if (refusal) return { reason: refusal };
+  }
+
+  if (config.docs?.enabled) {
+    for (const docsRoot of getFarmDocsRoots(config.docs)) {
+      const entry = normalizeStaticNotFoundPath(docsRoot.entry);
+      if (entry === "/") return { reason: "the docs entry is `/`, so docs answer every path" };
+      prefixPatterns.add(entry);
+    }
+    // Farm's own docs runtime answers only below its entry, below /api/docs, and the agent
+    // files already listed. An adapter's runtime lists what it answers.
+    if (hasFarmDocsRuntimeAdapter(config.docs)) {
+      const adapterRoutes = await listFarmDocsAdapterRoutes(config.docs, {
+        root: options.root,
+        srcDir: config.srcDir,
+      });
+      if (!adapterRoutes) {
+        return {
+          reason: `the docs adapter ${JSON.stringify(config.docs.adapter.id)} does not list the paths it answers; upgrade it`,
+        };
+      }
+      for (const pathname of adapterRoutes.paths) paths.add(pathname);
+      for (const prefix of adapterRoutes.prefixes) {
+        if (normalizeStaticNotFoundPath(prefix) === "/") {
+          return {
+            reason: `the docs adapter ${JSON.stringify(config.docs.adapter.id)} answers every path`,
+          };
+        }
+        prefixPatterns.add(prefix);
+      }
+    }
+  }
+
+  if (config.server.health.enabled) {
+    paths.add(config.server.health.livenessPath);
+    paths.add(config.server.health.readinessPath);
+  }
+  if (config.openapi.enabled) {
+    if (config.openapi.route) paths.add(config.openapi.route);
+    if (config.openapi.specRoute) paths.add(config.openapi.specRoute);
+  }
+  if (config.workflows.route) prefixPatterns.add(config.workflows.route);
+
+  // A single file can't give each URL its own path.
+  const notFoundPath = resolveFarmNotFoundComponentPath(
+    config,
+    getFarmAppDirectories(config),
+    routeManager.getRendererNotFoundPath(),
+  );
+  if (notFoundPath && /\bpathname\b/.test(readFileSync(notFoundPath, "utf8"))) {
+    return {
+      reason: `the not-found page (${path.relative(options.root, notFoundPath)}) reads \`pathname\`, which a file served at every URL cannot give each one`,
+    };
+  }
+
+  return {
+    input: {
+      basePath: config.basePath,
+      routePatterns: [...routePatterns],
+      prefixPatterns: [...prefixPatterns],
+      paths: [...paths],
+      matcherSources: [...matcherSources],
+    },
+  };
+}
+
 /**
  * The docs pages `docs.prerender` asks the build to write as static files on a Node or serverless
  * target: the pages a docs adapter lists, or every page of Farm's built-in renderer whose HTML does
@@ -14706,6 +15027,17 @@ function hasFarmNitroCacheRouteRule(routeRules: ResolvedFarmConfig["routeRules"]
   });
 }
 
+/** The lowercased header names any of the app's routeRules sets, which keep applying over Farm's. */
+function getFarmRouteRuleHeaderNames(routeRules: ResolvedFarmConfig["routeRules"]): string[] {
+  const names = new Set<string>();
+  for (const rule of Object.values(routeRules || {})) {
+    const headers = (rule as { headers?: unknown } | undefined)?.headers;
+    if (!headers || typeof headers !== "object") continue;
+    for (const name of Object.keys(headers)) names.add(name.toLowerCase());
+  }
+  return [...names].sort();
+}
+
 async function buildNitroUniversal(
   config: ResolvedFarmConfig,
   routeManager: RouteManager,
@@ -14762,7 +15094,7 @@ async function buildNitroUniversal(
   const ssrExternalsArePackaged = [...ssrExternalPackages].every((packageName) =>
     copiedRuntimePackages.has(packageName),
   );
-  const isPrebuiltSSRCandidate = preset === "node-server" && ssrExternalsArePackaged;
+  const isPrebuiltSSRCandidate = PREBUILT_SSR_PRESETS.has(preset) && ssrExternalsArePackaged;
 
   logger.info(`📦 Nitro output directory: ${outputDir}`);
   logger.info(`📦 SSR entry file: ${ssrEntryFile}`);
@@ -14869,6 +15201,27 @@ async function buildNitroUniversal(
   for (const skipped of skippedPrerenderRoutes) {
     logger.info(`↪ Keeping SSG route ${skipped.pathname} server-handled (${skipped.reason})`);
   }
+  const staticNotFoundPlan = await resolveFarmStaticNotFoundPlan({
+    config,
+    root,
+    preset,
+    routeManager,
+    apiRoutePaths: apiRouteManager.getRoutes().keys(),
+    routeRuntimeManifest,
+    middlewareRoutes,
+    redirectSources,
+    rewriteSources,
+  });
+  if (staticNotFoundPlan && "reason" in staticNotFoundPlan) {
+    logger.info(
+      `↪ Keeping missing URLs server-handled: experimental.staticNotFound is off because ${staticNotFoundPlan.reason}`,
+    );
+  }
+  // The build's request for the not-found page Vercel serves to missing URLs.
+  const staticNotFoundPrerenderPath =
+    staticNotFoundPlan && "input" in staticNotFoundPlan
+      ? applyFarmBasePath(FARM_STATIC_NOT_FOUND_PATH, config.basePath)
+      : null;
   if (farmWorkflows.workflows.length > 0) {
     logger.info(`⏱️  Found ${farmWorkflows.workflows.length} Farm workflow task(s)`);
   }
@@ -15010,6 +15363,8 @@ async function buildNitroUniversal(
   const nodeAdapterModule =
     preset === "node-server" ? resolveNitroRuntimeDependency(root, "srvx/node") : null;
   const hasNitroCacheRouteRules = hasFarmNitroCacheRouteRule(config.routeRules);
+  const hasPrerenderedPages = prerenderRoutes.length > 0;
+  const usesNitroResponseHook = hasNitroCacheRouteRules || hasPrerenderedPages;
 
   const nitroEntryCode = `
 // Farm.js Nitro Entry
@@ -15036,13 +15391,59 @@ function registerFarmCloseHook() {
   )
 }
 ${
-  hasNitroCacheRouteRules
+  usesNitroResponseHook
     ? `
+const FARM_PRIVATE_CACHE_DIRECTIVE = /(?:^|,)\\s*(?:private|no-store)\\s*(?:[,=]|$)/i
+`
+    : ""
+}${
+    hasPrerenderedPages
+      ? `
+// A prerendered page's route rule holds its static file's headers, and H3 sets them on
+// whatever the server answers at that URL after Farm answered: a Markdown request by
+// Accept, or the URL's other trailing-slash spelling. Farm's answer keeps its own headers,
+// so a CDN caches its Markdown as it does for a page that renders on request. Headers an
+// app's routeRules set still apply, and so does the file's private policy.
+const FARM_ROUTE_RULE_HEADERS = new Set(${JSON.stringify(getFarmRouteRuleHeaderNames(config.routeRules))})
+const farmPrerenderedPageHeadersKey = Symbol.for('farm.prerenderedPageHeaders')
+let farmPrerenderedPageHookRegistered = false
+function keepFarmPrerenderedPageHeaders(event, response) {
+  const ruleHeaders = event.context?.routeRules?.headers
+  if (!ruleHeaders || !event.context) return
+  const own = []
+  for (const name of Object.keys(ruleHeaders)) {
+    const key = name.toLowerCase()
+    if (FARM_ROUTE_RULE_HEADERS.has(key)) continue
+    if (key === 'cache-control' && FARM_PRIVATE_CACHE_DIRECTIVE.test(String(ruleHeaders[name]))) continue
+    own.push([key, response.headers.get(key)])
+  }
+  if (own.length === 0) return
+  if (!farmPrerenderedPageHookRegistered) {
+    farmPrerenderedPageHookRegistered = true
+    useNitroHooks().hook('response', (response, responseEvent) => {
+      const headers = responseEvent.context?.[farmPrerenderedPageHeadersKey]
+      if (!headers) return
+      try {
+        for (const [key, value] of headers) {
+          if (value === null) response.headers.delete(key)
+          else if (response.headers.get(key) !== value) response.headers.set(key, value)
+        }
+      } catch {
+        // Immutable headers belong to a response Nitro passed through untouched.
+      }
+    })
+  }
+  event.context[farmPrerenderedPageHeadersKey] = own
+}
+`
+      : ""
+  }${
+    hasNitroCacheRouteRules
+      ? `
 // A swr route rule caches through Nitro, which writes its own public Cache-Control on
 // the event after Farm answered, and a headers route rule sets its headers there too. H3
 // lets those replace the response's. A response middleware let through keeps Farm's
 // private policy and no CDN cache header, so no CDN serves it to others.
-const FARM_PRIVATE_CACHE_DIRECTIVE = /(?:^|,)\\s*(?:private|no-store)\\s*(?:[,=]|$)/i
 const FARM_CDN_CACHE_CONTROL_HEADERS = [
   'cdn-cache-control',
   'vercel-cdn-cache-control',
@@ -15070,8 +15471,8 @@ function keepFarmPrivateCacheControl(event, cacheControl) {
   if (event.context) event.context[farmPrivateCacheControlKey] = cacheControl
 }
 `
-    : ""
-}
+      : ""
+  }
 function mergeVaryHeaders(target, source) {
   const values = new Set(
     [target.get('Vary'), source]
@@ -15195,6 +15596,11 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
   if (farmVary) {
     const nitroHeaders = event.res.headers
     if (nitroHeaders.has('Vary')) mergeVaryHeaders(nitroHeaders, farmVary)
+  }${
+    hasPrerenderedPages
+      ? `
+  if (event.context?.routeRules?.prerender) keepFarmPrerenderedPageHeaders(event, response)`
+      : ""
   }${
     hasNitroCacheRouteRules
       ? `
@@ -15387,8 +15793,8 @@ function toFarmNodeResponse(request, response) {
     ...(farmNodeServerEntryPath ? { entry: farmNodeServerEntryPath } : {}),
     ...(farmBunServerEntryPath ? { entry: farmBunServerEntryPath } : {}),
     ...(farmNetlifyEntryPath ? { entry: farmNetlifyEntryPath } : {}),
-    // The response hook that keeps a private Cache-Control under a swr or headers rule (nitro-entry).
-    ...(hasNitroCacheRouteRules ? { features: { runtimeHooks: true } } : {}),
+    // The response hooks that keep Farm's headers under a route rule's (nitro-entry).
+    ...(usesNitroResponseHook ? { features: { runtimeHooks: true } } : {}),
     rootDir: root,
     // Farm registers every handler, task, and plugin explicitly. Scanning the
     // project root would bundle an app's own `middleware/`, `api/`, `routes/`,
@@ -15417,7 +15823,7 @@ function toFarmNodeResponse(request, response) {
     ...(preset === "node-server" || preset === "bun"
       ? { logging: { compressedSizes: false } }
       : {}),
-    ...(prerenderRoutes.length > 0
+    ...(prerenderRoutes.length > 0 || staticNotFoundPrerenderPath
       ? {
           prerender: {
             crawlLinks: false,
@@ -15426,7 +15832,13 @@ function toFarmNodeResponse(request, response) {
             // answered independently, as by the production server, so keeping several
             // in flight overlaps the worker's rendering with this thread's per-route work.
             concurrency: Math.min(os.availableParallelism(), 8),
-            routes: prerenderRoutes.map(toPrerenderPublicPath),
+            workers: resolveFarmPrerenderWorkers(
+              prerenderRoutes.length + (staticNotFoundPrerenderPath ? 1 : 0),
+            ),
+            routes: [
+              ...prerenderRoutes.map(toPrerenderPublicPath),
+              ...(staticNotFoundPrerenderPath ? [staticNotFoundPrerenderPath] : []),
+            ],
             // Cloudflare's asset server answers a directory index (about/index.html) at the
             // trailing-slash URL and redirects the other spelling to it, so a page is written as
             // about.html unless trailingSlash asks for the slash, as Nitro's Netlify and Vercel
@@ -15481,6 +15893,9 @@ function toFarmNodeResponse(request, response) {
       // Exact user rules must retain their runtime settings without replacing
       // the headers and prerender marker generated for a safe physical page.
       ...prerenderNitroRouteRules,
+      ...(staticNotFoundPrerenderPath
+        ? { [staticNotFoundPrerenderPath]: { prerender: true } }
+        : {}),
     },
     rollupConfig: {
       external: nitroRollupExternal,
@@ -15510,7 +15925,7 @@ function toFarmNodeResponse(request, response) {
     nitroConfig = await pluginManager.runHookSerial("beforeNitroBuild", nitroConfig);
   }
 
-  const expectedServerDir = path.join(outputDir, "server");
+  const expectedServerDir = runtimeServerOutputDir;
   const customRollupKeys = Object.keys(nitroConfig.rollupConfig || {}).filter(
     (key) => key !== "external" && key !== "plugins",
   );
@@ -15543,13 +15958,15 @@ function toFarmNodeResponse(request, response) {
     );
   const canReusePrebuiltSSR =
     isPrebuiltSSRCandidate &&
-    nitroConfig.preset === "node-server" &&
+    PREBUILT_SSR_PRESETS.has(nitroConfig.preset ?? "") &&
     nitroBuildIsFarms &&
     path.resolve(nitroConfig.output?.serverDir || "") === path.resolve(expectedServerDir);
   // The prerenderer's temporary server always runs in Node, here, whatever the deploy target, so
   // it can import the prebuilt SSR bundle instead of Nitro bundling the SSR graph again for it.
   const prerenderReusesPrebuiltSSR =
-    prerenderRoutes.length > 0 && ssrExternalsArePackaged && nitroBuildIsFarms;
+    (prerenderRoutes.length > 0 || staticNotFoundPrerenderPath !== null) &&
+    ssrExternalsArePackaged &&
+    nitroBuildIsFarms;
   const selectRolldownBuilder =
     canReusePrebuiltSSR && requestedBuilder === undefined && (await canUseRolldownBuilder());
   if (selectRolldownBuilder) nitroConfig.builder = "rolldown";
@@ -15689,6 +16106,27 @@ function toFarmNodeResponse(request, response) {
       nitroInstance.routing.sync();
     });
   }
+  // experimental.staticNotFound: the not-found page must answer its own URL with status 404 and
+  // HTML, rendered as for any visitor. Registered after the Markdown and CSP hooks, so the file
+  // already carries its CSP hashes. Any other answer keeps missing URLs on the server.
+  let staticNotFoundWritten = false;
+  let staticNotFoundRefusal: string | null = null;
+  if (staticNotFoundPrerenderPath) {
+    nitroInstance.hooks.hook("prerender:generate", (route) => {
+      if (route.route !== staticNotFoundPrerenderPath) return;
+      const status = route.error?.status ?? 200;
+      const contentType = route.contentType?.toLowerCase() ?? "";
+      route.error = undefined;
+      if (status === 404 && contentType.includes("text/html")) {
+        staticNotFoundWritten = true;
+        return;
+      }
+      route.skip = true;
+      staticNotFoundRefusal = contentType.includes(FARM_STATIC_NOT_FOUND_REFUSAL_TYPE)
+        ? route.contents || "the not-found page can't be served as a file"
+        : `the build's request for the not-found page answered ${status} instead of 404`;
+    });
+  }
   if (farmNodeServerEntryPath || farmBunServerEntryPath || farmNetlifyEntryPath) {
     // The custom entry is only for the final Node or Bun server or Netlify function.
     // Nitro derives its prerenderer config from this config, so remove the
@@ -15724,10 +16162,10 @@ function toFarmNodeResponse(request, response) {
   });
   await nitroBuilder.prepare(nitroInstance);
   await nitroBuilder.copyPublicAssets(nitroInstance);
-  if (prerenderReusesPrebuiltSSR && !canReusePrebuiltSSR) {
-    // The final build bundles the SSR graph for its target; only the temporary server imports
-    // the prebuilt bundle. Build that server in Nitro's own prerender directory rather than the
-    // target's server directory, which the final build does not empty, so none of it ships.
+  if (prerenderReusesPrebuiltSSR && (!canReusePrebuiltSSR || preset !== "node-server")) {
+    // Build the temporary server in Nitro's own prerender directory rather than the target's
+    // server directory, which the final build does not empty, so none of it ships in a Vercel
+    // function. A node-server output that reuses the bundle keeps its existing path.
     nitroInstance.hooks.hook("prerender:config", (prerendererConfig) => {
       const configuredPlugins = prerendererConfig.rollupConfig?.plugins;
       const plugins = Array.isArray(configuredPlugins)
@@ -15775,6 +16213,18 @@ function toFarmNodeResponse(request, response) {
       });
     });
   }
+  if (isVercel && docsPrerenderPages.some((pathname) => prerenderRoutes.includes(pathname))) {
+    // The deployed function reads docs content, and its pages' "Last updated" dates, from the
+    // copy bundled beside it. Give the temporary server the same copy, so a prerendered page
+    // shows the date the function would, not the time the build checked the file out.
+    nitroInstance.hooks.hook("prerender:init", (prerenderer) => {
+      prerenderer.hooks.hook("compiled", async () => {
+        await copyFarmDocsContentForVercel(config, root, prerenderer.options.output.serverDir, fs, {
+          log: false,
+        });
+      });
+    });
+  }
   nitroInstance.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
     nameCodeSplittingGroups(rollupConfig);
   });
@@ -15806,8 +16256,10 @@ function toFarmNodeResponse(request, response) {
       }
     });
   }
-  if (prerenderRoutes.length > 0) {
-    logger.info(`📄 Pre-rendering ${prerenderRoutes.length} SSG page(s)`);
+  if (prerenderRoutes.length > 0 || staticNotFoundPrerenderPath) {
+    if (prerenderRoutes.length > 0) {
+      logger.info(`📄 Pre-rendering ${prerenderRoutes.length} SSG page(s)`);
+    }
     // Nitro's prerender worker copies this environment, so built-in analytics
     // doesn't report the build's own page requests as traffic.
     const previousPrerender = process.env[FARM_PRERENDER_ENV];
@@ -15870,7 +16322,7 @@ function toFarmNodeResponse(request, response) {
     prebuiltSSRFilesResult.value
       ? writeSSRBundleFiles(
           prebuiltSSRFilesResult.value,
-          path.join(outputDir, "server", FARM_SSR_OUTPUT_DIR),
+          path.join(expectedServerDir, FARM_SSR_OUTPUT_DIR),
           fs,
         )
       : Promise.resolve(),
@@ -15882,7 +16334,7 @@ function toFarmNodeResponse(request, response) {
   if (failedCopy) throw failedCopy.reason;
 
   if (canReusePrebuiltSSR) {
-    await registerPrebuiltSSRPackageImport(path.join(outputDir, "server"), ssrEntryFile, fs);
+    await registerPrebuiltSSRPackageImport(expectedServerDir, ssrEntryFile, fs);
     logger.info("⚡ Reused Farm's prebuilt SSR bundle for the Node output");
   }
   if (useRolldownBuilder) {
@@ -15908,7 +16360,50 @@ function toFarmNodeResponse(request, response) {
       preset,
       distDir,
       outputDir,
+      serverDir: path.resolve(nitroInstance.options.output.serverDir),
     });
+  }
+
+  let staticNotFoundRoutes: FarmVercelRoute[] | undefined;
+  if (staticNotFoundPlan && "input" in staticNotFoundPlan && staticNotFoundPrerenderPath) {
+    const toHandlerKey = (handler: string) => toPosixPath(path.resolve(root, handler));
+    const handlerSources = getFarmStaticNotFoundHandlerSources(
+      nitroInstance.options.handlers.map((handler) => ({
+        route: handler.route,
+        handler: toHandlerKey(handler.handler),
+      })),
+      new Set(
+        [nitroEntryPath, farmWorkflows.handlerPath]
+          .filter((handler): handler is string => Boolean(handler))
+          .map(toHandlerKey),
+      ),
+    );
+    if (!handlerSources) {
+      staticNotFoundRefusal = "a Nitro handler that a plugin or module adds may answer any path";
+    } else if (staticNotFoundWritten) {
+      staticNotFoundRoutes = createFarmVercelStaticNotFoundRoutes({
+        ...staticNotFoundPlan.input,
+        matcherSources: [...staticNotFoundPlan.input.matcherSources, ...handlerSources],
+      });
+      // The file's CSP hashes, which a route rule keyed to its own URL would not send at the
+      // missing URLs it is served to.
+      const fileHeaders = nitroInstance.options.routeRules[staticNotFoundPrerenderPath]?.headers;
+      const cspHeaders = Object.fromEntries(
+        Object.entries(fileHeaders || {}).filter(([name]) =>
+          name.toLowerCase().startsWith("content-security-policy"),
+        ),
+      );
+      const notFoundRoute = staticNotFoundRoutes[staticNotFoundRoutes.length - 1];
+      if (notFoundRoute && Object.keys(cspHeaders).length > 0) notFoundRoute.headers = cspHeaders;
+      logger.info("📄 Serving the not-found page as a file to missing URLs");
+    }
+    if (!staticNotFoundRoutes) {
+      logger.info(
+        `↪ Keeping missing URLs server-handled: experimental.staticNotFound is off because ${
+          staticNotFoundRefusal ?? "the build did not write the not-found page"
+        }`,
+      );
+    }
   }
 
   // Post-process for Vercel Build Output API v3
@@ -15928,10 +16423,24 @@ function toFarmNodeResponse(request, response) {
         guardedPages: edgeGuardedPrerenderRoutes,
       },
       prerenderRoutes.map(toPrerenderPublicPath),
+      staticNotFoundRoutes,
     );
   }
 
   logger.success(`✅ Nitro build completed with preset: ${preset}`);
+}
+
+/**
+ * Worker threads Nitro renders `routeCount` prerendered routes in. With one, a large site
+ * renders on a single core while this thread mostly waits. A page renders from its request
+ * alone, as on the production server, so routes can be split across workers. Each worker loads
+ * the server bundle before its first route and keeps its own copy in memory, so a worker is
+ * added only per 50 routes, one core stays free for this thread, which writes every page, and
+ * the count stops at four. Nitro reads `prerender.workers` through this repository's patch
+ * until it ships upstream; a Nitro without it ignores the key.
+ */
+export function resolveFarmPrerenderWorkers(routeCount: number): number {
+  return Math.max(1, Math.min(4, os.availableParallelism() - 1, Math.ceil(routeCount / 50)));
 }
 
 /**
@@ -16097,7 +16606,9 @@ export async function registerPrebuiltSSRPackageImport(
  * Move a file or directory, falling back to copy-and-remove when rename is
  * not permitted. On Windows, fs.rename fails with EPERM/EACCES when another
  * process (antivirus, indexing, a running dev server) holds a handle on the
- * directory, and with EXDEV across drives; a copy is slower but succeeds.
+ * directory, and with EXDEV across drives; a copy is slower but succeeds. A
+ * non-empty destination directory fails with ENOTEMPTY or, on Linux, EEXIST,
+ * and the copy merges into it.
  */
 export async function moveVercelOutputPath(
   src: string,
@@ -16109,7 +16620,13 @@ export async function moveVercelOutputPath(
     return;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code;
-    if (code !== "EPERM" && code !== "EACCES" && code !== "EXDEV" && code !== "ENOTEMPTY") {
+    if (
+      code !== "EPERM" &&
+      code !== "EACCES" &&
+      code !== "EXDEV" &&
+      code !== "ENOTEMPTY" &&
+      code !== "EEXIST"
+    ) {
       throw error;
     }
   }
@@ -16138,6 +16655,8 @@ async function postProcessVercelOutput(
   },
   /** The URLs pages were prerendered at, in the configured trailing-slash spelling. */
   prerenderedPages: readonly string[],
+  /** experimental.staticNotFound: replaces the route that sends every other URL to the server. */
+  notFoundRoutes?: FarmVercelRoute[],
 ) {
   const serverDir = path.join(outputDir, "server");
   const functionsDir = path.join(outputDir, "functions");
@@ -16209,6 +16728,8 @@ async function postProcessVercelOutput(
         ? createFarmVercelEdgeMiddlewareRoutes(edgeMiddleware.guardedPages, config.basePath)
         : [],
     canonicalSlashRoutes: createFarmVercelCanonicalSlashRoutes(prerenderedPages),
+    markdownRoutes: createFarmVercelMarkdownRoutes(prerenderedPages),
+    notFoundRoutes,
   });
 
   const vercelConfigWithWorkflowCrons = applyFarmWorkflowVercelCrons(
@@ -16222,11 +16743,16 @@ async function postProcessVercelOutput(
   logger.info("✅ Post-processed Vercel output for Build Output API v3");
 }
 
+/**
+ * Copies each docs root's content, with its "Last updated" manifest, beside a server entry.
+ * `log: false` keeps a second copy in the same build from repeating its messages.
+ */
 async function copyFarmDocsContentForVercel(
   config: ResolvedFarmConfig,
   root: string,
   nitroFuncDir: string,
   fs: typeof import("fs/promises"),
+  options: { log?: boolean } = {},
 ) {
   if (!config.docs?.enabled) return;
   // Nitro v3 emits the SSR entry at the function root. Its docs lookup searches
@@ -16238,6 +16764,7 @@ async function copyFarmDocsContentForVercel(
     config.srcDir,
     path.join(nitroFuncDir, "farm-docs-content"),
     fs,
+    options,
   );
   const bundledRootPaths = getFarmDocsBundledRootPaths(config.docs, root, config.srcDir);
   for (const [index, docsRoot] of extraRoots.entries()) {
@@ -16249,6 +16776,7 @@ async function copyFarmDocsContentForVercel(
       config.srcDir,
       path.join(bundledRootDir, ...bundledRootPaths[index]!.split("/")),
       fs,
+      options,
     );
   }
 }
@@ -16259,6 +16787,7 @@ async function copyFarmDocsRootContent(
   srcDir: string | undefined,
   bundledContentDir: string,
   fs: typeof import("fs/promises"),
+  { log = true }: { log?: boolean } = {},
 ) {
   const docsContentDir = resolveBuildDocsContentDir(docs, root, srcDir);
   if (!docsContentDir) return;
@@ -16267,7 +16796,7 @@ async function copyFarmDocsRootContent(
     fallback: "now",
   });
   const undatedPages = lastModifiedManifest.unknown?.length ?? 0;
-  if (undatedPages > 0) {
+  if (log && undatedPages > 0) {
     logger.warn(
       `${undatedPages} docs page(s) were last changed before this shallow clone's Git history, so they show no "Last updated" date. Build from a full clone (git fetch --unshallow) or set lastModified in the page's frontmatter.`,
     );
@@ -16285,7 +16814,9 @@ async function copyFarmDocsRootContent(
     `${JSON.stringify(lastModifiedManifest, null, 2)}\n`,
   );
 
-  logger.info(`📚 Bundled docs content for Vercel: ${path.relative(root, docsContentDir)}`);
+  if (log) {
+    logger.info(`📚 Bundled docs content for Vercel: ${path.relative(root, docsContentDir)}`);
+  }
 }
 
 interface StagedSharpRuntime {

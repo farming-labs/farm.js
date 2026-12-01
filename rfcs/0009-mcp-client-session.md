@@ -42,6 +42,25 @@ Claude, VS Code or the client's other listed name.
 - **Still a declaration.** The session ID is a header any client can send, like a User-Agent.
   The identity stays `self-reported`, and nothing grants access by it.
 
+## MCP 2026-07-28
+
+The 2026-07-28 revision removes `initialize` and `Mcp-Session-Id`. Each request names its client
+in `_meta["io.modelcontextprotocol/clientInfo"]` instead, which clients SHOULD send. A
+`@modelcontextprotocol/server` 2.3.0 handler answers `server/discover`, so a client that speaks
+the new revision never sends `initialize` and never gets a Farm session ID. Captured against that
+handler, Claude Code 2.1.319 sends `server/discover`, `subscriptions/listen`, `tools/list` and
+`tools/call` on `MCP-Protocol-Version: 2026-07-28`, each with `clientInfo.name: "claude-code"` in
+`_meta`, and no `initialize`.
+
+So Farm reads the name from the same clone of a 2026-07-28 request (same limits) and names that
+request and its tool calls directly. No header is added. A 2025 request that carries a protocol
+version comes after `initialize` and names nothing, so its body isn't read.
+
+`mcp-remote` 0.17.2, the bridge stdio-only clients such as Claude Desktop use for a remote server,
+renames the client it carries `<name> (via mcp-remote <version>)` and probes with
+`mcp-remote-fallback-test` first. Farm strips that suffix before the lookup, and names a bridged
+client it doesn't list `mcp-remote`.
+
 ## Compatibility
 
 A stateless server must accept the session ID it never issued. Checked against the real
@@ -70,6 +89,12 @@ on. A client that ignores session IDs sends none and is reported as before.
   plugin and the recorder add the header for a recognized `initialize`, keep a server's own
   session ID, skip non-MCP and oversized bodies, and report later tool calls by name.
 - The real SDK handler answers a tool call carrying a Farm session ID.
+- Unit: the plugin and the recorder name a 2026-07-28 request and its tool call by its `_meta`
+  client, add no header, and read no 2025 request after `initialize`; `mcp-remote` names resolve
+  to the client they carry.
+- End to end, the recorder around a `@modelcontextprotocol/server` 2.3.0 handler, driven by
+  Claude Code 2.1.319, the SDK client 2.3.0 on 2026-07-28 and on 2025, mcp-remote 0.17.2 and
+  MCP Inspector 2.17.0: every listed client is named on each request and tool call.
 
-Client names come from each client's own `initialize` and the `mcp-client-capabilities`
+Client names come from each client's own requests and the `mcp-client-capabilities`
 index (0.0.14) of `clientInfo.name` values.

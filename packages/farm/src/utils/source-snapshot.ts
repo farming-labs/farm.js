@@ -174,6 +174,25 @@ export function withFarmSourceSnapshotOf<T>(store: FarmSourceSnapshotStore, oper
 }
 
 /**
+ * @internal Runs `operation` (synchronous) on what `store` holds, outside any active snapshot or
+ * trace: it reuses the store's entries and keeps nothing it learns besides. For a check of source
+ * text no plan reads again, such as an edited file's text before the edit, whose parses would
+ * otherwise stay in the store for good.
+ */
+export function withFarmSourceSnapshotAside<T>(
+  store: FarmSourceSnapshotStore | undefined,
+  operation: () => T,
+): T {
+  const saved = { snapshot, base, volatile, trace, traceGroups };
+  snapshot = base = volatile = trace = traceGroups = undefined;
+  try {
+    return store ? withFarmSourceSnapshotOf(store, operation) : withFarmSourceSnapshot(operation);
+  } finally {
+    ({ snapshot, base, volatile, trace, traceGroups } = saved);
+  }
+}
+
+/**
  * @internal `compute()`, memoized by `scope` and `key` while a snapshot is active, and computed
  * every time outside one. A memoized answer reports the files its computation read to the active
  * trace again, so a result traced inside a snapshot depends on the same files as outside one. An
@@ -198,6 +217,39 @@ export function memoizeInFarmSourceSnapshot<T>(
   entries.set(key, { value: result, files });
   if (lasting && !lasting(result)) volatile?.push([scope, key]);
   return result;
+}
+
+/**
+ * @internal Whether `directory` has a `node_modules` entry, checked once per plan. A package lookup
+ * walks up from each importer's directory, and most directories on the way (every route's folder)
+ * have none, so one check answers every package and every importer below it.
+ */
+export function hasFarmNodeModulesDirectory(directory: string): boolean {
+  return memoizeInFarmSourceSnapshot(
+    "node-modules-directory",
+    farmSourceSnapshotPathKey(directory),
+    () => fs.existsSync(path.join(directory, "node_modules")),
+    () => false,
+  );
+}
+
+/**
+ * @internal A `package.json`, read and parsed once per plan however many importers resolve the
+ * package; null when it is missing or not JSON. Callers share the object and must not change it.
+ */
+export function readFarmPackageManifest(file: string): Record<string, any> | null {
+  return memoizeInFarmSourceSnapshot(
+    "package-manifest",
+    farmSourceSnapshotPathKey(file),
+    () => {
+      try {
+        return JSON.parse(fs.readFileSync(file, "utf8"));
+      } catch {
+        return null;
+      }
+    },
+    () => false,
+  );
 }
 
 /** @internal Reports a source file an analysis read to the active trace. */

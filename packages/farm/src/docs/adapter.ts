@@ -78,6 +78,23 @@ interface FarmDocsAdapterServerModule {
     config: Record<string, unknown>,
     options: { rootDir: string },
   ) => readonly string[] | Promise<readonly string[]>;
+  /**
+   * Every path the runtime answers, for a build that serves a static 404 page to the rest
+   * (`experimental.staticNotFound`). Older adapters do not export it, and every path keeps
+   * reaching the server.
+   */
+  listFarmDocsRoutes?: (
+    config: Record<string, unknown>,
+    options: { rootDir: string },
+  ) => FarmDocsAdapterRoutes | Promise<FarmDocsAdapterRoutes>;
+}
+
+/** The paths a docs adapter's runtime answers, as its `listFarmDocsRoutes` returns them. */
+export interface FarmDocsAdapterRoutes {
+  /** Exact paths, such as `/llms.txt`. */
+  paths?: readonly string[];
+  /** Paths answered along with every path below them, such as the docs entry or `/mcp`. */
+  prefixes?: readonly string[];
 }
 
 interface FarmDocsAdapterEdgeCompilerModule {
@@ -332,6 +349,50 @@ export async function listFarmDocsAdapterPages(
     );
   }
   return [...new Set(pages)];
+}
+
+/**
+ * Every path the docs adapter's runtime answers, read from its server entry during the build, or
+ * null when the adapter does not list them. Throws when the list is not absolute paths.
+ */
+export async function listFarmDocsAdapterRoutes(
+  docs: FarmDocsResolvedConfig,
+  options: { root: string; srcDir?: string },
+): Promise<{ paths: string[]; prefixes: string[] } | null> {
+  if (!hasFarmDocsRuntimeAdapter(docs)) return null;
+  const requireFromApp = createRequire(path.join(options.root, "package.json"));
+  const serverModule = (await import(
+    /* @vite-ignore */ pathToFileURL(requireFromApp.resolve(docs.adapter.server)).href
+  )) as FarmDocsAdapterServerModule;
+  if (typeof serverModule.listFarmDocsRoutes !== "function") return null;
+
+  const listRoutes = serverModule.listFarmDocsRoutes;
+  const lists = await Promise.all(
+    getFarmDocsRoots(docs).map((root) =>
+      listRoutes(createFarmDocsAdapterRuntimeConfig(root, options), { rootDir: options.root }),
+    ),
+  );
+  const paths = new Set<string>();
+  const prefixes = new Set<string>();
+  for (const list of lists) {
+    for (const [values, target] of [
+      [list?.paths ?? [], paths],
+      [list?.prefixes ?? [], prefixes],
+    ] as const) {
+      if (
+        !list ||
+        typeof list !== "object" ||
+        !Array.isArray(values) ||
+        values.some((value) => typeof value !== "string" || !value.startsWith("/"))
+      ) {
+        throw new Error(
+          `Farm docs adapter ${JSON.stringify(docs.adapter.id)} listed routes that are not absolute paths.`,
+        );
+      }
+      for (const value of values) target.add(value);
+    }
+  }
+  return { paths: [...paths], prefixes: [...prefixes] };
 }
 
 /**

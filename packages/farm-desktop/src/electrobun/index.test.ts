@@ -21,7 +21,7 @@ function context(root: string, overrides: Partial<DesktopShellContext> = {}): De
       name: "Farm Notes",
       id: "dev.farmjs.examples.notes",
       version: "1.2.3",
-      window: { width: 900, height: 700, title: "Notes" },
+      window: { width: 900, height: 700, title: "Notes", hideOnClose: false },
       shell: "electrobun",
       shellPackage: "@farm.js/desktop/electrobun",
     },
@@ -89,6 +89,37 @@ describe("@farm.js/desktop/electrobun", () => {
     // The token never reaches the shell's logs.
     expect(main).not.toMatch(/console\.log\([^)]*handshakeToken/);
     expect(main).toContain("const farmDesktopHooks = {};");
+  });
+
+  it("closes the window before draining the server on quit", async () => {
+    const main = (await generated(context("/app")))["main.ts"];
+    const quit = main.slice(main.indexOf('Electrobun.events.on("before-quit"'));
+    // The window's open streams end with it, so the drain doesn't wait them out.
+    expect(quit.indexOf("win.close();")).toBeGreaterThan(-1);
+    expect(quit.indexOf("win.close();")).toBeLessThan(quit.indexOf(".stop()"));
+    // Closing the last window asks to quit again; that second request starts nothing new.
+    expect(main).toContain('win.on("close", () => {');
+    expect(quit).toContain("if (stopping) return;");
+  });
+
+  it("closes the window by default, and hides it with desktop.window.hideOnClose", async () => {
+    const closes = (await generated(context("/app")))["main.ts"];
+    expect(closes).toContain('"hideOnClose": false');
+
+    const base = context("/app");
+    const desktop = { ...base.desktop, window: { ...base.desktop.window, hideOnClose: true } };
+    const main = (await generated({ ...base, desktop }))["main.ts"];
+    const output = ts.transpileModule(main, {
+      reportDiagnostics: true,
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    });
+    expect(output.diagnostics).toEqual([]);
+    expect(main).toContain('"hideOnClose": true');
+    // Closing hides the window unless the app is quitting; the Dock icon shows it again.
+    expect(main).toContain('win.on("will-close"');
+    expect(main).toContain("event.response = { allow: false };");
+    expect(main).toContain("win.hide();");
+    expect(main).toContain('Electrobun.events.on("reopen", () => win.show());');
   });
 
   it("imports src/desktop.ts relative to the shell project", async () => {

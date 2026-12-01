@@ -107,7 +107,7 @@ export const nativeSections = [
 
 export const nativeInternalsPost: BlogPost = {
   href: "/blog/native-internals",
-  title: "How Farm draws a page natively, and when it bails out",
+  title: "How Farm.js draws a page natively, and when it bails out",
   description:
     "The server reads page.tsx into a tree of native views, three layers of bailout fall back to the web page, and why it is not React Native's old bridge.",
   ...AUTHOR,
@@ -228,30 +228,35 @@ export const releasePreviewSections = [
 
 export const durableAgentsPost: BlogPost = {
   href: "/blog/durable-agents",
-  title: "Build durable agents with your framework and Farm Infra",
+  title: "Build durable agents with Farm.js. Wait for a person, resume after a deploy.",
   description:
-    "Keep your agent framework, make work resumable with agent-unit, and choose Farm Infra storage, wake-ups, and approvals.",
+    "Keep your agent framework and your web app. agent-unit saves each finished step, and Farm Infra can store the run, wake it on time, and collect the approval.",
   ...AUTHOR,
   date: "Nov 2026",
   dateTime: "2026-11-27",
   category: "Tutorial",
 };
 
+// Headings renamed in the rewrite keep their original ids so links shared against them still work.
 export const durableAgentsSections = [
-  ["start-with-a-refund-that-waits", "Start with a refund that waits"],
-  ["make-the-real-side-effect-safe-to-repeat", "Make the real side effect safe to repeat"],
-  ["use-your-agent-framework", "Use your agent framework"],
-  ["keep-your-existing-web-app", "Keep your existing web app"],
-  ["how-farm-discovers-your-agents", "How Farm discovers your agents"],
-  ["choose-what-farm-infra-handles", "Choose what Farm Infra handles"],
+  ["why-an-ordinary-agent-loop-loses-the-refund", "The problem"],
+  ["start-with-a-refund-that-waits", "Steps and pauses", "Save each step, pause for the person"],
+  ["make-the-real-side-effect-safe-to-repeat", "Safe to repeat", "Make the refund safe to repeat"],
+  ["use-your-agent-framework", "Your framework", "Keep the agent framework you use"],
+  ["keep-your-existing-web-app", "Your web app", "Mount it in the app you already have"],
+  ["how-farm-discovers-your-agents", "Agents on Farm", "On Farm, a file is an agent"],
+  ["agent-options", "Options", "The options the refund needs"],
   [
-    "add-the-other-infrastructure-when-the-app-needs-it",
-    "Add the other infrastructure when the app needs it",
+    "choose-what-farm-infra-handles",
+    "Farm Infra",
+    "Let Farm Infra hold the run, the clock, and the decision",
   ],
   [
     "check-the-pause-before-adding-a-real-payment-provider",
-    "Check the pause before adding a real payment provider",
+    "Test a restart",
+    "Test the restart before you ship",
   ],
+  ["try-it", "Try it"],
 ] as const satisfies BlogSections;
 
 export const polyrouteBetaPost: BlogPost = {
@@ -272,10 +277,54 @@ export const polyrouteBetaSections = [
   ["limits-of-the-beta", "Limits of the beta"],
 ] as const satisfies BlogSections;
 
+export const serverFnToolsPost: BlogPost = {
+  href: "/blog/server-functions-as-mcp-tools",
+  title: "Your server functions are already MCP tools.",
+  description:
+    "Give a server function a tool name and list it once. An agent then calls the same schema, middleware, and handler as your form, and Farm keeps the defaults safe.",
+  ...AUTHOR,
+  date: "Nov 2026",
+  dateTime: "2026-11-29",
+  category: "Engineering",
+};
+
+export const serverFnToolsSections = [
+  ["why-a-second-server-drifts", "The problem", "Why a second server drifts"],
+  ["give-the-function-a-tool-name", "Tool name", "Give the function a tool name"],
+  ["what-the-agent-sees-when-a-call-fails", "Failures", "What the agent sees when a call fails"],
+  ["what-an-agent-cannot-do", "Defaults", "What an agent can't do"],
+  ["see-what-agents-did", "Observe", "See what agents did"],
+  ["limits", "Limits"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
+export const agentWebsitePost: BlogPost = {
+  href: "/blog/ship-your-agent-with-your-website",
+  title: "Ship your agent with your website. Same functions. Same auth. One deploy.",
+  description:
+    "Put the agent in the app it works for. It calls the server functions your pages call, passes the same auth check, and ships in the same build.",
+  ...AUTHOR,
+  date: "Nov 2026",
+  dateTime: "2026-11-30",
+  category: "Engineering",
+};
+
+export const agentWebsiteSections = [
+  ["two-apps-drift", "The problem", "Two apps drift"],
+  ["same-functions", "Functions", "Same functions"],
+  ["same-auth", "Auth", "Same auth"],
+  ["one-deploy", "Deploy", "One deploy"],
+  ["approve-from-the-order-page", "Approvals", "Approve from the order page"],
+  ["give-the-approval-a-deadline", "Deadline", "Give the approval a deadline"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
 /** Every post. The index features the first and lists the rest. */
 // The index features the first entry, so the 0.2 preview stays pinned above newer posts.
 export const posts: readonly { post: BlogPost; sections: BlogSections }[] = [
   { post: releasePreviewPost, sections: releasePreviewSections },
+  { post: agentWebsitePost, sections: agentWebsiteSections },
+  { post: serverFnToolsPost, sections: serverFnToolsSections },
   { post: polyrouteBetaPost, sections: polyrouteBetaSections },
   { post: durableAgentsPost, sections: durableAgentsSections },
   { post: rendererPost, sections: rendererSections },

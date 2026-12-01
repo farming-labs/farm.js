@@ -364,9 +364,40 @@ Farm keeps the output options the server reads or that would publish private dat
 `output` to one object; an array of outputs fails the build. The server build keeps Farm's own
 output options.
 
-In islands mode, a React app's client build puts React, its JSX runtime, and React DOM in one
-chunk. Setting `codeSplitting`, `advancedChunks`, `manualChunks`, or `inlineDynamicImports`, in
-`vite.build` or from a Vite plugin's `config` hook, replaces that chunk with the app's own split.
+By default, the web client copies small shared code into the chunks that use it. The bundler's
+automatic chunking gives each set of pages that share a module a chunk of its own, so an app whose
+pages share components in different combinations builds hundreds of tiny chunks, and each page
+loads dozens of them, one request each. Farm sets Rolldown's
+`codeSplitting.experimentalInlineCommonChunks` with a 32 KB limit: a shared chunk under that size is
+copied into each chunk that reads it instead of being emitted as a file. Rolldown registers each copy
+once at runtime, so the module still runs once and keeps one state, and no page downloads code it
+couldn't reach otherwise. Chunks that hold styles stay files, and the client build runs with
+`strictExecutionOrder`, which the copies require.
+
+On the [client-chunking benchmark](https://github.com/farming-labs/farm.js/tree/main/benchmarks/client-chunking)'s
+337 pages, a page preloads 6 script files at the median instead of 62 with automatic chunking, and
+every page downloads less JavaScript. The first default, a 4 KB limit, preloaded 12 and hydrated
+pages 47% to 68% faster than automatic chunking; 32 KB hydrates the timed pages another 5% to 12%
+faster. On a large docs site, a page loads 68 script files at 32 KB against 122 at 4 KB, for 5%
+more JavaScript. The cost is output size: each copy is stored once per chunk that reads it, so the
+benchmark's `chunks/` output grows from 1 MB to 35 MB, and the docs site's client JavaScript from
+21 MB at 4 KB to 26 MB.
+
+Strict execution order puts Rolldown's runtime in a chunk of its own, which the client entry
+imports. When the entry's own code is over the limit, the entry is also a stub that runs the chunk
+holding that code. A document preloads both at the entry's priority, and its other chunks at low
+priority.
+
+In islands mode, a React app's client build also puts React, its JSX runtime, and React DOM in one
+chunk.
+
+Setting `codeSplitting`, `advancedChunks`, `manualChunks`, or `inlineDynamicImports`, in
+`vite.build` or from a Vite plugin's `config` hook, replaces both with the app's own split.
+`codeSplitting: true` restores the bundler's automatic chunking. An output that sets
+`strictExecutionOrder: false` or `preserveModules` keeps automatic chunking too. Rolldown's strict
+execution order has an open issue with top-level `await` inside a static import cycle
+([rolldown#9548](https://github.com/rolldown/rolldown/issues/9548)); an app with one can set
+`codeSplitting: true`.
 
 A production document lists the chunks its page needs before it hydrates as
 `<link rel="modulepreload">`: the static imports of the client entry (Farm's runtime and the
@@ -1255,6 +1286,8 @@ remain bodyless. Action origin validation runs before buffering an action body.
 Workflow runner secrets are accepted only through `Authorization: Bearer <secret>` or `X-Farm-Workflow-Secret`. Farm does not accept secrets in query strings because URLs are commonly retained in logs, browser history, and referrer data.
 
 The long-running Node adapter applies `headersTimeout`, `requestTimeout`, and `keepAliveTimeout` to its HTTP server. `headersTimeout` limits how long a client can occupy a connection while sending headers, and `requestTimeout` limits receipt of the complete request. These are transport timeouts, not limits on route-handler or database execution. Durations accept milliseconds or strings such as `"15s"`, `"2m"`, and `"1h"`.
+
+Bun output doesn't use these three. Bun closes a connection that sends nothing for 10 seconds, and Farm keeps that limit only until a request reaches the app: after that, an event stream that waits between events or a handler that works for a while stays open, as on Node.
 
 On `SIGTERM` or `SIGINT`, Node and Bun output immediately fails readiness, stops accepting connections, drains active responses and streams through Nitro, and then runs Farm integration and plugin cleanup. `gracefulShutdownTimeout` is the maximum drain period before remaining connections are forced closed. The process starts plugin and integration runtime state before it begins listening, so a successful readiness response means startup completed.
 

@@ -310,6 +310,23 @@ export interface FarmConfig {
      * @default false
      */
     optimizedBoundary?: boolean;
+    /**
+     * On Vercel, serve the not-found page as a file, with status 404, to a URL no route could
+     * answer, as Next.js does, instead of invoking the server function for it. The build renders
+     * the page once. Paths the server may answer still reach it: pages, metadata and API routes,
+     * Farm's endpoints, and whatever middleware, redirects, rewrites, integrations, plugins and
+     * the docs runtime may match. So do `.md` URLs and requests asking for Markdown.
+     *
+     * The build keeps sending every URL to the server, and logs why, when something may answer
+     * any path: i18n, middleware or an integration's middleware without a path `matcher`, a
+     * redirect or rewrite like `/:path*`, a server plugin that runs on every request, a docs
+     * adapter that doesn't list its paths, or a not-found page that reads cookies, headers or its
+     * `pathname`. It does nothing on other targets, with `renderer: false`, or in RSC mode.
+     *
+     * @experimental
+     * @default false
+     */
+    staticNotFound?: boolean;
   };
   vite?: any;
 }

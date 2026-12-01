@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { rolldown } from "rolldown";
 import { describe, expect, it } from "vitest";
 import {
   collectFarmClientModulePreloads,
@@ -225,6 +226,111 @@ describe("client module preloads", () => {
     ).toBeUndefined();
   });
 
+  it("marks the chunks an entry runs before its own code", () => {
+    // Under Rolldown's strict execution order the runtime is a chunk of its own. An entry whose code
+    // is too large to copy into it is a stub that runs the chunk holding the entry module.
+    const entryModule = path.join(root, ".farm/tmp/client-entry-1/farm-client-entry.tsx");
+    const layout = path.join(root, "src/app/layout.tsx");
+    const runtime = {
+      ...chunk("chunks/rolldown-runtime.js"),
+      moduleIds: ["\0rolldown/runtime.js"],
+    };
+    const react = { ...chunk("chunks/react.js"), moduleIds: ["/app/node_modules/react.js"] };
+    const entryCode = (input: Record<string, { type: string }>) => {
+      const manifest = collectFarmClientModulePreloads(input, { root, entryName: "farm-client" })!;
+      const files = (indexes: number[] = []) => indexes.map((index) => manifest.files[index]);
+      return {
+        entry: files(manifest.entry),
+        entryCode: manifest.entryCode && files(manifest.entryCode),
+      };
+    };
+    expect(
+      entryCode({
+        "farm-client-h1.js": {
+          ...chunk("farm-client-h1.js", ["chunks/farm-client-entry.js"], { entry: "farm-client" }),
+          facadeModuleId: entryModule,
+          moduleIds: [],
+        },
+        "chunks/farm-client-entry.js": {
+          ...chunk("chunks/farm-client-entry.js", [
+            "chunks/rolldown-runtime.js",
+            "chunks/react.js",
+          ]),
+          moduleIds: [layout, entryModule],
+        },
+        "chunks/rolldown-runtime.js": runtime,
+        "chunks/react.js": react,
+      }),
+    ).toEqual({
+      entry: ["chunks/farm-client-entry.js", "chunks/rolldown-runtime.js", "chunks/react.js"],
+      entryCode: ["chunks/farm-client-entry.js", "chunks/rolldown-runtime.js"],
+    });
+    // An entry that holds its own code runs only the runtime first.
+    expect(
+      entryCode({
+        "farm-client-h1.js": {
+          ...chunk("farm-client-h1.js", ["chunks/rolldown-runtime.js", "chunks/react.js"], {
+            entry: "farm-client",
+          }),
+          facadeModuleId: entryModule,
+          moduleIds: [layout, entryModule],
+        },
+        "chunks/rolldown-runtime.js": runtime,
+        "chunks/react.js": react,
+      }).entryCode,
+    ).toEqual(["chunks/rolldown-runtime.js"]);
+    // A bundle that doesn't list chunk modules has none.
+    expect(entryCode(bundle).entryCode).toBeUndefined();
+  });
+
+  it("lists a module the client imports from a common chunk without a facade", async () => {
+    // Under strict execution order, which copying small chunks turns on, a module imported
+    // dynamically and also statically by another dynamic import lands in a common chunk without a
+    // facade: the client imports that chunk and initializes the module.
+    const dir = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "farm-preloads-facadeless-")),
+    );
+    try {
+      const write = (file: string, code: string) => fs.writeFileSync(path.join(dir, file), code);
+      write(
+        "farm-client.js",
+        `globalThis.load = { theme: () => import("./theme.js"), later: () => import("./later.js") };`,
+      );
+      write("theme.js", `export const theme = "theme-${"x".repeat(5000)}";`);
+      write(
+        "later.js",
+        `import { theme } from "./theme.js"; export const later = theme + "later";`,
+      );
+      const bundle = await rolldown({
+        input: { "farm-client": path.join(dir, "farm-client.js") },
+        preserveEntrySignatures: false,
+        plugins: [
+          createFarmClientModulePreloadPlugin({
+            root: dir,
+            buildDir: dir,
+            entryName: "farm-client",
+          }),
+        ],
+      });
+      const { output } = await bundle.write({
+        dir: path.join(dir, "out"),
+        format: "es",
+        codeSplitting: { experimentalInlineCommonChunks: { maxSize: 4096 } },
+      });
+      const themeChunk = output.find(
+        (chunk) => chunk.type === "chunk" && chunk.moduleIds.includes(path.join(dir, "theme.js")),
+      )!;
+      expect(themeChunk.type === "chunk" && themeChunk.facadeModuleId).toBeNull();
+
+      const manifest = (await readFarmClientModulePreloads(dir))!;
+      const files = (indexes: number[] = []) => indexes.map((index) => manifest.files[index]);
+      expect(files(manifest.modules["/theme.js"])).toEqual([themeChunk.fileName]);
+      expect(files(manifest.modules["/later.js"])[0]).toMatch(/^later-/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("returns null without the entry", () => {
     expect(
       collectFarmClientModulePreloads(
@@ -310,6 +416,25 @@ return { renderFarmClientModulePreloads, renderFarmClientBootPreloads };`,
     expect(hrefs(renderFarmClientModulePreloads(null, undefined, true, true))).toEqual([
       "chunks/react.js",
     ]);
+  });
+
+  it("preloads a stub entry's own code at the entry's priority and the rest low", () => {
+    const preloads = create({
+      files: ["chunks/farm-client-entry.js", "chunks/rolldown-runtime.js", "chunks/page.js"],
+      entry: [0, 1],
+      entryCode: [0, 1],
+      router: [],
+      modules: { "/src/app/page.tsx": [2] },
+    });
+    expect(preloads.renderFarmClientModulePreloads(null, "/src/app/page.tsx", false, false)).toBe(
+      '\n  <link rel="modulepreload" href="/chunks/farm-client-entry.js">' +
+        '\n  <link rel="modulepreload" href="/chunks/rolldown-runtime.js">' +
+        '\n  <link rel="modulepreload" href="/chunks/page.js" fetchpriority="low">',
+    );
+    // Without a stub, every preload is low.
+    expect(renderFarmClientModulePreloads(null, undefined, true, false)).toBe(
+      '\n  <link rel="modulepreload" href="/chunks/react.js" fetchpriority="low">',
+    );
   });
 
   it("lists the server trees with the renderer for a document that holds one", () => {

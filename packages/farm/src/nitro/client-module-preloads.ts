@@ -20,6 +20,14 @@ export interface FarmClientModulePreloadManifest {
   /** The entry's static imports, directly or through another chunk. Every page loads them. */
   entry: number[];
   /**
+   * The files in `entry` that the entry runs before any code of its own, which load at the entry
+   * script's priority, not low. Under Rolldown's strict execution order, which copying small chunks
+   * into their readers turns on, Rolldown's runtime is a chunk of its own that the entry imports.
+   * When the entry's code is too large to copy, the entry chunk is also a stub that runs the chunk
+   * holding the entry module.
+   */
+  entryCode?: number[];
+  /**
    * The chunks of the modules the entry imports by itself to navigate (islands mode's router and
    * route table), and their static imports outside `entry`. Islands mode's boot fetches them with
    * the entry when a link starts it.
@@ -62,6 +70,9 @@ export const FARM_CLIENT_MODULE_PRELOADS_PLACEHOLDER = "__farm_client_module_pre
 
 export const FARM_CLIENT_MODULE_PRELOADS_FILE = "client-module-preloads.json";
 
+/** The module id of the runtime Rolldown puts in a chunk of its own under strict execution order. */
+const ROLLDOWN_RUNTIME_MODULE = "\0rolldown/runtime.js";
+
 interface ClientBundleChunk {
   type: "chunk";
   fileName: string;
@@ -71,6 +82,7 @@ interface ClientBundleChunk {
   facadeModuleId?: string | null;
   moduleIds?: string[];
   imports?: string[];
+  dynamicImports?: string[];
 }
 
 /**
@@ -87,6 +99,8 @@ export function collectFarmClientModulePreloads(
     rendererModules?: string[];
     actionModules?: string[];
     serverTreeModules?: string[];
+    /** Whether a module is imported dynamically, from the bundler's module info. */
+    isDynamicallyImported?: (moduleId: string) => boolean;
   },
 ): FarmClientModulePreloadManifest | null {
   const chunks = Object.values(bundle).filter(
@@ -120,18 +134,40 @@ export function collectFarmClientModulePreloads(
 
   const entryFiles = staticImports(entry, new Set([entry.fileName]), []);
   const entryLoaded = new Set([entry.fileName, ...entryFiles]);
+  const entryModule = entry.facadeModuleId;
+  const stubEntry = entry.moduleIds?.length === 0 && Boolean(entryModule);
+  const entryCodeFiles = entryFiles.filter((fileName) => {
+    const ids = byFile.get(fileName)?.moduleIds;
+    if (!ids) return false;
+    if (ids.length === 1 && ids[0] === ROLLDOWN_RUNTIME_MODULE) return true;
+    return stubEntry && ids.some((id) => id === entryModule || id === ROLLDOWN_RUNTIME_MODULE);
+  });
   const modules: Record<string, number[]> = {};
+  const addModule = (id: string, chunk: ClientBundleChunk) => {
+    const moduleId = id.split("?")[0]!;
+    if (!path.isAbsolute(moduleId)) return;
+    const key = toViteModuleId(moduleId, options.root);
+    if (modules[key]) return;
+    const loaded = new Set([...entryLoaded, chunk.fileName]);
+    modules[key] = [chunk.fileName, ...staticImports(chunk, loaded, [])].map(index);
+  };
   for (const chunk of chunks) {
     if (!chunk.isDynamicEntry || !chunk.facadeModuleId || entryLoaded.has(chunk.fileName)) {
       continue;
     }
-    const moduleId = chunk.facadeModuleId.split("?")[0]!;
-    if (!path.isAbsolute(moduleId)) continue;
-    const loaded = new Set([...entryLoaded, chunk.fileName]);
-    modules[toViteModuleId(moduleId, options.root)] = [
-      chunk.fileName,
-      ...staticImports(chunk, loaded, []),
-    ].map(index);
+    addModule(chunk.facadeModuleId, chunk);
+  }
+  // Under strict execution order, a module imported dynamically and also statically lands in a
+  // common chunk without a facade, which the client imports dynamically and then initializes.
+  if (options.isDynamicallyImported) {
+    const dynamicTargets = new Set(chunks.flatMap((chunk) => chunk.dynamicImports ?? []));
+    for (const chunk of chunks) {
+      if (chunk.facadeModuleId || !dynamicTargets.has(chunk.fileName)) continue;
+      if (entryLoaded.has(chunk.fileName)) continue;
+      for (const id of chunk.moduleIds ?? []) {
+        if (options.isDynamicallyImported(id)) addModule(id, chunk);
+      }
+    }
   }
 
   // The chunks of these dynamically imported modules, and their static imports outside `entry` and
@@ -165,6 +201,7 @@ export function collectFarmClientModulePreloads(
   return {
     files,
     entry: entryFiles.map(index),
+    ...(entryCodeFiles.length > 0 ? { entryCode: entryCodeFiles.map(index) } : {}),
     router: dynamicFiles(options.routerModules).map(index),
     ...(rendererFiles.length > 0 ? { renderer: rendererFiles.map(index) } : {}),
     ...(rootFiles.length > 0 ? { root: rootFiles.map(index) } : {}),
@@ -204,6 +241,7 @@ export function createFarmClientModulePreloadPlugin(options: {
     async generateBundle(
       this: {
         resolve(source: string, importer?: string): Promise<{ id: string } | null>;
+        getModuleInfo(id: string): { dynamicImporters: readonly string[] } | null;
       },
       _output: unknown,
       bundle: Record<string, { type: string }>,
@@ -229,6 +267,8 @@ export function createFarmClientModulePreloadPlugin(options: {
             rendererModules,
             actionModules,
             serverTreeModules,
+            isDynamicallyImported: (id) =>
+              (this.getModuleInfo(id)?.dynamicImporters.length ?? 0) > 0,
           }),
         ),
       );

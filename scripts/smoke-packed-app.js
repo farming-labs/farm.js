@@ -153,6 +153,19 @@ async function serveAndCheck(appDirectory) {
     if (!/<div id="root"/.test(html)) {
       throw new Error("GET / did not return a Farm document with a hydration root.");
     }
+    // The starter's pages read no request state, so the build renders them once and the server
+    // sends the files.
+    const publicDirectory = path.join(path.dirname(findServerEntry(appDirectory)), "..", "public");
+    for (const page of ["index.html", "docs/index.html"]) {
+      if (!fs.existsSync(path.join(publicDirectory, page))) {
+        throw new Error(`The build did not prerender ${page}.`);
+      }
+    }
+    if (response.headers.get("cache-control") !== "public, max-age=0, must-revalidate") {
+      throw new Error(
+        `GET / was not the prerendered file (Cache-Control: ${response.headers.get("cache-control")}).`,
+      );
+    }
 
     const scripts = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((match) => match[1]);
     const moduleScript = scripts.find((src) => src.startsWith("/"));

@@ -362,6 +362,10 @@ The docs runtime can serve human pages and machine-readable output from the same
 
 That means docs content only needs to be written once.
 
+A page's own URL also answers `Accept: text/markdown` with the page's Markdown. Every docs page the
+server renders, from the built-in renderer, an adapter, or any docs root, sends `Vary: Accept`, so
+a CDN keeps the HTML and the Markdown apart.
+
 An app's own root `sitemap.ts`, `robots.ts`, `llms.ts`, or `llms-full.ts`
 [metadata route](/docs/routing#application-metadata-routes), or the same file in `public/`, takes
 `/sitemap.xml`, `/robots.txt`, `/llms.txt`, or `/llms-full.txt` from the docs runtime, and so does a
@@ -431,12 +435,15 @@ A built-in page's social metadata (`og:url`, `og:image`) is an absolute URL. Wit
 so those pages keep rendering on request and the build says how many. Set `socialImage.baseUrl`, or
 `socialImage: false` in a page's frontmatter, to prerender them.
 
-A docs page is a static file once prerendered, so it does not negotiate `Accept: text/markdown`;
-agents use the `.md` URL the page links to. Markdown, search, `llms.txt`, and MCP keep rendering on
-request. A page that middleware, a redirect, a rewrite, i18n, or a dynamic or cached route rule
-covers keeps rendering on request, as for static app pages; `routeRules: { "/docs/changelog": {
-prerender: false } }` keeps one page dynamic. Edge targets already serve docs pages from the build's
-docs snapshot.
+A docs page is a static file once prerendered. On Vercel and on targets whose server sends the
+files itself, such as Node, a request for a prerendered page that asks for `text/markdown` or
+`text/plain` still reaches the server and gets the page's Markdown, with the caching headers the
+server sends rather than the static file's, so a CDN caches it as it would for a page that renders
+on request. Platforms that serve files before the server runs, such as Netlify and Cloudflare, do
+not negotiate `Accept: text/markdown` there; agents use the `.md` URL the page links to. Markdown, search, `llms.txt`, and MCP keep rendering on request. A page that
+middleware, a redirect, a rewrite, i18n, or a dynamic or cached route rule covers keeps rendering on
+request, as for static app pages; `routeRules: { "/docs/changelog": { prerender: false } }` keeps
+one page dynamic. Edge targets already serve docs pages from the build's docs snapshot.
 
 On Vercel, docs a sign-in guard covers can prerender too: give the guard's `middleware.ts`
 `export const config = { runtime: "edge" }`, and it runs before Vercel serves each page's file. The

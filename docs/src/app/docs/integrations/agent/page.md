@@ -191,21 +191,24 @@ On Vercel, set `CRON_SECRET` in the project's environment variables. Vercel Cron
 
 ## Options
 
-| Option      | Default          | Description                                                                          |
-| ----------- | ---------------- | ------------------------------------------------------------------------------------ |
-| `basePath`  | `"/api/agent"`   | Where the API is mounted, under `/api`.                                              |
-| `agentsDir` | `"src/agents"`   | The folder of agent files, relative to the app root (`agents` in `srcDir`).          |
-| `framework` | detected         | `"ai-sdk"`, `"mastra"`, `"langgraph"`, or `"openai-agents"`.                         |
-| `storage`   | per target       | Run storage: `"farmjs"`, `"memory"`, or an unstorage driver config.                  |
-| `presets`   | none             | Settings per deploy target, applied over the top-level ones.                         |
-| `authorize` | none             | Decides every request.                                                               |
-| `name`      | the package name | The name in the manifest, MCP, and A2A.                                              |
-| `tasks`     | none             | Scheduled tasks: an `agent` to run or a `handler` module, on the target's scheduler. |
-| `budget`    | per target       | How long a run works before it yields and continues: 240s on Vercel, 25s on Workers. |
-| `retention` | kept             | How long finished runs are kept.                                                     |
-| `sweep`     | every minute     | The sweep's cron schedule, or `false`.                                               |
-| `agents`    | `src/agents`     | Agents as an object, instead of the folder.                                          |
-| `adapters`  | none             | Adapters for other frameworks.                                                       |
+| Option         | Default            | Description                                                                          |
+| -------------- | ------------------ | ------------------------------------------------------------------------------------ |
+| `basePath`     | `"/api/agent"`     | Where the API is mounted, under `/api`.                                              |
+| `agentsDir`    | `"src/agents"`     | The folder of agent files, relative to the app root (`agents` in `srcDir`).          |
+| `framework`    | detected           | `"ai-sdk"`, `"mastra"`, `"langgraph"`, or `"openai-agents"`.                         |
+| `storage`      | per target         | Run storage: `"farmjs"`, `"memory"`, or an unstorage driver config.                  |
+| `presets`      | none               | Settings per deploy target, applied over the top-level ones.                         |
+| `authorize`    | none               | Decides every request.                                                               |
+| `onInterrupt`  | none               | Called once a run waits on a person, to notify someone. Never fails the run.         |
+| `origin`       | `AGENT_UNIT_URL`   | The deployment's public URL, for long-run hand-offs and Infra wake-ups.              |
+| `maxBodyBytes` | 1 MB               | The largest request body accepted.                                                   |
+| `name`         | the package name   | The name in the manifest, MCP, and A2A.                                              |
+| `tasks`        | none               | Scheduled tasks: an `agent` to run or a `handler` module, on the target's scheduler. |
+| `budget`       | per target         | How long a run works before it yields and continues: 240s on Vercel, 25s on Workers. |
+| `retention`    | 30 days on Farm.js | How long finished runs are kept. Other storage keeps them.                           |
+| `sweep`        | every minute       | The sweep's cron schedule, or `false`.                                               |
+| `agents`       | `src/agents`       | Agents as an object, instead of the folder.                                          |
+| `adapters`     | none               | Adapters for other frameworks.                                                       |
 
 The Nitro and Workers settings belong in `farm.config.ts`. A framework's own server, such as Mastra's, and agent-unit's Durable Objects runtime are built by `agent-unit build` instead of this integration.
 

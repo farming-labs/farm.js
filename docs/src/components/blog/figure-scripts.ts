@@ -34,7 +34,10 @@ export type FigureKind =
   | "polyroute"
   | "polyroute-languages"
   | "islands-flight"
-  | "compiler-click";
+  | "compiler-click"
+  | "durable-refund"
+  | "server-fn-tool"
+  | "agent-website";
 export type IconKey =
   | "stripe"
   | "cloudflare"
@@ -49,7 +52,8 @@ export type IconKey =
   | "page"
   | "globe"
   | "react"
-  | "sheet";
+  | "sheet"
+  | "key";
 
 export interface WireFrame {
   /** 0..1 how much of the connector is drawn. */
@@ -3159,6 +3163,375 @@ const compilerClick: FigureSpec = {
   },
 };
 
+/* ---------- durable agents post: a refund run that outlives its deploy ---------- */
+
+// The post's opening story. A refund run on v12 saves its order lookup and pauses for approval. A
+// deploy replaces v12 before the reviewer answers the next day, and the answer resumes the run on
+// v13, which replays the saved lookup instead of loading the order again and finishes the refund.
+const DA = {
+  start: 0.2,
+  loaded: 0.8,
+  ask: 1.3,
+  surface: 2.0,
+  deploy: 2.7,
+  live: 3.4,
+  answer: 4.3,
+  resume: 5.0,
+  replay: 5.5,
+  done: 6.9,
+};
+const tone = (text: string, color: string) => `<span style="color:${color}">${text}</span>`;
+
+const durableRefund: FigureSpec = {
+  duration: DA.done + PULSE + 0.5,
+  stage: { w: 760, h: 288 },
+  label:
+    "A refund run on app v12 saves its order lookup to run storage and pauses, and the request waits in Approvals. A deploy replaces v12 with v13. The next day a reviewer approves, Infra sends a signed callback, and v13 resumes the run: it replays the saved lookup and refunds the order",
+  panels: [
+    { id: "v12", x: 16, y: 16, w: 212, h: 112, title: "App v12" },
+    { id: "store", x: 268, y: 16, w: 220, h: 112, title: "Run storage" },
+    { id: "approvals", x: 528, y: 16, w: 216, h: 112, title: "Approvals" },
+    { id: "deploy", x: 16, y: 160, w: 212, h: 112, title: "Deploy" },
+    { id: "v13", x: 268, y: 160, w: 220, h: 112, title: "App v13" },
+    { id: "callback", x: 528, y: 160, w: 216, h: 112, title: "Infra callback" },
+  ],
+  wires: {
+    save: [
+      [228, 72],
+      [268, 72],
+    ],
+    ask: [
+      [488, 72],
+      [528, 72],
+    ],
+    stop: [
+      [122, 160],
+      [122, 128],
+    ],
+    ship: [
+      [228, 216],
+      [268, 216],
+    ],
+    answer: [
+      [636, 128],
+      [636, 160],
+    ],
+    resume: [
+      [528, 216],
+      [488, 216],
+    ],
+    replay: [
+      [378, 128],
+      [378, 160],
+    ],
+  },
+  frame: (t) => {
+    const at = (beat: number) => beat + PULSE;
+    const live = at(DA.live);
+    const answered = at(DA.resume);
+    const stored = hotAfter(t, [DA.loaded, DA.ask, DA.done]);
+    return {
+      slots: {
+        v12:
+          pageRow(
+            "load-order",
+            t < DA.loaded ? spinner(t) : "$36.00",
+            t < DA.loaded ? GREY : GREEN,
+            t,
+            DA.start,
+          ) +
+          pageRow("approve-refund", "waiting", AMBER, t, DA.ask) +
+          maSub("process exited", t, live, GREY),
+        "v12:meta":
+          t < DA.start
+            ? ""
+            : t < DA.ask
+              ? "running"
+              : t < live
+                ? tone("interrupted", AMBER)
+                : tone("exited", GREY),
+        store:
+          pageRow("load-order", "saved", GREEN, t, at(DA.loaded)) +
+          pageRow(
+            "approve-refund",
+            t < answered ? "pending" : "answered",
+            t < answered ? AMBER : GREEN,
+            t,
+            at(DA.ask),
+          ) +
+          pageRow("refund-order", "saved", GREEN, t, at(DA.done)),
+        "store:meta": t < at(DA.loaded) ? "" : "run_7f3",
+        approvals:
+          maSub("Refund $36.00", t, at(DA.surface), "#ededed") +
+          maSub("bag-order-123", t, at(DA.surface) + 0.15, GREY) +
+          until(t, at(DA.surface) + 0.3, DA.answer, "waiting", "approved &middot; Maya"),
+        "approvals:meta": t < at(DA.surface) ? "" : t < DA.answer ? "Thu 16:40" : "Fri 09:12",
+        deploy:
+          maSub("git push", t, DA.deploy, GREY) +
+          until(t, DA.deploy + 0.15, DA.live, `building ${spinner(t)}`, "v13 is live") +
+          maSub("replaces v12", t, DA.live + 0.15, GREY),
+        "deploy:meta": "",
+        v13:
+          pageRow("load-order", "replayed", GREY, t, at(DA.replay)) +
+          pageRow("approve-refund", "approved", GREEN, t, at(DA.replay) + 0.2) +
+          pageRow(
+            "refund-order",
+            t < DA.done ? spinner(t) : "refunded",
+            t < DA.done ? GREY : GREEN,
+            t,
+            at(DA.replay) + 0.45,
+          ),
+        "v13:meta":
+          t < live
+            ? ""
+            : t < answered
+              ? "ready"
+              : t < at(DA.done)
+                ? "resumed"
+                : tone("completed", GREEN),
+        callback:
+          maSub("resume run_7f3", t, at(DA.answer)) +
+          maSub('{"approved": true}', t, at(DA.answer) + 0.15, GREY) +
+          maSub("signature verified", t, at(DA.answer) + 0.3, GREEN),
+        "callback:meta": t < at(DA.answer) ? "" : "signed",
+      },
+      wires: {
+        save: wire(t, 0.4, [[DA.loaded], [DA.ask]]),
+        ask: wire(t, DA.surface - 0.4, [[DA.surface]]),
+        stop: wire(t, DA.live - 0.4, [[DA.live]]),
+        ship: wire(t, DA.live - 0.35, [[DA.live]]),
+        answer: wire(t, DA.answer - 0.4, [[DA.answer]]),
+        resume: wire(t, DA.resume - 0.4, [[DA.resume]]),
+        replay: wire(t, DA.replay - 0.4, [[DA.replay], [DA.done, false]]),
+      },
+      states: {
+        v12: t >= live ? "dim" : during(t, DA.start, at(DA.ask)),
+        store: stored ? "hot" : during(t, DA.replay, at(DA.replay)),
+        approvals:
+          during(t, at(DA.surface), at(DA.surface) + 0.6) ??
+          during(t, DA.answer - 0.2, DA.answer + 0.4),
+        deploy: during(t, DA.deploy, live),
+        callback: during(t, at(DA.answer), answered),
+        v13: t < live ? "dim" : during(t, answered, at(DA.done)),
+      },
+    };
+  },
+};
+
+// One server function, two callers. The ticket form calls openTicket through the action transport
+// and an MCP client calls it as open_ticket. Both runs pass the same schema, middleware and handler,
+// and only the agent's call shows up in Farm Infra as a tool call.
+const SF = { form: 0.2, submit: 0.9, saved: 1.6, agent: 2.3, call: 2.9, done: 3.6 };
+
+const serverFnTool: FigureSpec = {
+  duration: SF.done + PULSE + 0.6,
+  stage: { w: 760, h: 288 },
+  label:
+    "A ticket form and an MCP client both call the openTicket server function. Each call passes the same input schema, the withAccount middleware, which reads the form's cookie or the agent's token, and the handler. The form's call opens T-101, the agent's call opens T-102, and Farm Infra records the agent's call as an open_ticket tool call",
+  panels: [
+    { id: "form", x: 16, y: 16, w: 212, h: 112, title: "Ticket form" },
+    { id: "agent", x: 16, y: 160, w: 212, h: 112, title: "MCP client" },
+    { id: "fn", x: 268, y: 16, w: 220, h: 256, title: "openTicket" },
+    { id: "tickets", x: 528, y: 16, w: 216, h: 112, title: "Tickets" },
+    { id: "infra", x: 528, y: 160, w: 216, h: 112, title: "Farm Infra" },
+  ],
+  wires: {
+    submit: [
+      [228, 72],
+      [268, 72],
+    ],
+    call: [
+      [228, 216],
+      [268, 216],
+    ],
+    save: [
+      [488, 72],
+      [528, 72],
+    ],
+    report: [
+      [488, 216],
+      [528, 216],
+    ],
+  },
+  frame: (t) => {
+    const at = (beat: number) => beat + PULSE;
+    const agentRun = t >= at(SF.call);
+    const handled = agentRun ? t >= SF.done : t >= SF.saved;
+    return {
+      slots: {
+        form:
+          maSub("ada@example.com", t, SF.form) +
+          maSub("Refund for order 123", t, SF.form + 0.15, GREY) +
+          until(t, SF.submit, at(SF.saved), "sending", "T-101 opened"),
+        "form:meta": t < SF.form ? "" : "browser",
+        agent:
+          maSub("tools/call open_ticket", t, SF.agent) +
+          maSub("grace@example.com", t, SF.agent + 0.15, GREY) +
+          until(t, SF.call, at(SF.done), "sending", "T-102 opened"),
+        "agent:meta": t < SF.agent ? "" : "bearer token",
+        fn:
+          pageRow("caller", agentRun ? "MCP" : "form", GREY, t, at(SF.submit)) +
+          pageRow("input schema", "valid", GREEN, t, at(SF.submit) + 0.15) +
+          pageRow("withAccount", agentRun ? "token" : "cookie", GREEN, t, at(SF.submit) + 0.3) +
+          pageRow(
+            "handler",
+            handled ? (agentRun ? "T-102" : "T-101") : spinner(t),
+            handled ? GREEN : GREY,
+            t,
+            at(SF.submit) + 0.45,
+          ) +
+          maSub("one pipeline for both", t, at(SF.done), GREY),
+        "fn:meta": t < at(SF.submit) ? "" : "server function",
+        tickets:
+          pageRow("T-101", "form", GREY, t, at(SF.saved)) +
+          pageRow("T-102", "MCP", GREY, t, at(SF.done)),
+        "tickets:meta": "",
+        infra:
+          maSub("open_ticket", t, at(SF.done)) +
+          maSub("success", t, at(SF.done) + 0.15, GREEN) +
+          maSub("arguments &middot; result", t, at(SF.done) + 0.3, GREY),
+        "infra:meta": t < at(SF.done) ? "" : "tool call",
+      },
+      wires: {
+        submit: wire(t, 0.4, [[SF.submit], [SF.saved, false]]),
+        call: wire(t, SF.call - 0.4, [[SF.call], [SF.done, false]]),
+        save: wire(t, SF.saved - 0.4, [[SF.saved], [SF.done]]),
+        report: wire(t, SF.done - 0.4, [[SF.done]]),
+      },
+      states: {
+        form: during(t, SF.submit, at(SF.saved)),
+        agent: t < SF.agent ? "dim" : during(t, SF.call, at(SF.done)),
+        fn: hotAfter(t, [SF.submit, SF.call]) ? "hot" : undefined,
+        tickets: hotAfter(t, [SF.saved, SF.done]) ? "hot" : undefined,
+        infra: t < at(SF.done) ? "dim" : hotAfter(t, [SF.done]) ? "hot" : undefined,
+      },
+    };
+  },
+};
+
+// The post's title as a ladder: the agent on the left and the website on the right are wired into
+// the same three rungs. Maya's approval resumes the refund run, whose refund step calls refundOrder
+// as maya through the build's /api/agent. Her later click on the order page reaches the same
+// function as maya through the same build at /, and the function's own check refuses a second refund.
+const AW_RUNGS: [string, IconKey, string, string][] = [
+  ["fn", "tool", "Same function", "refundOrder"],
+  ["auth", "key", "Same auth", "withCaller"],
+  ["deploy", "farm", "One deploy", ".farm/.output"],
+];
+const AW_SIDES = {
+  agent: {
+    start: 0.3,
+    rows: [
+      ["refund step", "refunded", GREEN],
+      ["caller", "maya", GREEN],
+      ["served at", "/api/agent", "#c6c6c6"],
+    ],
+  },
+  page: {
+    start: 2.9,
+    rows: [
+      ["Refund button", "already refunded", AMBER],
+      ["caller", "maya", GREEN],
+      ["served at", "/", "#c6c6c6"],
+    ],
+  },
+} as const;
+type AwSide = keyof typeof AW_SIDES;
+const AW_STAGE = { w: 760, h: 272 };
+const AW_SIDE_W = 196;
+const AW_PILL = { x: 246, w: 268, h: 56 };
+const awRungY = (i: number) => 72 + i * 80;
+/** When a caller's call leaves for rung i, when the rung answers, and when the answer lands. */
+const awBeats = (side: AwSide, i: number) => {
+  const out = AW_SIDES[side].start + 0.4 + i * 0.3;
+  const back = out + PULSE + 0.15;
+  return { out, back, landed: back + PULSE };
+};
+const AW_END = awBeats("page", AW_RUNGS.length - 1).landed;
+
+/** A label over a value, pinned to its rung's height and set against the side facing the rungs. */
+const awRow = (side: AwSide, i: number, t: number) => {
+  const [name, value, color] = AW_SIDES[side].rows[i];
+  const { out, landed } = awBeats(side, i);
+  const answer =
+    t >= landed
+      ? fade(value, t, landed)
+      : t >= out
+        ? `<span style="color:${GREY}">${spinner(t)}</span>`
+        : "";
+  return `<span style="position:absolute;left:1.2em;right:1.2em;top:${((awRungY(i) / AW_STAGE.h) * 100).toFixed(2)}%;transform:translateY(-50%);display:flex;flex-direction:column;gap:0.2em;align-items:${side === "agent" ? "flex-end" : "flex-start"};white-space:nowrap"><span style="color:#6e6e6e;font-size:0.68em;letter-spacing:0.08em;text-transform:uppercase">${name}</span><span style="color:${color};min-height:1.6em">${answer}</span></span>`;
+};
+
+const agentWebsite: FigureSpec = {
+  duration: AW_END + 0.6,
+  stage: AW_STAGE,
+  label:
+    "An agent and a website wired into the same three things in one app. Maya approves the refund run, its refund step calls the refundOrder server function, withCaller reads maya, and the build serves the call at /api/agent, so the order is refunded. When Maya then clicks Refund on the order page, the same refundOrder answers already refunded, withCaller again reads maya, and the same build serves the page at /",
+  panels: [
+    { id: "agent", x: 0, y: 0, w: AW_SIDE_W, h: AW_STAGE.h, title: "Agent" },
+    ...AW_RUNGS.map(([id, icon, kicker, label], i) => ({
+      id,
+      x: AW_PILL.x,
+      y: awRungY(i) - AW_PILL.h / 2,
+      w: AW_PILL.w,
+      h: AW_PILL.h,
+      flow: true,
+      icon,
+      kicker,
+      label,
+    })),
+    { id: "page", x: AW_STAGE.w - AW_SIDE_W, y: 0, w: AW_SIDE_W, h: AW_STAGE.h, title: "Website" },
+  ],
+  wires: Object.fromEntries(
+    AW_RUNGS.flatMap(([id], i): [string, [number, number][]][] => [
+      [
+        `agent-${id}`,
+        [
+          [AW_SIDE_W, awRungY(i)],
+          [AW_PILL.x, awRungY(i)],
+        ],
+      ],
+      [
+        `page-${id}`,
+        [
+          [AW_STAGE.w - AW_SIDE_W, awRungY(i)],
+          [AW_PILL.x + AW_PILL.w, awRungY(i)],
+        ],
+      ],
+    ]),
+  ),
+  frame: (t) => {
+    const slots: Record<string, string> = {
+      agent: AW_RUNGS.map((_, i) => awRow("agent", i, t)).join(""),
+      "agent:meta": fade("refund run", t, AW_SIDES.agent.start),
+      page: AW_RUNGS.map((_, i) => awRow("page", i, t)).join(""),
+      "page:meta": fade("order page", t, AW_SIDES.page.start),
+    };
+    const wires: Record<string, WireFrame> = {};
+    const states: Record<string, PanelState | undefined> = {
+      agent: busy(t, AW_SIDES.agent.start, awBeats("agent", AW_RUNGS.length - 1).landed),
+      page:
+        t < AW_SIDES.page.start - 0.3
+          ? "dim"
+          : busy(t, AW_SIDES.page.start, awBeats("page", AW_RUNGS.length - 1).landed),
+    };
+    AW_RUNGS.forEach(([id], i) => {
+      const agent = awBeats("agent", i);
+      const page = awBeats("page", i);
+      const reached = [agent.out + PULSE, page.out + PULSE];
+      slots[id] =
+        `<span style="color:#8a8a8a;font-size:0.72em;white-space:nowrap">${fade("agent", t, reached[0])}${fade(" &middot; website", t, reached[1])}</span>`;
+      states[id] = hotAfter(t, [agent.out, page.out]) ? "hot" : undefined;
+      wires[`agent-${id}`] = wire(t, 0.1 + i * 0.08, [[agent.out], [agent.back, false]]);
+      wires[`page-${id}`] = wire(t, AW_SIDES.page.start - 0.3 + i * 0.08, [
+        [page.out],
+        [page.back, false],
+      ]);
+    });
+    return { slots, wires, states };
+  },
+};
+
 export const FIGURES: Record<FigureKind, FigureSpec> = {
   integration,
   agents,
@@ -3190,6 +3563,9 @@ export const FIGURES: Record<FigureKind, FigureSpec> = {
   "polyroute-languages": polyrouteLanguages,
   "islands-flight": islandsFlight,
   "compiler-click": compilerClick,
+  "durable-refund": durableRefund,
+  "server-fn-tool": serverFnTool,
+  "agent-website": agentWebsite,
 };
 
 // Build above request, in the order they happen; the rail is the build mounting the Go handler.

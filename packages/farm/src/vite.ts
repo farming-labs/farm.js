@@ -171,6 +171,7 @@ import {
 } from "./utils/client-component";
 import { type FarmSourceSnapshotStore, withFarmSourceSnapshotOf } from "./utils/source-snapshot";
 import {
+  bindPackageClientBoundaryCache,
   dropLatestPackageClientBoundaryCache,
   resolvePackageClientBoundaryCacheFile,
 } from "./utils/package-client-boundary-cache";
@@ -239,6 +240,7 @@ import {
   getFarmDeploymentMismatch,
   withFarmDeploymentResponse,
 } from "./deployment";
+import { _withFarmResponseHeaders } from "./owned-response";
 import { getPublicFarmImageConfig, resolveFarmImageConfig } from "./image-config";
 import { farmImageImportsPlugin } from "./image-vite";
 import { farmFontImportsPlugin, isFarmLayoutModule } from "./font-vite";
@@ -262,6 +264,7 @@ import {
   rewriteFarmPackageClientImports,
 } from "./islands-package-references";
 import {
+  FARM_ISLAND_CONTAINER_TAG,
   ensureFarmIslandContainerReference,
   farmIslandContainerReferencePath,
   wrapFarmIslandContainers,
@@ -593,7 +596,7 @@ function createFarmServerPrebundleConfig(bundledPackages: readonly FarmServerBun
 
 /** What the `farm` plugin shares with Farm's other plugins about package inspections. */
 interface FarmPackageInspectionPluginApi {
-  /** Runs `operation` (synchronous) with the latest dev plan's package inspections. */
+  /** Runs `operation` (synchronous) with the latest dev plan's or the build's package inspections. */
   inspectPackages<T>(operation: () => T): T;
 }
 
@@ -617,29 +620,39 @@ export function farmIslandContainersPlugin(config: {
         | FarmPackageInspectionPluginApi
         | undefined;
     },
-    transform(code, id) {
-      if (resolveFarmServerComponentsMode(config.experimental?.serverComponents) !== "islands") {
-        return null;
-      }
-      if (id.startsWith("\0") || id.includes("/node_modules/") || !/\.[jt]sx(?:$|\?)/.test(id)) {
-        return null;
-      }
-      if (hasUseClientDirective(code)) return null;
-      const file = id.split("?", 1)[0]!;
-      // With the dev plan's package inspections, as Farm's other transforms: each server module
-      // that imports an icon barrel would otherwise read every one of its icon modules again.
-      const inspect = () => getFarmClientRenderingBindings(code, file, root);
-      const bindings = farmApi ? farmApi.inspectPackages(inspect) : inspect();
-      if (bindings.length === 0) return null;
-      const grown = wrapFarmIslandContainers({
-        code,
-        file,
-        bindings,
-        reference: farmIslandContainerReferencePath(root),
-      });
-      if (grown === null) return null;
-      ensureFarmIslandContainerReference(root);
-      return { code: grown, map: null };
+    transform: {
+      // Most modules a build transforms open no container element. The bundler skips them
+      // without calling into JavaScript.
+      filter: {
+        id: { include: /\.[jt]sx(?:$|\?)/, exclude: /\/node_modules\// },
+        code: FARM_ISLAND_CONTAINER_TAG,
+      },
+      handler(code, id) {
+        if (resolveFarmServerComponentsMode(config.experimental?.serverComponents) !== "islands") {
+          return null;
+        }
+        if (id.startsWith("\0") || id.includes("/node_modules/") || !/\.[jt]sx(?:$|\?)/.test(id)) {
+          return null;
+        }
+        if (hasUseClientDirective(code)) return null;
+        // Before the import analysis below, which reads every package the module imports.
+        if (!FARM_ISLAND_CONTAINER_TAG.test(code)) return null;
+        const file = id.split("?", 1)[0]!;
+        // With the dev plan's package inspections, as Farm's other transforms: each server module
+        // that imports an icon barrel would otherwise read every one of its icon modules again.
+        const inspect = () => getFarmClientRenderingBindings(code, file, root);
+        const bindings = farmApi ? farmApi.inspectPackages(inspect) : inspect();
+        if (bindings.length === 0) return null;
+        const grown = wrapFarmIslandContainers({
+          code,
+          file,
+          bindings,
+          reference: farmIslandContainerReferencePath(root),
+        });
+        if (grown === null) return null;
+        ensureFarmIslandContainerReference(root);
+        return { code: grown, map: null };
+      },
     },
   };
 }
@@ -2157,9 +2170,13 @@ export function farmPlugin(
   const getProgrammaticClientRoutes = () =>
     options.programmaticClientRoutes ?? farmApp?.getRouteManager().getProgrammaticClientRoutes();
 
+  // A build creates this plugin inside its package inspection scope, which its hooks run outside.
+  const inBuildPackageCache = bindPackageClientBoundaryCache();
   const inspectPackages = <T>(operation: () => T): T => {
     const routeManager = farmApp?.getRouteManager();
-    return routeManager ? routeManager.inspectPackages(operation) : operation();
+    return inBuildPackageCache(() =>
+      routeManager ? routeManager.inspectPackages(operation) : operation(),
+    );
   };
 
   // A workspace package's source or a linked package: Node resolution from there may not reach
@@ -3820,15 +3837,25 @@ export function farmPlugin(
                     await docsResponse.body?.cancel();
                     return createFarmDeploymentMismatchResponse(deploymentMismatch);
                   }
-                  return withFarmDeploymentResponse(
+                  // The docs engine answers this URL with Markdown for an Accept that asks for
+                  // it, so a shared cache keys the page on Accept, as in production.
+                  const page = _withFarmResponseHeaders(
                     await wrapFarmDocsResponseWithLayouts(docsRequest, docsResponse),
-                    farmConfig.deploymentId,
-                    {
-                      setCookie: request.method.toUpperCase() === "GET",
-                      cookiePath: farmConfig.basePath || "/",
-                      secureCookie: new URL(request.url).protocol === "https:",
+                    (headers) => {
+                      const vary = (headers.get("Vary") ?? "")
+                        .split(",")
+                        .map((value) => value.trim())
+                        .filter(Boolean);
+                      if (!vary.some((value) => value.toLowerCase() === "accept")) {
+                        headers.set("Vary", [...vary, "Accept"].join(", "));
+                      }
                     },
                   );
+                  return withFarmDeploymentResponse(page, farmConfig.deploymentId, {
+                    setCookie: request.method.toUpperCase() === "GET",
+                    cookiePath: farmConfig.basePath || "/",
+                    secureCookie: new URL(request.url).protocol === "https:",
+                  });
                 },
                 {
                   kind: "docs",
@@ -5706,11 +5733,8 @@ export { manifest };
                 isFarmPackageClientBoundary(file, specifier, projectRoot),
             });
           // Each module that imports a package would otherwise read the package's whole entry graph.
-          const routeManager = farmApp?.getRouteManager();
           const source = code;
-          const referenced = routeManager
-            ? routeManager.inspectPackages(() => rewritePackageImports(source))
-            : rewritePackageImports(source);
+          const referenced = inspectPackages(() => rewritePackageImports(source));
           if (referenced !== null) {
             code = referenced;
             rewrotePackageImports = true;
@@ -6185,8 +6209,8 @@ if (import.meta.hot) {
       if (appSource) farmApp?.getRouteManager().noteSourceChange(id, change.event);
       // A module that gains or loses "use client", or an import, changes what client code reaches.
       noteFarmClientReachableModuleChange(id, change.event, { appSource });
-      invalidateFarmClientOnlyScan();
-      invalidateFarmRouteRootInferences();
+      invalidateFarmClientOnlyScan(id, change.event);
+      invalidateFarmRouteRootInferences(id, change.event);
       dropLatestPackageClientBoundaryCache();
     },
     async handleHotUpdate(ctx: HmrContext) {
@@ -6335,8 +6359,9 @@ if (import.meta.hot) {
         // edit before the new content lands. Vite's read() waits for it, so the check below reads
         // the saved file instead of an empty one, which would replan twice and reload the page.
         await ctx.read?.();
-        // An edit inside a client component (its markup, state or handlers) changes no plan, so
-        // React Fast Refresh applies it without the replan; the next replan reads the file again.
+        // An edit that keeps what plans read of a module (a client component's markup, state or
+        // handlers, a server component's markup text or logic) changes no plan, so it applies
+        // without the replan; the next replan reads the file again.
         if (routeManager?.isEditPlanNeutral(file)) {
           clientPlanCurrent = true;
         } else if (routeManager) {

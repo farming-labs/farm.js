@@ -76,34 +76,3 @@ function reactLoadsWithAnEntry(moduleId: string, context: ChunkingContext): bool
   }
   return false;
 }
-
-/** The output options with which an app decides how the client build splits chunks. */
-const CHUNKING_OPTIONS = [
-  "manualChunks",
-  "advancedChunks",
-  "codeSplitting",
-  "inlineDynamicImports",
-] as const;
-
-/**
- * Applies {@link createFarmIslandsReactOutput} to the client build unless the app splits chunks
- * itself.
- *
- * It reads the output options the bundler runs with, after every plugin's `config` hook has merged
- * into them, so chunking a Vite plugin sets counts as the app's own: the bundler ignores
- * `manualChunks` beside `codeSplitting`.
- */
-export function createFarmIslandsReactChunkPlugin() {
-  return {
-    name: "farm-islands-react-chunk",
-    enforce: "post" as const,
-    outputOptions: {
-      order: "post" as const,
-      handler(options: OutputOptions): OutputOptions | null {
-        if (CHUNKING_OPTIONS.some((key) => options[key] !== undefined)) return null;
-        const { codeSplitting, postBanner } = createFarmIslandsReactOutput();
-        return { ...options, codeSplitting, postBanner: options.postBanner ?? postBanner };
-      },
-    },
-  };
-}

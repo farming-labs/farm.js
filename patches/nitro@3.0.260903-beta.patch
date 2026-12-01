@@ -1,0 +1,106 @@
+diff --git a/dist/_chunks/nitro.mjs b/dist/_chunks/nitro.mjs
+index 9b3436b150ab4c4166dbbcc9be4f98134171fdaf..03a84e7c68ac05ece3758d2030a36c83571fe2e8 100644
+--- a/dist/_chunks/nitro.mjs
++++ b/dist/_chunks/nitro.mjs
+@@ -705,6 +705,63 @@ function matchesIgnorePattern(path, pattern) {
+ 	return false;
+ }
+ const JsonSigRx = /^\s*["[{]|^\s*-?\d{1,16}(\.\d{1,17})?([Ee][+-]?\d+)?\s*$/;
++function resolvePrerenderWorkers(workers = 1) {
++	if (!Number.isInteger(workers) || workers < 1) throw new TypeError(`\`prerender.workers\` must be a positive integer, but received ${String(workers)}. Set it to 1 to render every route in one worker.`);
++	return workers;
++}
++/**
++ * Starts one prerender worker and waits until it answers, allowing up to 60s to load the server
++ * bundle: a request sent sooner gets a 503 after about 3s. A worker that closes first fails.
++ */
++async function startPrerenderWorker(entry) {
++	const worker = await new EnvServer({
++		runner: "node-worker",
++		entry
++	}).start();
++	let onClose;
++	try {
++		await Promise.race([worker.waitForReady(6e4), new Promise((_resolve, reject) => {
++			onClose = () => reject(/* @__PURE__ */ new Error("Prerender worker closed before becoming ready"));
++			worker.onClose(onClose);
++		})]);
++	} catch (error) {
++		await worker.close();
++		throw error;
++	} finally {
++		worker.offClose(onClose);
++	}
++	return worker;
++}
++/**
++ * Starts the prerender server in `count` workers. A request goes to the worker with the fewest
++ * requests in flight, so a slow route doesn't hold up the routes queued behind it.
++ */
++async function startPrerenderWorkers(entry, count) {
++	const started = await Promise.allSettled(Array.from({ length: count }, () => startPrerenderWorker(entry)));
++	const workers = started.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
++	const failed = started.find((result) => result.status === "rejected");
++	if (failed) {
++		await Promise.all(workers.map((worker) => worker.close()));
++		throw failed.reason;
++	}
++	if (workers.length === 1) return workers[0];
++	const inFlight = workers.map(() => 0);
++	return {
++		async fetch(request) {
++			let index = 0;
++			for (let i = 1; i < workers.length; i++) if (inFlight[i] < inFlight[index]) index = i;
++			inFlight[index]++;
++			try {
++				return await workers[index].fetch(request);
++			} finally {
++				inFlight[index]--;
++			}
++		},
++		async close() {
++			await Promise.all(workers.map((worker) => worker.close()));
++		}
++	};
++}
+ async function prerender(nitro) {
+ 	if (nitro.options.noPublicDir) {
+ 		nitro.logger.warn("Skipping prerender since `noPublicDir` option is enabled.");
+@@ -718,6 +775,7 @@ async function prerender(nitro) {
+ 		if (nitro.options.prerender.crawlLinks) routes.add("/");
+ 		else return;
+ 	}
++	const prerenderWorkers = resolvePrerenderWorkers(nitro.options.prerender.workers);
+ 	nitro.logger.info("Initializing prerenderer");
+ 	nitro._prerenderedRoutes = [];
+ 	nitro._prerenderMeta = nitro._prerenderMeta || {};
+@@ -743,10 +801,7 @@ async function prerender(nitro) {
+ 	await build(nitroRenderer);
+ 	const serverFilename = typeof nitroRenderer.options.rollupConfig?.output?.entryFileNames === "string" ? nitroRenderer.options.rollupConfig.output.entryFileNames : "index.mjs";
+ 	const serverEntrypoint = resolve(nitroRenderer.options.output.serverDir, serverFilename);
+-	const prerenderer = await new EnvServer({
+-		runner: "node-worker",
+-		entry: serverEntrypoint
+-	}).start();
++	const prerenderer = await startPrerenderWorkers(serverEntrypoint, prerenderWorkers);
+ 	const routeRules = createRouter();
+ 	for (const [route, rules] of Object.entries(nitro.options.routeRules)) addRoute(routeRules, void 0, route, rules);
+ 	const _getRouteRules = (path) => defu({}, ...findAllRoutes(routeRules, void 0, path).map((r) => r.data).reverse());
+diff --git a/dist/types/index.d.mts b/dist/types/index.d.mts
+index 1050f0fb910655d3127aabbf5f68b93445d9aa76..b99e6a034f5ca2deb7104ecefed56b15cd499ddb 100644
+--- a/dist/types/index.d.mts
++++ b/dist/types/index.d.mts
+@@ -1712,6 +1712,13 @@ export interface NitroOptions extends PresetOptions {
+     autoSubfolderIndex?: boolean;
+     /** Maximum number of concurrent prerender requests. */
+     concurrency?: number;
++    /**
++     * Number of worker threads that render prerendered routes. Each worker loads the server
++     * bundle on its own, so routes rendered in different workers share no in-memory state.
++     *
++     * @default 1
++     */
++    workers?: number;
+     /** Delay in milliseconds between prerender requests. */
+     interval?: number;
+     /** Crawl `<a>` tags in prerendered HTML to discover additional routes. */

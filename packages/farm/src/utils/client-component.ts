@@ -40,9 +40,11 @@ import { getFarmProjectSourceDir } from "./source-dir";
 import {
   farmSourceSnapshotPathKey,
   getFarmSourceStamp,
+  hasFarmNodeModulesDirectory,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
   noteFarmSourceReads,
+  readFarmPackageManifest,
 } from "./source-snapshot";
 
 export {
@@ -708,6 +710,17 @@ function isAsyncLocalDeclaration(tokens: readonly ModuleSourceToken[], name: str
   return false;
 }
 
+/**
+ * `parseClientModuleMetadata` for a module a route imports. Every route that reaches the module
+ * parses the same content, a workspace package's client entry included, so it is parsed once a plan.
+ */
+function parseImportedModuleMetadata(content: string | null): Readonly<ParsedClientModuleMetadata> {
+  if (!content) return parseClientModuleMetadata(content, false);
+  return memoizeInFarmSourceSnapshot("imported-module-metadata", content, () =>
+    parseClientModuleMetadata(content, false),
+  );
+}
+
 /** `inspectIslandExport` is true for the route's own page or layout, at `sourcePath`. */
 function parseClientModuleMetadata(
   content: string | null,
@@ -1333,6 +1346,82 @@ export function isFarmClientModulePlanUnchanged(
   );
 }
 
+const SERVER_PLAN_SIGNATURE_SOURCE = /\.[cm]?[jt]sx?$/;
+
+/**
+ * What a hydration plan reads from a server module at `file`: how it reads as a page or layout
+ * (getClientModuleHydrationPlan, resolveOwnerSourcePath), as a module a route imports
+ * (inspectClientModuleMetadata, collectIsolatedClientBoundaries) and as a workspace package's file
+ * (traversePackageClientBoundary), and, for each module it imports, everything the walks read of
+ * that import's uses. The walks read a module through these alone and only while visiting it, so
+ * an edit that keeps them (markup text, attributes, logic) cannot change a plan. Keep it in step
+ * with the walks. Null for a client module, whose plan reads stop at its directive, and for a file
+ * a renderer compiles first.
+ */
+function serverModulePlanSignature(
+  content: string | null | undefined,
+  file: string,
+): string | null {
+  if (
+    !content ||
+    !SERVER_PLAN_SIGNATURE_SOURCE.test(file) ||
+    mayCompileFarmRendererSource(file) ||
+    hasUseClientDirective(content)
+  ) {
+    return null;
+  }
+  try {
+    const bindings = getStaticImportBindings(content);
+    const specifiers = getImportSpecifiers(content);
+    return JSON.stringify([
+      parseClientModuleMetadata(content, false),
+      parseClientModuleMetadata(content, true, file),
+      DEFAULT_REEXPORT.exec(content)?.[2] ?? null,
+      hasAsyncDefaultExport(content),
+      specifiers,
+      getImportSpecifiers(content, { dynamic: true }),
+      getImportSpecifiers(content, { reexportsOnly: true }),
+      [...bindings],
+      [...new Set(specifiers)].map((specifier) => {
+        const locals = bindings.get(specifier) ?? [];
+        return [
+          countStaticJsxUses(content, locals),
+          findParserSensitiveJsxContainer(content, locals) ?? null,
+          passesElementValuedProps(content, locals),
+          hasDynamicJsxCardinality(content, locals),
+          rendersOnlyLeafElements(content, locals),
+          (findFarmIslandContainers(content, file, locals)?.length ?? 0) > 0,
+          findFarmPackageClientImports(content, file, (candidate) => candidate === specifier).map(
+            farmPackageClientImportExports,
+          ),
+          findFarmReactServerClientNames(content, file, specifier),
+          findFarmReactServerClientModules(content, file, specifier),
+        ];
+      }),
+    ]);
+  } catch {
+    // A module a plan rejects (a `hydrate` export it cannot read): replan, so the plan reports it.
+    return null;
+  }
+}
+
+/**
+ * @internal Whether `file`, a server module whose source was `previous`, still reads the same to
+ * every hydration plan, so route modules that render it can keep their plans after the edit. For a
+ * file plans read at this path alone: the walks resolve a module's package imports from the path
+ * they reach it by.
+ */
+export function isFarmServerModulePlanUnchanged(
+  file: string,
+  previous: string | undefined,
+): boolean {
+  const signature = serverModulePlanSignature(previous, file);
+  return (
+    signature !== null &&
+    signature === serverModulePlanSignature(readSourceFileContents(file), file)
+  );
+}
+
 /** The exported names of `export { ... }` lists, re-exports included, type-only entries excluded. */
 function exportListNames(content: string): string[] {
   const names: string[] = [];
@@ -1347,9 +1436,21 @@ function exportListNames(content: string): string[] {
   return names;
 }
 
-function getStaticImportBindings(content: string | null): Map<string, string[]> {
+const NO_IMPORT_BINDINGS: ReadonlyMap<string, readonly string[]> = new Map();
+
+/**
+ * The local names `content`'s static imports bind, by specifier. Every route that reaches a module
+ * asks again, so the answer is kept for the plan, as the module's tokens are.
+ */
+function getStaticImportBindings(content: string | null): ReadonlyMap<string, readonly string[]> {
+  if (!content) return NO_IMPORT_BINDINGS;
+  return memoizeInFarmSourceSnapshot("import-bindings", content, () =>
+    scanStaticImportBindings(content),
+  );
+}
+
+function scanStaticImportBindings(content: string): Map<string, string[]> {
   const bindings = new Map<string, string[]>();
-  if (!content) return bindings;
   const tokens = tokenizeModuleSource(content);
 
   for (let index = 0; index < tokens.length; index++) {
@@ -1449,7 +1550,7 @@ const PARSER_SENSITIVE_FLOW_HINTS: Record<string, string> = {
  */
 function findParserSensitiveJsxContainer(
   content: string | null,
-  localBindings: string[],
+  localBindings: readonly string[],
 ): string | undefined {
   if (!content || localBindings.length === 0) return undefined;
   const names = new Set(localBindings);
@@ -1499,7 +1600,7 @@ function findParserSensitiveJsxContainer(
   return undefined;
 }
 
-function countStaticJsxUses(content: string | null, localBindings: string[]): number {
+function countStaticJsxUses(content: string | null, localBindings: readonly string[]): number {
   if (!content || localBindings.length === 0) return 0;
   const names = new Set(localBindings);
   const tokens = tokenizeModuleSource(content);
@@ -1657,7 +1758,10 @@ function getClientRenderingHelpers(
  * no browser-visible diagnostic. String and number children serialize fine and
  * are deliberately not flagged.
  */
-function passesElementValuedProps(content: string | null, localBindings: string[]): boolean {
+function passesElementValuedProps(
+  content: string | null,
+  localBindings: readonly string[],
+): boolean {
   if (!content || localBindings.length === 0) return false;
   const names = new Set(localBindings);
   const tokens = tokenizeModuleSource(content);
@@ -1697,7 +1801,10 @@ function passesElementValuedProps(content: string | null, localBindings: string[
 }
 
 /** Whether every element of these bindings closes itself and takes no element-valued prop. */
-function rendersOnlyLeafElements(content: string | null, localBindings: string[]): boolean {
+function rendersOnlyLeafElements(
+  content: string | null,
+  localBindings: readonly string[],
+): boolean {
   if (!content) return false;
   const names = new Set(localBindings);
   const tokens = tokenizeModuleSource(content);
@@ -1717,7 +1824,10 @@ function rendersOnlyLeafElements(content: string | null, localBindings: string[]
   return true;
 }
 
-function hasDynamicJsxCardinality(content: string | null, localBindings: string[]): boolean {
+function hasDynamicJsxCardinality(
+  content: string | null,
+  localBindings: readonly string[],
+): boolean {
   if (!content || localBindings.length === 0) return false;
   const clientBindings = new Set(localBindings);
   const tokens = tokenizeModuleSource(content);
@@ -1820,7 +1930,7 @@ function collectIsolatedClientBoundaries(
     if (visiting.has(moduleSourcePath)) return 0;
     visiting.add(moduleSourcePath);
     const content = readModuleCode(moduleSourcePath);
-    const parsed = parseClientModuleMetadata(content, false);
+    const parsed = parseImportedModuleMetadata(content);
 
     if (parsed.isClientComponent) {
       if (!isIsolatableClientBoundarySource(content)) {
@@ -2081,7 +2191,7 @@ function inspectClientModuleMetadata(
 function farmWorkspaceServerEntry(entry: string): string | null {
   const real = realpathOrSelf(entry);
   if (real.split(path.sep).includes("node_modules")) return null;
-  if (parseClientModuleMetadata(readIfExists(real), false).isClientComponent) return null;
+  if (parseImportedModuleMetadata(readIfExists(real)).isClientComponent) return null;
   return real;
 }
 
@@ -2103,6 +2213,34 @@ function realpathOrSelf(file: string): string {
   return real ?? file;
 }
 
+const NODE_MODULES_SEGMENT = `${path.sep}node_modules${path.sep}`;
+
+/**
+ * @internal `<...>/node_modules/<name>` or `<...>/node_modules/@scope/<name>` for a file below
+ * `start`.
+ */
+export function getInstalledPackageDirectory(file: string, start: number): string {
+  let end = file.indexOf(path.sep, start);
+  if (end !== -1 && file[start] === "@") end = file.indexOf(path.sep, end + 1);
+  return end === -1 ? file : file.slice(0, end);
+}
+
+/**
+ * `file` under its installed package's real directory when that stays inside `node_modules`, else
+ * `file`. pnpm links one installed package into each workspace package that depends on it, so the
+ * app and its UI package reach the same files by two paths; inspecting by one reads them once.
+ */
+function installedRealPath(file: string): string {
+  const segment = file.lastIndexOf(NODE_MODULES_SEGMENT);
+  if (segment === -1) return file;
+  const directory = getInstalledPackageDirectory(file, segment + NODE_MODULES_SEGMENT.length);
+  const real = realpathOrSelf(directory);
+  // A linked workspace package keeps its link path: the cache stamps and persists only files read
+  // through `node_modules`.
+  if (real === directory || !real.includes(NODE_MODULES_SEGMENT)) return file;
+  return real + file.slice(directory.length);
+}
+
 const NO_VISITED_FILES: ReadonlySet<string> = new Set();
 
 /** The packages `content` re-exports from: `export * from "pkg"`, `export { a } from "pkg"`. */
@@ -2118,10 +2256,11 @@ function getBarePackageReexports(content: string | null): string[] {
  * one package on its own passes none.
  */
 function inspectPackageClientBoundary(
-  resolvedPath: string | null,
+  importedPath: string | null,
   root: string | undefined,
   visited?: Set<string>,
 ): ClientModuleMetadata {
+  const resolvedPath = importedPath && installedRealPath(importedPath);
   const cache = getPackageClientBoundaryCache();
   if (!cache || !resolvedPath || visited?.has(resolvedPath)) {
     return traversePackageClientBoundary(resolvedPath, root, visited ?? new Set());
@@ -2158,7 +2297,7 @@ function traversePackageClientBoundary(
   visited.add(resolvedPath);
   trace?.visit(resolvedPath);
   const content = readIfExists(resolvedPath);
-  const parsed = parseClientModuleMetadata(content, false);
+  const parsed = parseImportedModuleMetadata(content);
   let importsClientBoundary = false;
   let importedIslandStrategy: FarmIslandStrategy | null = null;
 
@@ -2439,6 +2578,17 @@ function matchProjectImportAlias(alias: ProjectImportAlias, specifier: string): 
 }
 
 function getProjectImportAliases(projectRoot: string): ProjectImportAlias[] {
+  // Each bare import a plan resolves asks for the aliases; the config files' stamps are checked
+  // once per plan.
+  return memoizeInFarmSourceSnapshot(
+    "project-aliases",
+    farmSourceSnapshotPathKey(projectRoot),
+    () => readProjectImportAliases(projectRoot),
+    () => false,
+  );
+}
+
+function readProjectImportAliases(projectRoot: string): ProjectImportAlias[] {
   const sourceDir = getFarmProjectSourceDir(projectRoot);
   const cached = projectImportAliasCache.get(projectRoot);
   const dependencies = new Set(
@@ -2546,7 +2696,7 @@ function readTsconfigPaths(
 }
 
 function readPackageImportAliases(projectRoot: string): ProjectImportAlias[] {
-  const imports = readPackageJson(path.join(projectRoot, "package.json"))?.imports;
+  const imports = readFarmPackageManifest(path.join(projectRoot, "package.json"))?.imports;
   if (!imports || typeof imports !== "object") return [];
   return Object.entries(imports as Record<string, unknown>).flatMap(([pattern, value]) => {
     const target = resolveConditionalExportTarget(value);
@@ -2635,7 +2785,7 @@ function resolvePackageModuleSourcePath(
   if (!packageDirectory) return null;
 
   const packageJsonPath = path.join(packageDirectory, "package.json");
-  const packageJson = readPackageJson(packageJsonPath);
+  const packageJson = readFarmPackageManifest(packageJsonPath);
   const exportKey = packageSubpath ? `./${packageSubpath}` : ".";
   const exportTarget = resolvePackageExport(packageJson?.exports, exportKey);
   const candidates = new Set<string>();
@@ -2679,20 +2829,13 @@ function findPackageDirectory(
   }
 
   for (const searchRoot of searchRoots) {
+    if (!hasFarmNodeModulesDirectory(searchRoot)) continue;
     const packageDirectory = path.join(searchRoot, "node_modules", packageName);
     if (fs.existsSync(path.join(packageDirectory, "package.json"))) {
       return packageDirectory;
     }
   }
   return null;
-}
-
-function readPackageJson(packageJsonPath: string): Record<string, any> | null {
-  try {
-    return JSON.parse(fs.readFileSync(packageJsonPath, "utf8"));
-  } catch {
-    return null;
-  }
 }
 
 function resolvePackageExport(exportsField: unknown, exportKey: string): string | null {

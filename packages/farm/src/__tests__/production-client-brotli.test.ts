@@ -93,6 +93,7 @@ describe("client scripts and stylesheets on a node-server build", () => {
 
       const publicDir = path.join(root, ".farm", ".output", "public");
       const files = await listFiles(publicDir);
+      // The client entry, which holds its own code: it is under the copy limit.
       const entry = files.find((file) => /^farm-client-h[0-9a-f]+\.js$/.test(file));
       // Written after the client build, from the stylesheet as the SSR build left it.
       const stylesheet = files.find((file) => /^assets\/farm-client-h[0-9a-f]+\.css$/.test(file));

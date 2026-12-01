@@ -66,6 +66,30 @@ export default {
   "src/app/layout.tsx": `export default function Layout({ children }) { return <html><body>{children}</body></html>; }`,
   "src/app/page.tsx": `import { platform } from "@farm.js/core/platform";
 export default function Page() { return <main data-platform={platform()}>desktop notes home</main>; }`,
+  // Browser code: platform() here is compiled into the client bundle.
+  "src/app/client/page.tsx": `import { ClientPlatform } from "./platform";
+export default function Page() { return <main><ClientPlatform /></main>; }`,
+  "src/app/client/platform.tsx": `"use client";
+import { useState } from "react";
+import { platform } from "@farm.js/core/platform";
+export function ClientPlatform() {
+  const [value] = useState(() => "client platform: " + platform());
+  return <output>{value}</output>;
+}`,
+  // Quiet for longer than Bun.serve's default 10s idle timeout, which Bun enforces a few
+  // seconds late.
+  "src/app/api/quiet/route.ts": `export function GET() {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    async start(controller) {
+      controller.enqueue(encoder.encode("first\\n"));
+      await new Promise((resolve) => setTimeout(resolve, 15_000));
+      controller.enqueue(encoder.encode("last\\n"));
+      controller.close();
+    },
+  });
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}`,
   "src/app/api/data/route.ts": `import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { appDataDir, platform } from "@farm.js/core/platform";
@@ -146,7 +170,12 @@ function raw(
 }
 
 /** Everything a desktop guard must hold, against a running server. */
-async function expectDesktopGuard(port: number, token: string, options: { dev: boolean }) {
+/** Checks the guard and returns the window's session cookie. */
+async function expectDesktopGuard(
+  port: number,
+  token: string,
+  options: { dev: boolean },
+): Promise<string> {
   expect((await raw(port, "/")).status).toBe(403);
 
   const handshake = await raw(port, `${FARM_DESKTOP_HANDSHAKE_PATH}?t=${token}`);
@@ -211,6 +240,7 @@ async function expectDesktopGuard(port: number, token: string, options: { dev: b
       })
     ).status,
   ).toBe(403);
+  return cookie;
 }
 
 function waitForLine(
@@ -382,6 +412,8 @@ describe("farm build --desktop", () => {
     const root = await createApp("farm-desktop-node-");
     const outputDir = await buildDesktop(root, "node-server");
     expect(outputDir).toBe(path.join(root, ".farm", "output", "desktop", "server"));
+    // platform() in browser code reports the desktop too, not only on the server.
+    expect(await clientPlatformValues(path.join(outputDir, "public"))).toEqual(["desktop"]);
     const session = secretPair();
     const dataDir = path.join(root, "user-data");
     const output: string[] = [];
@@ -437,7 +469,12 @@ process.stdin.once("data", async () => {
     // The secret stays in the shell: start() takes it as an argument, never from the env.
     expect(output.join("")).not.toContain(session.secret);
 
-    await expectDesktopGuard(port, session.handshakeToken, { dev: false });
+    const cookie = await expectDesktopGuard(port, session.handshakeToken, { dev: false });
+    // fetch, which reports a connection closed mid-response as an error.
+    const quiet = await fetch(`${origin}/api/quiet`, { headers: { cookie } }).then(
+      async (response) => ({ status: response.status, body: await response.text() }),
+    );
+    expect(quiet).toEqual({ status: 200, body: "first\nlast\n" });
 
     const stopped = waitForLine(child, /STOPPED\n/, output);
     child.stdin?.write("stop\n");
@@ -470,6 +507,19 @@ async function outputManifest(dir: string): Promise<Record<string, string>> {
     manifest[relative] = createHash("sha256").update(contents).digest("hex");
   }
   return manifest;
+}
+
+/** What `platform()` returns in a build's browser code, from the module Farm compiles it to. */
+async function clientPlatformValues(publicDir: string): Promise<string[]> {
+  const values = new Set<string>();
+  for (const entry of await fs.readdir(publicDir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".js")) continue;
+    const source = await fs.readFile(path.join(entry.parentPath, entry.name), "utf8");
+    for (const match of source.matchAll(/return\s*[`"'](web|desktop|mobile)[`"']/g)) {
+      values.add(match[1]!);
+    }
+  }
+  return [...values];
 }
 
 /** App server code (not traced packages) in a build's output that contains `marker`. */

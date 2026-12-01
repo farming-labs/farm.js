@@ -3,6 +3,8 @@ title: "Farm.js 0.2 preview. From an API route to a native screen."
 description: "What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm Infra."
 ---
 
+export const dynamic = "force-static";
+
 # Farm.js 0.2 preview. From an API route to a native screen.
 
 KinfeMichael Tariku · Nov 2026
@@ -395,7 +397,7 @@ Open `/islands/leaf` at the address printed by the dev server. Click one planter
 
 ## An agent can read part of a page or wait an hour for an event
 
-For a complete walkthrough, read [Build durable agents with your framework and Farm Infra](https://farmjs.dev/blog/durable-agents). It shows the agent code, how to mount it in an existing app, and how to choose hosted storage, wake-ups, and approvals.
+For a complete walkthrough, read [Build durable agents with Farm.js](https://farmjs.dev/blog/durable-agents). It shows the agent code, how to mount it in an existing app, and how to choose hosted storage, wake-ups, and approvals.
 
 Try these against the running docs site:
 

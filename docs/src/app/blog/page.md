@@ -11,13 +11,21 @@ Releases, engineering notes, and ideas.
 
 What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm Infra.
 
+## [Ship your agent with your website. Same functions. Same auth. One deploy.](/blog/ship-your-agent-with-your-website)
+
+Put the agent in the app it works for. It calls the server functions your pages call, passes the same auth check, and ships in the same build.
+
+## [Your server functions are already MCP tools.](/blog/server-functions-as-mcp-tools)
+
+Give a server function a tool name and list it once. An agent then calls the same schema, middleware, and handler as your form, and Farm keeps the defaults safe.
+
 ## [Rust and Go API routes are in public beta](/blog/rust-and-go-routes)
 
 Farm now serves route.rs and route.go next to route.ts through the experimental Polyroute plugin. How to try it, how it works, what the numbers say, and what the beta does not do yet.
 
-## [Build durable agents with your framework and Farm Infra](/blog/durable-agents)
+## [Build durable agents with Farm.js. Wait for a person, resume after a deploy.](/blog/durable-agents)
 
-Build a refund agent that waits for approval and resumes after a restart. Keep your agent framework and web app, then choose Farm Infra storage, wake-ups, and approvals.
+Keep your agent framework and your web app. agent-unit saves each finished step, and Farm Infra can store the run, wake it on time, and collect the approval.
 
 ## [Build your own renderer, build your own full-stack framework](/blog/bring-your-own-renderer)
 
@@ -27,7 +35,7 @@ A step-by-step guide to plugging any UI library into Farm: a descriptor, three s
 
 What 105 developer-tool sites send an AI agent that asks for Markdown. A third answer with only HTML, the median docs page is 35 times bigger as HTML, and the frameworks and build tools developers use are furthest behind.
 
-## [How Farm draws a page natively, and when it bails out](/blog/native-internals)
+## [How Farm.js draws a page natively, and when it bails out](/blog/native-internals)
 
 How a `page.tsx` becomes Android views and UIKit with no JavaScript on the phone, the three layers of bailout that fall back to the web page, and why a JSON tree from the server is not the bridge React Native removed.
 

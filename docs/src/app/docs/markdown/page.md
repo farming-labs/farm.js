@@ -47,7 +47,8 @@ This creates `/about` automatically. Because the route is source-authored markdo
 
 Like any page, a Markdown page renders on each request. Add `export const dynamic = "force-static";`
 to its source to prerender it at build time, or `export const revalidate = 300;` to revalidate it, as
-described in [Static rendering](/docs/server-rendering#static-rendering).
+described in [Static rendering](/docs/server-rendering#static-rendering). The Markdown copy at
+`/about.md` leaves these exports out, since they configure the page rather than add to it.
 
 ## Override a React page
 
@@ -300,8 +301,12 @@ cancellation does not undo work or side effects that have already completed. Nor
 completion does not cancel the request.
 
 Prerendered pages, such as those exporting `dynamic = "force-static"`, are served as static files in
-production, so they answer every request with HTML. They still send the `Link` header, and their
-`.md` URL works, so agents should follow the header or request the `.md` URL directly.
+production. On Vercel and on targets whose server sends the files itself, such as Node, a
+request at the page's URL whose `Accept` names `text/markdown` or `text/plain` still reaches the
+server and gets the Markdown, and the file's HTML is sent with `Vary: Accept`. Platforms that serve
+files before the server runs, such as Netlify and Cloudflare, answer those requests with the HTML.
+Every prerendered page sends the `Link` header and has a working `.md` URL, so agents can follow
+the header or request the `.md` URL directly.
 
 ## Read part of a page
 
