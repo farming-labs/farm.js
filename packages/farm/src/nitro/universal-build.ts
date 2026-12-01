@@ -2721,7 +2721,11 @@ async function buildClient(
             inlineCommonChunks: platform === "web",
             islandsReact: islandsMode && isReactRenderer(config.renderer),
           }),
-          farmServerOnlyEntriesPlugin({ platform, distDir: config.distDir || ".farm" }),
+          farmServerOnlyEntriesPlugin({
+            // A desktop app's client is the web target, and its `platform()` says "desktop".
+            platform: platform === "web" && config.desktop ? "desktop" : platform,
+            distDir: config.distDir || ".farm",
+          }),
           farmNavigationPlugin(config.renderer),
           farmDocsClientConfigPlugin(
             adapterOwnsDocsRuntime ? getFarmDocsAdapterConfigModule(config.docs) : undefined,
