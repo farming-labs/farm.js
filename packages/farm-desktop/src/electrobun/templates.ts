@@ -127,11 +127,22 @@ Electrobun.events.on("new-window-open", (event) => {
   openOutside(typeof detail === "string" ? detail : detail?.url);
 });
 
-// Drain requests and run Farm's shutdown hooks, then quit for real.
+// Close the window, drain requests and run Farm's shutdown hooks, then quit for real. The window
+// goes first, as when closing it quits the app: the app is gone at once, and the page's open
+// streams end with it instead of holding the drain for server.gracefulShutdownTimeout. Closing
+// the last window asks to quit again; that request waits for this one.
+let windowOpen = true;
+win.on("close", () => {
+  windowOpen = false;
+});
 let farmStopped = farm.mode === "development";
+let stopping = false;
 Electrobun.events.on("before-quit", (event) => {
   if (farmStopped) return;
   event.response = { allow: false };
+  if (stopping) return;
+  stopping = true;
+  if (windowOpen) win.close();
   farm
     .stop()
     .catch((error) => console.error("[farm] desktop server shutdown failed:", error))
