@@ -37,7 +37,8 @@ export type FigureKind =
   | "compiler-click"
   | "durable-refund"
   | "server-fn-tool"
-  | "agent-website";
+  | "agent-website"
+  | "compiler-swap";
 export type IconKey =
   | "stripe"
   | "cloudflare"
@@ -3532,6 +3533,106 @@ const agentWebsite: FigureSpec = {
   },
 };
 
+/* ---------- compilers post: one swap, four builds ---------- */
+
+// The post's swap row as a race: one click swaps rows 2 and 999 in four builds of the same table,
+// and each bar grows at the same rate until that build's main thread is done. The numbers are the
+// post's medians (benchmarks/react-optimizer, results/latest.json); the moved rows are the row nodes
+// each build reinserted.
+const CS_BUILDS: [
+  id: string,
+  icon: IconKey,
+  kicker: string,
+  label: string,
+  ms: number,
+  moved: number,
+][] = [
+  ["react", "react", "No compiler", "React", 86.8, 997],
+  ["rc", "react", "Memoizes renders", "React Compiler", 86.5, 997],
+  ["million", "tool", "Compiles blocks", "Million.js auto", 86.2, 997],
+  ["farm", "farm", "Owns the rows", "Farm.js compiler", 11.4, 2],
+];
+const CS_STAGE = { w: 760, h: 272 };
+const CS_LIST_W = 196;
+const CS_PILL = { x: 246, w: 514, h: 52 };
+const csRungY = (i: number) => 40 + i * 64;
+const CS_CLICK = 0.5;
+const CS_START = CS_CLICK + PULSE;
+/** Seconds of animation per millisecond of main-thread time, so the slowest bar fills in 2.6 s. */
+const CS_RATE = 2.6 / Math.max(...CS_BUILDS.map(([, , , , ms]) => ms));
+const csDone = (ms: number) => CS_START + ms * CS_RATE;
+const CS_END = csDone(Math.max(...CS_BUILDS.map(([, , , , ms]) => ms)));
+
+const csRow = (label: string, color: string) =>
+  `<span style="display:flex;justify-content:space-between;color:${color}"><span>${label}</span></span>`;
+
+const compilerSwap: FigureSpec = {
+  duration: CS_END + 0.9,
+  stage: CS_STAGE,
+  label: `One click swaps rows 2 and 999 of a 1,000-row keyed table, built four ways from the same source. Main-thread time from the click to the painted frame, median: ${CS_BUILDS.map(([, , , label, ms, moved]) => `${label} ${ms} ms with ${moved} rows reinserted`).join("; ")}`,
+  panels: [
+    { id: "list", x: 0, y: 0, w: CS_LIST_W, h: CS_STAGE.h, title: "Swap rows" },
+    ...CS_BUILDS.map(([id, icon, kicker, label], i) => ({
+      id,
+      x: CS_PILL.x,
+      y: csRungY(i) - CS_PILL.h / 2,
+      w: CS_PILL.w,
+      h: CS_PILL.h,
+      flow: true,
+      icon,
+      kicker,
+      label,
+    })),
+  ],
+  wires: Object.fromEntries(
+    CS_BUILDS.map(([id], i): [string, [number, number][]] => [
+      id,
+      [
+        [CS_LIST_W, CS_STAGE.h / 2],
+        [CS_LIST_W + 24, CS_STAGE.h / 2],
+        [CS_LIST_W + 24, csRungY(i)],
+        [CS_PILL.x, csRungY(i)],
+      ],
+    ]),
+  ),
+  frame: (t) => {
+    const swapped = t >= CS_START;
+    const rows = [
+      ["row 1", "#929292"],
+      [swapped ? "row 999" : "row 2", swapped ? GREEN : "#c6c6c6"],
+      ["&#8942;", "#6e6e6e"],
+      ["row 998", "#929292"],
+      [swapped ? "row 2" : "row 999", swapped ? GREEN : "#c6c6c6"],
+    ];
+    const slots: Record<string, string> = {
+      list: `<span style="display:flex;flex-direction:column;gap:0.55em;padding-top:0.4em">${rows
+        .map(([label, color]) => csRow(label, color))
+        .join("")}</span>`,
+      "list:meta": fade("1,000 rows", t, 0.1),
+    };
+    const wires: Record<string, WireFrame> = {};
+    const states: Record<string, PanelState | undefined> = {
+      list: during(t, CS_CLICK - 0.2, CS_START),
+    };
+    for (const [id, , , , ms, moved] of CS_BUILDS) {
+      const done = csDone(ms);
+      const fill = t < CS_START ? 0 : Math.min(1, (t - CS_START) / (done - CS_START));
+      const value =
+        t >= done
+          ? fade(`${ms} ms &middot; ${moved} moved`, t, done)
+          : t >= CS_START
+            ? `<span style="color:${GREY}">${spinner(t)}</span>`
+            : "";
+      const bar = id === "farm" ? GREEN : "#8a8a8a";
+      slots[id] =
+        `<span style="display:flex;align-items:center;gap:0.8em;font-size:0.78em;white-space:nowrap"><span style="position:relative;display:inline-block;width:5.5em;height:0.42em;background:rgba(255,255,255,0.08)"><span style="position:absolute;left:0;top:0;bottom:0;width:${(fill * (ms / Math.max(...CS_BUILDS.map(([, , , , v]) => v))) * 100).toFixed(2)}%;background:${bar}"></span></span><span style="display:inline-block;width:10.5em;color:${id === "farm" && t >= done ? GREEN : "#c6c6c6"}">${value}</span></span>`;
+      states[id] = busy(t, CS_START, done);
+      wires[id] = wire(t, 0.1, [[CS_CLICK]]);
+    }
+    return { slots, wires, states };
+  },
+};
+
 export const FIGURES: Record<FigureKind, FigureSpec> = {
   integration,
   agents,
@@ -3566,6 +3667,7 @@ export const FIGURES: Record<FigureKind, FigureSpec> = {
   "durable-refund": durableRefund,
   "server-fn-tool": serverFnTool,
   "agent-website": agentWebsite,
+  "compiler-swap": compilerSwap,
 };
 
 // Build above request, in the order they happen; the rail is the build mounting the Go handler.

@@ -8,7 +8,7 @@ function RowView(props: { index: number; row: Row; selected: number }) {
     <div className={index === selected % 1_000 ? "row selected" : "row"} data-row-id={row.id}>
       <span>{row.id}</span>
       <strong>{row.label}</strong>
-      <input aria-label={`Draft for row ${row.id}`} defaultValue={`draft-${row.id}`} />
+      <input aria-label={`Draft for row ${row.id}`} />
     </div>
   );
 }
