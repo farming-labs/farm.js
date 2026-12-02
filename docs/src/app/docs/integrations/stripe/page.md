@@ -75,8 +75,8 @@ Use this path when the application needs to own retries, telemetry, API-version 
 compatible test adapter. The instance wins if a secret key is also supplied. Webhook, product,
 billing, route, and storage settings remain integration options in either mode.
 
-`stripeClient` above is the vendor's `Stripe` SDK object—not another Farm wrapper. The
-`stripe(...)` call remains responsible for adapting that SDK to Farm routes, callers, webhooks, and
+`stripeClient` above is the vendor's `Stripe` SDK object—not another Farm.js wrapper. The
+`stripe(...)` call remains responsible for adapting that SDK to Farm.js routes, callers, webhooks, and
 lifecycle behavior.
 
 ## Usage
@@ -99,7 +99,7 @@ if (checkout.data?.redirectTo) {
 
 ## Database-backed billing
 
-The Stripe integration can use Farm's integration ORM layer through `ctx.args.db`, so relational billing snapshot reads and writes can work across supported database clients. This is database access, not Farm KV storage.
+The Stripe integration can use Farm.js's integration ORM layer through `ctx.args.db`, so relational billing snapshot reads and writes can work across supported database clients. This is database access, not Farm.js KV storage.
 
 ## What Stripe adds
 
@@ -162,8 +162,8 @@ Checkout session ids appear in success URLs and browser history, so the session 
 customer, email, metadata, subscription, and line items only to the session's owner. Anyone else
 gets the `id`, `status`, `paymentStatus`, and `mode` with the identifying fields empty.
 
-A session Farm's checkout route created carries its owner in the metadata. A session created
-elsewhere (a Payment Link, the Dashboard) carries none, so Farm applies it only to the owner whose
+A session Farm.js's checkout route created carries its owner in the metadata. A session created
+elsewhere (a Payment Link, the Dashboard) carries none, so Farm.js applies it only to the owner whose
 stored billing account already has that session's Stripe customer; it never links a new customer to
 whoever presents the session id.
 
@@ -232,10 +232,10 @@ The same `ctx` includes `ctx.args.db`, `ctx.data`, request params, the raw reque
   the owner's plan, status, and subscription as they were. Record the purchase in
   `hooks.onCheckoutCompleted`, which receives the sold product as `purchasedProductId`.
 - Checkout completion, billing sync, and payment hooks are claimed by Stripe session ID before they
-  run. Custom persistence should implement `claimCheckoutSession`; without it, Farm falls back to
+  run. Custom persistence should implement `claimCheckoutSession`; without it, Farm.js falls back to
   comparing the stored billing snapshot, so its billing-account reader must accompany
   `saveBillingSnapshot`. Implement `releaseCheckoutSession` alongside it: when saving the snapshot
-  or a checkout hook fails, Farm releases the claim so Stripe's retry can finish the checkout. The
+  or a checkout hook fails, Farm.js releases the claim so Stripe's retry can finish the checkout. The
   built-in storage adapters do this already.
 - Use server callers for admin-only operations and browser callers for checkout/portal redirects.
 - The billing POST routes act for the signed-in caller from its session cookie, so a request a

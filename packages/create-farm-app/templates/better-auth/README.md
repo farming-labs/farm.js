@@ -14,7 +14,7 @@ This project was generated from the Better Auth template included with `@farm.js
 - a dark-first, one-page welcome screen set in Geist Sans and Geist Mono
 - pending, error, unauthorized, loading, and not-found states
 - responsive starter UI
-- exact FARMJS beta dependencies for reproducible installs
+- exact Farm.js package versions for reproducible installs
 
 ## Quick start
 

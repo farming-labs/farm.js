@@ -1,26 +1,26 @@
 ---
 title: "Database and ORM Clients"
-description: "Use relational models through @farming-labs/orm, schema-backed Farm integrations, or an integration's own database adapter."
+description: "Use relational models through @farming-labs/orm, schema-backed Farm.js integrations, or an integration's own database adapter."
 section: "Integrations"
 ---
 
 # Database and ORM Clients
 
-Use a database or ORM when data has named fields, relationships, unique constraints, joins, transactions, or queryable filters. This is separate from Farm's [`getStorage()` key/value API](/docs/storage).
+Use a database or ORM when data has named fields, relationships, unique constraints, joins, transactions, or queryable filters. This is separate from Farm.js's [`getStorage()` key/value API](/docs/storage).
 
-Farm supports three database ownership patterns. Choose the owner before choosing the client:
+Farm.js supports three database ownership patterns. Choose the owner before choosing the client:
 
 | Data owner                                       | Recommended path                                                               |
 | ------------------------------------------------ | ------------------------------------------------------------------------------ |
 | Your application                                 | Create an app-owned ORM client and query it through `db.model`                 |
-| A Farm integration that declares `schema`        | Pass a client through Farm config and query it through `ctx.args.db.model`     |
+| A Farm.js integration that declares `schema`     | Pass a client through Farm.js config and query it through `ctx.args.db.model`  |
 | Better Auth, Prisma, Drizzle, or another library | Configure that library's native database adapter and use the library's own API |
 
 KV storage and database clients may use the same infrastructure, but they do not expose the same interface. `postgresStorage(...)` stores key/value records in a PostgreSQL-backed KV table. A raw `pg.Pool` or PostgreSQL ORM client provides relational access.
 
 ## Application-owned ORM
 
-Use `@farming-labs/orm` directly when models belong to your application rather than to a Farm integration. Install the packages you import directly instead of relying on Farm's transitive dependencies:
+Use `@farming-labs/orm` directly when models belong to your application rather than to a Farm.js integration. Install the packages you import directly instead of relying on Farm.js's transitive dependencies:
 
 ```bash
 pnpm add @farming-labs/orm @farming-labs/orm-sql pg
@@ -60,11 +60,11 @@ export const db = createOrm({
 });
 ```
 
-Application server code can now import `db` and query its own tables. Farm config is not required for this direct pattern. For SQLite and MySQL drivers, the full query API, and a database hosted by Farm.js Infra, see [SQL databases and models](/docs/storage#sql-databases-and-models).
+Application server code can now import `db` and query its own tables. Farm.js config is not required for this direct pattern. For SQLite and MySQL drivers, the full query API, and a database hosted by Farm.js Infra, see [SQL databases and models](/docs/storage#sql-databases-and-models).
 
-## Schema-backed Farm integrations
+## Schema-backed Farm.js integrations
 
-Use Farm's integration ORM when a reusable integration owns models and should work across supported database clients. The integration declares the schema; the application supplies the runtime client.
+Use Farm.js's integration ORM when a reusable integration owns models and should work across supported database clients. The integration declares the schema; the application supplies the runtime client.
 
 ### Pass a PostgreSQL client
 
@@ -91,7 +91,7 @@ export default defineConfig({
 });
 ```
 
-`storage.client` is the current beta config name for the integration runtime client. When its value is a raw `pg.Pool`, Farm detects PostgreSQL and builds the integration ORM from it. The `cache` mount remains a separate KV store and is read with `getStorage("cache")`.
+`storage.client` is the current beta config name for the integration runtime client. When its value is a raw `pg.Pool`, Farm.js detects PostgreSQL and builds the integration ORM from it. The `cache` mount remains a separate KV store and is read with `getStorage("cache")`.
 
 The client can be a ready object or a lazy factory:
 
@@ -162,7 +162,7 @@ export const billingSchema = defineSchema({
 keeps working without changes; new code should use `defineSchema` and the
 `FarmSchema*` types.
 
-Farm resolves `extend` and `override` before it generates tables or creates the
+Farm.js resolves `extend` and `override` before it generates tables or creates the
 integration ORM. Models and fields added through `extend` appear on
 `ctx.args.db`, while overridden table names, column names, field properties, and
 constraints are used by both the generated artifacts and runtime queries. The
@@ -172,7 +172,7 @@ inferred ORM type follows that same resolved shape.
 
 `list: true` is preserved as an array by generated Sync declarations and Prisma
 schema output. MongoDB documents can also store arrays without a separate column
-shape. Farm's portable runtime ORM, SQL generators, and Drizzle generators do
+shape. Farm.js's portable runtime ORM, SQL generators, and Drizzle generators do
 not have one list representation that works across their supported clients and
 dialects, so they reject a list field instead of silently creating a scalar
 column. Use a `json` field for an array value or model the values in a related
@@ -259,11 +259,11 @@ export const auth = betterAuth({
 });
 ```
 
-Here, Better Auth uses the PostgreSQL pool through its own database adapter and owns the `user`, `session`, `account`, and `verification` tables. Farm's Better Auth integration mounts the HTTP handler; it does not automatically route Better Auth queries through `ctx.args.db`.
+Here, Better Auth uses the PostgreSQL pool through its own database adapter and owns the `user`, `session`, `account`, and `verification` tables. Farm.js's Better Auth integration mounts the HTTP handler; it does not automatically route Better Auth queries through `ctx.args.db`.
 
 The application may reuse the same pool for its own Farming Labs ORM models. Prefer Better Auth's APIs and database hooks for auth-owned writes. Making Better Auth itself query through `@farming-labs/orm` requires a dedicated Better Auth database adapter.
 
-The same ownership rule applies to Prisma, Drizzle, and provider SDKs: configure their native client or adapter directly unless a Farm integration declares a schema for the records.
+The same ownership rule applies to Prisma, Drizzle, and provider SDKs: configure their native client or adapter directly unless a Farm.js integration declares a schema for the records.
 
 ## Raw runtime client
 
@@ -286,7 +286,7 @@ async setup(ctx) {
 
 ## Schema generation and migrations
 
-Farm can generate artifacts for integration schemas, then run the application's migration command:
+Farm.js can generate artifacts for integration schemas, then run the application's migration command:
 
 ```bash
 farm generate
@@ -312,7 +312,7 @@ export default defineConfig({
 `farm migrate` orchestrates the configured command; it does not replace Prisma, Drizzle, SQL, Better Auth, or provider-specific migration tools. Run the migration process owned by each schema owner.
 
 Prisma and Drizzle artifacts use schema model and field keys as generated code
-identifiers. Keep those keys valid for the selected target. Farm rejects empty,
+identifiers. Keep those keys valid for the selected target. Farm.js rejects empty,
 punctuated, leading-digit, reserved, or colliding generated identifiers before
 writing an artifact. Use a model or field's `name` property when its physical
 table or column name needs characters that are not valid in generated code.
@@ -320,7 +320,7 @@ table or column name needs characters that are not valid in generated code.
 ## Failure modes
 
 - If an integration does not define `schema`, `ctx.args.db` throws. Use the integration's native API or raw runtime client instead.
-- If `storage.client` is missing, Farm cannot construct a runtime-backed integration ORM.
+- If `storage.client` is missing, Farm.js cannot construct a runtime-backed integration ORM.
 - If the physical tables do not match the declared schema, the database fails at query time.
 - Passing a raw database client does not configure the KV store used by `getStorage()`.
 - A database-backed KV helper such as `postgresStorage(...)` is not a relational ORM client.

@@ -37,7 +37,7 @@ export default defineConfig({
 
 `srcDir` defaults to `"src"`. Set it only when the application source lives somewhere else.
 
-`defineConfig` is the canonical Farm helper. `defineFarmConfig` remains available as a deprecated exact alias for existing applications.
+`defineConfig` is the canonical Farm.js helper. `defineFarmConfig` remains available as a deprecated exact alias for existing applications.
 
 ### Programmatic development servers
 
@@ -61,10 +61,10 @@ const server = await startDevServer(
 await server.close();
 ```
 
-If Farm finds a config file under `root`, that file remains authoritative; the inline
+If Farm.js finds a config file under `root`, that file remains authoritative; the inline
 object is not merged over it. An explicit port passed to `startDevServer(config, port)`
 or `createServer(config, { port })` still wins. `createServer` returns an unlistened
-Vite server; `startDevServer` also listens and starts Farm's runtime lifecycle.
+Vite server; `startDevServer` also listens and starts Farm.js's runtime lifecycle.
 
 You can pass an already-resolved config without rerunning its environment parsers or
 generating its integration/layer plugins again. Runtime-form config fields remain
@@ -73,7 +73,7 @@ same plugin runtime survives a restart; final `server.close()` owns cleanup.
 
 ## TypeScript
 
-Farm transpiles TypeScript through the selected renderer and Vite. It reads the project's normal
+Farm.js transpiles TypeScript through the selected renderer and Vite. It reads the project's normal
 `tsconfig.json`, but `farm build` does not run a separate project type check. Keep type checking as
 an explicit script so the same command runs locally and in CI:
 
@@ -86,7 +86,7 @@ an explicit script so the same command runs locally and in CI:
 ```
 
 A top-level `typescript.tsconfigPath` or `typescript.ignoreBuildErrors` setting has no effect in
-Farm. Configure compiler behavior in `tsconfig.json`; point an explicit `tsc -p` command at a
+Farm.js. Configure compiler behavior in `tsconfig.json`; point an explicit `tsc -p` command at a
 different file when needed.
 
 ## Renderer
@@ -98,7 +98,7 @@ dedicated [React](/docs/renderers/react), [Preact](/docs/renderers/preact),
 [Solid](/docs/renderers/solid), [Vue](/docs/renderers/vue), and
 [Svelte](/docs/renderers/svelte) guides.
 
-Set `renderer: false` for an API server with no pages: Farm then builds no browser client and
+Set `renderer: false` for an API server with no pages: Farm.js then builds no browser client and
 needs no React. See [Backend-Only Apps](/docs/backend).
 
 ### Preact
@@ -273,7 +273,7 @@ only for large serializable configurations; inline values always take priority. 
 [Docs Engine](/docs/docs-engine) for content layout, generated routes, and API overrides.
 
 The same `search` option configures the search provider and the docs interface. When it is enabled,
-Farm mounts the shared Omni React search from `@farming-labs/theme`. The sidebar control and
+Farm.js mounts the shared Omni React search from `@farming-labs/theme`. The sidebar control and
 `Cmd+K` on macOS or `Ctrl+K` elsewhere open the same search interface used by the other Farming Labs
 framework adapters. Set `search: false` or `search.enabled: false` to remove the control, client
 mount, and shortcut together.
@@ -282,12 +282,12 @@ mount, and shortcut together.
 
 | Option        | Use it for                                                                             |
 | ------------- | -------------------------------------------------------------------------------------- |
-| extends       | Composing local or package Farm layers with project-first overrides.                   |
+| extends       | Composing local or package Farm.js layers with project-first overrides.                |
 | srcDir        | Changing the app source folder from the default src.                                   |
 | renderer      | Selecting React (default) or an adapter such as Preact, Svelte, Vue, or Solid.         |
-| api           | Configuring the public root used by Farm's typed browser API client.                   |
+| api           | Configuring the public root used by Farm.js's typed browser API client.                |
 | integrations  | Registering built-in or custom integrations.                                           |
-| auth          | Enabling Farm's built-in email/password auth, sessions, helpers, and hooks.            |
+| auth          | Enabling Farm.js's built-in email/password auth, sessions, helpers, and hooks.         |
 | mcp           | Composing API routes and standalone tools in one authenticated MCP server.             |
 | agent         | Agent readiness: llms.txt and JSON-LD by default, crawler rules, and an API catalog.   |
 | theme         | Enabling light, dark, and system modes with client and server APIs.                    |
@@ -299,8 +299,8 @@ mount, and shortcut together.
 | docs          | Serving the built-in docs runtime and docs API.                                        |
 | md            | Restricting or disabling automatic markdown mirrors like /pricing.md.                  |
 | mdx           | Rendering `page.md` and `page.mdx` app routes, plus MDX components.                    |
-| telemetry     | Controlling automatic production-site reporting to Farm's usage dashboard.             |
-| analytics     | Turning off request and MCP analytics for an app linked to a Farm Infra project.       |
+| telemetry     | Controlling automatic production-site reporting to Farm.js's usage dashboard.          |
+| analytics     | Turning off request and MCP analytics for an app linked to a Farm.js Infra project.    |
 | deploy        | Selecting a target, preset, and output directory.                                      |
 | desktop       | The native desktop app `--desktop` builds ([Desktop Apps](/docs/desktop)).             |
 | mobile        | Preview: the mobile app config ([Mobile Apps](/docs/mobile)).                          |
@@ -318,7 +318,7 @@ mount, and shortcut together.
 ## Vite config
 
 The `vite` field applies to `farm dev` and to both production builds in `farm build` (client and
-server). Plugins, `define`, `resolve`, `css`, `ssr`, and other Vite options merge with Farm's own
+server). Plugins, `define`, `resolve`, `css`, `ssr`, and other Vite options merge with Farm.js's own
 config the same way in each.
 
 ```ts
@@ -330,11 +330,11 @@ export default defineConfig({
 });
 ```
 
-Farm keeps the options it needs to produce its production output: `root`, `base`, `mode`,
+Farm.js keeps the options it needs to produce its production output: `root`, `base`, `mode`,
 `appType`, `publicDir`, the build's entries and output location (`build.outDir`,
 `build.emptyOutDir`, `build.ssr`, `build.ssrEmitAssets`, `build.write`, `build.lib`,
 `build.watch`, and `build.rollupOptions.input`), and any `build`, `define`, or `esbuild` value
-Farm sets for that build. Use `basePath` and `publicDir` in Farm's config instead.
+Farm.js sets for that build. Use `basePath` and `publicDir` in Farm.js's config instead.
 
 ### Client output and chunking
 
@@ -357,17 +357,17 @@ export default defineConfig({
 });
 ```
 
-Farm keeps the output options the server reads or that would publish private data: `dir`, `file`,
+Farm.js keeps the output options the server reads or that would publish private data: `dir`, `file`,
 `format`, `entryFileNames`, `chunkFileNames`, `assetFileNames`, `hashCharacters`, and every
 `sourcemap*` option (see `vite.build.sourcemap` below). Every other output option, such as
 `codeSplitting`, `manualChunks`, `minify`, `banner`, or `generatedCode`, is used as written. Set
-`output` to one object; an array of outputs fails the build. The server build keeps Farm's own
+`output` to one object; an array of outputs fails the build. The server build keeps Farm.js's own
 output options.
 
 By default, the web client copies small shared code into the chunks that use it. The bundler's
 automatic chunking gives each set of pages that share a module a chunk of its own, so an app whose
 pages share components in different combinations builds hundreds of tiny chunks, and each page
-loads dozens of them, one request each. Farm sets Rolldown's
+loads dozens of them, one request each. Farm.js sets Rolldown's
 `codeSplitting.experimentalInlineCommonChunks` with a 32 KB limit: a shared chunk under that size is
 copied into each chunk that reads it instead of being emitted as a file. Rolldown registers each copy
 once at runtime, so the module still runs once and keeps one state, and no page downloads code it
@@ -400,7 +400,7 @@ execution order has an open issue with top-level `await` inside a static import 
 `codeSplitting: true`.
 
 A production document lists the chunks its page needs before it hydrates as
-`<link rel="modulepreload">`: the static imports of the client entry (Farm's runtime and the
+`<link rel="modulepreload">`: the static imports of the client entry (Farm.js's runtime and the
 hydrating layouts), of the page's hydrating module, and of the islands that hydrate at load.
 Dynamically imported modules, other routes' chunks, and islands with a deferred strategy
 (`interaction`, `visible`, or `idle`) are not preloaded; they load when they are needed. Each
@@ -415,13 +415,13 @@ or under the pointer, or a pointer or focus on any link) or, at the latest, on t
 navigation. A navigation that cannot load the table, such as one from a page whose deployment no
 longer serves it, loads the next page as a document.
 
-Farm's hydration analysis follows path aliases from `tsconfig.json` (or `jsconfig.json`),
+Farm.js's hydration analysis follows path aliases from `tsconfig.json` (or `jsconfig.json`),
 including relative `extends` chains. Its alias cache tracks those config files so editing,
 removing, or creating an inherited config refreshes the next source analysis.
 
-Farm aliases `@/` to `srcDir`. Aliases in `vite.resolve.alias` come before Farm's in dev and in
+Farm.js aliases `@/` to `srcDir`. Aliases in `vite.resolve.alias` come before Farm.js's in dev and in
 both builds, and Vite uses the first one that matches, so an app alias for part of `@/` wins for
-the imports it matches and Farm's `@` handles the rest. For example, this sends
+the imports it matches and Farm.js's `@` handles the rest. For example, this sends
 `@/components/ui/*` to a shared workspace package:
 
 ```ts
@@ -438,18 +438,18 @@ export default defineConfig({
 });
 ```
 
-Farm leaves out its own `@` only when an app alias matches every `@/` import: `"@"` itself, or a
+Farm.js leaves out its own `@` only when an app alias matches every `@/` import: `"@"` itself, or a
 pattern such as `/^@\/(.*)$/`.
 
 `vite.build.sourcemap` never publishes client source maps. A client map carries the original
-source of each module, including code Farm strips from the browser bundle such as
+source of each module, including code Farm.js strips from the browser bundle such as
 `createServerOnlyFn` bodies and `generateMetadata`, so any enabled value builds hidden maps (the
 JS names no map) and writes them to `.farm/client-sourcemaps/` instead of the public output. Upload
 them from there to your error tracker. RSC apps built with `@farm.js/plugin/rsc` do the same for
 `build.sourcemap` in `vite.config.ts`, writing the maps to `dist/client-sourcemaps/` beside
 `dist/client/`.
 
-Production client JavaScript targets Chrome 87, Edge 88, Firefox 78 and Safari 14. When Farm's
+Production client JavaScript targets Chrome 87, Edge 88, Firefox 78 and Safari 14. When Farm.js's
 client build includes `@tailwindcss/vite`, the stylesheet instead targets
 [Tailwind CSS 4's browsers](https://tailwindcss.com/docs/compatibility#browser-support) (Chrome
 111, Safari 16.4, Firefox 128), which its output already requires. Lowering it further only adds
@@ -462,7 +462,7 @@ export default defineConfig({
 });
 ```
 
-During development, Farm loads server modules through Vite's `ssr` environment runner. With
+During development, Farm.js loads server modules through Vite's `ssr` environment runner. With
 React Server Components enabled, RSC entries use a separate `rsc` runner and resolution conditions;
 the browser uses `client`. Vite owns runner caching, hot updates, and cleanup when the server closes.
 Custom server environments must expose an in-process module runner. A fetch-only remote runtime
@@ -471,7 +471,7 @@ needs a request/response adapter; selecting the Cloudflare deployment target doe
 
 ## Application base path
 
-Set `basePath` when the complete application is mounted below the origin root. Farm applies the
+Set `basePath` when the complete application is mounted below the origin root. Farm.js applies the
 canonical path consistently to routes, links, assets, and runtime endpoints:
 
 ```ts title="farm.config.ts"
@@ -480,9 +480,9 @@ export default defineConfig({
 });
 ```
 
-Farm accepts a leading-slash or bare pathname and removes duplicate and trailing slashes. It rejects
+Farm.js accepts a leading-slash or bare pathname and removes duplicate and trailing slashes. It rejects
 URLs, query strings, hashes, backslashes, control characters, and `.` or `..` segments because a
-browser could otherwise resolve a different path than Farm's server router.
+browser could otherwise resolve a different path than Farm.js's server router.
 
 Apps on the RSC pipeline route the same way: `app/about/page.tsx` answers at `/console/about`.
 Pages that earlier RSC apps nested under `app/console/` keep their URLs; see
@@ -512,7 +512,7 @@ list the default locale's URL: `/console/en/about/` and `/console/en/about.md` u
 
 ## API client base URL
 
-Farm's typed API client uses the current origin and `/api` by default. Configure `api` when the
+Farm.js's typed API client uses the current origin and `/api` by default. Configure `api` when the
 browser should call a different origin or path:
 
 ```ts
@@ -530,15 +530,15 @@ export default defineConfig({
 An origin-only `baseURL`, such as `https://api.example.com`, is joined with `basePath`. If
 `baseURL` already contains a path, such as `https://api.example.com/v1`, that path is the API root
 and `basePath` is ignored. Both fields accept a string or a sync/async resolver receiving
-`{ root, mode, env }`. Farm resolves the function during configuration and only embeds the resulting
+`{ root, mode, env }`. Farm.js resolves the function during configuration and only embeds the resulting
 public URL in the browser bundle.
 
-A root-relative API root is also mounted by Farm in development and production. For example,
+A root-relative API root is also mounted by Farm.js in development and production. For example,
 `api: { basePath: "/v2/api" }` makes a route declared at `app/api/users/route.ts` available at
 `/v2/api/users`. The route still answers at `/api/users` too, and middleware guards both paths:
 `src/app/api/**/middleware.ts` files run for either prefix, and a middleware `matcher` written for
 `/api/...` or `/v2/api/...` matches the request at both. Integration guards, such as an auth
-integration's `protectedRoutes`, match both prefixes the same way. Farm treats an absolute `baseURL` as
+integration's `protectedRoutes`, match both prefixes the same way. Farm.js treats an absolute `baseURL` as
 external and does not remount the current application's API routes for it. `basePath` rejects
 backslashes, control characters, and `.` or `..` segments, including encoded path separators. Root-relative `baseURL` and `basePath` values
 must begin with one slash; network-path references such as `//api.example.com` are rejected so the
@@ -629,9 +629,9 @@ export default defineConfig({
 });
 ```
 
-`noindexPreviews: true` adds `X-Robots-Tag: noindex, nofollow` to every response from Farm's server
+`noindexPreviews: true` adds `X-Robots-Tag: noindex, nofollow` to every response from Farm.js's server
 on a preview deployment; [Preview deployments](/docs/deployment#preview-deployments) covers how
-Farm detects one.
+Farm.js detects one.
 
 Left unset, `llmsTxt` serves `/llms.txt` without `/llms-full.txt` (which renders every page); with
 the docs engine enabled it stays off, since the docs engine answers `/llms.txt` itself.
@@ -748,7 +748,7 @@ same `include` and `exclude`. A `public/sitemap.xml`
 or a root [`sitemap.ts`](/docs/routing#application-metadata-routes), which can list dynamic pages,
 replaces the generated file.
 
-Apps on the RSC pipeline (`experimental.serverComponents: { mode: "rsc" }`) serve the same
+Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`) serve the same
 generated `/sitemap.xml`, on by default, with the same options in `agent.sitemap`. `farm dev` reads
 each page's `<lastmod>` when it starts. A `public/sitemap.xml` still replaces it; `sitemap.ts` is
 not supported in RSC apps yet.
@@ -780,7 +780,7 @@ caller's cookies or credentials, so a page a root middleware or plugin `runtime.
 private answers as signed out. The server has no write tools and never reaches API routes, server functions, sessions, or
 environment values.
 
-It names itself after the app's `package.json` (`name` and `version`, or Farm's version without
+It names itself after the app's `package.json` (`name` and `version`, or Farm.js's version without
 one), and joins the [AI catalog](#ai-catalog), its card at `/mcp/server-card`, the `MCP` section of
 `llms.txt`, and the [app manifest](#app-manifest), which lists its tools. It follows the app
 `basePath`. The handler loads on the first `/mcp` request; other requests only compare a path.
@@ -791,12 +791,12 @@ The app's own MCP always wins, in development and in production alike. The defau
 - an API route is mounted at `/api/mcp`;
 - `@farm.js/mcp` is configured, through the top-level [`mcp`](/docs/plugins/mcp) config or `apiMcp()`;
 - another MCP server is listed with
-  [`registerFarmMCPServer`](/docs/plugins/mcp#list-an-mcp-server-farm-does-not-serve), as the
+  [`registerFarmMCPServer`](/docs/plugins/mcp#list-an-mcp-server-farmjs-does-not-serve), as the
   [docs engine](/docs/docs-engine) does for its own MCP endpoint.
 
 With the docs engine enabled, `mcp` is off by default, since the docs engine serves `/mcp`
 itself. `mcp: false` turns it off. Apps on the RSC pipeline
-(`experimental.serverComponents: { mode: "rsc" }`) don't serve it yet.
+(`serverComponents: { mode: "rsc" }`) don't serve it yet.
 
 ### AI crawlers
 
@@ -814,7 +814,7 @@ vendors say may not follow robots.txt. `training` covers crawlers and tokens tha
 content trains models; blocking them does not affect search engines such as Googlebot.
 
 The file ends with `User-agent: *` / `Allow: /`, then a `Sitemap:` line when the app serves a
-sitemap (`sitemap.ts` or the generated one) and the root layout sets `metadataBase`. Farm does not build that URL from the request's
+sitemap (`sitemap.ts` or the generated one) and the root layout sets `metadataBase`. Farm.js does not build that URL from the request's
 `Host` header, since CDNs cache robots.txt. `crawlers: true` serves only those default lines.
 
 ```ts title="farm.config.ts"
@@ -836,7 +836,7 @@ Crawlers combine groups that name the same agent, so a rule for `GPTBot` with `a
 next to `training: "block"` lets GPTBot read `/blog/` only. A named group replaces the `*` group for
 that agent, so the `*` rule's `disallow` paths do not apply to agents in an `"allow"` group.
 
-The app's own file wins. Farm serves `/robots.txt` from, in order:
+The app's own file wins. Farm.js serves `/robots.txt` from, in order:
 
 1. `public/robots.txt`, served as-is.
 2. A root [`robots.ts` metadata route](/docs/routing#application-metadata-routes) in `src/app`.
@@ -844,32 +844,32 @@ The app's own file wins. Farm serves `/robots.txt` from, in order:
 4. The [docs engine](/docs/docs-engine)'s robots.txt, when the docs engine is enabled.
 
 [React Server Components](/docs/server-rendering#react-server-components) apps serve the same
-generated file from `agent.crawlers`, after middleware and below a `basePath` as in other Farm apps.
+generated file from `agent.crawlers`, after middleware and below a `basePath` as in other Farm.js apps.
 
 ### AI catalog
 
 When the app mounts an MCP server, through the top-level [`mcp`](/docs/plugins/mcp) config or
-`apiMcp()`, or serves the [default one](#default-mcp-server), Farm serves `/.well-known/ai-catalog.json` (and the same entries at
+`apiMcp()`, or serves the [default one](#default-mcp-server), Farm.js serves `/.well-known/ai-catalog.json` (and the same entries at
 `/.well-known/ard.json`) listing a server card for it, serves the card at `<endpoint>/server-card`,
 and adds an `MCP` section to the generated `llms.txt` that names the endpoint. The card carries only
 the server's identity and URL, never its tools, and listing it does not skip `authorize`.
-[MCP discovery](/docs/plugins/mcp#discovery) shows both documents. MCP servers Farm does not serve,
+[MCP discovery](/docs/plugins/mcp#discovery) shows both documents. MCP servers Farm.js does not serve,
 such as the [docs engine](/docs/docs-engine)'s endpoint, join the catalog through
-[`registerFarmMCPServer`](/docs/plugins/mcp#list-an-mcp-server-farm-does-not-serve).
+[`registerFarmMCPServer`](/docs/plugins/mcp#list-an-mcp-server-farmjs-does-not-serve).
 `aiCatalog: false` turns all three off; an app without an MCP server serves none of them.
 
 ### App manifest
 
-Every app serves `/.well-known/farmjs.json` (and, for Farm 0.1.34's readers, `/.well-known/farmjs`)
-to any client: Farm's version and the installed `@farm.js/*` packages, the renderer and base path,
-the MCP tools Farm serves with their JSON Schemas (and the docs engine's, which Farm asks for over
+Every app serves `/.well-known/farmjs.json` (and, for Farm.js 0.1.34's readers, `/.well-known/farmjs`)
+to any client: Farm.js's version and the installed `@farm.js/*` packages, the renderer and base path,
+the MCP tools Farm.js serves with their JSON Schemas (and the docs engine's, which Farm.js asks for over
 MCP), WebMCP browser tools, each integration's
 category and provider (never its configuration), plugin names, and the site's public origin from
 `FARM_SITE_URL` or the host's production address.
-[Farm Infra analytics](/docs/infra-analytics) lists every field, and
+[Farm.js Infra analytics](/docs/infra-analytics) lists every field, and
 [Site URL](/docs/infra-analytics#site-url) shows where the origin comes from.
 
-There is one public document, and everyone gets the same one, Farm Infra included. It lists only
+There is one public document, and everyone gets the same one, Farm.js Infra included. It lists only
 what an anonymous client could already find. An MCP server that requires `authorize`, or a public
 one whose path a path-specific guard covers (middleware or an integration's `protectedRoutes`, as
 for the [sitemap](#sitemap)), shows only its name, version, path and `authorization: "required"`,
@@ -935,8 +935,8 @@ export default defineConfig({
 Unknown options and invalid values fail when the config loads. `manifest: false` turns the
 document off at both paths.
 
-Earlier releases gave a request Farm Infra signed for the app's `FARMJS_API_KEY` a fuller view,
-with protected servers' tools and endpoint routes. That view is gone: Farm Infra reads the same
+Earlier releases gave a request Farm.js Infra signed for the app's `FARMJS_API_KEY` a fuller view,
+with protected servers' tools and endpoint routes. That view is gone: Farm.js Infra reads the same
 public document, and `analytics: false` no longer changes it.
 
 ### API catalog
@@ -970,7 +970,7 @@ through `apiMcp()` in `plugins` is not listed; use the top-level `mcp` config.
 ## Isolated client hydration
 
 React applications can keep using `"use client"` without enabling React Server Components. By
-default, Farm preserves its compatible route-wide hydration behavior. This experiment lets an
+default, Farm.js preserves its compatible route-wide hydration behavior. This experiment lets an
 otherwise server-rendered page or layout ship and hydrate its eligible client components as islands
 instead of the complete route module:
 
@@ -1001,29 +1001,29 @@ renderer that declares `capabilities.islands`, and each island then hydrates thr
 see [Islands](/docs/renderers/custom#islands) for what it implements. `"enabled"` still works there.
 
 An eligible boundary is a local, statically analyzable `"use client"` module with a default or
-named capitalized component export and serializable props. Farm preserves its server-rendered HTML,
+named capitalized component export and serializable props. Farm.js preserves its server-rendered HTML,
 emits the client component as a separate browser chunk, and hydrates that island as its own React
 root. Sibling islands get their own roots. Client components imported by another client
-component stay in their parent's root, so Farm never creates overlapping roots for one client
+component stay in their parent's root, so Farm.js never creates overlapping roots for one client
 graph. Props travel in an HTML-safe, non-executable JSON payload. Plain objects, arrays, strings,
 booleans, finite numbers, and `null` are supported.
 
 Package boundaries, re-export graphs, ambiguous exports, React-element children, functions,
 symbols, class instances, circular objects, and routes that still require shared React context keep
-the route-wide path when Farm can identify them statically. If an unsupported value is discovered
-only while rendering, Farm preserves the SSR output and leaves that boundary inert with a
+the route-wide path when Farm.js can identify them statically. If an unsupported value is discovered
+only while rendering, Farm.js preserves the SSR output and leaves that boundary inert with a
 development diagnostic. Module-load and root-render failures likewise restore the original server
 HTML and report the boundary reference plus the original error.
 
 An integration provider is route-wide by default because an island's root cannot inherit its
 context. A provider that is safe to create again around every island can declare `islands: true`;
-otherwise Farm retains route-wide hydration for the app. The older name,
+otherwise Farm.js retains route-wide hydration for the app. The older name,
 `supportsIsolatedHydration: true`, still works.
 
-Farm also applies a measured graph-cost guard. Up to four statically bounded islands can hydrate
+Farm.js also applies a measured graph-cost guard. Up to four statically bounded islands can hydrate
 on their own. A page or layout with a larger client graph stays on route-wide hydration and
 prints the owner, detected count, and limit. Lists whose boundary count depends on runtime data also
-stay route-wide because Farm cannot prove their root cost before streaming. In the maintained
+stay route-wide because Farm.js cannot prove their root cost before streaming. In the maintained
 40-sample Chrome browser benchmark, eight independent roots were the first stress shape to exceed the
 route-wide hydration budget. See the [raw samples and full cost table](https://github.com/farming-labs/farm.js/blob/main/benchmarks/isolated-hydration/results/latest.md).
 The same report includes compiler-enabled route-wide and isolated controls. It verifies that every
@@ -1031,13 +1031,13 @@ measured island actually compiled, then checks initial hydration and repeated st
 independently.
 
 SPA navigation preserves islands that live in a shared layout, including their state and DOM
-identity. Farm unmounts roots in the outgoing route subtree before replacing it, then hydrates only
+identity. Farm.js unmounts roots in the outgoing route subtree before replacing it, then hydrates only
 the boundaries introduced by the incoming fragment. Superseded navigation work is aborted before it
 can hydrate stale HTML.
 
 This flag does not enable RSC, change the meaning of `"use client"`, or make Server Components part
-of the wire format. On the RSC pipeline (`experimental.serverComponents: { mode: "rsc" }`), the RSC
-transport remains the owner and Farm ignores isolated client hydration. Treat `"enabled"` as an experimental performance
+of the wire format. On the RSC pipeline (`serverComponents: { mode: "rsc" }`), the RSC
+transport remains the owner and Farm.js ignores isolated client hydration. Treat `"enabled"` as an experimental performance
 option and measure the route's client JavaScript and interaction cost before adopting it broadly.
 The maintained benchmark includes equivalent RSC controls rather than assuming the non-RSC path is
 faster.
@@ -1064,7 +1064,7 @@ observability events.
 
 ## Images
 
-Farm optimizes local and allowlisted remote images through the same runtime on development and production deployments.
+Farm.js optimizes local and allowlisted remote images through the same runtime on development and production deployments.
 
 ```ts
 import { defineConfig } from "@farm.js/core";
@@ -1089,7 +1089,7 @@ Remote sources are denied by default. See [Images](/docs/images) for static impo
 
 ## Preload budgets
 
-Farm keeps one image preload—the explicitly high-priority hint first—and two font preloads by
+Farm.js keeps one image preload—the explicitly high-priority hint first—and two font preloads by
 default. Lower-priority hints above those budgets are removed from buffered HTML and `Link` response
 headers, while the actual image and font elements remain unchanged and load normally. Route scripts,
 stylesheets, and module preloads are not removed. Budgets count resources, not hints: a URL preloaded
@@ -1097,7 +1097,7 @@ in both the HTML and the `Link` header counts once, and its hints are kept or re
 Preload-looking text inside comments, scripts, and other inert content is left unchanged, including
 when surrounding Unicode text changes length during case conversion.
 
-Production responses reuse buffered HTML without a body decode/re-encode when Farm can prove it
+Production responses reuse buffered HTML without a body decode/re-encode when Farm.js can prove it
 contains no preload candidates. `Link` header budgets still apply, and HTML transformed by plugins
 is checked after those transforms. Candidate-bearing documents retain the full combined budget.
 
@@ -1115,14 +1115,14 @@ export default defineConfig({
 });
 ```
 
-Farm prints one actionable warning when a route exceeds a budget. Use `mode: "warn"` to audit an
+Farm.js prints one actionable warning when a route exceeds a budget. Use `mode: "warn"` to audit an
 existing application without removing any hints. Mark the likely LCP image with `preload` (or
 `fetchPriority="high"`) and set `preload: false` on font declarations that are not needed above the
 fold.
 
 ## Layers
 
-Use `extends` to compose ordinary Farm-shaped directories and packages. Entries apply from left to right, and project files and configuration have final priority.
+Use `extends` to compose ordinary Farm.js-shaped directories and packages. Entries apply from left to right, and project files and configuration have final priority.
 
 ```ts
 export default defineConfig({
@@ -1134,7 +1134,7 @@ A layer may contain an optional plain `farm.config.ts` plus its own `src/app`, c
 
 ## Content Security Policy
 
-Configure an app-wide Content Security Policy under `security.csp`. Farm applies it to pages, API responses, and pre-rendered output through the same response-header pipeline in development and production.
+Configure an app-wide Content Security Policy under `security.csp`. Farm.js applies it to pages, API responses, and pre-rendered output through the same response-header pipeline in development and production.
 
 ```ts
 import { defineConfig } from "@farm.js/core";
@@ -1159,7 +1159,7 @@ export default defineConfig({
 });
 ```
 
-Directive names may use camelCase or kebab-case. Farm rejects duplicate normalized names, newlines, and directive values containing semicolons so configuration cannot accidentally create a second policy directive.
+Directive names may use camelCase or kebab-case. Farm.js rejects duplicate normalized names, newlines, and directive values containing semicolons so configuration cannot accidentally create a second policy directive.
 
 Use report-only mode while auditing an existing application:
 
@@ -1177,8 +1177,8 @@ security: {
 
 You can also pass an already serialized policy as `csp: "default-src 'self'; object-src 'none'"`. The longer `contentSecurityPolicy` config name is intentionally unsupported; use `csp`.
 
-Farm emits small inline hydration, theme, and route-state bootstraps. The first example uses the
-compatibility path, so it permits inline scripts. For a strict script policy, enable Farm's managed
+Farm.js emits small inline hydration, theme, and route-state bootstraps. The first example uses the
+compatibility path, so it permits inline scripts. For a strict script policy, enable Farm.js's managed
 script authorization and remove `'unsafe-inline'`:
 
 ```ts
@@ -1196,9 +1196,9 @@ security: {
 }
 ```
 
-For dynamic HTML, Farm generates a fresh nonce for every response before rendering it and adds it to
+For dynamic HTML, Farm.js generates a fresh nonce for every response before rendering it and adds it to
 the directive that governs script elements (`script-src-elem`, then `script-src`, then
-`default-src`). Only scripts that are given the nonce carry it: Farm's own bootstrap, hydration,
+`default-src`). Only scripts that are given the nonce carry it: Farm.js's own bootstrap, hydration,
 theme, and client entry scripts, the renderer's streaming scripts (React, Preact, Solid, and Svelte
 receive the nonce), and scripts your app opts in. Every other script element in the response loses
 its `nonce` attribute, so markup injected into the page through `dangerouslySetInnerHTML`, CMS
@@ -1228,18 +1228,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 ```
 
 A client navigation fetches the next page as a new response, with a nonce of its own, while the
-page's policy still trusts the nonce of the response that loaded it. Farm runs the scripts the
+page's policy still trusts the nonce of the response that loaded it. Farm.js runs the scripts the
 navigation response gave its nonce (such as React's streaming scripts) with the page's nonce, and
 leaves every other script without one, so the same rules hold after a navigation as on a full load.
 
 Libraries that render their own inline script take the nonce as a prop: pass `getCspNonce()` to
 next-themes' `ThemeProvider` (`nonce`) or react-wrap-balancer's `Balancer` and `Provider` (`nonce`).
 
-For fully prerendered HTML, the same option keeps the page static. Farm hashes the exact contents of
+For fully prerendered HTML, the same option keeps the page static. Farm.js hashes the exact contents of
 the inline scripts that carry the nonce (its own and the ones you opted in) with SHA-256, removes the
 build-time nonce, and emits a route-specific policy with those hashes. Inline scripts that were not
 opted in get no hash and do not run. External scripts still need their origin in `script-src` or
-`script-src-elem`. A nonce is never cached or reused: in nonce mode Farm renders PPR routes per
+`script-src-elem`. A nonce is never cached or reused: in nonce mode Farm.js renders PPR routes per
 request instead of serving a shared shell. Keep `reportOnly` on while auditing and verify every
 third-party script and connection before enforcing the policy.
 
@@ -1248,11 +1248,11 @@ including app-authored ones, and prerendered pages hashed every inline script. I
 inline scripts of its own under `nonce: true`, add `nonce={getCspNonce()}` to each one; until then
 the policy blocks them, which `reportOnly` shows without breaking the page.
 
-Without `nonce: true`, Farm warns when a configured policy would block its inline framework scripts.
+Without `nonce: true`, Farm.js warns when a configured policy would block its inline framework scripts.
 
 ## Server HTTP policy
 
-Farm applies one request-body limit to API routes, integrations, workflow HTTP triggers, and uploads handled by those surfaces. The default is 10 MB.
+Farm.js applies one request-body limit to API routes, integrations, workflow HTTP triggers, and uploads handled by those surfaces. The default is 10 MB.
 
 ```ts
 import { defineConfig } from "@farm.js/core";
@@ -1273,7 +1273,7 @@ export default defineConfig({
 });
 ```
 
-Farm checks `Content-Length` when present and also counts the received bytes, so chunked requests cannot bypass `bodySizeLimit`. Oversized requests receive `413 Payload Too Large` before the route or integration handler runs. Server Actions keep their separate, tighter `serverActions.bodySizeLimit` setting.
+Farm.js checks `Content-Length` when present and also counts the received bytes, so chunked requests cannot bypass `bodySizeLimit`. Oversized requests receive `413 Payload Too Large` before the route or integration handler runs. Server Actions keep their separate, tighter `serverActions.bodySizeLimit` setting.
 
 Body rejection initiates stream cancellation without waiting for producer cleanup. This also applies to cloned requests: an unread original body cannot delay the rejection, and a cleanup failure does not replace the `413` response.
 
@@ -1281,17 +1281,17 @@ The RSC development bridge applies these limits too. `POST`, `PUT`, `PATCH`, `DE
 bodies keep their original bytes, including multipart uploads and binary data. `GET` and `HEAD`
 remain bodyless. Action origin validation runs before buffering an action body.
 
-`trustProxy` defaults to `false`. Enable it only when the app is behind a trusted reverse proxy that removes client-supplied forwarding headers and writes its own `X-Forwarded-For`, `X-Forwarded-Host`, and `X-Forwarded-Proto` values. Farm uses those headers for the client address and public request URL only when the proxy is trusted. With `trustProxy` on, `request.url` in middleware (and `ctx.url`), pages (`getCurrentRequest()`), and API routes is that public URL, in development and production alike, so `new URL("/sign-in", request.url)` points at the origin visitors use. The client address is the last `X-Forwarded-For` hop, the one your proxy appended: a proxy that appends (nginx `$proxy_add_x_forwarded_for`, most load balancers) keeps whatever the client sent ahead of it, so earlier hops are never trusted. Behind a chain of proxies that address is the one the closest proxy saw; pass a rate-limit `keyGenerator` if you need an outer proxy's view. A directly exposed Farm server must leave it disabled so a client cannot spoof the address or authority used by rate limits, redirects, authentication callbacks, logs, or access policy.
+`trustProxy` defaults to `false`. Enable it only when the app is behind a trusted reverse proxy that removes client-supplied forwarding headers and writes its own `X-Forwarded-For`, `X-Forwarded-Host`, and `X-Forwarded-Proto` values. Farm.js uses those headers for the client address and public request URL only when the proxy is trusted. With `trustProxy` on, `request.url` in middleware (and `ctx.url`), pages (`getCurrentRequest()`), and API routes is that public URL, in development and production alike, so `new URL("/sign-in", request.url)` points at the origin visitors use. The client address is the last `X-Forwarded-For` hop, the one your proxy appended: a proxy that appends (nginx `$proxy_add_x_forwarded_for`, most load balancers) keeps whatever the client sent ahead of it, so earlier hops are never trusted. Behind a chain of proxies that address is the one the closest proxy saw; pass a rate-limit `keyGenerator` if you need an outer proxy's view. A directly exposed Farm.js server must leave it disabled so a client cannot spoof the address or authority used by rate limits, redirects, authentication callbacks, logs, or access policy.
 
-Workflow runner secrets are accepted only through `Authorization: Bearer <secret>` or `X-Farm-Workflow-Secret`. Farm does not accept secrets in query strings because URLs are commonly retained in logs, browser history, and referrer data.
+Workflow runner secrets are accepted only through `Authorization: Bearer <secret>` or `X-Farm-Workflow-Secret`. Farm.js does not accept secrets in query strings because URLs are commonly retained in logs, browser history, and referrer data.
 
 The long-running Node adapter applies `headersTimeout`, `requestTimeout`, and `keepAliveTimeout` to its HTTP server. `headersTimeout` limits how long a client can occupy a connection while sending headers, and `requestTimeout` limits receipt of the complete request. These are transport timeouts, not limits on route-handler or database execution. Durations accept milliseconds or strings such as `"15s"`, `"2m"`, and `"1h"`.
 
-Bun output doesn't use these three. Bun closes a connection that sends nothing for 10 seconds, and Farm keeps that limit only until a request reaches the app: after that, an event stream that waits between events or a handler that works for a while stays open, as on Node.
+Bun output doesn't use these three. Bun closes a connection that sends nothing for 10 seconds, and Farm.js keeps that limit only until a request reaches the app: after that, an event stream that waits between events or a handler that works for a while stays open, as on Node.
 
-On `SIGTERM` or `SIGINT`, Node and Bun output immediately fails readiness, stops accepting connections, drains active responses and streams through Nitro, and then runs Farm integration and plugin cleanup. `gracefulShutdownTimeout` is the maximum drain period before remaining connections are forced closed. The process starts plugin and integration runtime state before it begins listening, so a successful readiness response means startup completed.
+On `SIGTERM` or `SIGINT`, Node and Bun output immediately fails readiness, stops accepting connections, drains active responses and streams through Nitro, and then runs Farm.js integration and plugin cleanup. `gracefulShutdownTimeout` is the maximum drain period before remaining connections are forced closed. The process starts plugin and integration runtime state before it begins listening, so a successful readiness response means startup completed.
 
-Farm exposes two non-cacheable production health handlers by default:
+Farm.js exposes two non-cacheable production health handlers by default:
 
 - `GET /_farm/health/live` reports whether the process is alive. It stays successful while the process drains.
 - `GET /_farm/health/ready` reports whether the instance should receive traffic. It returns `503` before startup completes and after shutdown begins.
@@ -1300,12 +1300,12 @@ Customize both paths through `server.health`, or set `health: false` when an ada
 
 ## Server action security
 
-Server actions are same-origin application RPC endpoints. Farm rejects cross-origin action requests by default and limits the encoded request body to 1 MB.
+Server actions are same-origin application RPC endpoints. Farm.js rejects cross-origin action requests by default and limits the encoded request body to 1 MB.
 
-In a React app, server actions run with server components, which `experimental.serverComponents`
+In a React app, server actions run with server components, which `serverComponents`
 turns on (see [React Server Components](/docs/server-rendering#react-server-components)). There,
 `experimental.serverActions` without `serverComponents` does not make server functions callable
-from the browser, and Farm keeps rejecting client imports of server-function modules. Apps on the
+from the browser, and Farm.js keeps rejecting client imports of server-function modules. Apps on the
 Preact, Solid, Vue, Svelte, or a custom renderer need only `experimental.serverActions`; see
 [callable actions in other renderers](/docs/renderers#native-client-bindings).
 
@@ -1313,8 +1313,8 @@ Preact, Solid, Vue, Svelte, or a custom renderer need only `experimental.serverA
 import { defineConfig } from "@farm.js/core";
 
 export default defineConfig({
+  serverComponents: true,
   experimental: {
-    serverComponents: true,
     serverActions: true,
   },
 
@@ -1337,13 +1337,13 @@ serverActions: {
 }
 ```
 
-Do not use `allowedOrigins` as a replacement for CORS or as a public API allowlist. Browser action requests must provide a matching `Origin` or `Referer`; Farm accepts `Sec-Fetch-Site: same-origin` when both are unavailable. Explicitly configured origins can cross a trusted proxy boundary.
+Do not use `allowedOrigins` as a replacement for CORS or as a public API allowlist. Browser action requests must provide a matching `Origin` or `Referer`; Farm.js accepts `Sec-Fetch-Site: same-origin` when both are unavailable. Explicitly configured origins can cross a trusted proxy boundary.
 
 With [`server.trustProxy`](#server-http-policy) on, an action's origin is checked against the public origin the proxy's `X-Forwarded-Host` and `X-Forwarded-Proto` name, in RSC and islands apps, in development and production. An app behind a TLS-terminating proxy needs no `allowedOrigins` entry for its own public origin.
 
-`bodySizeLimit` accepts bytes or strings such as `"500kb"`, `"2mb"`, and `"2MiB"`. Farm checks `Content-Length` when present and also counts streamed bytes, so chunked requests cannot bypass the limit.
+`bodySizeLimit` accepts bytes or strings such as `"500kb"`, `"2mb"`, and `"2MiB"`. Farm.js checks `Content-Length` when present and also counts streamed bytes, so chunked requests cannot bypass the limit.
 
-When streamed action input exceeds the limit, Farm cancels it without awaiting producer cleanup or another branch of a cloned request. Cleanup errors do not replace the action's `413` rejection.
+When streamed action input exceeds the limit, Farm.js cancels it without awaiting producer cleanup or another branch of a cloned request. Cleanup errors do not replace the action's `413` rejection.
 
 Rejected requests use generic, non-cacheable responses: `403` for origin failures, `413` for oversized bodies, and `415` for unsupported content types. Detailed parsing or execution errors stay in server logs.
 
@@ -1376,7 +1376,7 @@ middleware runs for every call of the function, whichever URL carried it.
 
 ## Next-style route exports
 
-Farm route modules can expose compact rendering options directly on the page when the behavior belongs to that route.
+Farm.js route modules can expose compact rendering options directly on the page when the behavior belongs to that route.
 
 **src/app/blog/page.tsx**
 
@@ -1391,7 +1391,7 @@ export default async function BlogPage() {
 
 ## Route rules
 
-Farm's `redirects()`, `rewrites()`, and `headers()` config functions use the same source pattern
+Farm.js's `redirects()`, `rewrites()`, and `headers()` config functions use the same source pattern
 syntax. `:name` captures one path segment, while `:name*` and plain `*` capture the remaining
 characters. Redirect and rewrite destinations can reuse named captures or use numbered captures
 such as `$1`. Captured path segments are decoded and safely re-encoded before interpolation;
@@ -1401,9 +1401,9 @@ other source characters are matched literally. Sources must be pathname patterns
 sources because matching operates on the request pathname.
 For redirects and rewrites, the incoming query string is preserved when the destination has no
 query. A query written in the destination replaces the incoming query string.
-Rewrites use after-files semantics in development and production: an existing Farm page, API,
+Rewrites use after-files semantics in development and production: an existing Farm.js page, API,
 integration, docs, image, or metadata route wins, and the rewrite is considered only as a fallback.
-A rewrite destination on another origin is proxied: Farm forwards the request there and returns the
+A rewrite destination on another origin is proxied: Farm.js forwards the request there and returns the
 upstream response, in development and production.
 Both modes handle a request in the same order: redirects first, before any route or middleware;
 then rewrites; then app middleware; then the route. An internal rewrite is routed as a direct
@@ -1417,7 +1417,7 @@ same header is returned by a handler. They match the requested path and also app
 and middleware responses. `Link` is additive: handler and configured link values are
 merged instead of replacing one another. `Set-Cookie` is also additive, and each handler or
 configured cookie remains a separate response header.
-Apps on the RSC pipeline (`experimental.serverComponents: { mode: "rsc" }`) apply all three the
+Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`) apply all three the
 same way in `farm dev` and in their production server. A page's RSC payload (`/about.rsc`) matches
 as its page: headers for `/about` apply to it, a redirect sends it to the destination's payload,
 and a rewrite renders the destination's payload. A static page that any of them matches is
@@ -1433,11 +1433,11 @@ export default defineConfig({
 ```
 
 Redirect `statusCode` accepts only HTTP redirect statuses `301`, `302`, `303`, `307`, or `308`.
-Use `permanent: true` for the default permanent `308`; otherwise Farm defaults to temporary `307`.
+Use `permanent: true` for the default permanent `308`; otherwise Farm.js defaults to temporary `307`.
 Invalid values fail config resolution instead of producing a non-redirect response with a Location
 header.
 
-Use `routeRules` when behavior belongs to a URL pattern instead of one page file. Rules are normalized into Farm redirects/headers and passed to Nitro route rules for production adapters.
+Use `routeRules` when behavior belongs to a URL pattern instead of one page file. Rules are normalized into Farm.js redirects/headers and passed to Nitro route rules for production adapters.
 
 ```ts
 import { defineConfig } from "@farm.js/core";
@@ -1475,8 +1475,8 @@ data, a request `context`, an error status, or streams a Suspense boundary) keep
 [event](/docs/observability) naming the reason. A response that middleware let through stays
 private too, as in [Responses behind middleware](/docs/cache-ppr#responses-behind-middleware).
 
-On Netlify, an `isr` rule caches a response on Netlify's CDN only when Farm sends it with a shared
-`Cache-Control`. A response Farm marks `private` or `no-store` (a request with cookies or an
+On Netlify, an `isr` rule caches a response on Netlify's CDN only when Farm.js sends it with a shared
+`Cache-Control`. A response Farm.js marks `private` or `no-store` (a request with cookies or an
 `Authorization` header, middleware data, a render that read the request, an error, or a dynamic
 render with no cache policy such as `revalidate`) is never stored for other visitors. The same
 holds for any other response of an `isr` route, API routes and middleware responses included:
@@ -1496,7 +1496,7 @@ Prefer route-level exports when one page owns the behavior. Prefer `routeRules` 
 
 ## Minimal project layout
 
-Farm keeps the base project small:
+Farm.js keeps the base project small:
 
 ```txt
 farm.config.ts
@@ -1594,8 +1594,8 @@ Each command runs from the project root unless it sets `cwd`. Commands run in or
 
 ## Production-site telemetry
 
-Farm production server runtimes automatically detect their public HTTPS origin from incoming
-requests and report it to Farm's production-sites dashboard. No URL configuration is required. To
+Farm.js production server runtimes automatically detect their public HTTPS origin from incoming
+requests and report it to Farm.js's production-sites dashboard. No URL configuration is required. To
 disable this product telemetry for a deployment:
 
 ```ts title="farm.config.ts"
@@ -1604,18 +1604,18 @@ export default defineConfig({
 });
 ```
 
-Farm schedules a small check-in after the first non-health production request and never waits for it
-before returning the application response. Only the detected origin, Farm version, renderer, and
+Farm.js schedules a small check-in after the first non-health production request and never waits for it
+before returning the application response. Only the detected origin, Farm.js version, renderer, and
 deployment target are sent. See [Product telemetry](/docs/telemetry) for validation, privacy,
 retention, preview-environment, opt-out, and static-export details.
 
-## Farm Infra analytics
+## Farm.js Infra analytics
 
 An app whose server environment sets `FARMJS_API_KEY` to a Site analytics key reports request and
-MCP tool analytics to that key's Farm Infra project. A key reaching several projects also needs
+MCP tool analytics to that key's Farm.js Infra project. A key reaching several projects also needs
 `FARMJS_PROJECT_ID`. Each request is reported with its route template and the path it asked for
 (never its query string). Set `analytics: false` to never send them. See
-[Farm Infra analytics](/docs/infra-analytics) for what is sent and how.
+[Farm.js Infra analytics](/docs/infra-analytics) for what is sent and how.
 
 ## Deployment config
 
@@ -1628,11 +1628,11 @@ export default defineConfig({
 });
 ```
 
-`deploy.target` selects the deployment provider: `vercel`, `cloudflare`, `netlify`, or `node`. Farm resolves that to the matching Nitro preset and output shape unless you override it. Any other target name, such as a typo, fails when Farm resolves the config, so `farm dev`, `farm build`, `farm start`, and `farm deploy` stop with an error that lists these targets. Set `deploy.preset` to build with another Nitro preset. See [First-class targets](/docs/deployment#first-class-targets).
+`deploy.target` selects the deployment provider: `vercel`, `cloudflare`, `netlify`, or `node`. Farm.js resolves that to the matching Nitro preset and output shape unless you override it. Any other target name, such as a typo, fails when Farm.js resolves the config, so `farm dev`, `farm build`, `farm start`, and `farm deploy` stop with an error that lists these targets. Set `deploy.preset` to build with another Nitro preset. See [First-class targets](/docs/deployment#first-class-targets).
 
 ### Deployment identity
 
-Farm assigns one deployment ID to the server and browser output so requests from an older open page can be detected safely.
+Farm.js assigns one deployment ID to the server and browser output so requests from an older open page can be detected safely.
 
 ```ts
 export default defineConfig({
@@ -1640,7 +1640,7 @@ export default defineConfig({
 });
 ```
 
-When `deploymentId` is omitted, Farm checks `FARM_DEPLOYMENT_ID`, `VERCEL_GIT_COMMIT_SHA`, and `CF_PAGES_COMMIT_SHA`, then calls `generateBuildId` for production builds. Development uses `"development"`.
+When `deploymentId` is omitted, Farm.js checks `FARM_DEPLOYMENT_ID`, `VERCEL_GIT_COMMIT_SHA`, and `CF_PAGES_COMMIT_SHA`, then calls `generateBuildId` for production builds. Development uses `"development"`.
 
 For a custom build ID, return one stable value for every instance of the same release:
 

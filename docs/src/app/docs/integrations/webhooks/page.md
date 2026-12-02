@@ -123,7 +123,7 @@ await safeFetch(endpoint.url, {
 
 ## Managed webhooks
 
-Farm Infra can store incoming JSON events and retry delivery while your app is offline.
+Farm.js Infra can store incoming JSON events and retry delivery while your app is offline.
 Install the managed webhook SDK in the sending and receiving apps.
 
 ```bash
@@ -177,7 +177,7 @@ same. Point the service at the webhook URL.
 
 ## Secrets and rotation
 
-A secret that starts with `whsec_` is a Standard Webhooks secret: the rest is the base64 key. Any other string is used as its UTF-8 bytes, as Farm's Polar and Autumn integrations do.
+A secret that starts with `whsec_` is a Standard Webhooks secret: the rest is the base64 key. Any other string is used as its UTF-8 bytes, as Farm.js's Polar and Autumn integrations do.
 
 To rotate, pass both secrets. `verifyWebhook` accepts a signature made with either, and `signWebhook` signs with both, so receivers on either secret keep working:
 

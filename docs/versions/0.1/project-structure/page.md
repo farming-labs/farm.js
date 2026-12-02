@@ -1,16 +1,16 @@
 ---
 title: "Project Structure"
-description: "The compact file layout Farm expects, plus the optional files you add only when the app needs them."
+description: "The compact file layout Farm.js expects, plus the optional files you add only when the app needs them."
 section: "Start"
 ---
 
 # Project Structure
 
-The compact file layout Farm expects, plus the optional files you add only when the app needs them.
+The compact file layout Farm.js expects, plus the optional files you add only when the app needs them.
 
 ## Minimal shape
 
-A Farm app can be as small as src, farm.config.ts, package.json, and tsconfig.json. The framework discovers pages, API routes, middleware, layouts, docs, markdown mirrors, and generated route types from there.
+A Farm.js app can be as small as src, farm.config.ts, package.json, and tsconfig.json. The framework discovers pages, API routes, middleware, layouts, docs, markdown mirrors, and generated route types from there.
 
 **Minimal app**
 
@@ -33,13 +33,13 @@ my-app/
 | src/client.ts  | Optional typed browser lifecycle for HTML-first application enhancements.    |
 | src/lib        | Shared server and client utilities.                                          |
 | src/components | Reusable UI and client components.                                           |
-| layers         | Optional local Farm layers consumed through `extends`.                       |
+| layers         | Optional local Farm.js layers consumed through `extends`.                       |
 | src/farm.d.ts  | Generated project types for routes, env, and i18n.                           |
 | farm.config.ts | Framework config, integrations, docs, KV storage, databases, and deployment. |
 
 ## Optional files stay optional
 
-Use vite.config.ts only when you need custom Vite behavior. Use platform files only when a deployment target requires provider-specific settings that Farm cannot infer.
+Use vite.config.ts only when you need custom Vite behavior. Use platform files only when a deployment target requires provider-specific settings that Farm.js cannot infer.
 
 ## Route files
 
@@ -92,7 +92,7 @@ Reusable product areas can live under `layers/<name>` with their own optional `f
 ## HTML-first client lifecycle
 
 Add `src/client.ts` when server-rendered HTML needs small browser enhancements without turning a
-page or layout into a hydrated component tree. Farm discovers the file at build time, includes it in
+page or layout into a hydrated component tree. Farm.js discovers the file at build time, includes it in
 the existing client runtime, and invokes it on the initial document and fragment navigations.
 
 ```ts
@@ -125,7 +125,7 @@ public endpoints can stay in `farm.config.ts`.
 
 ## Generated files
 
-Farm keeps project-specific route, environment, and internationalization declarations in one generated `src/farm.d.ts` file. Static image and stylesheet declarations come from `@farm.js/core`, so global CSS side-effect imports and CSS Modules type-check without an application-owned declaration file. Generated API clients remain in `src/lib/api.generated.ts` because applications import that module directly.
+Farm.js keeps project-specific route, environment, and internationalization declarations in one generated `src/farm.d.ts` file. Static image and stylesheet declarations come from `@farm.js/core`, so global CSS side-effect imports and CSS Modules type-check without an application-owned declaration file. Generated API clients remain in `src/lib/api.generated.ts` because applications import that module directly.
 
 After upgrading an older project, run `farm generate` once to record the current framework type references. Existing generated files that import only `@farm.js/core/image` remain compatible with the stylesheet declarations.
 
@@ -144,7 +144,7 @@ API types make `api.hello.post(...)` match the route's body and query schemas in
 
 | File                 | Add it when                                                                                                 |
 | -------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `vite.config.ts`     | You need Vite plugins, aliases, or server settings Farm does not infer.                                     |
-| `vercel.json`        | You need platform behavior outside Farm's deploy output.                                                    |
+| `vite.config.ts`     | You need Vite plugins, aliases, or server settings Farm.js does not infer.                                     |
+| `vercel.json`        | You need platform behavior outside Farm.js's deploy output.                                                    |
 | `tailwind.config.ts` | Your Tailwind version or design system requires an explicit config.                                         |
 | `docs.config.ts`     | A large docs configuration is easier to maintain outside the canonical `docs` property in `farm.config.ts`. |

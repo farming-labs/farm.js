@@ -9,16 +9,16 @@ section: "Data and APIs"
 A local-first application renders immediately from data it already holds, applies writes to the
 screen before the server confirms them, and treats the network as a background concern instead of a
 prerequisite. You do not need a sync engine, a client database, or a second backend to get most of
-that experience. Farm's server queries, API client cache, and mutation options compose into
+that experience. Farm.js's server queries, API client cache, and mutation options compose into
 local-first behavior on top of the routes and handlers you already ship.
 
 This guide is organized as four patterns, from least to most involved. Each pattern keeps the write
 path on your existing [API routes](/docs/0.1/api-routes) and [server functions](/docs/0.1/server-queries):
 nothing bypasses your validation, authorization, or database code.
 
-> **What Farm does and does not provide**
+> **What Farm.js does and does not provide**
 >
-> Farm's browser cache is shared, typed, and invalidation-aware, but it lives in memory. A page
+> Farm.js's browser cache is shared, typed, and invalidation-aware, but it lives in memory. A page
 > reload starts from an empty client cache, and there is no built-in durable queue that replays
 > mutations submitted while offline. The patterns here deliver instant navigation, optimistic
 > writes, and graceful reconnection; they do not make cold starts or long offline editing sessions
@@ -28,7 +28,7 @@ nothing bypasses your validation, authorization, or database code.
 ## Pattern 1: Instant reads
 
 The foundation of local-first UX is never replacing useful content with a spinner. Give reads a
-`staleTime` so revisits render from cache, and keep stale data visible while Farm refreshes it in
+`staleTime` so revisits render from cache, and keep stale data visible while Farm.js refreshes it in
 the background.
 
 **src/features/products/queries.ts**
@@ -116,7 +116,7 @@ signals such as pointer focus or viewport proximity does not multiply load.
 
 ## Pattern 2: Optimistic writes
 
-Local-first writes apply to the screen synchronously and reconcile with the server afterward. Farm
+Local-first writes apply to the screen synchronously and reconcile with the server afterward. Farm.js
 implements this in the shared client cache: a mutation updates the cached read it affects, rolls
 back if the request fails, and invalidates the key after the server responds so the canonical
 result replaces the guess.
@@ -185,7 +185,7 @@ export const renameProduct = createServerFn({
 });
 ```
 
-Farm carries the structured invalidations back with the action response. Mounted stale queries
+Farm.js carries the structured invalidations back with the action response. Mounted stale queries
 refetch automatically, and concurrent consumers still share one request. The client did not need to
 know which keys the write touched — the server, which owns the write, declared it.
 
@@ -311,9 +311,9 @@ appears in several views and you would rather update it once, the
 with the same optimistic, offline, and warm-start behavior applied per row.
 
 If your product genuinely requires long offline editing sessions or multi-device merge — field
-work, collaborative documents — pair Farm with a dedicated client store or sync engine for that
+work, collaborative documents — pair Farm.js with a dedicated client store or sync engine for that
 feature's data. The division of labor stays clean: the sync client owns the read path and local
-persistence for those documents, while every write still flows through the Farm API routes and
+persistence for those documents, while every write still flows through the Farm.js API routes and
 server functions you already validate and authorize.
 
 ## Production practices

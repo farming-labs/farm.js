@@ -1,4 +1,7 @@
-import { resolveFarmServerComponentsMode } from "../server-components-mode";
+import {
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+} from "../server-components-mode";
 import type { ViteDevServer } from "vite";
 import { resolveFarmPlatform, validateFarmDesktopConfig } from "../desktop/config";
 import { farmDesktopDevGuardPlugin } from "../desktop/dev-guard-plugin";
@@ -264,7 +267,7 @@ export async function createServer(
      */
     host?: string | boolean;
     /**
-     * Installs what `experimental.serverComponents` needs before the server starts. The CLI passes
+     * Installs what `serverComponents` needs before the server starts. The CLI passes
      * it; core stays free of package-manager orchestration.
      */
     ensureServerComponentsPackages?: (
@@ -290,9 +293,9 @@ export async function createServer(
     const mode = process.env.NODE_ENV === "production" ? "production" : "development";
     const userConfig = await loadConfig(root, undefined, mode);
     checkWebDesktopBlock(userConfig?.desktop);
-    // experimental.serverComponents: the RSC pipeline serves the app instead of Farm's renderer.
+    // serverComponents: the RSC pipeline serves the app instead of Farm's renderer.
     const rscConfig = userConfig ?? config;
-    if (resolveFarmServerComponentsMode(rscConfig.experimental?.serverComponents)) {
+    if (resolveFarmServerComponentsMode(readFarmServerComponentsConfig(rscConfig))) {
       const { createFarmRscDevServer, farmAppUsesRscPipeline, resolveFarmRscCheckConfig } =
         await import("../rsc-pipeline");
       await options.ensureServerComponentsPackages?.(rscConfig, root);

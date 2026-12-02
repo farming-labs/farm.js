@@ -9,7 +9,10 @@ import * as path from "node:path";
 import { loadConfig, resolveConfig, type FarmUserConfig, type ResolvedFarmConfig } from "../config";
 import { getFarmSourceRoots } from "../layers";
 import { getFarmRendererComponentExtensions } from "../renderer";
-import { resolveFarmServerComponentsMode } from "../server-components-mode";
+import {
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+} from "../server-components-mode";
 import { scanRoutePatterns, type PlatformRouteFiles } from "../routing/generate-route-types";
 import {
   createFarmMobileContext,
@@ -338,7 +341,7 @@ export async function resolveFarmMobileApp(
       pageFiles: scan.pageFiles,
       nativeOnlyRoutes: scan.nativeOnlyPages,
       serverComponents:
-        resolveFarmServerComponentsMode(config.experimental?.serverComponents) !== undefined,
+        resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) !== undefined,
       cacheFile: path.resolve(root, getFarmMobileOutputDirs(config.distDir).analyzerCache),
     });
     analyzerStats = analyzed.stats;

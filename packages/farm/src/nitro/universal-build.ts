@@ -23,7 +23,10 @@ async function readFarmNativeStylesheets(
   }
 }
 import { resolveServerActionsConfig } from "../server-action-security";
-import { resolveFarmServerComponentsMode } from "../server-components-mode";
+import {
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+} from "../server-components-mode";
 import { resolveFarmIslxActionsMode } from "../server-actions-mode";
 import { createBundledEnv } from "../env";
 import { generateNativeMCPPluginSource } from "./native-mcp-source";
@@ -2150,7 +2153,7 @@ async function buildClient(
   );
   if (
     config.experimental?.isolatedClientHydration === "enabled" &&
-    resolveFarmServerComponentsMode(config.experimental?.serverComponents) !== "rsc" &&
+    resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) !== "rsc" &&
     unsupportedIntegrationProvider
   ) {
     logger.warn(
@@ -2161,7 +2164,7 @@ async function buildClient(
     config.experimental?.isolatedClientHydration,
     {
       serverComponents:
-        resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "rsc",
+        resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "rsc",
       hasUnsupportedIntegrationProvider: Boolean(unsupportedIntegrationProvider),
     },
   );
@@ -2172,7 +2175,7 @@ async function buildClient(
   const pagePlanOptions = {
     ...planOptions,
     serverOwners:
-      resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands",
+      resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands",
   };
   const layoutPlanOptions = {
     ...planOptions,
@@ -2185,7 +2188,7 @@ async function buildClient(
   const routeDirectory = (route: { pattern: string; directory?: string }) =>
     route.directory ?? route.pattern;
   const islandsMode =
-    resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands";
+    resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands";
 
   const adapterOwnsDocsRuntime = hasFarmDocsRuntimeAdapter(config.docs);
   const docsEntries = config.docs?.enabled
@@ -2533,7 +2536,7 @@ async function buildClient(
       config.basePath,
       generateClientCachePersistenceCode(resolveFarmClientCacheAdapterEntry(root, config.cache)),
       adapterOwnsDocsRuntime ? getFarmDocsAdapterConfigModule(config.docs) : undefined,
-      resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands",
+      resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands",
       platform,
       islandsMode
         ? collectFarmServerStylesheets(
@@ -8061,7 +8064,7 @@ function generateVirtualEntryCode(
     searchPreserveRoutes.length > 0 ? JSON.stringify(searchPreserveRoutes) : "";
   // Islands mode runs `"use server"` actions posted to a page (RFC 0003).
   const farmIslandsMode =
-    resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands";
+    resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands";
   // A renderer other than React with server actions on runs them the same way, without islands.
   const farmRendererActions = resolveFarmIslxActionsMode(config) === "renderer";
   const farmClientBoot = canBootFarmIslandsClient(config);
@@ -8242,7 +8245,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
     config.experimental?.isolatedClientHydration,
     {
       serverComponents:
-        resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "rsc",
+        resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "rsc",
       hasUnsupportedIntegrationProvider: Boolean(unsupportedIntegrationProvider),
     },
   );
@@ -8253,7 +8256,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   const pageHydrationPlanOptions = {
     ...hydrationPlanOptions,
     serverOwners:
-      resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands",
+      resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands",
   };
   // One source snapshot for every plan, as in buildClient. These plans fill the cache the client
   // build shares when the SSR build plans first or alone (`renderer: false` has no client build).
@@ -15728,7 +15731,7 @@ function toFarmNodeResponse(request, response) {
     varyFarmNitroCacheRules(routeRulesToNitroRouteRules(config.routeRules), [
       ...(config.md.enabled ? ["accept"] : []),
       ...(shouldBuildFarmMobileClient(config) ? ["x-farm-shell"] : []),
-      ...(resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands"
+      ...(resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands"
         ? ["f-layouts"]
         : []),
     ]),

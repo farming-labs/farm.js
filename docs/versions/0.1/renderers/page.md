@@ -262,7 +262,7 @@ default export. [Custom renderers](/docs/0.1/renderers/custom) walks through eac
 - `createRoot()` and `hydrateRoot()` return a root with `render(element)` and `unmount()`, plus the
   optional `renderRoute()` described under [Re-render behavior](#re-render-behavior).
 - A root from `createRoot()` replaces what is already in its container on its first render, as
-  React's does. Farm creates one over the server's markup when hydration throws, and over the last
+  React's does. Farm.js creates one over the server's markup when hydration throws, and over the last
   page when a navigation replaces the root.
 - Both modules must export `configureApp()` when the descriptor sets `appSetup`.
 - A renderer with its own file format lists its extensions in `componentExtensions` and compiles
@@ -487,7 +487,7 @@ instantiating them.
 Async plain function components are not part of this contract. Official adapters reject them with
 an actionable error instead of rendering a promise, an empty string, or `[object Object]`. Resolve
 the data before creating the element tree or use the renderer's native asynchronous primitives.
-A page is the exception: with any renderer but React, Farm awaits an async page component itself,
+A page is the exception: with any renderer but React, Farm.js awaits an async page component itself,
 in development and in production builds, and hands the renderer the elements it returns. That's
 how `page.md` pages render with every renderer.
 
@@ -516,7 +516,7 @@ so report the error through the `onError` callback or option and end the stream.
 the response ends with what was sent. In a production build, a Web stream that errors after output
 resets the connection instead.
 
-Farm also uses `renderToString()` for documents it sends whole, such as the not-found and error
+Farm.js also uses `renderToString()` for documents it sends whole, such as the not-found and error
 pages with their layouts, so it may return a promise and should wait for the renderer's own async
 content instead of throwing: the official Preact renderer uses `renderToStringAsync()`, Solid uses
 `renderToStringAsync()`, and Vue's `renderToString()` is already async. React renders a document
@@ -526,7 +526,7 @@ that suspends with its streaming renderer and waits for every boundary before se
 
 `hydrationFallback` states what a production build does when `hydrateRoot()` throws.
 
-In development, Farm always logs `[Farm.js] Hydration error; rendering the page on the client
+In development, Farm.js always logs `[Farm.js] Hydration error; rendering the page on the client
 instead:` and renders the route with `createRoot()`, so the page keeps working while you fix it. In
 production, a renderer opts in to the same behavior:
 
@@ -537,7 +537,7 @@ capabilities: {
 ```
 
 Without it, a production page whose hydration throws keeps the server's markup, without event
-listeners, and Farm logs `[Farm.js] Hydration error:`. With it, the page works, but the server's
+listeners, and Farm.js logs `[Farm.js] Hydration error:`. With it, the page works, but the server's
 DOM, focus, and typed input are replaced.
 
 Opt in only when the client module's `createRoot()` replaces what's in its container on its first

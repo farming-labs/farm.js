@@ -1,12 +1,12 @@
 ---
 title: "Islands and islx"
-description: "How Farm's islands mode renders server components on islx instead of React's Flight protocol, and how it runs libraries written for React Server Components."
+description: "How Farm.js's islands mode renders server components on islx instead of React's Flight protocol, and how it runs libraries written for React Server Components."
 section: "Core"
 ---
 
 # Islands and islx
 
-**Islands mode renders server components without React's Flight protocol.** Farm uses
+**Islands mode renders server components without React's Flight protocol.** Farm.js uses
 [islx](https://github.com/farming-labs/islx) as its wire format end to end: the HTML a page
 sends, the props and values its client components receive, its server actions, and its client
 navigations. You write the same server and client components as for React Server Components.
@@ -15,7 +15,8 @@ navigations. You write the same server and client components as for React Server
 import { defineConfig } from "@farm.js/core";
 
 export default defineConfig({
-  experimental: { serverComponents: { mode: "islands" }, serverActions: true },
+  serverComponents: { mode: "islands" },
+  experimental: { serverActions: true },
 });
 ```
 
@@ -51,9 +52,9 @@ A client component's server HTML looks like this:
 lets the browser give `useId` the ids in the HTML. The full contract is islx's
 [SPEC.md](https://github.com/farming-labs/islx/blob/main/SPEC.md).
 
-## How Farm uses islx
+## How Farm.js uses islx
 
-- **Server.** Farm renders the page once, on its normal server pipeline. Farm's compiler wraps
+- **Server.** Farm.js renders the page once, on its normal server pipeline. Farm.js's compiler wraps
   every `"use client"` export in islx's island component, which writes the `<f-island>` element and
   its props. Server output passed to a client component renders once, inside it. Props take what
   RSC sends. Maps and sets can hold elements, and global symbols, errors (without their message),
@@ -63,14 +64,14 @@ lets the browser give `useId` the ids in the HTML. The full contract is islx's
   promise or stream too. A plain function fails the render with an error that names the component
   and the prop.
 - **MDX.** The client components an MDX file imports are islands too, whether a page imports the
-  file or loads it with `import()`, as a content collection does. Farm reads the file's `import`
+  file or loads it with `import()`, as a content collection does. Farm.js reads the file's `import`
   and `export` blocks for them, not its frontmatter or its fenced code examples.
 - **Tables, selects, SVG and lists.** A client component that renders a row, an option, a shape or
   a list item directly inside its parent makes that parent (the whole `<table>`, `<select>`,
   `<svg>` or `<ul>`) the island, since `<f-island>` cannot sit between them. The parent's server
   parts travel as a server tree and its client components hydrate in its root, so the HTML matches
   React Server Components'.
-- **Browser.** Farm's client entry hands every `<f-island>` to islx's hydration runtime, which
+- **Browser.** Farm.js's client entry hands every `<f-island>` to islx's hydration runtime, which
   imports the island's module when its strategy is due and hydrates it in place. A page whose
   islands all wait loads a 2.4 KB boot script instead of the runtime. Once the page has loaded and
   the browser is idle, the boot script fetches the runtime's entry and the router without running
@@ -142,7 +143,7 @@ are served over HTTP/2 and compressed as a CDN would (`first-navigation.mjs`); n
 from a server on the same machine.
 Requests per second are the median of 8 rounds alternating between the modes, on one Node process.
 Measured 2026-11-20 on an Apple M1 with other work running (load average 11 to 20): times at
-commit `33b402362` (Farm 0.1.77, islx 0.0.25), sizes, first navigations and first taps on
+commit `33b402362` (Farm.js 0.1.77, islx 0.0.25), sizes, first navigations and first taps on
 2026-11-22 (load average 7 to 71), once a layout that hydrates as one root kept waiting through a
 navigation, and sizes again that day once a navigation named the island values the page holds
 before islx loads. Sizes and first taps at 1.6 Mbit/s once more that day (load average 3 to 5),
@@ -199,7 +200,7 @@ To measure it yourself, see the benchmark's
 
 ## Libraries written for React Server Components
 
-Islands mode runs libraries written for RSC the way their docs show it. Farm shims the RSC-only
+Islands mode runs libraries written for RSC the way their docs show it. Farm.js shims the RSC-only
 parts:
 
 | Pattern                                                                                                                                         | Works | How islands mode does it                                                                                                                                                                                               |
@@ -207,16 +208,16 @@ parts:
 | A package that ships a `react-server` build (react-tweet's server `Tweet`, react-i18next, react-hook-form, swr, `@apollo/client/react`)         | yes   | A server module's import resolves to that build, and so do the packages it imports. Names it takes from a `"use client"` module stay client components. React itself keeps one build for server and client components. |
 | `import "server-only"` in server code                                                                                                           | yes   | Server builds get an empty module. A browser build that imports it fails, naming the importer.                                                                                                                         |
 | `import "client-only"`                                                                                                                          | yes   | A client component gets its empty build; a server component gets its `react-server` build, which throws, as RSC rejects it.                                                                                            |
-| A package client component in a server component (`next-themes`, `sonner`'s `Toaster`, Radix parts, jotai's `Provider`, `SWRConfig`)            | yes   | Farm writes a client reference module for each export (`.farm/client-references/`) and server code imports that, so the export renders as an island, as RSC renders a client reference.                                |
+| A package client component in a server component (`next-themes`, `sonner`'s `Toaster`, Radix parts, jotai's `Provider`, `SWRConfig`)            | yes   | Farm.js writes a client reference module for each export (`.farm/client-references/`) and server code imports that, so the export renders as an island, as RSC renders a client reference.                             |
 | A workspace package's server component in a monorepo, rendering client components of its own dependencies                                       | yes   | Its server code is app code, as the bundler compiles it. A client reference resolves a package as the importer does, so a dependency the app does not have, or has at another version, still loads.                    |
 | A server module that re-exports package client components (`export { Toaster } from "sonner"`)                                                  | yes   | The re-export points at the same client references, so modules that import it render those components as islands.                                                                                                      |
-| Client components in workspace sources outside the app (a monorepo's `packages/ui/src`, through tsconfig `paths` or a relative import)          | yes   | They render as islands in `farm dev` and builds, like the app's own client components. The package needs no dependency on Farm.                                                                                        |
+| Client components in workspace sources outside the app (a monorepo's `packages/ui/src`, through tsconfig `paths` or a relative import)          | yes   | They render as islands in `farm dev` and builds, like the app's own client components. The package needs no dependency on Farm.js.                                                                                     |
 | A package provider around server content                                                                                                        | yes   | Client components inside it are its descendants and read its context.                                                                                                                                                  |
 | A package provider in a layout                                                                                                                  | yes   | The layout renders as a server tree; the provider keeps its state across navigations.                                                                                                                                  |
-| `useFormStatus` in a client component inside a server `<form>`                                                                                  | yes   | Farm points the import at islx's `useFormStatus`, which reports the server form's submit.                                                                                                                              |
+| `useFormStatus` in a client component inside a server `<form>`                                                                                  | yes   | Farm.js points the import at islx's `useFormStatus`, which reports the server form's submit.                                                                                                                           |
 | `useActionState` with a server action, in a form posted before JavaScript loads                                                                 | yes   | The page renders with the action's result, and its island hydrates with that state, as under React Server Components.                                                                                                  |
 | `useId` in client components                                                                                                                    | yes   | Ids match the server HTML and are unique across islands.                                                                                                                                                               |
-| `cache` from `react` in server code, or `React.cache`                                                                                           | yes   | Farm points them at a request-scoped `cache`, as RSC memoizes it, in app server code and in the `react-server` builds it reaches.                                                                                      |
+| `cache` from `react` in server code, or `React.cache`                                                                                           | yes   | Farm.js points them at a request-scoped `cache`, as RSC memoizes it, in app server code and in the `react-server` builds it reaches.                                                                                   |
 | `cacheSignal()` from `react` in server code                                                                                                     | yes   | It returns the request's `AbortSignal`, which aborts when the response ends, as RSC's does after a render.                                                                                                             |
 | A namespace import passed around as a value (`const { Close } = Dialog`)                                                                        | yes   | Its components become client references; its other exports (`createDialogScope`) come from the package.                                                                                                                |
 | A package that mixes client components and server code in one entry (TanStack Query's `HydrationBoundary` beside `QueryClient` and `dehydrate`) | yes   | Only exports that come from a `"use client"` module become client references; the rest stay ordinary server imports, as in RSC.                                                                                        |
@@ -229,7 +230,7 @@ packages from a `"use client"` module.
 Packages that Node cannot load as a bundler does, because their files import stylesheets
 (react-tweet's CSS modules) or their ES module build is only a `module` field beside a CommonJS
 `main` (react-wrap-balancer), are bundled into the server graph (`ssr.noExternal`) in every mode,
-so development renders them as the production build does. In development, Farm also pre-bundles
+so development renders them as the production build does. In development, Farm.js also pre-bundles
 the `module`-field packages that have no dependencies of their own with Vite's SSR dependency
 optimizer, so a barrel package such as lucide-react loads as one module instead of one per icon.
 The bundle is cached in `node_modules/.vite/deps_ssr` and rebuilt when the lockfile or config
@@ -242,7 +243,7 @@ recharts, React Aria Components and cmdk.
 ### Known differences
 
 - **A module both server and client components import** is one module in islands mode, where RSC
-  has a copy in each graph. Farm treats a module that any `"use client"` module reaches as client
+  has a copy in each graph. Farm.js treats a module that any `"use client"` module reaches as client
   code, so its imports keep the packages' default builds, and a server component that uses it gets
   those too. Modules only server code imports get the `react-server` builds.
 - **Package code that calls React's `cache`** outside a `react-server` build keeps React's own,

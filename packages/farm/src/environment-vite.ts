@@ -12,7 +12,10 @@ import {
   type FarmProgrammaticRoutesPluginApi,
 } from "./programmatic-routes-client";
 import { PROGRAMMATIC_ROUTE_FILE_NAMES, parseProgrammaticRouteModuleId } from "./routes-shared";
-import { resolveFarmServerComponentsMode } from "./server-components-mode";
+import {
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+} from "./server-components-mode";
 import { getFarmClientReachableModules, hasUseClientDirective } from "./utils/client-component";
 
 type EnvironmentFunctionKind = "createServerOnlyFn" | "createClientOnlyFn" | "createIsomorphicFn";
@@ -117,6 +120,7 @@ export interface FarmEnvironmentFunctionsPluginOptions {
   root?: string;
   srcDir?: string;
   layers?: readonly ResolvedFarmLayer[];
+  serverComponents?: unknown;
   experimental?: { serverComponents?: unknown };
   /** The app's renderer: modules with its component extensions get the same transform. */
   renderer?: Pick<FarmRenderer, "componentExtensions"> | false;
@@ -211,7 +215,7 @@ export function farmEnvironmentFunctionsPlugin(
       }
       if (
         environment === "server" &&
-        resolveFarmServerComponentsMode(options.experimental?.serverComponents) === "islands" &&
+        resolveFarmServerComponentsMode(readFarmServerComponentsConfig(options)) === "islands" &&
         isApplicationScript(id)
       ) {
         const file = id.split("?", 1)[0]!;

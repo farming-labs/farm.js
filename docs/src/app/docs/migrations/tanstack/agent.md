@@ -1,22 +1,22 @@
-# Migrate from TanStack Start to Farm
+# Migrate from TanStack Start to Farm.js
 
 This document is the complete instruction set for a coding agent that is asked to move a TanStack
-Start (or TanStack Router file-route) React app to Farm. It contains a phased procedure with
+Start (or TanStack Router file-route) React app to Farm.js. It contains a phased procedure with
 verification gates, then a feature-parity reference that maps every TanStack Start and TanStack
-Router feature to its Farm file convention, import path, and status. Do the migration by hand from
+Router feature to its Farm.js file convention, import path, and status. Do the migration by hand from
 this document: do not run `farm migrate`. The procedure was verified by migrating the official
-starter (`@tanstack/react-start` 1.169.2, created with `@tanstack/cli create`) to Farm 0.1.14.
+starter (`@tanstack/react-start` 1.169.2, created with `@tanstack/cli create`) to Farm.js 0.1.14.
 
 ## Task contract
 
-- Keep the TanStack app runnable until Farm passes dev, build, start, and type-check. Work on a
+- Keep the TanStack app runnable until Farm.js passes dev, build, start, and type-check. Work on a
   branch; never delete `src/routes`, `src/router.tsx`, or TanStack packages before the last phase.
-- Convert feature by feature using the parity tables. Every Farm API named here exists in Farm
+- Convert feature by feature using the parity tables. Every Farm.js API named here exists in Farm.js
   0.1.14; do not invent options. When a row says `none`, use its workaround or report the gap.
 - Status values: `same` (works unchanged), `rename` (same behavior, new name or path), `different`
-  (rewrite needed, as described), `none` (no Farm equivalent; use the workaround).
+  (rewrite needed, as described), `none` (no Farm.js equivalent; use the workaround).
 - React is built into `@farm.js/core`. A React app installs no renderer package.
-- Canonical Farm docs are linked as relative URLs on `https://farmjs.dev`, for example
+- Canonical Farm.js docs are linked as relative URLs on `https://farmjs.dev`, for example
   `/docs/routing`.
 
 ## Migration procedure
@@ -29,11 +29,11 @@ starter (`@tanstack/react-start` 1.169.2, created with `@tanstack/cli create`) t
    `server: { handlers }` or `createServerFileRoute`/`createAPIFileRoute`, every `createMiddleware`,
    and the scripts in `package.json`. Run the TanStack app once and note each route's status code.
 
-### Phase 1: add Farm next to TanStack
+### Phase 1: add Farm.js next to TanStack
 
 1. Add exact versions of the current release (`npm view @farm.js/core version`):
    `@farm.js/core@<version>` to `dependencies` and `@farm.js/cli@<version>` to `devDependencies`. Do not use `latest`: under pnpm 11+, `minimumReleaseAge` can resolve
-   `latest` to an older Farm release for a day after a publish. If installs are blocked by the
+   `latest` to an older Farm.js release for a day after a publish. If installs are blocked by the
    release age, add `'@farm.js/*'` to `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`.
 2. Create `farm.config.ts` with `export default defineConfig({})`, importing `defineConfig` from
    `@farm.js/core`.
@@ -57,19 +57,19 @@ starter (`@tanstack/react-start` 1.169.2, created with `@tanstack/cli create`) t
 ### Phase 2: remove the TanStack Vite config
 
 `farm dev` creates its Vite server without `configFile: false`, so Vite auto-loads a root
-`vite.config.*` and merges its plugins with Farm's. Both production Vite passes in `farm build`
+`vite.config.*` and merges its plugins with Farm.js's. Both production Vite passes in `farm build`
 (client and server) do the same. The starter's config adds `tanstackStart()`, `viteReact()`, and
-the TanStack devtools plugin. Farm's React renderer adds no `@vitejs/plugin-react`, so the leftover
+the TanStack devtools plugin. Farm.js's React renderer adds no `@vitejs/plugin-react`, so the leftover
 plugin breaks hydration on every route with "@vitejs/plugin-react can't detect preamble".
 
 1. Delete `vite.config.ts` (or move it out of the project root for reference).
 2. Move only options you still need into `farm.config.ts` under `vite`. The `vite` object is
-   merged in `farm dev` and in both `farm build` passes, except the build options Farm owns (see
+   merged in `farm dev` and in both `farm build` passes, except the build options Farm.js owns (see
    `/docs/configuration#vite-config`).
 3. Never re-add `tanstackStart()`, `@vitejs/plugin-react`, the TanStack devtools Vite plugin,
-   Nitro or hosting Vite plugins, or `tailwindcss()` from `@tailwindcss/vite` (Farm enables Tailwind
+   Nitro or hosting Vite plugins, or `tailwindcss()` from `@tailwindcss/vite` (Farm.js enables Tailwind
    itself; keep the `@tailwindcss/vite` package installed).
-4. `resolve: { tsconfigPaths: true }` is not needed for the starter: Farm aliases `@/` to the
+4. `resolve: { tsconfigPaths: true }` is not needed for the starter: Farm.js aliases `@/` to the
    source directory, and the starter's `#/*` alias is a package.json `"imports"` entry that Vite and
    Node resolve natively. Keep `"imports": { "#/*": "./src/*" }` and the matching tsconfig `paths`.
 
@@ -77,8 +77,8 @@ Gate: `pnpm dev` starts on port 3000 without Vite plugin errors.
 
 ### Phase 3: convert `__root.tsx` into `src/app/layout.tsx`
 
-Farm does not read `__root.tsx`. Without this phase every route loses the global stylesheet, the
-header and footer, and the document title. Farm supports a root layout that returns the full
+Farm.js does not read `__root.tsx`. Without this phase every route loses the global stylesheet, the
+header and footer, and the document title. Farm.js supports a root layout that returns the full
 `<html>` document. Before (starter):
 
 ```tsx
@@ -163,7 +163,7 @@ export default function RootLayout({ children }: LayoutProps) {
 ```
 
 Rules: import CSS directly (drop `?url` and the stylesheet `links` entry); delete `HeadContent`,
-`Scripts`, and the TanStack devtools (Farm injects its head tags, assets, and client runtime before
+`Scripts`, and the TanStack devtools (Farm.js injects its head tags, assets, and client runtime before
 `</head>` and `</body>`); move `meta` title and description into `metadata`. `Header` uses TanStack
 `Link`, so convert it in Phase 5 before checking this phase in a browser.
 
@@ -175,13 +175,13 @@ Gate: `/` returns 200 with styles, header, footer, and the title.
    starter: `index.tsx` to `src/app/page.tsx`, `about.tsx` to `src/app/about/page.tsx`,
    `posts.$postId.tsx` to `src/app/posts/[postId]/page.tsx`, `docs.$.tsx` to
    `src/app/docs/[...splat]/page.tsx`, `_app/settings.tsx` to `src/app/settings/page.tsx`.
-2. Farm renders the page module's default export. Add `export default ComponentName` (name inline
+2. Farm.js renders the page module's default export. Add `export default ComponentName` (name inline
    arrow components first), then remove `export const Route = createFileRoute(...)`.
 3. Convert every `loader` plus `Route.useLoaderData()` route. Until converted it renders 500 with
    "useRouter must be used inside a <RouterProvider>". Use an async page for simple loaders, or a
    programmatic `createRoute` when the route also uses `validateSearch`, `beforeLoad`, `staleTime`,
    or pending/error components (see [Route options](#route-options)).
-4. Interactive components work without changes: Farm detects hooks or `"use client"` and hydrates
+4. Interactive components work without changes: Farm.js detects hooks or `"use client"` and hydrates
    them. Adding `"use client"` to components with state or effects is still recommended.
 
 Gate: every recorded route returns its baseline status in `pnpm dev`.
@@ -229,7 +229,7 @@ with the same status and body, and every mutation works from the UI.
    the same across client navigation.
 2. `pnpm build`: output is written to `.farm/.output`.
 3. `pnpm start`: the same route checks against the production server (`PORT` sets the port).
-4. `pnpm exec tsc --noEmit`: Farm generates `src/farm.d.ts` (route, env, CSS and image types)
+4. `pnpm exec tsc --noEmit`: Farm.js generates `src/farm.d.ts` (route, env, CSS and image types)
    during `farm dev`; run `pnpm exec farm generate` first when the dev server has not run.
 
 ### Phase 8: remove TanStack
@@ -238,9 +238,9 @@ Only after Phase 7 passes: delete `src/routes`, `src/router.tsx`, `src/routeTree
 `tsr.config.json`, `.tanstack`, and remove `@tanstack/react-start`, `@tanstack/react-router`,
 `@tanstack/react-router-devtools`, `@tanstack/react-devtools`, `@tanstack/devtools-vite`,
 `@tanstack/router-cli`, `@tanstack/router-plugin`, and `@vitejs/plugin-react`. Keep
-`@tailwindcss/vite` when the app uses Tailwind: Farm loads it from the app.
+`@tailwindcss/vite` when the app uses Tailwind: Farm.js loads it from the app.
 Keep `@tanstack/react-query` if the app uses it. If `tsconfig.json` lists `"vite/client"` in
-`types`, either keep `vite` as a devDependency on the same major as Farm (8.x) or remove that entry.
+`types`, either keep `vite` as a devDependency on the same major as Farm.js (8.x) or remove that entry.
 Repeat Phase 7.
 
 ### Failure symptoms and recovery
@@ -259,10 +259,10 @@ Repeat Phase 7.
 
 ### Project files and tooling
 
-| TanStack                                  | Farm                                                       | Status      |
+| TanStack                                  | Farm.js                                                    | Status      |
 | ----------------------------------------- | ---------------------------------------------------------- | ----------- |
 | `vite.config.ts` with `tanstackStart()`   | `farm.config.ts` (`defineConfig` from `@farm.js/core`)     | `different` |
-| `src/router.tsx` (`createRouter`)         | Nothing; Farm owns the router                              | `different` |
+| `src/router.tsx` (`createRouter`)         | Nothing; Farm.js owns the router                           | `different` |
 | `src/routeTree.gen.ts`, `tsr.config.json` | `src/farm.d.ts`, generated by `farm dev` / `farm generate` | `different` |
 | No start script                           | `node .farm/.output/server/index.mjs`                      | `different` |
 | `#/*` package.json `imports`              | Unchanged                                                  | `same`      |
@@ -270,13 +270,13 @@ Repeat Phase 7.
 | `defaultPreload: 'intent'`                | `Link` prefetches on intent and viewport by default        | `different` |
 | `scrollRestoration: true`                 | Automatic; `useScrollRestoration` for nested scrollers     | `same`      |
 
-Do not create a file named `src/routes.ts(x)` or `src/farm.routes.ts(x)` by accident: Farm reads
+Do not create a file named `src/routes.ts(x)` or `src/farm.routes.ts(x)` by accident: Farm.js reads
 those files as programmatic route definitions. The TanStack `src/routes/` directory is ignored.
 Docs: `/docs/project-structure`, `/docs/configuration`.
 
 ### File route naming
 
-| TanStack file (`src/routes/`)               | Farm file (`src/app/`)                                  | Status      |
+| TanStack file (`src/routes/`)               | Farm.js file (`src/app/`)                               | Status      |
 | ------------------------------------------- | ------------------------------------------------------- | ----------- |
 | `index.tsx`                                 | `page.tsx`                                              | `rename`    |
 | `about.tsx`                                 | `about/page.tsx`                                        | `rename`    |
@@ -299,15 +299,15 @@ Docs: `/docs/project-structure`, `/docs/configuration`.
 Reserved names in `src/app`: `page`, `layout`, `loading`, `error`, `not-found`, `route` (under
 `api/`), `middleware`, `default` (slots), metadata files (`sitemap`, `robots`, `manifest`, `llms`,
 `opengraph-image`). Every other file is ignored by routing, so colocated components need no prefix.
-Un-nesting: Farm layouts always wrap descendants; place the bare page in a different route group,
+Un-nesting: Farm.js layouts always wrap descendants; place the bare page in a different route group,
 for example `src/app/(main)/posts/layout.tsx` and `src/app/(bare)/posts/[postId]/edit/page.tsx`.
 Optional params: create both `src/app/page.tsx` and `src/app/[lang]/page.tsx` sharing one
-component, use an optional catch-all `[[...lang]]`, or use Farm `i18n` config for locale prefixes.
+component, use an optional catch-all `[[...lang]]`, or use Farm.js `i18n` config for locale prefixes.
 Docs: `/docs/routing`, `/docs/layouts`.
 
 ### Layout routes and `Outlet`
 
-| TanStack                   | Farm                                                        | Status      |
+| TanStack                   | Farm.js                                                     | Status      |
 | -------------------------- | ----------------------------------------------------------- | ----------- |
 | `<Outlet />`               | `{children}` from `LayoutProps` (`@farm.js/core`)           | `rename`    |
 | Layout route `component`   | `export default function Layout({ children }: LayoutProps)` | `rename`    |
@@ -318,7 +318,7 @@ Example: `src/app/posts/layout.tsx` exports
 
 ### Route options
 
-| `createFileRoute` option        | Farm equivalent                                                                    | Status      |
+| `createFileRoute` option        | Farm.js equivalent                                                                 | Status      |
 | ------------------------------- | ---------------------------------------------------------------------------------- | ----------- |
 | `component`                     | `export default` of `page.tsx`                                                     | `rename`    |
 | `loader`                        | Async page (`await` in the component) or `createRoute` `data.main`                 | `different` |
@@ -410,13 +410,13 @@ export const PostRoute = createRoute("/posts/[postId]", {
 The component receives `data`, `params`, and `search` as props instead of `Route.useLoaderData()`
 and `Route.useSearch()`. `context` comes from `context` in `farm.config.ts` (next section). A
 programmatic file exports either named `createRoute` values or one default `defineRoutes(...)`;
-when a default export exists Farm reads only it, so list `createRoute` values inside that array.
+when a default export exists Farm.js reads only it, so list `createRoute` values inside that array.
 Include user, tenant, or locale in `data.key` when data depends on them. Docs: `/docs/routing`
 (route data cache, typed search params, route guards, route UI states), `/docs/layouts`.
 
 ### Loader data, route hooks, search params, and router context
 
-| TanStack                                                 | Farm                                                                                                 | Status      |
+| TanStack                                                 | Farm.js                                                                                              | Status      |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ----------- |
 | `Route.useLoaderData()`                                  | Awaited value in an async page, or `data` prop of a `createRoute` page                               | `different` |
 | `Route.useParams()` in the page                          | `params` prop (`PageProps<"/posts/[postId]">`)                                                       | `different` |
@@ -432,7 +432,7 @@ Include user, tenant, or locale in `data.key` when data depends on them. Docs: `
 | `navigate({ search: (prev) => ({ ...prev, page: 2 }) })` | `useQueryState` / `useQueryStates` from `@farm.js/core/query/client`                                 | `different` |
 | Repeated keys                                            | `asArrayOf(parser)`                                                                                  | `different` |
 
-Farm route context is server-only and never serialized to the browser. Type it with
+Farm.js route context is server-only and never serialized to the browser. Type it with
 `declare module "@farm.js/core" { interface FarmAppContext { ... } }`. For client-visible
 request values, set them in middleware with `context.data.set(key, value)` and read
 `props.middleware?.data.get(key)` in the page. Search params are user-editable; validate them on
@@ -440,7 +440,7 @@ the server. Docs: `/docs/routing#route-context`, `/docs/query`, `/docs/middlewar
 
 ### Navigation
 
-| TanStack (`@tanstack/react-router`)                   | Farm                                                                                  | Status      |
+| TanStack (`@tanstack/react-router`)                   | Farm.js                                                                               | Status      |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------- | ----------- |
 | `<Link to="/about">`                                  | `<Link href="/about">` from `@farm.js/core/client`                                    | `rename`    |
 | `<Link to="/posts/$postId" params={{ postId }}>`      | `<Link href="/posts/[postId]" params={{ postId }}>` or ``href={`/posts/${id}`}``      | `rename`    |
@@ -465,9 +465,9 @@ Choose one path per app. Both use `input` schemas and run the handler only on th
 | Path                              | When                                                          | Toolchain                                                                       | Status                    |
 | --------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------- |
 | A. API routes as server functions | Default for every migration                                   | `farm dev` / `farm build`, `createEndpoint` + typed `apiClient`                 | `different`, stable       |
-| B. Farm server functions          | Closest 1:1 shape to `createServerFn`, called from components | RSC pipeline from `@farm.js/plugin/rsc` with `experimental.serverActions: true` | `different`, experimental |
+| B. Farm.js server functions       | Closest 1:1 shape to `createServerFn`, called from components | RSC pipeline from `@farm.js/plugin/rsc` with `experimental.serverActions: true` | `different`, experimental |
 
-| TanStack Start (`@tanstack/react-start`)          | Farm                                                                                                                         | Status      |
+| TanStack Start (`@tanstack/react-start`)          | Farm.js                                                                                                                      | Status      |
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | `.inputValidator(schema)` (older `.validator`)    | A: `createEndpoint({ body })` or `{ query }`; B: `createServerFn({ input })` (Zod or standard schema)                        | `rename`    |
 | Handler `({ data })`                              | A: `({ body, query, params, request, context })`; B: `({ input, request, signal, context, error })`                          | `rename`    |
@@ -596,7 +596,7 @@ Use path A unless the user explicitly accepts the experimental RSC toolchain. Do
 
 ### Server routes and API routes
 
-| TanStack                                                       | Farm                                                                                                                    | Status      |
+| TanStack                                                       | Farm.js                                                                                                                 | Status      |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------- |
 | `createFileRoute("/api/x")({ server: { handlers: { GET } } })` | `src/app/api/x/route.ts` exporting `GET`                                                                                | `different` |
 | `createServerFileRoute().methods({...})`, `createAPIFileRoute` | Same: `src/app/api/**/route.ts`                                                                                         | `different` |
@@ -620,7 +620,7 @@ A route without a `HEAD` export answers `HEAD` with its `GET` handler. Change th
 
 ### Middleware and request utilities
 
-| TanStack                                                     | Farm                                                                                    | Status      |
+| TanStack                                                     | Farm.js                                                                                 | Status      |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------- | ----------- |
 | Global `requestMiddleware` in `src/start.ts` (`createStart`) | `src/app/middleware.ts`, or `middleware: [{ matcher, handler }]` in `farm.config.ts`    | `different` |
 | Request `createMiddleware().server(({ next }) => next())`    | `middleware().use(async (ctx, next) => { await next(); })` (`@farm.js/core/middleware`) | `rename`    |
@@ -638,13 +638,13 @@ pages and API routes in that segment. Docs: `/docs/middleware`.
 
 ### TanStack Query
 
-| TanStack                                                   | Farm                                                                    | Status      |
+| TanStack                                                   | Farm.js                                                                 | Status      |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------- | ----------- |
 | `@tanstack/react-query` hooks                              | Keep the package; provide `QueryClientProvider` from a client component | `same`      |
 | `QueryClient` in router context                            | Create it in the provider with `useState`                               | `different` |
 | `setupRouterSsrQueryIntegration` / `routerWithQueryClient` | No router integration; pass server data as `initialData` props          | `none`      |
 | `ensureQueryData` in loaders                               | Fetch in an async page or `data.main`, pass the result as props         | `different` |
-| Farm-native alternative                                    | `createServerQuery` + `useServerQuery`, or `apiClient` cache options    | `different` |
+| Farm.js-native alternative                                 | `createServerQuery` + `useServerQuery`, or `apiClient` cache options    | `different` |
 
 ```tsx
 // src/components/providers.tsx
@@ -667,7 +667,7 @@ pages whose components call `useQuery` synchronous, or wrap the island in its ow
 
 ### Rendering: SSR, streaming, deferred data, prerendering
 
-| TanStack                                         | Farm                                                                                                        | Status      |
+| TanStack                                         | Farm.js                                                                                                     | Status      |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- | ----------- |
 | SSR by default                                   | SSR by default                                                                                              | `same`      |
 | Unawaited loader promise + `<Await>` / `defer()` | `defer()` from `@farm.js/core` in `createRoute` `data.main`, React `use()` inside `<Suspense>`              | `different` |
@@ -686,7 +686,7 @@ inside `<Suspense>`. Keep data needed for the title, redirects, or authorization
 
 ### Head and SEO
 
-| TanStack `head()` / root `head`                      | Farm                                                              | Status      |
+| TanStack `head()` / root `head`                      | Farm.js                                                           | Status      |
 | ---------------------------------------------------- | ----------------------------------------------------------------- | ----------- |
 | `meta: [{ title }]`, `{ name: "description" }`       | `export const metadata: Metadata = { title, description }`        | `different` |
 | Title from loader data                               | `export async function generateMetadata({ params })`              | `different` |
@@ -694,16 +694,16 @@ inside `<Suspense>`. Keep data needed for the title, redirects, or authorization
 | `links: [{ rel: "icon" }]`                           | `metadata.icons`; other `<link>` tags in the root layout `<head>` | `different` |
 | `links: [{ rel: "stylesheet", href: css }]` (`?url`) | `import "./styles.css"` in the layout                             | `different` |
 | `scripts: [...]`                                     | `<script>` in the root layout `<head>` or `<body>`                | `different` |
-| `<HeadContent />`, `<Scripts />`                     | Remove; Farm injects head tags and scripts                        | `none`      |
+| `<HeadContent />`, `<Scripts />`                     | Remove; Farm.js injects head tags and scripts                     | `none`      |
 | Server route for `sitemap.xml` / `robots.txt`        | `src/app/sitemap.ts`, `src/app/robots.ts`                         | `different` |
 
 `Metadata` and `MetadataProps` are types from `@farm.js/core`. Docs: `/docs/routing#metadata-and-og-images`.
 
 ### Environment variables and environment functions
 
-| TanStack                                   | Farm                                                                                                                               | Status      |
+| TanStack                                   | Farm.js                                                                                                                            | Status      |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| `import.meta.env.VITE_*` in client code    | Unchanged (Farm keeps Vite's `VITE_` prefix and `.env` loading)                                                                    | `same`      |
+| `import.meta.env.VITE_*` in client code    | Unchanged (Farm.js keeps Vite's `VITE_` prefix and `.env` loading)                                                                 | `same`      |
 | `process.env.X` on the server              | Unchanged                                                                                                                          | `same`      |
 | Typed env                                  | Optional `env: { server: {...}, public: {...} }` in `farm.config.ts`, read with `getEnv` / `getPublicEnv` from `@farm.js/core/env` | `different` |
 | `createServerOnlyFn(fn)`                   | `createServerOnlyFn(fn)` from `@farm.js/core/environment`                                                                          | `rename`    |
@@ -715,28 +715,28 @@ Never expose secrets through `VITE_` or `public`. Docs: `/docs/environment-funct
 
 ### Styling and devtools
 
-- Tailwind v4 (`different`): remove `tailwindcss()` from the Vite config; Farm enables it in dev and
+- Tailwind v4 (`different`): remove `tailwindcss()` from the Vite config; Farm.js enables it in dev and
   build unless the project has a PostCSS config. `@import "tailwindcss"`, `@theme`, and `@plugin`
   stay (`same`); keep `tailwindcss`, `@tailwindcss/vite`, and plugins such as
   `@tailwindcss/typography` installed.
 - `styles.css?url` plus a head link (`different`): side-effect `import "../styles.css"` in the layout.
 - `@tanstack/react-devtools`, `@tanstack/devtools-vite` (`different`): add `@farm.js/devtools@<version>`
   as a devDependency and `plugins: [devtools()]` (`devtools` from `@farm.js/devtools`).
-- `@tanstack/react-router-devtools` (`different`): the routes view in Farm DevTools, or
+- `@tanstack/react-router-devtools` (`different`): the routes view in Farm.js DevTools, or
   `farm explain <path>`. `@tanstack/react-query-devtools` (`same`): keep it inside `Providers`.
 
 Docs: `/docs/plugins/devtools`.
 
 ### Deployment
 
-| TanStack                                         | Farm                                                                  | Status      |
+| TanStack                                         | Farm.js                                                               | Status      |
 | ------------------------------------------------ | --------------------------------------------------------------------- | ----------- |
 | Nitro or hosting Vite plugin in `vite.config.ts` | `deploy: { target: "vercel" \| "cloudflare" \| "netlify" \| "node" }` | `different` |
 | Nitro preset name                                | `deploy: { preset: "aws-lambda" }` or `farm build --preset <name>`    | `different` |
 | `.output/server/index.mjs`                       | `.farm/.output/server/index.mjs` (node target default)                | `rename`    |
 | Health checks                                    | `GET /_farm/health/live`, `GET /_farm/health/ready` (Node output)     | `different` |
 
-A preset overrides a target. Do not add `nitro` or `h3` overrides; Farm pins them. For Docker,
+A preset overrides a target. Do not add `nitro` or `h3` overrides; Farm.js pins them. For Docker,
 install devDependencies for `farm build`; the runtime image only needs `.farm/.output`. Docs:
 `/docs/deployment`, `/docs/route-runtime`.
 
@@ -749,4 +749,4 @@ install devDependencies for `farm build`; the runtime image only needs `.farm/.o
 - [ ] Server functions are called from server code or through API routes; secrets stay server-only.
 - [ ] `pnpm dev`, `pnpm build`, `pnpm start`, and `pnpm exec tsc --noEmit` pass.
 - [ ] Each route returns its baseline status in dev and production; hydration and client navigation work.
-- [ ] Farm packages pinned to exact versions; TanStack packages and generated files removed last.
+- [ ] Farm.js packages pinned to exact versions; TanStack packages and generated files removed last.

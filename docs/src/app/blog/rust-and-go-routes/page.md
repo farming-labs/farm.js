@@ -1,6 +1,6 @@
 ---
 title: "Rust and Go API routes are in public beta"
-description: "Farm now serves route.rs and route.go next to route.ts through the experimental Polyroute plugin. How to try it, how it works, what the numbers say, and what the beta does not do yet."
+description: "Farm.js now serves route.rs and route.go next to route.ts through the experimental Polyroute plugin. How to try it, how it works, what the numbers say, and what the beta does not do yet."
 ---
 
 export const dynamic = "force-static";
@@ -9,11 +9,11 @@ export const dynamic = "force-static";
 
 KinfeMichael Tariku · Nov 2026
 
-You have a Rust parser that already works. Or a Go function your team has trusted for years. You want it behind `/api/parse` in your Farm app.
+You have a Rust parser that already works. Or a Go function your team has trusted for years. You want it behind `/api/parse` in your Farm.js app.
 
 Until now that meant a rewrite in TypeScript, or a second service and a network hop to reach it.
 
-**Farm now serves `route.rs` and `route.go` next to `route.ts`, through the experimental Polyroute plugin.** You write the handler in Rust or Go, put it where a TypeScript route would go, and Farm routes requests to it with the same URL rules and middleware.
+**Farm.js now serves `route.rs` and `route.go` next to `route.ts`, through the experimental Polyroute plugin.** You write the handler in Rust or Go, put it where a TypeScript route would go, and Farm.js routes requests to it with the same URL rules and middleware.
 
 This is a public beta. The feature is opt-in, the API can still change, and the verified surface is small. The rest of this post covers what that surface is, what it costs, and when it's faster.
 
@@ -21,7 +21,7 @@ This is a public beta. The feature is opt-in, the API can still change, and the 
 
 ## Try it
 
-Install the Farm beta and Polyroute. The machine that builds the app needs a toolchain for each language you use. The machine that runs the build needs only Node.
+Install the Farm.js beta and Polyroute. The machine that builds the app needs a toolchain for each language you use. The machine that runs the build needs only Node.
 
 ```bash
 pnpm add @farm.js/core@beta
@@ -116,19 +116,23 @@ Edit `route.go` and the next request runs the new code, without a restart. Delet
 farm build --preset node-server
 ```
 
-The handler decides which methods it accepts. A `POST` to `/api/slug` gets a 405 with `allow: GET`. Call these routes with `fetch`; Farm's typed API client can't infer a Rust or Go schema.
+The handler decides which methods it accepts. A `POST` to `/api/slug` gets a 405 with `allow: GET`. Call these routes with `fetch`; Farm.js's typed API client can't infer a Rust or Go schema.
 
 <span id="how-it-works" className="blog-heading-anchor" />
 
 ## How it works
 
-<BlogFigure kind="polyroute-languages" caption="At build time Polyroute compiles each Rust and Go route to WebAssembly and gives Farm a Fetch handler. A request runs Farm's middleware first, then the handler." />
+<BlogFigure kind="polyroute-languages" caption="At build time Polyroute compiles each Rust and Go route to a WebAssembly binary that ships in the server output. At request time Farm.js runs its middleware, then V8 runs the route's WebAssembly in the same Node process." />
 
-Polyroute owns the languages. At build time it compiles each route to a WebAssembly component, turns that component into JavaScript, and hands Farm a module that exports ordinary Fetch handlers: a web `Request` in, a `Response` out.
+Polyroute owns the languages. At build time it runs each route's own toolchain: `cargo` with the `wasm32-wasip2` target for Rust, `componentize-go` for Go. The result is a WebAssembly binary, not a native one, so the same file runs on any operating system and CPU that runs Node. Polyroute then generates the JavaScript that loads it and hands Farm.js a module that exports ordinary Fetch handlers: a web `Request` in, a `Response` out.
 
-Farm owns everything around it. It discovers `route.rs` and `route.go` in `src/app/api`, matches the URL, and runs your middleware. Then it calls the handler the same way it calls a TypeScript one. There's no second server and no network hop between Farm and your Rust or Go code.
+Farm.js owns everything around it. It discovers `route.rs` and `route.go` in `src/app/api`, matches the URL, and runs your middleware. Then it calls the handler the same way it calls a TypeScript one. There's no second server and no network hop between Farm.js and your Rust or Go code.
 
-The compiled Wasm ships inside the server output, beside the JavaScript that loads it, and never in the public folder. Remove the plugin and Farm stops discovering these files. Apps without Polyroute install no compiler and scan only TypeScript and JavaScript routes, as before.
+The binaries ship inside the server output, in `polyroute/<hash>/` beside the JavaScript that loads them, and never in the public folder. At run time Node's V8 engine compiles the WebAssembly to machine code and runs it in the same process as your TypeScript routes, so the server needs Node and nothing else: no Rust or Go toolchain. Remove the plugin and Farm.js stops discovering these files. Apps without Polyroute install no compiler and scan only TypeScript and JavaScript routes, as before.
+
+Polyroute also has an experimental second runtime. With `polyroute({ experimental: { runtime: "wasmtime" } })`, the build goes one step further and compiles each route ahead of time to machine code, and the server runs it in [wasmtime](https://wasmtime.dev) through a Node add-on instead of V8. In Polyroute's prototype measurements, a Go route's cold start dropped from 223 ms to 116 ms and each request used 40% less CPU. The prime-counting Rust route got slower, serving 12–19% fewer requests per second, because V8 optimizes that tight loop better than wasmtime's compiler.
+
+It's opt-in because its output runs only on the operating system and CPU architecture it was built for, so a build made on a Mac won't run on a Linux server, and the deploy more than doubles in size. Polyroute's README has [the setup, the full measurements, and the trade-offs](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.2/README.md#the-wasmtime-runtime-experimental).
 
 <span id="measured-not-claimed" className="blog-heading-anchor" />
 
@@ -138,7 +142,7 @@ The honest headline is narrower than "Rust is fast."
 
 **Rust helps routes that compute. It doesn't help routes that wait.** A database query or a model call takes as long from Rust as it does from TypeScript, and every call into WebAssembly has a fixed cost.
 
-Here's the same prime-counting algorithm in Rust and in TypeScript, from Polyroute's local Farm benchmark on an Apple M1. Each figure is the median of ten rounds:
+Here's the same prime-counting algorithm in Rust and in TypeScript, from Polyroute's local Farm.js benchmark on an Apple M1. Each figure is the median of ten rounds:
 
 | Route                | Connections | TypeScript p95 | Rust p95 |
 | -------------------- | ----------: | -------------: | -------: |
@@ -166,16 +170,11 @@ So measure your own endpoint. Rust is worth trying on a route that spends most o
 
 ## Limits of the beta
 
-The verified combination is small on purpose:
+Two things to know before you try it:
 
-- **Node server, default runtime.** We test `farm build --preset node-server` with Polyroute's default V8 WebAssembly runtime. I ran the Rust route on a Vercel preview for the numbers above, but provider presets aren't part of the verified surface yet.
-- **Rust and Go.** Polyroute also compiles Python, but Farm doesn't discover `route.py` yet.
-- **No inferred types.** Farm's API client generator can't read a Rust or Go handler's schema. Call these routes with `fetch`.
-- **Light routes cost more.** Expect a near-empty Rust route to cost about 1.8 times a TypeScript one per request, and Go about 4 times.
-- **Outbound requests need an allowlist.** A route that calls other services fails to build until you list the hosts it may reach in `polyroute({ outbound: { allow: [...] } })`.
-- **Go instances are recycled.** Polyroute replaces a Go route's instance after 1,000 requests to cap memory growth, so package-level state doesn't last longer than that.
-- **Go on Windows needs a manual step.** componentize-go's wrapper can't download its Windows binary yet. Polyroute's README has the one-time workaround.
+- **Tested on the Node server.** We test `farm build --preset node-server` with Polyroute's default V8 runtime. The Rust route also ran on a Vercel preview for the numbers above, but other deploy targets aren't verified yet.
+- **Light routes cost more.** A near-empty Rust route costs about 1.8 times a TypeScript one per request, and Go about 4 times. Keep routes that do little work in TypeScript.
 
 The API routes guide has the [setup and the tested versions](/docs/api-routes#experimental-rust-and-go-routes). Polyroute's README covers the [languages, limits, and runtime options](https://github.com/farming-labs/polyroute#readme).
 
-If you have Rust or Go code you'd rather call than rewrite, try it. Then tell me where it breaks: [open an issue on Farm](https://github.com/farming-labs/farm.js/issues) or [on Polyroute](https://github.com/farming-labs/polyroute/issues).
+If you have Rust or Go code you'd rather call than rewrite, try it. Then tell me where it breaks: [open an issue on Farm.js](https://github.com/farming-labs/farm.js/issues) or [on Polyroute](https://github.com/farming-labs/polyroute/issues).

@@ -152,7 +152,7 @@ export default defineVueApp((app, { ssr }) => {
 });
 ```
 
-Farm calls the function for every Vue app it creates: once per server render, so plugin state such
+Farm.js calls the function for every Vue app it creates: once per server render, so plugin state such
 as a Pinia store is never shared between requests, and once for each hydrated root in the browser.
 `ssr` is `true` on the server. State created during the server render is not transferred to the
 browser; stores start from their initial state when the page hydrates. In development, edits to the

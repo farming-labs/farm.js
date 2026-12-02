@@ -1,52 +1,52 @@
-# Migrate from Nuxt to Farm
+# Migrate from Nuxt to Farm.js
 
 This document is the complete instruction set for a coding agent that has been asked to migrate a
-Nuxt 3 or Nuxt 4 application to Farm while keeping its Vue Single-File Components through the
+Nuxt 3 or Nuxt 4 application to Farm.js while keeping its Vue Single-File Components through the
 `@farm.js/vue` renderer. It contains the task contract, the ordered procedure, verification gates,
-and a feature parity map that gives every Nuxt feature its Farm file convention, import path, and
-status. Do the migration by hand: no Farm CLI command detects or rewrites Nuxt projects. Every Farm
-API named here exists in Farm 0.1.14; when this document marks a feature `none`, do not invent a
-Farm API for it, use the stated workaround.
+and a feature parity map that gives every Nuxt feature its Farm.js file convention, import path, and
+status. Do the migration by hand: no Farm.js CLI command detects or rewrites Nuxt projects. Every Farm.js
+API named here exists in Farm.js 0.1.14; when this document marks a feature `none`, do not invent a
+Farm.js API for it, use the stated workaround.
 
 Status values: `same` works unchanged; `rename` keeps the behavior but moves the file or changes
-the import or name; `different` has a Farm equivalent with another shape, rewrite as shown; `none`
-has no Farm equivalent, apply the workaround and list it in the final report.
+the import or name; `different` has a Farm.js equivalent with another shape, rewrite as shown; `none`
+has no Farm.js equivalent, apply the workaround and list it in the final report.
 
 ## Task contract
 
 **Goal.** The same URLs, API contracts, status codes, cookies, metadata, and interactive behavior,
-served by Farm with Vue SFC route files.
+served by Farm.js with Vue SFC route files.
 
 **Prerequisites.** Node `>=22.13.0` (required by `@farm.js/vue`), pnpm, a clean git working tree,
 and a record of the Nuxt app's behavior before you change it: list every page URL, every
 `server/api` and `server/routes` endpoint with method and status, and every `routeRules` entry.
 
-**Facts that apply to every migration (verified on Farm 0.1.14):**
+**Facts that apply to every migration (verified on Farm.js 0.1.14):**
 
-- Farm's app directory is `src/app`. Pages are `page.vue`, layouts are `layout.vue`, one folder per
+- Farm.js's app directory is `src/app`. Pages are `page.vue`, layouts are `layout.vue`, one folder per
   URL segment.
-- Farm aliases `@/` to `src/`. Nuxt's `~/` and `@/` pointed at `app/` (Nuxt 4) or the project root
+- Farm.js aliases `@/` to `src/`. Nuxt's `~/` and `@/` pointed at `app/` (Nuxt 4) or the project root
   (Nuxt 3). Rewrite those imports and the tsconfig `paths`. `~/`, `~~/`, `@@/`, and `#shared` are
-  not defined by Farm.
+  not defined by Farm.js.
 - Build output is `.farm/.output`. The production start script is
   `node .farm/.output/server/index.mjs`. `farm start` runs the same server but needs the
   `@farm.js/cli` devDependency, so use it only locally. Never use `node .output/server/index.mjs`:
   that is Nuxt's output path and will run a stale Nuxt build or fail.
-- Farm passes no `configFile: false` to Vite for `farm dev` or for the production client and SSR
+- Farm.js passes no `configFile: false` to Vite for `farm dev` or for the production client and SSR
   builds, so Vite's default lookup loads a project-root `vite.config.*`. Delete any leftover
   `vite.config.*` that registers Nuxt or other framework plugins, and move options you still need
   into the `vite` field of `farm.config.ts`.
-- Farm loads `.env`, `.env.local`, `.env.[mode]`, and `.env.[mode].local` through Vite's `loadEnv`
+- Farm.js loads `.env`, `.env.local`, `.env.[mode]`, and `.env.[mode].local` through Vite's `loadEnv`
   when it loads `farm.config.ts`.
 - Vue routes are server-rendered HTML with no client JavaScript unless the route module exports
   `hydrate = true`. Vue hydrates at the route boundary: a hydrated page hydrates its whole route.
-- Farm has no Vue `Link` component and does not intercept plain `<a>` clicks. `<a href>` performs a
+- Farm.js has no Vue `Link` component and does not intercept plain `<a>` clicks. `<a href>` performs a
   full document navigation. SPA navigation in Vue is `useRouter().push()` from
   `@farm.js/vue/bindings`.
 - Install Vue plugins (Pinia, vue-i18n, UI libraries) with an app setup module: `vue({ app:
 "./src/vue-app.ts" })` in `farm.config.ts`, where the module default-exports `defineVueApp((app,
-{ ssr }) => { app.use(...) })` from `@farm.js/vue`. Farm calls it for every Vue app: once per
-  server render and once per hydrated root. Requires Farm 0.1.22 or later. Server-side store state
+{ ssr }) => { app.use(...) })` from `@farm.js/vue`. Farm.js calls it for every Vue app: once per
+  server render and once per hydrated root. Requires Farm.js 0.1.22 or later. Server-side store state
   is not transferred to the browser.
 
 **Done means:** every recorded URL returns the same status and content, client navigation and
@@ -57,10 +57,10 @@ hydrated interactions work, `pnpm build` and `pnpm start` succeed, type-check pa
 
 Run the phases in order. Do not start a phase until the previous phase's verification passes.
 
-### Phase 1: install Farm next to Nuxt
+### Phase 1: install Farm.js next to Nuxt
 
 Pin exact versions: pnpm 11+ applies `minimumReleaseAge`, which can resolve `latest` to an older
-Farm release right after a publish. Keep `@farm.js/core` and `@farm.js/cli` on the same version.
+Farm.js release right after a publish. Keep `@farm.js/core` and `@farm.js/cli` on the same version.
 If pnpm refuses a version younger than the release-age window, add that exact `package@version` to
 `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`. `@farm.js/vue` requires `vue@^3.5.44`.
 
@@ -132,7 +132,7 @@ Add `.farm` to `.gitignore`. Delete or empty any root `vite.config.*`.
 
 Merge `app.vue` and `layouts/default.vue` into `src/app/layout.vue`. Replace `<NuxtLayout>` and
 `<NuxtPage>` with `<slot />`. Import global CSS from the normal script block. `public/` stays.
-Farm owns `<html>`, `<head>`, and `<body>`; do not render them. Every page and layout needs
+Farm.js owns `<html>`, `<head>`, and `<body>`; do not render them. Every page and layout needs
 `defineOptions({ inheritAttrs: false })` so route props such as `path` do not fall through to the
 root DOM element.
 
@@ -159,7 +159,7 @@ defineOptions({ inheritAttrs: false });
 
 ### Phase 3: pages, one route at a time
 
-Create the Farm folder and `page.vue`, add explicit imports, convert `definePageMeta`, navigation,
+Create the Farm.js folder and `page.vue`, add explicit imports, convert `definePageMeta`, navigation,
 and data APIs using the parity tables. Keep dynamic segment names identical.
 **Verify each page** in `pnpm dev`: status and HTML match the Nuxt recording; the browser console
 has no `Failed to resolve component` or hydration warnings.
@@ -196,11 +196,11 @@ grep -rn --include='*.vue' --include='*.ts' -e "#app" -e "#imports" -e "#compone
 | Symptom                                                                 | Cause                                                                 | Recovery                                                                                   |
 | ----------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `farm dev` loads Nuxt or unknown Vite plugins                           | Leftover root `vite.config.*`                                         | Delete it; move needed options into `farm.config.ts` `vite`.                               |
-| `ReferenceError: ref is not defined` or `definePageMeta is not defined` | Nuxt auto-import or macro left in place                               | Add the explicit `vue` import; delete the macro and use the Farm export.                   |
+| `ReferenceError: ref is not defined` or `definePageMeta is not defined` | Nuxt auto-import or macro left in place                               | Add the explicit `vue` import; delete the macro and use the Farm.js export.                |
 | `[Vue warn]: Failed to resolve component: ProductCard`                  | Auto-imported component                                               | Import the SFC explicitly in `<script setup>`.                                             |
 | Unknown attribute such as `path="/..."` on the root element             | Missing `defineOptions({ inheritAttrs: false })`                      | Add it to every page and layout.                                                           |
 | Buttons do nothing in the browser                                       | Route does not export `hydrate = true`                                | Add `export const hydrate = true` in a normal `<script lang="ts">` block.                  |
-| Full page reload on every link                                          | Plain `<a href>`; Farm has no Vue link interception                   | Use the `AppLink` component from the Navigation section in hydrated routes.                |
+| Full page reload on every link                                          | Plain `<a href>`; Farm.js has no Vue link interception                | Use the `AppLink` component from the Navigation section in hydrated routes.                |
 | `Cannot find module '@/...'` or `~/...`                                 | Alias points at the old `app/` layout                                 | Move files under `src/` and rewrite to `@/`; update tsconfig `paths`.                      |
 | `pnpm start` serves old content or `Cannot find module .output/...`     | Start script still points at Nuxt output                              | Use `node .farm/.output/server/index.mjs`.                                                 |
 | `pnpm install` fails with `nuxt: command not found`                     | `postinstall: nuxt prepare` left in `package.json`                    | Remove the script.                                                                         |
@@ -212,7 +212,7 @@ grep -rn --include='*.vue' --include='*.ts' -e "#app" -e "#imports" -e "#compone
 
 Canonical docs: [/docs/project-structure](/docs/project-structure).
 
-| Nuxt 4 path (Nuxt 3 path)              | Farm path                                                   | Status      |
+| Nuxt 4 path (Nuxt 3 path)              | Farm.js path                                                | Status      |
 | -------------------------------------- | ----------------------------------------------------------- | ----------- |
 | `app/pages/` (`pages/`)                | `src/app/**/page.vue`, one folder per segment               | `different` |
 | `app/layouts/default.vue` (`layouts/`) | `src/app/layout.vue`                                        | `rename`    |
@@ -240,7 +240,7 @@ Canonical docs: [/docs/project-structure](/docs/project-structure).
 
 Canonical docs: [/docs/routing](/docs/routing), [/docs/layouts](/docs/layouts), [/docs/renderers/vue](/docs/renderers/vue).
 
-| Nuxt file                                                         | Farm file                                                                                                                                 | Status      |
+| Nuxt file                                                         | Farm.js file                                                                                                                              | Status      |
 | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | `pages/index.vue`                                                 | `src/app/page.vue`                                                                                                                        | `rename`    |
 | `pages/about.vue` or `pages/about/index.vue`                      | `src/app/about/page.vue`                                                                                                                  | `rename`    |
@@ -256,9 +256,9 @@ Canonical docs: [/docs/routing](/docs/routing), [/docs/layouts](/docs/layouts), 
 | nested layouts                                                    | nested `src/app/**/layout.vue`: root wraps nested wraps page                                                                              | `same`      |
 | `setPageLayout("name")`                                           | None; layouts are chosen by folder                                                                                                        | `none`      |
 
-- Farm parses `[[id]]` but matches it as a required `:id`; split it into two pages that share one
+- Farm.js parses `[[id]]` but matches it as a required `:id`; split it into two pages that share one
   component.
-- Nuxt gives a catch-all `params.slug` as an array. Farm gives a string joined with `/`
+- Nuxt gives a catch-all `params.slug` as an array. Farm.js gives a string joined with `/`
   (`"a/b/c"`), and `""` for an empty optional catch-all. Use `params.slug.split("/")`.
 - Route params with the same name twice in one path, and the names `__proto__`, `constructor`,
   `prototype`, are rejected at discovery.
@@ -299,27 +299,27 @@ The page lives at `src/app/(shop)/products/[id]/page.vue`, the layout at
 `src/app/(shop)/layout.vue`, the guard at `src/app/(shop)/middleware.ts`. Make 404 and redirect
 decisions in `middleware.ts`, not in `<script setup>`. Top-level `await` in `<script setup>` relies
 on Vue's server renderer awaiting async `setup`; use it only in routes without `hydrate = true`,
-because a browser async `setup` needs a `<Suspense>` boundary that Farm's Vue root does not add.
+because a browser async `setup` needs a `<Suspense>` boundary that Farm.js's Vue root does not add.
 
 ### `definePageMeta`
 
-| Key                                  | Farm equivalent                                                                                    | Status      |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------- | ----------- |
-| `layout: "name"`                     | Put the page in a route group with `src/app/(name)/layout.vue`                                     | `different` |
-| `layout: false`                      | None. The root layout always wraps every page; keep it minimal and put chrome in groups.           | `none`      |
-| `middleware`                         | `middleware.ts` in the page folder or its route group                                              | `different` |
-| `key`                                | None. Use a Vue `:key` on an element inside the page.                                              | `none`      |
-| `alias`                              | `redirects()` or `rewrites()` in `farm.config.ts`                                                  | `different` |
-| `name`                               | None. Farm routes are path-based; build hrefs with `createFarmRouter` from `@farm.js/core/router`  | `none`      |
-| `validate`                           | Validate `context.params` in `middleware.ts` and call `notFound()` from `@farm.js/core/navigation` | `different` |
-| `pageTransition`, `layoutTransition` | None for Vue route changes                                                                         | `none`      |
-| page metadata                        | `export const metadata` or `export async function generateMetadata` in `<script lang="ts">`        | `different` |
+| Key                                  | Farm.js equivalent                                                                                   | Status      |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------- | ----------- |
+| `layout: "name"`                     | Put the page in a route group with `src/app/(name)/layout.vue`                                       | `different` |
+| `layout: false`                      | None. The root layout always wraps every page; keep it minimal and put chrome in groups.             | `none`      |
+| `middleware`                         | `middleware.ts` in the page folder or its route group                                                | `different` |
+| `key`                                | None. Use a Vue `:key` on an element inside the page.                                                | `none`      |
+| `alias`                              | `redirects()` or `rewrites()` in `farm.config.ts`                                                    | `different` |
+| `name`                               | None. Farm.js routes are path-based; build hrefs with `createFarmRouter` from `@farm.js/core/router` | `none`      |
+| `validate`                           | Validate `context.params` in `middleware.ts` and call `notFound()` from `@farm.js/core/navigation`   | `different` |
+| `pageTransition`, `layoutTransition` | None for Vue route changes                                                                           | `none`      |
+| page metadata                        | `export const metadata` or `export async function generateMetadata` in `<script lang="ts">`          | `different` |
 
 ## Navigation
 
 Canonical docs: [/docs/renderers/vue](/docs/renderers/vue), [/docs/routing](/docs/routing).
 
-| Nuxt API                              | Farm Vue equivalent                                                                           | Status      |
+| Nuxt API                              | Farm.js Vue equivalent                                                                        | Status      |
 | ------------------------------------- | --------------------------------------------------------------------------------------------- | ----------- |
 | `<NuxtLink to>`                       | `<a href>` (document navigation) or `AppLink` below (SPA, hydrated routes)                    | `different` |
 | `<NuxtLink prefetch>`                 | `router.prefetch(href)` from `useRouter()`                                                    | `different` |
@@ -364,7 +364,7 @@ In routes that do not hydrate, `AppLink` renders a working `<a href>` (document 
 
 Canonical docs: [/docs/middleware](/docs/middleware).
 
-| Nuxt                                           | Farm                                                                                                                           | Status      |
+| Nuxt                                           | Farm.js                                                                                                                        | Status      |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------- |
 | named `middleware/auth.ts` + `definePageMeta`  | `middleware.ts` in the protected folder or route group                                                                         | `different` |
 | global `middleware/*.global.ts`                | `src/app/middleware.ts` or `farm.config.ts` `middleware: [{ matcher, handler }]`                                               | `different` |
@@ -373,9 +373,9 @@ Canonical docs: [/docs/middleware](/docs/middleware).
 | `to.params`, `to.path`, `to.query`             | `context.params`, `context.pathname`, `context.searchParams`                                                                   | `rename`    |
 | `return navigateTo("/login")`                  | `return Response.redirect(new URL("/login", request.url))` or `context.redirect("/login")`                                     | `different` |
 | `return abortNavigation()`                     | `return new Response("Forbidden", { status: 403 })`                                                                            | `different` |
-| client-side-only middleware                    | None; Farm middleware runs on the server                                                                                       | `none`      |
+| client-side-only middleware                    | None; Farm.js middleware runs on the server                                                                                    | `none`      |
 
-Farm middleware runs on the server, in development and production, for config entries first, then
+Farm.js middleware runs on the server, in development and production, for config entries first, then
 `src/app/**/middleware.ts` from the root segment down.
 
 ```ts
@@ -404,7 +404,7 @@ client-safe and reach the page as `props.middleware?.data.get("user.name")`. Val
 Canonical docs: [/docs/api-routes](/docs/api-routes), [/docs/api-client](/docs/api-client),
 [/docs/server-queries](/docs/server-queries), [/docs/environment-functions](/docs/environment-functions).
 
-| Nuxt                                                | Farm                                                                                                          | Status      |
+| Nuxt                                                | Farm.js                                                                                                       | Status      |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------- |
 | `useFetch`/`useAsyncData` in a non-interactive page | `await` a server module in `<script setup>` of a route without `hydrate`                                      | `different` |
 | `useFetch`/`useAsyncData` in an interactive page    | Fetch in `onMounted` with `apiClient` from `createApiClients()`; render a pending state on the server         | `different` |
@@ -469,7 +469,7 @@ with `CLIENT_SERVER_FUNCTION`, and API routes plus `apiClient` remain the path. 
 
 ## State
 
-| Nuxt                            | Farm                                                                                                 | Status      |
+| Nuxt                            | Farm.js                                                                                              | Status      |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------- | ----------- |
 | `useState(key, init)`           | None. Browser-only shared state: a module-level `ref` in a composable used by hydrated routes        | `none`      |
 | server-to-client state transfer | None generic; pass client-safe values through middleware `context.data` or fetch after mount         | `none`      |
@@ -477,14 +477,14 @@ with `CLIENT_SERVER_FUNCTION`, and API routes plus `apiClient` remain the path. 
 | `provide`/`inject` (Vue)        | `provide()` in a layout's `<script setup>`, `inject()` in descendants                                | `same`      |
 
 Module-level state in server-imported modules is shared by every request on the server. Only keep
-mutable module state in code that runs in the browser. Client state survives Farm SPA navigation
+mutable module state in code that runs in the browser. Client state survives Farm.js SPA navigation
 (`router.push`) but not document navigation (`<a href>` without `AppLink`).
 
 ## Server routes and mutations
 
 Canonical docs: [/docs/api-routes](/docs/api-routes), [/docs/api-client](/docs/api-client).
 
-| Nuxt / h3                                     | Farm                                                                                                                          | Status      |
+| Nuxt / h3                                     | Farm.js                                                                                                                       | Status      |
 | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | `server/api/users.get.ts`                     | `src/app/api/users/route.ts` exporting `GET`                                                                                  | `different` |
 | `server/api/users/[id].patch.ts`              | `src/app/api/users/[id]/route.ts` exporting `PATCH`                                                                           | `different` |
@@ -545,7 +545,7 @@ as in the Vue renderer example. `HEAD` falls back to `GET`; unsupported methods 
 
 Canonical docs: [/docs/server-rendering](/docs/server-rendering), [/docs/renderers/vue](/docs/renderers/vue).
 
-| Nuxt                                                              | Farm                                                                                                                                                                                             | Status      |
+| Nuxt                                                              | Farm.js                                                                                                                                                                                          | Status      |
 | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------- |
 | universal rendering (SSR + hydration)                             | Server rendering always; hydration only with `export const hydrate = true`                                                                                                                       | `different` |
 | `.server.vue` server components                                   | A route without `hydrate` renders server-only HTML and ships no Vue runtime                                                                                                                      | `different` |
@@ -575,9 +575,9 @@ called during SSR.
 
 ## Auto-imports
 
-Nuxt auto-imports are `none` in Farm. Every identifier must be imported explicitly.
+Nuxt auto-imports are `none` in Farm.js. Every identifier must be imported explicitly.
 
-| Nuxt auto-import                                                                                                                        | Farm import                                             |
+| Nuxt auto-import                                                                                                                        | Farm.js import                                          |
 | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `ref`, `computed`, `reactive`, `watch`, `watchEffect`, `onMounted`, `nextTick`, `toRef(s)`, `provide`, `inject`, `defineAsyncComponent` | `import { ... } from "vue"`                             |
 | `defineProps`, `defineEmits`, `defineOptions`, `defineModel`                                                                            | Compiler macros; no import needed (`same`)              |
@@ -595,7 +595,7 @@ template name and import the file under that name.
 
 Canonical docs: [/docs/routing](/docs/routing) (Metadata And OG Images).
 
-| Nuxt                                         | Farm                                                                                  | Status      |
+| Nuxt                                         | Farm.js                                                                               | Status      |
 | -------------------------------------------- | ------------------------------------------------------------------------------------- | ----------- |
 | `app.head` in `nuxt.config.ts`               | `export const metadata` in `src/app/layout.vue`                                       | `different` |
 | `useHead` / `useSeoMeta` (static)            | `export const metadata: Metadata` (type from `@farm.js/core`) in `<script lang="ts">` | `different` |
@@ -605,13 +605,13 @@ Canonical docs: [/docs/routing](/docs/routing) (Metadata And OG Images).
 | `<Head>`, `<Title>`, `<Meta>` components     | None for Vue; use metadata exports                                                    | `none`      |
 | `server/routes/sitemap.xml.ts`, `robots.txt` | `src/app/sitemap.ts`, `src/app/robots.ts` returning `MetadataRoute` values            | `different` |
 
-Farm merges layout metadata from root to leaf and reconciles head tags during client navigation.
+Farm.js merges layout metadata from root to leaf and reconciles head tags during client navigation.
 
 ## Runtime config, env, and app config
 
 Canonical docs: [/docs/configuration](/docs/configuration), [/docs/environment-functions](/docs/environment-functions).
 
-| Nuxt                                                  | Farm                                                                                                                               | Status      |
+| Nuxt                                                  | Farm.js                                                                                                                            | Status      |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | `runtimeConfig.apiSecret`                             | `env.server.API_SECRET` schema in `farm.config.ts`; `getEnv("API_SECRET")` from `@farm.js/core/env`                                | `different` |
 | `runtimeConfig.public.apiBase`                        | `env.public.PUBLIC_API_BASE`; `getPublicEnv("PUBLIC_API_BASE")`                                                                    | `different` |
@@ -635,14 +635,14 @@ export default defineConfig({
 });
 ```
 
-Farm generates the types into `src/farm.d.ts`. Invalid values fail config loading with
+Farm.js generates the types into `src/farm.d.ts`. Invalid values fail config loading with
 `Invalid server env "API_SECRET"`. Never put a secret under `public`.
 
 ## `nuxt.config.ts`
 
-| Nuxt key                                          | Farm `farm.config.ts`                                                                                 | Status      |
+| Nuxt key                                          | Farm.js `farm.config.ts`                                                                              | Status      |
 | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ----------- |
-| `modules`                                         | Farm integrations, plugins, or ordinary packages (see Modules)                                        | `different` |
+| `modules`                                         | Farm.js integrations, plugins, or ordinary packages (see Modules)                                     | `different` |
 | `routeRules: { prerender }`                       | `routeRules: { "/": { prerender: true } }`                                                            | `same`      |
 | `routeRules: { swr, isr }`                        | `swr` / `isr`: `true` or TTL seconds                                                                  | `same`      |
 | `routeRules: { redirect }`                        | `redirect: "/new"` or `{ to, statusCode }` (301, 302, 303, 307, 308)                                  | `same`      |
@@ -660,7 +660,7 @@ Farm generates the types into `src/farm.d.ts`. Invalid values fail config loadin
 | `experimental.*`, `future.*`, `compatibilityDate` | None; delete                                                                                          | `none`      |
 | `devtools`                                        | `plugins: [devtools()]` from `@farm.js/devtools` (optional devDependency)                             | `different` |
 | `typescript.typeCheck`                            | `vue-tsc --noEmit` script                                                                             | `different` |
-| `extends` (Nuxt layers)                           | `extends` with Farm layers under `layers/<name>`; layer contents must be rewritten like the app       | `different` |
+| `extends` (Nuxt layers)                           | `extends` with Farm.js layers under `layers/<name>`; layer contents must be rewritten like the app    | `different` |
 
 Redirects that are not tied to one route go in `async redirects()`; `:path*` captures the rest of a
 path. Canonical docs: [/docs/configuration](/docs/configuration), [/docs/route-runtime](/docs/route-runtime).
@@ -670,7 +670,7 @@ path. Canonical docs: [/docs/configuration](/docs/configuration), [/docs/route-r
 Canonical docs: [/docs/storage](/docs/storage), [/docs/cache-ppr](/docs/cache-ppr),
 [/docs/cron](/docs/cron), [/docs/after](/docs/after), [/docs/plugins/create-plugin](/docs/plugins/create-plugin).
 
-| Nitro                                                            | Farm                                                                                                       | Status      |
+| Nitro                                                            | Farm.js                                                                                                    | Status      |
 | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ----------- |
 | `useStorage("data")`                                             | `getStorage("data")` from `@farm.js/core/storage`; same `getItem`/`setItem`/`getKeys`/`removeItem`         | `rename`    |
 | storage drivers in `nitro.storage`                               | `storage.mounts: { data: redisStorage(...) }` (`sqliteStorage`, `s3Storage`, `upstashStorage`, ...)        | `different` |
@@ -690,7 +690,7 @@ for production. `cronRoute()` requires `CRON_SECRET` outside development.
 
 Canonical docs: [/docs/routing](/docs/routing) (File Route States).
 
-| Nuxt                                         | Farm                                                                               | Status      |
+| Nuxt                                         | Farm.js                                                                            | Status      |
 | -------------------------------------------- | ---------------------------------------------------------------------------------- | ----------- |
 | `error.vue` (full-screen app error)          | `src/app/error.vue` (nearest segment boundary) receiving `error` and `reset` props | `different` |
 | 404 through `error.vue`                      | `src/app/not-found.vue`                                                            | `different` |
@@ -724,7 +724,7 @@ the boundary to hydrate.
 
 Canonical docs: [/docs/plugins/client](/docs/plugins/client), [/docs/project-structure](/docs/project-structure).
 
-| Nuxt                                                    | Farm                                                                                       | Status      |
+| Nuxt                                                    | Farm.js                                                                                    | Status      |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------- |
 | `defineNuxtPlugin` calling `nuxtApp.vueApp.use(plugin)` | `app.use(plugin)` in the app setup module (`vue({ app })`)                                 | `different` |
 | `provide: { helper }` / `useNuxtApp().$helper`          | Export the helper from a module and import it                                              | `different` |
@@ -736,9 +736,9 @@ Canonical docs: [/docs/plugins/client](/docs/plugins/client), [/docs/project-str
 
 ## Modules
 
-| Nuxt module                              | Farm replacement                                                                                                                                                                                                                                                | Status      |
+| Nuxt module                              | Farm.js replacement                                                                                                                                                                                                                                             | Status      |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| `@nuxtjs/tailwindcss`                    | Built in: Farm enables Tailwind v4 through the installed `@tailwindcss/vite` unless a project PostCSS config exists; `@import "tailwindcss";` in global CSS                                                                                                     | `different` |
+| `@nuxtjs/tailwindcss`                    | Built in: Farm.js enables Tailwind v4 through the installed `@tailwindcss/vite` unless a project PostCSS config exists; `@import "tailwindcss";` in global CSS                                                                                                  | `different` |
 | `@nuxt/image` (`<NuxtImg>`)              | `<img>` with `srcset` built from `/_farm/image?url=...&w=...&q=75`; `w` must be in `images.deviceSizes`/`imageSizes`, remote hosts need `images.remotePatterns`. The `Image` component in `@farm.js/core/image` is React-only                                   | `different` |
 | `@nuxt/fonts`                            | `@fontsource-*` CSS imports in the root layout, or `localFont`/`remoteFont` from `@farm.js/core/font` declared in a `.ts` module (calls inside `.vue` files are not compiled)                                                                                   | `different` |
 | `@nuxt/content`                          | `@farm.js/content` collections in `plugins`; `getCollection`/`getEntry` from `@farm.js/content/server` in server code. `body` is raw Markdown: render it yourself; MDC components are `none`                                                                    | `different` |
@@ -759,7 +759,7 @@ For a working Vue reference of Better Auth, generate one in a scratch directory:
 
 Canonical docs: [/docs/deployment](/docs/deployment).
 
-| Nuxt / Nitro preset           | Farm `deploy`                                                                        | Output                                 | Status      |
+| Nuxt / Nitro preset           | Farm.js `deploy`                                                                     | Output                                 | Status      |
 | ----------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------- | ----------- |
 | `node-server` (default)       | `target: "node"`                                                                     | `.farm/.output`                        | `rename`    |
 | `vercel`                      | `target: "vercel"`                                                                   | `.vercel/output`                       | `rename`    |
@@ -769,14 +769,14 @@ Canonical docs: [/docs/deployment](/docs/deployment).
 | `nuxi generate` (full static) | `routeRules` `prerender: true` per route, or `export const dynamic = "force-static"` | per target                             | `different` |
 
 Self-hosted: `node .farm/.output/server/index.mjs` with `HOST` and `PORT`; the output is
-self-contained. Do not override Farm's pinned `nitro` or `h3`. Remove Nuxt build commands from host
+self-contained. Do not override Farm.js's pinned `nitro` or `h3`. Remove Nuxt build commands from host
 settings.
 
 ## Testing
 
 Canonical docs: [/docs/testing](/docs/testing).
 
-| Nuxt                                  | Farm                                                                                           | Status      |
+| Nuxt                                  | Farm.js                                                                                        | Status      |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------- |
 | `@nuxt/test-utils` `$fetch` / `setup` | `createFarmTestHarness()` from `@farm.js/core/testing`; `farm.endpoint(GET, { path, params })` | `different` |
 | server function unit tests            | `farm.serverFn(fn, input)`                                                                     | `different` |

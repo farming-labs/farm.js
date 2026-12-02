@@ -1,6 +1,6 @@
 ---
 title: "Farm.js 0.2. From an API route to a native screen."
-description: "What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm Infra."
+description: "What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra."
 ---
 
 export const dynamic = "force-static";
@@ -15,12 +15,12 @@ You can build a Farm.js app with just an API. When you need a screen, you can ad
 
 Both have measured results behind the promotion:
 
-- **Row swaps 19× faster than plain React.** We built the same keyed table with the compiler off and on. Swapping two of its 1,000 rows takes 0.2 ms from click to DOM write instead of 3.8 ms, the median of 25 runs. On the independent js-framework-benchmark for Chrome 158, Farm's React entry scores 1.125, where 1 would be fastest at every operation. React 19.2 scores 1.555, the React Compiler entry 1.601, and Solid 1.133. [Compiler benchmark](https://github.com/farming-labs/farm.js/tree/8ad9d92a8f6a/benchmarks/compiler) · [js-framework-benchmark](https://krausest.github.io/js-framework-benchmark/current.html)
+- **Row swaps 19× faster than plain React.** We built the same keyed table with the compiler off and on. Swapping two of its 1,000 rows takes 0.2 ms from click to DOM write instead of 3.8 ms, the median of 25 runs. On the independent js-framework-benchmark for Chrome 158, Farm.js's React entry scores 1.125, where 1 would be fastest at every operation. React 19.2 scores 1.555, the React Compiler entry 1.601, and Solid 1.133. [Compiler benchmark](https://github.com/farming-labs/farm.js/tree/8ad9d92a8f6a/benchmarks/compiler) · [js-framework-benchmark](https://krausest.github.io/js-framework-benchmark/current.html)
 - **Server components with 61% less JavaScript.** We built one app in both server-components modes. With islands, a page loads 27.6 KB of JavaScript instead of 71.0 KB with React Flight and does about half the main-thread work, because its client components wait for a click. A long blog post serves 224 requests per second instead of 31. [How islands compare](https://farmjs.dev/docs/server-rendering/islands#how-it-compares-with-react-server-components)
 
-The 0.1 announcement also sketched a hosted service for apps and agents. With 0.2 we can show what that became. Farm Infra gives a team one place to share a running app, see which tools get called, and answer an agent that is waiting for a person. [Farm Infra](https://app.farmjs.dev/)
+The 0.1 announcement also sketched a hosted service for apps and agents. With 0.2 we can show what that became. Farm.js Infra gives a team one place to share a running app, see which tools get called, and answer an agent that is waiting for a person. [Farm.js Infra](https://app.farmjs.dev/)
 
-Farm 0.1.0 already had typed routes, five renderers, server functions, MCP tools, and production deployments. [Original 0.1 announcement](https://farmjs.dev/blog/0.1.0)
+Farm.js 0.1.0 already had typed routes, five renderers, server functions, MCP tools, and production deployments. [Original 0.1 announcement](https://farmjs.dev/blog/0.1.0)
 
 <span id="try-the-checkout-example" className="blog-heading-anchor" />
 
@@ -128,7 +128,7 @@ async fn main(request: Request<IncomingBody>, responder: Responder) -> Finished 
 }
 ```
 
-Polyroute compiles this file to WebAssembly and gives Farm a Fetch handler. Farm discovers its URL alongside the TypeScript route. The browser calls both endpoints with ordinary `fetch`.
+Polyroute compiles this file to WebAssembly and gives Farm.js a Fetch handler. Farm.js discovers its URL alongside the TypeScript route. The browser calls both endpoints with ordinary `fetch`.
 
 ```ts
 const quoteResponse = await fetch("/api/examples/quote?quantity=3");
@@ -229,13 +229,13 @@ A request to `POST /api/agent/agents/refund/runs` with `{"input":{"orderId":"bag
 
 The run resumes and returns `"refunded bag-order-123"`. This demo uses a placeholder order lookup and returns a message for the refund. A real refund handler would load the paid order and call the payment provider after approval. [Refund agent source](https://github.com/farming-labs/farm.js/blob/9aa9670ee9aa/examples/agent/src/agents/refund.ts)
 
-The complete flow is now visible in the code. TypeScript calculates the price, Rust calculates the boxes, the checkout waits for its payment, and the refund waits for a person. The sections below show the rendering choices, native screens, compiler, integrations, and Farm Infra features around that app.
+The complete flow is now visible in the code. TypeScript calculates the price, Rust calculates the boxes, the checkout waits for its payment, and the refund waits for a person. The sections below show the rendering choices, native screens, compiler, integrations, and Farm.js Infra features around that app.
 
 <span id="start-with-just-an-api" className="blog-heading-anchor" />
 
 ## Start with just an API
 
-Say the first consumer of your app is a mobile client that needs a list of todos. Leave `renderer` unset and Farm selects React for pages. Set it to `false` and Farm builds an API server: no React install, page renderer, or browser bundle. This is the complete config from the todo example:
+Say the first consumer of your app is a mobile client that needs a list of todos. Leave `renderer` unset and Farm.js selects React for pages. Set it to `false` and Farm.js builds an API server: no React install, page renderer, or browser bundle. This is the complete config from the todo example:
 
 ```ts
 import { defineConfig } from "@farm.js/core";
@@ -256,19 +256,19 @@ export const POST = createEndpoint(
 );
 ```
 
-An empty title fails validation. A valid one gets a 201. File routes feed Farm's typed client generator. Middleware, storage, cron, health probes and graceful shutdown still run. You can mount an existing Hono or Express handler to migrate a service a route at a time. A missing URL returns a JSON 404. Put a page or layout into this app and Farm names the offending files at startup or build time. Page-derived discovery such as the default page-reading MCP server is off in this mode. [Backend-only guide](https://farmjs.dev/docs/backend) · [Runnable todo API](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/api-server)
+An empty title fails validation. A valid one gets a 201. File routes feed Farm.js's typed client generator. Middleware, storage, cron, health probes and graceful shutdown still run. You can mount an existing Hono or Express handler to migrate a service a route at a time. A missing URL returns a JSON 404. Put a page or layout into this app and Farm.js names the offending files at startup or build time. Page-derived discovery such as the default page-reading MCP server is off in this mode. [Backend-only guide](https://farmjs.dev/docs/backend) · [Runnable todo API](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/api-server)
 
-**Bring an existing backend.** Mount Hono or Elysia with `mountFetchHandler`, or Express, Koa, Fastify, and Nest with `mountNodeHandler` on Node. Move a service into Farm one route at a time. [Backend adapters](https://farmjs.dev/docs/api-routes#mount-another-backend-framework)
+**Bring an existing backend.** Mount Hono or Elysia with `mountFetchHandler`, or Express, Koa, Fastify, and Nest with `mountNodeHandler` on Node. Move a service into Farm.js one route at a time. [Backend adapters](https://farmjs.dev/docs/api-routes#mount-another-backend-framework)
 
 <span id="put-one-compute-heavy-endpoint-in-rust" className="blog-heading-anchor" />
 
 ## Put one compute-heavy endpoint in Rust
 
-In the experimental Polyroute integration, the unit you move to Rust is a route. The checkout moves packing to Rust and keeps pricing in TypeScript. Its Farm config loads the Polyroute Vite plugin when you enable it for development or a build. The built server uses the compiled route. [Checkout configuration](https://github.com/farming-labs/farm.js/blob/9aa9670ee9aa/examples/agent/farm.config.ts)
+In the experimental Polyroute integration, the unit you move to Rust is a route. The checkout moves packing to Rust and keeps pricing in TypeScript. Its Farm.js config loads the Polyroute Vite plugin when you enable it for development or a build. The built server uses the compiled route. [Checkout configuration](https://github.com/farming-labs/farm.js/blob/9aa9670ee9aa/examples/agent/farm.config.ts)
 
-<BlogFigure kind="polyroute" caption="At build time Polyroute compiles the Rust route to WebAssembly and gives Farm a Fetch handler. A request runs Farm's middleware first, then the Rust handler." />
+<BlogFigure kind="polyroute" caption="At build time Polyroute compiles the Rust route to WebAssembly and gives Farm.js a Fetch handler. A request runs Farm.js's middleware first, then the Rust handler." />
 
-Farm discovers the URL and runs its usual middleware. Polyroute compiles the handler to WebAssembly and supplies the Fetch adapter. In the separate prime-counting benchmark, `GET /api/primes?limit=10` returns `{"limit":10,"primes":4}`. The Rust handler decides which methods it accepts. Use `fetch` to call it: the TypeScript client generator cannot infer the schema from Rust. Removing the plugin turns Rust discovery off.
+Farm.js discovers the URL and runs its usual middleware. Polyroute compiles the handler to WebAssembly and supplies the Fetch adapter. In the separate prime-counting benchmark, `GET /api/primes?limit=10` returns `{"limit":10,"primes":4}`. The Rust handler decides which methods it accepts. Use `fetch` to call it: the TypeScript client generator cannot infer the schema from Rust. Removing the plugin turns Rust discovery off.
 
 The initial verified combination is a Node server with Polyroute's default V8 WebAssembly runtime. The checkout pins `@farming-labs/polyroute@0.1.0-beta.0` from npm. Add the `wasm32-wasip2` target on the build machine and package the compiled assets with `farm build --preset node-server`. Deploy that complete output. The benchmark gives a reason to choose your endpoint carefully: at ten connections, warm p95 on the CPU-heavy request went from 57.92 ms in TypeScript to 35.00 ms in Rust. The light request went from 3.08 ms to 4.06 ms. Those are warm measurements of one endpoint on one Mac. The TypeScript control also varied by 17% between runs on the light case. [Pinned setup and example](https://github.com/farming-labs/farm.js/blob/db718d5f8/docs/src/app/docs/api-routes/page.md#experimental-rust-routes) · [Benchmark method and results](https://github.com/farming-labs/polyroute/blob/6ec6f02cac043b21be23f33e19bd5dd70a7212a8/docs/benchmarks/2026-11-26-farm-route-output.md)
 
@@ -284,15 +284,15 @@ import type { FarmMobilePageConfig } from "@farm.js/core/mobile";
 export const mobile = { presentation: "modal" } satisfies FarmMobilePageConfig;
 ```
 
-The mobile app opens the form over the current screen. Dismiss it and you’re back where you started. Farm can also show web pages inside native tabs and keep your place when you switch tabs. [How the web shell handles navigation](https://farmjs.dev/docs/mobile/shell)
+The mobile app opens the form over the current screen. Dismiss it and you’re back where you started. Farm.js can also show web pages inside native tabs and keep your place when you switch tabs. [How the web shell handles navigation](https://farmjs.dev/docs/mobile/shell)
 
 For a screen that uses the camera, put a `page.native.tsx` beside its web page. The phone opens the native screen at the same URL. Both screens can call the same API. You can also add a screen that only exists in the mobile app. [Native screens](https://farmjs.dev/docs/mobile/native-screens)
 
 <BlogFigure kind="mobile-arch" caption="A tap goes to the native navigator, which picks the screen by route. Every kind is served by your one backend: a web screen through the origin-scoped bridge, a server screen by fetching the page's rendered tree, and a React Native screen by calling the server functions it imports." />
 
-There’s a useful middle ground. The smaller Trail Guide example has no hand-written native screens. With `mobile.native.auto` enabled, Farm analyzes pages and can draw the ones it recognizes with native views from the server’s output. The route report shows which path a page takes. Start there before committing to a rewrite. The mobile builds need their platform toolchains, including Xcode for iOS. [Trail Guide and its config](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/mobile-minimal)
+There’s a useful middle ground. The smaller Trail Guide example has no hand-written native screens. With `mobile.native.auto` enabled, Farm.js analyzes pages and can draw the ones it recognizes with native views from the server’s output. The route report shows which path a page takes. Start there before committing to a rewrite. The mobile builds need their platform toolchains, including Xcode for iOS. [Trail Guide and its config](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/mobile-minimal)
 
-Desktop takes a different approach. The desktop notes example runs its Farm production server on an OS-assigned loopback port inside an Electrobun app. The window talks to that server, and notes can live in the app’s local data directory. After setting up the desktop package, `farm dev --desktop` opens the app with hot reload and `farm build --desktop` packages it. [Desktop example](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/desktop-electrobun)
+Desktop takes a different approach. The desktop notes example runs its Farm.js production server on an OS-assigned loopback port inside an Electrobun app. The window talks to that server, and notes can live in the app’s local data directory. After setting up the desktop package, `farm dev --desktop` opens the app with hot reload and `farm build --desktop` packages it. [Desktop example](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/desktop-electrobun)
 
 <span id="send-the-page-as-html-hydrate-the-controls-that-need-it" className="blog-heading-anchor" />
 
@@ -306,7 +306,7 @@ Take a page with a list of crops and a counter you can click. The server can sen
 
 | Setting               | What happens                                                                                                                                                     |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Omitted or `false`    | Farm uses its ordinary page rendering and hydration path. Selecting React does not turn on a server-components engine.                                           |
+| Omitted or `false`    | Farm.js uses its ordinary page rendering and hydration path. Selecting React does not turn on a server-components engine.                                        |
 | `true`                | Turns on islands. This is the default engine **when you enable the feature**.                                                                                    |
 | `{ mode: "islands" }` | Selects islands explicitly. React pages arrive as HTML with ISLX markers for client components. A custom renderer can implement islands through its own adapter. |
 | `{ mode: "rsc" }`     | Selects React Flight. React reconstructs the tree from the Flight payload. This mode needs the React RSC packages.                                               |
@@ -329,9 +329,9 @@ One small performance result captures the trade-off. Moving the route matcher ou
 
 <span id="what-the-farm-react-compiler-does-on-a-click" className="blog-heading-anchor" />
 
-## What the Farm React compiler does on a click
+## What the Farm.js React compiler does on a click
 
-Imagine a counter displaying `Count: 4`. Its next click changes one text node. If Farm's ahead-of-time compiler can prove which state cell supplies that text and which DOM node receives it, it can prepare that binding at build time. A local update then patches the binding. When the component depends on behavior the compiler cannot prove safe, ordinary React reconciliation handles the update.
+Imagine a counter displaying `Count: 4`. Its next click changes one text node. If Farm.js's ahead-of-time compiler can prove which state cell supplies that text and which DOM node receives it, it can prepare that binding at build time. A local update then patches the binding. When the component depends on behavior the compiler cannot prove safe, ordinary React reconciliation handles the update.
 
 <BlogFigure kind="compiler-click" caption="The build proves which text node shows the count. On a click, React runs the handler and the update patches that node. Code the compiler cannot prove keeps ordinary React reconciliation." />
 
@@ -376,11 +376,11 @@ For an older app, replace `react({ experimental: { compiler: true } })` with `re
 
 ## Bring your own renderer
 
-I built Leaf, a small TypeScript UI library, to see where Farm still assumed React was installed. Its adapter tells Farm how to compile a `.leaf` file, render the component as HTML, and hydrate it in a browser. A Leaf page can now contain two copies of a client component, each keeping its own state as an island. Third-party authors can install the renderer conformance suite from npm and run it against their own adapters. [Build a renderer](https://farmjs.dev/blog/bring-your-own-renderer)
+I built Leaf, a small TypeScript UI library, to see where Farm.js still assumed React was installed. Its adapter tells Farm.js how to compile a `.leaf` file, render the component as HTML, and hydrate it in a browser. A Leaf page can now contain two copies of a client component, each keeping its own state as an island. Third-party authors can install the renderer conformance suite from npm and run it against their own adapters. [Build a renderer](https://farmjs.dev/blog/bring-your-own-renderer)
 
-<BlogFigure kind="renderer-seams" caption="A renderer is three modules. Farm compiles routes with the Vite module, renders them to HTML with the server module, and hydrates that HTML with the client module." />
+<BlogFigure kind="renderer-seams" caption="A renderer is three modules. Farm.js compiles routes with the Vite module, renders them to HTML with the server module, and hydrates that HTML with the client module." />
 
-You can try that without building Farm itself. Use Node 22.13 or later and pnpm 8.12.1:
+You can try that without building Farm.js itself. Use Node 22.13 or later and pnpm 8.12.1:
 
 ```sh
 git clone https://github.com/farming-labs/leaf
@@ -407,7 +407,7 @@ curl -fsS 'https://farmjs.dev/docs/renderers.md?outline'
 curl -fsS 'https://farmjs.dev/.well-known/farmjs.json'
 ```
 
-The first returns the page outline. A reader can ask for a section or follow a continuation link through a longer page with a token budget. The second describes the app and its tools. Public Farm apps can expose a read-only MCP server for their public pages, and app authors can separately expose server functions and queries as tools. A private app upgrading from early 0.1 should review these defaults, including which route metadata appears in its indexes. [Markdown reads](https://farmjs.dev/docs/markdown) · [Upgrade guide](https://farmjs.dev/docs/upgrading)
+The first returns the page outline. A reader can ask for a section or follow a continuation link through a longer page with a token budget. The second describes the app and its tools. Public Farm.js apps can expose a read-only MCP server for their public pages, and app authors can separately expose server functions and queries as tools. A private app upgrading from early 0.1 should review these defaults, including which route metadata appears in its indexes. [Markdown reads](https://farmjs.dev/docs/markdown) · [Upgrade guide](https://farmjs.dev/docs/upgrading)
 
 Running an agent introduces a different problem. Our checkout example reaches the point where it needs a payment result. An HTTP request is a poor place to spend the next hour waiting. With `@farm.js/agent`, the run records what it is waiting for:
 
@@ -424,9 +424,9 @@ A verified payment event can resume the matching order. An approval can pause a 
 
 <span id="farm-infra" className="blog-heading-anchor" />
 
-## Farm Infra, from a checkout preview to a production incident
+## Farm.js Infra, from a checkout preview to a production incident
 
-In the 0.1 announcement, we asked people to join a waitlist for agent infrastructure. Now you can open Farm Infra and use it with an app on your existing host. Think of a checkout feature you want someone else to try. The first thing you need is a URL. Later you might need to answer a harder question: did a payment event arrive, did your app process it, and is a refund waiting for someone to approve it? Here’s what the initial Infra offering covers. [Open Farm Infra](https://app.farmjs.dev/) · [Original announcement](https://farmjs.dev/blog/0.1.0#agent-infrastructure)
+In the 0.1 announcement, we asked people to join a waitlist for agent infrastructure. Now you can open Farm.js Infra and use it with an app on your existing host. Think of a checkout feature you want someone else to try. The first thing you need is a URL. Later you might need to answer a harder question: did a payment event arrive, did your app process it, and is a refund waiting for someone to approve it? Here’s what the initial Infra offering covers. [Open Farm.js Infra](https://app.farmjs.dev/) · [Original announcement](https://farmjs.dev/blog/0.1.0#agent-infrastructure)
 
 ### Share the running app
 
@@ -436,7 +436,7 @@ Start the app with `farm dev --port 3000`. In a second terminal, run:
 farm preview --port 3000 --name checkout-review --expires 30m
 ```
 
-The CLI prints a public URL and a dashboard link for that session. A teammate can try the checkout while you watch the request path, HTTP status, and response time in **Previews**. You can stop sharing from the dashboard and keep developing locally. The tunnel needs the local app and CLI to stay running. This is also how we shared the draft of this post. [Farm Preview guide](https://farmjs.dev/docs/preview)
+The CLI prints a public URL and a dashboard link for that session. A teammate can try the checkout while you watch the request path, HTTP status, and response time in **Previews**. You can stop sharing from the dashboard and keep developing locally. The tunnel needs the local app and CLI to stay running. This is also how we shared the draft of this post. [Farm.js Preview guide](https://farmjs.dev/docs/preview)
 
 ### Find out what reached the app
 
@@ -450,12 +450,12 @@ The CLI prints a public URL and a dashboard link for that session. A teammate ca
 
 | When you need to…                   | What Infra gives you                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Receive a payment event             | **Webhooks** gives the provider an HTTPS endpoint. For example, configure Stripe’s signing secret, receive its event, and follow each delivery attempt to your app. Inspect a failed event and replay it after fixing the handler. A development receiver can point to an active Farm Preview. [Webhook guide](https://farmjs.dev/docs/integrations/webhooks)                                                                               |
+| Receive a payment event             | **Webhooks** gives the provider an HTTPS endpoint. For example, configure Stripe’s signing secret, receive its event, and follow each delivery attempt to your app. Inspect a failed event and replay it after fixing the handler. A development receiver can point to an active Farm.js Preview. [Webhook guide](https://farmjs.dev/docs/integrations/webhooks)                                                                            |
 | Reconcile orders every night        | **Cron jobs** calls a deployed route on its UTC schedule. Choose the `farmjs` provider, review changes with `farm cron sync --url https://shop.example.com`, then add `--apply` to register them. The dashboard shows the next run, past attempts, and retries after failure. [Cron guide](https://farmjs.dev/docs/cron#run-by-farmjs-infra)                                                                                                |
 | Save order records or a cursor      | **Storage** hosts named SQL and key-value resources backed by libSQL. Declare a mount with `farmStorage({ type: "sql" })` or `farmStorage({ type: "kv" })`, inspect `farm storage plan`, then provision with `farm storage apply`. In the console, pick the project and environment to browse keys, SQL rows, table schemas, and relations. [Managed storage guide](https://farmjs.dev/docs/storage#hosted-by-farmjs-infra)                 |
 | Get a person’s decision on a refund | **Agents** works with durable runs in your app. Infra can store run state, wake a parked run with a signed callback, and show pending approvals. An authorized reviewer can approve, reject, or cancel. Teams can send approval notifications to Slack, Discord, or Telegram, or send signed approval events to their own webhook and inspect its delivery history. [Durable agent integration](https://farmjs.dev/docs/integrations/agent) |
 
-**Workspace access.** Invite teammates to the organization and give them the project access their role needs. API keys can be scoped by project and permission, assigned an expiry, and revoked. That lets a CI job open previews with its own key and a production app report analytics with another. Account settings manage linked sign-ins and chat identities. [Farm Infra dashboard](https://app.farmjs.dev/dashboard)
+**Workspace access.** Invite teammates to the organization and give them the project access their role needs. API keys can be scoped by project and permission, assigned an expiry, and revoked. That lets a CI job open previews with its own key and a production app report analytics with another. Account settings manage linked sign-ins and chat identities. [Farm.js Infra dashboard](https://app.farmjs.dev/dashboard)
 
 <span id="the-rest-of-the-release-matters-when-you-operate-the-app" className="blog-heading-anchor" />
 
@@ -470,4 +470,4 @@ The CLI prints a public URL and a dashboard link for that session. A teammate ca
 - **Navigation and metadata.** Prefetch rules, navigation progress, scroll restoration, screen-reader announcements, typed JSON-LD, social images, video cards, verification tags, and robots directives. [Prefetch](https://farmjs.dev/docs/plugins/prefetch) · [Progress](https://farmjs.dev/docs/plugins/progress) · [Scroll restoration](https://farmjs.dev/docs/plugins/scroll-restoration)
 - **Markdown and development.** Section requests, outlines, continuation cursors, form descriptions, and ETags. Vite 8 powers development and production, with renderer-island updates during hot reload. [Markdown](https://farmjs.dev/docs/markdown)
 
-If you’re upgrading an existing app, start with its config. Move `experimental.serverComponents` to the top-level `serverComponents` and keep the current rendering mode explicit, then enable the React compiler report if you want to see which client updates Farm can compile. For a new service, try the todo API first. You can send it a request before you decide whether your app needs a web page or a native screen. [Upgrade guide](https://farmjs.dev/docs/upgrading) · [Todo API](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/api-server) · [Mobile example](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/mobile)
+If you’re upgrading an existing app, start with its config. Move `experimental.serverComponents` to the top-level `serverComponents` and keep the current rendering mode explicit, then enable the React compiler report if you want to see which client updates Farm.js can compile. For a new service, try the todo API first. You can send it a request before you decide whether your app needs a web page or a native screen. [Upgrade guide](https://farmjs.dev/docs/upgrading) · [Todo API](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/api-server) · [Mobile example](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/mobile)

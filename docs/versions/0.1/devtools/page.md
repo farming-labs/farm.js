@@ -1,12 +1,12 @@
 ---
 title: "Built-in DevTools"
-description: "Inspect Farm's resolved routes, APIs, integrations, KV storage, schedules, and deployment settings in the browser during development."
+description: "Inspect Farm.js's resolved routes, APIs, integrations, KV storage, schedules, and deployment settings in the browser during development."
 section: "Runtime"
 ---
 
 # Built-in DevTools
 
-Farm exposes one operational view of the application in development. The browser dashboard described here is the built-in one; [`farm doctor`](/docs/0.1/doctor) brings the same runtime diagnostics to the terminal and CI.
+Farm.js exposes one operational view of the application in development. The browser dashboard described here is the built-in one; [`farm doctor`](/docs/0.1/doctor) brings the same runtime diagnostics to the terminal and CI.
 
 > **Deprecated: use the DevTools plugin**
 >
@@ -25,7 +25,7 @@ Start the application:
 farm dev
 ```
 
-Press `Ctrl + Shift + .` on Windows or Linux, or `Command + Shift + .` on macOS. Farm opens DevTools over the current page, so the application stays visible behind the inspector. Press the shortcut again, press `Escape`, click outside the window, or use the close button to return to the app.
+Press `Ctrl + Shift + .` on Windows or Linux, or `Command + Shift + .` on macOS. Farm.js opens DevTools over the current page, so the application stays visible behind the inspector. Press the shortcut again, press `Escape`, click outside the window, or use the close button to return to the app.
 
 You can also use the DevTools launcher URL:
 
@@ -61,15 +61,15 @@ export default defineConfig({
 });
 ```
 
-`mod` maps to `Command` on macOS and `Ctrl` on Windows and Linux. Farm also accepts `ctrl`, `meta`, `alt`, and `shift` explicitly. DevTools remains development-only even when `enabled: true` is present in production configuration.
+`mod` maps to `Command` on macOS and `Ctrl` on Windows and Linux. Farm.js also accepts `ctrl`, `meta`, `alt`, and `shift` explicitly. DevTools remains development-only even when `enabled: true` is present in production configuration.
 
 ## Configure the build activity indicator
 
-In islands mode, Farm can generate client references as it renders a page. Farm leaves updates to
+In islands mode, Farm.js can generate client references as it renders a page. Farm.js leaves updates to
 `.farm/client-references/` to Vite, so generating a reference during a render does not trigger
 the full reload used for a server component edit.
 
-During HMR, Farm briefly shows build status in the bottom-right corner. Move it when that corner
+During HMR, Farm.js briefly shows build status in the bottom-right corner. Move it when that corner
 overlaps application controls, or disable it independently from DevTools:
 
 ```ts title="farm.config.ts"
@@ -89,7 +89,7 @@ output regardless of this setting.
 
 ## What the dashboard shows
 
-| View     | What Farm reports                                                                                                            |
+| View     | What Farm.js reports                                                                                                            |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | Overview | Route, API, middleware, integration, schedule, and diagnostic totals.                                                        |
 | Routes   | Pages, layouts, loading boundaries, error boundaries, source files, and effective runtime controls.                          |
@@ -135,7 +135,7 @@ The response contains these top-level fields:
 }
 ```
 
-Environment values are never included. Farm reports only the validated server and public key names so you can confirm the environment contract without exposing secrets. This endpoint is also what [`farm doctor`](/docs/0.1/doctor) probes for live diagnostics.
+Environment values are never included. Farm.js reports only the validated server and public key names so you can confirm the environment contract without exposing secrets. This endpoint is also what [`farm doctor`](/docs/0.1/doctor) probes for live diagnostics.
 
 ## Security boundary
 

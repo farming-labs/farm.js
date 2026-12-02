@@ -1,12 +1,12 @@
 ---
 title: "WorkOS Integration"
-description: "Add WorkOS AuthKit login, sealed sessions, logout, and protected routes to Farm."
+description: "Add WorkOS AuthKit login, sealed sessions, logout, and protected routes to Farm.js."
 section: "Integrations"
 ---
 
 # WorkOS Integration
 
-Use WorkOS for B2B authentication when AuthKit, enterprise SSO, and organization-aware sessions should sit behind Farm-owned routes.
+Use WorkOS for B2B authentication when AuthKit, enterprise SSO, and organization-aware sessions should sit behind Farm.js-owned routes.
 
 This adapter covers AuthKit sign-in and sealed sessions. Directory Sync and other WorkOS APIs remain separate application integrations.
 
@@ -38,7 +38,7 @@ export const appIntegrations = {
 export type AppIntegrations = typeof appIntegrations;
 ```
 
-Farm builds the absolute redirect URI from the incoming request origin and `callbackPath`. Register that exact URL in WorkOS, for example `https://app.example.com/callback`.
+Farm.js builds the absolute redirect URI from the incoming request origin and `callbackPath`. Register that exact URL in WorkOS, for example `https://app.example.com/callback`.
 
 ## Environment variables
 
@@ -53,17 +53,17 @@ Without a cookie password, development generates a random one once per app in `.
 
 ## Choose SDK ownership
 
-### Let Farm construct WorkOS
+### Let Farm.js construct WorkOS
 
-The configuration above is the default path. When `instance` is omitted, Farm constructs one
+The configuration above is the default path. When `instance` is omitted, Farm.js constructs one
 WorkOS client from `clientId` and `apiKey`, supplied directly or through environment variables.
 
 ### Provide an application-owned instance
 
-Pass a configured SDK through `instance` when the app needs WorkOS constructor options that Farm
-does not own. Farm uses the instance directly, so `apiKey` is no longer required by the integration.
+Pass a configured SDK through `instance` when the app needs WorkOS constructor options that Farm.js
+does not own. Farm.js uses the instance directly, so `apiKey` is no longer required by the integration.
 The AuthKit client ID can come from the instance, while the cookie password remains required because
-Farm owns the sealed session cookie.
+Farm.js owns the sealed session cookie.
 
 When both are present, the supplied instance wins. Integration-owned route, cookie, and protection
 options still belong in `workos(...)`.
@@ -161,7 +161,7 @@ if (result.data) {
 }
 ```
 
-Farm clears the local cookie first. If a sealed session exists, WorkOS supplies the final logout URL; otherwise the user returns to the app origin.
+Farm.js clears the local cookie first. If a sealed session exists, WorkOS supplies the final logout URL; otherwise the user returns to the app origin.
 
 ## Protect app routes
 
@@ -196,7 +196,7 @@ Signed-out requests receive a `303` redirect, which the browser follows with a `
 A sibling subdomain can set a cookie for the parent domain with a longer `Path`, and browsers send
 it first, so it would pick the session the app reads. A `__Host-` name cannot be set from another
 host, so use them in production:
-`workos({ cookieName: "__Host-wos-session", stateCookieName: "__Host-farm_workos_state" })`. Farm adds the
+`workos({ cookieName: "__Host-wos-session", stateCookieName: "__Host-farm_workos_state" })`. Farm.js adds the
 `Secure`, `Path=/`, and no-`Domain` attributes the prefix requires; browsers accept them over https
 and from `http://localhost`. Renaming the cookie signs existing users out once.
 

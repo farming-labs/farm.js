@@ -1,12 +1,12 @@
 ---
 title: "CLI"
-description: "Use the Farm CLI to run, build, generate types, migrate apps, deploy output, and add integrations."
+description: "Use the Farm.js CLI to run, build, generate types, migrate apps, deploy output, and add integrations."
 section: "Reference"
 ---
 
 # CLI
 
-Use the Farm CLI to run, build, generate types, migrate apps, deploy output, and add integrations.
+Use the Farm.js CLI to run, build, generate types, migrate apps, deploy output, and add integrations.
 
 ## Create an app
 
@@ -31,7 +31,7 @@ React is the default renderer. `--renderer preact`, `--renderer solid`, `--rende
 ## Discover commands from an agent
 
 Run `farm agent commands --json` to read the built-in commands and flags from the
-installed CLI. Discovery works outside a Farm project and does not load project
+installed CLI. Discovery works outside a Farm.js project and does not load project
 configuration. For example, list the commands that accept `--json`:
 
 ```bash
@@ -56,18 +56,18 @@ Run `farm agent commands` for a plain-text list.
 | farm dev                              | Start the dev server.                                                 |
 | farm build                            | Build the app for the configured target.                              |
 | farm start                            | Run the Node server produced by farm build.                           |
-| farm upgrade --latest                 | Upgrade installed Farm packages to the latest stable release.         |
-| farm upgrade --beta                   | Upgrade installed Farm packages to the latest beta release.           |
+| farm upgrade --latest                 | Upgrade installed Farm.js packages to the latest stable release.      |
+| farm upgrade --beta                   | Upgrade installed Farm.js packages to the latest beta release.        |
 | farm doctor                           | Inspect a running app, or fall back to project configuration checks.  |
 | farm doctor --offline                 | Check project files and config without probing a dev server.          |
-| farm doctor --registry                | Verify the public Farm beta tags against the npm registry.            |
+| farm doctor --registry                | Verify the public Farm.js beta tags against the npm registry.         |
 | farm doctor --fix                     | Apply safe, additive project corrections.                             |
 | farm explain /products/42             | Explain the files and runtime behavior for one URL.                   |
 | farm agent check                      | Check how AI agents can read and use the running app.                 |
 | farm preview                          | Create a public URL for a running local app.                          |
-| farm login                            | Sign in to Farm Preview without starting a preview.                   |
+| farm login                            | Sign in to Farm.js Preview without starting a preview.                |
 | farm whoami                           | Show which credential farm preview would use.                         |
-| farm logout                           | Sign out of Farm Preview on this machine.                             |
+| farm logout                           | Sign out of Farm.js Preview on this machine.                          |
 | farm generate                         | Generate route/API types and integration schema artifacts.            |
 | farm generate --check                 | Fail when committed generated types are stale.                        |
 | farm deploy --plan                    | Resolve the deployment plan without executing it.                     |
@@ -98,7 +98,7 @@ Run `farm agent commands` for a plain-text list.
 See [Anonymous telemetry](/docs/telemetry) for the exact event fields, environment overrides, and
 privacy guarantees. Telemetry is enabled by default for interactive local commands.
 
-## Upgrade Farm packages
+## Upgrade Farm.js packages
 
 ```bash
 farm upgrade --latest
@@ -109,7 +109,7 @@ farm upgrade --latest --dry-run
 `--latest` selects the newest stable release published under npm's `latest` tag. `--beta` selects
 the newest prerelease published under the `beta` tag. Exactly one release channel is required.
 
-Farm reads the app's dependencies and upgrades every published `@farm.js/*` package together. It
+Farm.js reads the app's dependencies and upgrades every published `@farm.js/*` package together. It
 detects npm, pnpm, Yarn, or Bun from `packageManager` and lockfiles, preserves whether each package
 is a regular, development, optional, or peer dependency (including packages repeated across sections), and skips local `workspace:`, `file:`,
 `link:`, `portal:`, and `catalog:` references. Use `--dry-run` to inspect the commands without
@@ -129,7 +129,7 @@ farm add integration jobs-trigger
 ```
 
 Without `--ui`, the CLI installs the selected first-party provider package and its integration
-wiring. With `--ui`, it also installs app-owned shadcn-style components for that provider. Farm
+wiring. With `--ui`, it also installs app-owned shadcn-style components for that provider. Farm.js
 package versions follow the app's installed `@farm.js/core` version, including beta releases.
 
 ## Generate types
@@ -151,7 +151,7 @@ closes, and exits, as before.
 
 `farm dev` refreshes generated route/API types automatically when page and API route files change. Use `farm generate` when you want to refresh the same files outside the dev server, such as in CI, before publishing a package, or after moving files while the dev server was stopped.
 
-When integration database schemas are configured, `farm generate` also writes schema artifacts if Farm can detect the data layer. Pass `--orm` and `--output` when you want explicit schema output for a migration step.
+When integration database schemas are configured, `farm generate` also writes schema artifacts if Farm.js can detect the data layer. Pass `--orm` and `--output` when you want explicit schema output for a migration step.
 
 `farm generate --check` computes the route, API, environment, and i18n declarations without writing to disk. It exits non-zero and lists every missing, stale, or obsolete generated file. Use it after a normal generation step when generated types are committed:
 
@@ -172,7 +172,7 @@ farm migrate tanstack --write
 
 Framework migrations are deterministic codemods. They inspect the project, print a dry-run plan by default, and only write when `--write` is passed. Existing target files are skipped unless `--force` is passed.
 
-The Next.js migrator copies `app` or `src/app` into Farm's `src/app`, creates `farm.config.ts`, creates a minimal root layout when needed, rewrites supported imports from `next/link`, `next/navigation`, and `next/headers`, and updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`. It copies the `middleware.*` or Next 16 `proxy.*` file that sits next to the app directory (project root or `src/`) to `src/app/middleware.*`, exposes a `proxy` or default export as the named `middleware` export Farm calls, and warns when a `matcher` string uses regular-expression syntax that needs a `RegExp`.
+The Next.js migrator copies `app` or `src/app` into Farm.js's `src/app`, creates `farm.config.ts`, creates a minimal root layout when needed, rewrites supported imports from `next/link`, `next/navigation`, and `next/headers`, and updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`. It copies the `middleware.*` or Next 16 `proxy.*` file that sits next to the app directory (project root or `src/`) to `src/app/middleware.*`, exposes a `proxy` or default export as the named `middleware` export Farm.js calls, and warns when a `matcher` string uses regular-expression syntax that needs a `RegExp`.
 
 The TanStack migrator converts file routes from `src/routes` or `routes` into `src/app/**/page.tsx`, maps `$id` to `[id]`, maps `$` to `[...splat]`, adds a default export for simple `component: ComponentName` route files, and updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`. A pathless `_layout` (or `__root`) route whose `beforeLoad` guards child routes is flattened away, so the migrator warns that the check is not active until it moves into middleware.
 
@@ -223,7 +223,7 @@ farm preview --dry-run
 
 `farm preview` exposes the app that is already running locally. It does not build or deploy the app. Use it when a teammate, webhook provider, OAuth provider, mobile device, or browser automation tool needs a public URL for the current `farm dev` session.
 
-Farm detects the running app on common local ports, or you can pass `--port` / `--url` when the app is running somewhere specific. By default `@farm.js/tunnel` tries to open one outbound WebSocket to the hosted Farm Preview relay and returns a URL such as `https://stripe-webhook.preview.farmjs.dev`. During the relay rollout, the CLI falls back to compatibility gateway polling if the native connection is unavailable.
+Farm.js detects the running app on common local ports, or you can pass `--port` / `--url` when the app is running somewhere specific. By default `@farm.js/tunnel` tries to open one outbound WebSocket to the hosted Farm.js Preview relay and returns a URL such as `https://stripe-webhook.preview.farmjs.dev`. During the relay rollout, the CLI falls back to compatibility gateway polling if the native connection is unavailable.
 
 The preview terminal logs forwarded traffic:
 
@@ -234,7 +234,7 @@ POST /api/auth/login -> 200 580ms
 
 The local `farm dev` terminal logs the matched page, API route, and middleware work. Client components hydrate through the same public URL; early button clicks are queued and replayed after hydration so slow dev-mode module loading does not lose the click.
 
-`farm login`, `farm whoami` and `farm logout` manage the saved Farm Preview sign-in without starting a preview. The key `farm login` saves is for previews only; for [analytics](/docs/infra-analytics), create a Site analytics key on the [API keys page](https://app.farmjs.dev/dashboard/settings) and set it as `FARMJS_API_KEY`.
+`farm login`, `farm whoami` and `farm logout` manage the saved Farm.js Preview sign-in without starting a preview. The key `farm login` saves is for previews only; for [analytics](/docs/infra-analytics), create a Site analytics key on the [API keys page](https://app.farmjs.dev/dashboard/settings) and set it as `FARMJS_API_KEY`.
 
 See [Instant Preview](/docs/preview) for webhook setup, custom gateway configuration, troubleshooting, and security notes.
 
@@ -250,15 +250,15 @@ farm doctor --fix
 farm doctor --json
 ```
 
-`farm doctor` first probes the running app at `http://localhost:3000`. A live app provides the most accurate result because Farm can report its resolved routes, API methods, middleware, integrations, storage mounts, schedules, workflows, layers, and deployment runtime. When no app is running, the command falls back to config and filesystem checks.
+`farm doctor` first probes the running app at `http://localhost:3000`. A live app provides the most accurate result because Farm.js can report its resolved routes, API methods, middleware, integrations, storage mounts, schedules, workflows, layers, and deployment runtime. When no app is running, the command falls back to config and filesystem checks.
 
-Pass `--port` or `--url` when the app runs somewhere else. An explicitly requested runtime that cannot be reached is reported as a warning before the project checks. Use `--offline` to skip the runtime probe. Add `--registry` to verify that the public `@farm.js/core` and `@farm.js/create-app` beta tags resolve and to warn when an exact Farm dependency is stale.
+Pass `--port` or `--url` when the app runs somewhere else. An explicitly requested runtime that cannot be reached is reported as a warning before the project checks. Use `--offline` to skip the runtime probe. Add `--registry` to verify that the public `@farm.js/core` and `@farm.js/create-app` beta tags resolve and to warn when an exact Farm.js dependency is stale.
 
 Project checks cover Node and pnpm support, package-manager and workspace resolution, generated type freshness, selected renderer and integration entrypoints, routing, deployment, storage, and schedules. The command is read-only by default: it does not install dependencies, run package-manager scripts, update generated files, or contact providers. Registry access is opt-in.
 
 A completed check exits 0 for a ready report or warnings and 1 for failed checks. With `--json`, an invalid invocation exits 2 and prints an error object with code `DOCTOR_INVALID_ARGUMENTS` on stdout.
 
-`farm doctor --fix` applies only corrections Farm can make without replacing application code. Today that means creating a missing `src/app/layout.tsx`; an existing file is never overwritten. The command reruns diagnostics after each correction and reports exactly which files it created.
+`farm doctor --fix` applies only corrections Farm.js can make without replacing application code. Today that means creating a missing `src/app/layout.tsx`; an existing file is never overwritten. The command reruns diagnostics after each correction and reports exactly which files it created.
 
 See [Doctor](/docs/doctor) for diagnostics, the JSON contract, and CI examples, and [Built-in DevTools](/docs/devtools) for the browser dashboard.
 

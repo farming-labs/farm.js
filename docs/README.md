@@ -48,7 +48,7 @@ scoped to **Production**, then deploy the updated app. Do not replace the existi
 against that same database before the deployment accepts signups; schema changes are not
 run automatically during builds.
 
-Farm development loads `.env.local`. To run a locally built Node output from the repo root:
+Farm.js development loads `.env.local`. To run a locally built Node output from the repo root:
 
 ```bash
 node --env-file=docs/.env.local docs/.farm/.output/server/index.mjs

@@ -6,7 +6,7 @@ section: "Plugin Ecosystem"
 
 # Plugin Tables
 
-A plugin that takes a `schema` usually needs somewhere to put the rows. Farm can
+A plugin that takes a `schema` usually needs somewhere to put the rows. Farm.js can
 create those tables from the schema itself, so neither you nor the people using
 your plugin have to transcribe it into SQL by hand.
 
@@ -91,7 +91,7 @@ Statements are written so `--apply` is safe to re-run.
 
 ### Upgrading a plugin
 
-Farm remembers what it last applied for each plugin, in a `farm_schema_state`
+Farm.js remembers what it last applied for each plugin, in a `farm_schema_state`
 table in your database, with the plugin's `version`. When you upgrade the plugin
 and run `migrate`, it shows what that version changed before touching anything:
 
@@ -106,7 +106,7 @@ Apply these changes to teams's tables now? (y/N)
 ```
 
 In a terminal it asks; in scripts and CI it prints the plan and stops, and
-`--apply` applies it. Changes a release makes that Farm will not apply on its
+`--apply` applies it. Changes a release makes that Farm.js will not apply on its
 own, such as a removed or redefined column, are listed with `~`.
 `farm schema check` also warns while an upgrade is waiting:
 
@@ -126,14 +126,14 @@ database is unreachable, so it never slows `farm dev` down. Apps whose plugins
 own no tables never run it.
 
 Set `version` in `definePlugin` so the summary can name the versions. Without
-it, Farm says the tables changed since they were last migrated. In a project
+it, Farm.js says the tables changed since they were last migrated. In a project
 with Prisma or Drizzle, no `farm_schema_state` table is created: their own
 migrations track history there, and `farm generate --orm` carries the plugin's
 new tables and columns into their schema.
 
 ### Renames and other changes: migration steps
 
-Farm adds on its own, but it never guesses at a rename: from the database, a
+Farm.js adds on its own, but it never guesses at a rename: from the database, a
 renamed column looks exactly like one removed and one added, and applying that
 would leave the data behind. A release that renames ships a step:
 
@@ -175,7 +175,7 @@ teams 1.1.0 → 2.0.0 changes its tables:
   2. mark the first member of each team as owner (after the changes below)
 ```
 
-- Each step runs **once per database**, in order. Farm records it in a
+- Each step runs **once per database**, in order. Farm.js records it in a
   `farm_schema_steps` table, and notices a step edited after it ran instead of
   running it again.
 - Renames run first, then the release's additions, then custom SQL, so a
@@ -204,7 +204,7 @@ teams 1.1.0 → 2.0.0 changes its tables:
   1. drop member.legacyNote  ⚠ deletes data, needs --allow-destructive
 ```
 
-Farm also only drops what it recorded the plugin creating. A column the app
+Farm.js also only drops what it recorded the plugin creating. A column the app
 added to a plugin's table, a table another plugin creates, or a table the
 plugin only describes is never dropped by a plugin's step: the run stops and
 says so. A step cannot drop something the plugin still declares, and fails when
@@ -222,7 +222,7 @@ Two setups need nothing, and say so rather than guessing:
 - **A storage mount.** Key-value storage has no tables. The command reports
   `Nothing to create` and exits cleanly.
 - **A schema owned by Prisma, Drizzle, or another ORM.** Their migrations are
-  the source of truth. Keep using them, and wire them into Farm so they run with
+  the source of truth. Keep using them, and wire them into Farm.js so they run with
   everything else:
 
   ```ts title="farm.config.ts"
@@ -260,7 +260,7 @@ Your own ORM's or library's migrations are not run by it. Run those first, with
 
 `migrate` looks at one plugin. `farm schema check` looks at every integration
 and plugin that declares tables, against the database each one uses, and at the
-tables they point to that Farm does not manage, such as your ORM's `users` or the
+tables they point to that Farm.js does not manage, such as your ORM's `users` or the
 tables Better Auth creates:
 
 ```bash
@@ -292,7 +292,7 @@ Warnings do not fail the check:
 - a reference whose column types differ, such as text pointing at a Postgres
   `uuid`. Lookups by value work, but a SQL join needs a cast and a foreign key is
   not possible. SQLite compares across types, so it is not flagged there
-- a client Farm cannot inspect, such as a Prisma client. That ORM's migrations
+- a client Farm.js cannot inspect, such as a Prisma client. That ORM's migrations
   own those tables. Drizzle databases are read through the driver they wrap
 
 A referenced table is found the way your app's queries find it: through the
@@ -382,7 +382,7 @@ CREATE TABLE IF NOT EXISTS "subscription" (
 If the other plugin has not created its table yet, the table is created without
 the key and the command says to run `farm schema migrate`. A table that already
 exists never gets a foreign key on its own: it may hold rows that point at
-nothing. Allow it, and Farm counts those rows first and adds the key only when
+nothing. Allow it, and Farm.js counts those rows first and adds the key only when
 there are none:
 
 ```ts title="farm.config.ts"
@@ -415,7 +415,7 @@ member: {
 },
 ```
 
-Farm never creates an external table: `migrate`, generated Prisma and Drizzle
+Farm.js never creates an external table: `migrate`, generated Prisma and Drizzle
 schemas, and conflict checks all skip it, and no foreign key points at it. It is
 described so the reference resolves to the real table, `farm schema check` can
 verify that table exists, and the plugin can query it.
@@ -498,13 +498,13 @@ with an error, and `farm schema check` reports each missing column. With it,
 ALTER TABLE "user" ADD COLUMN "points" INTEGER NOT NULL DEFAULT 0;
 ```
 
-Farm only adds. A column that already exists is never changed, even with a
+Farm.js only adds. A column that already exists is never changed, even with a
 different type: the check warns instead. If the table does not exist yet, the
 command says so and still creates the plugin's own tables.
 
 **When Prisma or Drizzle owns the table**, a column added behind its back is
 drift its next migration would undo. In a project with `prisma/schema.prisma`
-or a `drizzle.config.*`, Farm never alters the app's tables. `migrate` and
+or a `drizzle.config.*`, Farm.js never alters the app's tables. `migrate` and
 `farm generate --orm` print the line to add to your schema instead:
 
 ```
@@ -530,7 +530,7 @@ export function jobs(options: { client?: unknown } = {}) {
 }
 ```
 
-`client` can also be a function that returns the connection. Farm only calls it
+`client` can also be a function that returns the connection. Farm.js only calls it
 from tooling (`migrate`, `generate`, `schema check`), never on the request path.
 It detects what it is given:
 
@@ -579,7 +579,7 @@ available in schema metadata, but SQL/ORM generation and the runtime ORM do not
 create a database constraint for them.
 
 Database-enforced internal references are dependency ordered so parent tables
-are created before their dependents, and a table can reference itself. Farm
+are created before their dependents, and a table can reference itself. Farm.js
 rejects cross-table cycles of database-enforced references before emitting SQL
 because inline foreign keys cannot create either table first; mark one edge
 `enforced: "app"` or manage that constraint separately when a schema needs that
@@ -601,6 +601,6 @@ reads, so the tables this creates are the tables your queries find. A model
 Set `name` on a model or field to point at a different one.
 
 **Primary keys follow `primaryKey`, not the field type.** `id` and `uuid` fields
-without `primaryKey: true` remain ordinary string fields. Farm supports primary
+without `primaryKey: true` remain ordinary string fields. Farm.js supports primary
 keys on `id`, `uuid`, `string`, and `integer` fields; other field types fail
 during schema resolution before SQL or ORM artifacts are generated.

@@ -1,4 +1,7 @@
-import { resolveFarmServerComponentsMode } from "./server-components-mode";
+import {
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+} from "./server-components-mode";
 import { transformFarmFormActionModule } from "./form-actions-transform";
 import {
   createFarmServerFnBoundaryModule,
@@ -628,7 +631,7 @@ export function farmIslandContainersPlugin(config: {
         code: FARM_ISLAND_CONTAINER_TAG,
       },
       handler(code, id) {
-        if (resolveFarmServerComponentsMode(config.experimental?.serverComponents) !== "islands") {
+        if (resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) !== "islands") {
           return null;
         }
         if (id.startsWith("\0") || id.includes("/node_modules/") || !/\.[jt]sx(?:$|\?)/.test(id)) {
@@ -4869,7 +4872,7 @@ export function farmPlugin(
                 // root that waits renders the same attributes either way (RFC 0003, section 11).
                 const hydrationIslandStrategy =
                   resolveFarmServerComponentsMode(
-                    (farmApp?.getConfig() ?? options).experimental?.serverComponents,
+                    readFarmServerComponentsConfig(farmApp?.getConfig() ?? options),
                   ) === "islands"
                     ? resolveFarmRouteRootStrategy(
                         route,
@@ -5564,7 +5567,7 @@ export function farmPlugin(
           resolvedConfig?.experimental?.isolatedClientHydration,
           {
             serverComponents:
-              resolveFarmServerComponentsMode(resolvedConfig?.experimental?.serverComponents) ===
+              resolveFarmServerComponentsMode(readFarmServerComponentsConfig(resolvedConfig)) ===
               "rsc",
             hasUnsupportedIntegrationProvider: integrationProviders
               .filter((provider) => provider.component || provider.type === "clerk")
@@ -5598,7 +5601,7 @@ export function farmPlugin(
             resolveFarmClientCacheAdapterEntry(root, resolvedConfig?.cache),
           ),
           adapterOwnsDocsRuntime ? getFarmDocsAdapterConfigModule(docs) : undefined,
-          resolveFarmServerComponentsMode(resolvedConfig?.experimental?.serverComponents) ===
+          resolveFarmServerComponentsMode(readFarmServerComponentsConfig(resolvedConfig)) ===
             "islands",
         );
       }
@@ -5668,7 +5671,7 @@ export { manifest };
       // client references, so they render as islands, as RSC renders them as client references.
       let rewrotePackageImports = false;
       if (
-        resolveFarmServerComponentsMode(actionConfig.experimental?.serverComponents) ===
+        resolveFarmServerComponentsMode(readFarmServerComponentsConfig(actionConfig)) ===
           "islands" &&
         (!id.includes("/node_modules/") ||
           (transformOptions?.ssr === true && farmReactServerFiles.has(id.split("?", 1)[0]!))) &&
@@ -5897,7 +5900,7 @@ export { manifest };
         ) {
           isolatedModuleReference = toViteModuleId(cleanId, root);
           const islandsMode =
-            resolveFarmServerComponentsMode(currentConfig.experimental?.serverComponents) ===
+            resolveFarmServerComponentsMode(readFarmServerComponentsConfig(currentConfig)) ===
             "islands";
           const explicitStrategy = getIslandStrategyExport(clientBoundarySource);
           // Islands mode: a module that sets no strategy waits for an interaction when its code

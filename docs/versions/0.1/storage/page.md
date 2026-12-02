@@ -6,7 +6,7 @@ section: "Data and APIs"
 
 # Storage
 
-**Farm gives server code two kinds of storage: a key/value store through `getStorage()`, and SQL tables with typed models through the Farming Labs ORM.**
+**Farm.js gives server code two kinds of storage: a key/value store through `getStorage()`, and SQL tables with typed models through the Farming Labs ORM.**
 
 Every store is a named mount with its own driver. A driver can point at a service you run, such as PostgreSQL, Redis, or S3, or at a database that [Farm.js Infra](https://app.farmjs.dev) provisions for the project. Your server code calls the same functions either way.
 
@@ -19,7 +19,7 @@ Every store is a named mount with its own driver. A driver can point at a servic
 | Models, relations, joins, and filters in your own DB | `@farming-labs/orm` with a PostgreSQL, MySQL, or SQLite driver | [SQL databases and models](#sql-databases-and-models)                                               |
 | The same models without running a database           | `farmStorage({ type: "sql", schema })` and `getDatabase(name)` | [Hosted by Farm.js Infra](#hosted-by-farmjs-infra)                                                  |
 | Rate limiting shared across production instances     | An atomic adapter such as `redisRateLimitStorage(...)`         | [Atomic rate-limit storage](#atomic-rate-limit-storage)                                             |
-| Models owned by a schema-backed Farm integration     | Farm's integration ORM through `ctx.args.db`                   | [Database and ORM Clients](/docs/0.1/integrations/orm-storage)                                          |
+| Models owned by a schema-backed Farm.js integration     | Farm.js's integration ORM through `ctx.args.db`                   | [Database and ORM Clients](/docs/0.1/integrations/orm-storage)                                          |
 | Better Auth users, accounts, and sessions            | Better Auth's own database adapter                             | [Database and ORM Clients](/docs/0.1/integrations/orm-storage#better-auth-and-other-adapter-owned-data) |
 
 A KV store does not become a relational database because its driver is PostgreSQL. `postgresStorage({ url })` keeps key/value records in one table. Use the ORM when you need columns, relations, or filters.
@@ -68,7 +68,7 @@ export const GET = createEndpoint("/api/projects", { method: "GET" }, async () =
 
 ## Key/value storage
 
-Farm's `getStorage()` is a **key/value API**. It stores each value under a string key and exposes operations such as `getItem`, `setItem`, `getKeys`, and `removeItem`.
+Farm.js's `getStorage()` is a **key/value API**. It stores each value under a string key and exposes operations such as `getItem`, `setItem`, `getKeys`, and `removeItem`.
 
 Use it for caches, feature flags, application settings, idempotency records, checkpoints, and object-backed values. Do not use it for users, accounts, products, or other records that need model fields, relations, joins, or typed filters; use [SQL](#sql-databases-and-models) for those. Request-rate enforcement uses a separate [atomic counter contract](#atomic-rate-limit-storage).
 
@@ -102,12 +102,12 @@ export default defineConfig({
 
 Each property under `mounts` is a KV namespace:
 
-- `app` is an application-defined name. Farm does not attach special behavior to it.
+- `app` is an application-defined name. Farm.js does not attach special behavior to it.
 - You can add names such as `cache`, `sessions`, `uploads`, or `webhooks` when the application needs more stores.
 
 A mount name is not a URL, route, database table, or filesystem directory. It is the lookup name that connects configuration to later server-side calls.
 
-`getStorage(name)` always returns a namespaced key/value view. When the name matches a configured mount, operations use that mount's driver. When no matching mount exists, Farm uses the same namespace on the root store instead. The default root store is in memory, so a missing or misspelled production mount does not throw but may store data only for the lifetime of one process. Rate-limit middleware is an exception: enforcement requires its dedicated atomic storage contract and never treats a generic KV mount as atomic.
+`getStorage(name)` always returns a namespaced key/value view. When the name matches a configured mount, operations use that mount's driver. When no matching mount exists, Farm.js uses the same namespace on the root store instead. The default root store is in memory, so a missing or misspelled production mount does not throw but may store data only for the lifetime of one process. Rate-limit middleware is an exception: enforcement requires its dedicated atomic storage contract and never treats a generic KV mount as atomic.
 
 A name made only of separators or spaces, such as `" "`, `"/"`, or `"::"`, names no namespace, so `getStorage()` throws for it instead of returning the root store. Call `getStorage()` without an argument for the root store.
 
@@ -117,7 +117,7 @@ The development server and a built app both apply `storage` from `farm.config` b
 
 Call `getStorage("app")` from server-side code to retrieve the client registered under the `app` mount.
 
-It is not limited to API routes. You can call it from any module that executes on the server after Farm initializes storage. Prefer resolving the store inside the request handler, action, job, or lifecycle function that uses it so the configured storage is ready before lookup.
+It is not limited to API routes. You can call it from any module that executes on the server after Farm.js initializes storage. Prefer resolving the store inside the request handler, action, job, or lifecycle function that uses it so the configured storage is ready before lookup.
 
 ```ts title="src/app/api/settings/route.ts"
 import { createEndpoint } from "@farm.js/core/api";
@@ -181,7 +181,7 @@ Do not call `getStorage()` from a client component or browser bundle. Expose the
 
 ### KV operations
 
-Mounted stores expose the standard Farm KV API:
+Mounted stores expose the standard Farm.js KV API:
 
 ```ts
 const appStore = getStorage("app");
@@ -219,7 +219,7 @@ The full list of KV drivers is in [Supported KV drivers](#supported-kv-drivers).
 
 ## SQL databases and models
 
-Use SQL when records have named fields, relations, unique constraints, or filters. Farm uses [`@farming-labs/orm`](https://github.com/farming-labs/orm) for this: you write one schema, and the same typed query API runs on PostgreSQL, MySQL, SQLite, or a database hosted by Farm.js Infra. Only the driver line changes.
+Use SQL when records have named fields, relations, unique constraints, or filters. Farm.js uses [`@farming-labs/orm`](https://github.com/farming-labs/orm) for this: you write one schema, and the same typed query API runs on PostgreSQL, MySQL, SQLite, or a database hosted by Farm.js Infra. Only the driver line changes.
 
 ```bash
 pnpm add @farming-labs/orm
@@ -377,7 +377,7 @@ Don't want to run a database? [Farm.js Infra](https://app.farmjs.dev) provisions
 
 - **One database per mount, holding one kind of data.** A key-value mount serves `getStorage(name)`; a SQL mount serves `getDatabase(name)`.
 - **Typed models.** Pass your Farming Labs ORM schema to the mount and `getDatabase(name)` returns `db.<model>` with the same API as above.
-- **No credentials in your app config.** Infra issues short-lived database credentials and Farm refreshes them.
+- **No credentials in your app config.** Infra issues short-lived database credentials and Farm.js refreshes them.
 - **A Storage view in the dashboard.** Browse keys, tables, rows, and foreign keys.
 
 Hosted databases run on libSQL and speak SQLite. Setting `managed: true` on `postgresStorage` or `redisStorage` provisions a hosted SQLite database; it does not start a PostgreSQL server or Redis. Use your own connection when you need PostgreSQL-specific SQL, Redis commands, or provider options such as Redis TTL.
@@ -433,7 +433,7 @@ for example `redisStorage({ managed: true, namespace: "sessions" })`. Mounts tha
 resource must hold the same kind: `farm storage plan` refuses a key-value mount and a SQL
 mount on one database.
 Omit `managed` or set it to `false` on a provider helper to keep using its own driver.
-When switching an existing external store to Farm hosting, migrate its data separately.
+When switching an existing external store to Farm.js hosting, migrate its data separately.
 Pass native connection options only when using the native driver.
 For a custom driver instance or an existing database client, keep using
 `driverStorage(driver)` or `databaseStorage(db)`.
@@ -446,7 +446,7 @@ For a custom driver instance or an existing database client, keep using
    pnpm exec farm storage plan
    ```
 
-2. In [app.farmjs.dev](https://app.farmjs.dev), create a Farm API key scoped to the project and environment, with the `databases:provision` permission. Set it as `FARMJS_API_KEY` in your shell or the app's `.env.local`.
+2. In [app.farmjs.dev](https://app.farmjs.dev), create a Farm.js API key scoped to the project and environment, with the `databases:provision` permission. Set it as `FARMJS_API_KEY` in your shell or the app's `.env.local`.
 
 3. Create the databases:
 
@@ -471,7 +471,7 @@ Infra returns the database's HTTPS address and a short-lived credential. The app
 
 ### Query a hosted database
 
-Use `getDatabase` from server-side code after Farm initializes storage.
+Use `getDatabase` from server-side code after Farm.js initializes storage.
 The mount owns its optional Farming Labs ORM schema. With a schema on the
 mount, `getDatabase(name)` returns its typed models. Without a schema it returns
 the raw SQL client. Use `getDatabase(name, { raw: true })` for migrations on
@@ -507,14 +507,14 @@ Managed driver helpers also accept the schema, e.g. `postgresStorage({ managed: 
 Each mount owns its model view, even when two mounts share a hosted namespace.
 Existing calls to `getDatabase(name, { schema })` can still select a schema for one call.
 
-Farm opens the connection on first use and refreshes credentials. Farm owns
+Farm.js opens the connection on first use and refreshes credentials. Farm.js owns
 the returned client's lifetime and closes it at shutdown. Use `db.transaction(async (tx) => …)`
 for ORM writes that must commit together. Nested ORM transactions are unsupported. A key-value mount keeps
 its keys in the reserved table `_farm_kv`. `getDatabase(name)` throws for a misspelled name, a key-value mount, and a mount that Farm.js Infra does not host; for your own database, use the ORM client from [Connect your own PostgreSQL](#connect-your-own-postgresql).
 
 ### Migrate a hosted database
 
-Provisioning creates an empty database, and `farm schema migrate` covers plugin-owned tables, not storage mounts. Create your tables with the mount's raw SQL client, from server code that runs after Farm initializes storage, such as an admin-only API route:
+Provisioning creates an empty database, and `farm schema migrate` covers plugin-owned tables, not storage mounts. Create your tables with the mount's raw SQL client, from server code that runs after Farm.js initializes storage, such as an admin-only API route:
 
 ```ts title="src/lib/migrate.ts"
 import { renderSafeSql } from "@farming-labs/orm";
@@ -535,7 +535,7 @@ To rename the mount and keep its data, declare
 `editor: farmStorage({ type: "sql", namespace: "drafts" })` and call
 `getDatabase("editor")`. A resource name accepts 1–63 lowercase letters,
 digits, and hyphens, starting with a letter. Removing a mount from config
-keeps the database. Disconnecting its Farm project schedules deletion.
+keeps the database. Disconnecting its Farm.js project schedules deletion.
 
 ### Browse storage in Farm.js Infra
 
@@ -629,15 +629,15 @@ Adapters may implement `get(key)` so `getRateLimitStatus()` can inspect a counte
 
 ## Supported KV drivers
 
-Farm supports KV storage at three levels:
+Farm.js supports KV storage at three levels:
 
-1. Farm convenience helpers for common databases, caches, and object stores.
+1. Farm.js convenience helpers for common databases, caches, and object stores.
 2. Direct driver configuration through `driver: "name"`.
 3. Existing or custom `unstorage` driver instances through `databaseStorage()`, `driverStorage()`, or `defineStorageClient()`.
 
 The root store and every mount can use a different supported driver.
 
-### Farm KV helpers
+### Farm.js KV helpers
 
 Import these helpers from `@farm.js/core/storage`:
 
@@ -645,7 +645,7 @@ Import these helpers from `@farm.js/core/storage`:
 | --------------------------------------------- | ------------------------ | --------------------------------------------------------------------------------- |
 | `farmStorage({ type })`                       | Hosted by Farm.js Infra  | A key-value (`"kv"`) or SQL (`"sql"`) mount, with no database to run.             |
 | `memoryStorage()`                             | `memory`                 | Tests, local development, and disposable process-local state.                     |
-| `localStorage({ base })`                      | Farm alias for `fs-lite` | Local persistent files, development caches, and self-hosted single-instance apps. |
+| `localStorage({ base })`                      | Farm.js alias for `fs-lite` | Local persistent files, development caches, and self-hosted single-instance apps. |
 | `sqliteStorage({ path, tableName })`          | `sqlite` / `node-sqlite` | Durable local application state with no external service.                         |
 | `postgresStorage(...)` / `pgStorage(...)`     | `postgres`               | Shared durable key/value state backed by Postgres.                                |
 | `mysqlStorage(...)` / `mysql2Storage(...)`    | `mysql`                  | Shared durable key/value state backed by MySQL.                                   |
@@ -668,7 +668,7 @@ Passing `managed: true` to a provider helper switches it to the hosted database 
 
 ### Configure drivers directly
 
-Helpers and direct configuration produce the same Farm storage client behavior. Driver options can be written inline or inside `options`. If both are present, values inside `options` take precedence.
+Helpers and direct configuration produce the same Farm.js storage client behavior. Driver options can be written inline or inside `options`. If both are present, values inside `options` take precedence.
 
 ```ts title="farm.config.ts"
 import { defineConfig } from "@farm.js/core";
@@ -701,7 +701,7 @@ In this example, `getStorage()` uses SQLite, `getStorage("cache")` uses Redis, a
 
 ### Database-backed KV drivers
 
-Farm resolves these names through `db0` and exposes the result as key/value storage:
+Farm.js resolves these names through `db0` and exposes the result as key/value storage:
 
 | Accepted driver names          | Database connector      | Important configuration                                           |
 | ------------------------------ | ----------------------- | ----------------------------------------------------------------- |
@@ -716,11 +716,11 @@ Farm resolves these names through `db0` and exposes the result as key/value stor
 | `libsql-http`                  | libSQL HTTP client      | `url`, optional `authToken`, and optional `tableName`.            |
 | `db0`                          | Existing `db0` database | Pass `{ database, tableName? }` inside `options`.                 |
 
-These drivers create or use a key/value table for Farm KV storage. They do not expose tables, models, joins, or arbitrary SQL through `getStorage()`. For models on the same database, connect the ORM as shown in [SQL databases and models](#sql-databases-and-models).
+These drivers create or use a key/value table for Farm.js KV storage. They do not expose tables, models, joins, or arbitrary SQL through `getStorage()`. For models on the same database, connect the ORM as shown in [SQL databases and models](#sql-databases-and-models).
 
 ### Complete built-in driver set
 
-Farm also accepts the built-in driver names exported by its installed `unstorage` version. Kebab-case and camel-case names shown on the same row are aliases.
+Farm.js also accepts the built-in driver names exported by its installed `unstorage` version. Kebab-case and camel-case names shown on the same row are aliases.
 
 | Category                | Accepted driver names                               | Intended use                                                                            |
 | ----------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -728,7 +728,7 @@ Farm also accepts the built-in driver names exported by its installed `unstorage
 | Disabled storage        | `null`                                              | Discard writes and always read empty state. Useful for explicitly disabling a store.    |
 | Layered storage         | `overlay`                                           | Combine multiple driver layers. Requires configured driver instances in `layers`.       |
 | Bounded memory          | `lru-cache`, `lruCache`                             | Process-local cache with size and TTL controls.                                         |
-| Filesystem              | `local`, `fs-lite`, `fsLite`, `fs`                  | Persistent files. `local` is Farm's shorthand for `fs-lite`; `fs` adds watcher support. |
+| Filesystem              | `local`, `fs-lite`, `fsLite`, `fs`                  | Persistent files. `local` is Farm.js's shorthand for `fs-lite`; `fs` adds watcher support. |
 | Remote HTTP             | `http`                                              | Read and write through an HTTP storage endpoint.                                        |
 | GitHub content          | `github`                                            | Read-only, cached repository content access.                                            |
 | Redis                   | `redis`                                             | Shared cache, counters, sessions, and short-lived state.                                |
@@ -754,7 +754,7 @@ Farm also accepts the built-in driver names exported by its installed `unstorage
 | Web Storage             | `localstorage`, `session-storage`, `sessionStorage` | Browser local or session storage.                                                       |
 | Capacitor               | `capacitor-preferences`, `capacitorPreferences`     | Capacitor Preferences-backed mobile storage.                                            |
 
-Farm KV storage normally initializes on the server. Browser-only drivers require a compatible custom runtime and should not be used as a reason to call `getStorage()` from client components.
+Farm.js KV storage normally initializes on the server. Browser-only drivers require a compatible custom runtime and should not be used as a reason to call `getStorage()` from client components.
 
 Most remote and platform drivers load an optional provider SDK. Install the package required by the selected driver, such as `ioredis`, `mongodb`, `@upstash/redis`, `@vercel/kv`, `@vercel/blob`, `@netlify/blobs`, `aws4fetch`, `uploadthing`, the relevant Azure SDK, `@deno/kv`, `idb-keyval`, or `lru-cache`. Database aliases may likewise require `sqlite3`, `better-sqlite3`, `mysql2`, `@electric-sql/pglite`, `@planetscale/database`, or `@libsql/client`; the `sqlite` alias uses Node's built-in `node:sqlite`. Cloudflare binding drivers instead require the corresponding runtime binding.
 
@@ -773,13 +773,13 @@ export const customStorage = driverStorage(() =>
 );
 ```
 
-The wrapped driver can be mounted or used as the root Farm storage client just like a built-in helper.
+The wrapped driver can be mounted or used as the root Farm.js storage client just like a built-in helper.
 
 ## Integration database clients
 
 The current beta config groups two different inputs under the `storage` key:
 
-- `storage.driver`, `storage.mounts`, and a Farm storage client configure the KV system used by `getStorage()`.
+- `storage.driver`, `storage.mounts`, and a Farm.js storage client configure the KV system used by `getStorage()`.
 - A raw database or ORM object passed to `storage.client` is the runtime client for schema-backed integrations. That object is not returned by `getStorage(name)` or `getDatabase(name)`.
 
 ```ts title="farm.config.ts"
@@ -795,16 +795,16 @@ export default defineConfig({
 });
 ```
 
-In this example, the raw SQLite database is available only to integrations. Because no KV driver or Farm storage client is configured, `getStorage()` continues to use the default in-memory KV store. A raw PostgreSQL pool passed the same way does not make the KV store durable either.
+In this example, the raw SQLite database is available only to integrations. Because no KV driver or Farm.js storage client is configured, `getStorage()` continues to use the default in-memory KV store. A raw PostgreSQL pool passed the same way does not make the KV store durable either.
 
-When an integration also defines a schema, Farm exposes a typed ORM layer at `ctx.args.db`. The integration does not need to know whether the app passed SQLite, PostgreSQL, or another supported runtime client.
+When an integration also defines a schema, Farm.js exposes a typed ORM layer at `ctx.args.db`. The integration does not need to know whether the app passed SQLite, PostgreSQL, or another supported runtime client.
 
 | Config                                      | Use it for                                              |
 | ------------------------------------------- | ------------------------------------------------------- |
-| `sqliteStorage(...)`, `redisStorage(...)`   | Farm KV storage read with `getStorage(name)`.           |
+| `sqliteStorage(...)`, `redisStorage(...)`   | Farm.js KV storage read with `getStorage(name)`.           |
 | `farmStorage({ schema })`                   | Hosted KV and SQL models read with `getDatabase(name)`. |
 | `storage.mounts`                            | Multiple named stores.                                  |
-| `storage.client` with a Farm storage client | Reuse a created Farm storage client as the root store.  |
+| `storage.client` with a Farm.js storage client | Reuse a created Farm.js storage client as the root store.  |
 | `storage.client` with a DB/runtime object   | Give integrations a runtime database client.            |
 
 Inside an integration, use `ctx.args.db` for ORM-style queries on the integration's own models, and `ctx.args.storage.getClient()` only when provider-specific operations need the raw configured client. See [Database and ORM Clients](/docs/0.1/integrations/orm-storage) for integration schemas, PostgreSQL pools, Better Auth ownership, and migrations.

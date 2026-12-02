@@ -6,6 +6,7 @@ import {
   agentNativePost,
   agentScanPost,
   agentWebsitePost,
+  compilersPost,
   launchPost,
   nativeInternalsPost,
   nativePost,
@@ -29,6 +30,23 @@ export interface PostArt {
 }
 
 export const POST_ART: Record<string, PostArt> = {
+  [compilersPost.href]: {
+    heading: (
+      <>
+        Three ways to compile React. <span>One table to compare them.</span>
+      </>
+    ),
+    header: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="compiler-swap" />
+      </div>
+    ),
+    card: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="compiler-swap" />
+      </div>
+    ),
+  },
   [agentWebsitePost.href]: {
     heading: (
       <>

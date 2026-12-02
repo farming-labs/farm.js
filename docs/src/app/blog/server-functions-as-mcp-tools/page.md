@@ -1,6 +1,6 @@
 ---
 title: "Your server functions are already MCP tools."
-description: "Give a server function a tool name and list it once. An agent then calls the same schema, middleware, and handler as your form, and Farm keeps the defaults safe."
+description: "Give a server function a tool name and list it once. An agent then calls the same schema, middleware, and handler as your form, and Farm.js keeps the defaults safe."
 ---
 
 export const dynamic = "force-static";
@@ -15,7 +15,7 @@ The usual answer is a second server. A small MCP server next to the app, with it
 
 **An MCP tool should be the function your form already calls, with the same schema, the same checks, and the same error rules. Not a copy of it.**
 
-In Farm that is one option on the function and one list in the config. This post shows the code, the responses an agent actually gets, and the defaults that keep the tool from becoming a second front door. Every output below comes from a production build of this code.
+In Farm.js that is one option on the function and one list in the config. This post shows the code, the responses an agent actually gets, and the defaults that keep the tool from becoming a second front door. Every output below comes from a production build of this code.
 
 <span id="why-a-second-server-drifts" className="blog-heading-anchor" />
 
@@ -130,7 +130,7 @@ The structured part of the result:
 
 The call ran the function's own pipeline once: the input schema, `withAccount`, the handler, and any output schema and cache invalidations. The MCP request is the function's `request`, which is why the middleware needed no second code path.
 
-Farm also filled in the hints a client shows before it runs a tool. `open_tickets` is a query, so `tools/list` advertises it with `readOnlyHint: true`. `open_ticket` changes data, so it gets `destructiveHint: true` until you say otherwise. A client that asks before destructive calls will ask before this one.
+Farm.js also filled in the hints a client shows before it runs a tool. `open_tickets` is a query, so `tools/list` advertises it with `readOnlyHint: true`. `open_ticket` changes data, so it gets `destructiveHint: true` until you say otherwise. A client that asks before destructive calls will ask before this one.
 
 <span id="what-the-agent-sees-when-a-call-fails" className="blog-heading-anchor" />
 
@@ -206,7 +206,7 @@ For the four calls above, it printed three lines:
 
 The bad email is missing on purpose. The MCP SDK refused those arguments before the function ran, so no tool ran.
 
-With [Farm Infra analytics](/docs/infra-analytics#tool-call-payloads) on, each tool call also appears with its arguments, its result, and the [MCP client](/docs/infra-analytics#mcp-clients) that made it. Before sending, Farm replaces the value of any key that looks secret, such as `password` or `token`, with `[redacted]`, and leaves out anything larger than 8 KB. That check reads key names only, so a secret inside a string is sent as it is. Set `FARMJS_TOOL_PAYLOADS=off` to keep arguments and results out entirely.
+With [Farm.js Infra analytics](/docs/infra-analytics#tool-call-payloads) on, each tool call also appears with its arguments, its result, and the [MCP client](/docs/infra-analytics#mcp-clients) that made it. Before sending, Farm.js replaces the value of any key that looks secret, such as `password` or `token`, with `[redacted]`, and leaves out anything larger than 8 KB. That check reads key names only, so a secret inside a string is sent as it is. Set `FARMJS_TOOL_PAYLOADS=off` to keep arguments and results out entirely.
 
 <span id="limits" className="blog-heading-anchor" />
 
@@ -233,6 +233,6 @@ curl http://localhost:3000/api/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-[MCP docs](/docs/plugins/mcp#server-functions-and-queries) · [Typed server function errors](/docs/api-client#typed-server-function-errors) · [Example app](https://github.com/farming-labs/farm.js/tree/main/examples/api-mcp) · [Farm Infra analytics](/docs/infra-analytics)
+[MCP docs](/docs/plugins/mcp#server-functions-and-queries) · [Typed server function errors](/docs/api-client#typed-server-function-errors) · [Example app](https://github.com/farming-labs/farm.js/tree/main/examples/api-mcp) · [Farm.js Infra analytics](/docs/infra-analytics)
 
 The next time someone changes the form, the agent gets the change too. Nobody has to remember the second server, because there isn't one.

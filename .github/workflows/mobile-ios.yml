@@ -350,8 +350,11 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           mkdir -p "$EVIDENCE"
-          npx --yes @react-native-community/cli@latest init Baseline --version "$RN_VERSION" \
-            --skip-git-init --install-pods false --pm npm 2>&1 | tail -20
+          # From CLI 21.1.0, init moves a React Native 0.87+ app to Swift Package Manager and deletes
+          # the React Native lines from its Podfile. This job measures CocoaPods, so it opts out, and
+          # pins the CLI so a new release cannot change what it measures.
+          npx --yes @react-native-community/cli@21.1.0 init Baseline --version "$RN_VERSION" \
+            --skip-git-init --install-pods false --skip-spm --pm npm 2>&1 | tail -20
           pod --version | tee "$EVIDENCE/cocoapods-version.txt"
           # Log process start to React Native's first content, the launch number Farm's shell logs.
           DELEGATE=Baseline/ios/Baseline/AppDelegate.swift

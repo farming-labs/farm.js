@@ -1,24 +1,24 @@
 ---
 title: "Migrate from Next.js"
-description: "Move a Next.js App Router project to Farm: routes, server actions, route handlers, middleware, metadata, and Next.js modules."
+description: "Move a Next.js App Router project to Farm.js: routes, server actions, route handlers, middleware, metadata, and Next.js modules."
 section: "Migrations"
 ---
 
 # Migrate from Next.js
 
-Farm uses the same App Router file shape for pages, layouts, loading states, errors, not-found
+Farm.js uses the same App Router file shape for pages, layouts, loading states, errors, not-found
 pages, and route handlers, so most of the route tree moves without redesign. The work is in the
 pieces around it: Next.js modules, server actions, middleware, and `next.config`.
 
 > **Using a coding agent?**
 >
 > Point it at [`/docs/migrations/nextjs.md`](/docs/0.1/migrations/nextjs.md). That version maps every
-> App Router feature to its Farm equivalent, with before and after code, failure symptoms, and a
+> App Router feature to its Farm.js equivalent, with before and after code, failure symptoms, and a
 > verification checklist.
 
-## Set up Farm
+## Set up Farm.js
 
-Work on a branch and keep the Next.js app runnable until the Farm build matches it. React is Farm's
+Work on a branch and keep the Next.js app runnable until the Farm.js build matches it. React is Farm.js's
 default renderer, so no renderer package is needed:
 
 ```bash
@@ -27,7 +27,7 @@ pnpm add -D @farm.js/cli
 ```
 
 Pin exact versions in `package.json`. Package managers with a minimum release age, such as pnpm 11
-and later, can resolve `latest` to an older Farm release for a day after a publish.
+and later, can resolve `latest` to an older Farm.js release for a day after a publish.
 
 Create `farm.config.ts`:
 
@@ -37,7 +37,7 @@ import { defineConfig } from "@farm.js/core";
 export default defineConfig({});
 ```
 
-Point the scripts at Farm:
+Point the scripts at Farm.js:
 
 ```json
 {
@@ -51,9 +51,9 @@ Point the scripts at Farm:
 
 ## Move files
 
-Farm's app directory is `src/app`, and the `@/` alias resolves to `src`.
+Farm.js's app directory is `src/app`, and the `@/` alias resolves to `src`.
 
-| Next.js                                 | Farm                                        |
+| Next.js                                 | Farm.js                                        |
 | --------------------------------------- | ------------------------------------------- |
 | `app/**`                                | `src/app/**`                                |
 | `components/`, `lib/`, `hooks/` at root | `src/components/`, `src/lib/`, `src/hooks/` |
@@ -63,7 +63,7 @@ Farm's app directory is `src/app`, and the `@/` alias resolves to `src`.
 | `public/`                               | `public/`                                   |
 | tsconfig `"@/*": ["./*"]`               | `"@/*": ["./src/*"]`                        |
 
-Farm writes `src/lib/api.generated.ts` once the app has API routes, so merge an existing `lib/`
+Farm.js writes `src/lib/api.generated.ts` once the app has API routes, so merge an existing `lib/`
 folder into `src/lib` rather than nesting it.
 
 ## Replace Next.js modules
@@ -71,7 +71,7 @@ folder into `src/lib` rather than nesting it.
 Rewrite these imports in every file, not only in `app/`. A shared component that still imports
 `next/link` or `next/navigation` throws `invariant expected app router to be mounted`.
 
-| Next.js            | Farm                                                                    |
+| Next.js            | Farm.js                                                                    |
 | ------------------ | ----------------------------------------------------------------------- |
 | `next/link`        | `import { Link } from "@farm.js/core/client"`                           |
 | `next/navigation`  | `@farm.js/core/navigation`                                              |
@@ -102,7 +102,7 @@ export default async function Page() {
 
 ## Server actions
 
-Farm supports two ways to run a mutation on the server.
+Farm.js supports two ways to run a mutation on the server.
 
 | Approach               | Status       | Use it when                                                                 |
 | ---------------------- | ------------ | --------------------------------------------------------------------------- |
@@ -220,11 +220,11 @@ Returning nothing continues the request, like `NextResponse.next()`. See
   the `NEXT_PUBLIC_` prefix. See [Configuration](/docs/0.1/configuration).
 - Tailwind CSS v4: run `pnpm add -D @tailwindcss/vite`, keep `tailwindcss` and
   `@import "tailwindcss";`, then delete `postcss.config.*`, `@tailwindcss/postcss`, and any Tailwind
-  loader in `next.config`. Farm loads `@tailwindcss/vite` from the app; without it the build still
+  loader in `next.config`. Farm.js loads `@tailwindcss/vite` from the app; without it the build still
   succeeds but styles are not processed by Tailwind.
 - Move `redirects`, `rewrites`, and `headers` from `next.config` into `farm.config.ts`. See
   [Configuration](/docs/0.1/configuration).
-- Next's `LayoutProps` and `PageProps` globals do not exist in Farm. Import `LayoutProps` and
+- Next's `LayoutProps` and `PageProps` globals do not exist in Farm.js. Import `LayoutProps` and
   `PageProps` from `@farm.js/core`; they take the same route literal, such as `PageProps<"/blog/[slug]">`.
 
 ## Finish the migration
@@ -238,5 +238,5 @@ pnpm exec tsc --noEmit
 
 Check every route in development and production, confirm client components hydrate and keep state
 across client navigation, and exercise each action and API route. Remove `next`,
-`eslint-config-next`, `next.config.*`, `next-env.d.ts`, and `.next/` only after the Farm build
+`eslint-config-next`, `next.config.*`, `next-env.d.ts`, and `.next/` only after the Farm.js build
 behaves the same in production.

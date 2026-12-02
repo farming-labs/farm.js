@@ -37,7 +37,8 @@ export type FigureKind =
   | "compiler-click"
   | "durable-refund"
   | "server-fn-tool"
-  | "agent-website";
+  | "agent-website"
+  | "compiler-swap";
 export type IconKey =
   | "stripe"
   | "cloudflare"
@@ -924,7 +925,7 @@ const runtimes: FigureSpec = {
   duration: 4.4,
   stage: { w: 448, h: 280 },
   label:
-    "Farm connects the app's origin to Eve on Vercel at /eve and to Cloudflare Agents on Workers at /agents",
+    "Farm.js connects the app's origin to Eve on Vercel at /eve and to Cloudflare Agents on Workers at /agents",
   panels: [
     { id: "app", x: 0, y: 95, w: 132, h: 90, icon: "farm", label: "Your app", sub: "same origin" },
     { id: "eve", x: 288, y: 18, w: 160, h: 96, icon: "eve", label: "Eve", sub: "Vercel" },
@@ -1673,7 +1674,7 @@ const landingStrata: FigureSpec = {
   duration: 0.4 + BOUNDARY_CHECKS.length * BEAT + HOLD,
   stage: { w: 440, h: 300 },
   label:
-    "Farm scans a large Server Component region; once every check passes, it renders the region with Strata's Rust-native renderer",
+    "Farm.js scans a large Server Component region; once every check passes, it renders the region with Strata's Rust-native renderer",
   panels: [{ id: "scan", x: 0, y: 0, w: 440, h: 300, title: "Boundary scan · <article>" }],
   wires: {},
   frame(t) {
@@ -1793,7 +1794,7 @@ const landingBackends: FigureSpec = {
     BACKEND_START + (BACKEND_REQUESTS.length - 1) * BACKEND_GAP + PULSE + BACKEND_RUN + HOLD,
   stage: { w: 440, h: 336 },
   label:
-    "Requests to one Farm API route reach the app mounted behind it: any app with a fetch handler, such as Hono or Elysia, through mountFetchHandler, and any Node.js app, such as Express, Fastify, or NestJS, through mountNodeHandler",
+    "Requests to one Farm.js API route reach the app mounted behind it: any app with a fetch handler, such as Hono or Elysia, through mountFetchHandler, and any Node.js app, such as Express, Fastify, or NestJS, through mountNodeHandler",
   panels: [
     {
       id: "route",
@@ -1972,7 +1973,7 @@ const landingMobile: FigureSpec = {
   duration: MOBILE_START + (MOBILE_SCREENS.length - 1) * MOBILE_STEP + PULSE + 0.9 + HOLD,
   stage: { w: 440, h: MOBILE_H },
   label:
-    "Four routes of one Farm app open on a phone inside a native frame with tabs: a web screen, a natively drawn screen, a React Native screen, and a modal sheet",
+    "Four routes of one Farm.js app open on a phone inside a native frame with tabs: a web screen, a natively drawn screen, a React Native screen, and a modal sheet",
   panels: [
     ...MOBILE_SCREENS.map((screen, i) => ({
       id: screen.id,
@@ -2629,7 +2630,7 @@ const RS = { fork: 0.6, build: 1.3, server: 2, html: 2.7, client: 3.4, dom: 4.1 
 const rendererSeams: FigureSpec = {
   duration: 5.2,
   label:
-    "A renderer is three modules: Farm compiles routes with the renderer's Vite module, renders them to HTML with its server module, and hydrates that HTML in the browser with its client module",
+    "A renderer is three modules: Farm.js compiles routes with the renderer's Vite module, renders them to HTML with its server module, and hydrates that HTML in the browser with its client module",
   panels: [
     { id: "farm", x: 16, y: 140, w: 200, h: 120, title: "@farm.js/core" },
     { id: "vite", x: 262, y: 16, w: 228, h: 112, title: "leaf/vite" },
@@ -2837,13 +2838,13 @@ const polyroute: FigureSpec = {
   duration: 6.2,
   stage: { w: 760, h: 288 },
   label:
-    "At build time Polyroute compiles route.rs to WebAssembly and gives Farm a Fetch handler beside the TypeScript route; at request time Farm matches the URL and runs its middleware, then the Rust handler answers with one box for three bags",
+    "At build time Polyroute compiles route.rs to WebAssembly and gives Farm.js a Fetch handler beside the TypeScript route; at request time Farm.js matches the URL and runs its middleware, then the Rust handler answers with one box for three bags",
   panels: [
     { id: "files", x: 16, y: 16, w: 200, h: 112, title: "src/app/api/examples" },
     { id: "compile", x: 262, y: 16, w: 228, h: 112, title: "polyroute() · build" },
     { id: "adapter", x: 536, y: 16, w: 208, h: 112, title: "Fetch handler" },
     { id: "request", x: 16, y: 160, w: 200, h: 112, title: "Request" },
-    { id: "server", x: 262, y: 160, w: 228, h: 112, title: "Farm server" },
+    { id: "server", x: 262, y: 160, w: 228, h: 112, title: "Farm.js server" },
     { id: "handler", x: 536, y: 160, w: 208, h: 112, title: "route.rs on V8" },
   ],
   wires: {
@@ -2913,13 +2914,13 @@ const polyrouteLanguages: FigureSpec = {
   duration: 6.2,
   stage: { w: 760, h: 288 },
   label:
-    "At build time Polyroute compiles route.rs and route.go to WebAssembly and gives Farm a Fetch handler beside the TypeScript route; at request time Farm matches the URL and runs its middleware, then the Go handler answers with the slug",
+    "At build time Polyroute compiles route.rs with cargo and route.go with componentize-go into WebAssembly binaries, which ship in the server output with a JavaScript Fetch handler beside the TypeScript route; at request time Farm.js matches the URL and runs its middleware, then V8 runs the Go route's WebAssembly in the same Node process and it answers with the slug",
   panels: [
     { id: "files", x: 16, y: 16, w: 200, h: 112, title: "src/app/api" },
     { id: "compile", x: 262, y: 16, w: 228, h: 112, title: "polyroute() · build" },
-    { id: "adapter", x: 536, y: 16, w: 208, h: 112, title: "Fetch handlers" },
+    { id: "adapter", x: 536, y: 16, w: 208, h: 112, title: "Server output" },
     { id: "request", x: 16, y: 160, w: 200, h: 112, title: "Request" },
-    { id: "server", x: 262, y: 160, w: 228, h: 112, title: "Farm server" },
+    { id: "server", x: 262, y: 160, w: 228, h: 112, title: "Farm.js server" },
     { id: "handler", x: 536, y: 160, w: 208, h: 112, title: "route.go on V8" },
   ],
   wires: {
@@ -2953,11 +2954,11 @@ const polyrouteLanguages: FigureSpec = {
           maSub("primes/route.rs", t, 0.15, AMBER) +
           maSub("slug/route.go", t, 0.3, AMBER),
         compile:
-          maSub("route.rs &rarr; WebAssembly", t, at(PR.compile)) +
-          maSub("route.go &rarr; WebAssembly", t, at(PR.compile) + 0.15),
+          maSub("cargo &rarr; .wasm", t, at(PR.compile)) +
+          maSub("componentize-go &rarr; .wasm", t, at(PR.compile) + 0.15),
         adapter:
-          maSub("mounted beside route.ts", t, at(PR.adapt)) +
-          maSub("same URL rules", t, at(PR.adapt) + 0.15, GREY),
+          maSub("polyroute/&lt;hash&gt;/*.wasm", t, at(PR.adapt), AMBER) +
+          maSub("JS Fetch handler", t, at(PR.adapt) + 0.15, GREY),
         request:
           maSub("GET /api/slug", t, PR.req - 0.3) +
           until(t, PR.req - 0.15, at(PR.back), "?text=Hello Farm", "200 &middot; hello-farm"),
@@ -2965,7 +2966,7 @@ const polyrouteLanguages: FigureSpec = {
           maSub("matches the file route", t, at(PR.req)) +
           maSub("runs your middleware", t, at(PR.req) + 0.15, GREY),
         handler:
-          maSub("Node &middot; V8 WebAssembly", t, at(PR.mount)) +
+          maSub("V8 runs the .wasm", t, at(PR.mount)) +
           maSub("&rarr; hello-farm", t, at(PR.run), GREEN),
       },
       wires: {
@@ -3342,13 +3343,13 @@ const serverFnTool: FigureSpec = {
   duration: SF.done + PULSE + 0.6,
   stage: { w: 760, h: 288 },
   label:
-    "A ticket form and an MCP client both call the openTicket server function. Each call passes the same input schema, the withAccount middleware, which reads the form's cookie or the agent's token, and the handler. The form's call opens T-101, the agent's call opens T-102, and Farm Infra records the agent's call as an open_ticket tool call",
+    "A ticket form and an MCP client both call the openTicket server function. Each call passes the same input schema, the withAccount middleware, which reads the form's cookie or the agent's token, and the handler. The form's call opens T-101, the agent's call opens T-102, and Farm.js Infra records the agent's call as an open_ticket tool call",
   panels: [
     { id: "form", x: 16, y: 16, w: 212, h: 112, title: "Ticket form" },
     { id: "agent", x: 16, y: 160, w: 212, h: 112, title: "MCP client" },
     { id: "fn", x: 268, y: 16, w: 220, h: 256, title: "openTicket" },
     { id: "tickets", x: 528, y: 16, w: 216, h: 112, title: "Tickets" },
-    { id: "infra", x: 528, y: 160, w: 216, h: 112, title: "Farm Infra" },
+    { id: "infra", x: 528, y: 160, w: 216, h: 112, title: "Farm.js Infra" },
   ],
   wires: {
     submit: [
@@ -3547,6 +3548,106 @@ const agentWebsite: FigureSpec = {
   },
 };
 
+/* ---------- compilers post: one swap, four builds ---------- */
+
+// The post's swap row as a race: one click swaps rows 2 and 999 in four builds of the same table,
+// and each bar grows at the same rate until that build's main thread is done. The numbers are the
+// post's medians (benchmarks/react-optimizer, results/latest.json); the moved rows are the row nodes
+// each build reinserted.
+const CS_BUILDS: [
+  id: string,
+  icon: IconKey,
+  kicker: string,
+  label: string,
+  ms: number,
+  moved: number,
+][] = [
+  ["react", "react", "No compiler", "React", 86.8, 997],
+  ["rc", "react", "Memoizes renders", "React Compiler", 86.5, 997],
+  ["million", "tool", "Compiles blocks", "Million.js auto", 86.2, 997],
+  ["farm", "farm", "Owns the rows", "Farm.js compiler", 11.4, 2],
+];
+const CS_STAGE = { w: 760, h: 272 };
+const CS_LIST_W = 196;
+const CS_PILL = { x: 246, w: 514, h: 52 };
+const csRungY = (i: number) => 40 + i * 64;
+const CS_CLICK = 0.5;
+const CS_START = CS_CLICK + PULSE;
+/** Seconds of animation per millisecond of main-thread time, so the slowest bar fills in 2.6 s. */
+const CS_RATE = 2.6 / Math.max(...CS_BUILDS.map(([, , , , ms]) => ms));
+const csDone = (ms: number) => CS_START + ms * CS_RATE;
+const CS_END = csDone(Math.max(...CS_BUILDS.map(([, , , , ms]) => ms)));
+
+const csRow = (label: string, color: string) =>
+  `<span style="display:flex;justify-content:space-between;color:${color}"><span>${label}</span></span>`;
+
+const compilerSwap: FigureSpec = {
+  duration: CS_END + 0.9,
+  stage: CS_STAGE,
+  label: `One click swaps rows 2 and 999 of a 1,000-row keyed table, built four ways from the same source. Main-thread time from the click to the painted frame, median: ${CS_BUILDS.map(([, , , label, ms, moved]) => `${label} ${ms} ms with ${moved} rows reinserted`).join("; ")}`,
+  panels: [
+    { id: "list", x: 0, y: 0, w: CS_LIST_W, h: CS_STAGE.h, title: "Swap rows" },
+    ...CS_BUILDS.map(([id, icon, kicker, label], i) => ({
+      id,
+      x: CS_PILL.x,
+      y: csRungY(i) - CS_PILL.h / 2,
+      w: CS_PILL.w,
+      h: CS_PILL.h,
+      flow: true,
+      icon,
+      kicker,
+      label,
+    })),
+  ],
+  wires: Object.fromEntries(
+    CS_BUILDS.map(([id], i): [string, [number, number][]] => [
+      id,
+      [
+        [CS_LIST_W, CS_STAGE.h / 2],
+        [CS_LIST_W + 24, CS_STAGE.h / 2],
+        [CS_LIST_W + 24, csRungY(i)],
+        [CS_PILL.x, csRungY(i)],
+      ],
+    ]),
+  ),
+  frame: (t) => {
+    const swapped = t >= CS_START;
+    const rows = [
+      ["row 1", "#929292"],
+      [swapped ? "row 999" : "row 2", swapped ? GREEN : "#c6c6c6"],
+      ["&#8942;", "#6e6e6e"],
+      ["row 998", "#929292"],
+      [swapped ? "row 2" : "row 999", swapped ? GREEN : "#c6c6c6"],
+    ];
+    const slots: Record<string, string> = {
+      list: `<span style="display:flex;flex-direction:column;gap:0.55em;padding-top:0.4em">${rows
+        .map(([label, color]) => csRow(label, color))
+        .join("")}</span>`,
+      "list:meta": fade("1,000 rows", t, 0.1),
+    };
+    const wires: Record<string, WireFrame> = {};
+    const states: Record<string, PanelState | undefined> = {
+      list: during(t, CS_CLICK - 0.2, CS_START),
+    };
+    for (const [id, , , , ms, moved] of CS_BUILDS) {
+      const done = csDone(ms);
+      const fill = t < CS_START ? 0 : Math.min(1, (t - CS_START) / (done - CS_START));
+      const value =
+        t >= done
+          ? fade(`${ms} ms &middot; ${moved} moved`, t, done)
+          : t >= CS_START
+            ? `<span style="color:${GREY}">${spinner(t)}</span>`
+            : "";
+      const bar = id === "farm" ? GREEN : "#8a8a8a";
+      slots[id] =
+        `<span style="display:flex;align-items:center;gap:0.8em;font-size:0.78em;white-space:nowrap"><span style="position:relative;display:inline-block;width:5.5em;height:0.42em;background:rgba(255,255,255,0.08)"><span style="position:absolute;left:0;top:0;bottom:0;width:${(fill * (ms / Math.max(...CS_BUILDS.map(([, , , , v]) => v))) * 100).toFixed(2)}%;background:${bar}"></span></span><span style="display:inline-block;width:10.5em;color:${id === "farm" && t >= done ? GREEN : "#c6c6c6"}">${value}</span></span>`;
+      states[id] = busy(t, CS_START, done);
+      wires[id] = wire(t, 0.1, [[CS_CLICK]]);
+    }
+    return { slots, wires, states };
+  },
+};
+
 export const FIGURES: Record<FigureKind, FigureSpec> = {
   integration,
   agents,
@@ -3581,6 +3682,7 @@ export const FIGURES: Record<FigureKind, FigureSpec> = {
   "durable-refund": durableRefund,
   "server-fn-tool": serverFnTool,
   "agent-website": agentWebsite,
+  "compiler-swap": compilerSwap,
 };
 
 // Build above request, in the order they happen; the rail is the build mounting the Go handler.
@@ -3589,9 +3691,9 @@ polyrouteLanguages.narrow = {
   panels: [
     { id: "files", x: 0, y: 0, w: 340, h: 104, title: "src/app/api" },
     { id: "compile", x: 0, y: 132, w: 340, h: 88, title: "polyroute() · build" },
-    { id: "adapter", x: 0, y: 248, w: 340, h: 88, title: "Fetch handlers" },
+    { id: "adapter", x: 0, y: 248, w: 340, h: 88, title: "Server output" },
     { id: "request", x: 0, y: 376, w: 340, h: 88, title: "Request" },
-    { id: "server", x: 0, y: 492, w: 340, h: 88, title: "Farm server" },
+    { id: "server", x: 0, y: 492, w: 340, h: 88, title: "Farm.js server" },
     { id: "handler", x: 0, y: 608, w: 340, h: 88, title: "route.go on V8" },
   ],
   wires: {

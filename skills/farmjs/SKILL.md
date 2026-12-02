@@ -101,9 +101,7 @@ import { defineConfig } from "@farm.js/core";
 import { appIntegrations } from "./src/lib/integrations.ts";
 
 export default defineConfig({
-  experimental: {
-    serverComponents: true,
-  },
+  serverComponents: true,
   integrations: appIntegrations,
 });
 ```
@@ -114,7 +112,7 @@ Common config fields:
 - `srcDir`: app source directory; omit it to use the default `src`
 - `renderer`: React by default or a Preact, Solid, Vue, or Svelte adapter
 - `api`: typed browser API origin and base path
-- `experimental.serverComponents`: enables server component behavior
+- `serverComponents`: server components, `true` for islands or `{ mode: "rsc" }` for React's Flight pipeline (`experimental.serverComponents` is the deprecated spelling)
 - `integrations`: provider integrations object
 - `auth`: built-in email/password auth and sessions
 - `mcp`: authenticated MCP transport for opted-in typed API routes

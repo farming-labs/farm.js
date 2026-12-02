@@ -11,7 +11,7 @@ import { AgentCheckCopyPrompt, AgentCheckCopyText } from "./check-copy-prompt";
  */
 
 export const FARM_UPGRADE_COMMAND = "farm upgrade --latest";
-export const FARM_UPGRADE_DOCS = "/docs/cli#upgrade-farm-packages";
+export const FARM_UPGRADE_DOCS = "/docs/cli#upgrade-farmjs-packages";
 
 const MIGRATION_GUIDES: Record<string, string> = {
   nextjs: "nextjs",
