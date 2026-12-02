@@ -1,14 +1,14 @@
 ---
 title: "Built-in Authentication"
-description: "Enable Farm's built-in email/password authentication with one config key, server helpers, and a React hook."
+description: "Enable Farm.js's built-in email/password authentication with one config key, server helpers, and a React hook."
 section: "Core"
 ---
 
 # Built-in Authentication
 
-Farm Auth is a built-in Farm framework feature for applications that need ordinary email/password authentication without configuring a provider instance. It is enabled through the top-level `auth` framework config—not through `integrations.auth`.
+Farm.js Auth is a built-in Farm.js framework feature for applications that need ordinary email/password authentication without configuring a provider instance. It is enabled through the top-level `auth` framework config—not through `integrations.auth`.
 
-The implementation lives in the first-party `@farm.js/auth` runtime package so database drivers and the authentication engine do not bloat `@farm.js/core`. Farm loads that package only when built-in auth is enabled.
+The implementation lives in the first-party `@farm.js/auth` runtime package so database drivers and the authentication engine do not bloat `@farm.js/core`. Farm.js loads that package only when built-in auth is enabled.
 
 Install the optional runtime:
 
@@ -31,7 +31,7 @@ That one key:
 - enables email/password sign-up and sign-in;
 - mounts `GET` and `POST` auth actions below `/api/auth`;
 - creates and refreshes database-backed sessions;
-- exposes Farm server helpers and React APIs;
+- exposes Farm.js server helpers and React APIs;
 - uses `.farm/auth.sqlite` in local development;
 - uses `DATABASE_URL` in production.
 
@@ -67,7 +67,7 @@ const user = await auth.user({ required: true });
 
 An anonymous request throws a `401` response with the stable code `FARM_AUTH_REQUIRED`. There is no separate `requireUser` API to learn.
 
-Farm Auth does not configure or inspect pages. Authentication answers who made the current request; each page, server function, or API route decides what that user may do.
+Farm.js Auth does not configure or inspect pages. Authentication answers who made the current request; each page, server function, or API route decides what that user may do.
 
 ## React hook
 
@@ -181,7 +181,7 @@ qualify, the hosts Vite accepts without `server.allowedHosts`. A custom dev host
 `FARM_AUTH_URL`, and a page on another origin is still rejected. Production trusts only
 `FARM_AUTH_URL` and the hosts above.
 
-Better Auth's sign-in rate limit keys on the client address Farm resolves for the request: the
+Better Auth's sign-in rate limit keys on the client address Farm.js resolves for the request: the
 server's peer address, or the last `X-Forwarded-For` hop (the one your proxy appended) only when
 [`server.trustProxy`](/docs/0.1/configuration) is on. A client-sent forwarding header never picks the
 bucket on its own. Behind a proxy, enable `trustProxy` so visitors are not all counted as the
@@ -238,7 +238,7 @@ export default function Account() {
 sign-in on either kind of screen signs both in, and `signOut()` ends the session and forgets the
 device. Metro resolves the package's React Native build; web bundles do not change.
 
-- **Production storage.** Device tokens are stored with Farm storage under `farm-mobile`. Mount
+- **Production storage.** Device tokens are stored with Farm.js storage under `farm-mobile`. Mount
   persistent storage there (`storage.mounts`); the in-memory default forgets every device when the
   server restarts.
 - **Browsers cannot use tokens.** The token endpoints and bearer requests refuse anything a browser
@@ -266,7 +266,7 @@ The built-in path is intentionally opinionated, but it does not replace the exis
 
 | Need                                                                 | Configuration owner                            |
 | -------------------------------------------------------------------- | ---------------------------------------------- |
-| Email/password auth with Farm defaults, helpers, and hooks           | Top-level `auth: true`                         |
+| Email/password auth with Farm.js defaults, helpers, and hooks           | Top-level `auth: true`                         |
 | Better Auth plugins, adapters, providers, callbacks, or instance API | `integrations.auth` with an app-owned instance |
 
 Choose the integration path when the application should own the complete Better Auth configuration:
@@ -285,8 +285,8 @@ export default defineConfig({
 });
 ```
 
-This keeps working as the advanced extension path. Farm mounts the app-owned instance, while the application continues to use Better Auth's native server APIs and client. See the [Better Auth integration guide](/docs/0.1/integrations/auth/better-auth) for the complete setup.
+This keeps working as the advanced extension path. Farm.js mounts the app-owned instance, while the application continues to use Better Auth's native server APIs and client. See the [Better Auth integration guide](/docs/0.1/integrations/auth/better-auth) for the complete setup.
 
-Do not configure top-level `auth` and `integrations.auth` together. Each path owns the auth catch-all route, so Farm reports a configuration error instead of choosing one implicitly.
+Do not configure top-level `auth` and `integrations.auth` together. Each path owns the auth catch-all route, so Farm.js reports a configuration error instead of choosing one implicitly.
 
 For a provider-owned UI, enterprise SSO, or another provider-specific API, choose one of the other [auth integrations](/docs/0.1/integrations/auth).

@@ -1,14 +1,14 @@
 ---
 title: "Docs Engine"
-description: "Serve a @farming-labs/docs-powered docs runtime from Farm config, including human pages and agent-readable API routes."
+description: "Serve a @farming-labs/docs-powered docs runtime from Farm.js config, including human pages and agent-readable API routes."
 section: "Content"
 ---
 
 # Docs Engine
 
-Serve a @farming-labs/docs-powered docs runtime from Farm config, including human pages and agent-readable API routes.
+Serve a @farming-labs/docs-powered docs runtime from Farm.js config, including human pages and agent-readable API routes.
 
-Farm supports the built-in docs renderer and edge-capable external adapters on Node.js and edge
+Farm.js supports the built-in docs renderer and edge-capable external adapters on Node.js and edge
 deployment targets. Edge production builds compile the docs tree into a runtime-neutral content
 snapshot, so Workers serve HTML, client-navigation data, Markdown, search, sitemap, robots, and
 agent-discovery routes without filesystem access.
@@ -43,7 +43,7 @@ export default defineConfig({
 });
 ```
 
-Farm uses `src/app/docs` for content when `entry` is `/docs`. Add markdown pages using the normal
+Farm.js uses `src/app/docs` for content when `entry` is `/docs`. Add markdown pages using the normal
 app directory structure:
 
 ```txt
@@ -69,13 +69,13 @@ Use frontmatter for page metadata:
 ```md
 ---
 title: "Getting Started"
-description: "Install Farm and create your first application."
+description: "Install Farm.js and create your first application."
 ---
 
 # Getting Started
 ```
 
-Every Markdown docs page also gets a page-specific 1200 by 630 social preview automatically. Farm
+Every Markdown docs page also gets a page-specific 1200 by 630 social preview automatically. Farm.js
 uses the title, description, section, and route to emit Open Graph and X metadata, then selects a
 technical illustration suited to the page topic. The image is content-fingerprinted and served
 with immutable caching.
@@ -105,7 +105,7 @@ or set it to `false` to disable the preview for one page.
 
 ## Automatic docs routes
 
-When `docs.entry` is enabled, Farm serves the docs entry and `/api/docs` machine endpoints
+When `docs.entry` is enabled, Farm.js serves the docs entry and `/api/docs` machine endpoints
 automatically. Route wrappers are only needed when you want to override the default behavior.
 
 - /docs
@@ -159,24 +159,24 @@ Only a page's own URL reaches it: `/docs/internal//secret`, `/docs/Internal/secr
 under a URL its guard never sees.
 
 An external docs adapter serves pages, Markdown, `llms-full.txt`, search, Ask AI, and MCP from its
-own index. Farm passes it the app's guards when it declares the `guarded-pages` capability, as
+own index. Farm.js passes it the app's guards when it declares the `guarded-pages` capability, as
 `@farming-labs/farmjs` does from the release that adds it: a page a guard covers stays out of
 search, `llms.txt`, `llms-full.txt`, the sitemap, MCP, Ask AI, and the content feed, and its
 Markdown answers only at a URL the guard also covers, as with the built-in runtime. On an edge
 target the adapter serves a build-time snapshot that runs no guard, so `farm build` stops with an
 error naming the pages there; deploy guarded docs to a Node or serverless target. An adapter
 without the capability makes `farm dev` and `farm build` stop with that error on every target:
-upgrade it, move private pages out of the docs folder, or set `docs.adapter: false` to use Farm's
+upgrade it, move private pages out of the docs folder, or set `docs.adapter: false` to use Farm.js's
 built-in docs runtime.
 
 ## Docs adapters on any renderer
 
 A docs adapter is a docs engine plus a UI. Its descriptor names the UI module `ui` and the renderer
-it runs under `renderer`. Farm loads `ui` on the server through `loadUIModule()`, and in the browser
+it runs under `renderer`. Farm.js loads `ui` on the server through `loadUIModule()`, and in the browser
 calls its `hydrateFarmDocs()` on the pages the adapter rendered. A descriptor without `renderer` has
-a React UI, and one written before `ui` existed names it `react`, which Farm still reads.
+a React UI, and one written before `ui` existed names it `react`, which Farm.js still reads.
 
-Farm hands the UI the app's renderer. On the server, `renderFarmDocsPage()` receives `renderer`:
+Farm.js hands the UI the app's renderer. On the server, `renderFarmDocsPage()` receives `renderer`:
 its `name`, `createElement()`, `Fragment`, `renderToString()`, and `generateHydrationScript()` when
 the renderer has one, such as Solid. In the browser, `hydrateFarmDocs()` receives the renderer's
 client module, with `createElement()` and `hydrateRoot()`. A UI built from those runs under any
@@ -224,7 +224,7 @@ export default withDocs(defineConfig({ renderer: leaf() }), {
 
 The app's Vite pipeline compiles the UI and the docs config module with its renderer, so an adapter
 runs only under the renderer its UI names. `farm dev` and `farm build` stop when they differ, and
-name the fix. Farm's built-in renderer (`docs.adapter: false`) serves docs under any renderer.
+name the fix. Farm.js's built-in renderer (`docs.adapter: false`) serves docs under any renderer.
 
 ## Configure the docs experience
 
@@ -269,12 +269,12 @@ export default defineConfig({
 
 The `docs` object controls the public path, metadata, navigation, search, page actions, agent output,
 theme, icons, reading time, last-updated display, sitemap, and robots output. `defineDocs` is not
-required for a Farm application.
+required for a Farm.js application.
 
 ### Built-in search
 
-Farm uses the existing `DocsCommandSearch` React component from `@farming-labs/theme`, the same Omni
-search used by the Next.js docs adapter. Farm provides its HTML mount and server endpoint; the shared
+Farm.js uses the existing `DocsCommandSearch` React component from `@farming-labs/theme`, the same Omni
+search used by the Next.js docs adapter. Farm.js provides its HTML mount and server endpoint; the shared
 component owns the dialog, fuzzy ranking, filters, recent searches, loading and empty states, result
 highlights, and keyboard navigation. The sidebar control and `Cmd+K` / `Ctrl+K` shortcut open it.
 
@@ -290,7 +290,7 @@ disables both the endpoint capability and the interface.
 ### Optional external config
 
 Large documentation sites may move the serializable docs options into `docs.config.ts`,
-`docs.config.js`, `docs.config.mjs`, `docs.config.cjs`, or `docs.json`. Farm discovers those files
+`docs.config.js`, `docs.config.mjs`, `docs.config.cjs`, or `docs.json`. Farm.js discovers those files
 automatically. Values declared in `farm.config.ts` take priority, so applications can still override
 the entry or any shared setting.
 
@@ -340,7 +340,7 @@ export default defineConfig({
   docs config's root, and that root's `docs.roots` entry.
 - `contentDir` defaults to `src/app/<entry>`, as it does for the main root, and is never inherited.
 - Icons, React elements, MDX components, and callbacks in a root's docs config reach the adapter as
-  written; Farm serializes only the plain values.
+  written; Farm.js serializes only the plain values.
 - `/sitemap.xml`, `/robots.txt`, `/llms-full.txt`, docs MCP, and the AI catalog entry come from the
   first root.
 - Search follows the page it is opened from: it searches that page's root. `/api/docs?root=<entry>`
@@ -374,7 +374,7 @@ its other output, such as `/sitemap.md` and `/.well-known/llms.txt`.
 
 ## Last updated dates
 
-When `lastUpdated` is enabled, Farm uses the latest Git commit for each markdown page instead of
+When `lastUpdated` is enabled, Farm.js uses the latest Git commit for each markdown page instead of
 trusting deployment file timestamps. Production builds preserve those dates in the bundled docs
 content, so archive or copy metadata cannot turn into a misleading footer date.
 
@@ -399,7 +399,7 @@ does not document it, so check a deployment's dates after setting it.
 
 ## Override behavior
 
-When `docs.entry` is enabled in `farm.config.ts`, Farm can mount docs pages and docs API routes automatically. Add explicit route wrappers only when the app wants to override default rendering, authentication, or response behavior.
+When `docs.entry` is enabled in `farm.config.ts`, Farm.js can mount docs pages and docs API routes automatically. Add explicit route wrappers only when the app wants to override default rendering, authentication, or response behavior.
 
 ```ts
 // src/app/api/docs/route.ts
@@ -426,7 +426,7 @@ export default defineConfig({
 });
 ```
 
-Farm's built-in renderer (`docs.adapter: false`) prerenders every page in the docs content
+Farm.js's built-in renderer (`docs.adapter: false`) prerenders every page in the docs content
 directory. A docs adapter such as `@farming-labs/farmjs` prerenders the pages it lists; an adapter
 that does not list its pages keeps rendering them on request, with a build warning.
 
@@ -457,8 +457,8 @@ built-in renderer already keeps guarded pages out of search, `llms.txt`, and the
 - Keep the canonical docs configuration in the `docs` property of `farm.config.ts`.
 - Use an external docs config only when a large navigation or theme definition is easier to maintain separately.
 - Edge output snapshots docs content during `farm build`; rebuild the app after changing a page or docs configuration. `farm dev` continues to read source files live.
-- Edge output supports Farm's built-in renderer (`docs.adapter: false`) and external adapters that publish an `edgeCompiler` entry. The current `@farming-labs/farmjs` adapter publishes that compiler automatically; applications do not configure it themselves. The capability is additive, so older Farm releases ignore it and retain their existing Node behavior.
-- The official adapter's edge snapshot covers pages, client navigation, CSS, Markdown, search, sitemap, robots, and agent discovery. Set `mcp: false` and `telemetry: false` in the docs configuration because both features are enabled by default for production Node runtimes. Runtime-only adapter features such as docs MCP, Ask AI, feedback callbacks, analytics, telemetry, observability, and localized filesystem trees still require a Node target. Farm stops the build with the unsupported feature names instead of silently dropping them.
+- Edge output supports Farm.js's built-in renderer (`docs.adapter: false`) and external adapters that publish an `edgeCompiler` entry. The current `@farming-labs/farmjs` adapter publishes that compiler automatically; applications do not configure it themselves. The capability is additive, so older Farm.js releases ignore it and retain their existing Node behavior.
+- The official adapter's edge snapshot covers pages, client navigation, CSS, Markdown, search, sitemap, robots, and agent discovery. Set `mcp: false` and `telemetry: false` in the docs configuration because both features are enabled by default for production Node runtimes. Runtime-only adapter features such as docs MCP, Ask AI, feedback callbacks, analytics, telemetry, observability, and localized filesystem trees still require a Node target. Farm.js stops the build with the unsupported feature names instead of silently dropping them.
 - Built-in and serializable hosted search providers run on edge targets. A function-backed custom search adapter requires a Node target because functions cannot be embedded in the content snapshot.
 - Keep generated docs routes public unless product docs require auth.
 - Verify docs build output before publishing package docs.

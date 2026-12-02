@@ -1,22 +1,22 @@
 ---
 title: "Observability and tracing"
-description: "Export OpenTelemetry traces and listen to correlated Farm runtime events in development and production."
+description: "Export OpenTelemetry traces and listen to correlated Farm.js runtime events in development and production."
 section: "Runtime"
 ---
 
 # Observability and tracing
 
-Farm has three complementary observability layers:
+Farm.js has three complementary observability layers:
 
 - OpenTelemetry traces show the request timeline and export to any OTLP-compatible backend.
-- OpenTelemetry metrics cover Farm's own cache, PPR, and streaming outcomes.
-- Farm events expose detailed framework lifecycle data for logs, alerts, and custom integrations.
+- OpenTelemetry metrics cover Farm.js's own cache, PPR, and streaming outcomes.
+- Farm.js events expose detailed framework lifecycle data for logs, alerts, and custom integrations.
 
 The same lifecycle events are attached to the active OpenTelemetry span, and delivered events include `traceId`, `spanId`, and `traceSampled` for correlation.
 
 ## OpenTelemetry quick start
 
-Install Farm's optional Node SDK setup package:
+Install Farm.js's optional Node SDK setup package:
 
 ```bash
 pnpm add @farm.js/otel
@@ -38,7 +38,7 @@ export async function register(context: FarmInstrumentationContext) {
 }
 ```
 
-Enable Farm spans in `farm.config.ts`:
+Enable Farm.js spans in `farm.config.ts`:
 
 ```ts
 import { defineConfig } from "@farm.js/core";
@@ -63,9 +63,9 @@ OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20TOKEN"
 
 Use `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` when traces need a different endpoint. You can also pass a custom `traceExporter`, `spanProcessors`, sampler, resource, instrumentation list, or `metricReaders` to `registerOTel`.
 
-Both pieces are intentional: `instrumentation.ts` starts an SDK/exporter, while `observability.tracing` tells Farm to create framework spans. Without an SDK, the OpenTelemetry API remains a no-op.
+Both pieces are intentional: `instrumentation.ts` starts an SDK/exporter, while `observability.tracing` tells Farm.js to create framework spans. Without an SDK, the OpenTelemetry API remains a no-op.
 
-## What Farm traces
+## What Farm.js traces
 
 | Span                                      | Meaning                                                                       |
 | ----------------------------------------- | ----------------------------------------------------------------------------- |
@@ -78,9 +78,9 @@ Both pieces are intentional: `instrumentation.ts` starts an SDK/exporter, while 
 | `farm.ppr.refresh /dashboard`             | Completed PPR refresh.                                                        |
 | `farm.plugin plugin.hook`                 | Completed plugin hook when that event is emitted.                             |
 
-Incoming W3C `traceparent` headers are extracted automatically. A matched Farm route renames the request span from the raw pathname to the route pattern and sets `http.route`. Status codes of 500 or higher and thrown errors mark spans as errors.
+Incoming W3C `traceparent` headers are extracted automatically. A matched Farm.js route renames the request span from the raw pathname to the route pattern and sets `http.route`. Status codes of 500 or higher and thrown errors mark spans as errors.
 
-To wrap application work in a typed Farm-aware child span:
+To wrap application work in a typed Farm.js-aware child span:
 
 ```ts
 import { runWithFarmSpan } from "@farm.js/core/observability";
@@ -97,9 +97,9 @@ const result = await runWithFarmSpan(
 
 Use `getFarmTraceContext()` when a log or provider call needs the current trace and span IDs.
 
-## What Farm measures
+## What Farm.js measures
 
-`@farm.js/otel` also subscribes to Farm's event bus and records the framework's own cache, PPR, streaming, and middleware outcomes. Auto-instrumentation only sees generic HTTP, filesystem, and database work, so this is the layer that makes cache hit rate, tag invalidation, and shell TTFB visible.
+`@farm.js/otel` also subscribes to Farm.js's event bus and records the framework's own cache, PPR, streaming, and middleware outcomes. Auto-instrumentation only sees generic HTTP, filesystem, and database work, so this is the layer that makes cache hit rate, tag invalidation, and shell TTFB visible.
 
 | Instrument                          | Kind            | Attributes                                                                                          |
 | ----------------------------------- | --------------- | --------------------------------------------------------------------------------------------------- |
@@ -111,9 +111,9 @@ Use `getFarmTraceContext()` when a log or provider call needs the current trace 
 | `farm.render.stream.shell.duration` | Histogram, `ms` | none, this is shell TTFB                                                                            |
 | `farm.middleware.short_circuits`    | Counter         | `farm.route`, the configured matcher rather than the request path, and `farm.http.status_class`     |
 
-Metric attributes are deliberately bounded. A cache `key` embeds the serialized arguments of the cached call, a tag is authored at runtime, and the `route` on cache, PPR, and streaming events is the request pathname rather than a route pattern, so none of them becomes a metric attribute. That detail is recorded as an event on the active span instead, where per-request cardinality is free and a stale serve stays attributable to the request that caused it. When `observability.tracing` is enabled Farm already writes those span events itself, so `@farm.js/otel` does not add a second copy.
+Metric attributes are deliberately bounded. A cache `key` embeds the serialized arguments of the cached call, a tag is authored at runtime, and the `route` on cache, PPR, and streaming events is the request pathname rather than a route pattern, so none of them becomes a metric attribute. That detail is recorded as an event on the active span instead, where per-request cardinality is free and a stale serve stays attributable to the request that caused it. When `observability.tracing` is enabled Farm.js already writes those span events itself, so `@farm.js/otel` does not add a second copy.
 
-Metrics need a metric reader, and Farm registers one only when the app points metrics somewhere: an OTLP endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, an exporter named in `OTEL_METRICS_EXPORTER`, or `metricReaders` passed to `registerOTel`. `OTEL_METRICS_EXPORTER=none` turns metrics off even when an endpoint is set:
+Metrics need a metric reader, and Farm.js registers one only when the app points metrics somewhere: an OTLP endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, an exporter named in `OTEL_METRICS_EXPORTER`, or `metricReaders` passed to `registerOTel`. `OTEL_METRICS_EXPORTER=none` turns metrics off even when an endpoint is set:
 
 ```bash
 OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.example.com # traces and metrics
@@ -127,7 +127,7 @@ Pass `farmEvents` to narrow or disable the mapping:
 ```ts
 return registerOTel({
   serviceName: "storefront",
-  // Leave Farm's event bus unsubscribed.
+  // Leave Farm.js's event bus unsubscribed.
   farmEvents: false,
   // Or keep one half of it.
   // farmEvents: { metrics: true, spanEvents: false },
@@ -144,15 +144,15 @@ const disposeFarmEvents = await recordFarmEvents();
 
 ## Instrumentation lifecycle
 
-Farm calls `register(context)` once before the development server or production request runtime starts. The context contains:
+Farm.js calls `register(context)` once before the development server or production request runtime starts. The context contains:
 
 - `mode`: `development`, `production`, or `test`
 - `runtime`: `nodejs`, `edge`, or `bun`
 - `root`: the runtime working directory
 
-`register` may return a cleanup function or an object with `shutdown()`. An exported `shutdown()` function is also supported. Farm runs cleanup during development server close and production graceful shutdown, after active requests drain, so batched spans are flushed before the process exits.
+`register` may return a cleanup function or an object with `shutdown()`. An exported `shutdown()` function is also supported. Farm.js runs cleanup during development server close and production graceful shutdown, after active requests drain, so batched spans are flushed before the process exits.
 
-Keep Node-only SDK imports inside the `runtime === "nodejs"` branch. Edge and Bun deployments can initialize a runtime-compatible OpenTelemetry SDK in their own branch without changing Farm's tracing API.
+Keep Node-only SDK imports inside the `runtime === "nodejs"` branch. Edge and Bun deployments can initialize a runtime-compatible OpenTelemetry SDK in their own branch without changing Farm.js's tracing API.
 
 ## Subscribe to events
 
@@ -268,11 +268,11 @@ onFarmEvent((event) => {
 Perplexity-User, `crawler` for indexing and training crawlers such as GPTBot, ClaudeBot, and
 PerplexityBot, and `harness` for coding agents such as Claude Code and Codex. The identity is
 `self-reported`: any client can send these tokens, so use it to understand traffic, never to grant
-access. Farm's own reads, such as llms-full.txt reading each page, are not reported.
+access. Farm.js's own reads, such as llms-full.txt reading each page, are not reported.
 
 `classifyFarmAgent(userAgent)` from `@farm.js/core` returns the same identity for any request, for
 example in middleware. `classifyFarmClient(request)` also names clients that aren't AI agents, such
-as browsers, search crawlers and scripts, the way [Farm Infra analytics](/docs/infra-analytics#which-client-sent-a-request)
+as browsers, search crawlers and scripts, the way [Farm.js Infra analytics](/docs/infra-analytics#which-client-sent-a-request)
 reports them.
 
 ## Middleware event payloads
@@ -304,9 +304,9 @@ export default defineConfig({
 
 - Keep `@farm.js/otel` in `dependencies`, not `devDependencies`, so it is available in the deployed server bundle.
 - Set `OTEL_SERVICE_NAME` or pass `serviceName` explicitly; use deployment/version resource attributes for release comparisons.
-- Farm's production lifecycle waits for active requests and then shuts down instrumentation, allowing the batch processor to flush.
+- Farm.js's production lifecycle waits for active requests and then shuts down instrumentation, allowing the batch processor to flush.
 - `forceFlushOTel()` flushes spans and, when a metrics pipeline is configured, recorded metrics. Call it from `after()` on hosts that freeze the process between requests, where the periodic metric reader never gets to export.
 - Filter high-volume events before shipping them to a log drain.
-- Use the emitted trace and span IDs to correlate Farm events with application logs.
+- Use the emitted trace and span IDs to correlate Farm.js events with application logs.
 - Treat event payloads as operational metadata; do not put secrets in event fields.
 - Watch `api.validation.failed`, `integration.webhook.failed`, `cache.error`, and `ppr.refresh.error` in production.

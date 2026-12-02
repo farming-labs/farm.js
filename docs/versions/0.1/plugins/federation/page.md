@@ -1,16 +1,16 @@
 ---
 title: "Federation Plugin"
-description: "Publish and load independently deployed browser modules while Farm keeps server code and credentials isolated."
+description: "Publish and load independently deployed browser modules while Farm.js keeps server code and credentials isolated."
 section: "Plugin Ecosystem"
 ---
 
 # Federation Plugin
 
-`@farm.js/federation` lets one Farm application publish browser modules and another load them at
+`@farm.js/federation` lets one Farm.js application publish browser modules and another load them at
 runtime. It fits independently deployed product areas, gradual migrations, and UI owned by separate
 teams when a shared package and one release pipeline are no longer enough.
 
-![A Farm host loading an independently deployed checkout module after hydration](/federation-demo.png)
+![A Farm.js host loading an independently deployed checkout module after hydration](/federation-demo.png)
 
 The initial release is browser-only. Pages can load remote components after hydration, but Server
 Components, server functions, server queries, API handlers, environment variables, and credentials
@@ -146,7 +146,7 @@ independently deployed producer can be unavailable or incompatible.
 
 ## Shared dependencies
 
-Farm shares the active renderer and its browser runtime as singletons by default. This prevents a
+Farm.js shares the active renderer and its browser runtime as singletons by default. This prevents a
 remote React component, for example, from creating a second React runtime. The same behavior follows
 the configured Preact, Vue, Solid, or Svelte renderer.
 
@@ -179,13 +179,13 @@ owns every shared-package rule.
 | `remotes`       | `{}`                             | Producer aliases mapped to manifests or remote entries.            |
 | `shared`        | active renderer                  | Renderer and application packages reused across deployments.       |
 | `manifest`      | `true` when `exposes` is present | Emit `mf-manifest.json`.                                           |
-| `filename`      | `"remoteEntry.js"`               | Logical remote-entry filename before Farm content hashing.         |
+| `filename`      | `"remoteEntry.js"`               | Logical remote-entry filename before Farm.js content hashing.         |
 | `publicPath`    | build base                       | Public origin or base URL recorded for producer assets.            |
 | `types`         | `true`                           | Generate producer declarations and consume remote declarations.    |
 | `dev.remoteHmr` | `false`                          | Enable cross-application HMR or use `"full-reload"` while editing. |
 
 Remote entries may use absolute `http` or `https` URLs, root-relative URLs, or the standard Module
-Federation `name@URL` string form. Farm applies the same protocol, credential, and network-path
+Federation `name@URL` string form. Farm.js applies the same protocol, credential, and network-path
 validation to every form. Put authentication at the API boundary rather than embedding secrets in
 a browser manifest URL.
 

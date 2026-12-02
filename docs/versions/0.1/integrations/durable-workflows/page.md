@@ -8,10 +8,10 @@ section: "Integrations"
 
 A durable workflow is a function whose progress is saved after every step. It can sleep for days, wait for an approval or a webhook, and pick up where it stopped after a crash or a redeploy, without running finished steps again.
 
-Farm runs them two ways:
+Farm.js runs them two ways:
 
 - **[Workflow SDK](#workflow-sdk)** runs workflows inside your app's server. You mark async functions with `"use workflow"` and `"use step"` and start them from API routes.
-- **[Jobs with Inngest](#jobs-with-inngest)** keeps each run in Inngest, which calls your app for every step. Farm's [Jobs integration](/docs/0.1/integrations/jobs) starts runs and reads their status through `api.jobs`.
+- **[Jobs with Inngest](#jobs-with-inngest)** keeps each run in Inngest, which calls your app for every step. Farm.js's [Jobs integration](/docs/0.1/integrations/jobs) starts runs and reads their status through `api.jobs`.
 
 Jobs can also hand a run to [Trigger.dev](#jobs-with-trigger-dev), whose tasks run on its own servers.
 
@@ -38,7 +38,7 @@ Jobs can also hand a run to [Trigger.dev](#jobs-with-trigger-dev), whose tasks r
 
 ## Workflow SDK
 
-[Workflow SDK](https://workflow-sdk.dev) compiles workflow functions at build time and adds its own routes to Farm's server.
+[Workflow SDK](https://workflow-sdk.dev) compiles workflow functions at build time and adds its own routes to Farm.js's server.
 
 Workflows run in production builds. `farm dev` records a run but doesn't execute it, so try workflows with `farm build && farm start`. [Limits](#limits) lists the other places they don't run yet.
 
@@ -60,7 +60,7 @@ pnpm add workflow
 pnpm add -D @workflow/rollup
 ```
 
-pnpm runs a dependency's build script only when it's allowed. Allow the two that Workflow SDK brings, next to the entries Farm's templates already list:
+pnpm runs a dependency's build script only when it's allowed. Allow the two that Workflow SDK brings, next to the entries Farm.js's templates already list:
 
 ```yaml title="pnpm-workspace.yaml"
 allowBuilds:
@@ -74,7 +74,7 @@ Add the folder where runs are stored to `.gitignore`:
 .workflow-data
 ```
 
-### Configure Farm
+### Configure Farm.js
 
 **farm.config.ts**
 
@@ -319,7 +319,7 @@ Workflow SDK stores runs and queues steps through a _world_.
 - **Node server.** The Local World keeps runs in `.workflow-data` in the directory the server starts from. Keep that folder on a persistent disk, and run one server process per folder. Runs started in `farm dev` also land there, stay `pending`, and run the next time `farm start` boots from the same folder.
 - **Vercel.** Workflow SDK uses the Vercel World, backed by Vercel Queues.
 
-Other worlds, such as `@workflow/world-postgres` selected with `WORKFLOW_TARGET_WORLD`, are loaded by package name when the server starts, so Farm's build output doesn't include them. Run the server from the app directory, where `node_modules` has the world installed.
+Other worlds, such as `@workflow/world-postgres` selected with `WORKFLOW_TARGET_WORLD`, are loaded by package name when the server starts, so Farm.js's build output doesn't include them. Run the server from the app directory, where `node_modules` has the world installed.
 
 ### Deploy
 
@@ -544,7 +544,7 @@ Set `INNGEST_EVENT_KEY` and `INNGEST_SIGNING_KEY` from your Inngest environment,
 
 ## Jobs with Trigger.dev
 
-Trigger.dev runs tasks on its own servers. Write the task with the Trigger.dev SDK, which pauses with `wait.for()` and waits for a person or another system with `wait.forToken()`, and deploy it with Trigger.dev's CLI. Farm triggers it by task id through the same `api.jobs` calls; see [Trigger.dev](/docs/0.1/integrations/trigger).
+Trigger.dev runs tasks on its own servers. Write the task with the Trigger.dev SDK, which pauses with `wait.for()` and waits for a person or another system with `wait.forToken()`, and deploy it with Trigger.dev's CLI. Farm.js triggers it by task id through the same `api.jobs` calls; see [Trigger.dev](/docs/0.1/integrations/trigger).
 
 ## Jobs with `local()`
 

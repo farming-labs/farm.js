@@ -1,6 +1,6 @@
 ---
 title: "How Farm.js draws a page natively, and when it bails out"
-description: "Inside Farm's native screens: the server reads page.tsx into a tree of native views, three layers of bailout fall back to the web page, and why this is not React Native's old bridge."
+description: "Inside Farm.js's native screens: the server reads page.tsx into a tree of native views, three layers of bailout fall back to the web page, and why this is not React Native's old bridge."
 ---
 
 export const dynamic = "force-static";
@@ -9,7 +9,7 @@ export const dynamic = "force-static";
 
 KinfeMichael Tariku · Nov 2026
 
-[Your web app, native](/blog/web-to-native) introduced the idea: a mobile build of a Farm app shows each route on its own native screen, and the screens that can are drawn with real native views instead of a WebView. This post is the engineering underneath. How a `page.tsx` becomes Android views and UIKit with no JavaScript on the phone. How Farm decides, three separate times, whether to bail out to the web page. And why sending a JSON tree from the server is not the bridge React Native spent years removing.
+[Your web app, native](/blog/web-to-native) introduced the idea: a mobile build of a Farm.js app shows each route on its own native screen, and the screens that can are drawn with real native views instead of a WebView. This post is the engineering underneath. How a `page.tsx` becomes Android views and UIKit with no JavaScript on the phone. How Farm.js decides, three separate times, whether to bail out to the web page. And why sending a JSON tree from the server is not the bridge React Native spent years removing.
 
 <span id="one-page-three-screens" className="blog-heading-anchor" />
 
@@ -60,7 +60,7 @@ Server actions fall out of the same mechanism. React already renders `<form acti
 
 ## Three layers of bailout
 
-A native screen is only worth having if it never shows something broken. So Farm checks three times, at three different moments, and any doubt sends the route to its web page. That fallback is the **web twin**: the same `page.tsx`, in a WebView.
+A native screen is only worth having if it never shows something broken. So Farm.js checks three times, at three different moments, and any doubt sends the route to its web page. That fallback is the **web twin**: the same `page.tsx`, in a WebView.
 
 <span id="layer-1-the-analyzer" className="blog-heading-anchor" />
 
@@ -108,7 +108,7 @@ The New Architecture replaced it. **JSI** lets JavaScript hold direct references
 
 A server screen sends JSON from the server to the phone, so the question is fair. The answer is that the bridge's problem was never JSON. It was chatty JSON on the hot path. Compare where the messages go:
 
-|                                | React Native's old bridge                        | A Farm server screen                       |
+|                                | React Native's old bridge                        | A Farm.js server screen                    |
 | ------------------------------ | ------------------------------------------------ | ------------------------------------------ |
 | Messages per screen            | thousands: every layout pass, event, module call | one tree per visit, form submit or refresh |
 | On the scroll and gesture path | yes                                              | no: scrolling is a native view             |
@@ -127,7 +127,7 @@ When a screen does need code on the device (state, gestures, animation), it is a
 
 These were weighed and set aside (the full reasoning is in [RFC 0004](https://github.com/farming-labs/farm.js/pull/2352)):
 
-- **A plain WebView wrapper.** Navigation, back gestures and tab bars feel like a website, and app review rejects apps that are only a wrapped site. Farm draws the navigation natively.
+- **A plain WebView wrapper.** Navigation, back gestures and tab bars feel like a website, and app review rejects apps that are only a wrapped site. Farm.js draws the navigation natively.
 - **React Native for every screen.** Every app would pay React Native's size and startup for routes that gain nothing, and lose one implementation for web and mobile. On iOS, the example app with four React Native screens installs at 20.7 MB; the same shell without React Native is 0.4 MB.
 - **Compile all of React DOM to native views.** That needs every DOM and CSS feature to have a native equivalent, which real apps break immediately. Proving portability per route, and keeping the web twin, gets native screens where they work and correct screens everywhere else.
 - **Native views mixed into web pages.** A stock Android WebView cannot composite a native view into the page's layers, so it would float above the content and break gestures, scrolling and accessibility order. A screen's content is one tier.

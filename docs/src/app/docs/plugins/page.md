@@ -1,12 +1,12 @@
 ---
 title: "Plugin Ecosystem"
-description: "Extend Farm's server and browser lifecycle with typed runtime, router, render, build, navigation, and development hooks."
+description: "Extend Farm.js's server and browser lifecycle with typed runtime, router, render, build, navigation, and development hooks."
 section: "Plugin Ecosystem"
 ---
 
 # Plugin Ecosystem
 
-Plugins are Farm's framework extension surface. Use a plugin to change how Farm configures an app, handles requests, discovers routes, renders HTML, builds output, observes browser hydration and navigation, or responds to development events.
+Plugins are Farm.js's framework extension surface. Use a plugin to change how Farm.js configures an app, handles requests, discovers routes, renders HTML, builds output, observes browser hydration and navigation, or responds to development events.
 
 Use an [integration](/docs/integrations) for a product or service such as authentication, payments, email, analytics, or a database. Integrations own product config, endpoints, typed callers, and providers. Plugins own framework lifecycle behavior.
 
@@ -28,7 +28,7 @@ Use an [integration](/docs/integrations) for a product or service such as authen
 | [Progress](/docs/plugins/progress)     | Show a top progress bar while a client navigation is in flight.                                   |
 | [Search](/docs/plugins/search)         | Generate a chunked browser search index from emitted static pages.                                |
 | [Scripts](/docs/plugins/scripts)       | Load external browser SDKs with typed handles, timing, consent, dependencies, and retries.        |
-| [Sentry](/docs/plugins/sentry)         | Report server errors with Farm event and route context, trace requests, and flush on shutdown.    |
+| [Sentry](/docs/plugins/sentry)         | Report server errors with Farm.js event and route context, trace requests, and flush on shutdown. |
 | [StyleX](/docs/plugins/stylex)         | Compile StyleX with pre-paint development styles, CSS HMR, and extracted production CSS.          |
 | [WebAssembly](/docs/plugins/wasm)      | Import prebuilt Wasm modules in browser code and module workers.                                  |
 | [WebMCP](/docs/plugins/webmcp)         | Expose explicit, typed browser tools to agents through the experimental WebMCP API.               |
@@ -37,7 +37,7 @@ Each published plugin has its own setup page in this section. Use [Create a Plug
 
 ## Community plugins
 
-Community plugins are maintained by their authors outside the Farm project.
+Community plugins are maintained by their authors outside the Farm.js project.
 
 | Plugin                     | Purpose                                                                                    |
 | -------------------------- | ------------------------------------------------------------------------------------------ |
@@ -49,7 +49,7 @@ Start with [Create a Plugin](/docs/plugins/create-plugin) for the server and bui
 
 ## What framework-focused means
 
-A framework-focused plugin changes **how Farm operates**, rather than adding one application's business feature. It runs at stable framework boundaries and can be reused across unrelated applications.
+A framework-focused plugin changes **how Farm.js operates**, rather than adding one application's business feature. It runs at stable framework boundaries and can be reused across unrelated applications.
 
 | Question                                                                                    | Usually choose |
 | ------------------------------------------------------------------------------------------- | -------------- |
@@ -157,16 +157,16 @@ export const frameworkPlugin = definePlugin({
 
 Only define the groups your plugin needs.
 
-| Surface     | Purpose                                                                         |
-| ----------- | ------------------------------------------------------------------------------- |
-| `configure` | Transform Farm config before the development or production pipeline is created. |
-| `setup`     | Create private, typed plugin state for one plugin manager.                      |
-| `runtime`   | Wrap Web `Request` and `Response` handling.                                     |
-| `router`    | Observe route discovery, generation, and matching.                              |
-| `render`    | Observe rendering or transform final HTML.                                      |
-| `build`     | Run around bundling and configure the Nitro build.                              |
-| `dev`       | Access the Vite server and HMR updates.                                         |
-| `client`    | Define browser setup, hydration, navigation, errors, performance, and cleanup.  |
+| Surface     | Purpose                                                                            |
+| ----------- | ---------------------------------------------------------------------------------- |
+| `configure` | Transform Farm.js config before the development or production pipeline is created. |
+| `setup`     | Create private, typed plugin state for one plugin manager.                         |
+| `runtime`   | Wrap Web `Request` and `Response` handling.                                        |
+| `router`    | Observe route discovery, generation, and matching.                                 |
+| `render`    | Observe rendering or transform final HTML.                                         |
+| `build`     | Run around bundling and configure the Nitro build.                                 |
+| `dev`       | Access the Vite server and HMR updates.                                            |
+| `client`    | Define browser setup, hydration, navigation, errors, performance, and cleanup.     |
 
 ## Complete lifecycle reference
 
@@ -177,7 +177,7 @@ Only define the groups your plugin needs.
 | `name`      | Yes      | Stable plugin identity. Package authors should namespace it, such as `acme:security`.  |
 | `version`   | No       | Optional plugin version metadata for package authors and tooling.                      |
 | `enforce`   | No       | Places the plugin in the `pre` or `post` ordering group. Omit it for normal order.     |
-| `configure` | No       | Receives Farm config before pipeline creation and may return replacement config.       |
+| `configure` | No       | Receives Farm.js config before pipeline creation and may return replacement config.    |
 | `setup`     | No       | Runs once per plugin manager and returns private state inferred by every grouped hook. |
 | `runtime`   | No       | Handles portable Web `Request` and `Response` lifecycle work.                          |
 | `router`    | No       | Observes route discovery, route graph generation, and page matching.                   |
@@ -186,7 +186,7 @@ Only define the groups your plugin needs.
 | `dev`       | No       | Accesses the Vite development server and HMR updates.                                  |
 | `client`    | No       | Defines the browser lifecycle and explicitly public client data.                       |
 
-Both hooks receive Farm's plugin context. `setup` additionally receives the resolved `env`. Its returned state is private to that plugin instance and is not serialized to the browser.
+Both hooks receive Farm.js's plugin context. `setup` additionally receives the resolved `env`. Its returned state is private to that plugin instance and is not serialized to the browser.
 
 Framework `onError` dispatch invokes every selected reporter in plugin order and awaits
 all returned promises, even if another reporter throws or rejects. Reporters can run
@@ -195,17 +195,17 @@ dispatch caller; startup and request handling report it separately from the orig
 failure. Keep error reporters finite: they are awaited before the caller continues.
 
 Other parallel hooks remain fail-fast: a synchronous throw stops dispatch before later
-hooks are invoked and rejects with the same thrown value. Farm still observes promises
+hooks are invoked and rejects with the same thrown value. Farm.js still observes promises
 from already-started hooks so their later rejections are handled. This does not wait for
 or cancel that work; asynchronous failures retain normal `Promise.all` behavior.
 
-In development, a native Vite restart keeps the same Farm plugin runtime and instrumentation
+In development, a native Vite restart keeps the same Farm.js plugin runtime and instrumentation
 alive; it does not rerun `setup` or dispose resources registered with `lifecycle.onShutdown()`.
-Awaiting the Farm dev server's `close()` waits for an in-progress restart, closes the current
+Awaiting the Farm.js dev server's `close()` waits for an in-progress restart, closes the current
 Vite server, and then awaits plugin cleanup and instrumentation shutdown exactly once. Cleanup
 errors reject `close()`. New restart requests are rejected once final shutdown begins.
 
-If initial development-server creation fails, Farm awaits cleanup of the resources it has
+If initial development-server creation fails, Farm.js awaits cleanup of the resources it has
 created before rejecting: Vite's server once `configureServer` begins (even if a Vite hook
 fails before the server is returned), registered plugin shutdown hooks and disposers, and
 instrumentation. This includes failures in `configureServer`, its returned post hook, and
@@ -225,13 +225,13 @@ still available; a failed error hook does not prevent cleanup or replace the sta
 | `runtime.start`     | Once when the runtime manager starts.                        | Nothing.                                                         |
 | `runtime.endpoints` | On an exact application-relative path owned by the plugin.   | A Web `Response`.                                                |
 | `runtime.context`   | At the start of every request.                               | A plain object merged into typed request `ctx`.                  |
-| `runtime.before`    | Before Farm invokes the matched handler.                     | A replacement `Request`, a short-circuit `Response`, or nothing. |
+| `runtime.before`    | Before Farm.js invokes the matched handler.                  | A replacement `Request`, a short-circuit `Response`, or nothing. |
 | `runtime.after`     | After a handler or short circuit produces a response.        | A replacement `Response` or nothing.                             |
 | `runtime.error`     | When runtime context, before, handler, or after work throws. | Nothing.                                                         |
 | `runtime.close`     | During graceful shutdown in long-running Node output.        | Nothing.                                                         |
 
 Runtime request hooks apply to page, API, server-action, integration, docs, asset, and general
-requests, including Farm's built-in endpoints (`/.well-known/farmjs.json`, the API and AI catalogs,
+requests, including Farm.js's built-in endpoints (`/.well-known/farmjs.json`, the API and AI catalogs,
 `/mcp`, `llms.txt`, `sitemap.xml`, Markdown mirrors, and OpenAPI routes), in development and
 production. Use `runtime.endpoints` when a plugin owns a small exact URL and should not make unrelated
 static pages dynamic. Endpoint paths are application-relative, automatically honor `basePath`, and
@@ -251,7 +251,7 @@ inside the current request; they do not create another plugin request lifecycle.
 | `ctx`         | Before, after, error                    | Read-only merge of all plugin request-context results.                  |
 | `req`         | Endpoint, context, before, after, error | Mutable request store shared with middleware and server rendering.      |
 | `kind`        | Runtime request hooks                   | Request category such as `endpoint`, `page`, `api`, or `action`.        |
-| `route`       | Runtime request hooks                   | Matched pathname, route pattern, and params when Farm has them.         |
+| `route`       | Runtime request hooks                   | Matched pathname, route pattern, and params when Farm.js has them.      |
 | `path`        | Endpoint                                | Normalized application-relative endpoint path registered by the plugin. |
 | `signal`      | Runtime request hooks                   | Abort signal for cancelled or disconnected requests.                    |
 | `waitUntil()` | Runtime request hooks                   | Registers non-blocking work with hosts that support background tasks.   |
@@ -262,12 +262,12 @@ is an `asset` request whose `route.pattern` is the metadata route's, in developm
 
 ### Router hooks
 
-| Hook                | Purpose                                                                   |
-| ------------------- | ------------------------------------------------------------------------- |
-| `router.discovered` | Observe each page, layout, middleware, or API route as Farm discovers it. |
-| `router.generated`  | Inspect the completed page/layout route summary.                          |
-| `router.before`     | Observe a pathname and method before page-route matching.                 |
-| `router.after`      | Inspect the match result, params, route pattern, and layouts.             |
+| Hook                | Purpose                                                                      |
+| ------------------- | ---------------------------------------------------------------------------- |
+| `router.discovered` | Observe each page, layout, middleware, or API route as Farm.js discovers it. |
+| `router.generated`  | Inspect the completed page/layout route summary.                             |
+| `router.before`     | Observe a pathname and method before page-route matching.                    |
+| `router.after`      | Inspect the match result, params, route pattern, and layouts.                |
 
 Router hooks are useful for diagnostics, conventions, manifests, and instrumentation. They should not silently replace application authorization or handler-level validation.
 
@@ -278,7 +278,7 @@ Router hooks are useful for diagnostics, conventions, manifests, and instrumenta
 | `render.before` | Observe the matched page before rendering starts. | Nothing.                     |
 | `render.html`   | Inspect or transform the completed HTML document. | Replacement HTML or nothing. |
 
-Adding `render.html` requires Farm to buffer the final document. Prefer `render.before` when observation is enough and preserving streaming matters.
+Adding `render.html` requires Farm.js to buffer the final document. Prefer `render.before` when observation is enough and preserving streaming matters.
 
 Render hooks run for every page request, in development and production: a request a page route
 matches, or a `GET` or `HEAD` request that no API route, integration route, docs page, or app
@@ -286,11 +286,11 @@ metadata route (`sitemap.ts`, `robots.ts`, `manifest.ts`, a metadata image) answ
 config redirect, a route-file `redirect()` from `defineRoutes`, a config rewrite (once, for the URL
 as requested, not again for its destination), the generated `llms.txt`, `sitemap.xml`, and
 `robots.txt`, the app manifest, a Markdown mirror (and the page it reads), and the not-found page.
-`render.before` runs before Farm resolves the request, so the response may be a redirect or a text
+`render.before` runs before Farm.js resolves the request, so the response may be a redirect or a text
 file rather than a rendered page. Its `routePattern` and `params` describe the page route the
 requested URL matches; `routePattern` is `null` when none does, so check it before doing page-only
 work. The router and render hooks describe the requested URL even when a `runtime.before` hook
-returns a replacement `Request`; Farm routes and renders the replacement, and `runtime.after` sees
+returns a replacement `Request`; Farm.js routes and renders the replacement, and `runtime.after` sees
 it. Render hooks do not run when a `runtime.before` hook answers the request, and `render.html` sees
 only HTML responses. The React Server Components pipeline does not run render hooks yet; see
 [Server rendering](/docs/server-rendering#react-server-components).
@@ -314,7 +314,7 @@ Development hooks do not run as part of the deployed request lifecycle.
 
 ## Client lifecycle
 
-The optional `client` property keeps browser behavior under the same plugin identity and ordering as its server hooks. Farm extracts the known lifecycle hooks into its generated browser runtime without copying the server plugin, server setup state, or private environment values.
+The optional `client` property keeps browser behavior under the same plugin identity and ordering as its server hooks. Farm.js extracts the known lifecycle hooks into its generated browser runtime without copying the server plugin, server setup state, or private environment values.
 
 ```ts
 client: {
@@ -332,25 +332,25 @@ client: {
 },
 ```
 
-Farm runs `client.setup` once, surrounds initial hydration, emits navigation phases from the active router, isolates hook failures, aborts superseded navigation sessions, and closes plugins during page hide or HMR disposal.
+Farm.js runs `client.setup` once, surrounds initial hydration, emits navigation phases from the active router, isolates hook failures, aborts superseded navigation sessions, and closes plugins during page hide or HMR disposal.
 
 Only JSON-safe values in `client.public` enter the browser bundle. Server setup state, request context, and private environment values never cross this boundary. See [Client Plugins](/docs/plugins/client) for the complete interface and security model.
 
 ## Runtime flow
 
-For each application request, Farm runs the runtime hooks in this order:
+For each application request, Farm.js runs the runtime hooks in this order:
 
 1. An exact `runtime.endpoints` match runs before ordinary request context and routing.
 2. Otherwise, every `runtime.context` creates request-local values.
 3. Every `runtime.before` runs in plugin order, before app
    [middleware](/docs/middleware). A `Response` returned here skips middleware.
-4. App middleware runs, then Farm calls the page, API route, or integration handler.
+4. App middleware runs, then Farm.js calls the page, API route, or integration handler.
    Integration routes answer before app middleware. A path under the API base path that no route
-   matches gets Farm's JSON 404 here.
+   matches gets Farm.js's JSON 404 here.
 5. Every `runtime.after` can transform the response, including an endpoint response and a
    response app middleware answered with.
 6. `runtime.error` observes an error if any preceding phase throws. When an API or integration
-   route throws, `runtime.error` observes the throw, Farm answers `500`, and every
+   route throws, `runtime.error` observes the throw, Farm.js answers `500`, and every
    `runtime.after` still sees that response. A throw from `runtime.context`, `runtime.before`, or
    `runtime.after` skips the remaining `runtime.after` hooks and fails the request with a `500`:
    the JSON body `{"error":"Internal Server Error"}` under the API base path or in a
@@ -391,7 +391,7 @@ There are three different kinds of plugin data:
 | `ctx`   | One request    | Typed values returned by `runtime.context`.                                             |
 | `req`   | One request    | A shared key/value store for plugins, middleware, integrations, and optional page data. |
 
-Farm merges all `runtime.context` results before running `runtime.before`. Context keys must be unique; Farm throws and names both plugins when two plugins return the same key.
+Farm.js merges all `runtime.context` results before running `runtime.before`. Context keys must be unique; Farm.js throws and names both plugins when two plugins return the same key.
 
 `ctx` remains server-only. To expose a safe value to a page, write it to `req` explicitly:
 
@@ -408,7 +408,7 @@ runtime: {
 },
 ```
 
-Only values marked `exposeToPage: true` appear in `props.context?.data`. Farm preserves the request store when a plugin returns a transformed `Request`, buffers a request body, or clones a request for production dispatch. Private values stay private; these replacements do not expose them to page props or another request.
+Only values marked `exposeToPage: true` appear in `props.context?.data`. Farm.js preserves the request store when a plugin returns a transformed `Request`, buffers a request body, or clones a request for production dispatch. Private values stay private; these replacements do not expose them to page props or another request.
 
 ## Ordering
 
@@ -420,7 +420,7 @@ definePlugin({ name: "metrics" });
 definePlugin({ name: "response-reporting", enforce: "post" });
 ```
 
-Farm runs `pre` plugins first, normal plugins second, and `post` plugins last. Hooks that transform a shared value run serially in that order.
+Farm.js runs `pre` plugins first, normal plugins second, and `post` plugins last. Hooks that transform a shared value run serially in that order.
 
 ## Plugin or integration
 
@@ -432,7 +432,7 @@ Farm runs `pre` plugins first, normal plugins second, and `post` plugins last. H
 
 ## How the ecosystem composes
 
-Plugins can be local to one repository, published as packages, bundled by a [Farm layer](/docs/layers), or contributed internally by an integration. They all enter the same ordered lifecycle.
+Plugins can be local to one repository, published as packages, bundled by a [Farm.js layer](/docs/layers), or contributed internally by an integration. They all enter the same ordered lifecycle.
 
 ```ts
 import { defineConfig } from "@farm.js/core";
@@ -453,7 +453,7 @@ Each plugin owns its private `state`. At runtime, `ctx` is the read-only aggrega
 
 ## Built-in plugins
 
-Farm includes plugins for logging, compression, redirects, rewrites, headers, and environment helpers. Register them from `@farm.js/core/plugin/server`.
+Farm.js includes plugins for logging, compression, redirects, rewrites, headers, and environment helpers. Register them from `@farm.js/core/plugin/server`.
 
 The production compression plugin negotiates Brotli or gzip from `Accept-Encoding`, streams the
 encoded response body, adds `Vary: Accept-Encoding`, and removes the identity `Content-Length`.
@@ -478,7 +478,7 @@ that should be compressed.
 
 ### Request logging
 
-`createLoggerPlugin` writes one line per request through the portable `runtime.after` hook, so it behaves the same in development, Node output, and edge runtimes. The development server already prints its own `[FARM]` line for every request, so Farm does not register the logger for you; add it when you want structured output, redaction, or sampling.
+`createLoggerPlugin` writes one line per request through the portable `runtime.after` hook, so it behaves the same in development, Node output, and edge runtimes. The development server already prints its own `[FARM]` line for every request, so Farm.js does not register the logger for you; add it when you want structured output, redaction, or sampling.
 
 ```ts
 import { defineConfig } from "@farm.js/core";
@@ -508,7 +508,7 @@ The `beforeRequest` and `afterResponse` callback options still work as deprecate
 
 ## Legacy hooks
 
-Existing flat hooks such as `beforeRequest`, `afterResponse`, `beforeApiHandler`, `afterRender`, `beforeBundle`, and `shutdown` remain supported. They are deprecated where a structured equivalent exists. New plugins should use the grouped interface; do not define both versions of the same phase in one plugin because Farm will run both.
+Existing flat hooks such as `beforeRequest`, `afterResponse`, `beforeApiHandler`, `afterRender`, `beforeBundle`, and `shutdown` remain supported. They are deprecated where a structured equivalent exists. New plugins should use the grouped interface; do not define both versions of the same phase in one plugin because Farm.js will run both.
 
 The Node-specific `beforeRequest` and `afterResponse` hooks remain available as compatibility escape hatches. Prefer `runtime.before` and `runtime.after` for portable plugins.
 

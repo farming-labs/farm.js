@@ -401,9 +401,9 @@ function ProductionSitesTable({ sites }: { sites: ProductionSite[] }) {
         </span>
       </header>
       <p className="border-b border-white/10 px-4 py-2.5 text-xs text-white/45">
-        Current check-ins are stored only after Farm retrieves framework metadata from the claimed
-        website itself. Legacy rows created before origin attestation remain unverified until a
-        current deployment attests them or the retention window removes them.
+        Current check-ins are stored only after Farm.js retrieves framework metadata from the
+        claimed website itself. Legacy rows created before origin attestation remain unverified
+        until a current deployment attests them or the retention window removes them.
       </p>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[900px] text-left">
@@ -557,7 +557,7 @@ export default async function TelemetryPage({ searchParams }: TelemetryPageProps
                 Farm.js telemetry
               </h1>
               <p className="mt-3 max-w-2xl text-sm text-white/50">
-                Coarse, anonymous CLI signals plus public origins automatically detected by Farm
+                Coarse, anonymous CLI signals plus public origins automatically detected by Farm.js
                 production server runtimes. No request paths, repositories, source, credentials,
                 visitor identities, IP addresses, or user-agent strings are stored.
               </p>
@@ -612,7 +612,7 @@ export default async function TelemetryPage({ searchParams }: TelemetryPageProps
           <GroupTable title="Event types" rows={data.eventTypes} />
           <GroupTable title="CLI packages" rows={data.packages} />
           <GroupTable title="CLI commands" rows={data.commands} />
-          <GroupTable title="Farm versions" rows={data.versions} />
+          <GroupTable title="Farm.js versions" rows={data.versions} />
           <GroupTable title="Starter templates" rows={data.templates} />
           <GroupTable title="Renderers" rows={data.renderers} />
           <GroupTable title="Package managers" rows={data.packageManagers} />

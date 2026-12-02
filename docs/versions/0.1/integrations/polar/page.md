@@ -38,14 +38,14 @@ export const integrations = {
 
 `POLAR_WEBHOOK_SECRET` is read from the environment when webhook routes are configured.
 
-With no `instance`, Farm constructs the Polar SDK from `accessToken` and `server`. The token can be
+With no `instance`, Farm.js constructs the Polar SDK from `accessToken` and `server`. The token can be
 passed directly or read from `POLAR_ACCESS_TOKEN`.
 
 ## Choose SDK ownership
 
-### Let Farm construct Polar
+### Let Farm.js construct Polar
 
-Use the config-first example above for the common path. Farm owns SDK construction, while the
+Use the config-first example above for the common path. Farm.js owns SDK construction, while the
 application still supplies billing ownership, products, meters, routes, and webhook behavior.
 
 ### Provide an application-owned instance
@@ -68,7 +68,7 @@ export const billing = polar({
 });
 ```
 
-Farm uses the supplied SDK directly, so the integration does not require `accessToken`. `server`
+Farm.js uses the supplied SDK directly, so the integration does not require `accessToken`. `server`
 still describes the integration environment and defaults from `POLAR_SERVER`. When both an instance
 and token are supplied, the instance wins.
 
@@ -86,7 +86,7 @@ const checkout = await api.billing.checkout.post({
 });
 ```
 
-Billing state lives in Polar: the routes read it through the Polar API, and Farm stores no billing
+Billing state lives in Polar: the routes read it through the Polar API, and Farm.js stores no billing
 records of its own. Webhooks verify each event and hand it to your `onEvent` handler, which is the
 place to update any records your app keeps.
 
@@ -144,7 +144,7 @@ Polar's webhooks on your own domain, use `component("@convex-dev/polar", { webho
 
 ## When Polar is a good fit
 
-Polar works especially well when the product is developer-facing, open-source, sponsor-backed, or selling digital access. The Farm integration keeps the same caller shape as other billing providers, so moving between Stripe, Autumn, and Polar does not force your app UI to learn a new local API style.
+Polar works especially well when the product is developer-facing, open-source, sponsor-backed, or selling digital access. The Farm.js integration keeps the same caller shape as other billing providers, so moving between Stripe, Autumn, and Polar does not force your app UI to learn a new local API style.
 
 ## Production notes
 

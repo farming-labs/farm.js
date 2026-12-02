@@ -1,14 +1,14 @@
 ---
 title: "Better Auth Integration"
-description: "Mount a Better Auth instance in Farm and use its native client, database adapter, methods, and plugins."
+description: "Mount a Better Auth instance in Farm.js and use its native client, database adapter, methods, and plugins."
 section: "Integrations"
 ---
 
 # Better Auth Integration
 
-Most applications should begin with [Farm Auth](/docs/0.1/auth), which reduces email/password auth to `auth: true` and supplies Farm-owned server helpers and React APIs.
+Most applications should begin with [Farm.js Auth](/docs/0.1/auth), which reduces email/password auth to `auth: true` and supplies Farm.js-owned server helpers and React APIs.
 
-This lower-level integration remains the supported extension path when the app needs raw Better Auth plugins, adapters, providers, callbacks, or instance APIs. It is not deprecated by built-in auth. Farm mounts the handler, while the application owns the Better Auth configuration and Better Auth remains the source of truth for the auth API.
+This lower-level integration remains the supported extension path when the app needs raw Better Auth plugins, adapters, providers, callbacks, or instance APIs. It is not deprecated by built-in auth. Farm.js mounts the handler, while the application owns the Better Auth configuration and Better Auth remains the source of truth for the auth API.
 
 Use either top-level `auth` or `integrations.auth`, not both. They are alternative owners of the same auth catch-all route.
 
@@ -16,12 +16,12 @@ For a complete application-owned example, use the [Farm.js Better Auth Starter](
 
 ## SDK ownership
 
-Better Auth is application-owned only. Farm cannot construct it from a small credential set because
+Better Auth is application-owned only. Farm.js cannot construct it from a small credential set because
 the database, adapters, providers, plugins, callbacks, migrations, and cookie behavior are part of
 the application's auth design. Create the Better Auth object in application code and pass it through
-`instance`; Farm owns only catch-all route mounting and integration logging.
+`instance`; Farm.js owns only catch-all route mounting and integration logging.
 
-For a Farm-constructed alternative, use top-level [Farm Auth](/docs/0.1/auth). Do not configure both
+For a Farm.js-constructed alternative, use top-level [Farm.js Auth](/docs/0.1/auth). Do not configure both
 ownership models in the same application.
 
 ## Add Better Auth
@@ -60,7 +60,7 @@ await migrations.runMigrations();
 
 The generated SQLite setup is designed to work immediately in local development. Configure a
 persistent production database, managed migrations, social providers, plugins, and callbacks
-before deploying. These settings remain in Better Auth rather than being duplicated in Farm
+before deploying. These settings remain in Better Auth rather than being duplicated in Farm.js
 config.
 
 ## Register it
@@ -81,7 +81,7 @@ export const appIntegrations = {
 The direct `@farm.js/better-auth` package import is what `farm add integration better-auth` writes.
 The `@farm.js/integrations/better-auth` compatibility export remains supported for existing apps.
 
-Farm mounts the instance handler for both methods:
+Farm.js mounts the instance handler for both methods:
 
 ```text
 GET  /api/auth/[...auth]
@@ -113,7 +113,7 @@ export const authClient = createAuthClient({
 });
 ```
 
-An empty `baseURL` keeps browser calls on the current Farm origin.
+An empty `baseURL` keeps browser calls on the current Farm.js origin.
 
 ## Use Better Auth
 
@@ -129,17 +129,17 @@ const session = await authClient.getSession();
 await authClient.signOut();
 ```
 
-The available methods and response types come from Better Auth and its plugins. Farm does not generate a parallel `api.auth` caller tree for the catch-all handler.
+The available methods and response types come from Better Auth and its plugins. Farm.js does not generate a parallel `api.auth` caller tree for the catch-all handler.
 
 ## Protect application routes
 
-`betterAuth(...)` does not accept `protectedRoutes`. Read the session with Better Auth in server code or call the instance from [Farm middleware](/docs/0.1/middleware), then apply your app's authorization rules.
+`betterAuth(...)` does not accept `protectedRoutes`. Read the session with Better Auth in server code or call the instance from [Farm.js middleware](/docs/0.1/middleware), then apply your app's authorization rules.
 
 For client-only guards, wait for `authClient.getSession()` before rendering private data, but keep sensitive authorization on the server.
 
-## What Farm owns
+## What Farm.js owns
 
-| Farm                                              | Better Auth                                                  |
+| Farm.js                                              | Better Auth                                                  |
 | ------------------------------------------------- | ------------------------------------------------------------ |
 | Registers the integration in `farm.config.ts`.    | Defines users, accounts, sessions, and verification records. |
 | Mounts `GET` and `POST` on `/api/auth/[...auth]`. | Routes each auth action inside the catch-all handler.        |
@@ -158,7 +158,7 @@ your domain and server-rendered pages can read the session. See
 | Option     | Required | Use                                                    |
 | ---------- | -------- | ------------------------------------------------------ |
 | `instance` | Yes      | Better Auth instance with a `handler(request)` method. |
-| `log`      | No       | Farm integration lifecycle and route logger.           |
+| `log`      | No       | Farm.js integration lifecycle and route logger.           |
 
 ## Production checklist
 

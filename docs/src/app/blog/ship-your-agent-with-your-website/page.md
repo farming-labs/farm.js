@@ -15,7 +15,7 @@ The usual setup is a second app. The agent gets its own service, its own databas
 
 **An agent is one more caller of your app. It should call the functions your pages call, pass the same auth check, and ship in the same build.**
 
-In Farm that is a file in `src/agents`, the agent integration, and the `mcp` config from [the last post](/blog/server-functions-as-mcp-tools). This post builds one refund that three callers share: a page, an MCP client, and a durable agent run. Every output below comes from a production build of this code, served with `farm build --preset node-server`.
+In Farm.js that is a file in `src/agents`, the agent integration, and the `mcp` config from [the last post](/blog/server-functions-as-mcp-tools). This post builds one refund that three callers share: a page, an MCP client, and a durable agent run. Every output below comes from a production build of this code, served with `farm build --preset node-server`.
 
 <span id="two-apps-drift" className="blog-heading-anchor" />
 
@@ -79,16 +79,15 @@ export const refundOrder = createServerFn({
 });
 ```
 
-The agent imports `refundOrder` the way any server code would:
+The agent imports both the way any server code would:
 
 ```ts
 // src/agents/refund.ts
 import { defineAgent } from "agent-unit";
-import { findOrder } from "../lib/orders";
-import { refundOrder } from "../features/orders/server";
+import { lookupOrder, refundOrder } from "../features/orders/server";
 
 export default defineAgent(async (input: { orderId: string }, run) => {
-  const order = await run.step("look up order", () => findOrder(input.orderId));
+  const order = await run.step("look up order", () => lookupOrder({ orderId: input.orderId }));
   const { approved } = await run.interrupt<{ approved: boolean }>("approve-refund", order);
   if (!approved) return { refunded: false };
   return run.step("refund", () => refundOrder({ orderId: input.orderId }));
@@ -264,11 +263,10 @@ A refund nobody answers shouldn't wait forever. Give the interrupt a `timeout` a
 // src/agents/refund.ts
 import { defineAgent } from "agent-unit";
 import { InterruptTimeoutError } from "agent-unit/runtime";
-import { findOrder } from "../lib/orders";
-import { refundOrder } from "../features/orders/server";
+import { lookupOrder, refundOrder } from "../features/orders/server";
 
 export default defineAgent(async (input: { orderId: string }, run) => {
-  const order = await run.step("look up order", () => findOrder(input.orderId));
+  const order = await run.step("look up order", () => lookupOrder({ orderId: input.orderId }));
   const { approved } = await run
     .interrupt<{ approved: boolean }>("approve-refund", order, { timeout: "24h" })
     .catch((error) => {

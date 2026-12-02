@@ -6,9 +6,9 @@ section: "Integrations"
 
 # Integrations
 
-Integrations are the Farm layer for connecting product services to your app. A payment provider, auth system, email service, job runner, API-key platform, UI registry, or internal company SDK can register everything it owns in one place: route handlers, typed client/server callers, request middleware, React providers, database schemas, lifecycle hooks, and runtime logs.
+Integrations are the Farm.js layer for connecting product services to your app. A payment provider, auth system, email service, job runner, API-key platform, UI registry, or internal company SDK can register everything it owns in one place: route handlers, typed client/server callers, request middleware, React providers, database schemas, lifecycle hooks, and runtime logs.
 
-Farm treats every integration as a small server plugin. That means an integration can participate in framework startup and shutdown, own HTTP routes, and still expose a compact typed API to the rest of the app.
+Farm.js treats every integration as a small server plugin. That means an integration can participate in framework startup and shutdown, own HTTP routes, and still expose a compact typed API to the rest of the app.
 
 A plugin extends framework behavior; an integration owns a configured service capability, such
 as its SDK client, lifecycle, models, or providers. They can share route machinery without being
@@ -16,14 +16,14 @@ the same public contract. Their API routes can be consumed through one [shared A
 
 ## Import the dedicated adapter package
 
-New applications should import each Farm adapter from its dedicated package, such as
+New applications should import each Farm.js adapter from its dedicated package, such as
 `@farm.js/stripe`, `@farm.js/clerk`, or `@farm.js/jobs`. These are the same packages installed by
 `farm add integration` and used by the generated starter files.
 
 The older `@farm.js/integrations/*` paths are compatibility re-exports for existing applications.
 They are not a separate ownership model, and new documentation does not use them.
 
-A Farm adapter function such as `stripe(...)` registers routes, typed callers, webhooks, and
+A Farm.js adapter function such as `stripe(...)` registers routes, typed callers, webhooks, and
 integration lifecycle behavior. It is not the Stripe SDK instance. When the application supplies
 `instance`, the adapter uses that exact object instead of constructing another provider client.
 
@@ -68,9 +68,9 @@ The object key is the application namespace. Registering Stripe as `billing` exp
 ## Own the provider instance in application code
 
 When an integration uses an in-process vendor SDK, pass a configured client through `instance`.
-Farm uses that exact object and does not create a second client. This lets the application control
+Farm.js uses that exact object and does not create a second client. This lets the application control
 SDK versions, transports, retries, telemetry, test doubles, and provider-specific options without
-waiting for the Farm adapter to expose every constructor option.
+waiting for the Farm.js adapter to expose every constructor option.
 
 **src/lib/stripe-client.ts**
 
@@ -94,29 +94,29 @@ export const billing = stripe({
 });
 ```
 
-The vendor SDK comes from the vendor package, while the Farm adapter comes from the dedicated Farm
+The vendor SDK comes from the vendor package, while the Farm.js adapter comes from the dedicated Farm.js
 package. Keep the provider client in server-only application code and reuse it wherever direct SDK
-access is needed. The adapter still owns Farm-specific configuration such as webhook routes,
+access is needed. The adapter still owns Farm.js-specific configuration such as webhook routes,
 product metadata, billing ownership, and typed callers.
 
 Credential-based construction and instance injection are both supported. When `instance` is
 omitted, an adapter such as `@farm.js/stripe` can construct its default SDK client from `secretKey`
 or the matching environment variable. When both are supplied, `instance` wins. The injected object
-must still implement the SDK methods the Farm adapter calls; a vendor breaking those methods can
+must still implement the SDK methods the Farm.js adapter calls; a vendor breaking those methods can
 still require an adapter update.
 
 | Integration kind                             | Application ownership boundary                                                                                                           |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | Stripe, Autumn, Polar, Resend, Clerk, WorkOS | `instance`: a vendor SDK object constructed in application code.                                                                         |
-| Auth.js and Better Auth                      | `instance`: the application-owned auth object. These adapters have no Farm-constructed fallback.                                         |
-| Auth0                                        | `instance`: a compatible application middleware adapter, not the Auth0 SDK. It replaces Farm's built-in route flow.                      |
+| Auth.js and Better Auth                      | `instance`: the application-owned auth object. These adapters have no Farm.js-constructed fallback.                                         |
+| Auth0                                        | `instance`: a compatible application middleware adapter, not the Auth0 SDK. It replaces Farm.js's built-in route flow.                      |
 | Unkey                                        | `instance`: an application-owned `UnkeyClient`; `createUnkeyClient` is an optional convenience constructor.                              |
 | Convex                                       | `provider`: an application-owned provider component. `readConvexReactClient(url)` shares one browser client per deployment.              |
-| Supabase SSR                                 | `instance`: a request-scoped factory that receives Farm's cookie-aware client options. Never share one SSR auth client between requests. |
+| Supabase SSR                                 | `instance`: a request-scoped factory that receives Farm.js's cookie-aware client options. Never share one SSR auth client between requests. |
 | AI                                           | `model` plus optional AI SDK function overrides. The model is already the injected provider object.                                      |
-| Trigger.dev and Inngest jobs                 | `runtime: trigger(...)` or `runtime: inngest(...)`. Farm talks to the selected external runtime and does not construct its SDK.          |
-| Jobs that run in the app                     | `runtime: local()`, or your own `defineJobsRuntime(...)`. `local()` runs tasks in the app and keeps runs in Farm storage.                |
-| Eve and Cloudflare Agents                    | `origin` for an external runtime, or Farm's managed development process. Agent SDKs remain application-owned.                            |
+| Trigger.dev and Inngest jobs                 | `runtime: trigger(...)` or `runtime: inngest(...)`. Farm.js talks to the selected external runtime and does not construct its SDK.          |
+| Jobs that run in the app                     | `runtime: local()`, or your own `defineJobsRuntime(...)`. `local()` runs tasks in the app and keeps runs in Farm.js storage.                |
+| Eve and Cloudflare Agents                    | `origin` for an external runtime, or Farm.js's managed development process. Agent SDKs remain application-owned.                            |
 
 Provider pages show the exact constructor and any integration-owned options that are still required.
 
@@ -141,7 +141,7 @@ Here `billing` is the integration defined in the [custom integration guide](/doc
 TypeScript description of that object: `typeof` does not create another integration, and
 `as const` preserves its literal types rather than freezing it at runtime.
 
-Register that object with Farm once:
+Register that object with Farm.js once:
 
 **farm.config.ts**
 
@@ -154,7 +154,7 @@ export default defineConfig({
 });
 ```
 
-This is where Farm registers the integrations and their routes. Keep provider instances and
+This is where Farm.js registers the integrations and their routes. Keep provider instances and
 credentials in the server-only registry. Next, create callers for those already-configured
 services in the shared module; this does not create new provider instances:
 
@@ -192,7 +192,7 @@ integration registry's type; the configured registry supplies integration metada
 No second `createIntegrations()` call is needed.
 
 Shared setup does not unify result or transport behavior: integrations retain `{ data, error }`
-results and server-side HTTP fallback, while app-route `api` calls require a Farm request and
+results and server-side HTTP fallback, while app-route `api` calls require a Farm.js request and
 return `{ data, error, key }` without HTTP fallback. See [Integration callers](/docs/0.1/api-client#integration-callers)
 for the full contract.
 
@@ -272,16 +272,16 @@ different authoring needs; you normally do not define all three.
 | HTTP field  | Handles requests? | Produces typed callers?                    | Use it when                                                                                                                             |
 | ----------- | ----------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `routes`    | Yes               | Yes, when entries use `integrationRoute.*` | The integration owns the handlers and a flat array or route factory is easiest to read. This is the recommended default.                |
-| `endpoints` | Yes               | Yes, when entries use `endpoint.*`         | The integration owns the handlers, but a nested object makes a large set of routes easier to organize. Farm flattens it into `routes`.  |
+| `endpoints` | Yes               | Yes, when entries use `endpoint.*`         | The integration owns the handlers, but a nested object makes a large set of routes easier to organize. Farm.js flattens it into `routes`.  |
 | `api`       | No                | Yes                                        | The HTTP handlers already exist elsewhere, or you deliberately need a custom caller tree. It is a caller contract, not a route handler. |
 
-For typed `routes` and `endpoints`, Farm derives the caller tree from each URL. For example,
+For typed `routes` and `endpoints`, Farm.js derives the caller tree from each URL. For example,
 `/api/billing/checkout` becomes `api.billing.checkout.post(...)` after the integration is registered
 as `billing`. The object keys inside `endpoints` only organize the source code; they do not rename
 the derived caller.
 
 Plain route objects still mount handlers, but they do not carry typed caller metadata. Use
-`integrationRoute.*` or the `endpoint.*` factory when you want Farm to infer request and response
+`integrationRoute.*` or the `endpoint.*` factory when you want Farm.js to infer request and response
 types for `api` and `apiClient`.
 
 An explicit `api` field replaces that derived caller tree for the integration. It does not mount an
@@ -306,7 +306,7 @@ Other integration fields are independent of that HTTP choice:
 | `ready`               | Post-start work once the app is ready.                                                              |
 | `dispose`             | Shutdown cleanup.                                                                                   |
 | `log`                 | Runtime events for registration, request start, request end, request error, and lifecycle messages. |
-| `plugins`             | Extra Farm plugins that ship with the integration.                                                  |
+| `plugins`             | Extra Farm.js plugins that ship with the integration.                                                  |
 | `documentNavigations` | Route matchers that tell docs/navigation systems where the integration owns pages.                  |
 
 ## Route ownership
@@ -349,7 +349,7 @@ export const localDemo = defineIntegration({
 });
 ```
 
-Farm validates the body and query before route middleware, `before` hooks, or the handler run. Invalid input returns a `400` response with validation issues that name the `path` and `code` but not the validator's message, except refinement messages you write (`code: "custom"`) and type mismatches (`code: "invalid_type"`).
+Farm.js validates the body and query before route middleware, `before` hooks, or the handler run. Invalid input returns a `400` response with validation issues that name the `path` and `code` but not the validator's message, except refinement messages you write (`code: "custom"`) and type mismatches (`code: "invalid_type"`).
 
 ## Caller shape
 
@@ -412,11 +412,11 @@ export async function loadMessage() {
 }
 ```
 
-On the server, Farm first tries to dispatch to the registered integration runtime directly. If no runtime is available, it falls back to `fetch` with forwarded request headers.
+On the server, Farm.js first tries to dispatch to the registered integration runtime directly. If no runtime is available, it falls back to `fetch` with forwarded request headers.
 
 ## Agent runtimes
 
-Agent integrations connect a provider runtime to the Farm lifecycle without replacing that provider's SDK. Farm starts the runtime beside the app in development, owns its same-origin route prefixes, and composes supported production output. The client still uses the provider-native hooks and typed RPC APIs.
+Agent integrations connect a provider runtime to the Farm.js lifecycle without replacing that provider's SDK. Farm.js starts the runtime beside the app in development, owns its same-origin route prefixes, and composes supported production output. The client still uses the provider-native hooks and typed RPC APIs.
 
 ```ts
 import { defineConfig } from "@farm.js/core";
@@ -431,7 +431,7 @@ export default defineConfig({
 
 `agent` is a conventional namespace, not a reserved key. Agent runtime routes do not generate `api` or `apiClient` callers because streaming and WebSocket protocols are handled by the provider SDK.
 
-| Runtime                                          | Farm manages                                                                                             | Application uses                                                        |
+| Runtime                                          | Farm.js manages                                                                                             | Application uses                                                        |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | [Durable agents](/docs/0.1/integrations/agent)       | Agents in `src/agents` on agent-unit's engine: dev serving, build into every target, sweep and storage.  | `defineAgent` or a framework's agent, and `agent-unit/client`.          |
 | [Eve](/docs/0.1/integrations/eve)                    | Eve development process, `/eve` and workflow routes, Vercel build composition.                           | `agent/` files and `useEveAgent()`.                                     |
@@ -463,14 +463,14 @@ The existing separate factories and explicit-source overloads accept the same op
 
 Custom header precedence, lowest to highest, is: forwarded server request headers, instance
 defaults, operation-definition headers, then per-call `headers`. Overrides are case-insensitive;
-per-call headers remain plain objects. Farm still controls protocol/body headers, such as its
+per-call headers remain plain objects. Farm.js still controls protocol/body headers, such as its
 integration marker and JSON/form encoding. Resolver failures return `{ data: null, error }`
 without dispatching or fetching.
 
 The second, server-options argument to `createIntegrations` can provide a different `headers`
 resolver for `api`; it replaces the first argument's header defaults rather than merging them.
 Keep any server-only version in a server-only module. A function or the server-options argument
-does not itself hide secrets from a browser bundle. For ordinary session cookies, retain Farm's
+does not itself hide secrets from a browser bundle. For ordinary session cookies, retain Farm.js's
 existing request forwarding and browser credential behavior instead of copying secrets into
 shared defaults. The example's English server default overrides a forwarded language; omit that
 default if the incoming request should decide it.
@@ -494,7 +494,7 @@ const { error } = await pending;
 
 The deadline includes header resolution, HTTP or local dispatch, and response decoding.
 `0` disables it; use an integer between `0` and `2147483647`. Cancellation returns the normal
-`{ data: null, error }` result. Farm deadlines produce an error named `TimeoutError`; ordinary
+`{ data: null, error }` result. Farm.js deadlines produce an error named `TimeoutError`; ordinary
 `controller.abort()` produces `AbortError`. A custom abort reason is normalized to an error.
 
 Direct server handlers receive the combined per-call and incoming request signal on their
@@ -508,7 +508,7 @@ is returned; use the signal to cancel subsequent HTTP body consumption.
 `createIntegrations<AppIntegrations>({ fetch: customFetch })` accepts the same fetch-compatible
 function as [`createApiClients`](/docs/0.1/api-client#custom-http-transport). Both HTTP callers and
 the server HTTP fallback use it; registered local integration handlers still dispatch directly.
-Farm supplies the resolved URL and `RequestInit`, including the cancellation signal.
+Farm.js supplies the resolved URL and `RequestInit`, including the cancellation signal.
 
 The separate server-options argument can replace `fetch` for `api`, and the existing
 integration-only factories accept it too. With combined route/integration callers, shared
@@ -574,7 +574,7 @@ The route reads that value from `ctx.data`. Browser-provided data is client cont
 | Auth      | Better Auth, Auth.js, Clerk, Auth0, WorkOS, and Supabase expose routes, providers, session helpers, and auth middleware. |
 | Messaging | Resend sends transactional mail, previews templates, and receives provider webhooks.                                     |
 | Workflows | Trigger.dev and Inngest expose trigger, schedule, batch, status, and cancel APIs.                                        |
-| Agents    | Eve and Cloudflare Agents run beside Farm in development and compose with supported deployment targets.                  |
+| Agents    | Eve and Cloudflare Agents run beside Farm.js in development and compose with supported deployment targets.                  |
 | API Keys  | Unkey can create, verify, revoke, update, and delete customer or service keys.                                           |
 | Interface | UI registry entries scaffold shadcn-style integration screens when `--ui` is enabled.                                    |
 | Database  | Integration schemas give database-backed integrations a provider-neutral `ctx.args.db`.                                  |

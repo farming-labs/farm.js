@@ -57,7 +57,7 @@ export const launchSections = [
   ["browser-tools-with-webmcp", "Browser WebMCP"],
   ["bring-your-agent-framework", "Agent frameworks"],
   ["agent-infrastructure", "Agent infrastructure"],
-  ["built-with-farm-viby", "Built with Farm: Viby"],
+  ["built-with-farm-viby", "Built with Farm.js: Viby", "Built with Farm.js: Viby"],
   ["deploy-where-you-already-are", "Deployment"],
   ["how-we-earned-stable", "Earning stable"],
   ["try-it", "Try it"],
@@ -91,7 +91,7 @@ export const nativePost: BlogPost = {
   href: "/blog/web-to-native",
   title: "Your web app, native",
   description:
-    "Farm's analyzer reads each page and picks a tier: a native screen with no JavaScript, a React Native screen, or a web screen.",
+    "Farm.js's analyzer reads each page and picks a tier: a native screen with no JavaScript, a React Native screen, or a web screen.",
   ...AUTHOR,
   date: "Nov 2026",
   dateTime: "2026-11-04",
@@ -154,7 +154,7 @@ export const rendererPost: BlogPost = {
   href: "/blog/bring-your-own-renderer",
   title: "Build your own renderer, build your own full-stack framework",
   description:
-    "How to plug any UI library into Farm, one piece at a time: a descriptor, three small modules, a few hooks, islands, and two ways to use a component library. The working example is farming-labs/leaf.",
+    "How to plug any UI library into Farm.js, one piece at a time: a descriptor, three small modules, a few hooks, islands, and two ways to use a component library. The working example is farming-labs/leaf.",
   ...AUTHOR,
   date: "Nov 2026",
   dateTime: "2026-11-21",
@@ -162,12 +162,12 @@ export const rendererPost: BlogPost = {
 };
 
 export const rendererSections = [
-  ["what-farm-does-and-what-you-do", "What Farm does"],
+  ["what-farm-does-and-what-you-do", "What Farm.js does", "What Farm.js does, and what you do"],
   ["step-1-the-descriptor", "The descriptor"],
   ["step-2-the-server-module", "The server module"],
   ["step-3-the-client-module", "The client module"],
   ["step-4-the-vite-module", "The Vite module"],
-  ["step-5-hooks-over-farms-stores", "Hooks", "Step 5: hooks over Farm's stores"],
+  ["step-5-hooks-over-farms-stores", "Hooks", "Step 5: hooks over Farm.js's stores"],
   ["step-6-server-functions", "Server functions"],
   ["step-7-optional-your-own-file-format", "Your own file format"],
   ["step-8-optional-streaming", "Streaming"],
@@ -175,14 +175,14 @@ export const rendererSections = [
   ["step-10-test-it", "Test it"],
   ["components-the-ui-sdk-way", "Components with ui-sdk"],
   ["what-a-custom-renderer-doesnt-get", "Limits", "What a custom renderer doesn't get"],
-  ["what-building-leaf-fixed-in-farm", "What leaf fixed"],
+  ["what-building-leaf-fixed-in-farm", "What leaf fixed", "What building leaf fixed in Farm.js"],
 ] as const satisfies BlogSections;
 
 export const releasePreviewPost: BlogPost = {
   href: "/blog/0.2",
   title: "Farm.js 0.2 preview. From an API route to a native screen.",
   description:
-    "What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm Infra.",
+    "What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra.",
   ...AUTHOR,
   date: "Nov 2026",
   dateTime: "2026-11-26",
@@ -210,7 +210,7 @@ export const releasePreviewSections = [
   [
     "what-the-farm-react-compiler-does-on-a-click",
     "React compiler",
-    "What the Farm React compiler does on a click",
+    "What the Farm.js React compiler does on a click",
   ],
   ["bring-your-own-renderer", "Custom renderers", "Bring your own renderer"],
   [
@@ -218,7 +218,11 @@ export const releasePreviewSections = [
     "Durable agents",
     "An agent can read part of a page or wait an hour for an event",
   ],
-  ["farm-infra", "Farm Infra", "Farm Infra, from a checkout preview to a production incident"],
+  [
+    "farm-infra",
+    "Farm.js Infra",
+    "Farm.js Infra, from a checkout preview to a production incident",
+  ],
   [
     "the-rest-of-the-release-matters-when-you-operate-the-app",
     "Other improvements",
@@ -230,7 +234,7 @@ export const durableAgentsPost: BlogPost = {
   href: "/blog/durable-agents",
   title: "Build durable agents with Farm.js. Wait for a person, resume after a deploy.",
   description:
-    "Keep your agent framework and your web app. agent-unit saves each finished step, and Farm Infra can store the run, wake it on time, and collect the approval.",
+    "Keep your agent framework and your web app. agent-unit saves each finished step, and Farm.js Infra can store the run, wake it on time, and collect the approval.",
   ...AUTHOR,
   date: "Nov 2026",
   dateTime: "2026-11-27",
@@ -244,12 +248,12 @@ export const durableAgentsSections = [
   ["make-the-real-side-effect-safe-to-repeat", "Safe to repeat", "Make the refund safe to repeat"],
   ["use-your-agent-framework", "Your framework", "Keep the agent framework you use"],
   ["keep-your-existing-web-app", "Your web app", "Mount it in the app you already have"],
-  ["how-farm-discovers-your-agents", "Agents on Farm", "On Farm, a file is an agent"],
+  ["how-farm-discovers-your-agents", "Agents on Farm.js", "On Farm.js, a file is an agent"],
   ["agent-options", "Options", "The options the refund needs"],
   [
     "choose-what-farm-infra-handles",
-    "Farm Infra",
-    "Let Farm Infra hold the run, the clock, and the decision",
+    "Farm.js Infra",
+    "Let Farm.js Infra hold the run, the clock, and the decision",
   ],
   [
     "check-the-pause-before-adding-a-real-payment-provider",
@@ -263,7 +267,7 @@ export const polyrouteBetaPost: BlogPost = {
   href: "/blog/rust-and-go-routes",
   title: "Rust and Go API routes are in public beta",
   description:
-    "Farm now serves route.rs and route.go next to route.ts through the experimental Polyroute plugin. How to try it, how it works, what the numbers say, and what the beta does not do yet.",
+    "Farm.js now serves route.rs and route.go next to route.ts through the experimental Polyroute plugin. How to try it, how it works, what the numbers say, and what the beta does not do yet.",
   ...AUTHOR,
   date: "Nov 2026",
   dateTime: "2026-11-28",
@@ -281,7 +285,7 @@ export const serverFnToolsPost: BlogPost = {
   href: "/blog/server-functions-as-mcp-tools",
   title: "Your server functions are already MCP tools.",
   description:
-    "Give a server function a tool name and list it once. An agent then calls the same schema, middleware, and handler as your form, and Farm keeps the defaults safe.",
+    "Give a server function a tool name and list it once. An agent then calls the same schema, middleware, and handler as your form, and Farm.js keeps the defaults safe.",
   ...AUTHOR,
   date: "Nov 2026",
   dateTime: "2026-11-29",

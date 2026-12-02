@@ -1,12 +1,12 @@
 ---
 title: "Upgrading to 0.1"
-description: "Move a Farm app from the 0.1.0 betas to the stable 0.1 release: upgrade commands, behavior changes, and deprecated APIs to replace before 0.2."
+description: "Move a Farm.js app from the 0.1.0 betas to the stable 0.1 release: upgrade commands, behavior changes, and deprecated APIs to replace before 0.2."
 section: "Start"
 ---
 
 # Upgrading to 0.1
 
-Farm 0.1.0 is the first stable release. It follows `0.1.0-beta.108` and carries the
+Farm.js 0.1.0 is the first stable release. It follows `0.1.0-beta.108` and carries the
 [stability policy](/docs/stability): patch releases keep stable APIs working, and a minor release
 removes a stable API only after deprecating it first.
 
@@ -47,14 +47,14 @@ These changes landed between the last beta and 0.1.0. Most apps need no code cha
   React 18) instead of its Node build. Cloudflare module Workers now bundle React instead of
   failing at startup with `No such module "react"`.
 - **Content Security Policy nonces and hashes.** Enable `security.csp.nonce` for a strict script
-  policy. Farm generates a per-request nonce for dynamic HTML and gives it to its own scripts and
+  policy. Farm.js generates a per-request nonce for dynamic HTML and gives it to its own scripts and
   the renderer's streaming scripts. App-authored inline scripts run only when they pass
   `getCspNonce()` as their `nonce`. Fully prerendered pages stay static and receive per-page SHA-256
   hashes for the same scripts instead. See
   [Content Security Policy](/docs/configuration#content-security-policy).
 - **Caller-owned databases.** `storage.dispose()` no longer closes a database you passed to
-  `databaseStorage(database)`. Databases Farm creates from storage configuration are still closed
-  by Farm.
+  `databaseStorage(database)`. Databases Farm.js creates from storage configuration are still closed
+  by Farm.js.
 - **DevTools version.** `@farm.js/devtools` is now released with core and shares its version.
 
 ## Behavior changes within 0.1
@@ -66,12 +66,12 @@ release that introduced it, so skip anything at or below the version you are com
 
 At 0.1.0 these were off unless you opted in. An app with no `agent` block now answers all of them:
 
-| Surface                               | Since                                     | What it serves                                                                                                                                                   |
-| ------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Markdown mirrors, `llms.txt`, JSON-LD | 0.1.28                                    | Every static page as Markdown, by `.md` or `Accept: text/markdown`, plus an index of them                                                                        |
-| `/.well-known/farmjs.json`            | 0.1.32, sections configurable from 0.1.42 | Farm's version, the installed `@farm.js/*` packages, the renderer, base path, integrations by category, and plugin names. From 0.1.63, the app's public site URL |
-| `/sitemap.xml`                        | 0.1.36                                    | Your static pages, when the docs engine is not serving its own                                                                                                   |
-| `/mcp`                                | 0.1.36                                    | A read-only MCP server that lists, searches and reads your public pages                                                                                          |
+| Surface                               | Since                                     | What it serves                                                                                                                                                      |
+| ------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Markdown mirrors, `llms.txt`, JSON-LD | 0.1.28                                    | Every static page as Markdown, by `.md` or `Accept: text/markdown`, plus an index of them                                                                           |
+| `/.well-known/farmjs.json`            | 0.1.32, sections configurable from 0.1.42 | Farm.js's version, the installed `@farm.js/*` packages, the renderer, base path, integrations by category, and plugin names. From 0.1.63, the app's public site URL |
+| `/sitemap.xml`                        | 0.1.36                                    | Your static pages, when the docs engine is not serving its own                                                                                                      |
+| `/mcp`                                | 0.1.36                                    | A read-only MCP server that lists, searches and reads your public pages                                                                                             |
 
 None of this serves content an anonymous visitor could not already reach. A page behind a guard
 answers the guard's own response to a Markdown request, and `llms-full.txt` keeps its entry without
@@ -144,7 +144,7 @@ that redirects or rewrites every path now reaches `/api/*` in development too. S
 Before 0.1.60, any middleware file above a static page kept that page rendered per request. Now a
 middleware file whose `export const config = { matcher }` is literal, and provably cannot match the
 page, no longer does, so the page is prerendered at build like any other static page. The runtime
-never ran that middleware there either. A matcher Farm cannot read at build (a function, a computed
+never ran that middleware there either. A matcher Farm.js cannot read at build (a function, a computed
 value) keeps the page rendered per request.
 
 ### `FARM_VITE_BUILDER=rollup`
@@ -167,7 +167,7 @@ An app that uses one of these features declares the package itself. New starters
 | Image optimization on Node, Vercel, Netlify, and in dev    | `pnpm add sharp`                |
 | Docs engine (`docs` enabled, or a `docs.config.*` file)    | `pnpm add @farming-labs/docs`   |
 
-Without `@tailwindcss/vite`, Farm keeps building without Tailwind and logs the install command the
+Without `@tailwindcss/vite`, Farm.js keeps building without Tailwind and logs the install command the
 first time a stylesheet imports `tailwindcss`. Without `@vercel/og`, `farm build` fails with the
 install command when the app has a generated metadata image or imports `@farm.js/core/og`; static
 `opengraph-image.png` files do not need it. Without `sharp`, `images.provider: "auto"` serves

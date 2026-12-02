@@ -1,12 +1,12 @@
 ---
 title: "Hints Plugin"
-description: "Find accessibility, performance, HTML, and third-party script problems while developing a Farm app."
+description: "Find accessibility, performance, HTML, and third-party script problems while developing a Farm.js app."
 ---
 
 # Hints Plugin
 
 `@farm.js/hints` turns browser diagnostics into specific, route-aware fixes while you develop. It
-checks the page after hydration, after Farm client navigation, and after meaningful DOM changes.
+checks the page after hydration, after Farm.js client navigation, and after meaningful DOM changes.
 The result appears in a compact overlay beside the application instead of being buried across
 different browser panels.
 
@@ -34,7 +34,7 @@ This enables the useful defaults:
 | Check            | What it reports                                                                                       |
 | ---------------- | ----------------------------------------------------------------------------------------------------- |
 | Accessibility    | WCAG AA violations from `axe-core`, including the matching selector, markup, and remediation link.    |
-| Performance      | LCP, CLS, INP, Farm hydration and navigation time, plus images that can cause layout shift.           |
+| Performance      | LCP, CLS, INP, Farm.js hydration and navigation time, plus images that can cause layout shift.        |
 | HTML             | Missing document language, duplicate IDs, missing doctype, and nested interactive controls.           |
 | Third-party code | External scripts, parser-blocking scripts, and script resources that cross the configured slow limit. |
 
@@ -115,7 +115,7 @@ not wanted.
 ## Development and production boundary
 
 Hints is a development diagnostic, not application runtime behavior. During a production build the
-plugin removes itself from Farm's resolved configuration before client and server bundles are
+plugin removes itself from Farm.js's resolved configuration before client and server bundles are
 generated. `axe-core`, Web Vitals, the overlay, and its Geist Mono font are therefore absent from
 production output.
 

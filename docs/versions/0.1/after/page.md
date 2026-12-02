@@ -6,7 +6,7 @@ section: "Runtime"
 
 # Post-response Work
 
-Use `after()` for short server work that should start once Farm has finished the current response. Typical uses include analytics, audit events, cache warming, notifications, and non-critical cleanup.
+Use `after()` for short server work that should start once Farm.js has finished the current response. Typical uses include analytics, audit events, cache warming, notifications, and non-critical cleanup.
 
 Import it from the server-only entry:
 
@@ -33,9 +33,9 @@ export default async function ProductPage({ params }) {
 }
 ```
 
-Farm waits for a streamed response body to finish before starting the callback. Redirect and not-found responses use the same request lifecycle.
+Farm.js waits for a streamed response body to finish before starting the callback. Redirect and not-found responses use the same request lifecycle.
 Cancelling a Web response also finishes that lifecycle, even if the stream producer's cleanup
-is still pending. Farm starts `after()` callbacks and stops counting the response as active;
+is still pending. Farm.js starts `after()` callbacks and stops counting the response as active;
 the caller of `cancel()` still receives the producer's cleanup promise, including any rejection.
 
 ## Use it in an API route
@@ -65,11 +65,11 @@ export const POST = createEndpoint(
 );
 ```
 
-The same API works in layouts, request middleware, server functions, and form actions because Farm creates one post-response queue for the whole request.
+The same API works in layouts, request middleware, server functions, and form actions because Farm.js creates one post-response queue for the whole request.
 
 ## Behavior
 
-- `after(callback)` returns `void`; Farm owns when the callback starts.
+- `after(callback)` returns `void`; Farm.js owns when the callback starts.
 - Callbacks start after the response finishes. For streaming responses, that means after the complete body is sent or the stream closes.
 - Callbacks run one at a time in registration order.
 - A callback may call `after()` again. The nested callback joins the end of the current queue.
@@ -77,8 +77,8 @@ The same API works in layouts, request middleware, server functions, and form ac
 - Request-local async context active at registration is preserved for the callback.
 - Calling `after()` outside an active server request throws a clear runtime error.
 
-On serverless adapters, Farm registers the queue with the provider's `waitUntil` lifecycle. On a Node server, Farm uses the response `finish` and `close` events. This keeps supported invocations alive without making the browser wait for the callback.
-If the Node response has already ended or been destroyed when Farm's middleware starts, Farm
+On serverless adapters, Farm.js registers the queue with the provider's `waitUntil` lifecycle. On a Node server, Farm.js uses the response `finish` and `close` events. This keeps supported invocations alive without making the browser wait for the callback.
+If the Node response has already ended or been destroyed when Farm.js's middleware starts, Farm.js
 still completes the queue and removes its response listeners without waiting for another event.
 
 ## Best practices

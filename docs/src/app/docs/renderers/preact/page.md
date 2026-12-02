@@ -101,7 +101,7 @@ directly; see [callable actions](/docs/renderers#native-client-bindings).
 
 The renderer uses the official `@preact/preset-vite`, which aliases React and React DOM imports to
 `preact/compat`. This lets many existing FARMJS client components and hooks run without shipping a
-second UI runtime. On the server, Farm's own modules, `@farm.js/preact`, and your app's modules use
+second UI runtime. On the server, Farm.js's own modules, `@farm.js/preact`, and your app's modules use
 `preact/compat` too, so pages that call `notFound()` or `redirect()` or use hooks from
 `@farm.js/preact/bindings` build and render without React installed. A third-party package that
 imports `react` still loads React on the server. Compatibility for third-party React integration
@@ -115,7 +115,7 @@ and MDX pages, [generated metadata images](/docs/routing#generated-metadata-imag
 
 ## Experimental AOT compiler
 
-`preact({ compiler })` runs Farm's experimental [AOT compiler](/docs/renderers/react#aot-compiler)
+`preact({ compiler })` runs Farm.js's experimental [AOT compiler](/docs/renderers/react#aot-compiler)
 on Preact. Eligible components compile to direct DOM updates, as they do with `react({ compiler })`,
 and run on `preact/compat` instead of React DOM. Components the compiler cannot prove safe keep the
 normal rendering path.

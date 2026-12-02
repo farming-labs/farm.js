@@ -1,22 +1,22 @@
 ---
 title: "Custom Renderers"
-description: "Render Farm pages with a UI library of your own: the renderer descriptor, its server, client, and Vite modules, streaming, client hooks over Farm's stores, a Link, file formats, route files, hydration, and the conformance suite."
+description: "Render Farm.js pages with a UI library of your own: the renderer descriptor, its server, client, and Vite modules, streaming, client hooks over Farm.js's stores, a Link, file formats, route files, hydration, and the conformance suite."
 section: "Core"
 ---
 
 # Custom Renderers
 
-Farm renders pages through a renderer: a descriptor and three modules. React, Preact, Solid, Vue,
+Farm.js renders pages through a renderer: a descriptor and three modules. React, Preact, Solid, Vue,
 and Svelte are written against the same contract, and so is any UI library you want to bring. This
 page covers the whole contract in the order you'd build one.
 
 [`examples/custom-renderer`](https://github.com/farming-labs/farm.js/tree/main/examples/custom-renderer)
-is a complete renderer to copy from. It renders an app with leaf, a small UI library Farm has no
+is a complete renderer to copy from. It renders an app with leaf, a small UI library Farm.js has no
 code for, through an adapter written in plain JavaScript. Most snippets on this page come from it.
 
 ## What the renderer owns
 
-Farm keeps the parts of an app that don't depend on the UI library:
+Farm.js keeps the parts of an app that don't depend on the UI library:
 
 - Route discovery, layouts, loading, error, and not-found files, and route metadata
 - API routes, server functions and queries, middleware, cache, and storage
@@ -28,25 +28,25 @@ The renderer does the rest:
 - **Compiling components**, through a Vite plugin.
 - **Building and rendering element trees on the server**, to a string or a stream.
 - **Hydrating that markup in the browser**, and rendering the next route on a client navigation.
-- **Hooks or bindings** that let components read Farm's client state.
+- **Hooks or bindings** that let components read Farm.js's client state.
 
-A custom renderer gets the same Farm features as Solid, Vue, and Svelte. The
+A custom renderer gets the same Farm.js features as Solid, Vue, and Svelte. The
 [feature table](/docs/renderers#feature-support) lists them. React Server Components are
 React-only; islands work with any renderer that declares them (see [Islands](#islands)).
 
-## How Farm uses a renderer
+## How Farm.js uses a renderer
 
 1. `farm.config.ts` sets `renderer` to a descriptor. The descriptor names modules by package
    specifier; it holds no functions, so the config stays serializable.
 2. `farm dev` and `farm build` import the Vite module and add its plugin to the browser graph and
    the server graph.
-3. On a request, Farm imports the server module, builds the route tree with its `createElement()`
+3. On a request, Farm.js imports the server module, builds the route tree with its `createElement()`
    (layouts around the page, a `Suspense` boundary where a loading file applies), and renders it:
    through a stream when the renderer declares one, otherwise with `renderToString()`.
-4. In the browser, Farm builds the same tree with the client module's `createElement()` and hands it
+4. In the browser, Farm.js builds the same tree with the client module's `createElement()` and hands it
    to `hydrateRoot()`, for pages and layouts that hydrate.
-5. On a client navigation, Farm loads the next route's modules and builds its tree. When a hydrating
-   layout stays on screen, Farm hands the tree to the existing root's `render()`, or `renderRoute()`
+5. On a client navigation, Farm.js loads the next route's modules and builds its tree. When a hydrating
+   layout stays on screen, Farm.js hands the tree to the existing root's `render()`, or `renderRoute()`
    when the root has one. Otherwise it unmounts the old root and renders into a new one.
 6. Components read the router, server queries, actions, theme, and i18n through stores from
    `@farm.js/core/renderer-client`. The renderer turns those stores into hooks.
@@ -88,7 +88,7 @@ farm-leaf/
 - Make `@farm.js/core` and the UI library peer dependencies, so the adapter uses the app's copies.
   The router and the query cache are module state, so a second copy of core would hold a second
   router and cache.
-- Farm resolves each module from the app's `package.json`, so the specifiers must resolve from the
+- Farm.js resolves each module from the app's `package.json`, so the specifiers must resolve from the
   app, not only from inside the renderer package.
 - Import from `@farm.js/core/renderer` and `@farm.js/core/renderer-client`, never from the
   `@farm.js/core` root. The root entry imports React, which an app on another renderer doesn't
@@ -131,31 +131,31 @@ export default defineConfig({
 });
 ```
 
-`defineRenderer()` returns its argument and types it as `FarmRenderer`. Farm checks the descriptor
+`defineRenderer()` returns its argument and types it as `FarmRenderer`. Farm.js checks the descriptor
 when it resolves the config, and reports every bad field at once.
 
 The module specifiers are what the app's server and browser code import. `routes()`, `hydration`,
-and `compile()` are different: they're build-time hooks that run in Node while Farm scans the app,
+and `compile()` are different: they're build-time hooks that run in Node while Farm.js scans the app,
 and never reach the browser.
 
 - **`name`** (required): the renderer's id in errors and generated manifests.
 - **`vite`**, **`server`**, **`client`** (required): the three module specifiers. Each must be a
   non-empty string, or the config fails with ``Farm renderer `server` must be a non-empty string.``
-- **`jsxImportSource`**: the package your JSX imports its runtime from. In development Farm passes it
+- **`jsxImportSource`**: the package your JSX imports its runtime from. In development Farm.js passes it
   to Vite's dependency scan. Without it, the scan compiles JSX as React unless the app's tsconfig
   names a source, and an app with no React installed fails the scan and reloads on its first visit.
 - **`componentExtensions`**: extensions of your own file format, such as `[".leaf"]`. Route files
   with them become pages and layouts, next to `.ts`, `.tsx`, `.js`, and `.jsx`. See
   [Your own file format](#your-own-file-format).
 - **`routes(context)`**: which files are routes and the URL each one serves, for a library with a
-  convention other than Farm's folders. See [Route files](#route-files).
+  convention other than Farm.js's folders. See [Route files](#route-files).
 - **`hydration`**: which pages and layouts hydrate when they say nothing, and a reader for your
   format's own syntax for it. See [Hydration](#hydration).
 - **`compile(source, file)`**: the JavaScript or TSX module a file in your format compiles to, which
-  Farm reads to plan what hydrates. See [Your own file format](#your-own-file-format).
+  Farm.js reads to plan what hydrates. See [Your own file format](#your-own-file-format).
 - **`dedupe`**: packages that must resolve to one copy in the app, passed to Vite's
   `resolve.dedupe`. List a runtime whose hooks keep module-level state.
-- **`optimizeDeps`**: packages Vite pre-bundles in development before the first page load. Farm adds
+- **`optimizeDeps`**: packages Vite pre-bundles in development before the first page load. Farm.js adds
   the `client` module itself when it names a package, and `@farm.js/core/renderer-client`, which
   your bindings import.
 - **`buildConcurrency`**: `"parallel"` (the default) or `"serial"`. A production build compiles the
@@ -170,13 +170,13 @@ and never reach the browser.
 - **`options`**: serializable options your Vite module receives as `rendererOptions`. Use them for
   compiler modes, so the descriptor function can take options from the app.
 - **`appSetup`**: a module path, relative to the project root, that configures each app instance
-  your renderer creates (Vue's `app.use()`, for example). Farm imports it in the server and browser
+  your renderer creates (Vue's `app.use()`, for example). Farm.js imports it in the server and browser
   entries and passes its default export to `configureApp()`, which both runtime modules must then
   export.
 
 ## The server module
 
-Farm imports the server module by name in development and in the production server bundle. It
+Farm.js imports the server module by name in development and in the production server bundle. It
 needs no default export. Six exports are required:
 
 ```js
@@ -189,23 +189,23 @@ export const capabilities = { streaming: { node: false, web: false } };
 ```
 
 - **`name`**: a non-empty string, usually the descriptor's `name`.
-- **`createElement(type, props, ...children)`**: Farm composes every route tree with it. `type` is a
+- **`createElement(type, props, ...children)`**: Farm.js composes every route tree with it. `type` is a
   tag name, `Fragment`, `Suspense`, or a component. Layouts get the page as `children`, and the
   route's params as `params`.
 - **`isValidElement(value)`**: whether a value is one of your elements, as opposed to a string, a
   promise, or a plain object.
-- **`Fragment`** and **`Suspense`**: the values `createElement()` accepts as types. Farm wraps a page
+- **`Fragment`** and **`Suspense`**: the values `createElement()` accepts as types. Farm.js wraps a page
   that has a loading file in `Suspense`, with the loading component as `fallback`.
-- **`renderToString(element, options)`**: renders a tree to HTML. It may return a promise. Farm
+- **`renderToString(element, options)`**: renders a tree to HTML. It may return a promise. Farm.js
   uses it when the renderer doesn't stream, and for documents it sends whole: the not-found and
   error pages with their layouts.
 
 `farm dev` and `farm build` check these exports when they load the module, and fail with one error
 that names every missing export.
 
-Farm's own components pass React-style props: `className`, `htmlFor`, event handlers such as
+Farm.js's own components pass React-style props: `className`, `htmlFor`, event handlers such as
 `onClick`, and numeric `style` values in pixels. Map them to what your library expects. Escape text
-and attribute values in the HTML you write: Farm passes route params and query strings through as
+and attribute values in the HTML you write: Farm.js passes route params and query strings through as
 props.
 
 `options.nonce` is the CSP nonce of the response being rendered. Put it on every inline `<script>`
@@ -219,29 +219,29 @@ browser blocks a script without it.
 - **`renderToStringWithHead(element, options)`**: for a library whose components write head markup
   during render, like Svelte's `<svelte:head>`. Return `{ html, head }`: `html` exactly as
   `renderToString()` renders it, and `head` for the document's `<head>`. A `<title>` in `head`
-  replaces Farm's fallback title, and a route's metadata title still wins over it.
+  replaces Farm.js's fallback title, and a route's metadata title still wins over it.
 - **`generateHydrationScript()`**: markup your browser runtime needs before it hydrates, such as
-  Solid's hydration bootstrap. Farm puts it in the document head. It must return the same string on
+  Solid's hydration bootstrap. Farm.js puts it in the document head. It must return the same string on
   every call.
-- **`markFunctionComponent(component)`**: tags a plain function component Farm creates, so a
+- **`markFunctionComponent(component)`**: tags a plain function component Farm.js creates, so a
   renderer whose own components are functions can tell the two apart. See [Components](#components).
 - **`findStaticShellBoundary(chunk)`**: where a streamed chunk stops being static. Partial
   prerendering caches the HTML before that point as the page's shell. Return the index to cut at, or
-  `-1` when the chunk is all static. Without this export, the renderer gets no static shell: Farm
+  `-1` when the chunk is all static. Without this export, the renderer gets no static shell: Farm.js
   doesn't guess where your dynamic markers start.
 - **`configureApp(setup)`**: receives the descriptor's `appSetup` module. Required when the
   descriptor sets `appSetup`.
-- **`capabilities`**: a copy of the descriptor's capabilities. Farm checks that what the module
+- **`capabilities`**: a copy of the descriptor's capabilities. Farm.js checks that what the module
   declares covers what the descriptor declares.
 
 `withIsland()`, `wrapClientGraph()`, and `isolateServerPageGraph()` are for [islands](#islands).
-`renderServerTreePage()` serves React Server Components; leave it out. Farm no longer reads an
+`renderServerTreePage()` serves React Server Components; leave it out. Farm.js no longer reads an
 `ErrorBoundary` export: a page that throws under an `error.*` file renders that file as the route's
 error page.
 
 ## The client module
 
-Farm's browser entries import the client module by name. Four exports are required:
+Farm.js's browser entries import the client module by name. Four exports are required:
 
 ```js
 // src/client.js
@@ -260,7 +260,7 @@ export function createRoot(container) {
 - **`createElement()`** and **`Suspense`**: build the route tree in the browser. They must build the
   same tree the server module built from the same calls, or hydration fails to match.
 - **`createRoot(container)`**: a root whose first render replaces what's in `container`, as React's
-  does. Farm uses it for a route with no server markup to adopt, after a navigation that replaces
+  does. Farm.js uses it for a route with no server markup to adopt, after a navigation that replaces
   the root, and when `hydrateRoot()` throws. The last two leave markup in the container, so a root
   that renders next to it shows the page twice.
 - **`hydrateRoot(container, element, routeState)`**: a root that adopts the server's markup in
@@ -268,7 +268,7 @@ export function createRoot(container) {
   argument is the route state described under [Route updates](#route-updates).
 - **`configureApp(setup)`**: required when the descriptor sets `appSetup`.
 
-If `hydrateRoot()` throws in development, Farm logs
+If `hydrateRoot()` throws in development, Farm.js logs
 `[Farm.js] Hydration error; rendering the page on the client instead:` with the error and renders
 the route with `createRoot()`. A production build does the same only when the descriptor sets
 `capabilities.hydrationFallback: true`; otherwise the page keeps the server's markup without event
@@ -286,12 +286,12 @@ interface FarmRendererClientRoot {
 }
 ```
 
-`render()` renders a new tree into the root. Farm calls it with the next route's tree on a client
+`render()` renders a new tree into the root. Farm.js calls it with the next route's tree on a client
 navigation. `unmount()` removes what the root rendered and stops its updates.
 
 ## The Vite module
 
-The Vite module exports one function. Farm calls it for each graph it builds and adds what it
+The Vite module exports one function. Farm.js calls it for each graph it builds and adds what it
 returns to Vite's plugins:
 
 ```js
@@ -352,9 +352,9 @@ component modules in the browser graph (`ssr` false in the transform options) th
 component into the instances your runtime has mounted. Vite's
 [HMR API](https://vite.dev/guide/api-hmr) describes the handler.
 
-Islands are the exception, because Farm mounts their roots. On a renderer that declares
+Islands are the exception, because Farm.js mounts their roots. On a renderer that declares
 `reconcilesRerenders`, when your plugin's output for an island's module has no `import.meta.hot`
-code, Farm renders each of that module's islands again with the new module. The rest of the page
+code, Farm.js renders each of that module's islands again with the new module. The rest of the page
 keeps its state, and the islands start with fresh state. The page reloads instead when other
 browser code imports the module too, or when one of its islands hasn't started yet, since the
 server rendered that island's HTML with the old code. Island hot updates ship in the release after
@@ -362,7 +362,7 @@ server rendered that island's HTML with the old code. Island hot updates ship in
 
 ## Streaming
 
-Without streaming, Farm renders a page with `renderToString()` and sends it once the whole page is
+Without streaming, Farm.js renders a page with `renderToString()` and sends it once the whole page is
 ready. With it, the response starts with the first chunk your renderer emits.
 
 Declare each primitive in the descriptor, and export the matching function from the server module:
@@ -370,7 +370,7 @@ Declare each primitive in the descriptor, and export the matching function from 
 - **`web: true`**: export `renderToReadableStream(element, options)`. It returns a
   `ReadableStream` of `Uint8Array` or string chunks, or a promise of one.
 - **`node: true`**: export `renderToPipeableStream(element, callbacks)`. It returns
-  `{ pipe(writable), abort?(reason) }`. Call `callbacks.onShellReady()` once Farm may start piping,
+  `{ pipe(writable), abort?(reason) }`. Call `callbacks.onShellReady()` once Farm.js may start piping,
   `onShellError(error)` when the render fails before then, and `onError(error)` for a later error.
 
 ```js
@@ -381,12 +381,12 @@ capabilities: {
 },
 ```
 
-Farm checks both sides when the development server starts and again in the production server: a
+Farm.js checks both sides when the development server starts and again in the production server: a
 descriptor that declares a primitive the server module doesn't export fails with an error that names
 it. A renderer that exports only `renderToReadableStream()` streams in development as well as in
 production builds.
 
-A root layout that renders its own `<html>` streams too. Farm holds the output until its `<body>`
+A root layout that renders its own `<html>` streams too. Farm.js holds the output until its `<body>`
 and puts its head assets (stylesheets, metadata, the hydration script) in the layout's `<head>`, so
 the page starts as soon as the shell is ready.
 
@@ -409,9 +409,9 @@ and an unknown preset uses the top-level values.
 The response status goes out with the first chunk, so a render error is handled by when it happens:
 
 - **Before any output**: fail the stream. Error the `ReadableStream`, or call `onShellError()`.
-  Farm answers with the error's status.
+  Farm.js answers with the error's status.
 - **After output has started**: the status is sent. Report the error through `options.onError()` or
-  `callbacks.onError()`, then end the stream. Farm logs it, and the response ends with what was
+  `callbacks.onError()`, then end the stream. Farm.js logs it, and the response ends with what was
   sent. Erroring a Web stream after output resets the connection in a production build.
 
 Here is a Web stream over a renderer that yields HTML chunks as an async iterator:
@@ -453,7 +453,7 @@ and the content later with a script that swaps it in, as React does.
 
 ## Client state and hooks
 
-Farm keeps its client state in stores any renderer can read. Each implements `FarmClientStore`:
+Farm.js keeps its client state in stores any renderer can read. Each implements `FarmClientStore`:
 
 ```ts
 interface FarmClientStore<TSnapshot> {
@@ -470,7 +470,7 @@ interface FarmClientStore<TSnapshot> {
 - **`createRendererAction(serverFn, options)`**: a server function call's `pending`, `status`,
   `data`, and `error`, with `submit(input)` and `reset()`.
 - **`createRendererQuery(query, input, options)`**: a server query's `data`, `error`, `status`,
-  `pending`, `fetching`, and `stale`, from Farm's shared browser cache, with `refetch()` and
+  `pending`, `fetching`, and `stale`, from Farm.js's shared browser cache, with `refetch()` and
   `dispose()`.
 - **`createRendererTheme()`**: the theme preference and resolved theme, with `setTheme()` and
   `toggleTheme()`.
@@ -590,7 +590,7 @@ keeps it cancelled.
 
 ## Links
 
-Farm's router handles a click on any anchor with a `data-farm-link` attribute, and prefetches as its
+Farm.js's router handles a click on any anchor with a `data-farm-link` attribute, and prefetches as its
 attributes say. A `Link` only renders those attributes, which `resolveLinkAttributes()` computes from
 the same options React's `Link` takes:
 
@@ -632,7 +632,7 @@ export function Image(props) {
 }
 ```
 
-It sizes `src` and `srcSet` to `images.deviceSizes` and `images.imageSizes` through Farm's image
+It sizes `src` and `srcSet` to `images.deviceSizes` and `images.imageSizes` through Farm.js's image
 endpoint, lazy-loads by default, and adds the blur placeholder for `placeholder: "blur"`. `preload`
 sets `loading="eager"` and `fetchPriority="high"`; React's `Image` also preloads the file, which a
 renderer without `preload()` skips. `resolveImageAttributes` ships in the release after 0.1.86.
@@ -641,7 +641,7 @@ renderer without `preload()` skips. `resolveImageAttributes` ships in the releas
 
 A renderer with its own component format, like `.vue` or `.svelte`, does two things:
 
-1. Lists the extension in `componentExtensions`, so Farm discovers `page.leaf` and `layout.leaf` as
+1. Lists the extension in `componentExtensions`, so Farm.js discovers `page.leaf` and `layout.leaf` as
    routes.
 2. Compiles the format to a JavaScript module in its Vite plugin, with the component as the default
    export, as the Vite module above does.
@@ -668,9 +668,9 @@ const [count, setCount] = useState(0);
 Throw from the plugin when a file can't compile, with the file, the line, and the fix in the
 message. `farm build` fails with that message, and `farm dev` logs it and answers the page with a 500.
 
-Farm plans what hydrates before your compiler runs. From each page, layout, and module they import,
+Farm.js plans what hydrates before your compiler runs. From each page, layout, and module they import,
 it reads `"use client"`, the `hydrate` and `island` exports, the imports, and the props a page
-passes to each client component. Give the descriptor `compile()` and Farm reads a file in your
+passes to each client component. Give the descriptor `compile()` and Farm.js reads a file in your
 format as the module it compiles to:
 
 ```js
@@ -684,11 +684,11 @@ compile(source, file) {
 ```
 
 Return the same module your Vite plugin compiles the file to, with any `"use client"` as its first
-statement. Farm calls `compile()` only for files with your `componentExtensions`, and only reads
+statement. Farm.js calls `compile()` only for files with your `componentExtensions`, and only reads
 what it returns; your Vite plugin still compiles the file for the build. When it throws, the scan
 fails with your message and the file.
 
-Without `compile()`, Farm reads the file as written. A page or layout can still say whether it
+Without `compile()`, Farm.js reads the file as written. A page or layout can still say whether it
 hydrates with a literal `hydrate` export, but a component in your format can't be a client
 component, so it never becomes an island:
 
@@ -703,9 +703,9 @@ To give the format a syntax of its own for hydration, read it in `hydration.reso
 
 ## Route files
 
-Farm's folders decide routes by default: `about/page.leaf` is `/about`, and `layout.leaf` lays out
+Farm.js's folders decide routes by default: `about/page.leaf` is `/about`, and `layout.leaf` lays out
 its folder. When your library has another convention, give the descriptor a `routes()` method. It
-returns a resolver, and Farm calls it once per file:
+returns a resolver, and Farm.js calls it once per file:
 
 ```js
 // src/index.js, in defineRenderer({ ... })
@@ -713,7 +713,7 @@ routes({ defaults }) {
   const url = (segments) => `/${segments.join("/")}`;
   return {
     resolve(file) {
-      // Farm's folders keep working next to the flat files.
+      // Farm.js's folders keep working next to the flat files.
       const folderRoute = defaults.resolve(file);
       if (folderRoute || file.segments[0] !== "guides" || file.extension !== ".leaf") {
         return folderRoute;
@@ -740,11 +740,11 @@ src/app/guides/
   _tip.leaf              not a route: a component index.leaf imports
 ```
 
-`routes(context)` may be async. Farm calls it when `farm dev` starts and again when a file under
+`routes(context)` may be async. Farm.js calls it when `farm dev` starts and again when a file under
 its directory is added or removed, in every `farm build`, and in `farm generate`. It gets:
 
-- **`root`**: the project root, or a layer's root when the app extends one. Farm scans each.
-- **`defaults`**: Farm's folder rules as a resolver over the same directory. Return
+- **`root`**: the project root, or a layer's root when the app extends one. Farm.js scans each.
+- **`defaults`**: Farm.js's folder rules as a resolver over the same directory. Return
   `defaults.resolve(file)` for a file to keep them.
 
 It returns:
@@ -755,7 +755,7 @@ It returns:
   `.js`, `.jsx`, and yours), `.md`, or `.mdx`, in sorted order. Return a route, or `null` when the
   file isn't one.
 
-The file Farm passes, for `src/app/guides/watering.client.leaf`:
+The file Farm.js passes, for `src/app/guides/watering.client.leaf`:
 
 | Field       | Value                                                     |
 | ----------- | --------------------------------------------------------- |
@@ -766,22 +766,22 @@ The file Farm passes, for `src/app/guides/watering.client.leaf`:
 
 The route you return:
 
-| Field      | Value                                                                           |
-| ---------- | ------------------------------------------------------------------------------- |
-| `kind`     | `"page"`, `"layout"`, `"loading"`, `"error"`, or `"not-found"`                  |
-| `pattern`  | The URL in Farm's folder syntax: `"/"`, `"/blog/[slug]"`, `"/docs/[...path]"`   |
-| `hydrate`  | Optional. Whether the file hydrates; see [Hydration](#hydration)                |
-| `strategy` | Optional. When it hydrates: `"load"`, `"idle"`, `"visible"`, or `"interaction"` |
+| Field      | Value                                                                            |
+| ---------- | -------------------------------------------------------------------------------- |
+| `kind`     | `"page"`, `"layout"`, `"loading"`, `"error"`, or `"not-found"`                   |
+| `pattern`  | The URL in Farm.js's folder syntax: `"/"`, `"/blog/[slug]"`, `"/docs/[...path]"` |
+| `hydrate`  | Optional. Whether the file hydrates; see [Hydration](#hydration)                 |
+| `strategy` | Optional. When it hydrates: `"load"`, `"idle"`, `"visible"`, or `"interaction"`  |
 
-A rule Farm can't serve fails the scan with the file's path and the fix:
+A rule Farm.js can't serve fails the scan with the file's path and the fix:
 
 - `pattern` must start with `/`, and can't have an empty, `.`, `..`, or `@name` segment, or a `\`,
   `?`, or `#`.
-- `not-found` only takes `pattern: "/"`. Farm renders one not-found page.
+- `not-found` only takes `pattern: "/"`. Farm.js renders one not-found page.
 - Two files can't map to the same kind and pattern. The error names both.
 - A `resolve()` that throws fails the scan, naming the file it was resolving.
 
-Some files stay with Farm. It finds `route.ts` handlers, `middleware`, `instrumentation`, metadata
+Some files stay with Farm.js. It finds `route.ts` handlers, `middleware`, `instrumentation`, metadata
 files (`sitemap`, `robots`, `manifest`, `llms`, `opengraph-image`, `twitter-image`), and named slots
 (`@name` folders) in `src/app` as before, and never passes them to `resolve()`.
 
@@ -790,7 +790,7 @@ Generated route types follow the same rules, so `farm generate` lists `/guides/w
 
 ## Hydration
 
-Farm decides whether each page and layout hydrates before your compiler runs. The descriptor's
+Farm.js decides whether each page and layout hydrates before your compiler runs. The descriptor's
 `hydration` sets what applies when a file says nothing, and can read your format's own syntax:
 
 ```js
@@ -818,8 +818,8 @@ For each page and layout, the most specific setting wins:
 4. Otherwise the file renders on the server only.
 
 `resolve(source, file)` gets the file as written, before `compile()`, and only for files with your
-`componentExtensions`. `.tsx` and the other built-in extensions keep Farm's reading. Return
-`{ hydrate?, strategy? }`, or nothing to leave the file to Farm. When a file both exports `hydrate`
+`componentExtensions`. `.tsx` and the other built-in extensions keep Farm.js's reading. Return
+`{ hydrate?, strategy? }`, or nothing to leave the file to Farm.js. When a file both exports `hydrate`
 or `island` and uses your syntax, and the two disagree, the scan fails and names the file: keep one.
 
 A route's page and the hydrating layouts above it hydrate as one root, so they share one strategy.
@@ -830,21 +830,21 @@ When they declare different ones, or a hydrating layout declares none, the route
 
 ### Plain function components
 
-Some components Farm renders aren't written for your library, such as integration provider
+Some components Farm.js renders aren't written for your library, such as integration provider
 components. They're plain functions: they take props and return an element tree. Set
 `capabilities.functionComponents: true` once your renderer calls such a function and renders what
-it returns, on the server and in the browser. Farm renders
+it returns, on the server and in the browser. Farm.js renders
 integration provider components only when the renderer declares it, and otherwise fails with an
 error that names the renderer.
 
 If your library's own components are functions too, as compiled Vue and Svelte components are,
-export `markFunctionComponent(component)` from the server module. Farm calls it on those plain
+export `markFunctionComponent(component)` from the server module. Farm.js calls it on those plain
 functions; call the marked ones, and instantiate every other function as one of your own
 components.
 
 ### Async components
 
-Farm awaits an async page itself with every renderer but React, in development and in production
+Farm.js awaits an async page itself with every renderer but React, in development and in production
 builds, and renders the elements it returns. That's how `page.md` pages render with every renderer.
 
 Inside the tree, async components are the renderer's choice. A renderer that doesn't support them
@@ -858,11 +858,11 @@ must reject them with an error that says so, instead of rendering a promise, an 
 
 - **`true`**: the root compares the new tree with the live DOM, like React, Preact, and Vue. A client
   navigation that keeps the same layout keeps its DOM nodes, focus, and component state.
-- **`false`** (the default): the root rebuilds the tree. Farm doesn't rely on reconciliation it
+- **`false`** (the default): the root rebuilds the tree. Farm.js doesn't rely on reconciliation it
   won't get.
 
 A fine-grained renderer with no virtual DOM can keep layouts mounted another way: give the root a
-`renderRoute(state)` method. Farm calls it instead of `render()` on a client navigation, and passes
+`renderRoute(state)` method. Farm.js calls it instead of `render()` on a client navigation, and passes
 the same state as the third argument of `hydrateRoot()`:
 
 ```ts
@@ -871,7 +871,7 @@ interface FarmRendererRouteState {
   layouts: readonly { pattern: string; Component: unknown }[]; // outermost first
   page: unknown; // what goes in the innermost layout's slot
   params: Readonly<Record<string, string>>;
-  wrap?: (element: unknown) => unknown; // Farm's outer wrappers, such as integration providers
+  wrap?: (element: unknown) => unknown; // Farm.js's outer wrappers, such as integration providers
 }
 ```
 
@@ -884,7 +884,7 @@ With `serverComponents: { mode: "islands" }`, pages render on the server only, a
 client component rendered from one hydrates on its own, as an island, instead of hydrating the
 whole route. A renderer opts in with `capabilities.islands: true` and one server export,
 `withIsland()`. On a renderer that doesn't, that config fails `farm dev` and `farm build`. It writes no browser code:
-Farm's island runtime hydrates each island with the client module's `createElement()` and
+Farm.js's island runtime hydrates each island with the client module's `createElement()` and
 `hydrateRoot()`, and calls `unmount()` on its root when a navigation removes it.
 
 ```js
@@ -920,7 +920,7 @@ export function withIsland(component, reference) {
 }
 ```
 
-- **`withIsland(component, reference)`**: Farm wraps each export of a `"use client"` module with it
+- **`withIsland(component, reference)`**: Farm.js wraps each export of a `"use client"` module with it
   in the server graph. `reference` is `{ src, export, strategy }`: the module the browser imports,
   the export, and the module's `island` strategy. Return a value that isn't one of your components
   as it is.
@@ -928,7 +928,7 @@ export function withIsland(component, reference) {
   where it's used. Write `values` first, then `element` with the component inside, rendered with
   `island.props`, then `script`. Attributes are unescaped; escape them as you write any attribute.
   It returns `undefined` when a prop can't reach the browser, such as a function that isn't a
-  server action. Farm logs which prop, once; render the component without an island, and its server
+  server action. Farm.js logs which prop, once; render the component without an island, and its server
   HTML stays without client code.
 
 An island starts when its strategy says: `load`, `idle`, `visible`, or `interaction`. A module's
@@ -960,16 +960,16 @@ arrays, and server actions. A value several islands of one response share is sen
 A layout with `"use client"` hydrates as one root, and keeps a server page under it as HTML. Two more
 server exports tell your `withIsland()` which is which, with the same element in and out:
 
-- **`wrapClientGraph(element)`**: Farm wraps a tree that hydrates as one root. A client component
+- **`wrapClientGraph(element)`**: Farm.js wraps a tree that hydrates as one root. A client component
   inside it is part of that root: render it plain, without an island.
-- **`isolateServerPageGraph(element)`**: Farm wraps a server page such a root keeps as HTML. Client
+- **`isolateServerPageGraph(element)`**: Farm.js wraps a server page such a root keeps as HTML. Client
   components inside it are islands again.
 
 A context your `withIsland()` reads is enough; the leaf example's `farm-leaf/src/server.js` uses
-one. Farm starts the page's islands after the layout's root renders a navigation, and unmounts
+one. Farm.js starts the page's islands after the layout's root renders a navigation, and unmounts
 the ones whose markup it replaced.
 
-A client component in your own format is an island too when the descriptor has `compile()`: Farm
+A client component in your own format is an island too when the descriptor has `compile()`: Farm.js
 finds its `"use client"` in the module `compile()` returns. In the leaf example,
 `src/components/planter.leaf` puts it first in its module script, and `src/app/islands/leaf/page.leaf`
 renders two:
@@ -995,7 +995,7 @@ doesn't export `withIsland`.
 
 ### Type-check the modules
 
-Assign each module to its contract type. A module that drifts from what Farm imports then fails
+Assign each module to its contract type. A module that drifts from what Farm.js imports then fails
 type-checking:
 
 ```ts
@@ -1019,8 +1019,8 @@ names still work, as deprecated aliases.
 
 ### Run the conformance suite
 
-`@farm.js/renderer-tests` is the suite Farm runs against its official renderers. It calls your
-modules the way Farm does, in Node and jsdom, and fails where your renderer behaves differently:
+`@farm.js/renderer-tests` is the suite Farm.js runs against its official renderers. It calls your
+modules the way Farm.js does, in Node and jsdom, and fails where your renderer behaves differently:
 
 ```bash
 pnpm add -D @farm.js/renderer-tests vitest jsdom
@@ -1095,7 +1095,7 @@ Both ship in the `@farm.js/renderer-tests` release after `0.1.0-beta.3`.
   fresh arrays on each call.
 - **`testServer`**: element primitives, escaping, React-style props, function
   components, async components, error boundaries, and shell errors in each stream you export.
-- **`testClient`**: the exports Farm imports, mounting and updating a root,
+- **`testClient`**: the exports Farm.js imports, mounting and updating a root,
   events, and hydrating in place.
 - **`testServerQuery`**: a server render never shares the browser query cache
   between visitors.
@@ -1105,8 +1105,8 @@ Both ship in the `@farm.js/renderer-tests` release after `0.1.0-beta.3`.
   strategy, and props script, keeps the server HTML when a prop can't reach the browser, and
   `wrapClientGraph()` and `isolateServerPageGraph()` turn islands off and on again.
 - **`testSource`**: `routes()` maps each file to the route you expect, with a
-  pattern Farm can serve; `hydration.resolve()` reads each file's settings; and `compile()` returns
-  a module with `"use client"` where Farm looks for it. Each answers the same way every time.
+  pattern Farm.js can serve; `hydration.resolve()` reads each file's settings; and `compile()` returns
+  a module with `"use client"` where Farm.js looks for it. Each answers the same way every time.
 
 The suite doesn't start an app. Run one on your renderer in `farm dev` and in a production build
 too: the example's Playwright tests run the same checks against both.
