@@ -137,7 +137,7 @@ const integrationDirectoryItems = [
   {
     row: 0,
     col: 0,
-    label: "Farm Auth",
+    label: "Farm.js Auth",
     href: "/docs/auth",
     icon: Lock,
   },
@@ -1158,7 +1158,7 @@ function DeveloperExperienceGrid() {
       <FeatureCell
         body={
           <>
-            Farm prepares safe state updates at build time and updates the DOM directly, so a row
+            Farm.js prepares safe state updates at build time and updates the DOM directly, so a row
             swap runs{" "}
             <span className="font-mono font-bold text-white">{compilerSwapSpeedup}× faster</span>{" "}
             than plain React. React handles anything the compiler cannot safely optimize.
@@ -1369,7 +1369,7 @@ function LayersVisual() {
     <FoundationCodeTabsVisual
       id="farm-layers-code"
       tabs={layersConfigTabs}
-      tabsLabel="Farm Layers examples"
+      tabsLabel="Farm.js Layers examples"
     />
   );
 }
@@ -1379,7 +1379,7 @@ function StorageVisual() {
     <FoundationCodeTabsVisual
       id="farm-storage-code"
       tabs={storageCodeTabs}
-      tabsLabel="Farm KV storage examples"
+      tabsLabel="Farm.js KV storage examples"
     />
   );
 }
@@ -1390,7 +1390,7 @@ function AdvancedRoutesVisual() {
       compact
       id="farm-advanced-routes-code"
       tabs={routeCodeTabs}
-      tabsLabel="Farm advanced route examples"
+      tabsLabel="Farm.js advanced route examples"
     />
   );
 }
@@ -1451,7 +1451,7 @@ function AgentClientVisual() {
       compact
       id="farm-agent-client-code"
       tabs={agentClientCodeTabs}
-      tabsLabel="Farm agent client examples"
+      tabsLabel="Farm.js agent client examples"
     />
   );
 }
@@ -1521,7 +1521,7 @@ function FoundationGrid() {
       <FeatureCell
         body={
           <>
-            Farm detects large, host-only Server Component regions and renders eligible trees
+            Farm.js detects large, host-only Server Component regions and renders eligible trees
             through{" "}
             <a
               className="font-medium text-white underline decoration-white/45 underline-offset-4 transition-[text-decoration-color] duration-150 hover:decoration-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
@@ -1606,8 +1606,8 @@ function AgentSectionIntro() {
               Bring the agent runtime you already use
             </h2>
             <p className="mt-5 text-sm text-white/48 sm:text-base">
-              Run Eve on Vercel or Cloudflare Agents on Workers. Farm joins each runtime to your app
-              in development and production while its native SDK stays intact.
+              Run Eve on Vercel or Cloudflare Agents on Workers. Farm.js joins each runtime to your
+              app in development and production while its native SDK stays intact.
             </p>
             <div className="mt-8 flex items-center">
               <ButtonLink href="/docs/integrations#agent-runtimes" glyph="#">
@@ -1629,7 +1629,7 @@ function AgentFeatureGrid() {
   return (
     <section data-agent-grid className="farm-full-rule grid w-full lg:grid-cols-2">
       <FeatureCell
-        body="Choose Eve or Cloudflare Agents. Farm starts the runtime in development, owns its same-origin routes, and composes supported production output."
+        body="Choose Eve or Cloudflare Agents. Farm.js starts the runtime in development, owns its same-origin routes, and composes supported production output."
         icon={Bot}
         index="03.1"
         label="Agent runtimes"
@@ -1638,7 +1638,7 @@ function AgentFeatureGrid() {
         <AgentRuntimeVisual />
       </FeatureCell>
       <FeatureCell
-        body="Use useEveAgent for durable conversations or useAgent for typed WebSocket state and RPC. Farm does not add a duplicate client layer."
+        body="Use useEveAgent for durable conversations or useAgent for typed WebSocket state and RPC. Farm.js does not add a duplicate client layer."
         className="border-t border-white/12 lg:border-l lg:border-t-0"
         icon={Network}
         index="03.2"
@@ -1727,7 +1727,7 @@ function IntegrationsSection() {
               Bring the tools you already use
             </h2>
             <p className="mt-5 text-sm text-white/48 sm:text-base">
-              Start with built-in Farm Auth, keep full control with Better Auth, then add
+              Start with built-in Farm.js Auth, keep full control with Better Auth, then add
               integrations for billing, email, jobs, KV storage, agents, API keys, and UI—or connect
               your own.
             </p>

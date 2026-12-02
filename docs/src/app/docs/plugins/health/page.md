@@ -1,6 +1,6 @@
 ---
 title: "Health Plugin"
-description: "Expose dependency-aware liveness, readiness, and startup probes for Farm applications and hosting platforms."
+description: "Expose dependency-aware liveness, readiness, and startup probes for Farm.js applications and hosting platforms."
 section: "Plugin Ecosystem"
 ---
 
@@ -8,9 +8,9 @@ section: "Plugin Ecosystem"
 
 `@farm.js/health` gives a hosting platform three small HTTP probes and adds application dependency
 checks to readiness. It is designed for containers, Kubernetes, load balancers, and external uptime
-monitors that need to decide whether a Farm instance should receive traffic.
+monitors that need to decide whether a Farm.js instance should receive traffic.
 
-Farm core already exposes process-level liveness and readiness at `/_farm/health/live` and
+Farm.js core already exposes process-level liveness and readiness at `/_farm/health/live` and
 `/_farm/health/ready`. Use those built-in endpoints when process startup and graceful shutdown are
 the only signals you need. Add this plugin when readiness also depends on resources such as a
 database, cache, queue, or required startup work.
@@ -51,7 +51,7 @@ The plugin serves these paths by default:
 
 | Endpoint              | Meaning                                                                                | Failure behavior                      |
 | --------------------- | -------------------------------------------------------------------------------------- | ------------------------------------- |
-| `GET /health/live`    | The Farm runtime can answer HTTP requests. It does not call external dependencies.     | `503` during shutdown or after close. |
+| `GET /health/live`    | The Farm.js runtime can answer HTTP requests. It does not call external dependencies.  | `503` during shutdown or after close. |
 | `GET /health/ready`   | Required startup work and all current required dependency checks pass.                 | `503` removes the instance from use.  |
 | `GET /health/startup` | Required startup checks have passed at least once during the current process lifetime. | `503` while startup is incomplete.    |
 
@@ -119,7 +119,7 @@ health({
 });
 ```
 
-Farm retries failed startup checks when `/health/startup` or `/health/ready` is requested. Once all
+Farm.js retries failed startup checks when `/health/startup` or `/health/ready` is requested. Once all
 required startup checks pass, that result is latched for the lifetime of the runtime. Readiness then
 runs only the checks in `checks`, subject to the readiness cache.
 
@@ -227,7 +227,7 @@ health({
 });
 ```
 
-Farm automatically prefixes the configured `basePath`. With `basePath: "/store"`, the default
+Farm.js automatically prefixes the configured `basePath`. With `basePath: "/store"`, the default
 readiness URL is `/store/health/ready`. Configure the hosting platform with the final public path.
 
 Health paths must be distinct safe absolute paths. They are reserved by the plugin's runtime

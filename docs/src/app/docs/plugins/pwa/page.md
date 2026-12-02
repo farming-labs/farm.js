@@ -6,9 +6,9 @@ section: "Plugin Ecosystem"
 
 # PWA Plugin
 
-`@farm.js/pwa` turns a production Farm build into an installable, offline-aware Progressive Web App.
+`@farm.js/pwa` turns a production Farm.js build into an installable, offline-aware Progressive Web App.
 It generates a service worker from the final client output, maps emitted static routes to their HTML
-files, and registers the worker through Farm's browser lifecycle. Advanced applications can replace
+files, and registers the worker through Farm.js's browser lifecycle. Advanced applications can replace
 the generated worker with a prebuilt JavaScript file while retaining that registration lifecycle.
 
 ## Install
@@ -35,7 +35,7 @@ export default defineConfig({
 
 The generated worker always precaches immutable build assets. `cache: "auto"` additionally means:
 
-- Precache every HTML page Farm emitted as a static route.
+- Precache every HTML page Farm.js emitted as a static route.
 - Cache public same-origin images with SWR.
 - Keep up to 100 image responses fresh for 30 days.
 
@@ -68,7 +68,7 @@ HTML. This prevents a worker from installing with a fallback that can never work
 
 ## Add the application manifest
 
-Use Farm's existing metadata route. Farm serves it at `/manifest.webmanifest`, so the plugin does
+Use Farm.js's existing metadata route. Farm.js serves it at `/manifest.webmanifest`, so the plugin does
 not ask you to repeat application metadata in PWA configuration.
 
 ```ts title="src/app/manifest.ts"
@@ -163,13 +163,13 @@ pwa({
 });
 ```
 
-`source` is relative to the Farm project root. Farm copies it verbatim to the final `sw.js` path
+`source` is relative to the Farm.js project root. Farm.js copies it verbatim to the final `sw.js` path
 under `basePath`; it does not bundle or transform the file. Module imports must therefore resolve
 to files available in the production public output.
 
 The custom worker owns install, fetch, offline, and cache behavior, so `serviceWorker` cannot be
-combined with `offline` or `cache`. Farm still registers the worker and exposes its update events.
-To support `applyUpdate`, handle the message used by Farm's update lifecycle:
+combined with `offline` or `cache`. Farm.js still registers the worker and exposes its update events.
+To support `applyUpdate`, handle the message used by Farm.js's update lifecycle:
 
 ```js title="src/service-worker.js"
 self.addEventListener("activate", (event) => {
@@ -230,7 +230,7 @@ separators are rejected.
 
 Write these paths without the deployment prefix: with `basePath: "/app"`, `"/"` is served at
 `/app` and `"/help"` at `/app/help`. An application route named `"/app"` is distinct from the home
-page and is cached at `/app/app`. Farm handles localized HTML output automatically; include the
+page and is cached at `/app/app`. Farm.js handles localized HTML output automatically; include the
 locale in a localized route such as `offline: "/en/offline"`, but do not add the deployment prefix.
 
 ## Production lifecycle
@@ -239,11 +239,11 @@ During `farm build`, generated-worker mode:
 
 1. Finds the preset's final public output.
 2. Hashes precached files and caching options into a deployment-specific cache ID.
-3. Writes `sw.js` under Farm's configured `basePath`.
+3. Writes `sw.js` under Farm.js's configured `basePath`.
 4. Maps clean static route URLs to emitted HTML files.
 5. Fails if the configured offline page is missing.
 
-Generated cache names are isolated by `basePath`, so multiple Farm applications on one origin do
+Generated cache names are isolated by `basePath`, so multiple Farm.js applications on one origin do
 not delete or reuse a sibling application's precache or image cache.
 
 Custom-worker mode copies the configured source to the same deployment-aware `sw.js` location and

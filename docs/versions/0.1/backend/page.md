@@ -1,14 +1,14 @@
 ---
 title: "Backend-Only Apps"
-description: "Run Farm as an API server with no pages, no browser bundle, and no React: set renderer to false."
+description: "Run Farm.js as an API server with no pages, no browser bundle, and no React: set renderer to false."
 section: "Data and APIs"
 ---
 
 # Backend-Only Apps
 
-Run Farm as an API server with no pages, no browser bundle, and no React: set `renderer` to `false`.
+Run Farm.js as an API server with no pages, no browser bundle, and no React: set `renderer` to `false`.
 
-A backend-only app keeps Farm's server features: file and programmatic API routes, validated
+A backend-only app keeps Farm.js's server features: file and programmatic API routes, validated
 endpoints, middleware, the generated API client, OpenAPI, health checks, graceful shutdown,
 storage, cache, cron, observability, and every deployment target. It drops everything that only
 serves pages.
@@ -27,7 +27,7 @@ export default defineConfig({
 });
 ```
 
-Install Farm without React:
+Install Farm.js without React:
 
 ```bash
 pnpm add @farm.js/core
@@ -83,7 +83,7 @@ export const POST = createEndpoint(
 ```
 
 See [API Routes](/docs/0.1/api-routes) for validation, typed errors, uploads, and streaming, and
-[API Client](/docs/0.1/api-client) for the typed client Farm generates from these files.
+[API Client](/docs/0.1/api-client) for the typed client Farm.js generates from these files.
 
 To list routes in one file instead, export `defineRoutes` from `src/routes.ts`. Its paths need no
 `/api` prefix:
@@ -106,7 +106,7 @@ yet; see [Programmatic routes](/docs/0.1/routing#programmatic-routes).
 
 ## Middleware
 
-`src/app/**/middleware.ts` files run before the matching routes, as in any Farm app. Answer early by
+`src/app/**/middleware.ts` files run before the matching routes, as in any Farm.js app. Answer early by
 returning a `Response`:
 
 **src/app/middleware.ts**
@@ -129,7 +129,7 @@ Import from server entries such as `@farm.js/core/api`, `@farm.js/core/routes`, 
 
 ## What changes
 
-With `renderer: false`, Farm:
+With `renderer: false`, Farm.js:
 
 - builds no browser client and no server-side renderer, and does not load React in development or
   production;
@@ -166,7 +166,7 @@ Development plugins that act on pages have no effect: [Hints](/docs/0.1/plugins/
 [DevTools](/docs/0.1/plugins/devtools) opens its standalone panel at `/__farm/devtools`, which lists the
 app's API routes, middleware, and plugins.
 
-A plugin must import from Farm's subpath entries, such as `@farm.js/core/plugin`; the package root
+A plugin must import from Farm.js's subpath entries, such as `@farm.js/core/plugin`; the package root
 loads React. The [Blyp](/docs/0.1/plugins/blyp) integration imports the root today, so it needs React
 installed.
 

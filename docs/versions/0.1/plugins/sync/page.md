@@ -16,7 +16,7 @@ write goes through your database, filtered by a rule you control on the server.
 
 > **Choosing between this and the patterns guide**
 >
-> [Local-first patterns](/docs/0.1/local-first) covers what Farm's cache, mutations,
+> [Local-first patterns](/docs/0.1/local-first) covers what Farm.js's cache, mutations,
 > and persistence already do for ordinary queries and server functions — no new
 > package. Reach for this plugin when you want the unit of data to be a **row**
 > rather than a cached response: one row shown in several views, updated once.
@@ -93,7 +93,7 @@ export default defineConfig({
 
 ## Point it at your database
 
-`storage` names a Farm mount and needs no other setup, which makes it the
+`storage` names a Farm.js mount and needs no other setup, which makes it the
 quickest way to run the plugin. A mount is key-value, so it stores rows as
 serialized values rather than in tables you can query with SQL.
 
@@ -207,7 +207,7 @@ export default function TasksPage() {
 }
 ```
 
-The model name is not a loose string. Farm generates a `SyncModels` map into
+The model name is not a loose string. Farm.js generates a `SyncModels` map into
 `src/farm.d.ts` from the schema, so `"tasks"` autocompletes, a wrong name is a
 compile error, and `task` in the predicate is fully typed, enum unions
 included. There is nothing to import or instantiate for this: write the

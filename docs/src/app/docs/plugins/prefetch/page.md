@@ -26,7 +26,7 @@ pnpm add @farm.js/prefetch
 
 ## Complete example
 
-Register the plugin once in Farm config:
+Register the plugin once in Farm.js config:
 
 **farm.config.ts**
 
@@ -57,7 +57,7 @@ prefetch({
 | --------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mode`          | `"intent"` | When plain links are prefetched: `"intent"` on hover, focus or touch, `"viewport"` when near the viewport, `"render"` once on the page, `"none"` never. |
 | `intentDelayMs` | `50`       | Delay before an intent prefetch. The same default as `Link`'s `prefetchDelay`.                                                                          |
-| `allow`         | `[]`       | Route patterns that may be prefetched, `Link`'s included, in Farm route syntax. Empty allows every path.                                                |
+| `allow`         | `[]`       | Route patterns that may be prefetched, `Link`'s included, in Farm.js route syntax. Empty allows every path.                                             |
 | `deny`          | `[]`       | Route patterns that are never prefetched, `Link`'s included. Checked first, so `deny` wins.                                                             |
 
 Patterns use core's route matcher, so `[id]` matches one segment, `[...rest]` one or more, and

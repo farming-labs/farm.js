@@ -1,6 +1,6 @@
 ---
 title: "The Web Shell"
-description: "How web screens run in a Farm mobile app: the native navigator, the WebView pool, bundled client assets, page shells, and the bridge."
+description: "How web screens run in a Farm.js mobile app: the native navigator, the WebView pool, bundled client assets, page shells, and the bridge."
 section: "Runtime"
 ---
 

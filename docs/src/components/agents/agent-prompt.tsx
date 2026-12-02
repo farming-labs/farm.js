@@ -10,7 +10,7 @@ import { Check, Copy } from "../icons";
  * interactive terminal, so the user runs it and the agent takes over from `farm whoami`.
  */
 export const AGENT_SETUP_PROMPT = [
-  "Farm.js is the full-stack framework for the web and agents. Connect this project to Farm.js Infra with the Farm CLI: sign in, get an API key, and use it on the app.",
+  "Farm.js is the full-stack framework for the web and agents. Connect this project to Farm.js Infra with the Farm.js CLI: sign in, get an API key, and use it on the app.",
   "Before running anything:",
   "1. Read the Farm.js site skill at https://farmjs.dev/skill.md and the agent working rules at https://farmjs.dev/AGENTS.md. Farm.js changes quickly and may not match your training data, so treat the current docs, the CLI's own output, and the installed packages as the source of truth.",
   "2. If there is no Farm.js app yet, create one as https://farmjs.dev/docs/getting-started.md describes (`npx @farm.js/create-app my-app`). Otherwise inspect package.json and farm.config.*, and match the installed @farm.js/* versions. Run the CLI from the app directory as `npx farm`; its commands are at https://farmjs.dev/docs/cli.md.",

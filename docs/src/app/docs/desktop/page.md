@@ -1,12 +1,12 @@
 ---
 title: "Desktop Apps"
-description: "Build a native desktop app from the same Farm source with farm dev --desktop and farm build --desktop."
+description: "Build a native desktop app from the same Farm.js source with farm dev --desktop and farm build --desktop."
 section: "Runtime"
 ---
 
 # Desktop Apps
 
-The same Farm app builds for the web or the desktop. With `--desktop`, the Farm production server
+The same Farm.js app builds for the web or the desktop. With `--desktop`, the Farm.js production server
 runs inside a desktop shell on `127.0.0.1`, and a native window shows it. Pages, server functions,
 API routes, middleware, and local files work as they do on a server.
 
@@ -45,14 +45,14 @@ pnpm add -D @farm.js/desktop electrobun
 | `name`               | package.json `productName` or `name` | Display name                                                       |
 | `id`                 | `local.farm.<name>`                  | Reverse-DNS identifier. The OS keys the app's data directory on it |
 | `version`            | package.json `version`               |                                                                    |
-| `icon`               | the Farm icon                        | Square PNG relative to the app root; 1024×1024 recommended         |
+| `icon`               | the Farm.js icon                     | Square PNG relative to the app root; 1024×1024 recommended         |
 | `window.width`       | `1024`                               | Points                                                             |
 | `window.height`      | `768`                                | Points                                                             |
 | `window.title`       | `name`                               |                                                                    |
 | `window.hideOnClose` | `false`                              | Closing the window hides it and the app keeps running (see below)  |
 | `shell`              | `"electrobun"`                       | Resolves to `@farm.js/desktop/<shell>`, or a package name          |
 
-A web build checks a static block's shape and otherwise ignores it: Farm removes `desktop` from
+A web build checks a static block's shape and otherwise ignores it: Farm.js removes `desktop` from
 the config module a server bundle imports, so the output is byte-identical to the same app without
 the key. `--desktop` fails with an actionable message when the key or the shell package is missing.
 
@@ -122,7 +122,7 @@ Any local process and any page in the user's browser can reach `127.0.0.1`, so d
   the window at `/__farm/desktop/handshake?t=<token>`. The handshake consumes the token, sets the
   secret as an `HttpOnly`, `SameSite=Strict` cookie named `farm_desktop`, and redirects to `/`.
 - Every request needs that cookie, compared in constant time: pages, API routes, server functions,
-  plugin endpoints, Farm's built-in endpoints, client assets, and WebSocket upgrades. In dev it also
+  plugin endpoints, Farm.js's built-in endpoints, client assets, and WebSocket upgrades. In dev it also
   covers Vite's module requests.
 - `Host` must be `127.0.0.1`, `localhost`, or `[::1]` on the server's port, which blocks DNS
   rebinding. Requests that Fetch Metadata marks `cross-site` or `same-site` (a page on another
@@ -147,7 +147,7 @@ A desktop app is not a public site. Unless the config sets them, desktop builds 
 
 ```text
 .farm/output/desktop/
-  server/   Farm server for the shell's runtime; server/index.mjs exports start()
+  server/   Farm.js server for the shell's runtime; server/index.mjs exports start()
   shell/    generated shell main process and config (regenerated on every build)
   dist/     the packaged app
 ```
@@ -158,7 +158,7 @@ the environment do not apply: the server binds `127.0.0.1` on a port the OS assi
 ## Electrobun
 
 `@farm.js/desktop/electrobun` is the default shell. It generates `electrobun.config.ts` and the
-main process into `.farm/output/desktop/shell` on every run, embeds the Farm server in Electrobun's
+main process into `.farm/output/desktop/shell` on every run, embeds the Farm.js server in Electrobun's
 Bun, and uses the system WebView (WKWebView on macOS), so no Chromium ships with the app.
 
 - `farm dev --desktop` runs `electrobun dev` with the window on `farm dev`.
@@ -170,9 +170,9 @@ Bun, and uses the system WebView (WKWebView on macOS), so no Chromium ships with
   the app keeps running: clicking the Dock icon on macOS shows it again, and so can
   `window.show()` from `src/desktop.ts` (a menu-bar item's "Open", say). On Windows and Linux,
   only the app's own code can bring the window back, so give it a way to.
-- Quitting the app drains requests and runs Farm's shutdown hooks before the process exits.
+- Quitting the app drains requests and runs Farm.js's shutdown hooks before the process exits.
 - The window is sandboxed: page scripts and frames get no Electrobun RPC bridge.
-- `desktop.icon` (or the Farm icon) becomes the app's `AppIcon.icns` on macOS.
+- `desktop.icon` (or the Farm.js icon) becomes the app's `AppIcon.icns` on macOS.
 - Known limit: the first launch after an install or update leaves Electrobun's hidden unpacking
   process running until logout. Later launches don't.
 

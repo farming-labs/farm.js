@@ -15,7 +15,7 @@ The usual setup is a second app. The agent gets its own service, its own databas
 
 **An agent is one more caller of your app. It should call the functions your pages call, pass the same auth check, and ship in the same build.**
 
-In Farm that is a file in `src/agents`, the agent integration, and the `mcp` config from [the last post](/blog/server-functions-as-mcp-tools). This post builds one refund that three callers share: a page, an MCP client, and a durable agent run. Every output below comes from a production build of this code, served with `farm build --preset node-server`.
+In Farm.js that is a file in `src/agents`, the agent integration, and the `mcp` config from [the last post](/blog/server-functions-as-mcp-tools). This post builds one refund that three callers share: a page, an MCP client, and a durable agent run. Every output below comes from a production build of this code, served with `farm build --preset node-server`.
 
 <span id="two-apps-drift" className="blog-heading-anchor" />
 

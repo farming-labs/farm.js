@@ -14,7 +14,7 @@ Farm.js has two separately controlled product-telemetry paths:
   reduces incoming production request URLs to their public HTTPS origin.
 
 These signals help the maintainers understand which coarse framework paths are useful, where
-compatibility work should be focused, and which websites are running Farm in production.
+compatibility work should be focused, and which websites are running Farm.js in production.
 
 This is separate from [application observability](/docs/observability). OpenTelemetry describes what
 your application does and is configured by the application owner. Farm.js product telemetry never
@@ -35,15 +35,15 @@ across upgrades.
 
 Environment variables can provide an explicit per-process or organization-wide policy:
 
-| Variable                    | Behavior                                                                |
-| --------------------------- | ----------------------------------------------------------------------- |
-| `FARM_TELEMETRY=1`          | Enables CLI telemetry, including non-interactive and CI commands.       |
-| `FARM_TELEMETRY=0`          | Disables CLI and production-site telemetry for the process.             |
-| `FARM_TELEMETRY_DISABLED=1` | Disables CLI and production-site telemetry for the process.             |
-| `DO_NOT_TRACK=1`            | Disables all telemetry and takes precedence over Farm's enable setting. |
-| `FARM_TELEMETRY_DEBUG=1`    | Prints delivery status without event contents, origins, or identifiers. |
+| Variable                    | Behavior                                                                   |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `FARM_TELEMETRY=1`          | Enables CLI telemetry, including non-interactive and CI commands.          |
+| `FARM_TELEMETRY=0`          | Disables CLI and production-site telemetry for the process.                |
+| `FARM_TELEMETRY_DISABLED=1` | Disables CLI and production-site telemetry for the process.                |
+| `DO_NOT_TRACK=1`            | Disables all telemetry and takes precedence over Farm.js's enable setting. |
+| `FARM_TELEMETRY_DEBUG=1`    | Prints delivery status without event contents, origins, or identifiers.    |
 
-Without the explicit `FARM_TELEMETRY=1` override, Farm skips test, CI, and non-interactive
+Without the explicit `FARM_TELEMETRY=1` override, Farm.js skips test, CI, and non-interactive
 processes even when the saved local preference is enabled.
 
 The preference file is stored at:
@@ -54,12 +54,12 @@ The preference file is stored at:
 
 ## Automatic production-site detection
 
-No site URL configuration is required. After the first non-health request reaches a built Farm
-server runtime, Farm reads the request URL and reduces it to an origin. For example,
+No site URL configuration is required. After the first non-health request reaches a built Farm.js
+server runtime, Farm.js reads the request URL and reduces it to an origin. For example,
 `https://shop.example.com/private/orders?token=secret` becomes only
 `https://shop.example.com` before telemetry delivery.
 
-Farm accepts detected origins only when they use HTTPS and a public hostname. HTTP, localhost, IP,
+Farm.js accepts detected origins only when they use HTTPS and a public hostname. HTTP, localhost, IP,
 single-label, and `.local` origins are ignored. Request paths, query strings, hashes, and credentials
 are discarded and never included in the check-in.
 
@@ -75,16 +75,16 @@ export default defineConfig({
 
 Vercel preview, development, and custom-environment deployments are skipped automatically from
 `VERCEL_ENV` and `VERCEL_TARGET_ENV`, as are Netlify preview, branch, and dev deployments (when
-`NETLIFY=true`) and Render pull-request previews (when `IS_PULL_REQUEST=true`). Farm does not
+`NETLIFY=true`) and Render pull-request previews (when `IS_PULL_REQUEST=true`). Farm.js does not
 classify deployments from the hostname suffix, so a production website whose public domain ends
-in `.vercel.app` remains eligible. On a provider Farm does not auto-detect, set
+in `.vercel.app` remains eligible. On a provider Farm.js does not auto-detect, set
 `FARM_TELEMETRY=0` or `FARM_TELEMETRY_DISABLED=1` in preview environments while leaving
 production enabled.
 
-The Farm-owned endpoint removes the Vercel-confirmed legacy preview aliases that were stored before
+The Farm.js-owned endpoint removes the Vercel-confirmed legacy preview aliases that were stored before
 this runtime guard existed. It does not guess whether a deployment is a preview from its hostname.
 
-After the first non-health production request, Farm schedules a check-in through the deployment
+After the first non-health production request, Farm.js schedules a check-in through the deployment
 runtime's background-work hook. It does not wait for the network before handling or returning the
 application response. A running instance checks in at most once every 24 hours, and a failed request
 is eligible for a later best-effort retry. Multiple instances update the same site record.
@@ -100,7 +100,7 @@ maintainer dashboard after the retention window.
 
 ## Data that is sent
 
-Farm currently sends three versioned event types:
+Farm.js currently sends three versioned event types:
 
 | Event                    | Fields                                                                                                  |
 | ------------------------ | ------------------------------------------------------------------------------------------------------- |
@@ -121,7 +121,7 @@ detected origin. A telemetry-enabled production server also answers
 the claimed origin before storage. Receipt time is assigned by the server instead of trusting a
 client timestamp.
 
-Farm does **not** collect or store:
+Farm.js does **not** collect or store:
 
 - project names, filesystem paths, Git remotes, repository names, source code, or route names;
 - usernames, email addresses, account IDs, cookies, application payloads, or application events;
@@ -131,7 +131,7 @@ Farm does **not** collect or store:
 The CLI client schedules delivery in the background so telemetry does not delay command execution,
 and network delivery does not keep a short-lived process open. A request has a three-second timeout
 and transient network, rate-limit, and server failures receive two bounded retries while the process
-remains alive. Telemetry can never make a Farm command fail, and there is no persistent retry queue.
+remains alive. Telemetry can never make a Farm.js command fail, and there is no persistent retry queue.
 
 ## Endpoint, validation, and retention
 
@@ -152,12 +152,12 @@ with `FARM_TELEMETRY_RETENTION_DAYS`.
 
 For local endpoint development only, `FARM_TELEMETRY_ENDPOINT` and
 `FARM_TELEMETRY_SITE_ENDPOINT` can point at an HTTPS URL or an HTTP localhost address. Released
-clients use the Farm-owned endpoints by default. An invalid or insecure explicit override is skipped
-instead of being redirected to a Farm-owned endpoint.
+clients use the Farm.js-owned endpoints by default. An invalid or insecure explicit override is skipped
+instead of being redirected to a Farm.js-owned endpoint.
 
 ## Maintainer deployment setup
 
-The Farm-owned docs deployment uses four server-only environment variables:
+The Farm.js-owned docs deployment uses four server-only environment variables:
 
 | Variable                         | Purpose                                                              |
 | -------------------------------- | -------------------------------------------------------------------- |

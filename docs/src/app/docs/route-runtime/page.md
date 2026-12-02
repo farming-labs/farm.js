@@ -6,7 +6,7 @@ section: "Runtime"
 
 # Route Runtime
 
-Choose the execution runtime, regions, and maximum duration for dynamic pages and API routes. Farm uses one contract across file routes, programmatic routes, layouts, and `routeRules`.
+Choose the execution runtime, regions, and maximum duration for dynamic pages and API routes. Farm.js uses one contract across file routes, programmatic routes, layouts, and `routeRules`.
 
 ## File pages
 
@@ -25,7 +25,7 @@ export default async function ReportsPage() {
 }
 ```
 
-`maxDuration` is measured in seconds. Region identifiers belong to the selected deployment provider; Farm validates the portable shape and lets the adapter interpret the identifiers.
+`maxDuration` is measured in seconds. Region identifiers belong to the selected deployment provider; Farm.js validates the portable shape and lets the adapter interpret the identifiers.
 
 ## API routes
 
@@ -75,7 +75,7 @@ export default function AnalyticsPage() {
 }
 ```
 
-Farm resolves controls from lowest to highest precedence:
+Farm.js resolves controls from lowest to highest precedence:
 
 1. Broad matching `routeRules`
 2. More-specific matching `routeRules`
@@ -155,7 +155,7 @@ Page, API, and layout values override matching rules. Rules still apply to gener
 
 ## Deployment behavior
 
-Farm writes the normalized result to `.farm/route-runtime-manifest.json` on production builds. Custom deployment adapters can consume this manifest instead of parsing source files.
+Farm.js writes the normalized result to `.farm/route-runtime-manifest.json` on production builds. Custom deployment adapters can consume this manifest instead of parsing source files.
 
 | Preset family      | Runtime accepted | `regions`                       | `maxDuration`                   |
 | ------------------ | ---------------- | ------------------------------- | ------------------------------- |
@@ -166,11 +166,11 @@ Farm writes the normalized result to `.farm/route-runtime-manifest.json` on prod
 | `node-server`      | `auto`, `node`   | Preserved in the manifest       | Preserved in the manifest       |
 | Custom preset      | Adapter-defined  | Preserved in the manifest       | Preserved in the manifest       |
 
-For Vercel Node builds, Farm creates one Build Output API function per distinct region/duration policy and routes matching requests to it. Routes using provider defaults continue using the base function.
+For Vercel Node builds, Farm.js creates one Build Output API function per distinct region/duration policy and routes matching requests to it. Routes using provider defaults continue using the base function.
 
-A production build fails when a dynamic route requests an incompatible runtime, such as `runtime = "edge"` with the Node-based `vercel` preset or `runtime = "node"` with a Cloudflare Worker preset. Farm warns when a valid runtime target cannot map a region or duration hint, while keeping the value available in the manifest.
+A production build fails when a dynamic route requests an incompatible runtime, such as `runtime = "edge"` with the Node-based `vercel` preset or `runtime = "node"` with a Cloudflare Worker preset. Farm.js warns when a valid runtime target cannot map a region or duration hint, while keeping the value available in the manifest.
 
-Farm's current Vercel adapter emits Node functions. Use a supported Edge preset such as `cloudflare-module` or `netlify-edge` for `runtime = "edge"`; do not treat a Vercel region identifier as a portable Edge guarantee.
+Farm.js's current Vercel adapter emits Node functions. Use a supported Edge preset such as `cloudflare-module` or `netlify-edge` for `runtime = "edge"`; do not treat a Vercel region identifier as a portable Edge guarantee.
 
 ## Static routes and development
 

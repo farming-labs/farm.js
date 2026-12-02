@@ -7,7 +7,7 @@ section: "Plugin Ecosystem"
 # WebMCP Plugin
 
 `@farm.js/webmcp` connects explicitly registered application tools to the browser's experimental
-WebMCP API. It uses Farm's client lifecycle to register tools with `document.modelContext`, refresh
+WebMCP API. It uses Farm.js's client lifecycle to register tools with `document.modelContext`, refresh
 them across navigation, and unregister them during route cleanup, HMR, or page close.
 
 WebMCP lets an agent ask the page to perform a named action, such as searching the visible catalog
@@ -82,7 +82,7 @@ export function ProductTools() {
 }
 ```
 
-Mount `<ProductTools />` in the route that owns product search. Farm unregisters the native tool
+Mount `<ProductTools />` in the route that owns product search. Farm.js unregisters the native tool
 when the component unmounts. If two route transitions briefly register the same name, the newest
 definition wins; removing it restores the previous live definition.
 
@@ -121,7 +121,7 @@ export const addToCart = defineWebMCPTool({
 });
 ```
 
-Farm infers the `execute` input from Zod and other Standard Schema validators. It also supports
+Farm.js infers the `execute` input from Zod and other Standard Schema validators. It also supports
 schema objects with `safeParse`, `safeParseAsync`, `parse`, or `parseAsync`. WebMCP sends
 `inputSchema`, not the validator, to the browser agent. Use your validator's JSON Schema exporter
 when it has one, as Zod does above. Otherwise provide the JSON Schema explicitly.
@@ -174,7 +174,7 @@ Adding `webmcp()` to `plugins` enables the browser adapter. Remove it from the a
 | ------------- | ----------------------------------- | -------------------------------------------------------------- |
 | `unsupported` | `"warn"` in dev, `"ignore"` in prod | Warn, ignore, or report an unavailable browser API.            |
 | `debug`       | `true` in dev, `false` in prod      | Expose `window.__FARM_WEBMCP__` and log tool execution errors. |
-| `analytics`   | `true`                              | Report each tool call to the app's server for Farm Infra.      |
+| `analytics`   | `true`                              | Report each tool call to the app's server for Farm.js Infra.   |
 
 In debug mode, inspect current metadata with:
 
@@ -184,8 +184,8 @@ window.__FARM_WEBMCP__?.getTools();
 
 ## Analytics
 
-When the server is linked to [Farm Infra analytics](/docs/infra-analytics) with `FARMJS_API_KEY`,
-each tool call shows up in Farm Infra next to the app's MCP tools. After a call settles, the page
+When the server is linked to [Farm.js Infra analytics](/docs/infra-analytics) with `FARMJS_API_KEY`,
+each tool call shows up in Farm.js Infra next to the app's MCP tools. After a call settles, the page
 posts the tool name, whether it succeeded, its duration, the page's path, and the call's arguments
 and result to its own server. The server matches the page's route, redacts secret-looking keys, and
 sends it on. See [WebMCP tool calls](/docs/infra-analytics#webmcp-tool-calls) for exactly what

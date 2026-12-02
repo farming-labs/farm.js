@@ -1,12 +1,12 @@
 ---
 title: "Cloudflare Agents Integration"
-description: "Run Cloudflare Agents beside Farm and deploy the UI, Agent classes, WebSockets, and Durable Objects as one Worker."
+description: "Run Cloudflare Agents beside Farm.js and deploy the UI, Agent classes, WebSockets, and Durable Objects as one Worker."
 section: "Integrations"
 ---
 
 # Cloudflare Agents Integration
 
-`@farm.js/cf-agent` joins a Farm application and [Cloudflare Agents](https://developers.cloudflare.com/agents/) without replacing the Agents SDK. Farm manages Wrangler in development, proxies Agent WebSockets at the application origin, and composes both builds into one Worker for production.
+`@farm.js/cf-agent` joins a Farm.js application and [Cloudflare Agents](https://developers.cloudflare.com/agents/) without replacing the Agents SDK. Farm.js manages Wrangler in development, proxies Agent WebSockets at the application origin, and composes both builds into one Worker for production.
 
 ## Install
 
@@ -89,7 +89,7 @@ Create a new migration entry when adding, renaming, or deleting a Durable Object
 If you deploy with `environment`, declare `durable_objects` inside that environment too. Wrangler
 does not inherit `durable_objects` into an environment, so an environment that declares none
 deploys a Worker with no Agent bindings - Wrangler only warns, and every Agent request then fails
-at runtime. Farm refuses the build in that case and prints the bindings to copy. `migrations` and
+at runtime. Farm.js refuses the build in that case and prints the bindings to copy. `migrations` and
 `compatibility_flags` are inherited and do not need repeating.
 
 ```json
@@ -123,10 +123,10 @@ export default defineConfig({
 });
 ```
 
-The `cloudflare-module` preset is required when Farm and the Agent runtime share one Worker. During `farm dev`, Farm starts Wrangler on an available loopback port and proxies `/agents` with WebSocket upgrades enabled.
+The `cloudflare-module` preset is required when Farm.js and the Agent runtime share one Worker. During `farm dev`, Farm.js starts Wrangler on an available loopback port and proxies `/agents` with WebSocket upgrades enabled.
 
-This is the Farm-managed path: omit `origin` and pass `config`, `environment`, and `dev` options.
-Farm starts Wrangler and composes the Worker from that configuration.
+This is the Farm.js-managed path: omit `origin` and pass `config`, `environment`, and `dev` options.
+Farm.js starts Wrangler and composes the Worker from that configuration.
 
 ## Connect from React
 
@@ -155,7 +155,7 @@ export default function Page() {
 }
 ```
 
-State synchronization, reconnection, and callable RPC stay typed through Cloudflare's `useAgent()` hook. Farm only gives that protocol a same-origin home.
+State synchronization, reconnection, and callable RPC stay typed through Cloudflare's `useAgent()` hook. Farm.js only gives that protocol a same-origin home.
 
 ## Build and deploy
 
@@ -164,10 +164,10 @@ farm build
 farm deploy --cloudflare
 ```
 
-After the Farm build, the integration:
+After the Farm.js build, the integration:
 
 1. Preserves the original `wrangler.jsonc`.
-2. Generates a Worker entry that sends `/agents/**` to `routeAgentRequest()` and all other requests to Farm. Other event handlers that both Workers export, such as `scheduled`, `queue` and `email`, run the Agent Worker's handler first and then Farm's; a failure in either is rethrown after both have run.
+2. Generates a Worker entry that sends `/agents/**` to `routeAgentRequest()` and all other requests to Farm.js. Other event handlers that both Workers export, such as `scheduled`, `queue` and `email`, run the Agent Worker's handler first and then Farm.js's; a failure in either is rethrown after both have run.
 3. Re-exports Agent classes so Durable Object bindings remain valid.
 4. Writes `.farm-cf-agent.wrangler.jsonc` and `.farm/cf-agent/deploy.json`.
 5. Lets `farm deploy --cloudflare` deploy the combined Worker with Wrangler.
@@ -180,7 +180,7 @@ wrangler deploy --dry-run --config .farm-cf-agent.wrangler.jsonc
 
 ## Custom route prefix
 
-Keep the Farm prefix and Cloudflare router prefix identical.
+Keep the Farm.js prefix and Cloudflare router prefix identical.
 
 ```ts
 // farm.config.ts
@@ -196,7 +196,7 @@ await routeAgentRequest(request, env, {
 
 ## Use an external Worker
 
-Point Farm at an existing Worker when the app and Agent need independent deployment boundaries.
+Point Farm.js at an existing Worker when the app and Agent need independent deployment boundaries.
 
 ```ts
 agent: cfAgent({
@@ -204,7 +204,7 @@ agent: cfAgent({
 });
 ```
 
-`CF_AGENT_ORIGIN` is also read automatically. With an external origin, Farm keeps the public route prefix but skips combined Worker generation.
+`CF_AGENT_ORIGIN` is also read automatically. With an external origin, Farm.js keeps the public route prefix but skips combined Worker generation.
 
 Cloudflare Agents run in a Worker rather than as an in-process SDK, so `origin` is the equivalent
 injection boundary. Supplying it selects the application-owned Worker path and takes precedence over
@@ -219,9 +219,9 @@ managed startup. The application still owns the Agent class and bindings in both
 | `origin`        | Existing Cloudflare Worker origin.                                                        |
 | `environment`   | Wrangler environment used by development and deployment. Needs its own `durable_objects`. |
 | `dev: false`    | Disable the managed Wrangler development process.                                         |
-| `dev.port`      | Fixed local Wrangler port. Farm selects an available port by default.                     |
+| `dev.port`      | Fixed local Wrangler port. Farm.js selects an available port by default.                     |
 | `dev.remote`    | Use Wrangler remote development.                                                          |
-| `dev.logs`      | Forward Wrangler output through the Farm logger. Defaults to `true`.                      |
+| `dev.logs`      | Forward Wrangler output through the Farm.js logger. Defaults to `true`.                      |
 | `dev.timeoutMs` | Maximum startup wait. Defaults to 60 seconds.                                             |
 
 ## Secure Agent routes
@@ -266,6 +266,6 @@ During `farm dev`, the Agent proxy already refuses cross-site requests and WebSo
 `curl`), and top-level `GET` navigations (such as OAuth callbacks) still pass. Production requests
 go straight to the Worker, so keep the check above in `authorize`.
 
-Also validate every callable argument, enforce resource ownership inside the Worker, store secrets with Wrangler rather than public Farm env, and rate-limit expensive model or tool operations.
+Also validate every callable argument, enforce resource ownership inside the Worker, store secrets with Wrangler rather than public Farm.js env, and rate-limit expensive model or tool operations.
 
 See Cloudflare's guides for [Agent routing](https://developers.cloudflare.com/agents/runtime/communication/routing/), [Agent APIs](https://developers.cloudflare.com/agents/runtime/agents-api/), and [Durable Object migrations](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/).

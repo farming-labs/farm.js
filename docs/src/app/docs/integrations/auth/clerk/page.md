@@ -1,14 +1,14 @@
 ---
 title: "Clerk Integration"
-description: "Register ClerkProvider and protect Farm routes with Clerk request authentication."
+description: "Register ClerkProvider and protect Farm.js routes with Clerk request authentication."
 section: "Integrations"
 ---
 
 # Clerk Integration
 
-The Clerk integration connects Clerk's React and backend SDKs to the Farm runtime. Farm wraps the app in `ClerkProvider` and can authenticate matched requests, while Clerk remains responsible for UI, users, sessions, organizations, and account flows.
+The Clerk integration connects Clerk's React and backend SDKs to the Farm.js runtime. Farm.js wraps the app in `ClerkProvider` and can authenticate matched requests, while Clerk remains responsible for UI, users, sessions, organizations, and account flows.
 
-Farm does not create Clerk login, callback, session, or logout API routes.
+Farm.js does not create Clerk login, callback, session, or logout API routes.
 
 ## Add Clerk
 
@@ -46,13 +46,13 @@ The keys can be omitted from the call when the environment variables are set.
 | `CLERK_PUBLISHABLE_KEY`             | Alternative | Fallback environment name for the publishable key. |
 | `CLERK_SECRET_KEY`                  | Yes         | Used by `@clerk/backend` to authenticate requests. |
 
-Install `@clerk/react` in the application. `@farm.js/clerk` already depends on `@clerk/backend`, so add it to the application only when the application constructs its own backend client, as shown below. Farm loads the React provider at render time and the backend client inside protected-route middleware.
+Install `@clerk/react` in the application. `@farm.js/clerk` already depends on `@clerk/backend`, so add it to the application only when the application constructs its own backend client, as shown below. Farm.js loads the React provider at render time and the backend client inside protected-route middleware.
 
 ## Choose SDK ownership
 
-### Let Farm construct Clerk
+### Let Farm.js construct Clerk
 
-The configuration above is the default path. When `instance` is omitted, Farm lazily creates one
+The configuration above is the default path. When `instance` is omitted, Farm.js lazily creates one
 Clerk backend client from `publishableKey` and `secretKey`. Both values may be passed directly or
 read from the documented environment variables.
 
@@ -60,9 +60,9 @@ read from the documented environment variables.
 
 Pass a backend client through `instance` to keep Clerk construction and version-specific options in
 application code. The publishable key is still required for `ClerkProvider`; the secret key is not
-required by Farm when the backend instance is supplied.
+required by Farm.js when the backend instance is supplied.
 
-When both an instance and construction credentials are present, the instance wins. Farm-owned
+When both an instance and construction credentials are present, the instance wins. Farm.js-owned
 options such as `protectedRoutes`, `providerProps`, and sign-in URLs still belong in `clerk(...)`.
 
 ```ts
@@ -83,7 +83,7 @@ export const auth = clerk({
 
 ## Create sign-in and sign-up pages
 
-`signInUrl` and `signUpUrl` tell Farm where your Clerk pages live. They do not create those pages.
+`signInUrl` and `signUpUrl` tell Farm.js where your Clerk pages live. They do not create those pages.
 
 **src/app/sign-in/[...clerk]/page.tsx**
 
@@ -103,7 +103,7 @@ Create the matching sign-up page with Clerk's `SignUp` component.
 
 ## Use Clerk in the app
 
-Because Farm registers `ClerkProvider`, client components can use Clerk directly:
+Because Farm.js registers `ClerkProvider`, client components can use Clerk directly:
 
 ```tsx
 "use client";
@@ -135,7 +135,7 @@ clerk({
 });
 ```
 
-For a matched request, Farm calls `authenticateRequest` from `@clerk/backend`:
+For a matched request, Farm.js calls `authenticateRequest` from `@clerk/backend`:
 
 - authenticated requests continue to the page or API handler;
 - Clerk handshake and cookie responses are forwarded;
