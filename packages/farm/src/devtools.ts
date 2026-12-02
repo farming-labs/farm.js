@@ -1,5 +1,6 @@
 import path from "node:path";
 import { isFarmRendererDisabled } from "./renderer";
+import { readFarmServerComponentsConfig } from "./server-components-mode";
 import { getDeployTargetForPreset } from "./config";
 import { resolveCronConfig, type FarmCronJob } from "./cron";
 import {
@@ -645,7 +646,7 @@ export async function createFarmDevtoolsSnapshot(
     features: {
       openapi: Boolean(config.openapi?.enabled),
       markdown: featureEnabled(config.md),
-      serverComponents: Boolean(config.experimental?.serverComponents),
+      serverComponents: Boolean(readFarmServerComponentsConfig(config)),
       serverActions: Boolean(config.experimental?.serverActions),
       optimizedBoundary: Boolean(config.experimental?.optimizedBoundary),
       observability: featureEnabled(config.observability),

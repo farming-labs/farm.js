@@ -258,18 +258,22 @@ export interface FarmConfig {
    * Use when you want to skip route-type errors on Link or don't use generated route types.
    */
   suppressLintOnLink?: boolean;
+  /**
+   * Server components: pages and layouts render on the server only, and `"use client"` marks
+   * what runs in the browser.
+   *
+   * - `{ mode: "islands" }`, or `true`: each client component hydrates on its own, as an island.
+   *   React runs pages on Farm's own engine (RFC 0003). Another renderer needs
+   *   `capabilities.islands`, and its islands hydrate through its `withIsland`.
+   * - `{ mode: "rsc" }`: React's Flight pipeline from `@farm.js/plugin/rsc`. React only.
+   *
+   * @default false
+   */
+  serverComponents?: FarmServerComponentsConfig;
   experimental?: {
     /**
-     * Server components: pages and layouts render on the server only, and `"use client"` marks
-     * what runs in the browser.
-     *
-     * - `{ mode: "islands" }`, or `true`: each client component hydrates on its own, as an island.
-     *   React runs pages on Farm's own engine (RFC 0003). Another renderer needs
-     *   `capabilities.islands`, and its islands hydrate through its `withIsland`.
-     * - `{ mode: "rsc" }`: React's Flight pipeline from `@farm.js/plugin/rsc`. React only.
-     *
-     * @experimental
-     * @default false
+     * @deprecated Use the top-level `serverComponents`, which takes the same values. Setting both
+     * to different engines is an error. https://farmjs.dev/docs/server-rendering/islands
      */
     serverComponents?: FarmServerComponentsConfig;
     serverActions?: boolean;

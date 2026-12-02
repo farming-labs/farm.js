@@ -1,5 +1,9 @@
 import { resolveFarmRendererServerComponentsIslands } from "./renderer-islands";
-import { resolveFarmServerComponentsMode } from "./server-components-mode";
+import {
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+  type FarmServerComponentsConfig,
+} from "./server-components-mode";
 import type { FarmSchemaConfig } from "./schema";
 import { assertPluginDependencies } from "./plugin-dependencies";
 import type {
@@ -1260,12 +1264,42 @@ function validateConfigRouteSources<T extends { source: string }>(routes: T[], f
   return routes;
 }
 
+let warnedExperimentalServerComponents = false;
+
+/**
+ * Moves the deprecated `experimental.serverComponents` to the top-level `serverComponents` before
+ * layers merge, so the app's own value still wins over a layer's. An unknown mode, or the two
+ * spellings asking for different engines, is a config error rather than a silent pick.
+ */
+function normalizeFarmServerComponentsConfig(userConfig: FarmUserConfig): FarmUserConfig {
+  const mode = resolveFarmServerComponentsMode(userConfig.serverComponents);
+  const legacy = userConfig.experimental?.serverComponents;
+  if (legacy === undefined) return userConfig;
+  const legacyMode = resolveFarmServerComponentsMode(legacy);
+  if (userConfig.serverComponents !== undefined) {
+    if (mode !== legacyMode) {
+      throw new TypeError(
+        "`serverComponents` and the deprecated `experimental.serverComponents` ask for different " +
+          "engines. Remove `experimental.serverComponents` and keep `serverComponents`.",
+      );
+    }
+    return userConfig;
+  }
+  if (!warnedExperimentalServerComponents) {
+    warnedExperimentalServerComponents = true;
+    logger.warn(
+      "`experimental.serverComponents` is deprecated. Move the same value to the top-level " +
+        "`serverComponents` in farm.config.",
+    );
+  }
+  return { ...userConfig, serverComponents: legacy };
+}
+
 export async function resolveConfig(
   userConfig: FarmUserConfig,
   mode: "development" | "production",
 ): Promise<ResolvedFarmConfig> {
-  // An unknown serverComponents mode is a config error, not a silent no-op.
-  resolveFarmServerComponentsMode(userConfig.experimental?.serverComponents);
+  userConfig = normalizeFarmServerComponentsConfig(userConfig);
   const projectRoot = userConfig.root || process.cwd();
   const layerResolution = await resolveFarmLayers(userConfig, {
     root: projectRoot,
@@ -1274,6 +1308,11 @@ export async function resolveConfig(
   userConfig = layerResolution.config;
   // Throws for a renderer without islands; see `resolveFarmRendererServerComponentsIslands`.
   const rendererServerComponentsIslands = resolveFarmRendererServerComponentsIslands(userConfig);
+  // Another renderer's islands run without Farm's server components engine, which renders React.
+  const serverComponents: FarmServerComponentsConfig = rendererServerComponentsIslands
+    ? false
+    : ((readFarmServerComponentsConfig(userConfig) as FarmServerComponentsConfig | undefined) ??
+      false);
 
   if ((userConfig as Record<string, unknown>).typescript !== undefined) {
     logger.warn(
@@ -1437,19 +1476,19 @@ export async function resolveConfig(
     auth,
     mcp,
     suppressLintOnLink: userConfig.suppressLintOnLink ?? false,
+    serverComponents,
     experimental: {
-      serverComponents: false,
       serverActions: false,
       // Islands mode hydrates client components as islands (RFC 0003); an app can still pick
       // isolatedClientHydration itself.
       isolatedClientHydration:
-        resolveFarmServerComponentsMode(userConfig.experimental?.serverComponents) === "islands"
+        resolveFarmServerComponentsMode(readFarmServerComponentsConfig(userConfig)) === "islands"
           ? "enabled"
           : "off",
       ppr: false,
       ...userConfig.experimental,
-      // Another renderer's islands run without Farm's server components engine, which renders React.
-      ...(rendererServerComponentsIslands ? { serverComponents: false } : {}),
+      // The deprecated spelling mirrors `serverComponents` for code that still reads it.
+      serverComponents,
     },
     agent: resolveFarmAgentConfig(userConfig.agent, {
       docs: docs.enabled,

@@ -45,6 +45,10 @@ import {
 } from "./renderer";
 import type { FarmRenderer } from "./renderer";
 import { normalizeFarmAPIConfig, type ResolvedFarmAPIConfig } from "./api/config";
+import {
+  readFarmServerComponentsConfig,
+  type FarmServerComponentsConfig,
+} from "./server-components-mode";
 
 type NormalizedFarmConfig = Omit<
   Required<FarmConfig>,
@@ -152,6 +156,8 @@ export class FarmApp {
   private normalizeConfig(config: FarmConfig): NormalizedFarmConfig {
     const root = config.root || process.cwd();
     const basePath = normalizeFarmConfigBasePath(config.basePath);
+    const serverComponents =
+      (readFarmServerComponentsConfig(config) as FarmServerComponentsConfig | undefined) ?? false;
 
     return {
       root,
@@ -213,12 +219,14 @@ export class FarmApp {
       ),
       env: config.env || { server: {}, public: {} },
       suppressLintOnLink: config.suppressLintOnLink ?? false,
+      serverComponents,
       experimental: {
-        serverComponents: config.experimental?.serverComponents ?? false,
         serverActions: config.experimental?.serverActions ?? false,
         isolatedClientHydration: config.experimental?.isolatedClientHydration ?? "off",
         ppr: config.experimental?.ppr ?? false,
         ...config.experimental,
+        // The deprecated spelling mirrors `serverComponents` for code that still reads it.
+        serverComponents,
       },
       agent: config.agent ?? {},
       vite: config.vite || {},

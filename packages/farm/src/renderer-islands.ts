@@ -13,7 +13,10 @@ import {
   resolveFarmRenderer,
   type FarmRenderer,
 } from "./renderer";
-import { resolveFarmServerComponentsMode } from "./server-components-mode";
+import {
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+} from "./server-components-mode";
 import { _peekCurrentRequest } from "./server/request-bridge";
 
 /** What `withIsland` gets for each export of a client module. */
@@ -172,7 +175,7 @@ export function resolveFarmIsland(
 }
 
 /**
- * Whether `experimental.serverComponents` asks for a renderer's own islands. Farm's server
+ * Whether `serverComponents` asks for a renderer's own islands. Farm's server
  * components engine renders React, so on another renderer `{ mode: "islands" }` (and `true`) means
  * that renderer's islands: pages render on the server only, and each client component hydrates on
  * its own through `withIsland`. Config resolution then carries them as
@@ -185,9 +188,10 @@ export function resolveFarmIsland(
  */
 export function resolveFarmRendererServerComponentsIslands(config: {
   readonly renderer?: FarmRenderer | false | undefined;
+  readonly serverComponents?: unknown;
   readonly experimental?: { readonly serverComponents?: unknown };
 }): boolean {
-  if (resolveFarmServerComponentsMode(config.experimental?.serverComponents) !== "islands") {
+  if (resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) !== "islands") {
     return false;
   }
   // No renderer means React; `renderer: false` has no pages to hydrate.
@@ -196,9 +200,9 @@ export function resolveFarmRendererServerComponentsIslands(config: {
   if (isReactRenderer(renderer)) return false;
   if (!getFarmRendererCapabilities(renderer).islands) {
     throw new Error(
-      `[Farm.js] \`experimental.serverComponents: { mode: "islands" }\` needs a renderer that ` +
+      `[Farm.js] \`serverComponents: { mode: "islands" }\` needs a renderer that ` +
         `supports islands, and \`${renderer.name}\` doesn't declare \`capabilities.islands\`. ` +
-        "Remove `experimental.serverComponents` to hydrate each route whole, or add islands to " +
+        "Remove `serverComponents` to hydrate each route whole, or add islands to " +
         "the renderer: https://farmjs.dev/docs/renderers/custom#islands",
     );
   }
@@ -208,12 +212,13 @@ export function resolveFarmRendererServerComponentsIslands(config: {
 /**
  * Whether the app's islands start through its renderer's `withIsland`: a renderer other than
  * React that declares `capabilities.islands`, in an app that sets
- * `experimental.serverComponents: { mode: "islands" }` (which config resolution carries as
+ * `serverComponents: { mode: "islands" }` (which config resolution carries as
  * `isolatedClientHydration: "enabled"`, see `resolveFarmRendererServerComponentsIslands`) or the
  * older `isolatedClientHydration: "enabled"`. Every other app takes the path it took before.
  */
 export function usesFarmRendererIslands(config: {
   readonly renderer?: FarmRenderer | false | undefined;
+  readonly serverComponents?: unknown;
   readonly experimental?: {
     readonly isolatedClientHydration?: string | undefined;
     readonly serverComponents?: unknown;
@@ -224,6 +229,6 @@ export function usesFarmRendererIslands(config: {
     !isReactRenderer(renderer) &&
     getFarmRendererCapabilities(renderer).islands &&
     config.experimental?.isolatedClientHydration === "enabled" &&
-    resolveFarmServerComponentsMode(config.experimental?.serverComponents) === undefined
+    resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === undefined
   );
 }

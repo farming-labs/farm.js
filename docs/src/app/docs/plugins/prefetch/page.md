@@ -107,7 +107,7 @@ An unknown value, such as `"off"` or a typo, never prefetches.
 
 ## Limits
 
-- Server Components mode (`experimental.serverComponents: "rsc"`) has no router prefetch, so the
+- Server Components mode (`serverComponents: { mode: "rsc" }`) has no router prefetch, so the
   plugin stays off there.
 - Pages rendered by the built-in docs engine navigate with their own runtime and are skipped.
 - Register `prefetch()` once per app. A second instance fails the build.

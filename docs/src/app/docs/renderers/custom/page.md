@@ -880,7 +880,7 @@ slot and params through signals. See [Re-render behavior](/docs/renderers#re-ren
 
 ## Islands
 
-With `experimental.serverComponents: { mode: "islands" }`, pages render on the server only, and a
+With `serverComponents: { mode: "islands" }`, pages render on the server only, and a
 client component rendered from one hydrates on its own, as an island, instead of hydrating the
 whole route. A renderer opts in with `capabilities.islands: true` and one server export,
 `withIsland()`. On a renderer that doesn't, that config fails `farm dev` and `farm build`. It writes no browser code:

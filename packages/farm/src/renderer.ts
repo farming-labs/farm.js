@@ -217,7 +217,7 @@ export interface FarmRendererCapabilities {
   /**
    * Whether the server module exports `withIsland`, so a client component rendered from server
    * output hydrates as its own island when the app sets
-   * `experimental.serverComponents: { mode: "islands" }`. Experimental.
+   * `serverComponents: { mode: "islands" }`. Experimental.
    *
    * Farm wraps each export of a client module in the server graph with `withIsland`, and the
    * browser starts each island with the client module's `createElement` and `hydrateRoot`.

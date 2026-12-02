@@ -1,5 +1,5 @@
 /**
- * What `experimental.serverComponents` does for an app: whether `farm dev` and `farm build` run the
+ * What `serverComponents` does for an app: whether `farm dev` and `farm build` run the
  * RSC pipeline, and what stands in the way. Shared by the pipeline and `farm doctor`, so both
  * answer the same way. No Vite or React imports: the CLI loads this for `farm doctor`.
  */
@@ -7,6 +7,7 @@ import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import {
   isExplicitFarmServerComponentsMode,
+  readFarmServerComponentsConfig,
   resolveFarmServerComponentsMode,
   type FarmServerComponentsMode,
 } from "./server-components-mode";
@@ -50,7 +51,7 @@ const FARM_RSC_IGNORED_KEYS = [
 export interface FarmServerComponentsStatus {
   /** The engine the config asks for, or `undefined` when server components are off. */
   mode: FarmServerComponentsMode | undefined;
-  /** `experimental.serverComponents` asks for the RSC pipeline. */
+  /** `serverComponents` asks for the RSC pipeline. */
   enabled: boolean;
   /** Picked with `{ mode }` rather than `true`; never falls back. */
   explicit: boolean;
@@ -71,7 +72,7 @@ export interface FarmServerComponentsStatus {
 export function farmConfigUsesServerComponents(
   config: FarmConfigInput | null | undefined,
 ): boolean {
-  return resolveFarmServerComponentsMode(config?.experimental?.serverComponents) === "rsc";
+  return resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "rsc";
 }
 
 export function findFarmAppPackageDir(root: string, packageName: string): string | undefined {
@@ -97,7 +98,7 @@ export function inspectFarmServerComponents(
   config: FarmConfigInput | null | undefined,
   root: string,
 ): FarmServerComponentsStatus {
-  const value = config?.experimental?.serverComponents;
+  const value = readFarmServerComponentsConfig(config);
   const mode = resolveFarmServerComponentsMode(value);
   const enabled = mode === "rsc";
   const explicit = enabled && isExplicitFarmServerComponentsMode(value);
@@ -129,23 +130,23 @@ export function formatFarmRscFallbackMessage(
   blockingKeys: readonly string[] = [],
 ): string {
   if (blockingKeys.length > 0) {
-    return `experimental.serverComponents is true, but this app uses ${formatKeys(
+    return `serverComponents is true, but this app uses ${formatKeys(
       blockingKeys,
     )}, which the RSC pipeline does not run yet, so it runs without React Server Components. Remove the flag, or move ${
       blockingKeys.length === 1 ? "that feature" : "those features"
     } out of farm.config to turn RSC on.`;
   }
-  return `experimental.serverComponents is true, but ${missingPackages.join(", ")} ${
+  return `serverComponents is true, but ${missingPackages.join(", ")} ${
     missingPackages.length === 1 ? "is" : "are"
   } not installed, so the app runs without React Server Components. \`farm dev\` and \`farm build\` install them outside CI; in CI or with another tool, run ${FARM_RSC_INSTALL_HINT}.`;
 }
 
 export function formatFarmRscBlockingMessage(blockingKeys: readonly string[]): string {
-  return `experimental.serverComponents runs on the RSC pipeline, which does not run ${formatKeys(
+  return `serverComponents runs on the RSC pipeline, which does not run ${formatKeys(
     blockingKeys,
   )} yet. Serving the app without ${
     blockingKeys.length === 1 ? "it" : "them"
-  } could expose what ${blockingKeys.length === 1 ? "it protects" : "they protect"}, so RSC does not start. Remove experimental.serverComponents to keep ${
+  } could expose what ${blockingKeys.length === 1 ? "it protects" : "they protect"}, so RSC does not start. Remove serverComponents to keep ${
     blockingKeys.length === 1 ? "it" : "them"
   }.`;
 }
@@ -212,5 +213,5 @@ function formatFarmRscIgnoredMessage(ignoredKeys: readonly string[]): string {
       "runs only the `configure` and browser `client` hooks of `plugins` and ignores their other hooks.",
     );
   }
-  return `experimental.serverComponents runs on the RSC pipeline, which ${clauses.join(" It also ")}`;
+  return `serverComponents runs on the RSC pipeline, which ${clauses.join(" It also ")}`;
 }

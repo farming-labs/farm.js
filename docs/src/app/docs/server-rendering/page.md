@@ -354,11 +354,12 @@ Turn on server components in `farm.config.ts`. Pages and layouts are then server
 import { defineConfig } from "@farm.js/core";
 
 export default defineConfig({
-  experimental: {
-    serverComponents: true,
-  },
+  serverComponents: true,
 });
 ```
+
+Before 0.2 this key lived under `experimental`. `experimental.serverComponents` still works and logs
+a deprecation warning; setting both to different engines is an error.
 
 `serverComponents: true` is the same as `serverComponents: { mode: "islands" }`, Farm's own engine.
 It needs no extra packages. To run React's own engine instead, opt out with
@@ -592,8 +593,8 @@ Strata renderer. Enable the flag once in `farm.config.ts`:
 import { defineConfig } from "@farm.js/core";
 
 export default defineConfig({
+  serverComponents: { mode: "rsc" },
   experimental: {
-    serverComponents: { mode: "rsc" },
     optimizedBoundary: true,
   },
 });

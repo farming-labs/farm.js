@@ -215,6 +215,7 @@ These still work in 0.1 and are scheduled for removal in a later minor release.
 
 | Deprecated                                   | Use instead                                          |
 | -------------------------------------------- | ---------------------------------------------------- |
+| `experimental.serverComponents`              | `serverComponents` (the same values)                 |
 | The built-in DevTools dashboard (`devtools`) | `devtools()` from `@farm.js/devtools` in `plugins`   |
 | `defineCron()`                               | `cron` in `farm.config.ts`, pointing at an API route |
 | `generateStaticParams`                       | `getStaticPaths`                                     |

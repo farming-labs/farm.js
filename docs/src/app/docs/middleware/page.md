@@ -14,7 +14,7 @@ Farm runs middleware in development and production builds. For every request, Fa
 
 Files in `public/` are served as static assets before any middleware or plugin runtime hook runs, so a guard never sees them. Serve a file that needs protection from an API route or page instead. A `GET` or `HEAD` for a public directory gets its `index.html` (`public/guide/index.html` answers `/guide` and `/guide/`); other methods reach middleware and routing like any path.
 
-Apps on the RSC pipeline (`experimental.serverComponents: { mode: "rsc" }`) run both middleware forms through the same request
+Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`) run both middleware forms through the same request
 pipeline. Farm extracts an explicit `middleware` property, from `farm.config.ts` or from
 `defineConfig` from `@farm.js/plugin/rsc` in `vite.config.ts`, and the imports and local bindings it
 references into a server-only RSC module. This preserves handler closures, regular-expression

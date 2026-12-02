@@ -1,5 +1,5 @@
 /**
- * React Server Components from farm.config: with `experimental.serverComponents: { mode: "rsc" }`, `farm dev`
+ * React Server Components from farm.config: with `serverComponents: { mode: "rsc" }`, `farm dev`
  * and `farm build` run the RSC pipeline of `@farm.js/plugin/rsc` on the official
  * `@vitejs/plugin-rsc`, configured from the Farm config, instead of Farm's own renderer. Pages and
  * layouts are server components by default and `"use client"` marks client components.
@@ -120,7 +120,7 @@ function hasPluginNamed(plugins: unknown, prefix: string): boolean {
 }
 
 /**
- * The Vite config for an app with `experimental.serverComponents`: the Farm config mapped onto
+ * The Vite config for an app with `serverComponents`: the Farm config mapped onto
  * `defineConfig` from `@farm.js/plugin/rsc`, with `@vitejs/plugin-rsc`, `@vitejs/plugin-react`
  * when installed (Fast Refresh), and the Nitro build for the app's deploy preset. The app's `vite`
  * options and plugins merge in as they do for other Farm apps.
@@ -140,7 +140,7 @@ export async function createFarmRscViteConfig(
   const renderer = userConfig.renderer;
   if (renderer && typeof renderer === "object" && renderer.name && renderer.name !== "react") {
     throw new Error(
-      `[Farm.js] experimental.serverComponents needs the React renderer; this app uses "${renderer.name}".`,
+      `[Farm.js] serverComponents needs the React renderer; this app uses "${renderer.name}".`,
     );
   }
   const [pluginRsc, viteRsc, viteReact] = await Promise.all([
@@ -150,7 +150,7 @@ export async function createFarmRscViteConfig(
   ]);
   if (!pluginRsc || !viteRsc || !findFarmAppPackageDir(root, "react-server-dom-webpack")) {
     throw new Error(
-      `[Farm.js] experimental.serverComponents runs on @farm.js/plugin and the official @vitejs/plugin-rsc. Install them: ${FARM_RSC_INSTALL_HINT}`,
+      `[Farm.js] serverComponents runs on @farm.js/plugin and the official @vitejs/plugin-rsc. Install them: ${FARM_RSC_INSTALL_HINT}`,
     );
   }
 
@@ -328,7 +328,7 @@ async function configureFarmRscPlugins(
   return (await manager.runHookSerial("config", config)) as FarmConfigInput;
 }
 
-/** A Vite dev server for an app with `experimental.serverComponents`, not yet listening. */
+/** A Vite dev server for an app with `serverComponents`, not yet listening. */
 export async function createFarmRscDevServer(
   userConfig: FarmConfigInput,
   options: { root: string; port?: number; host?: string | boolean },
@@ -343,7 +343,7 @@ export async function createFarmRscDevServer(
   });
 }
 
-/** `farm build` for an app with `experimental.serverComponents`. */
+/** `farm build` for an app with `serverComponents`. */
 export async function buildFarmRsc(
   userConfig: FarmConfigInput,
   options: { root: string; preset?: string; outputDir?: string },

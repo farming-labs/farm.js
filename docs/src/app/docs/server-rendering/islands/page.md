@@ -15,7 +15,8 @@ navigations. You write the same server and client components as for React Server
 import { defineConfig } from "@farm.js/core";
 
 export default defineConfig({
-  experimental: { serverComponents: { mode: "islands" }, serverActions: true },
+  serverComponents: { mode: "islands" },
+  experimental: { serverActions: true },
 });
 ```
 

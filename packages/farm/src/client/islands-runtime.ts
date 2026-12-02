@@ -1,5 +1,5 @@
 /**
- * @internal Islands mode's runtime (`experimental.serverComponents: { mode: "islands" }`), run by
+ * @internal Islands mode's runtime (`serverComponents: { mode: "islands" }`), run by
  * islx. Generated code imports these in islands mode under the names the isolated-hydration
  * runtime uses, so the rest of Farm's runtime stays the same; apps on isolated hydration without
  * islands mode never load islx.

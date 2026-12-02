@@ -120,9 +120,7 @@ React Server Components are experimental and opt-in:
 
 ```ts
 export default defineConfig({
-  experimental: {
-    serverComponents: true,
-  },
+  serverComponents: true,
 });
 ```
 

@@ -1,5 +1,8 @@
 import type { FarmSearchPreserveRoute } from "../client/search-preserve-routes";
-import { resolveFarmServerComponentsMode } from "../server-components-mode";
+import {
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+} from "../server-components-mode";
 import { getFarmServerTreeLayoutPatterns } from "./layout-selector";
 import { loadFarmDevModule } from "../dev-module";
 import type {
@@ -1154,7 +1157,7 @@ export class RouteManager {
     );
     if (
       this.config.experimental?.isolatedClientHydration === "enabled" &&
-      resolveFarmServerComponentsMode(this.config.experimental?.serverComponents) !== "rsc" &&
+      resolveFarmServerComponentsMode(readFarmServerComponentsConfig(this.config)) !== "rsc" &&
       unsupportedIntegrationProvider
     ) {
       logger.warn(
@@ -1165,7 +1168,7 @@ export class RouteManager {
       this.config.experimental?.isolatedClientHydration,
       {
         serverComponents:
-          resolveFarmServerComponentsMode(this.config.experimental?.serverComponents) === "rsc",
+          resolveFarmServerComponentsMode(readFarmServerComponentsConfig(this.config)) === "rsc",
         hasUnsupportedIntegrationProvider: Boolean(unsupportedIntegrationProvider),
       },
     );
@@ -1174,7 +1177,7 @@ export class RouteManager {
       Boolean(unsupportedIntegrationProvider),
     );
     const islandsMode =
-      resolveFarmServerComponentsMode(this.config.experimental?.serverComponents) === "islands";
+      resolveFarmServerComponentsMode(readFarmServerComponentsConfig(this.config)) === "islands";
     // Reuse the plans of route modules that read no file edited since the last plan: the edits the
     // watcher reported, and any file whose size or mtime changed (one outside its watch, such as
     // a workspace package module no request has loaded yet).

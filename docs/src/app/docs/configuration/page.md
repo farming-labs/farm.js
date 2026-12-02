@@ -748,7 +748,7 @@ same `include` and `exclude`. A `public/sitemap.xml`
 or a root [`sitemap.ts`](/docs/routing#application-metadata-routes), which can list dynamic pages,
 replaces the generated file.
 
-Apps on the RSC pipeline (`experimental.serverComponents: { mode: "rsc" }`) serve the same
+Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`) serve the same
 generated `/sitemap.xml`, on by default, with the same options in `agent.sitemap`. `farm dev` reads
 each page's `<lastmod>` when it starts. A `public/sitemap.xml` still replaces it; `sitemap.ts` is
 not supported in RSC apps yet.
@@ -796,7 +796,7 @@ The app's own MCP always wins, in development and in production alike. The defau
 
 With the docs engine enabled, `mcp` is off by default, since the docs engine serves `/mcp`
 itself. `mcp: false` turns it off. Apps on the RSC pipeline
-(`experimental.serverComponents: { mode: "rsc" }`) don't serve it yet.
+(`serverComponents: { mode: "rsc" }`) don't serve it yet.
 
 ### AI crawlers
 
@@ -1036,7 +1036,7 @@ the boundaries introduced by the incoming fragment. Superseded navigation work i
 can hydrate stale HTML.
 
 This flag does not enable RSC, change the meaning of `"use client"`, or make Server Components part
-of the wire format. On the RSC pipeline (`experimental.serverComponents: { mode: "rsc" }`), the RSC
+of the wire format. On the RSC pipeline (`serverComponents: { mode: "rsc" }`), the RSC
 transport remains the owner and Farm ignores isolated client hydration. Treat `"enabled"` as an experimental performance
 option and measure the route's client JavaScript and interaction cost before adopting it broadly.
 The maintained benchmark includes equivalent RSC controls rather than assuming the non-RSC path is
@@ -1302,7 +1302,7 @@ Customize both paths through `server.health`, or set `health: false` when an ada
 
 Server actions are same-origin application RPC endpoints. Farm rejects cross-origin action requests by default and limits the encoded request body to 1 MB.
 
-In a React app, server actions run with server components, which `experimental.serverComponents`
+In a React app, server actions run with server components, which `serverComponents`
 turns on (see [React Server Components](/docs/server-rendering#react-server-components)). There,
 `experimental.serverActions` without `serverComponents` does not make server functions callable
 from the browser, and Farm keeps rejecting client imports of server-function modules. Apps on the
@@ -1313,8 +1313,8 @@ Preact, Solid, Vue, Svelte, or a custom renderer need only `experimental.serverA
 import { defineConfig } from "@farm.js/core";
 
 export default defineConfig({
+  serverComponents: true,
   experimental: {
-    serverComponents: true,
     serverActions: true,
   },
 
@@ -1417,7 +1417,7 @@ same header is returned by a handler. They match the requested path and also app
 and middleware responses. `Link` is additive: handler and configured link values are
 merged instead of replacing one another. `Set-Cookie` is also additive, and each handler or
 configured cookie remains a separate response header.
-Apps on the RSC pipeline (`experimental.serverComponents: { mode: "rsc" }`) apply all three the
+Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`) apply all three the
 same way in `farm dev` and in their production server. A page's RSC payload (`/about.rsc`) matches
 as its page: headers for `/about` apply to it, a redirect sends it to the destination's payload,
 and a rewrite renders the destination's payload. A static page that any of them matches is

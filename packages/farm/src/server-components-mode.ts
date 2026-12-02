@@ -1,7 +1,8 @@
 /**
- * `experimental.serverComponents`: which engine renders server components.
+ * `serverComponents`: which engine renders server components. `experimental.serverComponents` is
+ * its deprecated spelling.
  *
- * - `"islands"`: Farm's own engine (RFC 0003), on Farm's pipeline. Experimental. The default. On a
+ * - `"islands"`: Farm's own engine (RFC 0003), on Farm's pipeline. The default. On a
  *   renderer besides React, that renderer's islands (`capabilities.islands`), without the engine.
  * - `"rsc"`: React's Flight pipeline (`@farm.js/plugin/rsc` on `@vitejs/plugin-rsc`).
  *
@@ -16,6 +17,19 @@ export interface FarmServerComponentsOptions {
 
 export type FarmServerComponentsConfig = boolean | FarmServerComponentsOptions;
 
+/**
+ * The app's `serverComponents` value. The top-level key wins; `experimental.serverComponents` is
+ * its deprecated spelling, still read so a config or tool on the old spelling keeps its engine.
+ */
+export function readFarmServerComponentsConfig(config: object | null | undefined): unknown {
+  const source = config as
+    | { serverComponents?: unknown; experimental?: { serverComponents?: unknown } }
+    | null
+    | undefined;
+  if (source?.serverComponents !== undefined) return source.serverComponents;
+  return source?.experimental?.serverComponents;
+}
+
 /** The engine the config asks for, or `undefined` when server components are off. */
 export function resolveFarmServerComponentsMode(
   value: unknown,
@@ -25,7 +39,7 @@ export function resolveFarmServerComponentsMode(
   const mode = typeof value === "object" ? (value as { mode?: unknown }).mode : undefined;
   if (mode === "rsc" || mode === "islands") return mode;
   throw new TypeError(
-    'experimental.serverComponents must be true, false, { mode: "rsc" } or { mode: "islands" }.',
+    '`serverComponents` must be true, false, { mode: "rsc" } or { mode: "islands" }.',
   );
 }
 

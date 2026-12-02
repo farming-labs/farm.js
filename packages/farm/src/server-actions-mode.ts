@@ -1,5 +1,8 @@
 import { isFarmRendererDisabled, isReactRenderer, type FarmRenderer } from "./renderer";
-import { resolveFarmServerComponentsMode } from "./server-components-mode";
+import {
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+} from "./server-components-mode";
 
 /**
  * Which islx actions runtime runs the app's `"use server"` modules, which browser code imports as
@@ -19,11 +22,12 @@ export type FarmIslxActionsMode = "islands" | "renderer";
 
 type ActionsConfig = {
   renderer?: Pick<FarmRenderer, "name"> | false;
+  serverComponents?: unknown;
   experimental?: { serverActions?: unknown; serverComponents?: unknown };
 };
 
 export function resolveFarmIslxActionsMode(config: ActionsConfig): FarmIslxActionsMode | null {
-  if (resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands") {
+  if (resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands") {
     return "islands";
   }
   if (config.experimental?.serverActions !== true) return null;
