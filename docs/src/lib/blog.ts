@@ -323,10 +323,32 @@ export const agentWebsiteSections = [
   ["try-it", "Try it"],
 ] as const satisfies BlogSections;
 
+export const compilersPost: BlogPost = {
+  href: "/blog/react-compilers-compared",
+  title: "Three ways to compile React. One table to compare them.",
+  description:
+    "React Compiler, Million.js, and Farm.js's compiler on one keyed table, with the same React, the same browser, and a correctness check before any timing.",
+  ...AUTHOR,
+  date: "Dec 2026",
+  dateTime: "2026-12-01",
+  category: "Engineering",
+};
+
+export const compilersSections = [
+  ["one-table-four-builds", "The table", "One table, four builds"],
+  ["how-i-timed-it", "Timing", "How I timed it"],
+  ["the-numbers", "Numbers", "The numbers"],
+  ["what-each-compiler-skips", "What each skips", "What each compiler skips"],
+  ["where-farm-does-not-win", "Limits", "Where Farm.js doesn't win"],
+  ["an-independent-check", "Independent check", "An independent check"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
 /** Every post. The index features the first and lists the rest. */
 // The index features the first entry, so the 0.2 preview stays pinned above newer posts.
 export const posts: readonly { post: BlogPost; sections: BlogSections }[] = [
   { post: releasePreviewPost, sections: releasePreviewSections },
+  { post: compilersPost, sections: compilersSections },
   { post: agentWebsitePost, sections: agentWebsiteSections },
   { post: serverFnToolsPost, sections: serverFnToolsSections },
   { post: polyrouteBetaPost, sections: polyrouteBetaSections },
