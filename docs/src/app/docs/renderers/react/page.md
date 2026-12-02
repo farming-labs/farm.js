@@ -102,6 +102,40 @@ The example creates one store per mounted component; share that instance through
 needed. Do not put request-specific server data in a process-global store. This store does not
 persist data or serialize symbol keys across server/client boundaries.
 
+### Compiled store fields
+
+With `react({ compiler: true })`, add `"use compiler"` to a component or module to try compiled
+store fields. Two components can subscribe to the same field and patch their own text or attributes:
+
+```tsx
+"use client";
+"use compiler";
+
+import { createStore } from "@farm.js/core/client";
+
+const cart = createStore({ quantity: 0 });
+
+export function CartQuantity() {
+  const quantity = cart.use("quantity");
+  return <output>{quantity}</output>;
+}
+
+export function AddItem() {
+  const quantity = cart.use("quantity");
+  return <button onClick={() => cart.quantity.set((n) => n + 1)}>Add ({quantity})</button>;
+}
+```
+
+Put single-field selectors before local declarations. The compiler recognizes literal string
+and numeric keys on a module-level `const` created by the imported `createStore(initialState)`
+in that module. A selector can be the component's only reactive input. React runs the selector
+when its field changes. An eligible primitive snapshot updates the compiled DOM bindings
+without running the render plan again. With the compiler disabled, the same code runs as React.
+Imported store instances, stores received as props, and dynamic selectors use ordinary React.
+
+This example starts every server render from an empty cart. For user-specific data, create a
+store per request and seed the client with the same initial snapshot.
+
 ## AOT compiler
 
 Farm.js's experimental React compiler moves a narrow class of local state-update work from React's

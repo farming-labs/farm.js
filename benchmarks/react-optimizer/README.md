@@ -115,3 +115,22 @@ unrealistic, so the result should guide runtime work rather than become a univer
 Sources: [Million repository](https://github.com/aidenybai/million),
 [Million block virtual DOM explanation](https://github.com/aidenybai/million/blob/main/website/pages/blog/virtual-dom.en-US.mdx),
 and [Million `<For>` documentation](https://github.com/aidenybai/million/blob/main/website/pages/docs/manual-mode/for.en-US.mdx).
+
+## Shared store field updates
+
+From an installed workspace with the core client built, run:
+
+```sh
+pnpm --filter @farm.js/react build
+node benchmarks/react-optimizer/store-fields.mjs
+```
+
+Use `FARM_EXPERIMENT_BROWSER_PATH` to select a local Chrome executable, or install Chromium
+with `pnpm exec playwright install chromium`. The runner packs the renderer and loads its
+public Vite plugin, verifies that both components compiled, and runs production React, Farm,
+and Solid bundles. The store has two subscribers to the changing field and one to an unrelated
+field. A second layout adds 128 static elements inside each changing reader.
+
+The measurement includes the write, DOM update, mutation notification, and per-write
+correctness checks. It excludes paint. The JSON contains the median and p95 of the per-sample
+average in milliseconds per write. Identical React A/B builds provide the noise control.
