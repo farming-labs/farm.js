@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/supabase",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Supabase integration for Farm.js",
   "license": "MIT",
   "repository": {
