@@ -25,7 +25,7 @@ That's one table, not your app. The rest of this post is how I measured it, what
 
 ## One table, four builds
 
-One component, `Bench`, holds 1,000 keyed rows and a selected index. Seven buttons create the rows, update every tenth label, select the next row, swap rows 2 and 999, append 100, remove every tenth, and clear. It's modeled on js-framework-benchmark, with a text input in every row so the check below can test typed text and focus:
+One component, `Bench`, holds 1,000 keyed rows and a selected index. Seven buttons create the rows, update every tenth label, select the next row, swap rows 2 and 999, append 100, remove every tenth, and clear. It's modeled on js-framework-benchmark, with a text input in every row so the check below can test an input's value and focus:
 
 ```tsx
 // src/bench.tsx (the list)
@@ -53,13 +53,13 @@ Every build compiles that same file in a Vite 8.3.4 production build with React 
 | Million.js 3.1.11  | `million.vite({ auto: { threshold: 0 } })`, so automatic mode compiles everything it can.                          |
 | Farm               | Farm's compiler through the `@farm.js/react` Vite plugin, the same transform `react({ compiler: true })` turns on. |
 
-Before any timing, each build has to pass the same check in the browser: the right rows, labels, and selection, the swap in the right order, the same DOM node for every row that survives, and an input that keeps its typed text, focus, and cursor selection. Each build also has to prove its compiler ran. React Compiler's output must import its memo cache, Million's must contain a compiled block, and Farm's must use its keyed-rows block. A build that fails the browser check isn't timed, and a missing proof stops the run.
+Before any timing, each build has to pass the same check in the browser: the right rows, labels, and selection, the swap in the right order, the same DOM node for every row that survives, and an input that keeps its value, focus, and cursor selection. Each build also has to prove its compiler ran. React Compiler's output must import its memo cache, Million's must contain a compiled block, and Farm's must use its keyed-rows block. A build that fails the browser check isn't timed, and a missing proof stops the run.
 
 <span id="how-i-timed-it" className="blog-heading-anchor" />
 
 ## How I timed it
 
-The benchmark records a Chrome trace. For each click it adds up every main-thread task from the click to the next click, with a painted frame in between: the update, the DOM writes, style, layout, paint, and garbage collection. That's the time a person waits.
+The benchmark records a Chrome trace. For each click it adds up every main-thread task from the click to the next click, with a painted frame in between: the update, the DOM writes, style, layout, paint, and garbage collection. That's the time a person waits. Where I split out style, layout, and paint below, I mean all six of Chrome's rendering events: style recalculation, layout, pre-paint, paint, layerize, and commit.
 
 Three things gave wrong answers before that.
 
@@ -126,10 +126,10 @@ The three builds that leave the list to React make the same writes, because Reac
 
 - **The first render.** Creating 1,000 rows took 80.8 ms in Farm and 86 to 87 ms in the others, and about 65 ms of each was style, layout, and paint. React makes the first rows in all four builds, and laying out 1,000 new rows costs the same no matter who wrote them.
 - **Bytes.** Farm's build shipped 74.1 KiB of gzipped JavaScript, 14.7 KiB more than React's 59.4. React Compiler added 0.6 KiB and Million 6.9 KiB.
-- **Rows it won't take.** Rows with a component, a ref, SVG, `defaultValue`, or `defaultChecked` stay with React, and so do the other shapes in the [fallback table](/docs/renderers/react#what-falls-back-to-react). With `defaultValue` back in the input, Farm hands the list to React, and its full cycle took 352 ms against React's 344 ms in the same three-trial run.
+- **Rows it won't take.** Rows with a component, a ref, SVG, `defaultValue`, or `defaultChecked` stay with React, and so do the other shapes listed under [compiled keyed rows](/docs/renderers/react#compiled-keyed-rows-and-react-list-boundaries). With `defaultValue` back in the input, Farm hands the list to React, and its full cycle took 352 ms against React's 344 ms in the same three-trial run.
 - **One component.** This table has none of the component boundaries React Compiler is built for. The independent benchmark below has them.
 
-Million's docs recommend `<For>` for lists, so I built that too. It failed the identity check: after "remove every 10th", the surviving rows weren't the same DOM nodes, and text I typed into one row's input showed up in the next row. `<For>` reuses rows by position, not by key. `<For>` with a `block()` row threw `f is not a function` on its first render under React 19. Million's last release was June 2024, six months before React 19, so I report both and time neither.
+Million's docs recommend `<For>` for lists, so I built that too. It failed the identity check: after the swap, rows 2 and 999 were no longer their own DOM nodes, and after "remove every 10th", a value set in one row's input showed up in the next row. `<For>` reuses rows by position, not by key. `<For>` with a `block()` row threw `f is not a function` on its first render under React 19. Million's last release was June 2024, six months before React 19, so I report both and time neither.
 
 <span id="an-independent-check" className="blog-heading-anchor" />
 

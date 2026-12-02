@@ -26,10 +26,11 @@ style, layout, paint, and garbage collection.
 
 Not timed after failing correctness: Million For, Million For + block.
 
-## Main-thread time outside style, layout, and paint
+## Main-thread time outside rendering
 
-The same windows without the browser's rendering events: the framework's update, its DOM
-writes, garbage collection, and about 0.5 ms of harness overhead per action.
+The same windows without Chrome's rendering events (UpdateLayoutTree, Layout, PrePaint, Paint,
+Layerize, Commit): the framework's update, its DOM writes, garbage collection, and about 0.5 ms
+of harness overhead per action.
 
 | action | React p50 | React Compiler p50 | Million auto p50 | Farm AOT p50 | Farm vs React | Farm vs React Compiler | Farm vs Million auto |
 | ------ | --------: | -----------------: | ---------------: | -----------: | ------------: | ---------------------: | -------------------: |
@@ -54,7 +55,7 @@ Not timed after failing correctness: Million For, Million For + block.
 | Million For + block |    correctness failed |    correctness failed |               n/a | 66.0 KiB |  56.4 KiB |
 | Farm AOT            |              170.46ms |              215.61ms |        2434.8 KiB | 74.1 KiB |  64.5 KiB |
 
-Farm main thread per cycle: 1.77x less than React, 1.74x less than React Compiler, 1.72x less than Million auto.
+Main thread per cycle as a multiple of Farm's: React 1.77x, React Compiler 1.74x, Million auto 1.72x.
 Million For correctness failure: Million For failed correctness after remove: keyed DOM identity changed.
 Million For + block correctness failure: page.evaluate: Error: No DOM mutation observed for create.
 at eval (eval at evaluate (:290:30), <anonymous>:11:25)

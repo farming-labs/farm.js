@@ -83,15 +83,18 @@ function reactCompilerProofPlugin() {
 }
 
 // Farm's compiler can compile Bench and still hand its rows to React (rows it can't own fall back
-// to a React-rendered list), so the proof requires the compiler-owned keyed rows block.
+// to a React-rendered list), so the proof requires the compiler-owned keyed rows block. The compiler
+// names its block runtime with Babel's `generateUidIdentifier("farmBlocks")`.
 function farmKeyedRowsProofPlugin() {
   let keyedRows = false;
+  let transformed = "";
   return {
     name: "benchmark:farm-keyed-rows-proof",
     enforce: "post",
     transform(code, id) {
       if (!id.replace(/\\/g, "/").endsWith("/src/bench.tsx")) return null;
-      keyedRows ||= /\.KeyedRows\b/.test(code);
+      transformed = code;
+      keyedRows ||= /\b_farmBlocks\d*\.KeyedRows\b/.test(code);
       return null;
     },
     closeBundle() {
@@ -100,6 +103,7 @@ function farmKeyedRowsProofPlugin() {
         path.join(artifactDir, "farm-proof.json"),
         `${JSON.stringify({ keyedRows }, null, 2)}\n`,
       );
+      fs.writeFileSync(path.join(artifactDir, "farm-transform.js"), transformed);
       if (!keyedRows) throw new Error("Farm left Bench's keyed rows to React.");
     },
   };

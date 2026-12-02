@@ -18,13 +18,13 @@ builds, the same React version, the same browser, and the same keyed dashboard w
 
 The runner fails unless every automatic compiler proves that it transformed the workload. Farm's
 machine-readable compiler report must list `Bench` as compiled, and the transformed module must use
-the compiler-owned `KeyedRows` block: Farm can compile a component and still leave its rows to a
-React-rendered list. React Compiler's proof requires the `react/compiler-runtime` import in the
+the compiler-owned `_farmBlocks.KeyedRows` block: Farm can compile a component and still leave its
+rows to a React-rendered list. React Compiler's proof requires the `react/compiler-runtime` import in the
 transformed module, and a post-transform Million proof verifies the generated `compiledBlock`
 import. The manual Million variants verify that their documented
 primitives survive the build and are reported separately because they are not same-source
 comparisons. A manual variant that fails the browser correctness control is retained in the report
-but excluded from timing.
+but excluded from timing; a same-source variant that fails it stops the run.
 
 The current Million auto transform compiles the stable outer shell but leaves `rows.map(...)` as a
 React portal. The proof artifact records that fact instead of implying that Million lowered the
@@ -37,20 +37,23 @@ appends 100 rows, removes every tenth row, and clears the list. Before timing, e
 pass a browser correctness pass that checks:
 
 - row counts, labels, selection, swap order, and unique keys;
-- DOM identity for surviving and moved keyed rows;
+- DOM identity for every row that survives an action: each key present after create must still be
+  the node create rendered for it, including the swapped pair;
 - uncontrolled input value, focus, and selection preservation.
 
 The row's input has no `defaultValue`. Farm leaves keyed rows with `defaultValue` or
 `defaultChecked` to React, because its row runtime writes props as attributes and an appended row
-would lose the value (#2476). The correctness pass types into an input instead.
+would lose the value (#2476). After create, the correctness pass sets one input's `value`, focuses
+it, and selects part of its text instead, then checks all three after every later action.
 
 Timing comes from a Chrome trace of the measured cycles. Each action's window runs from the start of
 the task that dispatched its click to the start of the next click's task, and every main-thread
 task inside it counts: the update, any follow-up tasks, and the frame that painted it. The report
-gives that total and the part outside style, layout, and paint. The harness waits for a painted
-frame between actions, so a window never holds two updates. It does not use
-`Performance.getMetrics`: its `ScriptDuration` leaves out script that runs in promise reactions,
-which is where Farm's compiled updates flush.
+gives that total and the part outside Chrome's rendering events (`UpdateLayoutTree`, `Layout`,
+`PrePaint`, `Paint`, `Layerize`, `Commit`). The harness waits for a painted frame between actions,
+so a window never holds two updates. Timing does not use `Performance.getMetrics`, whose
+`ScriptDuration` leaves out script that runs in promise reactions, where Farm's compiled updates
+flush. The runner reads it after each trial only for the heap and DOM counters.
 
 The runner rotates variant order across trials, opens a fresh browser context for every trial, and
 also records production JavaScript bytes and post-GC browser memory counters.
@@ -96,8 +99,10 @@ but retain its stricter proof-based model:
   next target.
 
 The checked-in [reference result](./results/latest.md) records the machine, runtime, browser,
-correctness outcome, raw bundle sizes, and aggregate timings. Raw trial samples are in
-[`latest.json`](./results/latest.json).
+correctness outcome, raw bundle sizes, and aggregate timings. Its correctness messages come from the
+commit it names, whose identity check compared one surviving row; the four timed variants have since
+passed the every-row check, and Million For now fails it at the swap instead of the removal. Raw
+trial samples are in [`latest.json`](./results/latest.json).
 
 ## Scope
 

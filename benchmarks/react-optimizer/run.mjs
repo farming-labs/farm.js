@@ -271,16 +271,18 @@ async function readCorrectness(page, action) {
       benchmarkWindow.__optimizerCorrectness = {
         identity,
         input,
-        stableId: ids[2],
         swapLeft: ids[1],
         swapRight: ids[998],
       };
     }
 
     const control = benchmarkWindow.__optimizerCorrectness;
-    const stableNode = control?.stableId
-      ? document.querySelector(`[data-row-id="${control.stableId}"]`)
-      : null;
+    // Every row whose key existed after create, including the swapped pair, must still be the node
+    // create rendered for that key.
+    const replacedRows = rows.filter((row) => {
+      const original = control?.identity.get(row.getAttribute("data-row-id"));
+      return original !== undefined && original !== row;
+    }).length;
     const input = control?.input;
     return {
       activeInputPreserved:
@@ -290,11 +292,8 @@ async function readCorrectness(page, action) {
       ids,
       labelsUpdated: labels.filter((label) => label.endsWith(" !!!")).length,
       rowCount: rows.length,
+      replacedRows,
       selectedCount: selected.length,
-      stableIdentityPreserved:
-        completedAction === "create" || completedAction === "clear"
-          ? true
-          : stableNode === control?.identity.get(control?.stableId),
       swapLeft: control?.swapLeft,
       swapRight: control?.swapRight,
       typedInputPreserved:
@@ -325,7 +324,9 @@ function assertCorrectness(variant, action, state) {
     );
   }
   if (action !== "create" && action !== "clear") {
-    if (!state.stableIdentityPreserved) throw new Error(`${prefix}: keyed DOM identity changed.`);
+    if (state.replacedRows > 0) {
+      throw new Error(`${prefix}: ${state.replacedRows} keyed rows are no longer their DOM nodes.`);
+    }
     if (!state.typedInputPreserved) throw new Error(`${prefix}: uncontrolled input state changed.`);
     if (!state.activeInputPreserved) throw new Error(`${prefix}: focused input was replaced.`);
   }
@@ -594,10 +595,11 @@ function renderMarkdown(metadata, results, validation) {
     "",
     ...actionTable(results, "mainThread"),
     "",
-    "## Main-thread time outside style, layout, and paint",
+    "## Main-thread time outside rendering",
     "",
-    "The same windows without the browser's rendering events: the framework's update, its DOM",
-    "writes, garbage collection, and about 0.5 ms of harness overhead per action.",
+    "The same windows without Chrome's rendering events (UpdateLayoutTree, Layout, PrePaint, Paint,",
+    "Layerize, Commit): the framework's update, its DOM writes, garbage collection, and about 0.5 ms",
+    "of harness overhead per action.",
     "",
     ...actionTable(results, "outsideRendering"),
     "",
@@ -613,7 +615,7 @@ function renderMarkdown(metadata, results, validation) {
       return `| ${variant.label} | ${formatMilliseconds(result.cpuPerCycle.p50)} | ${formatMilliseconds(result.cpuPerCycle.p95)} | ${formatBytes(result.heapUsedBytes.p50)} | ${formatBytes(result.bundle.gzip)} | ${formatBytes(result.bundle.brotli)} |`;
     }),
     "",
-    `Farm main thread per cycle: ${cycleRatio("react")}x less than React, ${cycleRatio("react-compiler")}x less than React Compiler, ${cycleRatio("million-auto")}x less than Million auto.`,
+    `Main thread per cycle as a multiple of Farm's: React ${cycleRatio("react")}x, React Compiler ${cycleRatio("react-compiler")}x, Million auto ${cycleRatio("million-auto")}x.`,
     validation["million-for"].passed
       ? "Million For passed the correctness control."
       : `Million For correctness failure: ${validation["million-for"].error}`,
@@ -661,7 +663,7 @@ try {
         }),
       ),
     );
-    for (const required of ["react", "million-auto", "farm"]) {
+    for (const required of ["react", "react-compiler", "million-auto", "farm"]) {
       if (!validation[required].passed) {
         throw new Error(
           `${required} failed the correctness control: ${validation[required].error}\n` +
