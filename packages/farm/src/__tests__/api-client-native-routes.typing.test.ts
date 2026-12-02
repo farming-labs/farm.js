@@ -1,13 +1,21 @@
 // @vitest-environment node
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import ts from "typescript";
-import { expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { generateFarmTypeArtifacts } from "../type-artifacts";
+
+const temporaryRoots = new Set<string>();
+
+afterEach(() => {
+  for (const root of temporaryRoots) rmSync(root, { recursive: true, force: true });
+  temporaryRoots.clear();
+});
 
 it("types Polyroute routes in the generated client through the published declarations", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "farm-native-route-client-"));
+  temporaryRoots.add(root);
   const write = (relativePath: string, content: string) => {
     const filePath = path.join(root, relativePath);
     mkdirSync(path.dirname(filePath), { recursive: true });
