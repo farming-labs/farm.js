@@ -743,16 +743,24 @@ html[data-farm-docs-runtime] .omni-search-input::placeholder {
   color: var(--farm-code-dim);
 }
 /* Key chips (ESC, return, arrows) share the page-action chip look. */
-html[data-farm-docs-runtime] :is(.omni-close-btn, .omni-kbd-sm) {
+html[data-farm-docs-runtime] :is(.omni-close-btn, .omni-kbd-sm, .omni-footer-hint svg) {
+  box-sizing: border-box;
   height: 22px;
-  padding: 0 7px !important;
   border: 1px solid var(--farm-code-line) !important;
   border-radius: 3px !important;
   background: #000 !important;
   color: var(--farm-code-legend) !important;
+}
+/* The footer's ESC is a plain span, so it centers its label like the header's ESC button. */
+html[data-farm-docs-runtime] :is(.omni-close-btn, .omni-kbd-sm) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 7px !important;
   font-family: var(--font-graft-mono), ui-monospace, monospace !important;
   font-size: 10px !important;
   font-weight: 400 !important;
+  line-height: 1 !important;
   letter-spacing: 0.06em;
 }
 html[data-farm-docs-runtime] .omni-close-btn:is(:hover, :focus-visible) {
