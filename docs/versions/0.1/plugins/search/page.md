@@ -1,12 +1,12 @@
 ---
 title: "Search Plugin"
-description: "Generate a self-hosted, serverless search index from Farm's static pages and query it through a typed browser client."
+description: "Generate a self-hosted, serverless search index from Farm.js's static pages and query it through a typed browser client."
 section: "Plugin Ecosystem"
 ---
 
 # Search Plugin
 
-`@farm.js/search` turns Farm's emitted static HTML into a chunked Pagefind index during the
+`@farm.js/search` turns Farm.js's emitted static HTML into a chunked Pagefind index during the
 production build. The browser downloads only the index data needed for the current query. There is
 no search server, crawler, account, API key, or application database involved.
 
@@ -34,7 +34,7 @@ export default defineConfig({
 ```
 
 The default indexes every HTML page emitted by SSG and writes the browser bundle to
-`/_farm/search/`. Farm automatically prefixes that URL when `basePath` is configured.
+`/_farm/search/`. Farm.js automatically prefixes that URL when `basePath` is configured.
 
 The build fails with an actionable message when no static page can be indexed. This catches a
 common mistake where `search()` is added to a fully dynamic application.
@@ -65,7 +65,7 @@ Each result includes:
 | Field               | Meaning                                                                      |
 | ------------------- | ---------------------------------------------------------------------------- |
 | `title`             | Pagefind title metadata, with a heading or URL fallback.                     |
-| `url`               | Public route, including Farm's configured `basePath`.                        |
+| `url`               | Public route, including Farm.js's configured `basePath`.                        |
 | `plainExcerpt`      | Matching text without markup. Safe to render as ordinary text.               |
 | `excerpt`           | Matching text with Pagefind `<mark>` elements. Sanitize before rendering it. |
 | `meta`              | Metadata collected from the page.                                            |
@@ -203,7 +203,7 @@ search({
 | ------------------- | ---------------- | --------------------------------------------------------------- |
 | `include`           | `["/**"]`        | Application URL patterns to index.                              |
 | `exclude`           | `[]`             | Application URL patterns to omit.                               |
-| `output`            | `"_farm/search"` | Bundle directory beneath Farm's public `basePath`.              |
+| `output`            | `"_farm/search"` | Bundle directory beneath Farm.js's public `basePath`.              |
 | `rootSelector`      | Pagefind default | Restrict indexed document content to a CSS selector.            |
 | `excludeSelectors`  | `[]`             | Additional selectors omitted from the index.                    |
 | `language`          | detected         | Force one two-letter ISO 639-1 language for every page.         |
@@ -234,7 +234,7 @@ farm build
 farm start
 ```
 
-Publishing new static CMS content must trigger another Farm build so the deployed HTML and index
+Publishing new static CMS content must trigger another Farm.js build so the deployed HTML and index
 stay in sync. Frequently changing or personalized CMS results should use the provider's search API
 or a server query instead.
 

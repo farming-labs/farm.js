@@ -1,6 +1,6 @@
 ---
 title: "Build durable agents with Farm.js. Wait for a person, resume after a deploy."
-description: "Keep your agent framework and your web app. agent-unit saves each finished step, and Farm Infra can store the run, wake it on time, and collect the approval."
+description: "Keep your agent framework and your web app. agent-unit saves each finished step, and Farm.js Infra can store the run, wake it on time, and collect the approval."
 ---
 
 export const dynamic = "force-static";
@@ -13,7 +13,7 @@ A customer asks for a $36 refund. Your agent looks up the order, asks someone on
 
 **A durable agent saves its progress outside the process, so a run can continue after the request, the process, or the deployment that started it is gone.**
 
-This post builds that refund agent with [agent-unit](https://github.com/farming-labs/agent-unit), the open-source run engine behind Farm's agent integration. You keep the agent framework you already use and the web app you already have. Farm Infra is optional. It can store runs, wake them on time, and give reviewers a place to answer.
+This post builds that refund agent with [agent-unit](https://github.com/farming-labs/agent-unit), the open-source run engine behind Farm.js's agent integration. You keep the agent framework you already use and the web app you already have. Farm.js Infra is optional. It can store runs, wake them on time, and give reviewers a place to answer.
 
 <span id="why-an-ordinary-agent-loop-loses-the-refund" className="blog-heading-anchor" />
 
@@ -196,9 +196,9 @@ Without a host `waitUntil`, start and resume requests wait until the work finish
 
 <span id="how-farm-discovers-your-agents" className="blog-heading-anchor" />
 
-## On Farm, a file is an agent
+## On Farm.js, a file is an agent
 
-In a Farm app, the `@farm.js/agent` integration does the mounting. Install it with `agent-unit` and register it once.
+In a Farm.js app, the `@farm.js/agent` integration does the mounting. Install it with `agent-unit` and register it once.
 
 ```ts
 // farm.config.ts
@@ -221,7 +221,7 @@ src/agents/support/tools.ts    a helper the support entry imports
 src/agents/_shared.ts          skipped
 ```
 
-`farm dev` loads agents from source and reloads them when you save. `farm build` bundles them, with the adapters your dependencies select, into the server output for your deployment target. Farm middleware runs on these paths, so your app's own rules decide who can start, read, and answer a run. Renaming a file renames the agent, so check `GET /api/agent/manifest.json` after a rename.
+`farm dev` loads agents from source and reloads them when you save. `farm build` bundles them, with the adapters your dependencies select, into the server output for your deployment target. Farm.js middleware runs on these paths, so your app's own rules decide who can start, read, and answer a run. Renaming a file renames the agent, so check `GET /api/agent/manifest.json` after a rename.
 
 The [Durable Agents guide](https://farmjs.dev/docs/integrations/agent) has the full request list.
 
@@ -257,7 +257,7 @@ export default defineConfig({
 });
 ```
 
-- **`storage`** decides where runs live: `"farmjs"` for Farm Infra, or an [unstorage](https://unstorage.unjs.io) driver such as Redis. Left out, the build picks Farm Infra when it has `FARMJS_API_KEY` and disk on a Node server, and a serverless build stops and asks you to choose.
+- **`storage`** decides where runs live: `"farmjs"` for Farm.js Infra, or an [unstorage](https://unstorage.unjs.io) driver such as Redis. Left out, the build picks Farm.js Infra when it has `FARMJS_API_KEY` and disk on a Node server, and a serverless build stops and asks you to choose.
 - **`authorize`** runs before every agent request. Along with the request, it gets the action (`start`, `read`, `resume`, `cancel`, and the rest) and, for an existing run, the agent and thread from the stored run. Here any signed-in customer can start a refund, and only a reviewer can do anything else. `getSessionUser` is your app's own session lookup.
 - **`onInterrupt`** is called once a run starts waiting on a person. Here it tells the team in Slack. It is best effort, so a Slack outage never fails the refund.
 
@@ -265,18 +265,18 @@ Two more come up as the app grows. `tasks` starts agent runs on a cron schedule,
 
 <span id="choose-what-farm-infra-handles" className="blog-heading-anchor" />
 
-## Let Farm Infra hold the run, the clock, and the decision
+## Let Farm.js Infra hold the run, the clock, and the decision
 
 Storing a run, waking it, and answering it are separate jobs. Pick the ones your app needs.
 
 | What you need               | Configuration                    | Where it happens                     |
 | --------------------------- | -------------------------------- | ------------------------------------ |
-| Hosted run history          | `storage: "farmjs"`              | Farm Infra stores run state          |
+| Hosted run history          | `storage: "farmjs"`              | Farm.js Infra stores run state       |
 | Hosted wake-ups             | Runtime key and a deployment URL | Infra calls the app when work is due |
 | Approval inbox              | The same key and URL             | An owner or admin answers in Infra   |
 | Your Redis, Infra approvals | `AGENT_UNIT_CLOCK=local`         | Your timers wake runs                |
 
-Create a project in [Farm Infra](https://app.farmjs.dev) and a project-scoped API key with `agents:runtime`, then set these on the server.
+Create a project in [Farm.js Infra](https://app.farmjs.dev) and a project-scoped API key with `agents:runtime`, then set these on the server.
 
 ```dotenv
 FARMJS_API_KEY=<project-scoped-runtime-key>
@@ -370,8 +370,8 @@ npx agent-unit dev
 
 It serves the agents in `agents/` at `http://localhost:3000`. Send the two requests from earlier, and restart the dev server between them to watch the run continue.
 
-In a Farm app, install `@farm.js/agent` and `agent-unit`, register `agent()`, and move the file to `src/agents/refund.ts`. As the flow grows, Farm Infra's [webhooks](https://farmjs.dev/docs/integrations/webhooks) can deliver payment events to it, [cron jobs](https://farmjs.dev/docs/cron#run-by-farmjs-infra) can call a nightly reconciliation route, and [previews](https://farmjs.dev/docs/preview) let a teammate try it before it ships.
+In a Farm.js app, install `@farm.js/agent` and `agent-unit`, register `agent()`, and move the file to `src/agents/refund.ts`. As the flow grows, Farm.js Infra's [webhooks](https://farmjs.dev/docs/integrations/webhooks) can deliver payment events to it, [cron jobs](https://farmjs.dev/docs/cron#run-by-farmjs-infra) can call a nightly reconciliation route, and [previews](https://farmjs.dev/docs/preview) let a teammate try it before it ships.
 
-[agent-unit](https://github.com/farming-labs/agent-unit) · [Durable Agents guide](https://farmjs.dev/docs/integrations/agent) · [Example app](https://github.com/farming-labs/farm.js/tree/main/examples/agent) · [Farm Infra](https://app.farmjs.dev)
+[agent-unit](https://github.com/farming-labs/agent-unit) · [Durable Agents guide](https://farmjs.dev/docs/integrations/agent) · [Example app](https://github.com/farming-labs/farm.js/tree/main/examples/agent) · [Farm.js Infra](https://app.farmjs.dev)
 
 The agent code says what to do. The journal remembers what already happened. Whichever server is running when the answer arrives picks up from there.

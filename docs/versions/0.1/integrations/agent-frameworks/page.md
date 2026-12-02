@@ -1,12 +1,12 @@
 ---
 title: "Agent Frameworks"
-description: "Run AI SDK, Mastra, LangGraph, the OpenAI Agents SDK, or any other agent framework in a Farm API route, with one chat UI."
+description: "Run AI SDK, Mastra, LangGraph, the OpenAI Agents SDK, or any other agent framework in a Farm.js API route, with one chat UI."
 section: "Integrations"
 ---
 
 # Agent Frameworks
 
-Farm works with any JavaScript agent framework without an adapter. An API route receives a Web `Request` and returns a `Response`, and every major agent framework can return its stream as a `Response`. Define the agent in a server module, call it from a route, and render it with a chat UI.
+Farm.js works with any JavaScript agent framework without an adapter. An API route receives a Web `Request` and returns a `Response`, and every major agent framework can return its stream as a `Response`. Define the agent in a server module, call it from a route, and render it with a chat UI.
 
 This page shows the [AI SDK](https://ai-sdk.dev), [Mastra](https://mastra.ai), [LangGraph](https://langchain-ai.github.io/langgraphjs/), and the [OpenAI Agents SDK](https://openai.github.io/openai-agents-js/). All four can stream the AI SDK's UI message format, so one chat component works with every one of them.
 
@@ -282,7 +282,7 @@ This route sends the agent the latest message. To keep a conversation, store the
 
 ## Other frameworks
 
-Any framework that produces a `Response`, a `ReadableStream`, or an async iterable fits the same shape: run it in a route and return the stream. Frameworks that ship their own server, such as an Eve agent or a Cloudflare Agents Durable Object, run beside Farm instead; see [Eve](/docs/0.1/integrations/eve) and [Cloudflare Agents](/docs/0.1/integrations/cf-agent).
+Any framework that produces a `Response`, a `ReadableStream`, or an async iterable fits the same shape: run it in a route and return the stream. Frameworks that ship their own server, such as an Eve agent or a Cloudflare Agents Durable Object, run beside Farm.js instead; see [Eve](/docs/0.1/integrations/eve) and [Cloudflare Agents](/docs/0.1/integrations/cf-agent).
 
 ## Production notes
 

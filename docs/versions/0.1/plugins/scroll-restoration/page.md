@@ -21,7 +21,7 @@ pnpm add @farm.js/scroll-restoration
 
 ## Complete example
 
-Register the plugin once in Farm config:
+Register the plugin once in Farm.js config:
 
 **farm.config.ts**
 

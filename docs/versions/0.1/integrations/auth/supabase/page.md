@@ -1,6 +1,6 @@
 ---
 title: "Supabase Integration"
-description: "Use Supabase email/password auth, OAuth, SSR sessions, custom pages, and protected Farm routes."
+description: "Use Supabase email/password auth, OAuth, SSR sessions, custom pages, and protected Farm.js routes."
 section: "Integrations"
 ---
 
@@ -43,11 +43,11 @@ export const appIntegrations = {
 export type AppIntegrations = typeof appIntegrations;
 ```
 
-Omit `pages` to use Farm's built-in server-rendered sign-in and sign-up forms. When custom page paths are configured, `GET /auth/login` and `GET /auth/signup` redirect to those pages unless an OAuth provider is being started.
+Omit `pages` to use Farm.js's built-in server-rendered sign-in and sign-up forms. When custom page paths are configured, `GET /auth/login` and `GET /auth/signup` redirect to those pages unless an OAuth provider is being started.
 
 ## Environment variables
 
-Farm accepts the standard Supabase URL plus any of these anonymous or publishable key names:
+Farm.js accepts the standard Supabase URL plus any of these anonymous or publishable key names:
 
 | Value                 | Accepted variables                                                                                                                                                       |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -59,16 +59,16 @@ Keep service-role credentials in separate server code that performs administrati
 
 ## Choose client ownership
 
-### Let Farm construct Supabase
+### Let Farm.js construct Supabase
 
-The configuration above is the default path. When `instance` is omitted, Farm creates a fresh
+The configuration above is the default path. When `instance` is omitted, Farm.js creates a fresh
 Supabase SSR client for every request from `url` and `anonKey`, using its cookie adapter. Both values
 may be supplied directly or through environment variables.
 
 ### Provide an application-owned factory
 
 Supabase SSR clients contain request cookie handlers, so a single shared client is unsafe. The
-`instance` option is therefore a factory. Farm calls it for every request and supplies its
+`instance` option is therefore a factory. Farm.js calls it for every request and supplies its
 cookie-aware `options`; keep those options when adding custom fetch, headers, or other SDK settings.
 
 ```ts
@@ -92,7 +92,7 @@ export const auth = supabase({
 
 The factory can also use the provided `url` and `anonKey` values when those are configured on the
 integration. The factory wins when supplied, while routes, pages, OAuth providers, and protection
-remain Farm integration options. Do not create the client outside the factory or cache its return
+remain Farm.js integration options. Do not create the client outside the factory or cache its return
 value.
 
 ## Routes and methods
@@ -141,7 +141,7 @@ When email confirmation is required, the result includes `emailConfirmationRequi
 
 ## OAuth
 
-Enable each provider in Supabase and register the Farm callback URL. Include it in `providers` when the built-in form should render a button for it.
+Enable each provider in Supabase and register the Farm.js callback URL. Include it in `providers` when the built-in form should render a button for it.
 
 ```ts
 const result = await apiClient.auth.oauth.get({
@@ -229,7 +229,7 @@ createBrowserClient(url, anonKey, {
 });
 ```
 
-Farm adds the `Secure`, `Path=/`, and no-`Domain` attributes on the server. Browsers accept them over
+Farm.js adds the `Secure`, `Path=/`, and no-`Domain` attributes on the server. Browsers accept them over
 https and from `http://localhost`. Renaming the cookie signs existing users out once.
 
 ## Cross-site request protection

@@ -1,6 +1,6 @@
 ---
 title: "Scripts"
-description: "Load external browser SDKs with typed handles, deliberate timing, consent gates, dependencies, retries, and Farm lifecycle integration."
+description: "Load external browser SDKs with typed handles, deliberate timing, consent gates, dependencies, retries, and Farm.js lifecycle integration."
 section: "Plugin Ecosystem"
 ---
 
@@ -46,7 +46,7 @@ export const supportChat = defineScript<SupportChatSDK>({
 });
 ```
 
-Register the same handle once in Farm config:
+Register the same handle once in Farm.js config:
 
 **farm.config.ts**
 
@@ -84,11 +84,11 @@ a callback parameter, so call it `chat`, `client`, `provider`, or anything else 
 
 ## Built-in loading strategies
 
-`load` controls the earliest point at which Farm may request the script.
+`load` controls the earliest point at which Farm.js may request the script.
 
 | Strategy                                | Behavior                                                          |
 | --------------------------------------- | ----------------------------------------------------------------- |
-| `"immediate"`                           | Starts when Farm's browser plugin runtime starts.                 |
+| `"immediate"`                           | Starts when Farm.js's browser plugin runtime starts.                 |
 | `"after-hydration"`                     | Starts after initial hydration. This is the default.              |
 | `"idle"`                                | Starts in `requestIdleCallback`, with a short fallback timeout.   |
 | `"interaction"`                         | Starts on the first pointer, keyboard, or touch interaction.      |
@@ -107,7 +107,7 @@ const maps = defineScript<MapsSDK>({
 });
 ```
 
-If `IntersectionObserver` is unavailable, Farm loads once a matching element exists. A manual call
+If `IntersectionObserver` is unavailable, Farm.js loads once a matching element exists. A manual call
 always honors dependencies and consent, regardless of the configured automatic strategy.
 
 ## Consent
@@ -140,7 +140,7 @@ clearScriptConsent("analytics");
 console.log(getScriptConsent("analytics")); // "unknown" | "granted" | "denied"
 ```
 
-Farm deliberately does not decide categories, display a banner, persist a choice, or claim legal
+Farm.js deliberately does not decide categories, display a banner, persist a choice, or claim legal
 compliance. Your application or consent platform owns those decisions. Grant consent again on each
 page load after restoring the user's saved choice. Granting a category starts any script whose load
 trigger already fired.
@@ -172,7 +172,7 @@ const places = defineScript<PlacesSDK>({
 });
 ```
 
-Calling `places.load()` first loads `maps`, waits until it is ready, and then loads `places`. Farm
+Calling `places.load()` first loads `maps`, waits until it is ready, and then loads `places`. Farm.js
 rejects missing, self-referencing, and cyclic dependencies during configuration.
 
 ## Handle API
@@ -307,7 +307,7 @@ external browser module. `load()` then resolves `void`.
 ### Self-hosted vendor file
 
 Place the file in the app's public directory and use a root-relative URL such as `/vendor/chat.js`.
-Root-relative paths remain stable across routes, and Farm automatically prefixes the configured
+Root-relative paths remain stable across routes, and Farm.js automatically prefixes the configured
 `basePath` without double-prefixing a URL that already contains it.
 
 ### Resilient optional widget
@@ -343,13 +343,13 @@ They do not prevent hydration or navigation.
   be public. Never pass a provider secret.
 - Use a provider-published `integrity` value when the provider offers stable, versioned assets. A
   mutable latest URL cannot safely use a fixed integrity hash. Integrity needs a CORS request, so
-  Farm sends `crossOrigin: "anonymous"` unless you set `crossOrigin` yourself.
+  Farm.js sends `crossOrigin: "anonymous"` unless you set `crossOrigin` yourself.
 - Allow the provider origin in Content Security Policy. `security.csp.nonce` gives dynamic pages a
   per-response nonce and prerendered pages per-page hashes, but an external `src` still needs its
-  origin allowed. Never place a literal nonce value in Farm config.
-- Farm validates global paths and only allows `data-*` custom attributes. It does not audit or
+  origin allowed. Never place a literal nonce value in Farm.js config.
+- Farm.js validates global paths and only allows `data-*` custom attributes. It does not audit or
   sandbox vendor code.
-- A loaded script can modify global browser state. Runtime cleanup removes Farm's observers,
+- A loaded script can modify global browser state. Runtime cleanup removes Farm.js's observers,
   listeners, and timers, but cannot reverse vendor side effects.
 
 `@farm.js/scripts` runs SDKs on the main thread. Use [`@farm.js/partytown`](/docs/0.1/plugins/partytown)
@@ -360,7 +360,7 @@ do not register the same vendor file in both plugins.
 
 The package predefines stable behavior such as loading strategies, consent gates, dependency order,
 timeouts, retries, and typed readiness. It does not hard-code vendor URLs or initialization snippets,
-because those contracts change independently of Farm and often differ by account or product tier.
+because those contracts change independently of Farm.js and often differ by account or product tier.
 Copy the current URL and public options from the provider's official setup guide, then describe its
 global once with `defineScript<T>()`.
 

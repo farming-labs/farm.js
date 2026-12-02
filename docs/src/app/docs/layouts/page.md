@@ -14,7 +14,7 @@ with a `children` snippet. See [Renderers](/docs/renderers) for renderer-specifi
 
 ## Root layout
 
-Farm owns the document shell; return application UI or a fragment from a root layout.
+Farm.js owns the document shell; return application UI or a fragment from a root layout.
 The compatibility path for existing full-document layouts preserves Unicode content and
 React Suspense reveal payloads in both development and production. When React hydrates a
 full-document layout, components inside its body keep their server-rendered `useId()` values,
@@ -32,7 +32,7 @@ import "./globals.css";
 export default function RootLayout({ children }: LayoutProps) {
   return (
     <main>
-      <nav>Farm app</nav>
+      <nav>Farm.js app</nav>
       {children}
     </main>
   );
@@ -104,7 +104,7 @@ Vue, and `.svelte` for Svelte.
 
 ## Loading UI
 
-Use `loading.tsx` when a segment can suspend during data loading. Farm can render the route shell while the segment waits, which pairs well with PPR pages.
+Use `loading.tsx` when a segment can suspend during data loading. Farm.js can render the route shell while the segment waits, which pairs well with PPR pages.
 
 **src/app/dashboard/loading.tsx**
 
@@ -136,8 +136,8 @@ export default function DashboardError({ error, reset }: { error: Error; reset: 
 
 ## Not found UI
 
-Add `not-found.tsx` at the root of `src/app` to replace Farm's built-in 404 page. It renders inside
-the root layout for `notFound()` calls and for URLs that match no route. Farm reads only the root
+Add `not-found.tsx` at the root of `src/app` to replace Farm.js's built-in 404 page. It renders inside
+the root layout for `notFound()` calls and for URLs that match no route. Farm.js reads only the root
 file; a `not-found.tsx` inside a nested folder is ignored.
 
 **src/app/not-found.tsx**

@@ -6,7 +6,7 @@ section: "Plugin Ecosystem"
 
 # Content
 
-`@farm.js/content` turns local Markdown, MDX, JSON, and YAML files into typed server data. Farm
+`@farm.js/content` turns local Markdown, MDX, JSON, and YAML files into typed server data. Farm.js
 discovers the files, validates them while configuring the application, watches them in development,
 and bundles the validated result into production output.
 
@@ -71,7 +71,7 @@ Markdown and MDX frontmatter is data only: use YAML (the default, or `---yaml` /
 (`---json`). Executable formats such as `---js` and `---javascript` are rejected before parsing or
 schema validation, including empty frontmatter blocks. Put computed metadata in `transform` instead.
 
-Asset declarations are separate from `schema`. A schema string remains a string; Farm never changes
+Asset declarations are separate from `schema`. A schema string remains a string; Farm.js never changes
 its output into image metadata behind the validator's back.
 
 ## Write content
@@ -80,7 +80,7 @@ its output into image metadata behind the validator's back.
 
 ```md
 ---
-title: Hello, Farm
+title: Hello, Farm.js
 description: A first typed post.
 publishedAt: 2026-09-09
 tags:
@@ -103,12 +103,12 @@ collection({
 ```
 
 URL-encode filename characters such as `#`, `?`, and `%`: `[Guide](./guide%23v1.pdf)` refers to
-`guide#v1.pdf`. Farm gives these assets a safe generated filename before passing them through Vite's
+`guide#v1.pdf`. Farm.js gives these assets a safe generated filename before passing them through Vite's
 normal asset pipeline. Their original metadata names, URL query strings, fragments, and development
 reload behavior are preserved. The generated copies live under `.farm/content/assets` and are
 recreated when the app's generated `.farm` directory is cleared.
 
-Farm recognizes inline and reference-style Markdown images and file links:
+Farm.js recognizes inline and reference-style Markdown images and file links:
 
 ```md
 ![Architecture](./architecture.png)
@@ -133,7 +133,7 @@ HTML are not interpreted in this first API; use Markdown syntax or a normal modu
 For `.mdx` files, JavaScript strings, comments, imports/exports, and JSX attributes are not scanned
 for Markdown assets. For example, `{"![Example](./missing.png)"}` stays literal code and does not
 require that image to exist. Actual Markdown images and links nested inside JSX are still managed.
-Farm parses MDX syntax without executing expressions or importing modules; invalid syntax reports
+Farm.js parses MDX syntax without executing expressions or importing modules; invalid syntax reports
 the content filename. Ordinary `.md` files keep Markdown parsing rules.
 
 The body keeps its original Markdown except for managed destinations, which become content-hashed
@@ -174,7 +174,7 @@ export default defineConfig({
 
 ```md
 ---
-title: Introducing Farm Content
+title: Introducing Farm.js Content
 description: A typed local publishing workflow.
 image: ./preview.png
 downloads:
@@ -200,8 +200,8 @@ post.data.downloads; // readonly ContentFileAsset[]
 nested frontmatter object.
 
 Images expose `src`, `width`, `height`, `type`, `bytes`, `name`, and the original `source`. Their
-shape can be passed directly to Farm's `Image` component. Files expose the same fields except for
-image dimensions. All managed paths must be relative, resolve to ordinary files inside the Farm
+shape can be passed directly to Farm.js's `Image` component. Files expose the same fields except for
+image dimensions. All managed paths must be relative, resolve to ordinary files inside the Farm.js
 project, and use forward slashes. Keep remote or public-root URLs in the ordinary schema when the
 application intentionally owns those strings.
 
@@ -264,7 +264,7 @@ const post = await getEntryOrThrow("posts", "guides/getting-started");
 ```
 
 `getEntry` returns `undefined` for a miss. `getEntryOrThrow` includes the collection and ID in its
-error, which is usually better for a path Farm already generated from the same collection.
+error, which is usually better for a path Farm.js already generated from the same collection.
 
 ## Generate static pages
 
@@ -334,7 +334,7 @@ That is the entire integration surface. Everything below holds for every provide
   confirmed document is re-validated against the collection schema before anyone trusts it. In
   production the write lands in the CMS while the running deployment serves the bundled snapshot
   until the next build. Gate every write behind your own
-  [server function](/docs/0.1/api-client): Farm never exposes content writes to the browser.
+  [server function](/docs/0.1/api-client): Farm.js never exposes content writes to the browser.
 - **Limits.** Remote collections cannot declare [typed asset fields](#manage-local-assets),
   which resolve files on disk.
 
@@ -383,7 +383,7 @@ posts: collection({
 ### Bring your own CMS
 
 Any system that can answer "give me the documents" plugs in the same way - here is the whole
-direction, using WordPress's REST API as a stand-in for whatever you run. No Farm package, no
+direction, using WordPress's REST API as a stand-in for whatever you run. No Farm.js package, no
 SDK, just the interface:
 
 ```ts
@@ -556,7 +556,7 @@ the conventions settle.
 
 ### Publishing a source package
 
-Anyone can ship an adapter - a CMS vendor, a community author. Farm's own `sanitySource` and
+Anyone can ship an adapter - a CMS vendor, a community author. Farm.js's own `sanitySource` and
 `contentfulSource` use nothing a third party cannot: they import exactly two **type-only** names
 from `@farm.js/content` and return the plain `remote()` shape. The conventions that make an
 adapter feel first-party:
@@ -570,7 +570,7 @@ export function myCmsSource(options: MyCmsSourceOptions): ContentRemoteSource {
 ```
 
 1. **Type-only dependency.** Import only types from `@farm.js/content`; declare it as an
-   optional peer. Your package then has zero runtime coupling to Farm and works with every
+   optional peer. Your package then has zero runtime coupling to Farm.js and works with every
    version that keeps the shape.
 2. **The provider SDK is a peer dependency** with literal imports, so bundlers can trace it and
    apps control the version.
@@ -583,7 +583,7 @@ export function myCmsSource(options: MyCmsSourceOptions): ContentRemoteSource {
 5. **Name errors after yourself.** Every thrown message should carry the source `name`, so a
    failing build says which provider and which document.
 6. **Implement writes only when the provider can confirm them.** Each verb returns the stored
-   document, which Farm re-validates against the collection schema. Omit verbs you cannot
+   document, which Farm.js re-validates against the collection schema. Omit verbs you cannot
    honor - the collection handle explains what is missing better than a broken write.
 7. **Test against the real SDK shape** - the reference suites in `packages/farm-sanity` and
    `packages/farm-contentful` cover fetching, id derivation, pagination, credential failures,
@@ -593,7 +593,7 @@ An adapter that follows these is indistinguishable from an official one. Open a 
 add it to the table above.
 
 For **live content** that must update without a rebuild, keep the provider SDK in a server-only
-module and fetch through a [Server Query](/docs/0.1/server-queries) instead. Farm can validate the
+module and fetch through a [Server Query](/docs/0.1/server-queries) instead. Farm.js can validate the
 response, cache published content, and share the typed result with server or client consumers.
 
 For example, a Sanity-backed query can stay small:
@@ -631,7 +631,7 @@ export const cmsPosts = createServerQuery({
 });
 ```
 
-A Server Component can call `await cmsPosts()`. Point a verified CMS webhook at a Farm API route
+A Server Component can call `await cmsPosts()`. Point a verified CMS webhook at a Farm.js API route
 and call `await invalidate(["cms", "posts"])` when published content changes; see
 [Cache and PPR](/docs/0.1/cache-ppr). For draft previews, use a server-only read token, bypass the
 provider CDN, authorize the request, and avoid a shared persistent cache. Never expose a CMS token
@@ -644,7 +644,7 @@ for provider-specific setup.
 
 ## Type generation
 
-Farm adds content inference to the same `src/farm.d.ts` used for routes and environment values. It
+Farm.js adds content inference to the same `src/farm.d.ts` used for routes and environment values. It
 reads the plugin type from `farm.config.ts`, so collection keys, Zod output, coerced `Date` values,
 and transform results flow into `getCollection` and `getEntry` without a handwritten registry.
 
@@ -655,7 +655,7 @@ if an editor is open before the development server:
 farm generate
 ```
 
-Commit `src/farm.d.ts` when the application already commits Farm's generated declarations.
+Commit `src/farm.d.ts` when the application already commits Farm.js's generated declarations.
 
 ## Split a large setup
 
@@ -709,7 +709,7 @@ HTML as untrusted unless the source is controlled and the chosen renderer saniti
 - Production serializes only validated values into a private `.farm/content/server.mjs` build input.
   Nitro bundles that module, so the deployed server does not read project source files per request.
   Generated output must stay inside the app root. Outside or dangling output symlinks fail before
-  Farm creates directories or writes files; output-directory links within the app remain supported.
+  Farm.js creates directories or writes files; output-directory links within the app remain supported.
 - Dates and bigints keep their runtime types. Plain objects, arrays, `undefined`, and primitives are
   preserved. Functions, symbols, class instances, circular structures, invalid dates, and
   non-finite numbers fail the build instead of being silently changed.

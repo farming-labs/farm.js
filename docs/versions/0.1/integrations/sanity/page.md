@@ -44,7 +44,7 @@ an error. When content is missing, check the token first.
 ## Choose client ownership
 
 The application owns the Sanity client. Build it once, use it directly in queries, and pass the
-same object to the integration so Farm does not construct a second one.
+same object to the integration so Farm.js does not construct a second one.
 
 ```ts
 // src/lib/cms.server.ts
@@ -134,7 +134,7 @@ posts: collection({
 
 ## Serve images
 
-`createSanityImageLoader` returns a loader for Farm's `Image` component that resolves images on the
+`createSanityImageLoader` returns a loader for Farm.js's `Image` component that resolves images on the
 Sanity CDN, negotiates the format from the request, and never upscales.
 
 ```tsx
@@ -198,9 +198,9 @@ retries, and `500` when `onChange` throws, which it does retry.
 
 **Read through the API, not the CDN.** Set `useCdn: false` when the webhook drives invalidation. The
 webhook fires before Sanity's CDN has updated, so a refetch through the CDN can return the previous
-content and cache it again for the full `staleTime`. Farm's cache is the cache in this setup.
+content and cache it again for the full `staleTime`. Farm.js's cache is the cache in this setup.
 
-**Multiple instances.** Farm's data cache lives in memory per process unless a distributed adapter is
+**Multiple instances.** Farm.js's data cache lives in memory per process unless a distributed adapter is
 configured. On a serverless platform the webhook reaches one instance and clears only that
 instance's memory. Configure an adapter such as `@farm.js/cache-redis` so invalidation reaches every
 instance.

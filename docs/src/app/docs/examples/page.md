@@ -28,7 +28,7 @@ Use the examples folder as executable docs for routing, RSC, agents, docs, markd
 | examples/search-demo            | Static Pagefind indexing, route selection, and a headless React search interface.               |
 | examples/stripe-integration     | Stripe checkout, portal, session, webhooks.                                                     |
 | examples/stripe-integrations/\* | Stripe with Prisma, Drizzle, SQLite, org billing.                                               |
-| examples/farm-auth              | Built-in Farm Auth config, client APIs, sessions, and local SQLite.                             |
+| examples/farm-auth              | Built-in Farm.js Auth config, client APIs, sessions, and local SQLite.                          |
 | examples/jobs-trigger           | Trigger.dev jobs runtime.                                                                       |
 | examples/jobs-inngest           | Inngest jobs runtime.                                                                           |
 | examples/eve-agent              | Eve instructions, same-origin chat UI, managed development, and Vercel composition.             |
@@ -47,23 +47,23 @@ pnpm --dir examples/basic dev
 
 ## What to verify
 
-| Example type         | Things to click/test                                                                                           |
-| -------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Basic routing        | Navigation, route params, layouts, and route config exports.                                                   |
-| Renderer adapters    | Server HTML, hydration, native client state, and the typed greeting server call.                               |
-| API routes           | Typed callers, validation errors, success responses, and generated types.                                      |
-| Docs integration     | `/docs`, markdown mirrors, docs API routes, page actions, and search.                                          |
-| Browser federation   | Producer manifest, cross-origin loading, shared renderer, failure state, retry, and host callback.             |
-| Static search        | Production indexing, typed browser queries, result navigation, and excluded routes.                            |
-| Stripe               | Products, checkout redirect, portal redirect, session/status reads, and webhook handling.                      |
-| Farm Auth            | Sign-up, sign-in, session read, logout, and authenticated server requests.                                     |
-| Jobs                 | Trigger, batch trigger, schedule, status, and cancel calls.                                                    |
-| Eve agent            | Farm page rendering, `/eve/v1/health`, streaming messages, and Vercel output.                                  |
-| Cloudflare agent     | Farm page rendering, WebSocket connection, synchronized state, callable RPC, and Wrangler dry-run deployment.  |
-| Desktop app          | Native window, notes saved to app data across relaunches, and 403 for requests from outside the window.        |
-| Cron                 | A schedule in `farm.config.ts` mapped to a protected API route.                                                |
-| Internationalization | Locale URLs, browser and cookie detection, translated server/client content, RTL, and generated message types. |
-| Markdown             | `.md` mirrors for public pages and cache headers.                                                              |
+| Example type         | Things to click/test                                                                                             |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Basic routing        | Navigation, route params, layouts, and route config exports.                                                     |
+| Renderer adapters    | Server HTML, hydration, native client state, and the typed greeting server call.                                 |
+| API routes           | Typed callers, validation errors, success responses, and generated types.                                        |
+| Docs integration     | `/docs`, markdown mirrors, docs API routes, page actions, and search.                                            |
+| Browser federation   | Producer manifest, cross-origin loading, shared renderer, failure state, retry, and host callback.               |
+| Static search        | Production indexing, typed browser queries, result navigation, and excluded routes.                              |
+| Stripe               | Products, checkout redirect, portal redirect, session/status reads, and webhook handling.                        |
+| Farm.js Auth         | Sign-up, sign-in, session read, logout, and authenticated server requests.                                       |
+| Jobs                 | Trigger, batch trigger, schedule, status, and cancel calls.                                                      |
+| Eve agent            | Farm.js page rendering, `/eve/v1/health`, streaming messages, and Vercel output.                                 |
+| Cloudflare agent     | Farm.js page rendering, WebSocket connection, synchronized state, callable RPC, and Wrangler dry-run deployment. |
+| Desktop app          | Native window, notes saved to app data across relaunches, and 403 for requests from outside the window.          |
+| Cron                 | A schedule in `farm.config.ts` mapped to a protected API route.                                                  |
+| Internationalization | Locale URLs, browser and cookie detection, translated server/client content, RTL, and generated message types.   |
+| Markdown             | `.md` mirrors for public pages and cache headers.                                                                |
 
 ## Example-driven development
 

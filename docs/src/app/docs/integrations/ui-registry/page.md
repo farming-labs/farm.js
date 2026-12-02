@@ -10,7 +10,7 @@ Opt into shadcn-style UI scaffolds for built-in integrations when you want worki
 
 ## Add integration UI
 
-Farm's CLI can install integration wiring only, or include UI with --ui. The UI registry is opt-in so teams that already have a design system can keep their app clean.
+Farm.js's CLI can install integration wiring only, or include UI with --ui. The UI registry is opt-in so teams that already have a design system can keep their app clean.
 
 **Terminal**
 
@@ -22,7 +22,7 @@ farm add integration jobs-trigger --ui
 
 ## Registry endpoint
 
-`farm add integration --ui` writes a `components.json` that registers Farm as a shadcn registry:
+`farm add integration --ui` writes a `components.json` that registers Farm.js as a shadcn registry:
 
 ```json
 {
@@ -34,7 +34,7 @@ farm add integration jobs-trigger --ui
 }
 ```
 
-That url serves [shadcn registry items](https://ui.shadcn.com/schema/registry-item.json) for the base primitives Farm installs, so the shadcn CLI can pull one on its own:
+That url serves [shadcn registry items](https://ui.shadcn.com/schema/registry-item.json) for the base primitives Farm.js installs, so the shadcn CLI can pull one on its own:
 
 **Terminal**
 
@@ -64,7 +64,7 @@ farm add integration stripe
 farm add integration stripe --ui
 ```
 
-Without `--ui`, Farm installs wiring only. With `--ui`, it adds app-owned components that already call the typed integration API.
+Without `--ui`, Farm.js installs wiring only. With `--ui`, it adds app-owned components that already call the typed integration API.
 
 ## Example generated usage
 
