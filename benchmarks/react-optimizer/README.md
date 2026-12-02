@@ -71,9 +71,11 @@ instead. For a smoke run, lower the counts explicitly:
 BENCH_TRIALS=1 BENCH_WARMUPS=1 BENCH_ITERATIONS=2 npm run bench
 ```
 
-Results are written to `results/latest.json` and `results/latest.md`. The exact React, React
-Compiler, and Million versions are pinned in `package.json`; Farm is built from the enclosing
-checkout. Vite is pinned to the version shipped by core.
+Results are written to `results/latest.json` and `results/latest.md`. The repository's format
+check covers them, so run `pnpm exec oxfmt benchmarks/react-optimizer/results` from the repository
+root before committing a new result. The exact React, React Compiler, and Million versions are
+pinned in `package.json`; Farm is built from the enclosing checkout. Vite is pinned to the version
+shipped by core.
 
 ## What Farm should carry forward
 
