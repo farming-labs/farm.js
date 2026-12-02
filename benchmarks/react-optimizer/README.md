@@ -44,7 +44,8 @@ pass a browser correctness pass that checks:
 The row's input has no `defaultValue`. Farm leaves keyed rows with `defaultValue` or
 `defaultChecked` to React, because its row runtime writes props as attributes and an appended row
 would lose the value (#2476). After create, the correctness pass sets one input's `value`, focuses
-it, and selects part of its text instead, then checks all three after every later action.
+it, and selects part of its text instead, then checks all three after update, select, swap,
+append, and remove. Clear removes the input, so it is not checked there.
 
 Timing comes from a Chrome trace of the measured cycles. Each action's window runs from the start of
 the task that dispatched its click to the start of the next click's task, and every main-thread
