@@ -122,13 +122,17 @@ The handler decides which methods it accepts. A `POST` to `/api/slug` gets a 405
 
 ## How it works
 
-<BlogFigure kind="polyroute-languages" caption="At build time Polyroute compiles each Rust and Go route to WebAssembly and gives Farm.js a Fetch handler. A request runs Farm.js's middleware first, then the handler." />
+<BlogFigure kind="polyroute-languages" caption="At build time Polyroute compiles each Rust and Go route to a WebAssembly binary that ships in the server output. At request time Farm.js runs its middleware, then V8 runs the route's WebAssembly in the same Node process." />
 
-Polyroute owns the languages. At build time it compiles each route to a WebAssembly component, turns that component into JavaScript, and hands Farm.js a module that exports ordinary Fetch handlers: a web `Request` in, a `Response` out.
+Polyroute owns the languages. At build time it runs each route's own toolchain: `cargo` with the `wasm32-wasip2` target for Rust, `componentize-go` for Go. The result is a WebAssembly binary, not a native one, so the same file runs on any operating system and CPU that runs Node. Polyroute then generates the JavaScript that loads it and hands Farm.js a module that exports ordinary Fetch handlers: a web `Request` in, a `Response` out.
 
 Farm.js owns everything around it. It discovers `route.rs` and `route.go` in `src/app/api`, matches the URL, and runs your middleware. Then it calls the handler the same way it calls a TypeScript one. There's no second server and no network hop between Farm.js and your Rust or Go code.
 
-The compiled Wasm ships inside the server output, beside the JavaScript that loads it, and never in the public folder. Remove the plugin and Farm.js stops discovering these files. Apps without Polyroute install no compiler and scan only TypeScript and JavaScript routes, as before.
+The binaries ship inside the server output, in `polyroute/<hash>/` beside the JavaScript that loads them, and never in the public folder. At run time Node's V8 engine compiles the WebAssembly to machine code and runs it in the same process as your TypeScript routes, so the server needs Node and nothing else: no Rust or Go toolchain. Remove the plugin and Farm.js stops discovering these files. Apps without Polyroute install no compiler and scan only TypeScript and JavaScript routes, as before.
+
+Polyroute also has an experimental second runtime. With `polyroute({ experimental: { runtime: "wasmtime" } })`, the build goes one step further and compiles each route ahead of time to machine code, and the server runs it in [wasmtime](https://wasmtime.dev) through a Node add-on instead of V8. In Polyroute's prototype measurements, a Go route's cold start dropped from 223 ms to 116 ms and each request used 40% less CPU. The prime-counting Rust route got slower, serving 12–19% fewer requests per second, because V8 optimizes that tight loop better than wasmtime's compiler.
+
+It isn't the default. The add-on isn't on npm yet. The output runs only on the operating system and CPU architecture it was built for, so a build made on a Mac won't run on a Linux server. The deploy more than doubles in size, and `farm dev` still uses V8. Farm.js hasn't been tested with it yet. Polyroute's README has [the full measurements and trade-offs](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.2/README.md#the-wasmtime-runtime-experimental).
 
 <span id="measured-not-claimed" className="blog-heading-anchor" />
 
