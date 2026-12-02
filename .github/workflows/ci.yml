@@ -521,6 +521,12 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+        env:
+          # pnpm's default import tries a reflink first on Windows. On some
+          # runners that call fails for paths over 260 characters with
+          # ERR_PNPM_LINKING_FAILED instead of falling back, so Windows
+          # installs use hard links.
+          npm_config_package_import_method: ${{ runner.os == 'Windows' && 'hardlink' || 'auto' }}
 
       - name: Build packages
         run: pnpm build
@@ -681,6 +687,9 @@ jobs:
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
       - name: Install harness-only dependencies
         run: pnpm --dir benchmarks/frameworks --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
+        env:
+          # Hard links on Windows for the reason given in the test job.
+          npm_config_package_import_method: ${{ runner.os == 'Windows' && 'hardlink' || 'auto' }}
       - name: Verify benchmark correctness and reporting guards
         run: |
           node benchmarks/frameworks/run.mjs --self-check
