@@ -7,7 +7,7 @@ description: "Releases, engineering notes, and ideas from the people building Fa
 
 Releases, engineering notes, and ideas.
 
-## [Farm.js 0.2 preview. From an API route to a native screen.](/blog/0.2)
+## [Farm.js 0.2. From an API route to a native screen.](/blog/0.2)
 
 What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm Infra.
 

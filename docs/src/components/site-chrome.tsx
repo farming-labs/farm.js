@@ -222,12 +222,12 @@ function BrandLockup() {
 export function AnnouncementBar() {
   return (
     <div className="farm-announcement flex min-h-7 flex-wrap items-center justify-center gap-x-2 border-b border-white/12 px-4 font-mono text-[10px] font-normal uppercase tracking-normal">
-      <span>Farm.js 0.2 preview is out</span>
+      <span>Farm.js 0.2 is out</span>
       <a
         className="inline-flex min-h-7 shrink-0 items-center text-white/80 underline decoration-white/40 underline-offset-2 hover:text-white hover:decoration-white active:text-white/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         href={releasePreviewPost.href}
       >
-        Read the preview
+        Read the post
       </a>
     </div>
   );
