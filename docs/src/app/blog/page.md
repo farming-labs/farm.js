@@ -13,7 +13,7 @@ What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to Rea
 
 ## [Three ways to compile React. One table to compare them.](/blog/react-compilers-compared)
 
-React Compiler, Million.js, and Farm's compiler on one keyed table, with the same React, the same browser, and a correctness check before any timing.
+React Compiler, Million.js, and Farm.js's compiler on one keyed table, with the same React, the same browser, and a correctness check before any timing.
 
 ## [Ship your agent with your website. Same functions. Same auth. One deploy.](/blog/ship-your-agent-with-your-website)
 

@@ -3550,7 +3550,7 @@ const CS_BUILDS: [
   ["react", "react", "No compiler", "React", 86.8, 997],
   ["rc", "react", "Memoizes renders", "React Compiler", 86.5, 997],
   ["million", "tool", "Compiles blocks", "Million.js auto", 86.2, 997],
-  ["farm", "farm", "Owns the rows", "Farm compiler", 11.4, 2],
+  ["farm", "farm", "Owns the rows", "Farm.js compiler", 11.4, 2],
 ];
 const CS_STAGE = { w: 760, h: 272 };
 const CS_LIST_W = 196;

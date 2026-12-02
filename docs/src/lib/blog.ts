@@ -327,7 +327,7 @@ export const compilersPost: BlogPost = {
   href: "/blog/react-compilers-compared",
   title: "Three ways to compile React. One table to compare them.",
   description:
-    "React Compiler, Million.js, and Farm's compiler on one keyed table, with the same React, the same browser, and a correctness check before any timing.",
+    "React Compiler, Million.js, and Farm.js's compiler on one keyed table, with the same React, the same browser, and a correctness check before any timing.",
   ...AUTHOR,
   date: "Dec 2026",
   dateTime: "2026-12-01",
@@ -339,7 +339,7 @@ export const compilersSections = [
   ["how-i-timed-it", "Timing", "How I timed it"],
   ["the-numbers", "Numbers", "The numbers"],
   ["what-each-compiler-skips", "What each skips", "What each compiler skips"],
-  ["where-farm-does-not-win", "Limits", "Where Farm doesn't win"],
+  ["where-farm-does-not-win", "Limits", "Where Farm.js doesn't win"],
   ["an-independent-check", "Independent check", "An independent check"],
   ["try-it", "Try it"],
 ] as const satisfies BlogSections;
