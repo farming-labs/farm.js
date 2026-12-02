@@ -93,7 +93,6 @@ export default defineConfig({
 For example, put the [prime-counting handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.2/examples/polyglot/app/api/primes/route.rs)
 at `src/app/api/primes/route.rs`. Start `farm dev` and request `/api/primes?limit=10` to get
 `{"limit":10,"primes":4}`. The Rust handler decides which HTTP methods it accepts.
-Call it with `fetch`. Farm.js’s TypeScript client generator cannot infer a Rust, Go, or Python schema.
 
 A Go route is a `main` package with its own `go.mod` beside `route.go`, built with Go 1.27.1 or
 newer. Other `.go` files in that directory belong to the route, but only `route.go` defines the URL.
@@ -110,6 +109,30 @@ componentize-py 0.25 (`pip install componentize-py==0.25.1`). Copy Polyroute’s
 to `src/app/api/stats/route.py`, then `POST` `[1, 2, 3, 4]` to `/api/stats` to get
 `{"count":4,"mean":2.5,"median":2.5}`. componentize-py runs the route’s top-level code once, at
 build time, and snapshots the result.
+
+The generated API client includes these routes. Farm.js can’t read a schema from Rust, Go, or
+Python, so by default the route gets every HTTP method, untyped: a call accepts any `query` and
+`body`, and `data` is `any`. A method the handler doesn’t accept returns the handler’s own
+response, such as a 405.
+
+To type a route, add a TypeScript declaration file beside it: `route.d.rs.ts` for `route.rs`,
+`route.d.go.ts` for `route.go`, or `route.d.py.ts` for `route.py`. Declare each method the handler
+accepts with `TypedEndpoint<Body, Query, Response>`:
+
+```ts title="src/app/api/primes/route.d.rs.ts"
+import type { TypedEndpoint } from "@farm.js/core/api";
+
+export declare const GET: TypedEndpoint<
+  never,
+  { limit: number },
+  { limit: number; primes: number }
+>;
+```
+
+The client then offers only `apiClient.primes.get()`, requires a numeric `limit`, and types `data`
+as `{ limit: number; primes: number }`. `farm dev` regenerates the client when the file changes, and
+`farm generate` and `farm build` read it too. Nothing checks the declaration against the handler,
+so keep the two in step when you change either one.
 
 Run `farm build --preset node-server` on a machine with the toolchain for each route language.
 Deploy the entire Node output so the compiled Wasm files travel with the Fetch adapter. The running
