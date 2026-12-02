@@ -15,7 +15,7 @@ This project was generated from the FARMJS Auth template included with `@farm.js
 - production Postgres support through `DATABASE_URL`
 - a dark-first, one-page welcome screen set in Geist Sans and Geist Mono
 - pending, error, unauthorized, loading, and not-found states
-- exact FARMJS beta dependencies for reproducible installs
+- exact Farm.js package versions for reproducible installs
 
 ## Quick start
 
