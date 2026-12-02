@@ -1,12 +1,14 @@
 # React optimizer benchmark
 
-This benchmark compares normal React, Million.js automatic compilation, Million.js's recommended
-manual list primitives, and Farm's experimental React compiler. It uses production Vite builds,
-the same React version, the same Chromium binary, and the same keyed dashboard workload.
+This benchmark compares normal React, React Compiler, Million.js automatic compilation,
+Million.js's recommended manual list primitives, and Farm's React compiler. It uses production Vite
+builds, the same React version, the same browser, and the same keyed dashboard workload.
 
 ## Variants
 
 - **React**: the unmodified React source and no optimizer.
+- **React Compiler**: the same source through `babel-plugin-react-compiler` in
+  `@vitejs/plugin-react`'s Babel pass, with its default options.
 - **Million auto**: the same source with Million.js automatic mode and a zero eligibility threshold.
 - **Million For**: a disclosed source-level variant using Million's documented `<For>` list
   primitive with inline rows.
@@ -14,16 +16,19 @@ the same React version, the same Chromium binary, and the same keyed dashboard w
   shown in Million's manual-mode guide.
 - **Farm AOT**: the same source as React with Farm's inferred compiler mode.
 
-The runner fails unless both automatic compilers prove that they transformed the workload. Farm's
-normal machine-readable compiler report is checked, while a post-transform Million proof verifies
-the generated `compiledBlock` import. The manual Million variants verify that their documented
+The runner fails unless every automatic compiler proves that it transformed the workload. Farm's
+machine-readable compiler report must list `Bench` as compiled, and the transformed module must use
+the compiler-owned `KeyedRows` block: Farm can compile a component and still leave its rows to a
+React-rendered list. React Compiler's proof requires the `react/compiler-runtime` import in the
+transformed module, and a post-transform Million proof verifies the generated `compiledBlock`
+import. The manual Million variants verify that their documented
 primitives survive the build and are reported separately because they are not same-source
 comparisons. A manual variant that fails the browser correctness control is retained in the report
 but excluded from timing.
 
 The current Million auto transform compiles the stable outer shell but leaves `rows.map(...)` as a
 React portal. The proof artifact records that fact instead of implying that Million lowered the
-keyed list itself. Farm's production proof requires `FarmCompiledKeyedRows` in the emitted bundle.
+keyed list itself.
 
 ## Workload and correctness control
 
@@ -35,8 +40,18 @@ pass a browser correctness pass that checks:
 - DOM identity for surviving and moved keyed rows;
 - uncontrolled input value, focus, and selection preservation.
 
-Latency is measured from programmatic click dispatch through the MutationObserver checkpoint for
-the completed DOM mutation batch. CPU is Chrome's script + style + layout duration per full cycle.
+The row's input has no `defaultValue`. Farm leaves keyed rows with `defaultValue` or
+`defaultChecked` to React, because its row runtime writes props as attributes and an appended row
+would lose the value (#2476). The correctness pass types into an input instead.
+
+Timing comes from a Chrome trace of the measured cycles. Each action's window runs from the start of
+the task that dispatched its click to the start of the next click's task, and every main-thread
+task inside it counts: the update, any follow-up tasks, and the frame that painted it. The report
+gives that total and the part outside style, layout, and paint. The harness waits for a painted
+frame between actions, so a window never holds two updates. It does not use
+`Performance.getMetrics`: its `ScriptDuration` leaves out script that runs in promise reactions,
+which is where Farm's compiled updates flush.
+
 The runner rotates variant order across trials, opens a fresh browser context for every trial, and
 also records production JavaScript bytes and post-GC browser memory counters.
 
@@ -48,17 +63,17 @@ npm install
 npm run bench
 ```
 
-Defaults are five trials, five warm-up cycles, and twenty measured cycles per trial. For a smoke
-run, lower them explicitly:
+Defaults are five trials, five warm-up cycles, and twenty measured cycles per trial. Playwright's
+Chromium is the default browser; `BENCH_BROWSER_CHANNEL=chrome` uses the installed Google Chrome
+instead. For a smoke run, lower the counts explicitly:
 
 ```bash
 BENCH_TRIALS=1 BENCH_WARMUPS=1 BENCH_ITERATIONS=2 npm run bench
 ```
 
-Results are written to `results/latest.json` and `results/latest.md`. The exact Million and React
-versions are pinned in `package.json`; Farm is built from the enclosing checkout. Vite is pinned
-to the version shipped by core. The existing reference results retain their original Vite 5
-toolchain; rerun the benchmark before comparing results with the current Vite 8 build.
+Results are written to `results/latest.json` and `results/latest.md`. The exact React, React
+Compiler, and Million versions are pinned in `package.json`; Farm is built from the enclosing
+checkout. Vite is pinned to the version shipped by core.
 
 ## What Farm should carry forward
 
