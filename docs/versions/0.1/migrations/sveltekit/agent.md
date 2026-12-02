@@ -1,31 +1,31 @@
-# Migrate from SvelteKit to Farm
+# Migrate from SvelteKit to Farm.js
 
 This document is the complete instruction set for a coding agent that is asked to move a SvelteKit
-app to Farm while keeping its Svelte 5 components. Farm renders `.svelte` routes through the
+app to Farm.js while keeping its Svelte 5 components. Farm.js renders `.svelte` routes through the
 `@farm.js/svelte` renderer. The document gives a phased procedure with verification gates, then a
-feature-parity reference that maps each SvelteKit feature to its Farm file convention, import path,
+feature-parity reference that maps each SvelteKit feature to its Farm.js file convention, import path,
 and status. Do the migration by hand from this document: do not run `farm migrate`. Facts were
-checked against the Farm 0.1.14 source (`@farm.js/core` 0.1.14, `@farm.js/cli` 0.1.14,
+checked against the Farm.js 0.1.14 source (`@farm.js/core` 0.1.14, `@farm.js/cli` 0.1.14,
 `@farm.js/svelte` 0.1.0-beta.33, `svelte` 5.56.8).
 
 ## Task contract
 
-- Keep the SvelteKit app runnable until Farm passes dev, build, start, and type-check. Work on a
+- Keep the SvelteKit app runnable until Farm.js passes dev, build, start, and type-check. Work on a
   branch. Do not delete `src/routes`, `svelte.config.js`, or SvelteKit packages before the last phase.
-- Convert feature by feature using the parity tables. Do not invent Farm options. When a row says
+- Convert feature by feature using the parity tables. Do not invent Farm.js options. When a row says
   `none`, use its workaround or report the gap to the user.
 - Status values: `same` (works unchanged), `rename` (same behavior, new name or path), `different`
-  (rewrite needed, as described), `none` (no Farm equivalent; use the workaround).
-- Canonical Farm docs are relative URLs on `https://farmjs.dev`, for example `/docs/renderers/svelte`.
+  (rewrite needed, as described), `none` (no Farm.js equivalent; use the workaround).
+- Canonical Farm.js docs are relative URLs on `https://farmjs.dev`, for example `/docs/renderers/svelte`.
 
 ## Six facts that change how you migrate
 
-1. **Farm owns the HTML document.** There is no `src/app.html`. The root `layout.svelte` renders
+1. **Farm.js owns the HTML document.** There is no `src/app.html`. The root `layout.svelte` renders
    only app UI. Head tags come from `metadata` exports or `<svelte:head>`.
-2. **Routes do not hydrate by default.** SvelteKit hydrates every page (`csr = true`). In Farm a
+2. **Routes do not hydrate by default.** SvelteKit hydrates every page (`csr = true`). In Farm.js a
    `.svelte` route is server-rendered HTML with no client JavaScript until its module script exports
    `hydrate = true`. A layout that exports it hydrates every route below it.
-3. **Plain `<a>` links do a full document load.** Farm does not intercept anchors. For client-side
+3. **Plain `<a>` links do a full document load.** Farm.js does not intercept anchors. For client-side
    navigation call `router.push()` from `createRouter()` in `@farm.js/svelte/bindings`.
 4. **Svelte routes have no `load` function.** Pages receive `params`, `search`, `path`, and
    `middleware` props only. Server data reaches the first render through route middleware
@@ -47,10 +47,10 @@ checked against the Farm 0.1.14 source (`@farm.js/core` 0.1.14, `@farm.js/cli` 0
    every import of `$app/*`, `$env/*`, `@sveltejs/kit`. Run the SvelteKit app and note each route's
    status code and whether it is interactive.
 
-### Phase 1: install Farm and create the config
+### Phase 1: install Farm.js and create the config
 
 Pin exact versions. pnpm 11+ applies `minimumReleaseAge`, so a bare `latest` can resolve to an
-older Farm release right after a publish.
+older Farm.js release right after a publish.
 
 ```bash
 FARM_VERSION=$(npm view @farm.js/core version)
@@ -95,7 +95,7 @@ Keep the SvelteKit scripts under other names (for example `"dev:kit": "vite dev 
 
 | SvelteKit file                      | Action                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `vite.config.ts` with `sveltekit()` | Rename it to `vite.kit.config.ts` and run the old app with `vite dev --config vite.kit.config.ts`. Farm does not pass `configFile: false` to Vite in `farm dev` or in the default production build, so a root `vite.config.*` is loaded and `sveltekit()` runs next to Farm's Svelte plugin. Move other plugins into `farm.config.ts` `vite.plugins` and a Vitest `test` block into `vitest.config.ts`. |
+| `vite.config.ts` with `sveltekit()` | Rename it to `vite.kit.config.ts` and run the old app with `vite dev --config vite.kit.config.ts`. Farm.js does not pass `configFile: false` to Vite in `farm dev` or in the default production build, so a root `vite.config.*` is loaded and `sveltekit()` runs next to Farm.js's Svelte plugin. Move other plugins into `farm.config.ts` `vite.plugins` and a Vitest `test` block into `vitest.config.ts`. |
 | `svelte.config.js`                  | Remove the `kit` block and the adapter import. Keep `preprocess` and `compilerOptions` only if needed (see the config table), otherwise delete the file.                                                                                                                                                                                                                                                |
 | `tsconfig.json`                     | Remove `"extends": "./.svelte-kit/tsconfig.json"`. Use the standalone config below.                                                                                                                                                                                                                                                                                                                     |
 | `src/app.html`                      | Delete. Move `<head>` content into root `metadata` or `<svelte:head>`.                                                                                                                                                                                                                                                                                                                                  |
@@ -123,7 +123,7 @@ Keep the SvelteKit scripts under other names (for example `"dev:kit": "vite dev 
 }
 ```
 
-Farm aliases `@/` to the source directory (`src`) in dev and production builds. Replace every
+Farm.js aliases `@/` to the source directory (`src`) in dev and production builds. Replace every
 `$lib/` import with `@/lib/` (for example with a project-wide find and replace). A custom alias in
 `farm.config.ts` `vite.resolve.alias` applies to `farm dev` and to the production client and SSR
 builds.
@@ -195,7 +195,7 @@ pnpm start          # node .farm/.output/server/index.mjs, port 3000 by default
 pnpm type-check
 ```
 
-Never use `node .output/server/index.mjs`; Farm writes `.farm/.output`. Gate: every baseline URL
+Never use `node .output/server/index.mjs`; Farm.js writes `.farm/.output`. Gate: every baseline URL
 returns its status from the production server and hydrated routes are interactive.
 
 ### Phase 9: remove SvelteKit
@@ -213,35 +213,35 @@ Rerun Phase 8.
 | Buttons and `onclick` handlers do nothing                                                  | The route does not hydrate. Export `hydrate = true` from the page or a parent layout module script.                                                                                        |
 | `createServerFn handlers run only on the server, but ... is being bundled into the client` | Browser code imports a server-function or server-query module. Expose it through an API route and call `apiClient`.                                                                        |
 | `Failed to resolve import "react"` in the browser                                          | A Svelte component imports `@farm.js/core/client`. Use `@farm.js/svelte/bindings` or `@farm.js/core/api/client`.                                                                           |
-| `middleware.data` is `undefined` after client navigation                                   | Farm before 0.1.17 skipped middleware for development page-data requests. Upgrade `@farm.js/core`; client navigation now runs the target route's middleware in development and production. |
+| `middleware.data` is `undefined` after client navigation                                   | Farm.js before 0.1.17 skipped middleware for development page-data requests. Upgrade `@farm.js/core`; client navigation now runs the target route's middleware in development and production. |
 | `searchParams.then` errors or mismatched query values                                      | `searchParams` is a Promise during SSR and a plain object after hydration. Read the `search` prop.                                                                                         |
 | `pnpm start` cannot find the server                                                        | Start script points at `.output`. Use `node .farm/.output/server/index.mjs`.                                                                                                               |
 | Static files 404                                                                           | `static/` was not renamed to `public/` and `publicDir` is unset.                                                                                                                           |
 
 ## Feature parity: project and configuration
 
-| SvelteKit                                     | Farm equivalent                                                                                                                                                                                                    | Status                            |
+| SvelteKit                                     | Farm.js equivalent                                                                                                                                                                                                    | Status                            |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
 | `src/routes`                                  | `src/app`                                                                                                                                                                                                          | `rename`                          |
 | `$lib` alias                                  | `@/` alias to `src` (`@/lib/...`)                                                                                                                                                                                  | `rename`                          |
 | `kit.alias`                                   | `tsconfig.json` `paths` plus rewritten imports, or a Vite plugin in `vite.plugins`                                                                                                                                 | `different`                       |
 | `static/`                                     | `public/` (or `publicDir` in `farm.config.ts`)                                                                                                                                                                     | `rename`                          |
-| `svelte.config.js` `preprocess`               | Keep the file with only `preprocess`; `@sveltejs/vite-plugin-svelte` 7 reads it. Add `@sveltejs/vite-plugin-svelte@7.3.1` as a devDependency to import `vitePreprocess`. Farm forces `compilerOptions.dev: false`. | `same` (unverified in Farm tests) |
+| `svelte.config.js` `preprocess`               | Keep the file with only `preprocess`; `@sveltejs/vite-plugin-svelte` 7 reads it. Add `@sveltejs/vite-plugin-svelte@7.3.1` as a devDependency to import `vitePreprocess`. Farm.js forces `compilerOptions.dev: false`. | `same` (unverified in Farm.js tests) |
 | `kit.paths.base`                              | `basePath` in `farm.config.ts`                                                                                                                                                                                     | `rename`                          |
 | `kit.paths.assets`                            | none                                                                                                                                                                                                               | `none`                            |
 | `kit.csp`                                     | `security.csp.directives` in `farm.config.ts` (`/docs/configuration`)                                                                                                                                              | `different`                       |
 | `kit.csrf.checkOrigin`                        | No documented origin check for API routes. Compare the `Origin` header with the request origin in each form endpoint.                                                                                              | `none`                            |
 | `kit.prerender`                               | `routeRules` `{ prerender: true }` or per-route `dynamic = "force-static"`                                                                                                                                         | `different`                       |
 | `kit.env.publicPrefix` / `dir`                | `env.public` schema in `farm.config.ts`                                                                                                                                                                            | `different`                       |
-| `kit.version` / `pollInterval`                | none; Farm reloads once on stale chunks after a deploy (`/docs/deployment`)                                                                                                                                        | `none`                            |
+| `kit.version` / `pollInterval`                | none; Farm.js reloads once on stale chunks after a deploy (`/docs/deployment`)                                                                                                                                        | `none`                            |
 | `BODY_SIZE_LIMIT`                             | `server.bodySizeLimit`                                                                                                                                                                                             | `rename`                          |
 | `ORIGIN`, `PROTOCOL_HEADER`, `ADDRESS_HEADER` | `server.trustProxy: true` behind a trusted proxy                                                                                                                                                                   | `different`                       |
-| `src/app.html`, `%sveltekit.head%`            | Farm document shell plus `metadata` and `<svelte:head>`; `<html lang>` comes from the i18n locale (default `en`)                                                                                                   | `different`                       |
+| `src/app.html`, `%sveltekit.head%`            | Farm.js document shell plus `metadata` and `<svelte:head>`; `<html lang>` comes from the i18n locale (default `en`)                                                                                                   | `different`                       |
 | `$types` (`PageData`, `PageServerLoad`)       | `PageProps<"/route">`, `LayoutProps`, `ErrorProps` from `@farm.js/core`, or local prop types                                                                                                                       | `different`                       |
 
 ## Feature parity: route files and segments
 
-| SvelteKit                                        | Farm                                                                                                                                                                  | Status      |
+| SvelteKit                                        | Farm.js                                                                                                                                                                  | Status      |
 | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | `+page.svelte`                                   | `page.svelte`                                                                                                                                                         | `rename`    |
 | `+layout.svelte`                                 | `layout.svelte`, renders `{@render children?.()}`                                                                                                                     | `rename`    |
@@ -266,21 +266,21 @@ SSR is buffered, so `loading.svelte` never streams a fallback.
 
 ## Feature parity: page options
 
-| SvelteKit option                    | Farm (in `<script module lang="ts">` unless noted)                                                           | Status      |
+| SvelteKit option                    | Farm.js (in `<script module lang="ts">` unless noted)                                                           | Status      |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------- |
 | `prerender = true`                  | `export const dynamic = "force-static"`; for a subtree use `routeRules: { "/blog/**": { prerender: true } }` | `different` |
 | `prerender = "auto"`                | none                                                                                                         | `none`      |
 | ISR via adapter config              | `export const revalidate = 300` (`/docs/server-rendering`)                                                   | `different` |
 | `entries`                           | `export const generateStaticParams = async () => [{ id: "a" }]`                                              | `rename`    |
 | `csr = true` (default)              | `export const hydrate = true` on the page or a parent layout                                                 | `different` |
-| `csr = false`                       | omit `hydrate` (Farm default)                                                                                | `different` |
+| `csr = false`                       | omit `hydrate` (Farm.js default)                                                                                | `different` |
 | `ssr = false`                       | none. Render browser-only UI after `onMount`, or guard with `typeof window`.                                 | `none`      |
 | `trailingSlash`                     | app-wide `trailingSlash: true` in `farm.config.ts` (308 redirect); no per-route value                        | `different` |
 | adapter `config` (runtime, regions) | `export const runtime`, `regions`, `maxDuration` (`/docs/route-runtime`)                                     | `different` |
 
 ## Feature parity: load functions
 
-| SvelteKit                           | Farm                                                                                             | Status      |
+| SvelteKit                           | Farm.js                                                                                             | Status      |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------ | ----------- |
 | server `load` (data in first HTML)  | route `middleware.ts` sets `ctx.data.set(key, value)`; page reads `middleware?.data.get(key)`    | `different` |
 | universal `load`, client data       | API route plus `apiClient` in `onMount` or `$effect`                                             | `different` |
@@ -344,7 +344,7 @@ Client-fetched alternative for a hydrated page, which also survives SPA navigati
 
 ## Feature parity: endpoints (`+server.ts`)
 
-| SvelteKit                          | Farm                                                                                                          | Status      |
+| SvelteKit                          | Farm.js                                                                                                          | Status      |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------- |
 | `export const GET: RequestHandler` | `export async function GET(request: Request)` (plain handler, no params)                                      | `different` |
 | handler `{ params, request, url }` | `export const GET = createEndpoint(async ({ params, request, query, body }) => ...)` from `@farm.js/core/api` | `different` |
@@ -353,7 +353,7 @@ Client-fetched alternative for a hydrated page, which also survives SPA navigati
 | `redirect(303, url)`               | `return Response.redirect(new URL(url, request.url), 303)`                                                    | `different` |
 | `fallback` export                  | export each method; unsupported methods return 405 with `Allow`                                               | `none`      |
 | `locals` in handler                | endpoint `middleware: [fn]` returning context objects (`/docs/api-routes`)                                    | `different` |
-| `platform`                         | not verified for Farm targets                                                                                 | `none`      |
+| `platform`                         | not verified for Farm.js targets                                                                                 | `none`      |
 | `getClientAddress()`               | not exposed; enable `server.trustProxy` and read forwarding headers                                           | `none`      |
 
 ```ts
@@ -368,7 +368,7 @@ export const GET = createEndpoint(async ({ params }) => {
 
 ## Feature parity: form actions and `$app/forms`
 
-| SvelteKit                          | Farm                                                                                                       | Status      |
+| SvelteKit                          | Farm.js                                                                                                       | Status      |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------- | ----------- |
 | default action (`actions.default`) | `POST` in `src/app/api/<name>/route.ts`; `<form method="POST" action="/api/<name>">`                       | `different` |
 | named actions (`?/create`)         | one API route per action, or one route that switches on a form field                                       | `different` |
@@ -427,7 +427,7 @@ Behind a proxy, `request.url` reflects the public origin only with `server.trust
 
 ## Feature parity: remote functions (`$app/server`)
 
-| SvelteKit (experimental) | Farm                                                                   | Status      |
+| SvelteKit (experimental) | Farm.js                                                                   | Status      |
 | ------------------------ | ---------------------------------------------------------------------- | ----------- |
 | `query()`                | `GET` API route with a `query` schema, called with `apiClient`         | `different` |
 | `query.batch()`          | none; accept an array in one endpoint                                  | `none`      |
@@ -448,7 +448,7 @@ routes or other server code.
 Create one router store per component: `const router = createRouter()` from
 `@farm.js/svelte/bindings`. It only works in hydrated routes and resolves `basePath` for you.
 
-| SvelteKit                                     | Farm                                                                                                                                                                                                                                             | Status      |
+| SvelteKit                                     | Farm.js                                                                                                                                                                                                                                             | Status      |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------- |
 | `goto(url, opts)`                             | `router.push(url, { scroll, state, viewTransition })`; `router.replace(url)` for `replaceState: true`                                                                                                                                            | `rename`    |
 | `invalidate`, `invalidateAll`                 | `router.refresh()` (see load table)                                                                                                                                                                                                              | `different` |
@@ -490,7 +490,7 @@ With `basePath` set, the `href` attribute needs the prefix even though `router.p
 
 ## Feature parity: `$app/state` and `$app/stores`
 
-| SvelteKit                   | Farm                                                                    | Status      |
+| SvelteKit                   | Farm.js                                                                    | Status      |
 | --------------------------- | ----------------------------------------------------------------------- | ----------- |
 | `page.params`               | `params` prop (pages, layouts, error)                                   | `different` |
 | `page.url.pathname`         | `path` prop (SSR-safe); `$router.pathname` after hydration              | `different` |
@@ -507,7 +507,7 @@ With `basePath` set, the `href` attribute needs the prefix even though `router.p
 
 ## Feature parity: environment, paths, and `$env`
 
-| SvelteKit                        | Farm                                                                                                                                          | Status      |
+| SvelteKit                        | Farm.js                                                                                                                                          | Status      |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | `browser` (`$app/environment`)   | `!import.meta.env.SSR` or `typeof window !== "undefined"`                                                                                     | `different` |
 | `dev`                            | `import.meta.env.DEV`                                                                                                                         | `different` |
@@ -522,12 +522,12 @@ With `basePath` set, the `href` attribute needs the prefix even though `router.p
 | `$lib/server` boundary           | `createServerOnlyFn` from `@farm.js/core/environment` (`/docs/environment-functions`) and never importing server modules from `.svelte` files | `different` |
 
 Declare schemas in `farm.config.ts`, for example `env: { server: { DATABASE_URL: z.string().url() },
-public: { PUBLIC_SITE_NAME: z.string() } }`. Farm does not require a `PUBLIC_` prefix; the `public`
+public: { PUBLIC_SITE_NAME: z.string() } }`. Farm.js does not require a `PUBLIC_` prefix; the `public`
 block decides what reaches the browser.
 
 ## Feature parity: hooks and locals
 
-| SvelteKit                                | Farm                                                                                                                 | Status      |
+| SvelteKit                                | Farm.js                                                                                                                 | Status      |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------- |
 | `handle` (auth, headers)                 | `src/app/middleware.ts` or `middleware` array in `farm.config.ts` (`/docs/middleware`)                               | `different` |
 | `sequence(a, b)`                         | several config middleware entries, then nested `middleware.ts` files, in that order                                  | `different` |
@@ -559,7 +559,7 @@ Repeat authorization inside every API route; middleware is not the only boundary
 
 ## Feature parity: errors and redirects from `@sveltejs/kit`
 
-| SvelteKit                   | Farm                                                                                                | Status      |
+| SvelteKit                   | Farm.js                                                                                                | Status      |
 | --------------------------- | --------------------------------------------------------------------------------------------------- | ----------- |
 | `error(404)`                | `notFound()` from `@farm.js/core/navigation` in middleware (renders `not-found.svelte`, status 404) | `different` |
 | `error(403, msg)` elsewhere | API: `Response.json({ message }, { status: 403 })`; middleware: return a `Response`                 | `different` |
@@ -568,13 +568,13 @@ Repeat authorization inside every API route; middleware is not the only boundary
 | `isRedirect`, `isHttpError` | `isFarmRedirectError`, `isFarmNotFoundError` from `@farm.js/core/navigation`                        | `rename`    |
 
 Prefer calling `redirect()` and `notFound()` from middleware. Calls inside a Svelte component
-script are not covered by Farm's Svelte renderer tests.
+script are not covered by Farm.js's Svelte renderer tests.
 
 ## Feature parity: adapters and deployment
 
-| SvelteKit adapter              | Farm `deploy` in `farm.config.ts` (`/docs/deployment`)                                                                                       | Status      |
+| SvelteKit adapter              | Farm.js `deploy` in `farm.config.ts` (`/docs/deployment`)                                                                                       | Status      |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| `adapter-auto`                 | omit `deploy`; Farm detects `VERCEL`, `NETLIFY`, `CF_PAGES`                                                                                  | `same`      |
+| `adapter-auto`                 | omit `deploy`; Farm.js detects `VERCEL`, `NETLIFY`, `CF_PAGES`                                                                                  | `same`      |
 | `adapter-node`                 | `target: "node"`; run `node .farm/.output/server/index.mjs`                                                                                  | `rename`    |
 | `adapter-vercel`               | `target: "vercel"`; output `.vercel/output`                                                                                                  | `rename`    |
 | `adapter-netlify`              | `target: "netlify"`; output `dist` plus `.netlify/functions-internal`                                                                        | `rename`    |
@@ -585,13 +585,13 @@ script are not covered by Farm's Svelte renderer tests.
 
 ## Feature parity: head, styling, and other features
 
-| SvelteKit                                     | Farm                                                                                                                                                             | Status      |
+| SvelteKit                                     | Farm.js                                                                                                                                                             | Status      |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | `<svelte:head>`                               | `<svelte:head>`, carried through the Svelte server adapter                                                                                                       | `same`      |
 | per-page `<title>` and meta                   | `export const metadata: Metadata` or `generateMetadata` in the module script                                                                                     | `same`      |
 | scoped `<style>`                              | unchanged                                                                                                                                                        | `same`      |
 | global CSS in `+layout.svelte`                | `import "./globals.css"` in the root layout module script                                                                                                        | `same`      |
-| Tailwind via `vite.config`                    | Farm enables the installed `@tailwindcss/vite` itself unless the project has a PostCSS config                                                                    | `different` |
+| Tailwind via `vite.config`                    | Farm.js enables the installed `@tailwindcss/vite` itself unless the project has a PostCSS config                                                                    | `different` |
 | runes, stores, actions, transitions, snippets | unchanged                                                                                                                                                        | `same`      |
 | snapshots (`export const snapshot`)           | none; keep state in `router.replaceState(state)` or `sessionStorage`                                                                                             | `none`      |
 | `src/service-worker.ts`, `$service-worker`    | `@farm.js/pwa` (`/docs/plugins/pwa`); a custom worker is copied unbundled, so ship JavaScript                                                                    | `different` |
@@ -610,4 +610,4 @@ script are not covered by Farm's Svelte renderer tests.
 6. No private env value appears anywhere under `.farm/.output/public`.
 
 See [Svelte Renderer](/docs/0.1/renderers/svelte), [Routing](/docs/0.1/routing), [Middleware](/docs/0.1/middleware),
-[API Routes](/docs/0.1/api-routes), and [Deployment](/docs/0.1/deployment) for the full Farm contracts.
+[API Routes](/docs/0.1/api-routes), and [Deployment](/docs/0.1/deployment) for the full Farm.js contracts.

@@ -1,12 +1,12 @@
 ---
 title: "Auth0 Integration"
-description: "Add Auth0 login, callback, logout, profile, and protected-route flows to Farm."
+description: "Add Auth0 login, callback, logout, profile, and protected-route flows to Farm.js."
 section: "Integrations"
 ---
 
 # Auth0 Integration
 
-Use Auth0 when the identity provider should host login and enterprise connections while Farm owns the application-facing OAuth routes and local session.
+Use Auth0 when the identity provider should host login and enterprise connections while Farm.js owns the application-facing OAuth routes and local session.
 
 The built-in flow uses Authorization Code with PKCE, validates signed state, reads the user profile, and stores that profile in a signed HTTP-only cookie.
 
@@ -40,7 +40,7 @@ export const appIntegrations = {
 export type AppIntegrations = typeof appIntegrations;
 ```
 
-`callbackPath` stays root-relative. Farm combines it with `APP_BASE_URL`, or the incoming request origin, to create the callback URL sent to Auth0.
+`callbackPath` stays root-relative. Farm.js combines it with `APP_BASE_URL`, or the incoming request origin, to create the callback URL sent to Auth0.
 
 You can use `callbackUrl` instead, but it must be absolute:
 
@@ -52,10 +52,10 @@ auth0({
 
 ## Choose route ownership
 
-### Let Farm construct the Auth0 flow
+### Let Farm.js construct the Auth0 flow
 
-The configuration above is the default path. When `instance` is omitted, Farm constructs the OAuth
-flow from the Auth0 domain, client credentials, session secret, callback settings, and scopes. Farm
+The configuration above is the default path. When `instance` is omitted, Farm.js constructs the OAuth
+flow from the Auth0 domain, client credentials, session secret, callback settings, and scopes. Farm.js
 then owns the login, signup, callback, logout, profile, and protected-route behavior.
 
 ### Provide application-owned middleware
@@ -72,7 +72,7 @@ auth0({
 ```
 
 This advanced path accepts a compatible middleware adapter rather than the Auth0 SDK itself. The
-supplied instance wins and Farm only mounts its middleware; it does not create the built-in login,
+supplied instance wins and Farm.js only mounts its middleware; it does not create the built-in login,
 callback, logout, or profile routes.
 
 ## Environment variables
@@ -215,7 +215,7 @@ auth0({
 });
 ```
 
-Farm adds the `Secure`, `Path=/`, and no-`Domain` attributes the prefix requires. Browsers accept
+Farm.js adds the `Secure`, `Path=/`, and no-`Domain` attributes the prefix requires. Browsers accept
 such cookies over https and from `http://localhost`; on another plain-http dev host keep the
 defaults. Renaming the session cookie signs existing users out once.
 

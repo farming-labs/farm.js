@@ -14,7 +14,7 @@ import { safeFetch } from "@farm.js/core/safe-fetch";
 const response = await safeFetch(userUrl, { signal: AbortSignal.timeout(5_000) });
 ```
 
-It takes the same arguments and returns the same `Response` as `fetch`. Farm's image optimizer uses it for remote images.
+It takes the same arguments and returns the same `Response` as `fetch`. Farm.js's image optimizer uses it for remote images.
 
 ## What it refuses
 

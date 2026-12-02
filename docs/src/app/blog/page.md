@@ -9,7 +9,7 @@ Releases, engineering notes, and ideas.
 
 ## [Farm.js 0.2 preview. From an API route to a native screen.](/blog/0.2)
 
-What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm Infra.
+What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra.
 
 ## [Three ways to compile React. One table to compare them.](/blog/react-compilers-compared)
 
@@ -21,19 +21,19 @@ Put the agent in the app it works for. It calls the server functions your pages 
 
 ## [Your server functions are already MCP tools.](/blog/server-functions-as-mcp-tools)
 
-Give a server function a tool name and list it once. An agent then calls the same schema, middleware, and handler as your form, and Farm keeps the defaults safe.
+Give a server function a tool name and list it once. An agent then calls the same schema, middleware, and handler as your form, and Farm.js keeps the defaults safe.
 
 ## [Rust and Go API routes are in public beta](/blog/rust-and-go-routes)
 
-Farm now serves route.rs and route.go next to route.ts through the experimental Polyroute plugin. How to try it, how it works, what the numbers say, and what the beta does not do yet.
+Farm.js now serves route.rs and route.go next to route.ts through the experimental Polyroute plugin. How to try it, how it works, what the numbers say, and what the beta does not do yet.
 
 ## [Build durable agents with Farm.js. Wait for a person, resume after a deploy.](/blog/durable-agents)
 
-Keep your agent framework and your web app. agent-unit saves each finished step, and Farm Infra can store the run, wake it on time, and collect the approval.
+Keep your agent framework and your web app. agent-unit saves each finished step, and Farm.js Infra can store the run, wake it on time, and collect the approval.
 
 ## [Build your own renderer, build your own full-stack framework](/blog/bring-your-own-renderer)
 
-A step-by-step guide to plugging any UI library into Farm: a descriptor, three small modules, hooks over Farm's stores, islands, and two ways to use ui-sdk components. Every snippet comes from a working app you can clone, farming-labs/leaf.
+A step-by-step guide to plugging any UI library into Farm.js: a descriptor, three small modules, hooks over Farm.js's stores, islands, and two ways to use ui-sdk components. Every snippet comes from a working app you can clone, farming-labs/leaf.
 
 ## [I asked 105 developer sites for Markdown. A third answered with HTML.](/blog/agent-markdown-scan)
 
@@ -49,7 +49,7 @@ Agents meet your site in four layers: content they can read, an index that point
 
 ## [Your web app, native](/blog/web-to-native)
 
-Farm's analyzer reads each page and picks a tier — a native screen with no JavaScript, a React Native screen, or a web screen. How it maps your components and decides.
+Farm.js's analyzer reads each page and picks a tier — a native screen with no JavaScript, a React Native screen, or a web screen. How it maps your components and decides.
 
 ## [Farm.js v0.1.0: Stable, Integrated, and Agent-Native](/blog/0.1.0)
 

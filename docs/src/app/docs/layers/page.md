@@ -1,12 +1,12 @@
 ---
 title: "Layers"
-description: "Compose reusable Farm application directories and packages with predictable project overrides."
+description: "Compose reusable Farm.js application directories and packages with predictable project overrides."
 section: "Start"
 ---
 
 # Layers
 
-Farm layers let an application inherit routes, layouts, middleware, plugins, integrations, components, configuration defaults, and generated types from ordinary Farm-shaped directories or installed packages.
+Farm.js layers let an application inherit routes, layouts, middleware, plugins, integrations, components, configuration defaults, and generated types from ordinary Farm.js-shaped directories or installed packages.
 
 A layer does not call a special registration function. The consuming application's `extends` array is what makes a directory or package a layer.
 
@@ -20,11 +20,11 @@ export default defineConfig({
 });
 ```
 
-Farm applies entries from left to right. In this example, `admin-layer` can override `farm-base`, `commerce` can override both, and the current project has final priority.
+Farm.js applies entries from left to right. In this example, `admin-layer` can override `farm-base`, `commerce` can override both, and the current project has final priority.
 
 ## Declare a layer
 
-A local layer uses the same shape as a small Farm application:
+A local layer uses the same shape as a small Farm.js application:
 
 ```txt
 layers/commerce/
@@ -92,7 +92,7 @@ Layer-owned files can continue using ordinary relative imports. Published packag
 
 ## Publish a package layer
 
-An installed package needs no Farm-specific manifest:
+An installed package needs no Farm.js-specific manifest:
 
 ```txt
 @company/admin-layer/
@@ -108,7 +108,7 @@ An installed package needs no Farm-specific manifest:
       AdminNavigation.tsx
 ```
 
-Ensure the published package includes `farm.config.*` and its source directory. Farm resolves the package root, loads the optional config, and scans its source just like a local layer.
+Ensure the published package includes `farm.config.*` and its source directory. Farm.js resolves the package root, loads the optional config, and scans its source just like a local layer.
 
 ## Configuration composition
 
@@ -129,7 +129,7 @@ Security-sensitive arrays such as `serverActions.allowedOrigins` are replaced ra
 
 ## Generated types
 
-Farm generates route, API, environment, and static image types from the final resolved application graph. Layer routes appear in typed `Link` values, layer APIs appear in the generated API client, layer environment schemas participate in `getEnv` autocomplete, and raster imports carry image dimensions.
+Farm.js generates route, API, environment, and static image types from the final resolved application graph. Layer routes appear in typed `Link` values, layer APIs appear in the generated API client, layer environment schemas participate in `getEnv` autocomplete, and raster imports carry image dimensions.
 
 API route methods compose across layers. If a base layer exports `GET` and the project exports only
 `POST` at the same path, both methods remain available and generated types import each method from
@@ -147,7 +147,7 @@ export default {
 };
 ```
 
-Nested paths resolve relative to the layer that declares them. Farm deduplicates repeated layers and reports a readable error when it finds a cycle.
+Nested paths resolve relative to the layer that declares them. Farm.js deduplicates repeated layers and reports a readable error when it finds a cycle.
 
 ## Development behavior
 

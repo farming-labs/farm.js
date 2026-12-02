@@ -6,7 +6,7 @@ section: "Plugin Ecosystem"
 
 # Partytown
 
-`@farm.js/partytown` moves compatible analytics and tag-manager scripts into a web worker. Farm
+`@farm.js/partytown` moves compatible analytics and tag-manager scripts into a web worker. Farm.js
 serves Partytown's same-origin runtime in development, copies it into the correct production output,
 and injects its bootstrap. Your application still chooses every script and global call that moves.
 
@@ -159,7 +159,7 @@ const push = defineForward<(event: Record<string, unknown>) => number>("dataLaye
 The bridge still returns `void`. Worker calls cannot synchronously return a vendor result to browser
 code.
 
-## What Farm handles
+## What Farm.js handles
 
 - The bootstrap and worker files are served under `/~partytown/`, including a configured
   `basePath`.
@@ -178,12 +178,12 @@ Partytown proxies browser APIs, but not every third-party script is a good worke
 DOM-heavy widgets, consent interfaces, and APIs that require synchronous return values on the main
 thread. Test each provider's important flows in a production build.
 
-The plugin uses Farm's final HTML transform because Partytown's bootstrap must be present in the
-document head before opted-in scripts run. Farm buffers that document when the plugin is enabled, so
+The plugin uses Farm.js's final HTML transform because Partytown's bootstrap must be present in the
+document head before opted-in scripts run. Farm.js buffers that document when the plugin is enabled, so
 this trades streamed HTML delivery for less third-party work on the browser main thread. Measure the
 result for your application rather than assuming every page wins.
 
-For Content Security Policy, allow the vendor's required script and network origins. Farm's own
+For Content Security Policy, allow the vendor's required script and network origins. Farm.js's own
 bootstrap and workers stay same-origin. See Partytown's
 [configuration](https://partytown.qwik.dev/configuration/) and
 [tested services](https://partytown.qwik.dev/common-services/) when evaluating an SDK.

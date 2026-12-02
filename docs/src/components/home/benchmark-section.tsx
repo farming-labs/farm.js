@@ -648,7 +648,7 @@ export function BenchmarkSection() {
           label="Startup advantage"
           title={
             <AnimatedComparisonTitle
-              lead="Farm gets your first page running"
+              lead="Farm.js gets your first page running"
               metric="devFirstPageMs"
             />
           }
@@ -659,7 +659,9 @@ export function BenchmarkSection() {
             icon={TimerReset}
             illustration={<BuildFigure />}
             label="Production build"
-            title={<AnimatedComparisonTitle lead="Farm builds the same fixture" metric="buildMs" />}
+            title={
+              <AnimatedComparisonTitle lead="Farm.js builds the same fixture" metric="buildMs" />
+            }
           />
         </div>
         <div className="border-t border-white/12">
@@ -670,7 +672,7 @@ export function BenchmarkSection() {
             label="Production boot"
             title={
               <AnimatedComparisonTitle
-                lead="Farm's server is up and answering"
+                lead="Farm.js's server is up and answering"
                 metric="productionBootMs"
               />
             }
@@ -685,7 +687,7 @@ export function BenchmarkSection() {
             title={
               <AnimatedComparisonTitle
                 comparison="smaller than"
-                lead="Farm sends a lighter first page"
+                lead="Farm.js sends a lighter first page"
                 metric="responseBytes"
               />
             }

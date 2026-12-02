@@ -12,7 +12,7 @@ Parse search params and route params with typed helpers on the server and synchr
 
 Page `search` / `searchParams` values are strings for single keys and ordered arrays for repeated
 keys, including empty values. Names such as `toString` and `hasOwnProperty` are ordinary query
-data, not inherited JavaScript methods. Farm omits `__proto__`, `constructor`, and `prototype`
+data, not inherited JavaScript methods. Farm.js omits `__proto__`, `constructor`, and `prototype`
 when converting request search parameters to objects. This representation is shared by
 development rendering, production SSR, page-data navigation, and hydration.
 
@@ -72,17 +72,17 @@ If a component changes the key or parser it passes to the hook, the returned val
 re-parsed from the current URL plus active queued values for that URL. A queued write is cancelled
 when its owning hook changes keys or unmounts. Navigation to a different URL also discards its
 pending edits, including in a persistent layout; returning to the old URL does not restore discarded
-drafts. Writes to different query keys still compose across Farm's own query updates.
+drafts. Writes to different query keys still compose across Farm.js's own query updates.
 
 Repeated keys have the same meaning during server rendering and in client hooks. For example,
 `?tag=react&tag=vite` is read as both values by `asArrayOf(asString)`.
 
-When Farm's SPA router is installed, shallow query pushes participate in its normal history index.
+When Farm.js's SPA router is installed, shallow query pushes participate in its normal history index.
 Back/forward blockers therefore receive the rendered query location and can restore a blocked
 traversal without inserting a duplicate entry.
 
 Writes are shallow by default: only the URL and the client hooks change, and the server does not
-render again. Pass `shallow: false` when server-rendered content depends on the query. Farm's SPA
+render again. Pass `shallow: false` when server-rendered content depends on the query. Farm.js's SPA
 router then navigates to the new URL as a link to it would (`history: "replaceState"` replaces the
 entry and `scroll: true` scrolls to the top), so the page's `searchParams` and route data follow.
 The hook shows the new value right away. If the navigation is blocked or fails, it returns to the

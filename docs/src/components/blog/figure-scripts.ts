@@ -925,7 +925,7 @@ const runtimes: FigureSpec = {
   duration: 4.4,
   stage: { w: 448, h: 280 },
   label:
-    "Farm connects the app's origin to Eve on Vercel at /eve and to Cloudflare Agents on Workers at /agents",
+    "Farm.js connects the app's origin to Eve on Vercel at /eve and to Cloudflare Agents on Workers at /agents",
   panels: [
     { id: "app", x: 0, y: 95, w: 132, h: 90, icon: "farm", label: "Your app", sub: "same origin" },
     { id: "eve", x: 288, y: 18, w: 160, h: 96, icon: "eve", label: "Eve", sub: "Vercel" },
@@ -1674,7 +1674,7 @@ const landingStrata: FigureSpec = {
   duration: 0.4 + BOUNDARY_CHECKS.length * BEAT + HOLD,
   stage: { w: 440, h: 300 },
   label:
-    "Farm scans a large Server Component region; once every check passes, it renders the region with Strata's Rust-native renderer",
+    "Farm.js scans a large Server Component region; once every check passes, it renders the region with Strata's Rust-native renderer",
   panels: [{ id: "scan", x: 0, y: 0, w: 440, h: 300, title: "Boundary scan · <article>" }],
   wires: {},
   frame(t) {
@@ -1794,7 +1794,7 @@ const landingBackends: FigureSpec = {
     BACKEND_START + (BACKEND_REQUESTS.length - 1) * BACKEND_GAP + PULSE + BACKEND_RUN + HOLD,
   stage: { w: 440, h: 336 },
   label:
-    "Requests to one Farm API route reach the app mounted behind it: any app with a fetch handler, such as Hono or Elysia, through mountFetchHandler, and any Node.js app, such as Express, Fastify, or NestJS, through mountNodeHandler",
+    "Requests to one Farm.js API route reach the app mounted behind it: any app with a fetch handler, such as Hono or Elysia, through mountFetchHandler, and any Node.js app, such as Express, Fastify, or NestJS, through mountNodeHandler",
   panels: [
     {
       id: "route",
@@ -1973,7 +1973,7 @@ const landingMobile: FigureSpec = {
   duration: MOBILE_START + (MOBILE_SCREENS.length - 1) * MOBILE_STEP + PULSE + 0.9 + HOLD,
   stage: { w: 440, h: MOBILE_H },
   label:
-    "Four routes of one Farm app open on a phone inside a native frame with tabs: a web screen, a natively drawn screen, a React Native screen, and a modal sheet",
+    "Four routes of one Farm.js app open on a phone inside a native frame with tabs: a web screen, a natively drawn screen, a React Native screen, and a modal sheet",
   panels: [
     ...MOBILE_SCREENS.map((screen, i) => ({
       id: screen.id,
@@ -2630,7 +2630,7 @@ const RS = { fork: 0.6, build: 1.3, server: 2, html: 2.7, client: 3.4, dom: 4.1 
 const rendererSeams: FigureSpec = {
   duration: 5.2,
   label:
-    "A renderer is three modules: Farm compiles routes with the renderer's Vite module, renders them to HTML with its server module, and hydrates that HTML in the browser with its client module",
+    "A renderer is three modules: Farm.js compiles routes with the renderer's Vite module, renders them to HTML with its server module, and hydrates that HTML in the browser with its client module",
   panels: [
     { id: "farm", x: 16, y: 140, w: 200, h: 120, title: "@farm.js/core" },
     { id: "vite", x: 262, y: 16, w: 228, h: 112, title: "leaf/vite" },
@@ -2838,13 +2838,13 @@ const polyroute: FigureSpec = {
   duration: 6.2,
   stage: { w: 760, h: 288 },
   label:
-    "At build time Polyroute compiles route.rs to WebAssembly and gives Farm a Fetch handler beside the TypeScript route; at request time Farm matches the URL and runs its middleware, then the Rust handler answers with one box for three bags",
+    "At build time Polyroute compiles route.rs to WebAssembly and gives Farm.js a Fetch handler beside the TypeScript route; at request time Farm.js matches the URL and runs its middleware, then the Rust handler answers with one box for three bags",
   panels: [
     { id: "files", x: 16, y: 16, w: 200, h: 112, title: "src/app/api/examples" },
     { id: "compile", x: 262, y: 16, w: 228, h: 112, title: "polyroute() · build" },
     { id: "adapter", x: 536, y: 16, w: 208, h: 112, title: "Fetch handler" },
     { id: "request", x: 16, y: 160, w: 200, h: 112, title: "Request" },
-    { id: "server", x: 262, y: 160, w: 228, h: 112, title: "Farm server" },
+    { id: "server", x: 262, y: 160, w: 228, h: 112, title: "Farm.js server" },
     { id: "handler", x: 536, y: 160, w: 208, h: 112, title: "route.rs on V8" },
   ],
   wires: {
@@ -2914,13 +2914,13 @@ const polyrouteLanguages: FigureSpec = {
   duration: 6.2,
   stage: { w: 760, h: 288 },
   label:
-    "At build time Polyroute compiles route.rs and route.go to WebAssembly and gives Farm a Fetch handler beside the TypeScript route; at request time Farm matches the URL and runs its middleware, then the Go handler answers with the slug",
+    "At build time Polyroute compiles route.rs and route.go to WebAssembly and gives Farm.js a Fetch handler beside the TypeScript route; at request time Farm.js matches the URL and runs its middleware, then the Go handler answers with the slug",
   panels: [
     { id: "files", x: 16, y: 16, w: 200, h: 112, title: "src/app/api" },
     { id: "compile", x: 262, y: 16, w: 228, h: 112, title: "polyroute() · build" },
     { id: "adapter", x: 536, y: 16, w: 208, h: 112, title: "Fetch handlers" },
     { id: "request", x: 16, y: 160, w: 200, h: 112, title: "Request" },
-    { id: "server", x: 262, y: 160, w: 228, h: 112, title: "Farm server" },
+    { id: "server", x: 262, y: 160, w: 228, h: 112, title: "Farm.js server" },
     { id: "handler", x: 536, y: 160, w: 208, h: 112, title: "route.go on V8" },
   ],
   wires: {
@@ -3328,13 +3328,13 @@ const serverFnTool: FigureSpec = {
   duration: SF.done + PULSE + 0.6,
   stage: { w: 760, h: 288 },
   label:
-    "A ticket form and an MCP client both call the openTicket server function. Each call passes the same input schema, the withAccount middleware, which reads the form's cookie or the agent's token, and the handler. The form's call opens T-101, the agent's call opens T-102, and Farm Infra records the agent's call as an open_ticket tool call",
+    "A ticket form and an MCP client both call the openTicket server function. Each call passes the same input schema, the withAccount middleware, which reads the form's cookie or the agent's token, and the handler. The form's call opens T-101, the agent's call opens T-102, and Farm.js Infra records the agent's call as an open_ticket tool call",
   panels: [
     { id: "form", x: 16, y: 16, w: 212, h: 112, title: "Ticket form" },
     { id: "agent", x: 16, y: 160, w: 212, h: 112, title: "MCP client" },
     { id: "fn", x: 268, y: 16, w: 220, h: 256, title: "openTicket" },
     { id: "tickets", x: 528, y: 16, w: 216, h: 112, title: "Tickets" },
-    { id: "infra", x: 528, y: 160, w: 216, h: 112, title: "Farm Infra" },
+    { id: "infra", x: 528, y: 160, w: 216, h: 112, title: "Farm.js Infra" },
   ],
   wires: {
     submit: [
@@ -3678,7 +3678,7 @@ polyrouteLanguages.narrow = {
     { id: "compile", x: 0, y: 132, w: 340, h: 88, title: "polyroute() · build" },
     { id: "adapter", x: 0, y: 248, w: 340, h: 88, title: "Fetch handlers" },
     { id: "request", x: 0, y: 376, w: 340, h: 88, title: "Request" },
-    { id: "server", x: 0, y: 492, w: 340, h: 88, title: "Farm server" },
+    { id: "server", x: 0, y: 492, w: 340, h: 88, title: "Farm.js server" },
     { id: "handler", x: 0, y: 608, w: 340, h: 88, title: "route.go on V8" },
   ],
   wires: {

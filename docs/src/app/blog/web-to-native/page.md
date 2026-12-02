@@ -1,6 +1,6 @@
 ---
 title: "Your web app, native"
-description: "Farm's analyzer reads each page and picks a tier: a native screen with no JavaScript, a React Native screen, or a web screen."
+description: "Farm.js's analyzer reads each page and picks a tier: a native screen with no JavaScript, a React Native screen, or a web screen."
 ---
 
 export const dynamic = "force-static";
@@ -9,7 +9,7 @@ export const dynamic = "force-static";
 
 KinfeMichael Tariku · Nov 2026
 
-You built your app for the web. With `farm build --mobile`, Farm wraps that same source in a native shell — native tabs, a stack per tab, predictive back — and shows each page on its own screen. By default a screen is your page in a WebView. But for the screens that can, Farm renders them as **real native views**, with no WebView at all.
+You built your app for the web. With `farm build --mobile`, Farm.js wraps that same source in a native shell — native tabs, a stack per tab, predictive back — and shows each page on its own screen. By default a screen is your page in a WebView. But for the screens that can, Farm.js renders them as **real native views**, with no WebView at all.
 
 Which screens? You do not decide that by hand. A build-time analyzer reads each page and picks a tier for it.
 
@@ -31,7 +31,7 @@ A screen is one tier. Every route keeps its `page.tsx`, which stays the web vers
 
 ## How the analyzer decides
 
-At build time Farm parses each page into an abstract syntax tree with [Oxc](https://oxc.rs) and classifies every element, class name, inline style, and import. What it can map becomes a native view:
+At build time Farm.js parses each page into an abstract syntax tree with [Oxc](https://oxc.rs) and classifies every element, class name, inline style, and import. What it can map becomes a native view:
 
 - `div`, `section`, headings → `View` and `Text`
 - `img` → `Image`, `input` → `TextInput`, `ul`/`ol` → `List`, `button`/`a` → `Pressable`
