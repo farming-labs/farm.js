@@ -105,6 +105,25 @@ describe("serverComponents and its deprecated experimental spelling", () => {
     }
   });
 
+  it("warns from the RSC check too, since the RSC pipeline skips resolveConfig", async () => {
+    vi.resetModules();
+    const { logger: freshLogger } = await import("../utils");
+    const status = await import("../server-components-status");
+    const warn = vi.spyOn(freshLogger, "warn").mockImplementation(() => {});
+    try {
+      await status.resolveFarmRscCheckConfig(
+        { experimental: { serverComponents: { mode: "rsc" } } },
+        process.cwd(),
+        "production",
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("`experimental.serverComponents` is deprecated"),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("refuses the two spellings asking for different engines", async () => {
     await expect(
       resolveConfig(

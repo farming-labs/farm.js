@@ -163,10 +163,12 @@ export async function resolveFarmRscCheckConfig(
   root: string,
   mode: "development" | "production",
 ): Promise<FarmConfigInput | null | undefined> {
-  if (!config?.extends) return config;
+  // Moved up before merging, as `resolveConfig` does, so the app's value wins over a layer's. The
+  // RSC pipeline runs without `resolveConfig`, so its deprecation warning comes from here.
+  const project =
+    config && normalizeFarmServerComponentsConfig(config, (message) => logger.warn(message));
+  if (!project?.extends) return project;
   const { resolveFarmLayers } = await import("./layers");
-  // Moved up before merging, as `resolveConfig` does, so the app's value wins over a layer's.
-  const project = normalizeFarmServerComponentsConfig(config);
   return (await resolveFarmLayers(project, { root, mode })).config;
 }
 

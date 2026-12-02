@@ -72,9 +72,14 @@ describe("Farm layers", () => {
     expect(() => farmAppUsesRscPipeline(merged, root)).toThrow(
       "does not run `auth`, `routeRules` yet",
     );
-    // Without layers it reads the config as it is.
+    // Without layers it only moves the deprecated spelling up.
     const plain = { experimental: { serverComponents: { mode: "rsc" as const } } };
-    expect(await resolveFarmRscCheckConfig(plain, root, "development")).toBe(plain);
+    expect(await resolveFarmRscCheckConfig(plain, root, "development")).toEqual({
+      serverComponents: { mode: "rsc" },
+      experimental: {},
+    });
+    const current = { serverComponents: { mode: "rsc" as const } };
+    expect(await resolveFarmRscCheckConfig(current, root, "development")).toBe(current);
   });
 
   it("keeps the app's server components engine over a layer's on either spelling", async () => {
