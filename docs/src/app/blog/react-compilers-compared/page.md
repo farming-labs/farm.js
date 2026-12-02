@@ -19,7 +19,7 @@ I built one table four ways and timed every action in Chrome.
 
 **On a keyed list, the list is the work. React Compiler and Million's automatic mode leave the list to React's reconciler, so they ran this table at React's speed. Farm.js's compiler takes the list off the reconciler, and a full cycle of seven actions took 170 ms of main-thread time against 293 to 302 ms for the other three.**
 
-That's one table, not your app. The rest of this post is how I measured it, what each compiler skips, and where Farm.js loses.
+That's one table, not your app, and Farm.js isn't free: it ships more JavaScript, it barely speeds up the first render, and it leaves [some row shapes](/docs/renderers/react#compiled-keyed-rows-and-react-list-boundaries) to React. The rest of this post is how I measured it and what each compiler skips.
 
 <span id="one-table-four-builds" className="blog-heading-anchor" />
 
@@ -119,15 +119,6 @@ The three builds that leave the list to React make the same writes, because Reac
 **Million's automatic mode** compiles the component's stable shell into a block and leaves `rows.map(...)` to React as a portal. The list, which is the work, still goes through React's diff.
 
 **Farm.js's compiler** turns the `map` into a keyed-rows block. React still renders the first 1,000 rows. After mount, Farm.js adopts them, and later updates don't run `Bench` or the map callback. A swap compares the new keys with the old order position by position, sees two rows trade places, and moves those two. Selecting a row writes the two classes that changed. Its swap spent 8.1 ms in style, layout, and paint, because the browser only had two rows to place.
-
-<span id="where-farm-does-not-win" className="blog-heading-anchor" />
-
-## Where Farm.js doesn't win
-
-- **The first render.** Creating 1,000 rows took 80.8 ms in Farm.js and 86 to 87 ms in the others, and about 65 ms of each was style, layout, and paint. React makes the first rows in all four builds, and laying out 1,000 new rows costs the same no matter who wrote them.
-- **Bytes.** Farm.js's build shipped 74.1 KiB of gzipped JavaScript, 14.7 KiB more than React's 59.4. React Compiler added 0.6 KiB and Million 6.9 KiB.
-- **Rows it won't take.** Rows with a component, a ref, SVG, `defaultValue`, or `defaultChecked` stay with React, and so do the other shapes listed under [compiled keyed rows](/docs/renderers/react#compiled-keyed-rows-and-react-list-boundaries). With `defaultValue` back in the input, Farm.js hands the list to React, and its full cycle took 352 ms against React's 344 ms in the same three-trial run.
-- **One component.** This table has none of the component boundaries React Compiler is built for. The independent benchmark below has them.
 
 Million's docs recommend `<For>` for lists, so I built that too. It failed the identity check: after the swap, rows 2 and 999 were no longer their own DOM nodes, and after "remove every 10th", a value set in one row's input showed up in the next row. `<For>` reuses rows by position, not by key. `<For>` with a `block()` row threw `f is not a function` on its first render under React 19. Million's last release was June 2024, six months before React 19, so I report both and time neither.
 

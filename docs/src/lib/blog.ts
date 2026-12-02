@@ -339,7 +339,6 @@ export const compilersSections = [
   ["how-i-timed-it", "Timing", "How I timed it"],
   ["the-numbers", "Numbers", "The numbers"],
   ["what-each-compiler-skips", "What each skips", "What each compiler skips"],
-  ["where-farm-does-not-win", "Limits", "Where Farm.js doesn't win"],
   ["an-independent-check", "Independent check", "An independent check"],
   ["try-it", "Try it"],
 ] as const satisfies BlogSections;
