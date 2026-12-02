@@ -10,20 +10,20 @@ Run request behavior before routes, pass request-scoped data to pages, and short
 
 ## Runtime behavior
 
-Farm runs middleware in development and production builds. For every request, Farm finds matching `farm.config.ts` middleware entries first, then matching `src/app/**/middleware.ts` files from the root segment down to the route segment.
+Farm.js runs middleware in development and production builds. For every request, Farm.js finds matching `farm.config.ts` middleware entries first, then matching `src/app/**/middleware.ts` files from the root segment down to the route segment.
 
 Files in `public/` are served as static assets before any middleware or plugin runtime hook runs, so a guard never sees them. Serve a file that needs protection from an API route or page instead. A `GET` or `HEAD` for a public directory gets its `index.html` (`public/guide/index.html` answers `/guide` and `/guide/`); other methods reach middleware and routing like any path.
 
 Apps on the RSC pipeline (`experimental.serverComponents: { mode: "rsc" }`) run both middleware forms through the same request
-pipeline. Farm extracts an explicit `middleware` property, from `farm.config.ts` or from
+pipeline. Farm.js extracts an explicit `middleware` property, from `farm.config.ts` or from
 `defineConfig` from `@farm.js/plugin/rsc` in `vite.config.ts`, and the imports and local bindings it
 references into a server-only RSC module. This preserves handler closures, regular-expression
 matchers, and function matchers without shipping unrelated build plugins or integrations. Config
 middleware still runs before matching `src/app/**/middleware.ts` files. RSC pages answer below a
-`basePath` or locale prefix at their route path, as in other Farm apps, and pages nested in
+`basePath` or locale prefix at their route path, as in other Farm.js apps, and pages nested in
 `src/app/<basePath>/` or `src/app/[lang]/` keep answering at the path as received
 ([precedence](/docs/0.1/server-rendering#react-server-components)); middleware matching either path
-runs for them. Farm reports an error for a dynamic config shape or a
+runs for them. Farm.js reports an error for a dynamic config shape or a
 spread that makes the middleware value ambiguous; declare the property directly or move that
 middleware to `src/app/**/middleware.ts`.
 
@@ -31,7 +31,7 @@ In development, a middleware edit is activated only after the complete middlewar
 successfully. A syntax or import error is reported through Vite while the last valid tree remains
 active, so a broken hot update cannot silently remove authentication or other request guards.
 
-The chain stops when a middleware handler returns a Web `Response` or uses a short-circuit helper such as `ctx.redirect()`. Default Farm handlers call `await next()` to continue. A named request-first handler continues automatically when it returns `undefined`.
+The chain stops when a middleware handler returns a Web `Response` or uses a short-circuit helper such as `ctx.redirect()`. Default Farm.js handlers call `await next()` to continue. A named request-first handler continues automatically when it returns `undefined`.
 
 Data and headers written during middleware are request-scoped:
 
@@ -53,9 +53,9 @@ refreshes and a logout response clears, the response's value is the one the brow
 A middleware handler that throws (other than `redirect()` or `notFound()`) fails the request. In a
 production build outside the RSC pipeline, a request under the API base path, or
 any request in a `renderer: false` app, gets the JSON `500` a throwing API route gets. A page request gets the root `error.*` boundary
-inside the root layouts, or Farm's default error page, as a page that throws does, and a request
+inside the root layouts, or Farm.js's default error page, as a page that throws does, and a request
 for Markdown gets that document as Markdown. These responses are `private, no-store`, carry your
-`headers()` config but not headers the failed middleware run set, and Farm adds no error message
+`headers()` config but not headers the failed middleware run set, and Farm.js adds no error message
 or stack to them. As for a throwing API route, the error reaches the `middleware.error` event,
 plugin `runtime.error` hooks, and `onError` hooks with `phase: "runtime"`, and every
 `runtime.after` hook then sees the `500`. Development answers the same `private, no-store` JSON
@@ -91,7 +91,7 @@ export default middleware().use(async (ctx, next) => {
 
 ### Request-first named export
 
-Farm also supports the request-first named export style familiar from Next middleware. It receives a Web `Request` plus a Farm context, does not need a wrapper, and continues automatically unless it returns a `Response` or uses a response helper.
+Farm.js also supports the request-first named export style familiar from Next middleware. It receives a Web `Request` plus a Farm.js context, does not need a wrapper, and continues automatically unless it returns a `Response` or uses a response helper.
 
 **src/app/dashboard/middleware.ts**
 
@@ -129,11 +129,11 @@ it, so a middleware that never does adds no work. A body over `server.bodySizeLi
 `413`, as it does when the route reads it.
 
 `redirect()`, `permanentRedirect()`, and `notFound()` from `@farm.js/core/navigation` also work in
-middleware: Farm answers with the redirect, or with a `404` and the app's `not-found.tsx` (Farm's
+middleware: Farm.js answers with the redirect, or with a `404` and the app's `not-found.tsx` (Farm.js's
 built-in page when there is none), without running the page. The redirect target is sent as
 written, like `ctx.redirect()`.
 
-Use either a default Farm handler or a named `middleware` export in one file, not both. The exported `config.matcher` uses the same matcher syntax as config middleware.
+Use either a default Farm.js handler or a named `middleware` export in one file, not both. The exported `config.matcher` uses the same matcher syntax as config middleware.
 The request uses the standard Web body APIs in both development and production, so named
 middleware can call `request.json()`, `request.text()`, or `request.formData()` when the request
 method permits a body.
@@ -182,7 +182,7 @@ export default middleware().use(async (ctx, next) => {
 
 Use farm.config.ts when middleware behavior should be described globally. This is useful for cross-cutting behavior that should be visible from the project control plane, while route middleware files can stay close to the pages or API routes they protect.
 
-Config middleware supports matcher-only gates and handler entries. A matcher can be a single matcher or a list of matchers. When a matcher meets the request path, Farm calls that entry's handler.
+Config middleware supports matcher-only gates and handler entries. A matcher can be a single matcher or a list of matchers. When a matcher meets the request path, Farm.js calls that entry's handler.
 
 | Shape                                | Behavior                                                               |
 | ------------------------------------ | ---------------------------------------------------------------------- |
@@ -245,7 +245,7 @@ export default defineConfig({
 
 ## Matcher syntax
 
-Matchers can be strings, regular expressions, or functions. String matchers support the common route patterns used by Farm:
+Matchers can be strings, regular expressions, or functions. String matchers support the common route patterns used by Farm.js:
 
 | Pattern                | Matches                                                          |
 | ---------------------- | ---------------------------------------------------------------- |
@@ -263,7 +263,7 @@ String matchers are not regular expressions. A string that uses other
 regular-expression syntax, such as the Next.js-style
 `/((?!api|_next/static|_next/image|favicon.ico).*)` or `/(api|trpc)(.*)`, a
 `.*` such as `/admin/.*`, or a param after literal text such as `/user-:id`, fails
-when Farm loads the middleware (`farm dev`, `farm build`, and server startup)
+when Farm.js loads the middleware (`farm dev`, `farm build`, and server startup)
 instead of silently matching nothing. Pass a `RegExp` for those cases:
 
 ```ts
@@ -285,7 +285,7 @@ same handler as `/api/admin/users`, so a `/api/admin/users` matcher runs for bot
 A static page prerenders unless some middleware may run for it. For a middleware file that is a
 folder above the page whose `config` has no literal `matcher` (or `exclude`) leaving the page out:
 `export const config = { matcher: "/api/:path*" }` in `src/app/middleware.ts` keeps `/about`
-prerendered. A matcher Farm cannot read at build time (a function, or a value built at runtime)
+prerendered. A matcher Farm.js cannot read at build time (a function, or a value built at runtime)
 counts as matching every path.
 
 That pathname is relative to the app's `basePath`. With `basePath: "/console"`, a request for
@@ -314,7 +314,7 @@ export default defineConfig({
 A function matcher or `.when()` condition that reads `ctx.pathname` is also checked against the
 route pathname, and the middleware runs when either check passes, so `/%61pi/admin` and
 `/console/api/admin` cannot skip a guard written for `/api/admin`. Keep these predicates free of side
-effects; Farm may call them more than once per request.
+effects; Farm.js may call them more than once per request.
 
 When a matcher has params, the handler can read them from `ctx.params`.
 
@@ -482,7 +482,7 @@ The production middleware runtime is easiest to verify with a tiny app fixture t
 | Route params      | Dynamic file middleware sees values such as `ctx.params.id`.   |
 | Events            | The expected `middleware.*` events are emitted in order.       |
 
-Farm's own test suite keeps this as a reusable helper at `packages/farm/src/__tests__/fixtures/middleware-production-fixture.ts`.
+Farm.js's own test suite keeps this as a reusable helper at `packages/farm/src/__tests__/fixtures/middleware-production-fixture.ts`.
 
 ## Edge middleware on Vercel
 
@@ -534,7 +534,7 @@ warns when it does not.
 
 ## Caching
 
-A CDN serves its copy of a page without running middleware, so Farm treats every middleware that
+A CDN serves its copy of a page without running middleware, so Farm.js treats every middleware that
 matched a request as a possible guard: in production its response is sent with
 `Cache-Control: private, no-store` instead of the page's shared policy (`s-maxage`, a CDN
 directive, or a Nitro `swr` rule's header). This applies to config middleware, middleware files
@@ -579,7 +579,7 @@ an IP allowlist, API key check, or other guard. See [Responses behind middleware
 ## Production notes
 
 - `farm.config.ts` middleware and `src/app/**/middleware.ts` files both run in production builds.
-- Request-first named exports and default Farm handlers use the same matcher, cascading, response, and production runtime.
+- Request-first named exports and default Farm.js handlers use the same matcher, cascading, response, and production runtime.
 - Responses that depend on middleware data or server context are marked private and bypass PPR shell caching.
 - A response any middleware let through is sent with `Cache-Control: private, no-store`, so a CDN never serves a guarded page to another visitor. Middleware that decides nothing about access can declare `cache: "public"` to keep shared caching; see [Caching](#caching).
 - Keep secrets server-only inside middleware.

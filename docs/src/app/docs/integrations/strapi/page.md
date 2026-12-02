@@ -40,7 +40,7 @@ A missing API URL fails while the config loads, with a message naming `STRAPI_AP
 
 ## Generate content types
 
-When the Farm and Strapi projects share a repository, generate a declaration directly from the
+When the Farm.js and Strapi projects share a repository, generate a declaration directly from the
 Strapi project's content-type and component schemas.
 
 ```json
@@ -84,7 +84,7 @@ entry does not add filesystem code to the application runtime.
 ## Choose client ownership
 
 The application can own the official Strapi client. Build it once, use it from server queries, and
-pass the same object to the integration so Farm does not construct a second client.
+pass the same object to the integration so Farm.js does not construct a second client.
 
 ```ts
 // src/lib/cms.server.ts
@@ -216,7 +216,7 @@ application errors or credentials.
 **Expiry is the fallback.** Strapi does not retry failed webhook deliveries. Give server queries a
 time-based `staleTime`; use webhooks to refresh earlier, not as the only freshness mechanism.
 
-**Multiple instances.** Farm's data cache lives in memory per process unless a distributed adapter
+**Multiple instances.** Farm.js's data cache lives in memory per process unless a distributed adapter
 is configured. On a serverless platform the webhook reaches one instance. Configure an adapter such
 as `@farm.js/cache-redis` when invalidation must reach every instance.
 

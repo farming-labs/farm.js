@@ -6,11 +6,11 @@ section: "Integrations"
 
 # Jobs Integration
 
-The Jobs integration gives a Farm app typed trigger, batch, status, scheduling, cancellation, and metadata routes. One task map works with every runtime; the runtime decides who runs the work:
+The Jobs integration gives a Farm.js app typed trigger, batch, status, scheduling, cancellation, and metadata routes. One task map works with every runtime; the runtime decides who runs the work:
 
 | Runtime                  | Who runs the task                                                |
 | ------------------------ | ---------------------------------------------------------------- |
-| `local()`                | Your app. Farm calls `run` and keeps runs in Farm storage.       |
+| `local()`                | Your app. Farm.js calls `run` and keeps runs in Farm.js storage. |
 | `trigger(...)`           | Trigger.dev, with the task you deploy there.                     |
 | `inngest(...)`           | Inngest, with the function you deploy there.                     |
 | `defineJobsRuntime(...)` | Whatever you write: a queue, a database table, another provider. |
@@ -78,12 +78,12 @@ export type AppIntegrations = typeof appIntegrations;
 
 Swap `trigger(...)` for `inngest(...)` to keep the same caller namespace with the Inngest runtime. Runtime capabilities are not identical, so check the matrix below before sharing task defaults.
 
-The runtime definition is the jobs integration's injection boundary. Farm does not construct a
+The runtime definition is the jobs integration's injection boundary. Farm.js does not construct a
 Trigger.dev or Inngest SDK instance in the application process; it calls the configured external
 runtime over HTTP.
 
 This means jobs have one clear ownership split: the application passes provider credentials and
-endpoint options to `trigger(...)` or `inngest(...)`, Farm constructs the HTTP runtime adapter, and
+endpoint options to `trigger(...)` or `inngest(...)`, Farm.js constructs the HTTP runtime adapter, and
 the provider continues to own deployed tasks or functions. There is no in-process SDK `instance` to
 inject.
 
@@ -110,7 +110,7 @@ A run starts right after the response that triggered it, through [`after()`](/do
 runs, scheduled runs, and retries start when the runtime next looks for due runs: every second while
 the server is up, and on every call to its tick route.
 
-Runs are kept in the `jobs` [storage](/docs/storage) namespace. Farm's default store is in memory,
+Runs are kept in the `jobs` [storage](/docs/storage) namespace. Farm.js's default store is in memory,
 so a production build refuses to start a run until that namespace has a persistent driver:
 
 **farm.config.ts**
@@ -239,7 +239,7 @@ are used as given.
 
 ## Trigger one run
 
-Task input is placed directly in `body`. Farm-specific launch options live under `$options`.
+Task input is placed directly in `body`. Farm.js-specific launch options live under `$options`.
 
 ```ts
 const queued = await api.jobs.sendWelcomeEmail.trigger({
@@ -271,7 +271,7 @@ Reserved keys are `$`-prefixed (`$value`, `$input`, `$options`, `$schedule`), so
 The older `{ input, options }` body is still accepted but is **deprecated**. The inline shape above,
 with `$input` for collision-prone object inputs, is the canonical API.
 
-If the task input itself has an `input` field, use the explicit `$input` envelope so Farm does not
+If the task input itself has an `input` field, use the explicit `$input` envelope so Farm.js does not
 confuse the payload with that legacy trigger format:
 
 ```ts
@@ -365,7 +365,7 @@ if (result.data?.status === "completed") {
 }
 ```
 
-Farm normalizes provider states to `queued`, `delayed`, `running`, `waiting`, `completed`, `failed`, `canceled`, `expired`, or `unknown`. The raw provider response remains available as `data.raw`.
+Farm.js normalizes provider states to `queued`, `delayed`, `running`, `waiting`, `completed`, `failed`, `canceled`, `expired`, or `unknown`. The raw provider response remains available as `data.raw`.
 
 ## Schedule and cancel
 
@@ -396,9 +396,9 @@ await api.jobs.sendWelcomeEmail.cancel({
 
 These callers exist in the shared API for every runtime. Trigger.dev and `local()` support one-off scheduling and cancellation. Inngest supports one-off scheduling by mapping the requested time to the event `ts`, but cancellation remains unsupported and returns `501`.
 
-For Inngest, `at` must be an ISO timestamp with an explicit `Z` or UTC offset. `after` accepts a positive number of milliseconds or a duration ending in `ms`, `s`, `m`, `h`, or `d`. The same formats apply to `$options.delay`: an ISO timestamp is absolute and a number or duration is relative. Farm rejects invalid or past absolute times before contacting Inngest.
+For Inngest, `at` must be an ISO timestamp with an explicit `Z` or UTC offset. `after` accepts a positive number of milliseconds or a duration ending in `ms`, `s`, `m`, `h`, or `d`. The same formats apply to `$options.delay`: an ISO timestamp is absolute and a number or duration is relative. Farm.js rejects invalid or past absolute times before contacting Inngest.
 
-Inngest uses `idempotencyKey` as the event `id`. Per-call debounce cannot be represented by an event send; configure [debounce on the Inngest function](https://www.inngest.com/docs/guides/debounce) instead. Farm tags are also unsupported by Inngest event sends. Check `task.capabilities` or use the typed guard before exposing provider-dependent controls:
+Inngest uses `idempotencyKey` as the event `id`. Per-call debounce cannot be represented by an event send; configure [debounce on the Inngest function](https://www.inngest.com/docs/guides/debounce) instead. Farm.js tags are also unsupported by Inngest event sends. Check `task.capabilities` or use the typed guard before exposing provider-dependent controls:
 
 ```ts
 import { supportsJobsRuntimeCapability } from "@farm.js/jobs";
@@ -517,14 +517,14 @@ export function myQueue(options: { url: string; token: string }) {
 }
 ```
 
-Farm does the shared work, so a runtime does not repeat it:
+Farm.js does the shared work, so a runtime does not repeat it:
 
 - It refuses any option whose capability is `false`: task defaults at setup, and per-call options with `400` (`501` for `schedule`, `batchTrigger`, and `cancel`). The error carries `details.code: "JOBS_RUNTIME_CAPABILITY_UNSUPPORTED"` and the capability.
 - It merges task defaults with call options, and namespaces an HTTP caller's idempotency key, before `trigger` sees them.
 - Without `batchTrigger`, a batch triggers each item in order. If one fails, the error's `details.runs` lists the runs that already started.
 - It fills `status` fields the runtime leaves out with `null` or `[]`, and reports a status it does not know as `unknown`.
 
-A runtime that runs tasks itself calls `context.execute({ task, input, run, signal })`. Farm calls
+A runtime that runs tasks itself calls `context.execute({ task, input, run, signal })`. Farm.js calls
 the task's `run` with its context and returns `{ ok: true, output }` or `{ ok: false, error }`.
 
 A runtime can mount its own routes, such as a tick or a provider webhook. They live at
@@ -562,12 +562,12 @@ describe("my-queue runtime", () => {
 ```
 
 Pass `drive` as well to check that runs complete and failures are reported. It should make started
-runs execute, for example by calling the runtime's tick route. Farm runs this suite against
+runs execute, for example by calling the runtime's tick route. Farm.js runs this suite against
 `local()` in its own tests.
 
 ## Generated routes
 
-For the `sendWelcomeEmail` key and default `basePath`, Farm mounts:
+For the `sendWelcomeEmail` key and default `basePath`, Farm.js mounts:
 
 | Method | Route                                              |
 | ------ | -------------------------------------------------- |

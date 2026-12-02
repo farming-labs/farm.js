@@ -10,7 +10,7 @@ Expose HTTP handlers from src/app/api and validate input with schemas before han
 
 ## Route handlers
 
-API route modules export HTTP methods. Farm discovers them, runs the route pipeline, and can generate typed client callers from the route shape.
+API route modules export HTTP methods. Farm.js discovers them, runs the route pipeline, and can generate typed client callers from the route shape.
 
 Routes in one app source must have distinct URL shapes. For example, `/api/users/[id]` and
 `/api/users/[slug]` conflict even though their parameter names differ. Parameters must have unique,
@@ -87,7 +87,7 @@ for mixed composition, generated names, and security boundaries.
 
 ## Next-style exports
 
-You can also manually export GET, POST, PATCH, and other handlers from the route file. Farm keeps this familiar while layering typed helpers around it.
+You can also manually export GET, POST, PATCH, and other handlers from the route file. Farm.js keeps this familiar while layering typed helpers around it.
 
 Generated API client types follow runtime value exports. Comments, string examples, and type-only
 exports named after HTTP methods do not create callable endpoints.
@@ -108,7 +108,7 @@ export async function GET() {
 
 ## Route file shape
 
-Farm follows the familiar route-file convention: each route lives in `src/app/api/**/route.ts` and exports one or more HTTP methods.
+Farm.js follows the familiar route-file convention: each route lives in `src/app/api/**/route.ts` and exports one or more HTTP methods.
 The equivalent `route.tsx`, `route.js`, and `route.jsx` filenames use the same discovery and generated-type behavior.
 
 ```txt
@@ -118,7 +118,7 @@ src/app/api/files/[...path]/route.ts -> /api/files/*
 ```
 
 Static route directory names may contain Unicode. Browsers percent-encode those path segments;
-Farm decodes both the discovered route and request segment before matching them.
+Farm.js decodes both the discovered route and request segment before matching them.
 
 Defining the same method and path twice within one app source is an error, including in
 production RSC builds. The error names both files. Project routes may still override matching
@@ -129,7 +129,7 @@ Plain handlers always receive that `Request`; parameter names such as `request`,
 do not change the calling convention. Use `createEndpoint` for the parsed `{ body, query, headers }`
 context.
 
-`HEAD` follows normal HTTP semantics. A route can export a dedicated `HEAD` handler, otherwise Farm
+`HEAD` follows normal HTTP semantics. A route can export a dedicated `HEAD` handler, otherwise Farm.js
 uses its `GET` handler and returns the same status and headers without a response body.
 
 This also applies to production RSC builds. They support `QUERY` exports, prefer an explicit
@@ -154,7 +154,7 @@ export const GET = createEndpoint(
 );
 ```
 
-Farm parses and validates `body`, `query`, and `headers` before middleware or handler code runs. Header schema keys use the lower-case names exposed by the Fetch `Headers` API. Invalid input returns a `400` response with structured validation issues. Each issue in `details` has a `path` and `code`. Its `message` is a generic `"Invalid value"`, because a validator's own message can quote what it expected, such as a literal header token; only refinement messages you write (`code: "custom"`) and type mismatches (`code: "invalid_type"`, which name types, not values) are returned as is.
+Farm.js parses and validates `body`, `query`, and `headers` before middleware or handler code runs. Header schema keys use the lower-case names exposed by the Fetch `Headers` API. Invalid input returns a `400` response with structured validation issues. Each issue in `details` has a `path` and `code`. Its `message` is a generic `"Invalid value"`, because a validator's own message can quote what it expected, such as a literal header token; only refinement messages you write (`code: "custom"`) and type mismatches (`code: "invalid_type"`, which name types, not values) are returned as is.
 
 Generated callers use the schema's **input** type for body and query values; middleware and
 handlers receive its parsed **output** type. For example, a field declared as
@@ -193,7 +193,7 @@ To accept form posts from another origin, such as an OAuth `response_mode=form_p
 wrap the body schema in `multipart()`. That endpoint then reads urlencoded and multipart bodies
 from any origin, and its generated caller takes `toFormData(...)`.
 
-If an upload is aborted while Farm is buffering its body, Farm rejects it before invoking the
+If an upload is aborted while Farm.js is buffering its body, Farm.js rejects it before invoking the
 endpoint. This does not roll back work in a handler that has already started.
 On Node, finishing an upload is not an abort: only an interrupted upload or an early response
 disconnect cancels the request signal.
@@ -225,7 +225,7 @@ export const QUERY = createQueryEndpoint(
 ```
 
 The helper infers the validated `body` inside the handler and exposes the same input and response
-types to the generated client. QUERY requests must include a `Content-Type` header; Farm's generated
+types to the generated client. QUERY requests must include a `Content-Type` header; Farm.js's generated
 client sets `application/json` automatically. A raw handler is also valid:
 
 ```ts
@@ -242,7 +242,7 @@ configured `cors.methods` list when that list is restricted.
 
 ## Uploads and streaming results
 
-Use `multipart()` when an endpoint accepts files. Farm parses the request as `FormData`, preserves
+Use `multipart()` when an endpoint accepts files. Farm.js parses the request as `FormData`, preserves
 `Blob`/`File` values and repeated fields, then runs the same body-schema validation used for JSON:
 
 ```ts
@@ -283,11 +283,11 @@ The client decoder rejects malformed NDJSON with its original `SyntaxError` and 
 source without waiting for cleanup or an unread response clone. Explicit stream cancellation
 and early iterator return still await the producer's cleanup.
 
-When Farm bridges a streamed `Response` to Node, a failed response write also cancels the
-upstream body. Put producer cleanup in the stream's `cancel()` callback. Farm preserves the
+When Farm.js bridges a streamed `Response` to Node, a failed response write also cancels the
+upstream body. Put producer cleanup in the stream's `cancel()` callback. Farm.js preserves the
 original write error and does not wait indefinitely for that cleanup to finish.
 Disconnects follow the same rule, including when the connection closes under backpressure:
-Farm releases its reader and response listeners without waiting for app-owned cancellation work.
+Farm.js releases its reader and response listeners without waiting for app-owned cancellation work.
 
 ## Endpoint middleware
 
@@ -355,14 +355,14 @@ Middleware return values have deliberate control-flow meaning:
 | ------------ | ---------------------------------------------------------------------------------------- |
 | Plain object | Shallow-merges its properties into typed `context` for later middleware and the handler. |
 | `true`       | Continues without adding context.                                                        |
-| `false`      | Stops and returns Farm's JSON `403 Forbidden` response.                                  |
+| `false`      | Stops and returns Farm.js's JSON `403 Forbidden` response.                                  |
 | `Response`   | Stops and returns that response unchanged. Use this for custom status, body, or headers. |
 
 Only literal `false` is the default denial signal. Returning `null`, `undefined`, an array, or another value is an error, which catches forgotten returns instead of silently skipping authorization. Context is shallowly frozen, duplicate keys are rejected, and `__proto__`, `constructor`, and `prototype` cannot be provided as context keys.
 
 Endpoint middleware is local to one `createEndpoint` declaration and can use its validated input. Use `src/app/**/middleware.ts` for path-level behavior shared by many routes, such as request tracing, common headers, or an early rewrite before endpoint parsing.
 
-Put endpoint guards in `middleware`. `createEndpoint` throws if you pass a `use` option, which Farm never ran.
+Put endpoint guards in `middleware`. `createEndpoint` throws if you pass a `use` option, which Farm.js never ran.
 
 > **Authorization boundary**
 >
@@ -421,7 +421,7 @@ if (result.error?.code === "duplicate") {
 }
 ```
 
-Farm validates the failure payload before returning a JSON error response. Declared messages and
+Farm.js validates the failure payload before returning a JSON error response. Declared messages and
 payloads are public, so do not include secrets. Undeclared exceptions remain unexpected server
 errors and are not converted into a declared failure. Endpoints without an `errors` declaration
 keep the existing `Error` client type.
@@ -448,7 +448,7 @@ await api.users.get({
 });
 ```
 
-The exact generated shape comes from route generation. Body and query schemas become typed caller input, and path segments become the nested `api.users.get` style namespace. During `farm dev`, Farm regenerates route/API types when page or API route files are added, changed, or removed. Run `farm generate` when you want the same refresh outside the dev server.
+The exact generated shape comes from route generation. Body and query schemas become typed caller input, and path segments become the nested `api.users.get` style namespace. During `farm dev`, Farm.js regenerates route/API types when page or API route files are added, changed, or removed. Run `farm generate` when you want the same refresh outside the dev server.
 
 ## Declare invalidation with the mutation
 
@@ -478,7 +478,7 @@ export const PATCH = createEndpoint(
 );
 ```
 
-Farm applies declared keys, tags, and paths to the server cache after the handler succeeds. Normal
+Farm.js applies declared keys, tags, and paths to the server cache after the handler succeeds. Normal
 `api.products.patch(...)` callers also receive the key invalidations through response metadata, so
 matching browser queries become stale without repeating an `invalidate` option. A response with a
 status of 400 or higher, or middleware that stops before the handler, does not invalidate.
@@ -492,7 +492,7 @@ caller-specific cache relationships, and handlers can continue calling `invalida
 ## Mount another backend framework
 
 You can mount an existing backend app on a catch-all route and keep its routes, middleware, and
-validators. Farm has two optional helpers, one per calling convention, so any JavaScript backend
+validators. Farm.js has two optional helpers, one per calling convention, so any JavaScript backend
 that exposes either one works. Each returns a handler for every HTTP method, and you export the
 ones the app handles:
 
@@ -502,7 +502,7 @@ ones the app handles:
 - `mountNodeHandler` from `@farm.js/core/api/node` for any Node.js `(req, res)` listener, such as
   Express, Koa, Fastify, and Nest.
 
-The frameworks named on this page are the ones Farm's tests mount. Another framework works the same
+The frameworks named on this page are the ones Farm.js's tests mount. Another framework works the same
 way once you pass its fetch handler or its Node.js listener.
 
 ### Hono and Elysia
@@ -607,15 +607,15 @@ headers, so server-sent events work. Some things a Node.js server provides are n
   edge and worker targets.
 - **No socket.** `req.socket.remoteAddress` is not set, so `req.ip` in Express is `undefined`. WebSocket
   upgrades and the framework's own `listen()`, timeouts, and keep-alive settings do not apply;
-  Farm's server handles the connection.
-- **Errors go to Farm.** If the listener throws, rejects, or calls `next(error)` before it responds,
-  Farm answers as it does for any failed route. A Connect-style `next()` with no response answers
+  Farm.js's server handles the connection.
+- **Errors go to Farm.js.** If the listener throws, rejects, or calls `next(error)` before it responds,
+  Farm.js answers as it does for any failed route. A Connect-style `next()` with no response answers
   `404`.
 
 ### Base path
 
 - **`stripMountPath: true`** hands the app only the part of the path below the catch-all, so its
-  routes don't repeat where Farm serves them. `/api/hono/hello/farm` reaches the app as
+  routes don't repeat where Farm.js serves them. `/api/hono/hello/farm` reaches the app as
   `/hello/farm`, and the app keeps working if the route moves or
   [`api.basePath`](/docs/0.1/configuration#api-client-base-url) changes. Segments stay encoded as the
   client sent them. Paths the app builds itself, such as redirect locations, are then relative to
@@ -640,18 +640,18 @@ const handle = (request: Request) => app.fetch(request);
 export { handle as GET, handle as POST };
 ```
 
-### What a mounted app gets from Farm
+### What a mounted app gets from Farm.js
 
-- **Only the methods you export.** Farm answers a method the route file does not export with
-  `405` before the app sees it. Leave out `HEAD` to keep Farm answering it from your `GET` export,
-  as for any route. Export plain names (`export const { GET, POST } = ...`): Farm reads the route's
+- **Only the methods you export.** Farm.js answers a method the route file does not export with
+  `405` before the app sees it. Leave out `HEAD` to keep Farm.js answering it from your `GET` export,
+  as for any route. Export plain names (`export const { GET, POST } = ...`): Farm.js reads the route's
   methods from its export names.
 - **One plain route.** `createEndpoint` features that come from each endpoint's declared shape do
   not apply to the app's routes: typed client inference, OpenAPI generation, typed errors, MCP tool
   opt-in, declared invalidation, and endpoint middleware. Use `createEndpoint` routes for those,
   alongside the mounted app.
 
-These recipes are covered by Farm's tests with Hono 4, Elysia 1.4, Express 5, Koa 3, Fastify 5,
+These recipes are covered by Farm.js's tests with Hono 4, Elysia 1.4, Express 5, Koa 3, Fastify 5,
 and Nest 11 on Node, in development and in a `node-server` production build.
 
 ## When to use integrations instead

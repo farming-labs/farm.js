@@ -304,8 +304,8 @@ test("blog connects the index, article, contents, and Markdown mirror", async ({
     page.getByRole("heading", { name: "Typed content collections", exact: true }),
   ).toBeInViewport();
   await expect(page).toHaveURL(/#typed-content-collections$/);
-  await contents.getByRole("link", { name: "Built with Farm: Viby" }).click();
-  await expect(page.getByRole("heading", { name: "Built with Farm: Viby" })).toBeInViewport();
+  await contents.getByRole("link", { name: "Built with Farm.js: Viby" }).click();
+  await expect(page.getByRole("heading", { name: "Built with Farm.js: Viby" })).toBeInViewport();
   await expect(page.getByRole("link", { name: "Explore the SDK", exact: true })).toHaveAttribute(
     "href",
     "https://viby.farming-labs.dev",
@@ -326,7 +326,7 @@ test("blog connects the index, article, contents, and Markdown mirror", async ({
   const markdown = await page.request.get("/blog/0.1.0.md");
   expect(markdown.ok()).toBe(true);
   expect(await markdown.text()).toContain("# Farm.js v0.1.0: Stable, Integrated, and Agent-Native");
-  expect(await markdown.text()).toContain("## Built with Farm: Viby");
+  expect(await markdown.text()).toContain("## Built with Farm.js: Viby");
   await page.goto("/blog/0.1.0.md");
   await expect(page).toHaveURL(/\/blog\/0\.1\.0\.md$/);
   await expect(page.locator("body")).toContainText("# Farm.js v0.1.0");
@@ -544,7 +544,7 @@ test("blog enhancements survive client navigation, re-entry, and back/forward wi
     await checkArtwork("article");
     await expect(page.locator(".blog-code-copy:visible")).toHaveCount(3);
     const nav = page.locator(".blog-contents-links").first();
-    const link = nav.getByRole("link", { name: "Built with Farm: Viby" });
+    const link = nav.getByRole("link", { name: "Built with Farm.js: Viby" });
     await link.click();
     await expect(link).toHaveAttribute("aria-current", "location");
     await expect(nav).toHaveAttribute("data-highlight-ready", "true");
@@ -754,12 +754,12 @@ test("article sidebar tracks native navigation, reading position, pointer, and k
   await expect(integrations).toHaveAttribute("aria-current", "location");
   await expect(page).toHaveURL(/#an-integrations-ecosystem$/);
   await page.locator("#built-with-farm-viby").evaluate((section) => section.scrollIntoView());
-  await expect(nav.getByRole("link", { name: "Built with Farm: Viby" })).toHaveAttribute(
+  await expect(nav.getByRole("link", { name: "Built with Farm.js: Viby" })).toHaveAttribute(
     "aria-current",
     "location",
   );
   const activeBounds = (await nav
-    .getByRole("link", { name: "Built with Farm: Viby" })
+    .getByRole("link", { name: "Built with Farm.js: Viby" })
     .boundingBox())!;
   await expect
     .poll(async () => (await indicator.boundingBox())!.y)
@@ -770,7 +770,7 @@ test("article sidebar tracks native navigation, reading position, pointer, and k
     .poll(async () => (await highlight.boundingBox())!.y)
     .toBe((await first.boundingBox())!.y);
   expect(await indicator.boundingBox()).toEqual(markerPosition);
-  await expect(nav.getByRole("link", { name: "Built with Farm: Viby" })).toHaveAttribute(
+  await expect(nav.getByRole("link", { name: "Built with Farm.js: Viby" })).toHaveAttribute(
     "aria-current",
     "location",
   );
@@ -794,7 +794,7 @@ test("article sidebar tracks native navigation, reading position, pointer, and k
   await expect(integrations).toHaveAttribute("aria-current", "location");
   await page.goto("/blog/0.1.0#built-with-farm-viby");
   await page.evaluate(() => document.fonts.ready);
-  await expect(nav.getByRole("link", { name: "Built with Farm: Viby" })).toHaveAttribute(
+  await expect(nav.getByRole("link", { name: "Built with Farm.js: Viby" })).toHaveAttribute(
     "aria-current",
     "location",
   );
@@ -812,7 +812,7 @@ test("article sidebar moves straight to a clicked section while the page scrolls
   await page.goto("/blog/0.1.0");
   await expect(page.locator("html")).toHaveCSS("scroll-behavior", "smooth");
   const nav = page.locator(".blog-contents-links").first();
-  const viby = nav.getByRole("link", { name: "Built with Farm: Viby" });
+  const viby = nav.getByRole("link", { name: "Built with Farm.js: Viby" });
   await expect(nav).toHaveAttribute("data-highlight-ready", "true");
   // Record each section the sidebar marks current, frame by frame, from before the click until the
   // smooth scroll has been still for longer than the sidebar waits before measuring again.

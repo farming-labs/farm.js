@@ -85,7 +85,7 @@ function CompilerFigure() {
             farm: false,
           },
           {
-            label: "Farm compiler",
+            label: "Farm.js compiler",
             value: compilerBenchmark.swap.compiledMs,
             display: compilerBenchmark.swap.compiledMs.toFixed(2) + " ms",
             farm: true,

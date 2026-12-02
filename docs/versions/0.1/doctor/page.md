@@ -1,12 +1,12 @@
 ---
 title: "Doctor"
-description: "Run Farm's runtime diagnostics from the terminal and CI, against a live app or from project state alone."
+description: "Run Farm.js's runtime diagnostics from the terminal and CI, against a live app or from project state alone."
 section: "Runtime"
 ---
 
 # Doctor
 
-`farm doctor` brings Farm's runtime diagnostics to the terminal and CI. It reads the same runtime snapshot that powers [DevTools](/docs/0.1/plugins/devtools), so a live application reports its resolved routes, APIs, middleware, integrations, storage, schedules, and deployment settings. When no app is running, Doctor falls back to inspecting the project itself.
+`farm doctor` brings Farm.js's runtime diagnostics to the terminal and CI. It reads the same runtime snapshot that powers [DevTools](/docs/0.1/plugins/devtools), so a live application reports its resolved routes, APIs, middleware, integrations, storage, schedules, and deployment settings. When no app is running, Doctor falls back to inspecting the project itself.
 
 ## Run Doctor
 
@@ -59,15 +59,15 @@ farm doctor --offline
 
 Offline mode checks:
 
-- Node.js satisfies Farm's supported baseline.
+- Node.js satisfies Farm.js's supported baseline.
 - `package.json` exists and declares `@farm.js/core`.
-- The selected package manager is unambiguous, and pnpm satisfies Farm's supported baseline.
+- The selected package manager is unambiguous, and pnpm satisfies Farm.js's supported baseline.
 - `workspace:`, `file:`, `link:`, and `portal:` dependencies resolve locally.
-- Farm config loads and resolves for development.
+- Farm.js config loads and resolves for development.
 - Generated route, API, environment, content, and i18n declarations are current.
 - The selected renderer's Vite, server, and client entrypoints resolve.
-- Configured integration entrypoints load, and declared Farm packages are installed.
-- Feature packages that Farm loads from the app are installed when the app uses the feature:
+- Configured integration entrypoints load, and declared Farm.js packages are installed.
+- Feature packages that Farm.js loads from the app are installed when the app uses the feature:
   `@tailwindcss/vite` for a stylesheet that imports `tailwindcss` (a warning), `@vercel/og` for
   a generated `opengraph-image`/`twitter-image` or an `@farm.js/core/og` import (a failure), and
   `sharp` for an `@farm.js/core/image` import (a warning) or `images.provider: "node"` (a failure),
@@ -79,9 +79,9 @@ Offline mode checks:
 - Configured cron routes have matching app-directory API route files.
 - Serverless targets do not depend on explicitly configured in-memory root KV storage.
 
-Live mode is more complete because it sees generated and programmatic API routes, inherited runtime settings, loaded middleware, and discovered workflows after Farm initializes the app.
+Live mode is more complete because it sees generated and programmatic API routes, inherited runtime settings, loaded middleware, and discovered workflows after Farm.js initializes the app.
 
-Doctor is read-only by default. It does not install packages, run package-manager scripts, contact integration providers, or update generated artifacts. Config loading follows the same behavior as other Farm CLI commands, so only run it in a project whose configuration you trust. The separate `--fix` option remains an explicit opt-in for the safe additive corrections described below.
+Doctor is read-only by default. It does not install packages, run package-manager scripts, contact integration providers, or update generated artifacts. Config loading follows the same behavior as other Farm.js CLI commands, so only run it in a project whose configuration you trust. The separate `--fix` option remains an explicit opt-in for the safe additive corrections described below.
 
 ## Check the beta release channel
 
@@ -91,7 +91,7 @@ Registry checks are opt-in because ordinary Doctor runs do not contact npm:
 farm doctor --offline --registry
 ```
 
-This verifies that `@farm.js/core@beta` and `@farm.js/create-app@beta` point to published versions. When the project declares an exact Farm version, Doctor also warns when that version is behind the current beta tag. A registry outage produces a warning instead of hiding the local project results.
+This verifies that `@farm.js/core@beta` and `@farm.js/create-app@beta` point to published versions. When the project declares an exact Farm.js version, Doctor also warns when that version is behind the current beta tag. A registry outage produces a warning instead of hiding the local project results.
 
 ## JSON and CI
 
@@ -126,20 +126,20 @@ Common diagnostic codes include:
 
 | Code                           | Meaning                                                      |
 | ------------------------------ | ------------------------------------------------------------ |
-| `NO_PAGE_ROUTES`               | Farm found no page modules or programmatic page router.      |
+| `NO_PAGE_ROUTES`               | Farm.js found no page modules or programmatic page router.      |
 | `ROOT_LAYOUT_MISSING`          | The app has no shared root layout.                           |
-| `CRON_ROUTE_MISSING`           | A configured schedule targets an API route Farm cannot find. |
+| `CRON_ROUTE_MISSING`           | A configured schedule targets an API route Farm.js cannot find. |
 | `CRON_SECRET_NOT_SET`          | Scheduled production requests do not yet have `CRON_SECRET`. |
 | `EPHEMERAL_PRODUCTION_STORAGE` | A serverless deployment uses in-memory root KV storage.      |
-| `ROUTE_RUNTIME_UNRESOLVED`     | Farm could not resolve a page's inherited runtime controls.  |
+| `ROUTE_RUNTIME_UNRESOLVED`     | Farm.js could not resolve a page's inherited runtime controls.  |
 | `LIVE_RUNTIME_UNREACHABLE`     | An explicitly selected running app did not answer the probe. |
 | `PACKAGE_MANAGER_CONFLICT`     | The package-manager field and workspace lockfiles disagree.  |
 | `LOCAL_PACKAGES_MISSING`       | A local or workspace dependency cannot be resolved.          |
 | `GENERATED_ARTIFACTS_STALE`    | Committed generated declarations need `farm generate`.       |
 | `RENDERER_ENTRYPOINTS_MISSING` | A configured renderer export cannot be resolved.             |
 | `OPTIONAL_PACKAGE_MISSING`     | The app uses a feature whose package it has not installed.   |
-| `REGISTRY_BETA_MISSING`        | A required Farm package has no usable npm beta tag.          |
-| `FARM_BETA_STALE`              | An exact Farm dependency is behind the npm beta tag.         |
+| `REGISTRY_BETA_MISSING`        | A required Farm.js package has no usable npm beta tag.          |
+| `FARM_BETA_STALE`              | An exact Farm.js dependency is behind the npm beta tag.         |
 
 Warnings identify behavior that can be valid locally but needs attention before production. Failures mean the project cannot satisfy a basic framework contract.
 

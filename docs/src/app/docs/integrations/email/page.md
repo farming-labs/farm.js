@@ -21,7 +21,7 @@ function WelcomeEmail({ name }: { name: string }) {
 
 const templates = {
   // The component comes first, so `data` is typed from its props.
-  welcome: template(WelcomeEmail, { subject: "Welcome to Farm" }),
+  welcome: template(WelcomeEmail, { subject: "Welcome to Farm.js" }),
 };
 
 export const email = resend({
@@ -35,9 +35,9 @@ export const email = resend({
 
 ## Choose SDK ownership
 
-### Let Farm construct Resend
+### Let Farm.js construct Resend
 
-The example above is the default path. When `instance` is omitted, Farm creates the Resend SDK from
+The example above is the default path. When `instance` is omitted, Farm.js creates the Resend SDK from
 `apiKey`, supplied directly or through `RESEND_API_KEY`.
 
 ### Provide an application-owned instance
@@ -153,7 +153,7 @@ export const email = resend({
 });
 ```
 
-Farm also rejects cross-site callers before `authorize` runs, so a session-cookie check cannot be
+Farm.js also rejects cross-site callers before `authorize` runs, so a session-cookie check cannot be
 turned into a forged send by another site. Add extra trusted origins with `allowedOrigins`, using
 the same syntax as `serverActions.allowedOrigins`.
 
