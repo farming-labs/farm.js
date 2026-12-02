@@ -15,7 +15,11 @@ import {
 } from "./dev-module";
 import { createBundledEnv } from "./env";
 import { createRunnableDevEnvironment, parseSync } from "vite";
-import { hasPolyroutePlugin, isFarmAPIRouteFileName } from "./api/route-files";
+import {
+  hasPolyroutePlugin,
+  isFarmAPIRouteFileName,
+  isPolyrouteRouteDeclarationFileName,
+} from "./api/route-files";
 import { initSync as initModuleLexer, parse as lexModule } from "es-module-lexer";
 import type {
   AliasOptions,
@@ -1531,7 +1535,9 @@ function isPotentialProgrammaticRouteSourceFile(
   return (
     normalizedFile.startsWith(`${srcDirSlug}/`) &&
     /\.(ts|tsx|js|jsx)$/.test(normalizedFile) &&
-    !normalizedFile.endsWith(".d.ts") &&
+    // A declaration file, including TypeScript's `.d.<ext>.ts` form such as a
+    // Polyroute `route.d.rs.ts`, has no runtime code to register a route.
+    !/\.d(\.[^./]+)?\.ts$/.test(normalizedFile) &&
     !normalizedFile.endsWith("/farm-routes.d.ts") &&
     !normalizedFile.endsWith("/farm-env.d.ts") &&
     !normalizedFile.endsWith("/lib/api.generated.ts")
@@ -2418,6 +2424,7 @@ export function farmPlugin(
       const appDirSlugs = sourceRoots.map((source) =>
         path.join(source.root, source.srcDir, "app").replace(/\\/g, "/"),
       );
+      const polyroute = hasPolyroutePlugin(server.config.plugins);
       const generateTypeArtifacts = async (
         reason: string,
         selection: TypeArtifactSelection = ALL_TYPE_ARTIFACTS,
@@ -2435,6 +2442,7 @@ export function farmPlugin(
             componentExtensions: farmConfig.renderer.componentExtensions,
             renderer: farmConfig.renderer,
             i18nConfig: farmConfig.i18n,
+            polyroute,
             ...selection,
           });
           if (log) {
@@ -2490,12 +2498,20 @@ export function farmPlugin(
           routeModuleExtensions.has(match[1].toLowerCase())
         );
       };
-      const polyroute = hasPolyroutePlugin(server.config.plugins);
       const isApiRouteFile = (file: string) => {
         const normalized = file.replace(/\\/g, "/");
         return (
           appDirSlugs.some((appDir) => normalized.startsWith(`${appDir}/api/`)) &&
           isFarmAPIRouteFileName(path.posix.basename(normalized), polyroute)
+        );
+      };
+      // A Rust, Go, or Python route's `route.d.<ext>.ts` types it in the API client.
+      const isApiRouteDeclarationFile = (file: string) => {
+        const normalized = file.replace(/\\/g, "/");
+        return (
+          polyroute &&
+          appDirSlugs.some((appDir) => normalized.startsWith(`${appDir}/api/`)) &&
+          isPolyrouteRouteDeclarationFileName(path.posix.basename(normalized))
         );
       };
       const isProgrammaticRouteFile = (file: string) => {
@@ -2566,7 +2582,10 @@ export function farmPlugin(
                 routes:
                   (ev !== "change" && (isRouteModuleFile(file) || isRendererRouteFile(file))) ||
                   programmaticRouteChanged,
-                api: isApiRouteFile(file) || programmaticRouteChanged,
+                api:
+                  isApiRouteFile(file) ||
+                  isApiRouteDeclarationFile(file) ||
+                  programmaticRouteChanged,
                 env: false,
                 images: false,
                 i18n: isI18nCatalogFile(file),

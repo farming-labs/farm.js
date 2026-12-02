@@ -1,9 +1,9 @@
 // @vitest-environment node
 
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { format } from "oxfmt";
 import { APITypeGenerator } from "../type-generator";
 
@@ -356,5 +356,159 @@ describe("APITypeGenerator", () => {
     expect(content).toContain("get: typeof GET_users;");
     expect(content).toContain("post: typeof POST_users;");
     expect(content).toContain("patch: typeof PATCH_users;");
+  });
+
+  describe("Polyroute routes", () => {
+    const ALL_METHODS = ["GET", "HEAD", "QUERY", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"];
+    const temporaryRoots = new Set<string>();
+
+    afterEach(() => {
+      for (const root of temporaryRoots) rmSync(root, { recursive: true, force: true });
+      temporaryRoots.clear();
+    });
+
+    function createNativeRouteApp() {
+      const root = mkdtempSync(path.join(os.tmpdir(), "farm-api-types-polyroute-"));
+      temporaryRoots.add(root);
+      const appDir = path.join(root, "src", "app");
+      const write = (relativePath: string, content: string) => {
+        const filePath = path.join(appDir, relativePath);
+        mkdirSync(path.dirname(filePath), { recursive: true });
+        writeFileSync(filePath, content);
+        return filePath;
+      };
+      write("api/hello/route.ts", "export const GET = async () => new Response('ok');\n");
+      write("api/primes/route.rs", "// Rust\n");
+      write("api/slug/route.go", "package main\n");
+      write(
+        "api/slug/route.d.go.ts",
+        [
+          'import type { TypedEndpoint } from "@farm.js/core/api";',
+          "export declare const GET: TypedEndpoint<never, { text: string }, { slug: string }>;",
+          "export declare function PUT(): Promise<Response>;",
+          "declare const PATCH: TypedEndpoint;",
+          "export { PATCH };",
+          "export const POST: TypedEndpoint<{ text: string }, never, { slug: string }>;",
+          "export type DELETE = TypedEndpoint;",
+          "export interface OPTIONS {}",
+          "",
+        ].join("\n"),
+      );
+      write("api/stats/route.py", "def POST(request): ...\n");
+      write("api/stats/route.d.py.ts", "export type Stats = { count: number };\n");
+      return { root, appDir };
+    }
+
+    it("leaves them out unless the app loads Polyroute", () => {
+      const { appDir } = createNativeRouteApp();
+
+      const routes = new APITypeGenerator(appDir).scanAPIRoutes();
+
+      expect(routes.map((route) => route.path)).toEqual(["/api/hello"]);
+    });
+
+    it("types an undeclared route as every method and a declared one by its value exports", () => {
+      const { appDir } = createNativeRouteApp();
+
+      const routes = new APITypeGenerator(appDir, { polyroute: true }).scanAPIRoutes();
+
+      expect(routes).toEqual([
+        expect.objectContaining({ path: "/api/hello", methods: ["GET"] }),
+        {
+          path: "/api/primes",
+          methods: ALL_METHODS,
+          filePath: path.join(appDir, "api", "primes", "route.rs"),
+          relativePath: path.join("api", "primes", "route.rs"),
+        },
+        {
+          path: "/api/slug",
+          methods: ["GET", "POST", "PUT", "PATCH"],
+          filePath: path.join(appDir, "api", "slug", "route.go"),
+          relativePath: path.join("api", "slug", "route.go"),
+          declaration: {
+            filePath: path.join(appDir, "api", "slug", "route.d.go.ts"),
+            relativePath: path.join("api", "slug", "route.d.go.ts"),
+          },
+        },
+      ]);
+    });
+
+    it("imports declared methods from the declaration and leaves the rest untyped", async () => {
+      const { root, appDir } = createNativeRouteApp();
+      const outputPath = path.join(root, "src", "lib", "api.generated.ts");
+      const generator = new APITypeGenerator(appDir, { polyroute: true });
+
+      const content = generator.generateAPIRouter(generator.scanAPIRoutes(), {
+        outFile: outputPath,
+      });
+
+      expect(content).toContain('import type { TypedEndpoint } from "@farm.js/core/api";');
+      expect(content).toContain(
+        'import type { GET as GET_slug } from "../app/api/slug/route.d.go";',
+      );
+      expect(content).toContain(
+        'import type { PATCH as PATCH_slug } from "../app/api/slug/route.d.go";',
+      );
+      expect(content).not.toContain("route.rs");
+      expect(content).not.toContain("DELETE_slug");
+      for (const method of ALL_METHODS) {
+        expect(content).toContain(`${method.toLowerCase()}: TypedEndpoint<any, any>;`);
+      }
+      expect(content).toContain("get: typeof GET_slug;");
+      expect(content).toContain(
+        `path: "/api/primes",\n    methods: [${[...ALL_METHODS]
+          .sort()
+          .map((method) => JSON.stringify(method))
+          .join(", ")}],`,
+      );
+      expect(content).toContain(
+        'path: "/api/slug",\n    methods: ["GET", "PATCH", "POST", "PUT"],',
+      );
+      expect(content).not.toContain("/api/stats");
+      const formatted = await format("api.generated.ts", content);
+      expect(formatted.errors).toEqual([]);
+    });
+
+    it("warns about a declaration it can't parse and leaves that route out", () => {
+      const { appDir } = createNativeRouteApp();
+      const declarationPath = path.join(appDir, "api", "slug", "route.d.go.ts");
+      writeFileSync(declarationPath, "export declare const GET: ;\n");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      try {
+        const routes = new APITypeGenerator(appDir, { polyroute: true }).scanAPIRoutes();
+
+        expect(routes.map((route) => route.path)).toEqual(["/api/hello", "/api/primes"]);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0]![0]).toBe(`Failed to read route declaration ${declarationPath}:`);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("shares one core API import with plugin route types", () => {
+      const generator = new APITypeGenerator("/tmp/app", { polyroute: true });
+
+      const content = generator.generateAPIRouter(
+        [
+          {
+            path: "/api/primes",
+            methods: ["GET"],
+            filePath: "/tmp/app/api/primes/route.rs",
+            relativePath: "api/primes/route.rs",
+          },
+        ],
+        {
+          outFile: "/tmp/app/lib/api.generated.ts",
+          pluginConfigs: ["/tmp/farm.config.ts"],
+          pluginRoutes: [],
+        },
+      );
+
+      expect(content).toContain(
+        'import type { PluginAPIRouter, TypedEndpoint } from "@farm.js/core/api";',
+      );
+      expect(content.match(/from "@farm\.js\/core\/api"/g)).toHaveLength(1);
+    });
   });
 });

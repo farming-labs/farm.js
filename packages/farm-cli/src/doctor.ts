@@ -5,6 +5,7 @@ import {
   generateFarmTypeArtifacts,
   getFarmSourceRoots,
   getFarmDocsRouteTypeEntries,
+  hasPolyroutePluginOption,
   inspectFarmServerComponents,
   loadConfig,
   resolveConfig,
@@ -874,6 +875,7 @@ async function collectGeneratedArtifactChecks(
       componentExtensions: config.renderer.componentExtensions,
       renderer: config.renderer,
       i18nConfig: config.i18n,
+      polyroute: await hasPolyroutePluginOption(config.vite.plugins),
       check: true,
     });
     const stalePaths = [...new Set(result.stalePaths)]

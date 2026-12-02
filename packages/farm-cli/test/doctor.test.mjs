@@ -257,6 +257,36 @@ test("detects stale generated artifacts without changing them", async () => {
   }
 });
 
+test("checks a Polyroute app's generated client with its Rust routes", async () => {
+  const root = await createTempProject();
+
+  try {
+    const configPath = path.join(root, "farm.config.mjs");
+    const config = await readFile(configPath, "utf8");
+    await writeFile(
+      configPath,
+      config.replace(
+        "export default {",
+        "export default {\n  vite: { plugins: [[{ name: 'polyroute' }]] },",
+      ),
+    );
+    await mkdir(path.join(root, "src/app/api/primes"), { recursive: true });
+    await writeFile(path.join(root, "src/app/api/primes/route.rs"), "// Rust\n");
+    await generateFarmArtifacts({ root });
+    const apiTypes = await readFile(path.join(root, "src/lib/api.generated.ts"), "utf8");
+    assert.match(apiTypes, /primes: \{\n\s+get: TypedEndpoint<any, any>;/);
+
+    const report = await runFarmDoctor({ root, offline: true });
+
+    assert.equal(
+      report.checks.find((entry) => entry.code.startsWith("GENERATED_ARTIFACTS"))?.code,
+      "GENERATED_ARTIFACTS_CURRENT",
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("reports missing renderer entrypoints without importing them", async () => {
   const root = await createTempProject();
 

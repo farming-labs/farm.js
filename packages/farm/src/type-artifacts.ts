@@ -47,6 +47,8 @@ export interface GenerateFarmTypeArtifactsOptions {
   imageTypesOutFile?: string;
   i18nTypesOutFile?: string;
   i18nConfig?: ResolvedFarmI18nConfig;
+  /** The app loads Polyroute, so its Rust, Go, and Python API routes join the typed client. */
+  polyroute?: boolean;
   routes?: boolean;
   api?: boolean;
   env?: boolean;
@@ -126,7 +128,7 @@ export async function generateFarmTypeArtifacts(
   }
 
   if (shouldGenerateApi) {
-    const generator = new APITypeGenerator(appDirs);
+    const generator = new APITypeGenerator(appDirs, { polyroute: options.polyroute });
     const apiRoutes = generator.scanAPIRoutes();
     const apiTypesPath = options.apiTypesOutFile
       ? resolve(root, options.apiTypesOutFile)

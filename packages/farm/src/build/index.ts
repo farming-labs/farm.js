@@ -18,6 +18,7 @@ import { resolveFarmImageProviderForRuntime } from "../image-runtime";
 import { buildUniversal } from "../nitro/universal-build";
 import { getFarmDocsRouteTypeEntries } from "../docs";
 import { generateFarmTypeArtifacts } from "../type-artifacts";
+import { hasPolyroutePlugin } from "../api/route-files";
 import { PluginManager } from "../plugin";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import { farmFontImportsPlugin, isFarmLayoutModule } from "../font-vite";
@@ -202,6 +203,8 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
       componentExtensions: config.renderer.componentExtensions,
       renderer: config.renderer,
       i18nConfig: config.i18n,
+      // Match the routes the API route manager below discovers through this server.
+      polyroute: hasPolyroutePlugin(projectModuleServer.config.plugins),
     }).catch((error: unknown) => {
       // Non-fatal; type generation is for DX only. But say so: a silently
       // skipped run leaves src/farm.d.ts describing routes that no longer
