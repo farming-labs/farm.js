@@ -17,7 +17,5 @@ export default defineConfig({
       onUnsupported: "warn",
     },
   }),
-  experimental: {
-    serverComponents: true,
-  },
+  serverComponents: true,
 });

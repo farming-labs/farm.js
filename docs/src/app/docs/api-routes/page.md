@@ -71,15 +71,13 @@ router and middleware as a TypeScript handler. Removing the plugin turns this di
 early integration has been tested with the Node server target and Polyroute’s default V8
 WebAssembly runtime.
 
-Rust route discovery first shipped in Farm.js `0.2.0-beta.0` and Go in `0.2.0-beta.1`. Python route
-discovery is on `main` but not in a published Farm.js beta yet, so the `0.2.0-beta.2` install below
-serves `route.rs` and `route.go` but not `route.py`. To use the versions tested together, install
-Farm.js core, the CLI, and Polyroute in your app. Add the Rust target on the machine where you build
-the app.
+Rust, Go, and Python route discovery ship in Farm.js `0.2.0`. To use the versions tested together,
+install Farm.js core, the CLI, and Polyroute in your app. Add the Rust target on the machine where
+you build the app.
 
 ```sh
-pnpm add --save-exact @farm.js/core@0.2.0-beta.2
-pnpm add -D --save-exact @farm.js/cli@0.2.0-beta.2 @farming-labs/polyroute@0.1.0-beta.2
+pnpm add --save-exact @farm.js/core@0.2.0
+pnpm add -D --save-exact @farm.js/cli@0.2.0 @farming-labs/polyroute@0.1.0-beta.2
 rustup target add wasm32-wasip2
 ```
 
