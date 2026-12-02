@@ -132,7 +132,7 @@ The binaries ship inside the server output, in `polyroute/<hash>/` beside the Ja
 
 Polyroute also has an experimental second runtime. With `polyroute({ experimental: { runtime: "wasmtime" } })`, the build goes one step further and compiles each route ahead of time to machine code, and the server runs it in [wasmtime](https://wasmtime.dev) through a Node add-on instead of V8. In Polyroute's prototype measurements, a Go route's cold start dropped from 223 ms to 116 ms and each request used 40% less CPU. The prime-counting Rust route got slower, serving 12–19% fewer requests per second, because V8 optimizes that tight loop better than wasmtime's compiler.
 
-It isn't the default. The add-on isn't on npm yet. The output runs only on the operating system and CPU architecture it was built for, so a build made on a Mac won't run on a Linux server. The deploy more than doubles in size, and `farm dev` still uses V8. Farm.js hasn't been tested with it yet. Polyroute's README has [the full measurements and trade-offs](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.2/README.md#the-wasmtime-runtime-experimental).
+It's opt-in because its output runs only on the operating system and CPU architecture it was built for, so a build made on a Mac won't run on a Linux server, and the deploy more than doubles in size. Polyroute's README has [the setup, the full measurements, and the trade-offs](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.2/README.md#the-wasmtime-runtime-experimental).
 
 <span id="measured-not-claimed" className="blog-heading-anchor" />
 
@@ -170,15 +170,10 @@ So measure your own endpoint. Rust is worth trying on a route that spends most o
 
 ## Limits of the beta
 
-The verified combination is small on purpose:
+Two things to know before you try it:
 
-- **Node server, default runtime.** We test `farm build --preset node-server` with Polyroute's default V8 WebAssembly runtime. I ran the Rust route on a Vercel preview for the numbers above, but provider presets aren't part of the verified surface yet.
-- **Rust and Go.** Polyroute also compiles Python, but Farm.js doesn't discover `route.py` yet.
-- **No inferred types.** Farm.js's API client generator can't read a Rust or Go handler's schema. Call these routes with `fetch`.
-- **Light routes cost more.** Expect a near-empty Rust route to cost about 1.8 times a TypeScript one per request, and Go about 4 times.
-- **Outbound requests need an allowlist.** A route that calls other services fails to build until you list the hosts it may reach in `polyroute({ outbound: { allow: [...] } })`.
-- **Go instances are recycled.** Polyroute replaces a Go route's instance after 1,000 requests to cap memory growth, so package-level state doesn't last longer than that.
-- **Go on Windows needs a manual step.** componentize-go's wrapper can't download its Windows binary yet. Polyroute's README has the one-time workaround.
+- **Tested on the Node server.** We test `farm build --preset node-server` with Polyroute's default V8 runtime. The Rust route also ran on a Vercel preview for the numbers above, but other deploy targets aren't verified yet.
+- **Light routes cost more.** A near-empty Rust route costs about 1.8 times a TypeScript one per request, and Go about 4 times. Keep routes that do little work in TypeScript.
 
 The API routes guide has the [setup and the tested versions](/docs/api-routes#experimental-rust-and-go-routes). Polyroute's README covers the [languages, limits, and runtime options](https://github.com/farming-labs/polyroute#readme).
 
