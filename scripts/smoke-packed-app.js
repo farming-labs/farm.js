@@ -13,6 +13,7 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { parseArgs } = require("node:util");
+const semver = require("semver");
 const { readPublicPackages } = require("./public-packages");
 
 const repositoryRoot = path.resolve(__dirname, "..");
@@ -315,6 +316,21 @@ async function runSmoke(args = process.argv.slice(2)) {
       cwd: appDirectory,
       stdio: "inherit",
     });
+
+    // Tarball overrides replace peer ranges during installation, so read the adapter's shipped range.
+    const adapter = JSON.parse(
+      fs.readFileSync(
+        path.join(appDirectory, "node_modules/@farming-labs/farmjs/package.json"),
+        "utf8",
+      ),
+    );
+    const coreVersion = manifest.dependencies["@farm.js/core"];
+    const coreRange = adapter.peerDependencies["@farm.js/core"];
+    if (!semver.satisfies(coreVersion, coreRange)) {
+      throw new Error(
+        `The ${template} starter pins @farm.js/core@${coreVersion}, but ${adapter.name}@${adapter.version} requires ${coreRange}.`,
+      );
+    }
 
     console.log("Type-checking the generated app...");
     execFileSync(pnpm, ["run", "type-check"], { cwd: appDirectory, stdio: "inherit" });

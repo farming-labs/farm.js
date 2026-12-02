@@ -17,6 +17,8 @@ automatically. Every starter also registers the official
 `pnpm add`; pnpm resolves this initializer command to the published `@farm.js/create-app` package.
 Pass `--skip-install` when you only want to generate the project files.
 
+To create and install the Basic starter with npm, run `npm create @farm.js/app@latest my-app -- --template basic`.
+
 Right after a release, pnpm can still start the previous initializer: its `create` cache lasts a
 day, and pnpm 11's default release-age policy holds back packages published in the last day. Set
 both for the shell, then run the command again:

@@ -20,7 +20,7 @@
     "@farm.js/core": "workspace:*",
     "@farm.js/webmcp": "workspace:*",
     "@farming-labs/docs": "0.2.155",
-    "@farming-labs/farmjs": "0.2.155",
+    "@farming-labs/farmjs": "0.2.156",
     "@farming-labs/orm": "0.0.66",
     "@farming-labs/theme": "0.2.155",
     "@farming-labs/theme-production": "npm:@farming-labs/theme@0.2.99",
