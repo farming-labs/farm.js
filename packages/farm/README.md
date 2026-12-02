@@ -120,7 +120,7 @@ React Server Components are experimental and opt-in:
 
 ```ts
 export default defineConfig({
-  serverComponents: true,
+  serverComponents: { mode: "rsc" },
 });
 ```
 

@@ -1,5 +1,6 @@
 import { resolveFarmRendererServerComponentsIslands } from "./renderer-islands";
 import {
+  normalizeFarmServerComponentsConfig,
   readFarmServerComponentsConfig,
   resolveFarmServerComponentsMode,
   type FarmServerComponentsConfig,
@@ -1264,42 +1265,11 @@ function validateConfigRouteSources<T extends { source: string }>(routes: T[], f
   return routes;
 }
 
-let warnedExperimentalServerComponents = false;
-
-/**
- * Moves the deprecated `experimental.serverComponents` to the top-level `serverComponents` before
- * layers merge, so the app's own value still wins over a layer's. An unknown mode, or the two
- * spellings asking for different engines, is a config error rather than a silent pick.
- */
-function normalizeFarmServerComponentsConfig(userConfig: FarmUserConfig): FarmUserConfig {
-  const mode = resolveFarmServerComponentsMode(userConfig.serverComponents);
-  const legacy = userConfig.experimental?.serverComponents;
-  if (legacy === undefined) return userConfig;
-  const legacyMode = resolveFarmServerComponentsMode(legacy);
-  if (userConfig.serverComponents !== undefined) {
-    if (mode !== legacyMode) {
-      throw new TypeError(
-        "`serverComponents` and the deprecated `experimental.serverComponents` ask for different " +
-          "engines. Remove `experimental.serverComponents` and keep `serverComponents`.",
-      );
-    }
-    return userConfig;
-  }
-  if (!warnedExperimentalServerComponents) {
-    warnedExperimentalServerComponents = true;
-    logger.warn(
-      "`experimental.serverComponents` is deprecated. Move the same value to the top-level " +
-        "`serverComponents` in farm.config.",
-    );
-  }
-  return { ...userConfig, serverComponents: legacy };
-}
-
 export async function resolveConfig(
   userConfig: FarmUserConfig,
   mode: "development" | "production",
 ): Promise<ResolvedFarmConfig> {
-  userConfig = normalizeFarmServerComponentsConfig(userConfig);
+  userConfig = normalizeFarmServerComponentsConfig(userConfig, (message) => logger.warn(message));
   const projectRoot = userConfig.root || process.cwd();
   const layerResolution = await resolveFarmLayers(userConfig, {
     root: projectRoot,

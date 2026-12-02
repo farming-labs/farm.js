@@ -7,6 +7,7 @@ import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import {
   isExplicitFarmServerComponentsMode,
+  normalizeFarmServerComponentsConfig,
   readFarmServerComponentsConfig,
   resolveFarmServerComponentsMode,
   type FarmServerComponentsMode,
@@ -146,7 +147,7 @@ export function formatFarmRscBlockingMessage(blockingKeys: readonly string[]): s
     blockingKeys,
   )} yet. Serving the app without ${
     blockingKeys.length === 1 ? "it" : "them"
-  } could expose what ${blockingKeys.length === 1 ? "it protects" : "they protect"}, so RSC does not start. Remove serverComponents to keep ${
+  } could expose what ${blockingKeys.length === 1 ? "it protects" : "they protect"}, so RSC does not start. Remove serverComponents (or experimental.serverComponents) to keep ${
     blockingKeys.length === 1 ? "it" : "them"
   }.`;
 }
@@ -164,7 +165,9 @@ export async function resolveFarmRscCheckConfig(
 ): Promise<FarmConfigInput | null | undefined> {
   if (!config?.extends) return config;
   const { resolveFarmLayers } = await import("./layers");
-  return (await resolveFarmLayers(config, { root, mode })).config;
+  // Moved up before merging, as `resolveConfig` does, so the app's value wins over a layer's.
+  const project = normalizeFarmServerComponentsConfig(config);
+  return (await resolveFarmLayers(project, { root, mode })).config;
 }
 
 /**

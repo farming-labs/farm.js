@@ -1085,7 +1085,7 @@ function collectServerComponentsChecks(
       message: formatFarmRscFallbackMessage(status.missingPackages, status.blockingKeys),
       action:
         status.blockingKeys.length > 0
-          ? "Remove serverComponents, or move those features out of farm.config."
+          ? "Remove serverComponents (or experimental.serverComponents), or move those features out of farm.config."
           : `Run farm dev or farm build to install them, or ${FARM_RSC_INSTALL_HINT}.`,
     });
     return;
@@ -1096,7 +1096,8 @@ function collectServerComponentsChecks(
       code: "SERVER_COMPONENTS_BLOCKED",
       title: "React Server Components cannot start",
       message: formatFarmRscBlockingMessage(status.blockingKeys),
-      action: "Remove serverComponents, or move those features out of farm.config.",
+      action:
+        "Remove serverComponents (or experimental.serverComponents), or move those features out of farm.config.",
     });
     return;
   }

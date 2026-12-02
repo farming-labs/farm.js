@@ -183,7 +183,7 @@ export const createTodo = createServerFn({
 ```
 
 Client components call it directly or through `useAction` from `@farm.js/core/client`, which also
-works as a form action. This path runs on React Server Components: set
+works as a form action. This path runs on React Server Components, which are experimental: set
 `serverComponents: { mode: "rsc" }` and `experimental.serverActions` in `farm.config.ts` (see
 [React Server Components](/docs/server-rendering#react-server-components)), then see
 [Route actions](/docs/routing#route-actions) and

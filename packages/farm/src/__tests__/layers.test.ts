@@ -77,6 +77,32 @@ describe("Farm layers", () => {
     expect(await resolveFarmRscCheckConfig(plain, root, "development")).toBe(plain);
   });
 
+  it("keeps the app's server components engine over a layer's on either spelling", async () => {
+    const root = createProject();
+    createLayer(root, "rsc", { config: `export default { serverComponents: { mode: "rsc" } };` });
+    createLayer(root, "legacy", {
+      config: `export default { experimental: { serverComponents: { mode: "rsc" } } };`,
+    });
+
+    // The app's deprecated spelling still wins over a layer's top-level key.
+    const app = {
+      root,
+      extends: ["./layers/rsc"],
+      experimental: { serverComponents: { mode: "islands" as const } },
+    };
+    const checked = await resolveFarmRscCheckConfig(app, root, "production");
+    expect(checked?.serverComponents).toEqual({ mode: "islands" });
+    expect(farmAppUsesRscPipeline(checked, root)).toBe(false);
+    expect((await resolveConfig(app, "production")).serverComponents).toEqual({ mode: "islands" });
+
+    // A layer's deprecated spelling moves up as well, under the app's own value.
+    const overLegacy = { root, extends: ["./layers/legacy"], serverComponents: true };
+    const merged = await resolveFarmRscCheckConfig(overLegacy, root, "production");
+    expect(merged?.serverComponents).toBe(true);
+    expect(merged?.experimental?.serverComponents).toBeUndefined();
+    expect((await resolveConfig(overLegacy, "production")).serverComponents).toBe(true);
+  });
+
   it("consumes layers directly from an application's farm.config.ts", async () => {
     const root = createProject();
     const scope = path.join(root, "node_modules", "@farm.js");

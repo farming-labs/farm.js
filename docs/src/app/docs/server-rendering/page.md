@@ -358,7 +358,7 @@ export default defineConfig({
 });
 ```
 
-Before 0.2 this key lived under `experimental`. `experimental.serverComponents` still works and logs
+Before 0.2.0 this key lived under `experimental`. `experimental.serverComponents` still works and logs
 a deprecation warning; setting both to different engines is an error.
 
 `serverComponents: true` is the same as `serverComponents: { mode: "islands" }`, Farm.js's own engine.

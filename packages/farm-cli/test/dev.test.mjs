@@ -27,7 +27,7 @@ test("`farm dev` still checks React Server Components packages when core asks", 
     server,
     "export async function startDevServer(config, port, options) {\n" +
       "  return options.ensureServerComponentsPackages(\n" +
-      '    { experimental: { serverComponents: { mode: "rsc" } } },\n' +
+      '    { serverComponents: { mode: "rsc" } },\n' +
       "    config.root,\n" +
       "  );\n" +
       "}\n",

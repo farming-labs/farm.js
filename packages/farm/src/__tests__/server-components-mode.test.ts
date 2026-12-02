@@ -5,6 +5,7 @@ import {
   readFarmServerComponentsConfig,
   resolveFarmServerComponentsMode,
 } from "../server-components-mode";
+import { farmConfigUsesServerComponents } from "../server-components-status";
 import { logger } from "../utils";
 
 describe("serverComponents mode", () => {
@@ -42,10 +43,27 @@ describe("serverComponents and its deprecated experimental spelling", () => {
     expect(readFarmServerComponentsConfig({ experimental: { serverComponents: true } })).toBe(true);
     expect(
       readFarmServerComponentsConfig({
-        serverComponents: false,
-        experimental: { serverComponents: { mode: "rsc" } },
+        serverComponents: true,
+        experimental: { serverComponents: { mode: "islands" } },
       }),
-    ).toBe(false);
+    ).toBe(true);
+  });
+
+  it("refuses different engines on paths that skip resolveConfig", () => {
+    // The CLI checks, `createFarmApp`, and the dev server's RSC branch read the raw config.
+    for (const config of [
+      {
+        serverComponents: { mode: "rsc" },
+        experimental: { serverComponents: { mode: "islands" } },
+      },
+      { serverComponents: false, experimental: { serverComponents: { mode: "rsc" } } },
+    ]) {
+      expect(() => readFarmServerComponentsConfig(config)).toThrow(
+        "`serverComponents` and the deprecated `experimental.serverComponents` ask for different " +
+          "engines.",
+      );
+      expect(() => farmConfigUsesServerComponents(config as never)).toThrow("different engines");
+    }
   });
 
   it("resolves the top-level key without a warning, and mirrors it for older readers", async () => {
