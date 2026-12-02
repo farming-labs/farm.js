@@ -2914,11 +2914,11 @@ const polyrouteLanguages: FigureSpec = {
   duration: 6.2,
   stage: { w: 760, h: 288 },
   label:
-    "At build time Polyroute compiles route.rs and route.go to WebAssembly and gives Farm.js a Fetch handler beside the TypeScript route; at request time Farm.js matches the URL and runs its middleware, then the Go handler answers with the slug",
+    "At build time Polyroute compiles route.rs with cargo and route.go with componentize-go into WebAssembly binaries, which ship in the server output with a JavaScript Fetch handler beside the TypeScript route; at request time Farm.js matches the URL and runs its middleware, then V8 runs the Go route's WebAssembly in the same Node process and it answers with the slug",
   panels: [
     { id: "files", x: 16, y: 16, w: 200, h: 112, title: "src/app/api" },
     { id: "compile", x: 262, y: 16, w: 228, h: 112, title: "polyroute() · build" },
-    { id: "adapter", x: 536, y: 16, w: 208, h: 112, title: "Fetch handlers" },
+    { id: "adapter", x: 536, y: 16, w: 208, h: 112, title: "Server output" },
     { id: "request", x: 16, y: 160, w: 200, h: 112, title: "Request" },
     { id: "server", x: 262, y: 160, w: 228, h: 112, title: "Farm.js server" },
     { id: "handler", x: 536, y: 160, w: 208, h: 112, title: "route.go on V8" },
@@ -2954,11 +2954,11 @@ const polyrouteLanguages: FigureSpec = {
           maSub("primes/route.rs", t, 0.15, AMBER) +
           maSub("slug/route.go", t, 0.3, AMBER),
         compile:
-          maSub("route.rs &rarr; WebAssembly", t, at(PR.compile)) +
-          maSub("route.go &rarr; WebAssembly", t, at(PR.compile) + 0.15),
+          maSub("cargo &rarr; .wasm", t, at(PR.compile)) +
+          maSub("componentize-go &rarr; .wasm", t, at(PR.compile) + 0.15),
         adapter:
-          maSub("mounted beside route.ts", t, at(PR.adapt)) +
-          maSub("same URL rules", t, at(PR.adapt) + 0.15, GREY),
+          maSub("polyroute/&lt;hash&gt;/*.wasm", t, at(PR.adapt), AMBER) +
+          maSub("JS Fetch handler", t, at(PR.adapt) + 0.15, GREY),
         request:
           maSub("GET /api/slug", t, PR.req - 0.3) +
           until(t, PR.req - 0.15, at(PR.back), "?text=Hello Farm", "200 &middot; hello-farm"),
@@ -2966,7 +2966,7 @@ const polyrouteLanguages: FigureSpec = {
           maSub("matches the file route", t, at(PR.req)) +
           maSub("runs your middleware", t, at(PR.req) + 0.15, GREY),
         handler:
-          maSub("Node &middot; V8 WebAssembly", t, at(PR.mount)) +
+          maSub("V8 runs the .wasm", t, at(PR.mount)) +
           maSub("&rarr; hello-farm", t, at(PR.run), GREEN),
       },
       wires: {
@@ -3676,7 +3676,7 @@ polyrouteLanguages.narrow = {
   panels: [
     { id: "files", x: 0, y: 0, w: 340, h: 104, title: "src/app/api" },
     { id: "compile", x: 0, y: 132, w: 340, h: 88, title: "polyroute() · build" },
-    { id: "adapter", x: 0, y: 248, w: 340, h: 88, title: "Fetch handlers" },
+    { id: "adapter", x: 0, y: 248, w: 340, h: 88, title: "Server output" },
     { id: "request", x: 0, y: 376, w: 340, h: 88, title: "Request" },
     { id: "server", x: 0, y: 492, w: 340, h: 88, title: "Farm.js server" },
     { id: "handler", x: 0, y: 608, w: 340, h: 88, title: "route.go on V8" },
