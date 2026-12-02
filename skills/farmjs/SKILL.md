@@ -125,7 +125,7 @@ Common config fields:
 - `cron`: named portable UTC schedules mapped to GET API routes
 - `docs`, `md`, `mdx`: docs runtime, markdown mirrors, and MDX components
 - `deploy`: first-class target, Nitro preset, and output
-- `desktop`: native desktop app for `farm dev|build --desktop` (`name`, `id`, `icon`, `window`, `shell`; install `@farm.js/desktop electrobun`);
+- `desktop`: native desktop app for `farm dev|build --desktop` (`name`, `id`, `icon`, `window`, `permissions`, `shell`; install `@farm.js/desktop electrobun`);
   use `platform()` and `appDataDir()` from `@farm.js/core/platform` for platform-specific server code
 - `mobile`: preview (`name`, `id`, `server`, `tabs`, `routes` with `presentation`, `native` with
   `engine`, `auto`, `routes` tiers, `islands`, `prefetch`, `budgets`); a route is native with

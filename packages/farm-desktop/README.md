@@ -21,7 +21,8 @@ export default defineConfig({
 On every run Farm writes the Electrobun shell project to `.farm/output/desktop/shell`:
 
 - `electrobun.config.ts`: app name, identifier, and version from `desktop`; the Farm server output
-  copied into the app; the system WebView (no bundled Chromium).
+  copied into the app; the system WebView (no bundled Chromium); `desktop.permissions` as the macOS
+  microphone and camera entitlements, whose sentences Electrobun writes into Info.plist.
 - `main.ts`: the Electrobun main process. It imports the server's `start()` in-process, binds
   `127.0.0.1` on a port the OS assigns, passes a per-launch secret and a one-time handshake token,
   sets `appDataDir()` to `Utils.paths.userData`, opens the window at the handshake URL, keeps it on

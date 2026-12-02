@@ -20,6 +20,15 @@ function toImportPath(from: string, to: string): string {
 export function createElectrobunConfig(context: DesktopShellContext): string {
   const { desktop } = context;
   const serverSource = toImportPath(context.shellDir, context.serverDir);
+  // A core older than this adapter resolves no permissions: no entitlements, as before.
+  const { microphone, camera } = desktop.permissions ?? {};
+  // Electrobun adds these to its own entitlements and writes each sentence into Info.plist as
+  // NSMicrophoneUsageDescription or NSCameraUsageDescription, which macOS shows when it asks.
+  // Without them, macOS refuses the window's getUserMedia.
+  const entitlements = {
+    ...(microphone ? { "com.apple.security.device.audio-input": microphone } : {}),
+    ...(camera ? { "com.apple.security.device.camera": camera } : {}),
+  };
   const config = {
     app: {
       name: desktop.name,
@@ -31,7 +40,12 @@ export function createElectrobunConfig(context: DesktopShellContext): string {
       // The Farm server built for Bun. main.ts imports its entry from Resources/app/farm.
       copy: { [serverSource]: SERVER_RESOURCE_DIR },
       // The system WebView (WKWebView, WebView2, WebKitGTK): no bundled Chromium.
-      mac: { bundleCEF: false, createDmg: false, icons: ICONSET_DIR },
+      mac: {
+        bundleCEF: false,
+        createDmg: false,
+        icons: ICONSET_DIR,
+        ...(microphone || camera ? { entitlements } : {}),
+      },
       linux: { bundleCEF: false },
       win: { bundleCEF: false },
     },

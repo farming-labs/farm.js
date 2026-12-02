@@ -106,6 +106,56 @@ describe("desktop config", () => {
     });
   });
 
+  it("checks desktop.permissions and resolves only the declared devices", async () => {
+    expect(() => validateFarmDesktopConfig({ permissions: true })).toThrow(
+      /desktop: permissions must be an object/,
+    );
+    expect(() => validateFarmDesktopConfig({ permissions: { microphon: "Records." } })).toThrow(
+      "desktop: unknown option permissions.microphon. Supported: microphone, camera.",
+    );
+    expect(() => validateFarmDesktopConfig({ permissions: { location: "Maps." } })).toThrow(
+      /unknown option permissions.location/,
+    );
+    expect(() => validateFarmDesktopConfig({ permissions: { microphone: true } })).toThrow(
+      /desktop: permissions.microphone must be the sentence macOS shows when it asks for access/,
+    );
+    expect(() => validateFarmDesktopConfig({ permissions: { camera: " " } })).toThrow(
+      /permissions.camera must be the sentence/,
+    );
+    expect(() =>
+      validateFarmDesktopConfig({ permissions: { camera: ["Scans receipts."] } }, { os: "macos" }),
+    ).toThrow(/^desktop \(os: macos\): permissions.camera must be the sentence/);
+
+    const root = await appRoot({ name: "notes" });
+    expect(resolveFarmDesktopConfig({}, root).permissions).toBeUndefined();
+    expect(resolveFarmDesktopConfig({ permissions: {} }, root).permissions).toBeUndefined();
+    expect(
+      resolveFarmDesktopConfig(
+        { permissions: { microphone: " Notes records voice memos. " } },
+        root,
+      ).permissions,
+    ).toEqual({ microphone: "Notes records voice memos." });
+    expect(
+      resolveFarmDesktopConfig(
+        { permissions: { microphone: "Records voice memos.", camera: "Scans receipts." } },
+        root,
+      ).permissions,
+    ).toEqual({ microphone: "Records voice memos.", camera: "Scans receipts." });
+  });
+
+  it("resolves desktop.permissions from a function-valued block in a desktop build", async () => {
+    setPlatform("desktop");
+    const root = await appRoot({ name: "notes" });
+    const config = await resolveConfig(
+      { root, desktop: () => ({ permissions: { camera: "Scans receipts." } }) },
+      "production",
+    );
+    expect(config.desktop?.permissions).toEqual({ camera: "Scans receipts." });
+    await expect(
+      resolveConfig({ root, desktop: { permissions: { mic: "Records." } } } as never, "production"),
+    ).rejects.toThrow(/unknown option permissions.mic/);
+  });
+
   it("resolves desktop.icon against the app root and says when it is missing", async () => {
     const root = await appRoot();
     expect(() => validateFarmDesktopConfig({ icon: "icon.svg" })).toThrow(/icon must be a PNG/);

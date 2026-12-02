@@ -7,6 +7,7 @@ import type { ResolvedFarmDesktopConfig } from "./config";
 export type {
   FarmDesktopConfigInput,
   FarmDesktopContext,
+  FarmDesktopPermissionsConfig,
   FarmDesktopUserConfig,
   FarmDesktopWindowConfig,
   ResolvedFarmDesktopConfig,

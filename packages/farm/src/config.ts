@@ -159,6 +159,7 @@ export type { FarmWorkflowsResolvedConfig, FarmWorkflowsUserConfig } from "./wor
 export type {
   FarmDesktopConfigInput,
   FarmDesktopContext,
+  FarmDesktopPermissionsConfig,
   FarmDesktopUserConfig,
   FarmDesktopWindowConfig,
   ResolvedFarmDesktopConfig,

@@ -57,6 +57,24 @@ export interface FarmDesktopWindowConfig {
   hideOnClose?: boolean;
 }
 
+/**
+ * Devices the window may use. Each value is the sentence macOS shows when it asks the user for
+ * access, such as `"Notes records voice memos."`. Leave a device out and the window cannot use
+ * it. The keys are for macOS; Windows and Linux builds ignore them.
+ */
+export interface FarmDesktopPermissionsConfig {
+  /**
+   * Microphone access, for `navigator.mediaDevices.getUserMedia({ audio: true })`. Becomes
+   * `NSMicrophoneUsageDescription` in the app's Info.plist.
+   */
+  microphone?: string;
+  /**
+   * Camera access, for `navigator.mediaDevices.getUserMedia({ video: true })`. Becomes
+   * `NSCameraUsageDescription` in the app's Info.plist.
+   */
+  camera?: string;
+}
+
 export interface FarmDesktopUserConfig {
   /** Display name of the app. Defaults to the package.json `productName` or `name`. */
   name?: string;
@@ -73,6 +91,11 @@ export interface FarmDesktopUserConfig {
    */
   icon?: string;
   window?: FarmDesktopWindowConfig;
+  /**
+   * Devices the window may use, such as `{ microphone: "Notes records voice memos." }`. Without
+   * it the window gets no microphone or camera.
+   */
+  permissions?: FarmDesktopPermissionsConfig;
   /**
    * Desktop shell adapter. A name resolves to `@farm.js/desktop/<name>`; a package name or
    * subpath (containing `/`) is imported as is. Defaults to `"electrobun"`.
@@ -108,14 +131,17 @@ export interface ResolvedFarmDesktopConfig {
   /** Absolute path of the app's icon PNG, or undefined for the shell's default icon. */
   icon?: string;
   window: { width: number; height: number; title: string; hideOnClose: boolean };
+  /** The declared devices with their trimmed sentences, or undefined when the app declares none. */
+  permissions?: FarmDesktopPermissionsConfig;
   /** Adapter name, as configured. */
   shell: string;
   /** Module the CLI imports the adapter from, such as `@farm.js/desktop/electrobun`. */
   shellPackage: string;
 }
 
-const DESKTOP_KEYS = new Set(["name", "id", "version", "icon", "window", "shell"]);
+const DESKTOP_KEYS = new Set(["name", "id", "version", "icon", "window", "permissions", "shell"]);
 const WINDOW_KEYS = new Set(["width", "height", "title", "hideOnClose"]);
+const PERMISSION_KEYS = new Set(["microphone", "camera"]);
 const APP_ID = /^[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$/;
 const SHELL_NAME = /^[a-z][a-z0-9-]*$/;
 const SHELL_PACKAGE =
@@ -180,6 +206,21 @@ export function validateFarmDesktopConfig(
       fail("window.hideOnClose must be true or false.");
     }
   }
+  if (input.permissions !== undefined) {
+    if (!isPlainObject(input.permissions)) {
+      fail('permissions must be an object, such as { microphone: "Notes records voice memos." }.');
+    }
+    checkKeys(input.permissions, PERMISSION_KEYS, "permissions.");
+    for (const key of PERMISSION_KEYS) {
+      const value = input.permissions[key];
+      if (value !== undefined && (typeof value !== "string" || !value.trim())) {
+        fail(
+          `permissions.${key} must be the sentence macOS shows when it asks for access, such as ` +
+            '"Notes records voice memos.", or left out for no access.',
+        );
+      }
+    }
+  }
   const shell = optionalString(input.shell, "shell");
   if (shell !== undefined && !SHELL_NAME.test(shell) && !shell.includes("/")) {
     fail(`shell must be an adapter name such as "electrobun" or a package name, got "${shell}".`);
@@ -219,6 +260,8 @@ export function resolveFarmDesktopConfig(
   const icon = config.icon ? path.resolve(root, config.icon.trim()) : undefined;
   if (icon && !existsSync(icon))
     desktopChecker(context).fail(`icon ${config.icon} was not found in ${root}.`);
+  const microphone = config.permissions?.microphone?.trim();
+  const camera = config.permissions?.camera?.trim();
   return {
     name,
     id: config.id?.trim() || `local.farm.${slug(name)}`,
@@ -231,6 +274,9 @@ export function resolveFarmDesktopConfig(
       title: config.window?.title?.trim() || name,
       hideOnClose: config.window?.hideOnClose === true,
     },
+    ...(microphone || camera
+      ? { permissions: { ...(microphone ? { microphone } : {}), ...(camera ? { camera } : {}) } }
+      : {}),
     shell,
     shellPackage: resolveFarmDesktopShellPackage(shell),
   };
