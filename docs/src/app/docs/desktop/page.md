@@ -50,8 +50,8 @@ pnpm add -D @farm.js/desktop electrobun
 | `window.height`          | `768`                                | Points                                                             |
 | `window.title`           | `name`                               |                                                                    |
 | `window.hideOnClose`     | `false`                              | Closing the window hides it and the app keeps running (see below)  |
-| `permissions.microphone` | none: no microphone                  | The sentence macOS shows when it asks for the microphone           |
-| `permissions.camera`     | none: no camera                      | The sentence macOS shows when it asks for the camera               |
+| `permissions.microphone` | none                                 | macOS only: the sentence shown when the window asks (see below)    |
+| `permissions.camera`     | none                                 | macOS only: the sentence shown when the window asks (see below)    |
 | `shell`                  | `"electrobun"`                       | Resolves to `@farm.js/desktop/<shell>`, or a package name          |
 
 A web build checks a static block's shape and otherwise ignores it: Farm.js removes `desktop` from

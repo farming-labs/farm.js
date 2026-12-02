@@ -58,9 +58,9 @@ export interface FarmDesktopWindowConfig {
 }
 
 /**
- * Devices the window may use. Each value is the sentence macOS shows when it asks the user for
- * access, such as `"Notes records voice memos."`. Leave a device out and the window cannot use
- * it. The keys are for macOS; Windows and Linux builds ignore them.
+ * Devices the window may use on macOS. Each value is the sentence macOS shows when it asks the
+ * user for access, such as `"Notes records voice memos."`. Leave a device out and macOS refuses
+ * the window access to it. Windows and Linux builds ignore these keys.
  */
 export interface FarmDesktopPermissionsConfig {
   /**
@@ -92,8 +92,8 @@ export interface FarmDesktopUserConfig {
   icon?: string;
   window?: FarmDesktopWindowConfig;
   /**
-   * Devices the window may use, such as `{ microphone: "Notes records voice memos." }`. Without
-   * it the window gets no microphone or camera.
+   * Devices the window may use on macOS, such as `{ microphone: "Notes records voice memos." }`.
+   * Without it, macOS gives the window no microphone or camera. Windows and Linux ignore it.
    */
   permissions?: FarmDesktopPermissionsConfig;
   /**
