@@ -1,5 +1,10 @@
 import { resolveFarmRendererServerComponentsIslands } from "./renderer-islands";
-import { resolveFarmServerComponentsMode } from "./server-components-mode";
+import {
+  normalizeFarmServerComponentsConfig,
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+  type FarmServerComponentsConfig,
+} from "./server-components-mode";
 import type { FarmSchemaConfig } from "./schema";
 import { assertPluginDependencies } from "./plugin-dependencies";
 import type {
@@ -1264,8 +1269,7 @@ export async function resolveConfig(
   userConfig: FarmUserConfig,
   mode: "development" | "production",
 ): Promise<ResolvedFarmConfig> {
-  // An unknown serverComponents mode is a config error, not a silent no-op.
-  resolveFarmServerComponentsMode(userConfig.experimental?.serverComponents);
+  userConfig = normalizeFarmServerComponentsConfig(userConfig, (message) => logger.warn(message));
   const projectRoot = userConfig.root || process.cwd();
   const layerResolution = await resolveFarmLayers(userConfig, {
     root: projectRoot,
@@ -1274,6 +1278,11 @@ export async function resolveConfig(
   userConfig = layerResolution.config;
   // Throws for a renderer without islands; see `resolveFarmRendererServerComponentsIslands`.
   const rendererServerComponentsIslands = resolveFarmRendererServerComponentsIslands(userConfig);
+  // Another renderer's islands run without Farm's server components engine, which renders React.
+  const serverComponents: FarmServerComponentsConfig = rendererServerComponentsIslands
+    ? false
+    : ((readFarmServerComponentsConfig(userConfig) as FarmServerComponentsConfig | undefined) ??
+      false);
 
   if ((userConfig as Record<string, unknown>).typescript !== undefined) {
     logger.warn(
@@ -1437,19 +1446,19 @@ export async function resolveConfig(
     auth,
     mcp,
     suppressLintOnLink: userConfig.suppressLintOnLink ?? false,
+    serverComponents,
     experimental: {
-      serverComponents: false,
       serverActions: false,
       // Islands mode hydrates client components as islands (RFC 0003); an app can still pick
       // isolatedClientHydration itself.
       isolatedClientHydration:
-        resolveFarmServerComponentsMode(userConfig.experimental?.serverComponents) === "islands"
+        resolveFarmServerComponentsMode(readFarmServerComponentsConfig(userConfig)) === "islands"
           ? "enabled"
           : "off",
       ppr: false,
       ...userConfig.experimental,
-      // Another renderer's islands run without Farm's server components engine, which renders React.
-      ...(rendererServerComponentsIslands ? { serverComponents: false } : {}),
+      // The deprecated spelling mirrors `serverComponents` for code that still reads it.
+      serverComponents,
     },
     agent: resolveFarmAgentConfig(userConfig.agent, {
       docs: docs.enabled,

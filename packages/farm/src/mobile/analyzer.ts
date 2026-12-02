@@ -210,7 +210,7 @@ export interface FarmMobileAnalyzeOptions {
   pageFiles: ReadonlyMap<string, string>;
   /** Routes whose only page is a screen file (RFC 0004, 7.3): not analyzed, not programmatic. */
   nativeOnlyRoutes?: ReadonlySet<string>;
-  /** `experimental.serverComponents` is on: pages and layouts without "use client" render on the server. */
+  /** `serverComponents` is on: pages and layouts without "use client" render on the server. */
   serverComponents?: boolean;
   /** Content-hash cache of module facts; written back after the run. */
   cacheFile?: string;

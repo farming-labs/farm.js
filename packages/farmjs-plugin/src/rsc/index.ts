@@ -216,7 +216,7 @@ export interface FarmRscConfig {
   experimental?: {
     /**
      * Enable React Server Components rendering. `{ mode: "rsc" }` is the same as `true`; this
-     * pipeline is the `"rsc"` engine of core's `experimental.serverComponents`.
+     * pipeline is the `"rsc"` engine of core's `serverComponents`.
      * @default true
      */
     serverComponents?: boolean | { mode: "rsc" };

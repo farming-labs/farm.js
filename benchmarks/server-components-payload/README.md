@@ -1,6 +1,6 @@
 # Server components payload
 
-What a docs-shaped app sends with each `experimental.serverComponents` engine: the HTML document
+What a docs-shaped app sends with each `serverComponents` engine: the HTML document
 and JavaScript of a first visit, and the data of a client navigation (RFC 0003).
 
 ```bash

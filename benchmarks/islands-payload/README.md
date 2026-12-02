@@ -6,7 +6,7 @@ what RSC sends with what islands mode would send. Every result is reported raw a
 an idea only counts if it wins after compression.
 
 ```sh
-# an app built with experimental.serverComponents and static pages, then:
+# an app built with serverComponents and static pages, then:
 node benchmarks/islands-payload/payload.mjs <app>/.farm/.output/public
 node benchmarks/islands-payload/props.mjs <app>/.farm/.output/public
 node benchmarks/islands-payload/navigation.mjs <app>/.farm/.output/public

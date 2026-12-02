@@ -341,7 +341,7 @@ The build puts `/.well-known/workflow/v1/flow` in its own function, with the lon
 
 - **`farm dev`.** Runs are recorded but never execute. `build.configure` runs only in production builds, so the workflow routes don't exist in development.
 - **Cloudflare.** A `cloudflare-module` build fails to start with `No such module "node:http"`, imported by Workflow SDK.
-- **`experimental.serverComponents: { mode: "rsc" }`.** The RSC build doesn't run `build.configure`, so the workflow routes are missing and runs stay `pending`. The default and islands modes work.
+- **`serverComponents: { mode: "rsc" }`.** The RSC build doesn't run `build.configure`, so the workflow routes are missing and runs stay `pending`. The default and islands modes work.
 
 ## Jobs with Inngest
 

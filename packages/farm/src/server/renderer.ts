@@ -219,7 +219,10 @@ import { resolveFarmRouteRootStrategy } from "../island-inference";
 import { canBootFarmIslandsClient } from "../islands-client-boot";
 import { canFarmSkipKeptLayoutRender } from "../islands-kept-layouts";
 import { resolveFarmPlatform } from "../desktop/config";
-import { resolveFarmServerComponentsMode } from "../server-components-mode";
+import {
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+} from "../server-components-mode";
 import {
   createFarmCspNonceRewriter,
   createFarmCspNonce,
@@ -1185,7 +1188,7 @@ export class ServerRenderer {
   /** Islands mode sends large prop values once, keyed by content (RFC 0003). */
   private islandValues(): boolean {
     return (
-      resolveFarmServerComponentsMode(this.config.experimental?.serverComponents) === "islands"
+      resolveFarmServerComponentsMode(readFarmServerComponentsConfig(this.config)) === "islands"
     );
   }
 

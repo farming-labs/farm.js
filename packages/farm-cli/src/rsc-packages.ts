@@ -56,7 +56,7 @@ function isContinuousIntegration(env: NodeJS.ProcessEnv): boolean {
 }
 
 /**
- * Turning on `experimental.serverComponents` is the whole setup: `farm dev` and `farm build`
+ * Turning on `serverComponents` is the whole setup: `farm dev` and `farm build`
  * install what React Server Components need, with the app's package manager. `@farm.js/plugin`
  * matches the installed `@farm.js/core`; its RSC peers are installed at the exact versions it pins.
  *
@@ -83,7 +83,7 @@ export async function ensureFarmRscPackages(
   if (isContinuousIntegration(env)) {
     if (!status.explicit) return [];
     throw new Error(
-      `[Farm.js] experimental.serverComponents needs ${status.missingPackages.join(", ")}, which ${
+      `[Farm.js] serverComponents needs ${status.missingPackages.join(", ")}, which ${
         status.missingPackages.length === 1 ? "is" : "are"
       } not installed. CI does not change dependencies: run \`${packageManager} ${verb} ${status.missingPackages.join(" ")}\` and commit the result.`,
     );

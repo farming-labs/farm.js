@@ -467,18 +467,12 @@ test("fails when docs are enabled without @farming-labs/docs", async () => {
   }
 });
 
-test("reports whether experimental.serverComponents runs React Server Components", async () => {
+test("reports whether serverComponents runs React Server Components", async () => {
   const root = await createTempProject();
   const writeConfig = (lines) =>
     writeFile(
       path.join(root, "farm.config.mjs"),
-      [
-        "export default {",
-        '  experimental: { serverComponents: { mode: "rsc" } },',
-        ...lines,
-        "};",
-        "",
-      ].join("\n"),
+      ["export default {", '  serverComponents: { mode: "rsc" },', ...lines, "};", ""].join("\n"),
     );
 
   try {
@@ -509,12 +503,13 @@ test("reports whether experimental.serverComponents runs React Server Components
       "farm dev and farm build run the RSC pipeline; it ignores plugins (except their configure and client hooks).",
     );
 
-    // `true` and `{ mode: "islands" }` both run islands mode.
-    for (const value of ["true", '{ mode: "islands" }']) {
-      await writeFile(
-        path.join(root, "farm.config.mjs"),
-        `export default { experimental: { serverComponents: ${value} } };\n`,
-      );
+    // `true` and `{ mode: "islands" }` both run islands mode, in either spelling.
+    for (const value of [
+      "serverComponents: true",
+      'serverComponents: { mode: "islands" }',
+      "experimental: { serverComponents: true }",
+    ]) {
+      await writeFile(path.join(root, "farm.config.mjs"), `export default { ${value} };\n`);
       const islands = await runFarmDoctor({ root, offline: true });
       assert.equal(
         islands.checks.find((entry) => entry.code === "SERVER_COMPONENTS_ISLANDS")?.status,
