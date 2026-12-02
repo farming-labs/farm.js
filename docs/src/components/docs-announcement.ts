@@ -7,10 +7,10 @@ export function mountDocsAnnouncement(root: HTMLElement) {
   const bar = document.createElement("div");
   bar.className = "farm-docs-announcement";
   const text = document.createElement("span");
-  text.textContent = "Farm.js 0.2 preview is out";
+  text.textContent = "Farm.js 0.2 is out";
   const link = document.createElement("a");
   link.href = releasePreviewPost.href;
-  link.textContent = "Read the preview";
+  link.textContent = "Read the post";
   bar.append(text, link);
   root.prepend(bar);
   return () => bar.remove();

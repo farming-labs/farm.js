@@ -161,7 +161,7 @@ export const POST_ART: Record<string, PostArt> = {
   [releasePreviewPost.href]: {
     heading: (
       <>
-        Farm.js 0.2 preview. <span>From an API route to a native screen.</span>
+        Farm.js 0.2. <span>From an API route to a native screen.</span>
       </>
     ),
     header: <ReleaseArtwork release={RELEASES["0.2.0"]} fullBleed />,

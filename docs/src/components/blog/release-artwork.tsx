@@ -40,7 +40,7 @@ export const RELEASES = {
     number: "002",
     version: [0, 2, 0],
     tagline: "FROM AN API ROUTE TO A NATIVE SCREEN.",
-    status: "BETA",
+    status: "STABLE",
     // Two wave trains crossing: a lattice, so the second release does not reuse the first's bands.
     rows: field((x, y) => {
       const rising = Math.sin(x * 1.9 + y * 2.6 + Math.sin(y * 0.7) * 1.2);

@@ -201,10 +201,10 @@ test("blog connects the index, article, contents, and Markdown mirror", async ({
   await expect(page.getByRole("link", { name: /Follow the releases/i })).toHaveCount(0);
   // The index features the first post in the collection and lists the rest.
   await expect(page.locator(".blog-featured h3 a")).toHaveAttribute("href", "/blog/0.2");
-  await expect(page.locator(".blog-featured .blog-post-meta time")).toHaveText("Nov 2026");
+  await expect(page.locator(".blog-featured .blog-post-meta time")).toHaveText("Dec 2026");
   await expect(page.locator(".blog-featured .blog-post-meta time")).toHaveAttribute(
     "datetime",
-    "2026-11-26",
+    "2026-12-01",
   );
   await expect(page.locator(".blog-featured .blog-post-meta time")).toHaveCSS(
     "font-family",

@@ -2718,7 +2718,7 @@ const rendererSeams: FigureSpec = {
   },
 };
 
-/* ---------- 0.2 release preview: the post's running example and what is new around it ---------- */
+/* ---------- 0.2 release: the post's running example and what is new around it ---------- */
 
 const GREEN = "#8fb8a0";
 const GREY = "#7a7a7a";
@@ -2989,7 +2989,8 @@ const polyrouteLanguages: FigureSpec = {
 };
 
 // The same page under each server-components engine. Both send the crop list as HTML and hydrate
-// the counter; islands tells the browser where to attach it, Flight also describes the React tree.
+// the counter. Islands then sends the counter's code; Flight sends the whole list again inside its
+// payload, in the same document, so the list's data crosses twice.
 const CROPS = ["Tomatoes", "Basil", "Kale"];
 const ISL = { html: 0.5, code: 1.9, hydrate: 2.6 };
 const FLT = { html: 0.7, payload: 2.1, hydrate: 3.0 };
@@ -3006,7 +3007,7 @@ const islandsFlight: FigureSpec = {
   duration: 4.4,
   stage: { w: 760, h: 232 },
   label:
-    "The same page under each engine: both send the crop list as HTML and hydrate the counter; islands sends the counter's code and where to attach it, while React Flight also sends a payload that describes the whole React tree",
+    "The same page under each engine: islands sends the crop list once, as HTML, then the counter's code; React Flight sends the same HTML, then the list again inside a Flight payload in the same document, so its data crosses twice",
   panels: [
     {
       id: "server",
@@ -3038,9 +3039,16 @@ const islandsFlight: FigureSpec = {
   },
   frame: (t) => {
     const at = (beat: number) => beat + PULSE;
-    const lane = (html: number, after: number, crop: string, counter: string, hydrate: number) =>
+    const lane = (
+      html: number,
+      after: number,
+      crop: string,
+      cropColor: string,
+      counter: string,
+      hydrate: number,
+    ) =>
       CROPS.map((name, i) =>
-        pageRow(name, t < after ? "HTML" : crop, GREY, t, html + i * 0.12),
+        pageRow(name, t < after ? "HTML" : crop, t < after ? GREY : cropColor, t, html + i * 0.12),
       ).join("") +
       pageRow(
         "Count: 4",
@@ -3052,10 +3060,17 @@ const islandsFlight: FigureSpec = {
     return {
       slots: {
         server: step(t, 0.2, at(FLT.payload)),
-        islands: lane(at(ISL.html), at(ISL.code), "HTML", "hydrated", at(ISL.hydrate)),
-        "islands:meta": t < at(ISL.code) ? "" : "+ Counter code",
-        flight: lane(at(FLT.html), at(FLT.payload), "HTML + tree", "hydrated", at(FLT.hydrate)),
-        "flight:meta": t < at(FLT.payload) ? "" : "+ Flight payload",
+        islands: lane(at(ISL.html), at(ISL.code), "HTML", GREY, "hydrated", at(ISL.hydrate)),
+        "islands:meta": t < at(ISL.code) ? "" : "+ Counter code · list sent once",
+        flight: lane(
+          at(FLT.html),
+          at(FLT.payload),
+          "HTML + payload",
+          AMBER,
+          "hydrated",
+          at(FLT.hydrate),
+        ),
+        "flight:meta": t < at(FLT.payload) ? "" : "+ Flight payload · list sent twice",
       },
       wires: {
         isl: wire(t, 0.1, [[ISL.html], [ISL.code]]),

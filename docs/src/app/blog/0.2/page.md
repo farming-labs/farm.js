@@ -1,17 +1,17 @@
 ---
-title: "Farm.js 0.2 preview. From an API route to a native screen."
+title: "Farm.js 0.2. From an API route to a native screen."
 description: "What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra."
 ---
 
 export const dynamic = "force-static";
 
-# Farm.js 0.2 preview. From an API route to a native screen.
+# Farm.js 0.2. From an API route to a native screen.
 
-KinfeMichael Tariku · Nov 2026
+KinfeMichael Tariku · Dec 2026
 
 You can build a Farm.js app with just an API. When you need a screen, you can add a web page or a mobile screen that uses the same API.
 
-**The 0.2 plan promotes the React compiler and server components out of experimental configuration.** Those are two independent choices. Server components decide what crosses from server to browser. The compiler decides how an eligible React component updates the DOM once it is running. The plan keeps both opt-in. The compiler already accepts its new spelling in the 0.1 series; the top-level server-components setting shown below is the planned 0.2 spelling.
+**Farm.js 0.2 promotes the React compiler and server components out of experimental configuration.** Those are two independent choices. Server components decide what crosses from server to browser. The compiler decides how an eligible React component updates the DOM once it is running. Both stay opt-in: `react({ compiler: true })` turns on the compiler, and the top-level `serverComponents` turns on server components. The old `experimental` spellings still work and log a deprecation warning.
 
 Both have measured results behind the promotion:
 
@@ -20,7 +20,7 @@ Both have measured results behind the promotion:
 
 The 0.1 announcement also sketched a hosted service for apps and agents. With 0.2 we can show what that became. Farm.js Infra gives a team one place to share a running app, see which tools get called, and answer an agent that is waiting for a person. [Farm.js Infra](https://app.farmjs.dev/)
 
-Farm.js 0.1.0 already had typed routes, five renderers, server functions, MCP tools, and production deployments. Most examples here run on 0.1.87. The Rust integration described below landed afterward on main. [Original 0.1 announcement](https://farmjs.dev/blog/0.1.0)
+Farm.js 0.1.0 already had typed routes, five renderers, server functions, MCP tools, and production deployments. [Original 0.1 announcement](https://farmjs.dev/blog/0.1.0)
 
 <span id="try-the-checkout-example" className="blog-heading-anchor" />
 
@@ -300,7 +300,7 @@ Desktop takes a different approach. The desktop notes example runs its Farm.js p
 
 Take a page with a list of crops and a counter you can click. The server can send the whole list as HTML. The counter needs code in the browser. With islands, the page stays on the server and each independent client component hydrates in place. A control marked `client:visible` can wait until it enters the viewport. Other triggers include page load, browser idle time, and the first interaction. A component inside a hydrating client layout can share that layout's root. [Islands guide](https://farmjs.dev/docs/server-rendering/islands)
 
-<BlogFigure kind="islands-flight" caption="Both engines send the crop list as HTML and hydrate the counter. Islands sends the counter's code and where to attach it. Flight also sends a payload that describes the React tree." />
+<BlogFigure kind="islands-flight" caption="Islands sends the crop list once, as HTML, then the counter's code. Flight sends the same HTML, then the list again inside the Flight payload, so React can rebuild the tree before it hydrates the counter." />
 
 ### Choose the server-components engine
 
@@ -311,16 +311,17 @@ Take a page with a list of crops and a counter you can click. The server can sen
 | `{ mode: "islands" }` | Selects islands explicitly. React pages arrive as HTML with ISLX markers for client components. A custom renderer can implement islands through its own adapter. |
 | `{ mode: "rsc" }`     | Selects React Flight. React reconstructs the tree from the Flight payload. This mode needs the React RSC packages.                                               |
 
-For an app on **0.1.87**, the working configuration is `experimental: { serverComponents: { mode: "islands" } }`. For **0.2**, the planned config moves the same choice to the top level:
+In 0.2 the choice sits at the top level of `farm.config.ts`. The 0.1 spelling, `experimental: { serverComponents }`, still works and logs a deprecation warning.
 
 ```ts
-// Planned 0.2 configuration
 export default defineConfig({
   serverComponents: { mode: "islands" },
 });
 ```
 
 Both engines let a server page load data and pass serializable props to a component marked `"use client"`. Consider the counter again. Islands sends its initial HTML and tells the browser where to attach the counter. Flight also describes the surrounding React tree so React can reconcile it during navigation.
+
+**That description is why Flight sends your content twice.** The first response carries the page as HTML, so the browser can paint, and the same page again as the Flight payload in `<script>` tags inside that document, so React can rebuild the tree before it hydrates. Islands sends the HTML once, plus the props of its client components. Across five long blog posts in our benchmark app, the Flight document averages 379.5 KB before compression and the islands document 127.6 KB. Compressed with Brotli they average 17.9 KB and 9.1 KB. [Payload benchmark](https://github.com/farming-labs/farm.js/tree/e3cb4e4d986b/benchmarks/server-components-payload#bytes-measuremjs)
 
 An app using Flight should carry `{ mode: "rsc" }` across explicitly; changing that value to `true` selects a different transport. In islands mode, a navigation can send HTML for the page and only the changed layouts. In Flight mode, navigation sends a Flight payload. We build the same example with both engines so a form submission, click during hydration, or streamed navigation can be exercised under each. A non-React renderer must declare its islands capability to use that mode. [Compare the two builds](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/server-components)
 
@@ -469,4 +470,4 @@ The CLI prints a public URL and a dashboard link for that session. A teammate ca
 - **Navigation and metadata.** Prefetch rules, navigation progress, scroll restoration, screen-reader announcements, typed JSON-LD, social images, video cards, verification tags, and robots directives. [Prefetch](https://farmjs.dev/docs/plugins/prefetch) · [Progress](https://farmjs.dev/docs/plugins/progress) · [Scroll restoration](https://farmjs.dev/docs/plugins/scroll-restoration)
 - **Markdown and development.** Section requests, outlines, continuation cursors, form descriptions, and ETags. Vite 8 powers development and production, with renderer-island updates during hot reload. [Markdown](https://farmjs.dev/docs/markdown)
 
-If you’re upgrading an existing app, start with its config. Keep the current rendering mode explicit when migrating, then enable the React compiler report if you want to see which client updates Farm.js can compile. For a new service, try the todo API first. You can send it a request before you decide whether your app needs a web page or a native screen. [Upgrade guide](https://farmjs.dev/docs/upgrading) · [Todo API](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/api-server) · [Mobile example](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/mobile)
+If you’re upgrading an existing app, start with its config. Move `experimental.serverComponents` to the top-level `serverComponents` and keep the current rendering mode explicit, then enable the React compiler report if you want to see which client updates Farm.js can compile. For a new service, try the todo API first. You can send it a request before you decide whether your app needs a web page or a native screen. [Upgrade guide](https://farmjs.dev/docs/upgrading) · [Todo API](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/api-server) · [Mobile example](https://github.com/farming-labs/farm.js/tree/v0.1.87/examples/mobile)

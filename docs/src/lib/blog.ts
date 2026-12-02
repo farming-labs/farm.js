@@ -180,13 +180,13 @@ export const rendererSections = [
 
 export const releasePreviewPost: BlogPost = {
   href: "/blog/0.2",
-  title: "Farm.js 0.2 preview. From an API route to a native screen.",
+  title: "Farm.js 0.2. From an API route to a native screen.",
   description:
     "What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra.",
   ...AUTHOR,
-  date: "Nov 2026",
-  dateTime: "2026-11-26",
-  category: "Release preview",
+  date: "Dec 2026",
+  dateTime: "2026-12-01",
+  category: "Release",
 };
 
 export const releasePreviewSections = [
@@ -344,7 +344,7 @@ export const compilersSections = [
 ] as const satisfies BlogSections;
 
 /** Every post. The index features the first and lists the rest. */
-// The index features the first entry, so the 0.2 preview stays pinned above newer posts.
+// The index features the first entry, so the 0.2 release stays pinned above newer posts.
 export const posts: readonly { post: BlogPost; sections: BlogSections }[] = [
   { post: releasePreviewPost, sections: releasePreviewSections },
   { post: compilersPost, sections: compilersSections },
