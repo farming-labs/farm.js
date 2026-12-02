@@ -72,7 +72,8 @@ early integration has been tested with the Node server target and Polyroute’s 
 WebAssembly runtime.
 
 Rust route discovery first shipped in Farm `0.2.0-beta.0` and Go in `0.2.0-beta.1`. Python route
-discovery is on `main` and ships in the next Farm beta. To use the versions tested together, install
+discovery is on `main` but not in a published Farm beta yet, so the `0.2.0-beta.2` install below
+serves `route.rs` and `route.go` but not `route.py`. To use the versions tested together, install
 Farm core, the CLI, and Polyroute in your app. Add the Rust target on the machine where you build
 the app.
 
