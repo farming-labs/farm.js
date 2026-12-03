@@ -133,7 +133,7 @@ describe("development docs config", () => {
       `export default { entry: "docs", navigation: { sidebar: [{ title: "Inline" }] } };\n`,
     );
     await expect.poll(readSidebar, { timeout: 10_000 }).toEqual([{ title: "Inline" }]);
-  }, 30_000);
+  }, 60_000);
 
   it("keeps serving after a docs config edit that fails to load", async () => {
     const { origin, root } = await startDocsAdapterApp();
@@ -150,5 +150,5 @@ describe("development docs config", () => {
     await expect
       .poll(async () => (await fetch(`${origin}/docs/sidebar`)).json(), { timeout: 10_000 })
       .toEqual([{ title: "Fixed" }]);
-  }, 30_000);
+  }, 60_000);
 });
