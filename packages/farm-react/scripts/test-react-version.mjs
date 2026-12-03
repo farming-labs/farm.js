@@ -461,8 +461,10 @@ const testSource = String.raw`
     }
   }
 
-  // Controlled input updates must advance the native reset baseline, but
-  // focused number inputs still synchronize on React's blur path.
+  // Controlled input updates must advance the native reset baseline. Before
+  // React 19.3, focused number inputs synchronize on React's blur path instead.
+  const [reactMajor, reactMinor] = React.version.split(".").map((part) => Number.parseInt(part, 10));
+  const defersFocusedNumberDefault = reactMajor < 19 || (reactMajor === 19 && reactMinor < 3);
   for (const reactivity of ["hybrid", "static"]) {
     for (const hydrate of [false, true]) {
       for (const type of ["text", "number"]) {
@@ -496,7 +498,7 @@ const testSource = String.raw`
         await Promise.resolve(); await Promise.resolve();
         assert.equal(input.value, next);
         if (type === "number") {
-          assert.equal(input.defaultValue, initial);
+          assert.equal(input.defaultValue, defersFocusedNumberDefault ? initial : next);
           input.blur();
         }
         assert.equal(input.defaultValue, next);
