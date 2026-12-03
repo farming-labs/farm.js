@@ -5,11 +5,21 @@
 try {
   const nodeModule = require("node:module");
   nodeModule.enableCompileCache?.();
-  setTimeout(() => {
+  const flushCompileCache = () => {
     try {
       nodeModule.flushCompileCache?.();
     } catch {}
-  }, 10_000).unref();
+  };
+  setTimeout(flushCompileCache, 10_000).unref();
+  // Node writes the cache when the process exits, but not when a signal ends it, and Ctrl+C
+  // ends `farm dev`: a server stopped within 10s left the next start with an empty cache.
+  // Write it, then let the signal end the process as before when nothing else handles it.
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.once(signal, () => {
+      flushCompileCache();
+      if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+    });
+  }
 } catch {}
 
 const { Command, CommanderError, program } = require("commander");
