@@ -86,23 +86,23 @@ importers:
         specifier: workspace:*
         version: link:../packages/farm-webmcp
       '@farming-labs/docs':
-        specifier: 0.2.156
-        version: 0.2.156(react@19.3.1)(supports-color@10.2.2)
+        specifier: 0.2.157
+        version: 0.2.157(react@19.3.1)(supports-color@10.2.2)
       '@farming-labs/farmjs':
-        specifier: 0.2.156
-        version: 0.2.156(@farm.js/core@packages+farm)(@farming-labs/docs@0.2.156)(@farming-labs/theme@0.2.156)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(rollup@4.67.2)(supports-color@10.2.2)(vitest@5.0.5)
+        specifier: 0.2.157
+        version: 0.2.157(@farm.js/core@packages+farm)(@farming-labs/docs@0.2.157)(@farming-labs/theme@0.2.157)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(rollup@4.67.2)(supports-color@10.2.2)(vitest@5.0.5)
       '@farming-labs/orm':
         specifier: 0.0.66
         version: 0.0.66
       '@farming-labs/theme':
-        specifier: 0.2.156
-        version: 0.2.156(@farming-labs/docs@0.2.156)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
+        specifier: 0.2.157
+        version: 0.2.157(@farming-labs/docs@0.2.157)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
       '@farming-labs/theme-production':
         specifier: npm:@farming-labs/theme@0.2.99
-        version: /@farming-labs/theme@0.2.99(@farming-labs/docs@0.2.156)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
+        version: /@farming-labs/theme@0.2.99(@farming-labs/docs@0.2.157)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
       '@farming-labs/theme-runtime':
-        specifier: npm:@farming-labs/theme@0.2.156
-        version: /@farming-labs/theme@0.2.156(@farming-labs/docs@0.2.156)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
+        specifier: npm:@farming-labs/theme@0.2.157
+        version: /@farming-labs/theme@0.2.157(@farming-labs/docs@0.2.157)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
       '@prisma/client':
         specifier: 6.7.0
         version: 6.7.0(prisma@6.7.0)(typescript@5.9.3)
@@ -465,7 +465,7 @@ importers:
         version: link:../../packages/farm
       agents:
         specifier: 0.17.4
-        version: 0.17.4(@babel/core@8.0.10)(@cloudflare/workers-types@5.20260716.1)(react@19.3.1)(rolldown@1.3.4)(supports-color@10.2.2)(vite@8.3.4)(zod@4.6.7)
+        version: 0.17.4(@babel/core@8.0.10)(@cloudflare/workers-types@5.20260716.1)(react@19.3.1)(rolldown@1.4.0)(supports-color@10.2.2)(vite@8.3.4)(zod@4.6.7)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -2824,7 +2824,7 @@ importers:
         version: 22.20.5
       agents:
         specifier: 0.17.4
-        version: 0.17.4(@babel/core@8.0.10)(@cloudflare/workers-types@4.20260702.1)(react@19.3.1)(rolldown@1.3.4)(supports-color@10.2.2)(vite@8.3.4)(zod@4.6.7)
+        version: 0.17.4(@babel/core@8.0.10)(@cloudflare/workers-types@4.20260702.1)(react@19.3.1)(rolldown@1.4.0)(supports-color@10.2.2)(vite@8.3.4)(zod@4.6.7)
       tsup:
         specifier: ^8.5.1
         version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)
@@ -7261,8 +7261,8 @@ packages:
     transitivePeerDependencies:
       - supports-color
 
-  /@farming-labs/docs@0.2.156(react@19.3.1)(supports-color@10.2.2):
-    resolution: {integrity: sha512-2phBU5GHUH47iExSVJOOHjanj5pLH/Wce/5KnpPUsyaM8wIMbDjoJaHMHj/ySkkRLFo0ES5egasB78U1tsCXJA==}
+  /@farming-labs/docs@0.2.157(react@19.3.1)(supports-color@10.2.2):
+    resolution: {integrity: sha512-VSRd27nk8KQgK7D6m2HNQHOG+kXrsAHaf497MTog8Q0aqcKPVtKf9RVAEKrRCwPhWAGH5ZhTy/7WzPCoYylPzQ==}
     engines: {node: '>=20'}
     hasBin: true
     peerDependencies:
@@ -7340,10 +7340,10 @@ packages:
       - waku
     dev: false
 
-  /@farming-labs/farmjs@0.2.156(@farm.js/core@packages+farm)(@farming-labs/docs@0.2.156)(@farming-labs/theme@0.2.156)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(rollup@4.67.2)(supports-color@10.2.2)(vitest@5.0.5):
-    resolution: {integrity: sha512-we5ZUeb3URA1Y2utv2T+9SEGPMrpq/WJfmcrh6Ex5CmzCCaqKCl+OdTm8V06uUeXwmrYwxKSJjM/Z3I8NbjiCw==}
+  /@farming-labs/farmjs@0.2.157(@farm.js/core@packages+farm)(@farming-labs/docs@0.2.157)(@farming-labs/theme@0.2.157)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(rollup@4.67.2)(supports-color@10.2.2)(vitest@5.0.5):
+    resolution: {integrity: sha512-fZ47gWr2h7/duY638xZztLM69xMN7H5JUJADfn+Cq+dvuSp5p8X9GjzNeP9XEfwJYDbJcyfTt2Af1SlSkXkH+g==}
     peerDependencies:
-      '@farm.js/core': ^0.1.0-beta.106
+      '@farm.js/core': ^0.1.0-beta.106 || ^0.2.0
       '@farming-labs/docs': '>=0.2.137'
       '@farming-labs/theme': <0.2.133 || >=0.2.133-perf.0
       react: ^18.2.0 || ^19.0.0
@@ -7354,8 +7354,8 @@ packages:
         optional: true
     dependencies:
       '@farm.js/core': link:packages/farm
-      '@farming-labs/docs': 0.2.156(react@19.3.1)(supports-color@10.2.2)
-      '@farming-labs/theme': 0.2.156(@farming-labs/docs@0.2.156)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
+      '@farming-labs/docs': 0.2.157(react@19.3.1)(supports-color@10.2.2)
+      '@farming-labs/theme': 0.2.157(@farming-labs/docs@0.2.157)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
       '@mdx-js/mdx': 3.1.1(supports-color@10.2.2)
       '@mdx-js/rollup': 3.1.1(rollup@4.67.2)(supports-color@10.2.2)
       '@scalar/core': 0.4.6
@@ -7906,10 +7906,10 @@ packages:
       - waku
     dev: false
 
-  /@farming-labs/theme@0.2.156(@farming-labs/docs@0.2.156)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3):
-    resolution: {integrity: sha512-3IFKR953RYsttBLlPCUl6veG31I/0/iDt7wu7GcmDNwN8WlmJ2e3S+ukBAAaBmfx8Mpw6UMgwJjKeyrF4DOHbQ==}
+  /@farming-labs/theme@0.2.157(@farming-labs/docs@0.2.157)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3):
+    resolution: {integrity: sha512-sKTUlZ7Z989Vt1aO6HtzJoiWRVqtxvvLmAVJZD2e1k5qT5w4SmcgFnl18Qq7NGosnJkiwXZyH0KOJZz2TAAwqQ==}
     peerDependencies:
-      '@farming-labs/docs': ^0.2.156
+      '@farming-labs/docs': ^0.2.157
       next: '>=16.0.0'
       react: '>=19.2.0'
       react-dom: '>=19.2.0'
@@ -7921,7 +7921,7 @@ packages:
       react-dom:
         optional: true
     dependencies:
-      '@farming-labs/docs': 0.2.156(react@19.3.1)(supports-color@10.2.2)
+      '@farming-labs/docs': 0.2.157(react@19.3.1)(supports-color@10.2.2)
       fumadocs-core: 16.17.8(@mdx-js/mdx@3.1.1)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(zod@4.6.7)
       fumadocs-ui: 16.17.8(@types/react-dom@18.3.7)(@types/react@18.3.26)(fumadocs-core@16.17.8)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(tailwindcss@4.3.3)
       gray-matter: 4.0.3
@@ -7956,7 +7956,7 @@ packages:
       - waku
     dev: false
 
-  /@farming-labs/theme@0.2.99(@farming-labs/docs@0.2.156)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3):
+  /@farming-labs/theme@0.2.99(@farming-labs/docs@0.2.157)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3):
     resolution: {integrity: sha512-WZ150Ji5sdj5ECOPbasycKwbe9Af26PPnVLmpiBLXvEXoyJIYZqbiCL+08yjg4NeXzgpOD2tfVcDqW3r58vOcw==}
     peerDependencies:
       '@farming-labs/docs': '>=0.0.1'
@@ -7971,7 +7971,7 @@ packages:
       react-dom:
         optional: true
     dependencies:
-      '@farming-labs/docs': 0.2.156(react@19.3.1)(supports-color@10.2.2)
+      '@farming-labs/docs': 0.2.157(react@19.3.1)(supports-color@10.2.2)
       fumadocs-core: 16.7.16(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(zod@4.6.7)
       fumadocs-ui: 16.7.16(@types/react-dom@18.3.7)(@types/react@18.3.26)(fumadocs-core@16.7.16)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(tailwindcss@4.3.3)
       gray-matter: 4.0.3
@@ -10946,12 +10946,8 @@ packages:
   /@oxc-project/types@0.159.0:
     resolution: {integrity: sha512-QWjWhxheluOJ82kDHNyps00UvRpQCtI34B5A/SzpgQycUD/79FuvT4I0aQIfE/bdPwKmX4QPftnywFBH6FxJhQ==}
 
-  /@oxc-project/types@0.160.0:
-    resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
-
   /@oxc-project/types@0.161.0:
     resolution: {integrity: sha512-9vJdwWhmlmA/bqykS4fdREI7aDvCjoYucXAB8ARsIZWFLx/1NeNXhTPgQab6ZuDp99exJXBlY1mY/oJf7rXYqg==}
-    dev: true
 
   /@oxfmt/darwin-arm64@0.27.0:
     resolution: {integrity: sha512-3vwqyzNlVTVFVzHMlrqxb4tgVgHp6FYS0uIxsIZ/SeEDG0azaqiOw/2t8LlJ9f72PKRLWSey+Ak99tiKgpbsnQ==}
@@ -13640,21 +13636,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-android-arm-eabi@1.3.4:
-    resolution: {integrity: sha512-xCW8CkL/ualx/SbYqeG9iK87lJCZGDQ0soE+kaORJ0Bd+pHALyE4qK7BStmEAyYWLEzZ3/biSIpA6/7GDFvzIg==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [arm]
-    os: [android]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-android-arm-eabi@1.4.0:
     resolution: {integrity: sha512-XvouOmCwiV6erLhn4u3gtzT3RE/tXmtG+0HS4r7t1sbUmSLzK4ZUsi8/dexfb/jGEgmjdh+9vWjsOz6pjpHw0Q==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm]
     os: [android]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-android-arm64@1.2.14:
@@ -13673,21 +13660,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-android-arm64@1.3.4:
-    resolution: {integrity: sha512-5lifIO+b/prcM9sx/bkPN4w6UEToEfQ3gjhx0+0neuL+dkYskI792CfAq03T51jc8JFcaYXs2hi3l8RjiH/VWQ==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [arm64]
-    os: [android]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-android-arm64@1.4.0:
     resolution: {integrity: sha512-Yp+iVZ3jPyljcLjH+0uJvcWZ4Gn92+hSoWyEJ76YL7LlPT1D5jxIdhi7tFdAJcszVVHn0bE3XnjWtoeMrQnGjA==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [android]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-darwin-arm64@1.2.14:
@@ -13706,21 +13684,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-darwin-arm64@1.3.4:
-    resolution: {integrity: sha512-RCgxTI4AJQxhVF//BI3ImQOsXTHrF4Eg+f99jBy8WoETA2kSEGFxpnrVmW0leQq/2aBR4R5AC6csmy3rc66e3Q==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [arm64]
-    os: [darwin]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-darwin-arm64@1.4.0:
     resolution: {integrity: sha512-vROGxLbehwpEJznzoVmAt6unArrRCBVTXAaBnldxHCASDhenMULoPjqZzkWwnQ3/20C/pERj/adTTr9PQynl6w==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [darwin]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-darwin-x64@1.2.14:
@@ -13739,21 +13708,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-darwin-x64@1.3.4:
-    resolution: {integrity: sha512-zNPJVVPUaDEj+L0lImoK3rFv2b+Z5gNijI6DWu/fcD3/1TfmRXKb9ZyxbSN+2AhlctqjbNzUvCsMa+EBhnEM4Q==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [x64]
-    os: [darwin]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-darwin-x64@1.4.0:
     resolution: {integrity: sha512-A12NhHpNYUBQn6zyQ3Di58VvGdcJID2Knd0+fjOiEA9AnOYl/A4D61skc/J/2DNU4XUB6v59ALhuJQwPUFxXXw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [darwin]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-freebsd-x64@1.2.14:
@@ -13772,21 +13732,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-freebsd-x64@1.3.4:
-    resolution: {integrity: sha512-upP6g7ZIRy5by1RDQ/EphHIdJ5xK0eUD7sUgfZFWJ49s4XdbYsIvIlAPtrFpayR70Hhf9J22lb4Pm8/9FhrZmg==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [x64]
-    os: [freebsd]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-freebsd-x64@1.4.0:
     resolution: {integrity: sha512-JQEGbCIyh3JiOZwWd4R4AJUSo0g6f4jdsJIkgFizVqw/57rc8j4a3VAw8gJUehSXTH0ZDPSUJWTvuexqZj63lQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [freebsd]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-linux-arm-gnueabihf@1.2.14:
@@ -13805,21 +13756,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-arm-gnueabihf@1.3.4:
-    resolution: {integrity: sha512-SAX5C5+poMLCxu8dkPF6h5yst40rkzs+9Y3cbPn2OFSydmHjAEprrGi64zGgnYyPIVZfdGUFqJ2fJbfbnHI+mA==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [arm]
-    os: [linux]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-linux-arm-gnueabihf@1.4.0:
     resolution: {integrity: sha512-uIqIOaVL+fXepn9456vCfc6kd1Vej9juCiQHP55tifjtKOvl6k4zVTeEUNcJUHXCSSmDgcTuvMtQU8o9SaDQrQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm]
     os: [linux]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-linux-arm64-gnu@1.2.14:
@@ -13838,21 +13780,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-arm64-gnu@1.3.4:
-    resolution: {integrity: sha512-nwHqdlRZS6GWBef3dG5/pMY6RNTBBUjj7s0Da+m6xsFpe7jx6IC46SLZcCu8f46JOfCovZmwnrz51EzGE+7Fyw==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [arm64]
-    os: [linux]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-linux-arm64-gnu@1.4.0:
     resolution: {integrity: sha512-OLLIjbthXdV25tvt0t/Jg1lOQb3BIIBRd3FwBpIR8w5pLJW5RkWwEEU6izcmh8kTBFOz79MKukqNrt5BNuYLCw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [linux]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-linux-arm64-musl@1.2.14:
@@ -13871,21 +13804,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-arm64-musl@1.3.4:
-    resolution: {integrity: sha512-Gr78X2ur/AgLCkmZgHffk/FerIX8S5zb/eII4bCcvJo0ANzeXhTShahdNbpnY6bpiszIAgIfiuKS9ziziWsamw==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [arm64]
-    os: [linux]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-linux-arm64-musl@1.4.0:
     resolution: {integrity: sha512-m82cq/8eVjEwNHiqY50PWlMUH7H41PJVuj4B5i6oHjRLvst5uelqfE4ssd+pOcRW0bFn4cyzZ50gXimZghlwSg==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [linux]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-linux-ppc64-gnu@1.2.14:
@@ -13904,21 +13828,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-ppc64-gnu@1.3.4:
-    resolution: {integrity: sha512-o9Wcn8nWrsQasaBRYM4d//FwhlBsTJYWkPVlhlt6FwzpwEoovY4IopRZjk5Fq3+ntRuSDORJjF/nA8sFeF2q6w==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [ppc64]
-    os: [linux]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-linux-ppc64-gnu@1.4.0:
     resolution: {integrity: sha512-PE0c4F0YSFEu8Ce0QnCoI63gtFQqT2WrJM2PGN3lcR0iXL6CNLMx9h2NrGf4nOWurIvjKBUx8SJ0ol11jNvj+Q==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [ppc64]
     os: [linux]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-linux-s390x-gnu@1.2.14:
@@ -13937,21 +13852,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-s390x-gnu@1.3.4:
-    resolution: {integrity: sha512-UDWu4jkVcx2kiBKm3Ec//4lVCbeTWj8gmJ9SyLWCdLWtTlyq7fQVeVV/14nXvRtSLErvJ2+yA/Ux5taS31Y17Q==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [s390x]
-    os: [linux]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-linux-s390x-gnu@1.4.0:
     resolution: {integrity: sha512-dZdyz6Jopus+HPoGUnFu+y2zJoBdueWw+WV1B3nOaKi//sUnxp6gjLNYlb/srfPnFR/aSX4n3JbdhclzZgDRDA==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [s390x]
     os: [linux]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-linux-x64-gnu@1.2.14:
@@ -13970,21 +13876,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-x64-gnu@1.3.4:
-    resolution: {integrity: sha512-W9mGtTa0w4fWh8RLMNPyaEhhcuqUfO07Q4I1bBc4PDMNg7gQSw0yPQNQ3D0qwbkXwxbyL4YrIzc8n6k1vuFExQ==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [x64]
-    os: [linux]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-linux-x64-gnu@1.4.0:
     resolution: {integrity: sha512-ORhO42q6+vHmpu9jns2WB3WoBYGLJLJYqtFJLRow0J+WqdGls0W6WTfYIPS6U0/j4JRzkcdH/KEAi1Pa83mcjQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [linux]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-linux-x64-musl@1.2.14:
@@ -14003,21 +13900,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-x64-musl@1.3.4:
-    resolution: {integrity: sha512-8B+ofyQZ7/aCmkqnyMonPr5zKLqMVNczhRGFNtdIuItiwNn8iQWJawMq2E58r7bxD1XEbtRRsULY/eCWwZQ01Q==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [x64]
-    os: [linux]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-linux-x64-musl@1.4.0:
     resolution: {integrity: sha512-7vfFdVAExGFf2Kh9RDJKtID/M/p/BDohXjWXHonANmFu+cPgYqpTFjsm7KgBkKnBo1LYcz4yTn1QISl+W9GGzw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [linux]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-openharmony-arm64@1.2.14:
@@ -14036,21 +13924,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-openharmony-arm64@1.3.4:
-    resolution: {integrity: sha512-TlD0FSZaC7o2B4NCe9V5N11ugTnhzTM9ksj4sgRLvrKosDzjEkvlsTX3ehkw4ZlPv8AADimZZTvJGEa16pfXug==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [arm64]
-    os: [openharmony]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-openharmony-arm64@1.4.0:
     resolution: {integrity: sha512-xR9cPk5OrPYlvVfbnI9VdomeeGweeuVAlcZ+KepplkhRkmG3+ySWW7tAvdPCfH0qXprZUSYUrK5zeGH8/YsyEw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [openharmony]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-wasm32-wasi@1.3.3:
@@ -14064,15 +13943,6 @@ packages:
       '@napi-rs/wasm-runtime': 1.2.6(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)
     optional: true
 
-  /@rolldown/binding-wasm32-wasi@1.3.4:
-    resolution: {integrity: sha512-jwO8P3o53ygo7b5061B7BeaJ1BGv3BKZ6jroFdw/01qWry7Z+qNBlDvulzbTle5s/A0Fc1FRgsTxrke9DvsSbA==}
-    engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
-    cpu: [wasm32]
-    requiresBuild: true
-    dependencies:
-      '@oxc-project/types': 0.160.0
-    optional: true
-
   /@rolldown/binding-wasm32-wasi@1.4.0:
     resolution: {integrity: sha512-Bi7qc/VJz4duyeXTJ1nI0HO/D+maonNcInrCFx3llXWWVJvZWRWpWUPNnGcdmf9X+cZtX0vJaFWC7dVUKFGpvw==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
@@ -14080,7 +13950,6 @@ packages:
     requiresBuild: true
     dependencies:
       '@oxc-project/types': 0.161.0
-    dev: true
     optional: true
 
   /@rolldown/binding-win32-arm64-msvc@1.2.14:
@@ -14099,21 +13968,12 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-win32-arm64-msvc@1.3.4:
-    resolution: {integrity: sha512-8adGMrNtrdzi2WD1ozhYapER59gD8Q/DV6SCKJlyG2HqULPdeQUBvMa33lTsiEYwIqTZUaIU2MmvPp5f1wbtXA==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [arm64]
-    os: [win32]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-win32-arm64-msvc@1.4.0:
     resolution: {integrity: sha512-/MMbq8Mi+juPmbS28EBuGF9ehP3iN2ExyxuZFae8msWHV0bOsxGD4/9GS/awOTy351CakTPUMBWRHFXdKYjFgw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [win32]
     requiresBuild: true
-    dev: true
     optional: true
 
   /@rolldown/binding-win32-x64-msvc@1.2.14:
@@ -14132,24 +13992,15 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-win32-x64-msvc@1.3.4:
-    resolution: {integrity: sha512-rIMjtESdXJCIoOiUTroQ1Y1rjVDZkuUVRUxs3APX2vNv175D7TDWvzdELiIhzGq9cUNUFat+co+PTmPHPqSREg==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [x64]
-    os: [win32]
-    requiresBuild: true
-    optional: true
-
   /@rolldown/binding-win32-x64-msvc@1.4.0:
     resolution: {integrity: sha512-5o9rlhYacTJjg6lmW/FxDNzVUhXja0OIsEZ0eexT5aauCaFlWu4bv5zCt2ZcXq3Wq2C6RWSEHjBemldmwIOj4A==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [win32]
     requiresBuild: true
-    dev: true
     optional: true
 
-  /@rolldown/plugin-babel@0.2.3(@babel/core@8.0.10)(rolldown@1.3.4)(vite@8.3.4):
+  /@rolldown/plugin-babel@0.2.3(@babel/core@8.0.10)(rolldown@1.4.0)(vite@8.3.4):
     resolution: {integrity: sha512-+zEk16yGlz1F9STiRr6uG9hmIXb6nprjLczV/htGptYuLoCuxb+itZ03RKCEeOhBpDDd1NU7qF6x1VLMUp62bw==}
     engines: {node: '>=22.12.0 || ^24.0.0'}
     peerDependencies:
@@ -14168,7 +14019,7 @@ packages:
     dependencies:
       '@babel/core': 8.0.10
       picomatch: 4.0.7
-      rolldown: 1.3.4
+      rolldown: 1.4.0
       vite: 8.3.4(@types/node@20.19.21)
 
   /@rolldown/pluginutils@1.0.0-rc.3:
@@ -16212,7 +16063,7 @@ packages:
       unstorage: 2.0.0-alpha.10
     dev: false
 
-  /agents@0.17.4(@babel/core@8.0.10)(@cloudflare/workers-types@4.20260702.1)(react@19.3.1)(rolldown@1.3.4)(supports-color@10.2.2)(vite@8.3.4)(zod@4.6.7):
+  /agents@0.17.4(@babel/core@8.0.10)(@cloudflare/workers-types@4.20260702.1)(react@19.3.1)(rolldown@1.4.0)(supports-color@10.2.2)(vite@8.3.4)(zod@4.6.7):
     resolution: {integrity: sha512-K6YRbpD3VcwdTOPBlDgI4dILAwkhXo5cdxTlVF0IvUwQEKfMPawmH8E/QMXTN8CPGHqVYgYFACxTyk6nKlK+vg==}
     hasBin: true
     peerDependencies:
@@ -16248,7 +16099,7 @@ packages:
       '@cfworker/json-schema': 4.1.1
       '@cloudflare/codemode': 0.4.3(@modelcontextprotocol/sdk@1.29.0)(zod@4.6.7)
       '@modelcontextprotocol/sdk': 1.29.0(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.7)
-      '@rolldown/plugin-babel': 0.2.3(@babel/core@8.0.10)(rolldown@1.3.4)(vite@8.3.4)
+      '@rolldown/plugin-babel': 0.2.3(@babel/core@8.0.10)(rolldown@1.4.0)(vite@8.3.4)
       cron-schedule: 6.0.0
       esbuild: 0.28.1
       mimetext: 3.0.28
@@ -16269,7 +16120,7 @@ packages:
       - supports-color
     dev: true
 
-  /agents@0.17.4(@babel/core@8.0.10)(@cloudflare/workers-types@5.20260716.1)(react@19.3.1)(rolldown@1.3.4)(supports-color@10.2.2)(vite@8.3.4)(zod@4.6.7):
+  /agents@0.17.4(@babel/core@8.0.10)(@cloudflare/workers-types@5.20260716.1)(react@19.3.1)(rolldown@1.4.0)(supports-color@10.2.2)(vite@8.3.4)(zod@4.6.7):
     resolution: {integrity: sha512-K6YRbpD3VcwdTOPBlDgI4dILAwkhXo5cdxTlVF0IvUwQEKfMPawmH8E/QMXTN8CPGHqVYgYFACxTyk6nKlK+vg==}
     hasBin: true
     peerDependencies:
@@ -16305,7 +16156,7 @@ packages:
       '@cfworker/json-schema': 4.1.1
       '@cloudflare/codemode': 0.4.3(@modelcontextprotocol/sdk@1.29.0)(zod@4.6.7)
       '@modelcontextprotocol/sdk': 1.29.0(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.7)
-      '@rolldown/plugin-babel': 0.2.3(@babel/core@8.0.10)(rolldown@1.3.4)(vite@8.3.4)
+      '@rolldown/plugin-babel': 0.2.3(@babel/core@8.0.10)(rolldown@1.4.0)(vite@8.3.4)
       cron-schedule: 6.0.0
       esbuild: 0.28.1
       mimetext: 3.0.28
@@ -25757,31 +25608,6 @@ packages:
       '@rolldown/binding-win32-arm64-msvc': 1.3.3
       '@rolldown/binding-win32-x64-msvc': 1.3.3
 
-  /rolldown@1.3.4:
-    resolution: {integrity: sha512-p2rq4bfBmF0M6yaR8+A89fbkBQynZI2fxUW4G07eq9kpctAkpo7q5BZ4X4Mo4XZ7HHROu33cX9PeopUFN6u+2Q==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    hasBin: true
-    dependencies:
-      '@oxc-project/types': 0.160.0
-      '@rolldown/pluginutils': 1.0.1
-    optionalDependencies:
-      '@rolldown/binding-android-arm-eabi': 1.3.4
-      '@rolldown/binding-android-arm64': 1.3.4
-      '@rolldown/binding-darwin-arm64': 1.3.4
-      '@rolldown/binding-darwin-x64': 1.3.4
-      '@rolldown/binding-freebsd-x64': 1.3.4
-      '@rolldown/binding-linux-arm-gnueabihf': 1.3.4
-      '@rolldown/binding-linux-arm64-gnu': 1.3.4
-      '@rolldown/binding-linux-arm64-musl': 1.3.4
-      '@rolldown/binding-linux-ppc64-gnu': 1.3.4
-      '@rolldown/binding-linux-s390x-gnu': 1.3.4
-      '@rolldown/binding-linux-x64-gnu': 1.3.4
-      '@rolldown/binding-linux-x64-musl': 1.3.4
-      '@rolldown/binding-openharmony-arm64': 1.3.4
-      '@rolldown/binding-wasm32-wasi': 1.3.4
-      '@rolldown/binding-win32-arm64-msvc': 1.3.4
-      '@rolldown/binding-win32-x64-msvc': 1.3.4
-
   /rolldown@1.4.0:
     resolution: {integrity: sha512-Ta8smLdthVphb6Zmlyv4YisqDiIYDEbBq1YredOKKeZ2BiA20iQNdXH2Ox6k8y0g+sqH3JOu46rvnaU2MmO8nQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -25806,7 +25632,6 @@ packages:
       '@rolldown/binding-wasm32-wasi': 1.4.0
       '@rolldown/binding-win32-arm64-msvc': 1.4.0
       '@rolldown/binding-win32-x64-msvc': 1.4.0
-    dev: true
 
   /rollup@4.67.2:
     resolution: {integrity: sha512-sFZk5BeRUQzkjmuClrJI41BowIP4yv/40d5gM9vtjxVLEt+8JG9FGlBps6cliTP2KhFiw22oqNGo0G9pVpPZlw==}
