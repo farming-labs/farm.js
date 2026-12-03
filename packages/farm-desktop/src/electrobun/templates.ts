@@ -16,19 +16,56 @@ function toImportPath(from: string, to: string): string {
   return relative.startsWith(".") ? relative : `./${relative}`;
 }
 
+/**
+ * Electrobun's entitlements for each `desktop.permissions` key. Electrobun adds them to its own
+ * and writes each sentence into Info.plist under the key in the comment, which macOS shows when
+ * it asks. Without one, macOS refuses that permission without asking.
+ */
+export const ENTITLEMENTS: Readonly<Record<string, readonly string[]>> = {
+  // NSMicrophoneUsageDescription
+  microphone: ["com.apple.security.device.audio-input"],
+  // NSCameraUsageDescription
+  camera: ["com.apple.security.device.camera"],
+  // NSLocationUsageDescription, NSLocationWhenInUseUsageDescription
+  location: [
+    "com.apple.security.personal-information.location",
+    "com.apple.security.personal-information.location-when-in-use",
+  ],
+  // NSSpeechRecognitionUsageDescription
+  speechRecognition: ["com.apple.security.personal-information.speech-recognition"],
+  // NSBluetoothAlwaysUsageDescription
+  bluetooth: ["com.apple.security.device.bluetooth"],
+  // NSContactsUsageDescription
+  contacts: ["com.apple.security.personal-information.contacts"],
+  // NSCalendarsUsageDescription
+  calendars: ["com.apple.security.personal-information.calendars"],
+  // NSRemindersUsageDescription
+  reminders: ["com.apple.security.personal-information.reminders"],
+  // NSPhotoLibraryUsageDescription
+  photos: ["com.apple.security.personal-information.photos-library"],
+  // NSAppleMusicUsageDescription
+  music: ["com.apple.security.personal-information.apple-music-library"],
+  // NSMotionUsageDescription
+  motion: ["com.apple.security.personal-information.motion"],
+  // NSDocumentsFolderUsageDescription
+  documents: ["com.apple.security.files.user-selected.read-write"],
+  // NSDownloadsFolderUsageDescription
+  downloads: ["com.apple.security.files.downloads.read-write"],
+  // NSDesktopFolderUsageDescription
+  desktop: ["com.apple.security.files.desktop.read-write"],
+};
+
 /** `electrobun.config.ts` for the generated shell project. */
 export function createElectrobunConfig(context: DesktopShellContext): string {
   const { desktop } = context;
   const serverSource = toImportPath(context.shellDir, context.serverDir);
-  // A core older than this adapter resolves no permissions: no entitlements, as before.
-  const { microphone, camera } = desktop.permissions ?? {};
-  // Electrobun adds these to its own entitlements and writes each sentence into Info.plist as
-  // NSMicrophoneUsageDescription or NSCameraUsageDescription, which macOS shows when it asks.
-  // Without them, macOS refuses the window's getUserMedia.
-  const entitlements = {
-    ...(microphone ? { "com.apple.security.device.audio-input": microphone } : {}),
-    ...(camera ? { "com.apple.security.device.camera": camera } : {}),
-  };
+  // A core older than this adapter resolves fewer permissions, or none: fewer entitlements, as before.
+  const permissions = (desktop.permissions ?? {}) as Record<string, string | undefined>;
+  const entitlements: Record<string, string> = {};
+  for (const [key, names] of Object.entries(ENTITLEMENTS)) {
+    const sentence = permissions[key];
+    if (sentence) for (const name of names) entitlements[name] = sentence;
+  }
   const config = {
     app: {
       name: desktop.name,
@@ -44,7 +81,7 @@ export function createElectrobunConfig(context: DesktopShellContext): string {
         bundleCEF: false,
         createDmg: false,
         icons: ICONSET_DIR,
-        ...(microphone || camera ? { entitlements } : {}),
+        ...(Object.keys(entitlements).length ? { entitlements } : {}),
       },
       linux: { bundleCEF: false },
       win: { bundleCEF: false },
