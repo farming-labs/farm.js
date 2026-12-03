@@ -310,6 +310,17 @@ page("/install");
     expect(content).not.toContain('"/install"');
   });
 
+  it("keeps page() calls of an app that itself lives under a __tests__ folder", async () => {
+    // Only the path inside the source directory decides, so a fixture app keeps its routes.
+    const root = path.join(tmpDir, "__tests__", "fixture-app");
+    await fs.promises.mkdir(path.join(root, "src"), { recursive: true });
+    await fs.promises.writeFile(path.join(root, "src", "pages.ts"), `page("/why");\n`);
+
+    const outPath = await generateRouteTypes({ root, srcDir: "src" });
+
+    expect(fs.readFileSync(outPath, "utf8")).toContain('"/why"');
+  });
+
   it("types page, layout, metadata, state, and static params from generated routes", async () => {
     const docsDir = path.join(tmpDir, "src", "app", "docs", "[[...slug]]");
     const dashboardDir = path.join(tmpDir, "src", "app", "dashboard");
