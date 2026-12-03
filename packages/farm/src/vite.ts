@@ -2308,12 +2308,14 @@ export function farmPlugin(
     },
 
     async configureServer(viteServer) {
-      // First, so a tunnelled request is checked before Farm's routes and Vite's file serving.
-      viteServer.middlewares.use(
-        createFarmDevPreviewGuard(viteServer, {
+      // At the front of the stack, so a tunnelled request is checked before any plugin's
+      // middleware, Farm's routes, and Vite's file serving.
+      viteServer.middlewares.stack.unshift({
+        route: "",
+        handle: createFarmDevPreviewGuard(viteServer, {
           getSourceRoots: () => getFarmSourceRoots(farmApp?.getConfig() ?? options),
         }),
-      );
+      });
       if (typeof fontImports.configureServer === "function") {
         await fontImports.configureServer.call(this, viteServer);
       }
@@ -6537,17 +6539,21 @@ if (import.meta.hot) {
       return modules;
     },
   };
+  const setUpDevServer = plugin.configureServer as (
+    this: unknown,
+    server: ViteDevServer,
+  ) => Promise<() => void>;
+  // After the app's Vite plugins, so middleware one adds in its configureServer (a dev-only
+  // endpoint, an API mock) answers its paths ahead of Farm's routes, as it would in plain Vite,
+  // instead of Farm answering them with its not-found page.
+  plugin.configureServer = { order: "post", handler: setUpDevServer };
   if (!deferredSetup) return plugin;
 
   // startDevServer opens the port before Farm's setup finishes. Vite awaits configureServer, so
   // this hook returns as soon as the setup has started, leaving gates where Farm's middleware
   // goes; requests wait there until the setup is done.
-  const setUpDevServer = plugin.configureServer as (
-    this: unknown,
-    server: ViteDevServer,
-  ) => Promise<() => void>;
   let deferred = false;
-  plugin.configureServer = function (viteServer: ViteDevServer) {
+  const setUpDeferredDevServer = function (this: unknown, viteServer: ViteDevServer) {
     // Only the first start is deferred: a server Vite restarts finishes setup before it listens.
     if (deferred) {
       deferredGates = undefined;
@@ -6581,6 +6587,7 @@ if (import.meta.hot) {
       viteServer.middlewares.use(post);
     };
   };
+  plugin.configureServer = { order: "post", handler: setUpDeferredDevServer };
   return plugin;
 }
 
