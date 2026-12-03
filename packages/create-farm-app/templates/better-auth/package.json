@@ -14,9 +14,9 @@
   "dependencies": {
     "@farm.js/better-auth": "0.2.3",
     "@farm.js/core": "0.2.3",
-    "@farming-labs/docs": "0.2.157",
-    "@farming-labs/farmjs": "0.2.157",
-    "@farming-labs/theme": "0.2.157",
+    "@farming-labs/docs": "0.2.158",
+    "@farming-labs/farmjs": "0.2.158",
+    "@farming-labs/theme": "0.2.158",
     "@fontsource-variable/geist": "5.3.0",
     "@fontsource-variable/geist-mono": "5.3.0",
     "better-auth": "1.7.14",
