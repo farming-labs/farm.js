@@ -1062,6 +1062,39 @@ export default defineConfig({
 See [Cache and PPR](/docs/cache-ppr) for shell caching, Suspense holes, invalidation, and
 observability events.
 
+## Package import optimization
+
+Some packages export everything from one entry module: `lucide-react` re-exports about 4,800 icon
+modules, `date-fns` and `lodash-es` hundreds of functions. On the RSC pipeline
+(`serverComponents: { mode: "rsc" }`), Farm.js rewrites named imports of such packages in the
+server environments to the module each name comes from, so `import { Zap } from "lucide-react"`
+loads one icon module instead of the barrel. That pipeline runs every package that depends on React
+through Vite, where the barrel otherwise costs seconds on the first request of `farm dev` and is
+parsed again by every build. Islands and classic apps keep imports as written: their server loads
+these packages with Node, where a deep import would load a second copy of the package. The browser
+keeps the package as written too: Vite pre-bundles and tree-shakes it there, and a deep import would
+bypass that.
+
+Farm.js optimizes the packages Next.js optimizes by default (`lucide-react`, `date-fns`, `lodash-es`,
+`ramda`, `@mui/material`, `@mui/icons-material`, `@headlessui/react`, `@heroicons/react/*`,
+`@tabler/icons-react`, `react-icons/*`, `recharts`, `rxjs`, `effect`, ...). Add your own with
+`experimental.optimizePackageImports`, or set it to `false` to keep every import as written:
+
+```ts
+export default defineConfig({
+  experimental: {
+    optimizePackageImports: ["@acme/icons"],
+  },
+});
+```
+
+A package qualifies when its entry is an ES module whose exports are all re-exports, or when it
+declares `sideEffects: false`, so skipping the entry changes nothing. Farm.js leaves a package alone
+when its entry resolves through a condition that differs between the browser and the server
+(`browser`, `node`, `react-server`, ...) or when its barrel starts with `"use client"` or
+`"use server"`, and leaves an import alone when the barrel does not re-export that name, so the
+rewrite never changes which module a name resolves to or which side it runs on.
+
 ## Images
 
 Farm.js optimizes local and allowlisted remote images through the same runtime on development and production deployments.

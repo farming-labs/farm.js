@@ -19,6 +19,7 @@ import { resolveFarmPlatform } from "./desktop/config";
 import { farmDesktopDevGuardPlugin } from "./desktop/dev-guard-plugin";
 import { loadFarmReactPlugin } from "./react-refresh";
 import { resolveDeployOutputPath } from "./config";
+import { farmPackageImportsPlugin, resolveFarmOptimizedPackageImports } from "./package-imports";
 import {
   FARM_RSC_INSTALL_HINT,
   findFarmAppPackageDir,
@@ -239,6 +240,14 @@ export async function createFarmRscViteConfig(
           ]
         : []),
       ...(tailwind ? [tailwind] : []),
+      // Before the RSC plugin reads an app module. Only this pipeline has it: plugin-rsc runs every
+      // package that depends on React through Vite, so the deep module is the one the barrel would
+      // have loaded. Farm's own pipeline lets Node load such packages (lucide-react's `node`
+      // condition is CommonJS), where a deep ES module import would load a second copy.
+      farmPackageImportsPlugin({
+        root,
+        packages: resolveFarmOptimizedPackageImports(config.experimental?.optimizePackageImports),
+      }),
       ...vitePlugins,
       viteRsc.default({ serverHandler: false, entries: FARM_RSC_ENTRIES }),
       ...(typeof createReactPlugin === "function" ? [createReactPlugin()] : []),
