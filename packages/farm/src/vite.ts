@@ -2169,6 +2169,8 @@ export function farmPlugin(
   let openAPIManager: OpenAPIManager | null = null;
   let middlewareManager: MiddlewareManager;
   let refreshRouteDiscovery: ((reason: string) => Promise<void>) | null = null;
+  // Creates the docs runtime again when `file` is the docs config module or one it imports.
+  let refreshFarmDocsConfig: ((file: string) => boolean) | null = null;
   const pendingRouteReloads = new Set<Set<string>>();
   let workflowHandler: ((request: Request) => Promise<Response | null>) | null = null;
   let isBuild = false;
@@ -2835,39 +2837,67 @@ export function farmPlugin(
           },
           href,
         );
+      let farmDocsRuntimeGeneration = 0;
+      const createFarmDocsAdapterHandler = () => {
+        const generation = ++farmDocsRuntimeGeneration;
+        return farmDocsDevRuntime!.createFarmDocsAdapterHandler(farmConfig.docs, {
+          root: farmConfig.root,
+          srcDir: farmConfig.srcDir,
+          clientEntry: "/@farm/client.js",
+          rendererServer: farmConfig.renderer.server,
+          resolveLayoutFonts: resolveDocsLayoutFonts,
+          fontStylesheetHref: "/@farm/fonts.css",
+          globalStylesheetHref: resolveDevGlobalStylesheetHref(farmConfig.root, farmConfig.srcDir),
+          loadModule: async (specifier) => {
+            const resolved = await server.environments.ssr.pluginContainer.resolveId(specifier);
+            if (specifier === farmConfig.docs.adapter?.server && resolved?.id) {
+              // Node loads the adapter itself. Drop the `?v=` version query Vite's SSR
+              // optimizer adds to a dependency's id: Node would read it as part of the path.
+              const file = resolved.id.split("?", 1)[0]!;
+              return import(/* @vite-ignore */ pathToFileURL(file).href);
+            }
+            return loadFarmDevModule(server, resolved?.id ?? specifier);
+          },
+          registerMCPServer: (mcpServer) => {
+            // A runtime that a later edit replaced while it loaded must not list its endpoint
+            // over the current runtime's.
+            if (generation !== farmDocsRuntimeGeneration) return () => {};
+            const dispose = registerFarmMCPServer(mcpServer);
+            docsMCPServerDisposers.add(dispose);
+            return () => {
+              docsMCPServerDisposers.delete(dispose);
+              dispose();
+            };
+          },
+          isPathGuarded: isFarmDocsPathGuarded,
+        });
+      };
+      // The adapter's runtime keeps the docs config module it was created with. When that module
+      // or one it imports (the sidebar's list, say) changes, handleHotUpdate creates it again.
+      let farmDocsAdapterHandler = farmDocsDevRuntime?.hasFarmDocsRuntimeAdapter(farmConfig.docs)
+        ? createFarmDocsAdapterHandler()
+        : undefined;
+      if (farmDocsAdapterHandler) await farmDocsAdapterHandler;
+      const farmDocsConfigModule = farmDocsAdapterHandler
+        ? getFarmDocsAdapterConfigModule(farmConfig.docs)
+        : undefined;
+      if (farmDocsConfigModule) {
+        const configFile = toPosixPath(path.resolve(farmConfig.root, farmDocsConfigModule));
+        refreshFarmDocsConfig = (file) => {
+          if (invalidateFarmDevDependents(server, file, new Set([configFile])).length === 0) {
+            return false;
+          }
+          releaseDocsMCPServers();
+          farmDocsAdapterHandler = createFarmDocsAdapterHandler();
+          // A config saved mid-edit can fail to load. Nothing awaits the runtime until the next
+          // docs request, which reports the error; unobserved, the rejection would end the process.
+          farmDocsAdapterHandler.catch(() => {});
+          return true;
+        };
+      }
       const farmDocsHandler = farmDocsDevRuntime
-        ? farmDocsDevRuntime.hasFarmDocsRuntimeAdapter(farmConfig.docs)
-          ? await farmDocsDevRuntime.createFarmDocsAdapterHandler(farmConfig.docs, {
-              root: farmConfig.root,
-              srcDir: farmConfig.srcDir,
-              clientEntry: "/@farm/client.js",
-              rendererServer: farmConfig.renderer.server,
-              resolveLayoutFonts: resolveDocsLayoutFonts,
-              fontStylesheetHref: "/@farm/fonts.css",
-              globalStylesheetHref: resolveDevGlobalStylesheetHref(
-                farmConfig.root,
-                farmConfig.srcDir,
-              ),
-              loadModule: async (specifier) => {
-                const resolved = await server.environments.ssr.pluginContainer.resolveId(specifier);
-                if (specifier === farmConfig.docs.adapter?.server && resolved?.id) {
-                  // Node loads the adapter itself. Drop the `?v=` version query Vite's SSR
-                  // optimizer adds to a dependency's id: Node would read it as part of the path.
-                  const file = resolved.id.split("?", 1)[0]!;
-                  return import(/* @vite-ignore */ pathToFileURL(file).href);
-                }
-                return loadFarmDevModule(server, resolved?.id ?? specifier);
-              },
-              registerMCPServer: (mcpServer) => {
-                const dispose = registerFarmMCPServer(mcpServer);
-                docsMCPServerDisposers.add(dispose);
-                return () => {
-                  docsMCPServerDisposers.delete(dispose);
-                  dispose();
-                };
-              },
-              isPathGuarded: isFarmDocsPathGuarded,
-            })
+        ? farmDocsAdapterHandler
+          ? (request: Request) => farmDocsAdapterHandler!.then((handle) => handle(request))
           : farmDocsDevRuntime.createFarmDocsHandler(farmConfig.docs, {
               root: farmConfig.root,
               srcDir: farmConfig.srcDir,
@@ -6371,6 +6401,14 @@ if (import.meta.hot) {
         invalidateFarmDevDependents(server, file, apiRouteManager.getSourceFiles()).length > 0
       ) {
         await refreshRouteDiscovery?.(`updated ${file}`);
+      }
+
+      // The docs config module or a module it imports: the next docs request reads the new config.
+      // After the API routes, which can import the same module.
+      if (refreshFarmDocsConfig?.(file)) {
+        logUpdate("PAGE", `updated ${path.basename(file)}`);
+        reloadAfterEdit();
+        return [];
       }
 
       const isolatedHydrationMode = currentFarmConfig?.experimental?.isolatedClientHydration;
