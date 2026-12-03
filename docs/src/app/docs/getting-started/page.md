@@ -10,6 +10,8 @@ Create a Farm.js app, understand the files that matter, and run the development 
 
 Farm.js requires Node.js 22.13 or newer. This is the first Node 22 release that exposes
 the built-in `node:sqlite` module without an experimental command-line flag.
+For production, use Node.js 22.20 or 24.5 or newer: these releases ship OpenSSL 3.5, which
+negotiates post-quantum TLS (`X25519MLKEM768`) by default for HTTPS requests your server makes.
 
 ## Create an app
 
