@@ -91,6 +91,13 @@ export default { entry: "docs", navigation: { sidebar } };
   images: { provider: "none" },
 };`,
   );
+  // An API route that reads the same sidebar module as the docs config.
+  await writeModule(
+    root,
+    "src/app/api/sidebar/route.ts",
+    `import { sidebar } from "../../../sidebar";
+export function GET() { return Response.json(sidebar); }`,
+  );
   await writeModule(
     root,
     "src/app/page.tsx",
@@ -115,6 +122,10 @@ describe("development docs config", () => {
 
     await fs.writeFile(path.join(root, "src/sidebar.ts"), sidebar("After"));
     await expect.poll(readSidebar, { timeout: 10_000 }).toEqual([{ title: "After" }]);
+    // An API route importing the same module serves the edit too.
+    await expect
+      .poll(async () => (await fetch(`${origin}/api/sidebar`)).json(), { timeout: 10_000 })
+      .toEqual([{ title: "After" }]);
 
     // The config module itself.
     await fs.writeFile(
@@ -122,5 +133,22 @@ describe("development docs config", () => {
       `export default { entry: "docs", navigation: { sidebar: [{ title: "Inline" }] } };\n`,
     );
     await expect.poll(readSidebar, { timeout: 10_000 }).toEqual([{ title: "Inline" }]);
+  }, 30_000);
+
+  it("keeps serving after a docs config edit that fails to load", async () => {
+    const { origin, root } = await startDocsAdapterApp();
+    const status = async () => (await fetch(`${origin}/docs/sidebar`)).status;
+    expect(await status()).toBe(200);
+
+    await fs.writeFile(path.join(root, "docs.config.ts"), `throw new Error("mid-edit");\n`);
+    await expect.poll(status, { timeout: 10_000 }).toBe(500);
+
+    await fs.writeFile(
+      path.join(root, "docs.config.ts"),
+      `export default { entry: "docs", navigation: { sidebar: [{ title: "Fixed" }] } };\n`,
+    );
+    await expect
+      .poll(async () => (await fetch(`${origin}/docs/sidebar`)).json(), { timeout: 10_000 })
+      .toEqual([{ title: "Fixed" }]);
   }, 30_000);
 });

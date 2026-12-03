@@ -2833,8 +2833,10 @@ export function farmPlugin(
           },
           href,
         );
-      const createFarmDocsAdapterHandler = () =>
-        farmDocsDevRuntime!.createFarmDocsAdapterHandler(farmConfig.docs, {
+      let farmDocsRuntimeGeneration = 0;
+      const createFarmDocsAdapterHandler = () => {
+        const generation = ++farmDocsRuntimeGeneration;
+        return farmDocsDevRuntime!.createFarmDocsAdapterHandler(farmConfig.docs, {
           root: farmConfig.root,
           srcDir: farmConfig.srcDir,
           clientEntry: "/@farm/client.js",
@@ -2853,6 +2855,9 @@ export function farmPlugin(
             return loadFarmDevModule(server, resolved?.id ?? specifier);
           },
           registerMCPServer: (mcpServer) => {
+            // A runtime that a later edit replaced while it loaded must not list its endpoint
+            // over the current runtime's.
+            if (generation !== farmDocsRuntimeGeneration) return () => {};
             const dispose = registerFarmMCPServer(mcpServer);
             docsMCPServerDisposers.add(dispose);
             return () => {
@@ -2862,6 +2867,7 @@ export function farmPlugin(
           },
           isPathGuarded: isFarmDocsPathGuarded,
         });
+      };
       // The adapter's runtime keeps the docs config module it was created with. When that module
       // or one it imports (the sidebar's list, say) changes, handleHotUpdate creates it again.
       let farmDocsAdapterHandler = farmDocsDevRuntime?.hasFarmDocsRuntimeAdapter(farmConfig.docs)
@@ -2879,6 +2885,9 @@ export function farmPlugin(
           }
           releaseDocsMCPServers();
           farmDocsAdapterHandler = createFarmDocsAdapterHandler();
+          // A config saved mid-edit can fail to load. Nothing awaits the runtime until the next
+          // docs request, which reports the error; unobserved, the rejection would end the process.
+          farmDocsAdapterHandler.catch(() => {});
           return true;
         };
       }
@@ -6381,13 +6390,6 @@ if (import.meta.hot) {
         return [];
       }
 
-      // The docs config module or a module it imports: the next docs request reads the new config.
-      if (refreshFarmDocsConfig?.(file)) {
-        logUpdate("PAGE", `updated ${path.basename(file)}`);
-        reloadAfterEdit();
-        return [];
-      }
-
       // A module API routes import: the router still holds the handlers they loaded with, so
       // load them again against the new code. Vite's own update for the file continues below.
       if (
@@ -6395,6 +6397,14 @@ if (import.meta.hot) {
         invalidateFarmDevDependents(server, file, apiRouteManager.getSourceFiles()).length > 0
       ) {
         await refreshRouteDiscovery?.(`updated ${file}`);
+      }
+
+      // The docs config module or a module it imports: the next docs request reads the new config.
+      // After the API routes, which can import the same module.
+      if (refreshFarmDocsConfig?.(file)) {
+        logUpdate("PAGE", `updated ${path.basename(file)}`);
+        reloadAfterEdit();
+        return [];
       }
 
       const isolatedHydrationMode = currentFarmConfig?.experimental?.isolatedClientHydration;
