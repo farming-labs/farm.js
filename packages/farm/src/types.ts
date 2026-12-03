@@ -315,6 +315,15 @@ export interface FarmConfig {
      */
     optimizedBoundary?: boolean;
     /**
+     * Packages whose named imports Farm rewrites to the modules their entry re-exports, on top of
+     * Farm's default list (lucide-react, date-fns, lodash-es, the icon sets, ...), so a page loads
+     * the icons it renders instead of the package's whole barrel. `false` turns the rewrite off.
+     * Applies to the RSC pipeline (`serverComponents: { mode: "rsc" }`) only.
+     *
+     * @default []
+     */
+    optimizePackageImports?: string[] | false;
+    /**
      * On Vercel, serve the not-found page as a file, with status 404, to a URL no route could
      * answer, as Next.js does, instead of invoking the server function for it. The build renders
      * the page once. Paths the server may answer still reach it: pages, metadata and API routes,
