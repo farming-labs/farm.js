@@ -196,7 +196,7 @@ goroutine, or uses a package that does, fails to build with that setting. `tinyg
 TinyGo's scheduler, which runs goroutines.
 
 TinyGo supports less of Go's standard library and reflection, so some packages don't build. A
-TinyGo build is an LLVM compile and takes longer: 17–40 seconds for the slug route. `farm dev`
+TinyGo build is an LLVM compile and takes longer: 25–40 seconds for the slug route. `farm dev`
 still builds Go routes with Go, so a route that only TinyGo rejects fails in `farm build`, not in
 development.
 [Method and results](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.3/docs/benchmarks/2026-12-01-route-performance-round.md#tinygo).
