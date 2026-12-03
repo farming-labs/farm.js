@@ -902,7 +902,7 @@
     "pg": "^8.20.0",
     "picocolors": "^1.0.0",
     "promise-limit": "2.7.0",
-    "rolldown": "^1.2.7",
+    "rolldown": "~1.2.12",
     "sugar-high": "^0.9.5",
     "supports-color": "^10.2.2",
     "tinyglobby": "^0.2.17",
