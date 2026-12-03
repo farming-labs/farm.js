@@ -71,13 +71,13 @@ router and middleware as a TypeScript handler. Removing the plugin turns this di
 early integration has been tested with the Node server target and Polyroute’s default V8
 WebAssembly runtime.
 
-Rust, Go, and Python route discovery ship in Farm.js `0.2.0`. To use the versions tested together,
-install Farm.js core, the CLI, and Polyroute in your app. Add the Rust target on the machine where
-you build the app.
+Rust, Go, and Python route discovery ships in Farm.js `0.2.0`, and these routes join the generated
+API client in `0.2.1`. To use the versions tested together, install Farm.js core, the CLI, and
+Polyroute in your app. Add the Rust target on the machine where you build the app.
 
 ```sh
-pnpm add --save-exact @farm.js/core@0.2.0
-pnpm add -D --save-exact @farm.js/cli@0.2.0 @farming-labs/polyroute@0.1.0-beta.2
+pnpm add --save-exact @farm.js/core@0.2.1
+pnpm add -D --save-exact @farm.js/cli@0.2.1 @farming-labs/polyroute@0.1.0-beta.2
 rustup target add wasm32-wasip2
 ```
 
@@ -110,10 +110,10 @@ to `src/app/api/stats/route.py`, then `POST` `[1, 2, 3, 4]` to `/api/stats` to g
 `{"count":4,"mean":2.5,"median":2.5}`. componentize-py runs the route’s top-level code once, at
 build time, and snapshots the result.
 
-The generated API client includes these routes. Farm.js can’t read a schema from Rust, Go, or
-Python, so by default the route gets every HTTP method, untyped: a call accepts any `query` and
-`body`, and `data` is `any`. A method the handler doesn’t accept returns the handler’s own
-response, such as a 405.
+From Farm.js `0.2.1`, the generated API client includes these routes. Farm.js can’t read a schema
+from Rust, Go, or Python, so by default the route gets every HTTP method, untyped: a call accepts
+any `query` and `body`, and `data` is `any`. A method the handler doesn’t accept returns the
+handler’s own response, such as a 405.
 
 To type a route, add a TypeScript declaration file beside it: `route.d.rs.ts` for `route.rs`,
 `route.d.go.ts` for `route.go`, or `route.d.py.ts` for `route.py`. Declare each method the handler
