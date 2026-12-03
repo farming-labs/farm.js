@@ -69,6 +69,13 @@ if (process.argv[2] === "--function") {
   process.exit(0);
 }
 
+assert.equal(
+  await readFile(new URL("../.vercel/output/static/robots.txt", import.meta.url), "utf8"),
+  await readFile(new URL("../public/robots.txt", import.meta.url), "utf8"),
+  "/robots.txt must ship as a static file",
+);
+console.log("PASS static /robots.txt");
+
 const functionRoot = fileURLToPath(
   new URL("../.vercel/output/functions/__nitro.func/", import.meta.url),
 );
