@@ -37,7 +37,11 @@ const sidebar = (title: string) =>
  * A docs adapter app whose docs config takes its sidebar from another module, as an app with a
  * long sidebar keeps it in its own file. The adapter answers /docs/sidebar with the config it got.
  */
-async function startDocsAdapterApp(): Promise<{ origin: string; root: string }> {
+async function startDocsAdapterApp(): Promise<{
+  origin: string;
+  root: string;
+  server: ViteDevServer;
+}> {
   const root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "farm-development-docs-config-")),
   );
@@ -110,7 +114,7 @@ export default function Page() { return <main>home</main>; }`,
   await server.listen(await getAvailablePort());
   const address = server.httpServer?.address();
   if (!address || typeof address === "string") throw new Error("Missing dev server address");
-  return { origin: `http://localhost:${address.port}`, root };
+  return { origin: `http://localhost:${address.port}`, root, server };
 }
 
 describe("development docs config", () => {
@@ -136,17 +140,21 @@ describe("development docs config", () => {
   }, 60_000);
 
   it("keeps serving after a docs config edit that fails to load", async () => {
-    const { origin, root } = await startDocsAdapterApp();
+    const { origin, root, server } = await startDocsAdapterApp();
     const status = async () => (await fetch(`${origin}/docs/sidebar`)).status;
     expect(await status()).toBe(200);
 
-    await fs.writeFile(path.join(root, "docs.config.ts"), `throw new Error("mid-edit");\n`);
+    const configFile = path.join(root, "docs.config.ts");
+    await fs.writeFile(configFile, `throw new Error("mid-edit");\n`);
     await expect.poll(status, { timeout: 10_000 }).toBe(500);
 
     await fs.writeFile(
-      path.join(root, "docs.config.ts"),
+      configFile,
       `export default { entry: "docs", navigation: { sidebar: [{ title: "Fixed" }] } };\n`,
     );
+    // The watcher drops a second change to a file within 50 ms of the first, and the error above
+    // can arrive sooner than that, as it does on Linux and Windows.
+    server.watcher.emit("change", configFile);
     await expect
       .poll(async () => (await fetch(`${origin}/docs/sidebar`)).json(), { timeout: 10_000 })
       .toEqual([{ title: "Fixed" }]);
