@@ -785,6 +785,40 @@ html[data-farm-docs-runtime] .omni-item.omni-item-active {
   background: rgb(255 255 255 / 0.04) !important;
   box-shadow: inset 2px 0 0 #ededed !important;
 }
+/* One box draws the selection and slides to the row under the pointer, with the blog contents
+   list's easing. The selected row is its anchor. With the pointer off the list, as when using the
+   arrow keys, it moves at once. Without anchor positioning, the row keeps its own fill and edge. */
+@supports (anchor-name: --farm-omni-selected) {
+  html[data-farm-docs-runtime] .omni-body {
+    position: relative;
+    isolation: isolate;
+  }
+  html[data-farm-docs-runtime] .omni-item.omni-item-active {
+    anchor-name: --farm-omni-selected;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  html[data-farm-docs-runtime] .omni-body:has(.omni-item-active)::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    position-anchor: --farm-omni-selected;
+    top: anchor(top);
+    left: anchor(left);
+    width: anchor-size(width);
+    height: anchor-size(height);
+    background: rgb(255 255 255 / 0.04);
+    box-shadow: inset 2px 0 0 #ededed;
+    pointer-events: none;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html[data-farm-docs-runtime] .omni-body:hover::before {
+    transition:
+      top 220ms cubic-bezier(0.23, 1, 0.32, 1),
+      height 220ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+}
 html[data-farm-docs-runtime] .omni-item::before {
   display: none !important;
 }
