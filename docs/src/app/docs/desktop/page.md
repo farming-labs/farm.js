@@ -168,7 +168,9 @@ the app's Info.plist when the shell is built, so a change applies on the next `f
 or `farm build --desktop`. Windows and Linux builds ignore them.
 
 Screen recording (`getDisplayMedia`) and notifications have no Info.plist key: macOS asks for them
-on first use without one.
+on first use without one. Apple Events (`NSAppleEventsUsageDescription`) and local network access
+(`NSLocalNetworkUsageDescription`) can't be declared: Electrobun 2.0.5 has no way to write them, so
+`permissions` rejects them as unknown.
 
 ## The local guard
 

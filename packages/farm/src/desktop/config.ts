@@ -1,3 +1,4 @@
+import { FARM_DESKTOP_PERMISSIONS } from "./permissions";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
 
@@ -109,23 +110,7 @@ export interface FarmDesktopPermissionsConfig {
   desktop?: string;
 }
 
-/** Every key `desktop.permissions` accepts, in the order configs and docs list them. */
-export const FARM_DESKTOP_PERMISSIONS = [
-  "microphone",
-  "camera",
-  "location",
-  "speechRecognition",
-  "bluetooth",
-  "contacts",
-  "calendars",
-  "reminders",
-  "photos",
-  "music",
-  "motion",
-  "documents",
-  "downloads",
-  "desktop",
-] as const satisfies readonly (keyof FarmDesktopPermissionsConfig)[];
+export { FARM_DESKTOP_PERMISSIONS };
 
 export interface FarmDesktopUserConfig {
   /** Display name of the app. Defaults to the package.json `productName` or `name`. */

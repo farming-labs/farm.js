@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import ts from "typescript";
 import { afterEach, describe, expect, it } from "vitest";
-import type { DesktopShellContext } from "@farm.js/core/desktop";
+import { FARM_DESKTOP_PERMISSIONS, type DesktopShellContext } from "@farm.js/core/desktop";
 import shell, { DEFAULT_ICON, resolveElectrobunCli } from "./index";
 import { ENTITLEMENTS } from "./templates";
 
@@ -105,35 +105,25 @@ describe("@farm.js/desktop/electrobun", () => {
       "com.apple.security.personal-information.speech-recognition": "Takes dictation.",
     });
 
-    // Every permission core accepts (FARM_DESKTOP_PERMISSIONS) has entitlements here, in its order.
-    expect(Object.keys(ENTITLEMENTS)).toEqual([
-      "microphone",
-      "camera",
-      "location",
-      "speechRecognition",
-      "bluetooth",
-      "contacts",
-      "calendars",
-      "reminders",
-      "photos",
-      "music",
-      "motion",
-      "documents",
-      "downloads",
-      "desktop",
-    ]);
+    // The adapter covers exactly the permissions core accepts, in core's order, and every
+    // declared sentence lands on that permission's entitlements and no other's.
+    expect(Object.keys(ENTITLEMENTS)).toEqual([...FARM_DESKTOP_PERMISSIONS]);
     const every = await configOf({
       ...base.desktop,
       permissions: Object.fromEntries(
-        Object.keys(ENTITLEMENTS).map((key) => [key, `Needs ${key}.`]),
+        FARM_DESKTOP_PERMISSIONS.map((key) => [key, `Needs ${key}.`]),
       ),
     });
-    expect(Object.keys(every.build.mac.entitlements)).toHaveLength(
-      Object.values(ENTITLEMENTS).flat().length,
+    expect(every.build.mac.entitlements).toEqual(
+      Object.fromEntries(
+        FARM_DESKTOP_PERMISSIONS.flatMap((key) =>
+          (ENTITLEMENTS[key] ?? []).map((name) => [name, `Needs ${key}.`]),
+        ),
+      ),
     );
-    expect(new Set(Object.values(ENTITLEMENTS).flat()).size).toBe(
-      Object.values(ENTITLEMENTS).flat().length,
-    );
+    const names = Object.values(ENTITLEMENTS).flat();
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.length).toBeGreaterThan(FARM_DESKTOP_PERMISSIONS.length);
 
     // Undeclared, or from a core that resolves no permissions: the config is unchanged.
     const unchanged = (await generated(base))["electrobun.config.ts"];
