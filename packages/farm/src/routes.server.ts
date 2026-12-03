@@ -1,6 +1,10 @@
 import { existsSync, readFileSync } from "fs";
-import { join } from "path";
-import { PROGRAMMATIC_ROUTE_FILE_NAMES, scanProgrammaticPagePaths } from "./routes-shared";
+import { join, relative } from "path";
+import {
+  isTestSourceFile,
+  PROGRAMMATIC_ROUTE_FILE_NAMES,
+  scanProgrammaticPagePaths,
+} from "./routes-shared";
 import type { ProgrammaticRouteManifest } from "./routes";
 
 export interface LoadedProgrammaticRouteManifest {
@@ -74,7 +78,7 @@ async function findProgrammaticRouteSourceFiles(srcRoot: string): Promise<string
 
   try {
     const { glob } = await import("tinyglobby");
-    return await glob("**/*.{ts,tsx,js,jsx}", {
+    const files = await glob("**/*.{ts,tsx,js,jsx}", {
       cwd: srcRoot,
       absolute: true,
       expandDirectories: false,
@@ -87,6 +91,7 @@ async function findProgrammaticRouteSourceFiles(srcRoot: string): Promise<string
         "lib/api.generated.ts",
       ],
     });
+    return files.filter((file) => !isTestSourceFile(relative(srcRoot, file)));
   } catch {
     return [];
   }
