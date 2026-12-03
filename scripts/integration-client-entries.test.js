@@ -13,7 +13,7 @@ const requireFromCore = createRequire(path.join(root, "packages", "farm", "packa
 const clientEntryPackages = ["farm-stripe", "farm-polar", "farm-autumn", "farm-email"];
 
 const serverOnlyModule =
-  /[\\/]node_modules[\\/](?:stripe|@polar-sh[\\/]sdk|autumn-js|standardwebhooks)[\\/]|(?:[\\/]packages[\\/]farm|[\\/]@farm\.js[\\/]core)[\\/]dist[\\/](?:index|integrations)\.mjs$/;
+  /[\\/]node_modules[\\/](?:stripe|@polar-sh[\\/]sdk|autumn-js|standardwebhooks|nodemailer)[\\/]|(?:[\\/]packages[\\/]farm|[\\/]@farm\.js[\\/]core)[\\/]dist[\\/](?:index|integrations)\.mjs$/;
 const nodeBuiltinModule = /^(?:node:|__vite-browser-external)/;
 const secretRead = /process\.env|[A-Z]+_(?:SECRET_KEY|WEBHOOK_SECRET|ACCESS_TOKEN)/;
 

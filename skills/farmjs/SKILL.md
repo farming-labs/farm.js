@@ -419,7 +419,8 @@ farm add integration stripe --ui
 farm add integration jobs-trigger
 ```
 
-Current integration families include AI, Stripe, Autumn, Polar, Resend, Trigger.dev, Inngest,
+Current integration families include AI, Stripe, Autumn, Polar, email (`smtp()` from
+`@farm.js/email/smtp` for any provider, or `resend()`), Trigger.dev, Inngest,
 Unkey, Cloudflare agents, Eve, Auth0, Auth.js, Better Auth, Clerk, Supabase, WorkOS, Convex
 (`@farm.js/convex`, installed with `pnpm add`, not `farm add`), custom integrations, UI
 registries, and ORM-backed data. Auth, billing or email that runs inside Convex is detected from

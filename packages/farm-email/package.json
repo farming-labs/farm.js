@@ -27,6 +27,10 @@
     "./schedule": {
       "types": "./dist/schedule.d.ts",
       "import": "./dist/schedule.js"
+    },
+    "./smtp": {
+      "types": "./dist/smtp.d.ts",
+      "import": "./dist/smtp.js"
     }
   },
   "publishConfig": {
@@ -41,11 +45,15 @@
   "dependencies": {
     "@farm.js/integration-utils": "workspace:*",
     "@react-email/render": "2.0.6",
+    "nodemailer": "10.6.0",
     "resend": "6.10.0"
   },
   "devDependencies": {
     "@farm.js/core": "workspace:*",
-    "@types/react": "19.2.13"
+    "@types/react": "19.2.13",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "smtp-server": "3.21.5"
   },
   "peerDependencies": {
     "@farm.js/core": ">=0.1.78 <0.4.0 || >=0.2.0-beta.0 <0.2.0",
