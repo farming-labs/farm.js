@@ -21,6 +21,14 @@ export const PROGRAMMATIC_ROUTE_FILE_NAMES = [
   "routes.jsx",
 ] as const;
 
+/**
+ * A test file, or a file under `__tests__`, by its path inside the source directory. Tests run
+ * under a test runner and never in the app, so a `page()` call in one declares no route.
+ */
+export function isTestSourceFile(file: string): boolean {
+  return /(?:^|[\\/])__tests__[\\/]|\.(?:test|spec)\.[^./\\]+$/.test(file);
+}
+
 export interface ProgrammaticRouteSearchClientOptions {
   stripDefaults?: boolean | readonly string[];
   preserve?: readonly string[];

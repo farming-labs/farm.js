@@ -84,6 +84,7 @@ import { _runWithMiddlewareContext, _runWithMiddlewareData } from "./middleware/
 import { generateFarmTypeArtifacts, type GenerateFarmTypeArtifactsOptions } from "./type-artifacts";
 import {
   isProgrammaticRoutesFileName,
+  isTestSourceFile,
   parseProgrammaticRouteModuleId,
   scanProgrammaticPagePaths,
 } from "./routes-shared";
@@ -1540,7 +1541,8 @@ function isPotentialProgrammaticRouteSourceFile(
     !/\.d(\.[^./]+)?\.ts$/.test(normalizedFile) &&
     !normalizedFile.endsWith("/farm-routes.d.ts") &&
     !normalizedFile.endsWith("/farm-env.d.ts") &&
-    !normalizedFile.endsWith("/lib/api.generated.ts")
+    !normalizedFile.endsWith("/lib/api.generated.ts") &&
+    !isTestSourceFile(normalizedFile.slice(srcDirSlug.length))
   );
 }
 

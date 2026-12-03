@@ -290,6 +290,26 @@ export const ProductRoute = createRoute("/products/[id]", {
     expect(content).toContain('"/products/[id]"');
   });
 
+  it("leaves page() calls in test files out of the route types", async () => {
+    // A test helper named `page` is an ordinary function: tests never run in the app.
+    const helper = `
+const page = (slug: string) => slug;
+page("why");
+page("/install");
+`;
+    await fs.promises.mkdir(path.join(tmpDir, "src", "__tests__"), { recursive: true });
+    await fs.promises.writeFile(path.join(tmpDir, "src", "docs-shape.test.ts"), helper);
+    await fs.promises.writeFile(path.join(tmpDir, "src", "docs-shape.spec.tsx"), helper);
+    await fs.promises.writeFile(path.join(tmpDir, "src", "__tests__", "helpers.ts"), helper);
+
+    const outPath = await generateRouteTypes({ root: tmpDir, srcDir: "src" });
+    const content = fs.readFileSync(outPath, "utf8");
+
+    expect(content).toContain('"/about"');
+    expect(content).not.toContain('"/why"');
+    expect(content).not.toContain('"/install"');
+  });
+
   it("types page, layout, metadata, state, and static params from generated routes", async () => {
     const docsDir = path.join(tmpDir, "src", "app", "docs", "[[...slug]]");
     const dashboardDir = path.join(tmpDir, "src", "app", "dashboard");
