@@ -64,6 +64,44 @@ describe("@farm.js/desktop/electrobun", () => {
     });
   });
 
+  it("declares desktop.permissions as the macOS entitlements Electrobun maps to usage strings", async () => {
+    const base = context("/app");
+    const configOf = async (desktop: DesktopShellContext["desktop"]) => {
+      const source = (await generated({ ...base, desktop }))["electrobun.config.ts"];
+      return JSON.parse(source.slice(source.indexOf("{"), source.lastIndexOf("}") + 1));
+    };
+
+    const both = await configOf({
+      ...base.desktop,
+      permissions: { microphone: "Notes records voice memos.", camera: 'Scans "receipts".' },
+    });
+    expect(both.build.mac).toEqual({
+      bundleCEF: false,
+      createDmg: false,
+      icons: "icon.iconset",
+      entitlements: {
+        "com.apple.security.device.audio-input": "Notes records voice memos.",
+        "com.apple.security.device.camera": 'Scans "receipts".',
+      },
+    });
+
+    const microphone = await configOf({
+      ...base.desktop,
+      permissions: { microphone: "Notes records voice memos." },
+    });
+    expect(microphone.build.mac.entitlements).toEqual({
+      "com.apple.security.device.audio-input": "Notes records voice memos.",
+    });
+
+    // Undeclared, or from a core that resolves no permissions: the config is unchanged.
+    const unchanged = (await generated(base))["electrobun.config.ts"];
+    expect(unchanged).not.toContain("entitlements");
+    const empty = (await generated({ ...base, desktop: { ...base.desktop, permissions: {} } }))[
+      "electrobun.config.ts"
+    ];
+    expect(empty).toBe(unchanged);
+  });
+
   it("starts the server through start() and opens the window at the handshake", async () => {
     const files = await generated(context("/app", { basePath: "/notes" }));
     const main = files["main.ts"];

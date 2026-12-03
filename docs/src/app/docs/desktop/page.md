@@ -40,17 +40,19 @@ export default defineConfig({
 pnpm add -D @farm.js/desktop electrobun
 ```
 
-| Option               | Default                              | Notes                                                              |
-| -------------------- | ------------------------------------ | ------------------------------------------------------------------ |
-| `name`               | package.json `productName` or `name` | Display name                                                       |
-| `id`                 | `local.farm.<name>`                  | Reverse-DNS identifier. The OS keys the app's data directory on it |
-| `version`            | package.json `version`               |                                                                    |
-| `icon`               | the Farm.js icon                     | Square PNG relative to the app root; 1024×1024 recommended         |
-| `window.width`       | `1024`                               | Points                                                             |
-| `window.height`      | `768`                                | Points                                                             |
-| `window.title`       | `name`                               |                                                                    |
-| `window.hideOnClose` | `false`                              | Closing the window hides it and the app keeps running (see below)  |
-| `shell`              | `"electrobun"`                       | Resolves to `@farm.js/desktop/<shell>`, or a package name          |
+| Option                   | Default                              | Notes                                                              |
+| ------------------------ | ------------------------------------ | ------------------------------------------------------------------ |
+| `name`                   | package.json `productName` or `name` | Display name                                                       |
+| `id`                     | `local.farm.<name>`                  | Reverse-DNS identifier. The OS keys the app's data directory on it |
+| `version`                | package.json `version`               |                                                                    |
+| `icon`                   | the Farm.js icon                     | Square PNG relative to the app root; 1024×1024 recommended         |
+| `window.width`           | `1024`                               | Points                                                             |
+| `window.height`          | `768`                                | Points                                                             |
+| `window.title`           | `name`                               |                                                                    |
+| `window.hideOnClose`     | `false`                              | Closing the window hides it and the app keeps running (see below)  |
+| `permissions.microphone` | none                                 | macOS only: the sentence shown when the window asks (see below)    |
+| `permissions.camera`     | none                                 | macOS only: the sentence shown when the window asks (see below)    |
+| `shell`                  | `"electrobun"`                       | Resolves to `@farm.js/desktop/<shell>`, or a package name          |
 
 A web build checks a static block's shape and otherwise ignores it: Farm.js removes `desktop` from
 the config module a server bundle imports, so the output is byte-identical to the same app without
@@ -113,6 +115,40 @@ time, so `platform() === "desktop"` branches fold away.
 `appDataDir()` is server-only. Never write next to the app's code: a packaged app is read-only and
 signed.
 
+## Microphone and camera
+
+macOS lets the window use the microphone or camera only when the app declares it, with a sentence
+that says why. Declare each device under `permissions`; the value is that sentence:
+
+**farm.config.ts**
+
+```ts
+export default defineConfig({
+  desktop: {
+    name: "Notes",
+    id: "com.example.notes",
+    permissions: {
+      microphone: "Notes records voice memos.",
+      camera: "Notes scans whiteboards into a note.",
+    },
+  },
+});
+```
+
+The page then uses the web APIs as it would in a browser:
+
+```ts
+const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+const recorder = new MediaRecorder(stream);
+recorder.start();
+```
+
+Without `permissions.microphone`, macOS refuses `getUserMedia({ audio: true })`, and the same goes
+for `camera` and `{ video: true }`. Each value must be a non-empty string. On macOS the sentences
+go into the app's Info.plist (`NSMicrophoneUsageDescription`, `NSCameraUsageDescription`) when the
+shell is built, so a change applies on the next `farm dev --desktop` or `farm build --desktop`.
+Windows and Linux builds ignore them.
+
 ## The local guard
 
 Any local process and any page in the user's browser can reach `127.0.0.1`, so desktop builds and
@@ -173,6 +209,10 @@ Bun, and uses the system WebView (WKWebView on macOS), so no Chromium ships with
 - Quitting the app drains requests and runs Farm.js's shutdown hooks before the process exits.
 - The window is sandboxed: page scripts and frames get no Electrobun RPC bridge.
 - `desktop.icon` (or the Farm.js icon) becomes the app's `AppIcon.icns` on macOS.
+- `desktop.permissions` becomes `build.mac.entitlements` (`com.apple.security.device.audio-input`
+  and `com.apple.security.device.camera`), which Electrobun writes into Info.plist. When the page
+  asks for a device, the user sees Electrobun's Allow/Block dialog and, the first time, macOS's
+  prompt with the app's sentence.
 - Known limit: the first launch after an install or update leaves Electrobun's hidden unpacking
   process running until logout. Later launches don't.
 
