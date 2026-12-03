@@ -2045,6 +2045,19 @@ function getFarmCoreFile(): string {
   return typeof __filename === "string" ? __filename : fileURLToPath(import.meta.url);
 }
 
+/** The directory holding the modules of that install (`dist` built, `src` from source), with a `/`. */
+let farmCoreModuleDirectory: string | undefined;
+
+/**
+ * Whether `id` is a module of the `@farm.js/core` install this code runs from. An app in a
+ * workspace links the package, so Vite resolves its modules to a path without a `node_modules`
+ * segment and transforms them as it would app source; they are a dependency's output all the same.
+ */
+function isFarmCoreModule(id: string): boolean {
+  farmCoreModuleDirectory ??= `${toPosixPath(path.dirname(getFarmCoreFile()))}/`;
+  return toPosixPath(id.split("?", 1)[0]!).startsWith(farmCoreModuleDirectory);
+}
+
 // `@/` imports an app alias must answer to stand in for Farm's own `@`: shallow and nested paths,
 // with and without an extension, and a directory no app would alias by name.
 const FARM_SOURCE_ALIAS_PROBES = [
@@ -5688,11 +5701,13 @@ export { manifest };
       const actionConfig = (farmApp?.getConfig() ?? options) as FarmVitePluginOptions;
       // Islands mode: a server module's imports of package client components point at their
       // client references, so they render as islands, as RSC renders them as client references.
+      // Farm's own runtime modules are a dependency's, as an installed copy's are: a linked copy
+      // would otherwise have each of its chunks parsed by these analyses on the first render.
       let rewrotePackageImports = false;
       if (
         resolveFarmServerComponentsMode(readFarmServerComponentsConfig(actionConfig)) ===
           "islands" &&
-        (!id.includes("/node_modules/") ||
+        ((!id.includes("/node_modules/") && !isFarmCoreModule(id)) ||
           (transformOptions?.ssr === true && farmReactServerFiles.has(id.split("?", 1)[0]!))) &&
         !id.startsWith("\0") &&
         /\.[cm]?[jt]sx?(?:$|\?)/.test(id) &&
