@@ -331,11 +331,35 @@ export interface FarmConfig {
      * @default false
      */
     staticNotFound?: boolean;
+    /**
+     * Prerender pages that set no rendering mode when their build-time render reads no request
+     * state, as Next.js does. A page qualifies when it exports no `ssg`, `revalidate`,
+     * `experimental_ppr`, rendering directive, or `dynamic` other than `"auto"`, lists its params
+     * if it has dynamic segments, names no request API in its source, and no middleware,
+     * redirect, rewrite, i18n, route context, server plugin, route rule or runtime control
+     * applies to its path. The build then renders it once:
+     *
+     * - A render that reads headers or cookies (directly, or through an auth helper, the server
+     *   `api` client or an integration client), answers an error status, throws, or gets
+     *   middleware data keeps the page server-handled. The build logs why.
+     * - Any other render is written as a file and served like a `force-static` page. Data the
+     *   render fetched stays as built until the next deploy: export `revalidate` or
+     *   `dynamic = "force-dynamic"` for a page that must stay fresh.
+     *
+     * `"analyze"` runs the same renders, writes no new files, and prints which pages would become
+     * static. Development is unchanged. In RSC mode the option does nothing.
+     *
+     * @experimental
+     * @default "off"
+     */
+    staticPages?: FarmStaticPagesMode;
   };
   vite?: any;
 }
 
 export type FarmIsolatedClientHydrationMode = "off" | "analyze" | "enabled";
+
+export type FarmStaticPagesMode = "off" | "analyze" | "enabled";
 
 /**
  * Middleware data available in page components
@@ -862,6 +886,11 @@ export interface SSGCollectionResult {
   ssg: SSGPage[];
   /** Routes that will be server-rendered on each request */
   ssr: string[];
+  /**
+   * experimental.staticPages: pages among `ssr` that the build may prerender, one entry per URL.
+   * Present only when the build asked for them.
+   */
+  staticCandidates?: SSGPage[];
 }
 
 /** Crawler directives for a robots `<meta>` tag. Unset fields are omitted. */

@@ -250,6 +250,11 @@ import {
   type FarmVercelStaticNotFoundInput,
 } from "./vercel-not-found";
 import {
+  FARM_STATIC_PAGE_REFUSAL_TYPE,
+  getFarmStaticPageRefusal,
+  resolveFarmStaticPagesMode,
+} from "./static-pages";
+import {
   buildFarmVercelRoutes,
   createFarmVercelCanonicalSlashRoutes,
   createFarmVercelMarkdownRoutes,
@@ -8056,6 +8061,10 @@ function generateVirtualEntryCode(
   // experimental.staticNotFound: the build renders the not-found page once for Vercel to serve.
   const farmStaticNotFoundBuild =
     preset === "vercel" && config.experimental?.staticNotFound === true && !farmRendererDisabled;
+  // experimental.staticPages: the build prerenders pages that set no rendering mode, and the
+  // server tells it which renders read request state. Off, the server carries none of it.
+  const farmStaticPagesBuild =
+    resolveFarmStaticPagesMode(config.experimental?.staticPages) !== "off" && !farmRendererDisabled;
   // Pages whose search.preserve Farm links honor; none leaves the runtime and documents unchanged.
   const searchPreserveRoutes = pageRoutes.flatMap((route) =>
     route.searchPreserve ? [route.searchPreserve] : [],
@@ -9198,6 +9207,15 @@ function createFarmStaticNotFoundRefusal(reason) {
     headers: { "Content-Type": ${JSON.stringify(FARM_STATIC_NOT_FOUND_REFUSAL_TYPE)} },
   });
 }`
+      : ""
+  }${
+    farmStaticPagesBuild
+      ? `
+
+// experimental.staticPages: set while the build prerenders, never for a visitor. Read once: Nitro's
+// prerender worker sets the variable before it loads the server.
+const farmStaticPagesPrerendering =
+  typeof process !== "undefined" && process.env?.${FARM_PRERENDER_ENV} === "1";`
       : ""
   }
 ${nativeMCP.registerSource}
@@ -13442,7 +13460,32 @@ ${
           hasConfiguredRouteContext ||
           middlewareData?.size ||
           middlewareContext?.size
-        );
+        );${
+          farmStaticPagesBuild
+            ? `
+        // experimental.staticPages: the build prerenders a page that sets no rendering mode (any
+        // prerendered page without static config is one) and writes it only if this render read
+        // nothing of the request. Otherwise it answers why, in a type only the build reads.
+        if (farmStaticPagesPrerendering && !resolveRouteRenderingView(route).ssg) {
+          const farmStaticPageRefusal = pageStatus >= 400
+            ? "it answered " + pageStatus
+            : renderReadRequest
+              ? "the render read the request's headers or cookies"
+              : renderReadCookies()
+                ? "the render read cookies through a helper, such as an auth or api client"
+                : middlewareData?.size || middlewareContext?.size
+                  ? "middleware passed it data"
+                  : hasConfiguredRouteContext
+                    ? "the app defines a route context"
+                    : "";
+          if (farmStaticPageRefusal) {
+            return new Response(farmStaticPageRefusal, {
+              headers: { "Content-Type": ${JSON.stringify(FARM_STATIC_PAGE_REFUSAL_TYPE)} },
+            });
+          }
+        }`
+            : ""
+        }
         if (farmRouteRuleCached && (renderedPage.stream || hasRequestScopedRender)) {
           // The route rule's cache refuses a private page: say why it renders on every request.
           emitFarmEvent({
@@ -14663,6 +14706,46 @@ function prerenderWouldChangePageUrl(pathname: string): boolean {
   }
 }
 
+// Code-point order, so the build log reads the same whatever the machine's locale.
+const comparePathnames = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * experimental.staticPages: what the build did with the pages that set no rendering mode.
+ * "enabled" logged each page it kept on the server as it went; "analyze" lists every verdict here.
+ */
+function reportFarmStaticPages(
+  mode: "analyze" | "enabled",
+  candidates: readonly string[],
+  verdicts: ReadonlyMap<string, string | null>,
+  bypasses: ReadonlyArray<{ pathname: string; reason: string }>,
+): void {
+  const written = candidates.filter((pathname) => verdicts.get(pathname) === null);
+  if (mode === "enabled") {
+    if (written.length > 0) {
+      logger.info(
+        `📄 Prerendered ${written.length} page(s) that read no request state (experimental.staticPages)`,
+      );
+    }
+    return;
+  }
+  const kept = [
+    ...bypasses,
+    ...candidates.flatMap((pathname) => {
+      const reason = verdicts.get(pathname);
+      return reason ? [{ pathname, reason }] : [];
+    }),
+  ].sort((a, b) => comparePathnames(a.pathname, b.pathname));
+  written.sort(comparePathnames);
+  const lines = [
+    `experimental.staticPages ("analyze") wrote no files. With "enabled":`,
+    `  ${written.length} page(s) would be written as files${written.length ? ":" : ""}`,
+    ...written.map((pathname) => `    ${pathname}`),
+    `  ${kept.length} page(s) would stay server-handled${kept.length ? ":" : ""}`,
+    ...kept.map(({ pathname, reason }) => `    ${pathname} (${reason})`),
+  ];
+  logger.info(lines.join("\n"));
+}
+
 function getPhysicalPrerenderBypassReason(options: {
   config: ResolvedFarmConfig;
   middlewareRoutes: readonly UniversalMiddlewareRoute[];
@@ -14670,6 +14753,11 @@ function getPhysicalPrerenderBypassReason(options: {
   redirectSources: readonly string[];
   rewriteSources: readonly string[];
   pathname: string;
+  /**
+   * experimental.staticPages: the page sets no rendering mode, which the runtime manifest records
+   * as dynamic, and its build-time render decides instead.
+   */
+  renderingDecidedByBuild?: boolean;
 }): string | undefined {
   const {
     config,
@@ -14678,6 +14766,7 @@ function getPhysicalPrerenderBypassReason(options: {
     redirectSources,
     rewriteSources,
     pathname,
+    renderingDecidedByBuild,
   } = options;
   if (prerenderWouldChangePageUrl(pathname)) return "an escaped character in its URL";
   if (config.i18n.enabled) return "request-sensitive i18n";
@@ -14693,7 +14782,9 @@ function getPhysicalPrerenderBypassReason(options: {
   if (farmServerRuntimePluginsMayHandlePath(config, pathname)) return "server runtime plugin";
 
   const manifestEntry = getManifestPageEntry(routeRuntimeManifest, pathname);
-  if (manifestEntry?.rendering === "dynamic") return "dynamic runtime manifest";
+  if (manifestEntry?.rendering === "dynamic" && !renderingDecidedByBuild) {
+    return "dynamic runtime manifest";
+  }
   if (
     manifestEntry &&
     (manifestEntry.runtime !== "auto" ||
@@ -15108,7 +15199,12 @@ async function buildNitroUniversal(
   logger.info(`📦 SSR entry file: ${ssrEntryFile}`);
   logger.info(`📦 Preset: ${preset}`);
 
-  const ssgCollectionPromise = routeManager.collectSSGPages();
+  const staticPagesMode = isFarmRendererDisabled(config.renderer)
+    ? "off"
+    : resolveFarmStaticPagesMode(config.experimental?.staticPages);
+  const ssgCollectionPromise = routeManager.collectSSGPages(
+    staticPagesMode === "off" ? {} : { staticCandidates: true },
+  );
   const middlewareRoutesPromise = discoverMiddlewareRoutes(getFarmAppDirectories(config));
   // Resolved config callbacks close over already-loaded arrays, so this does
   // not re-run user discovery or fetch mutable external configuration.
@@ -15117,7 +15213,7 @@ async function buildNitroUniversal(
   const farmWorkflows = await prepareFarmWorkflowsForNitro(config);
   const farmCron = await prepareFarmCronForNitro(config);
   const [
-    { ssg: ssgPages },
+    { ssg: ssgPages, staticCandidates: staticPageCandidates = [] },
     middlewareRoutes,
     [configuredRedirects, configuredRewrites],
     docsPrerenderPages,
@@ -15137,7 +15233,7 @@ async function buildNitroUniversal(
   // Each middleware file's own literal `config.matcher`: a page none of them can match still
   // prerenders.
   const middlewareRoutesWithConfig =
-    ssgPages.length > 0 || docsPrerenderPages.length > 0
+    ssgPages.length > 0 || docsPrerenderPages.length > 0 || staticPageCandidates.length > 0
       ? await Promise.all(
           middlewareRoutes.map(async (route) => ({
             ...route,
@@ -15208,6 +15304,35 @@ async function buildNitroUniversal(
   }
   for (const skipped of skippedPrerenderRoutes) {
     logger.info(`↪ Keeping SSG route ${skipped.pathname} server-handled (${skipped.reason})`);
+  }
+  // experimental.staticPages: pages that set no rendering mode join the prerender list when no
+  // middleware, redirect, rewrite or runtime control applies to their path. Their build-time
+  // render then decides (see the prerender:generate hook). Any middleware counts, edge
+  // middleware included: the page asked for nothing, so the build doesn't guess.
+  const staticPageCandidatePaths: string[] = [];
+  const staticPageBypasses: Array<{ pathname: string; reason: string }> = [];
+  for (const page of staticPageCandidates) {
+    if (prerenderRoutes.includes(page.urlPath)) continue;
+    const reason = getPhysicalPrerenderBypassReason({
+      config,
+      middlewareRoutes: middlewareRoutesWithConfig,
+      routeRuntimeManifest,
+      redirectSources,
+      rewriteSources,
+      pathname: page.urlPath,
+      renderingDecidedByBuild: true,
+    });
+    if (reason) {
+      staticPageBypasses.push({ pathname: page.urlPath, reason });
+      continue;
+    }
+    addPrerenderRoute(page.urlPath);
+    staticPageCandidatePaths.push(page.urlPath);
+  }
+  if (staticPagesMode === "enabled") {
+    for (const bypass of staticPageBypasses) {
+      logger.info(`↪ Keeping ${bypass.pathname} server-handled (${bypass.reason})`);
+    }
   }
   const staticNotFoundPlan = await resolveFarmStaticNotFoundPlan({
     config,
@@ -16052,14 +16177,44 @@ function toFarmNodeResponse(request, response) {
   // other server-handled page has, so each request gets the page's own response.
   const prerenderPagePaths = new Set(prerenderRoutes.map(toPrerenderPublicPath));
   let skippedNonHtmlPrerenderRoute = false;
-  nitroInstance.hooks.hook("prerender:generate", (route) => {
-    if (route.error || !prerenderPagePaths.has(route.route)) return;
-    if (route.contentType?.toLowerCase().includes("html")) return;
+  const keepPrerenderRouteServerHandled = (route: { route: string; skip?: boolean }) => {
     route.skip = true;
     skippedNonHtmlPrerenderRoute = true;
     const configuredRule = configuredNitroRouteRules[route.route];
     if (configuredRule) nitroInstance.options.routeRules[route.route] = configuredRule;
     else delete nitroInstance.options.routeRules[route.route];
+  };
+  // experimental.staticPages: a candidate is written only if its render read no request state.
+  // Any other answer, a failed render included, keeps it server-handled without failing the
+  // build: the page asked for nothing. "analyze" keeps every candidate on the server and reports.
+  const staticPageCandidatePublicPaths = new Map(
+    staticPageCandidatePaths.map((pathname) => [toPrerenderPublicPath(pathname), pathname]),
+  );
+  const staticPageVerdicts = new Map<string, string | null>();
+  if (staticPageCandidatePublicPaths.size > 0) {
+    nitroInstance.hooks.hook("prerender:generate", (route) => {
+      const pathname = staticPageCandidatePublicPaths.get(route.route);
+      if (pathname === undefined) return;
+      const refusal = getFarmStaticPageRefusal(route);
+      staticPageVerdicts.set(pathname, refusal);
+      if (route.error) {
+        route.error = undefined;
+        if (staticPagesMode === "enabled") {
+          logger.warn(
+            `↪ Keeping ${pathname} server-handled: ${refusal}. Fix the page, or export ` +
+              `\`dynamic = "force-dynamic"\` to render it on each request.`,
+          );
+        }
+      } else if (refusal && staticPagesMode === "enabled") {
+        logger.info(`↪ Keeping ${pathname} server-handled (${refusal})`);
+      }
+      if (refusal || staticPagesMode === "analyze") keepPrerenderRouteServerHandled(route);
+    });
+  }
+  nitroInstance.hooks.hook("prerender:generate", (route) => {
+    if (route.error || route.skip || !prerenderPagePaths.has(route.route)) return;
+    if (route.contentType?.toLowerCase().includes("html")) return;
+    keepPrerenderRouteServerHandled(route);
     logger.info(`↪ Keeping SSG route ${route.route} server-handled (it does not render HTML)`);
   });
   nitroInstance.hooks.hook("prerender:done", () => {
@@ -16265,8 +16420,15 @@ function toFarmNodeResponse(request, response) {
     });
   }
   if (prerenderRoutes.length > 0 || staticNotFoundPrerenderPath) {
-    if (prerenderRoutes.length > 0) {
-      logger.info(`📄 Pre-rendering ${prerenderRoutes.length} SSG page(s)`);
+    const ssgPageCount = prerenderRoutes.length - staticPageCandidatePaths.length;
+    if (ssgPageCount > 0) {
+      logger.info(`📄 Pre-rendering ${ssgPageCount} SSG page(s)`);
+    }
+    if (staticPageCandidatePaths.length > 0) {
+      logger.info(
+        `📄 Rendering ${staticPageCandidatePaths.length} page(s) that set no rendering mode ` +
+          `(experimental.staticPages: "${staticPagesMode}")`,
+      );
     }
     // Nitro's prerender worker copies this environment, so built-in analytics
     // doesn't report the build's own page requests as traffic.
@@ -16278,6 +16440,14 @@ function toFarmNodeResponse(request, response) {
       if (previousPrerender === undefined) delete process.env[FARM_PRERENDER_ENV];
       else process.env[FARM_PRERENDER_ENV] = previousPrerender;
     }
+  }
+  if (staticPagesMode !== "off") {
+    reportFarmStaticPages(
+      staticPagesMode,
+      staticPageCandidatePaths,
+      staticPageVerdicts,
+      staticPageBypasses,
+    );
   }
   const sharpRuntimeStagePromise =
     imageRuntime === "node"
@@ -16430,7 +16600,14 @@ function toFarmNodeResponse(request, response) {
         middlewareRoutes: edgeMiddlewareRoutes,
         guardedPages: edgeGuardedPrerenderRoutes,
       },
-      prerenderRoutes.map(toPrerenderPublicPath),
+      // A candidate page the build kept on the server has no file to redirect to or negotiate.
+      prerenderRoutes
+        .filter(
+          (pathname) =>
+            !staticPageVerdicts.has(pathname) ||
+            (staticPagesMode === "enabled" && staticPageVerdicts.get(pathname) === null),
+        )
+        .map(toPrerenderPublicPath),
       staticNotFoundRoutes,
     );
   }

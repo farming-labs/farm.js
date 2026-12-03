@@ -2138,7 +2138,12 @@ export class RouteManager {
    * Returns all pages marked with `export const ssg = true` along with
    * their pre-computed paths (for dynamic routes using getStaticPaths)
    */
-  async collectSSGPages(): Promise<SSGCollectionResult> {
+  async collectSSGPages(
+    options: {
+      /** experimental.staticPages: also list pages the build may prerender. */
+      staticCandidates?: boolean;
+    } = {},
+  ): Promise<SSGCollectionResult> {
     const routes = Array.from(this.routes.values()).map((entry) => ({
       path: entry.pattern,
       filePath: entry.modulePath,
@@ -2151,6 +2156,9 @@ export class RouteManager {
     const result = await collectSSGPages(routes, (filePath) => this.loadRouteModule(filePath), {
       suggestStaticRendering: shouldSuggestStaticRenderingForI18n(i18n),
       ...(docsAdapterRoutes ? { docsAdapterRoutes } : {}),
+      // A localized URL's render depends on the locale the request resolves, so i18n apps keep
+      // every page that asks for nothing on the server.
+      ...(options.staticCandidates && !i18n ? { staticCandidates: true } : {}),
     });
     if (!i18n) {
       return result;
