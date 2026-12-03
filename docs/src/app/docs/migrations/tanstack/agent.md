@@ -7,6 +7,29 @@ Router feature to its Farm.js file convention, import path, and status. Do the m
 this document: do not run `farm migrate`. The procedure was verified by migrating the official
 starter (`@tanstack/react-start` 1.169.2, created with `@tanstack/cli create`) to Farm.js 0.1.14.
 
+## Migration goals and current capabilities
+
+Read the [TanStack Start migration rationale](/docs/migrations/tanstack#why-move-from-tanstack-start).
+Farm.js's case is a shared contract for typed endpoints, service integrations, diagnostics, plugins,
+and agent access alongside React and Vite. Keep TanStack Query where it owns application data;
+do not introduce a second cache without deciding which one owns each read.
+
+The [performance section](/docs/migrations/tanstack#performance-evidence) is a historical SSR
+fixture, not an HMR, browser, or application benchmark. Measure the migrated app separately.
+The [DX and AX overview](/docs/migrations#what-you-gain-with-farmjs) lists current capabilities,
+including Markdown/discovery, explicit MCP tools, experimental WebMCP, and durable agent runtimes.
+Add only what the application's requirements call for, after preserving existing behavior.
+
+The procedure below records its original validation version. Check installed packages against
+the current [rendering guide](/docs/server-rendering#react-server-components) before applying
+experimental server-function setup. A shared function name is not a compatibility guarantee.
+
+Core agent readiness is part of `@farm.js/core`: Markdown mirrors, page discovery, capability
+manifests, and the default read-only MCP server. Check the
+[core defaults and limits](/docs/migrations#agent-native-at-the-core) for the selected rendering
+mode. Callable API tools, experimental WebMCP, and durable agent execution remain explicit,
+separately configured extensions.
+
 ## Task contract
 
 - Keep the TanStack app runnable until Farm.js passes dev, build, start, and type-check. Work on a
