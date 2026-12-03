@@ -77,7 +77,7 @@ Polyroute in your app. Add the Rust target on the machine where you build the ap
 
 ```sh
 pnpm add --save-exact @farm.js/core@0.2.1
-pnpm add -D --save-exact @farm.js/cli@0.2.1 @farming-labs/polyroute@0.1.0-beta.2
+pnpm add -D --save-exact @farm.js/cli@0.2.1 @farming-labs/polyroute@0.1.0-beta.3
 rustup target add wasm32-wasip2
 ```
 
@@ -90,13 +90,13 @@ export default defineConfig({
 });
 ```
 
-For example, put the [prime-counting handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.2/examples/polyglot/app/api/primes/route.rs)
+For example, put the [prime-counting handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.3/examples/polyglot/app/api/primes/route.rs)
 at `src/app/api/primes/route.rs`. Start `farm dev` and request `/api/primes?limit=10` to get
 `{"limit":10,"primes":4}`. The Rust handler decides which HTTP methods it accepts.
 
 A Go route is a `main` package with its own `go.mod` beside `route.go`, built with Go 1.27.1 or
 newer. Other `.go` files in that directory belong to the route, but only `route.go` defines the URL.
-Copy Polyroute’s [slug handler](https://github.com/farming-labs/polyroute/tree/v0.1.0-beta.2/examples/polyglot/app/api/slug)
+Copy Polyroute’s [slug handler](https://github.com/farming-labs/polyroute/tree/v0.1.0-beta.3/examples/polyglot/app/api/slug)
 (`route.go`, `go.mod`, and `go.sum`) into `src/app/api/slug/`, then request
 `/api/slug?text=Hello%20Farm` to get `{"slug":"hello-farm","text":"Hello Farm"}`. The first build
 downloads the route’s Go modules, so it needs the Go module proxy or a module cache that has them.
@@ -105,7 +105,7 @@ A Python route defines a function per HTTP method, such as `def POST(request: Re
 with `Request` and `Response` imported from Polyroute’s `polyroute` module. It can import the
 standard library and modules beside `route.py`, but only `route.py` defines the URL. Build it with
 componentize-py 0.25 (`pip install componentize-py==0.25.1`). Copy Polyroute’s
-[stats handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.2/examples/polyglot/app/api/stats/route.py)
+[stats handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.3/examples/polyglot/app/api/stats/route.py)
 to `src/app/api/stats/route.py`, then `POST` `[1, 2, 3, 4]` to `/api/stats` to get
 `{"count":4,"mean":2.5,"median":2.5}`. componentize-py runs the route’s top-level code once, at
 build time, and snapshots the result.
@@ -150,6 +150,59 @@ at ten connections, Rust lowered warm p95 for the CPU-heavy request from 57.92 m
 For a light request on that same route it increased p95 from 3.08 ms to 4.06 ms. Go and Python add
 more fixed cost per request: Polyroute measured routes that do almost no work at about 4× a
 TypeScript one. Measure your own endpoint before choosing a language. [Benchmark methodology and results](https://github.com/farming-labs/polyroute/blob/6ec6f02cac043b21be23f33e19bd5dd70a7212a8/docs/benchmarks/2026-11-26-farm-route-output.md).
+
+### Worker threads
+
+A route's WebAssembly runs on the server's main thread, so while a Rust route computes, every other
+request waits, TypeScript routes included. From Polyroute `0.1.0-beta.3`, `experimental.workers`
+moves the routes you list onto worker threads in `farm build`:
+
+```ts
+polyroute({
+  experimental: {
+    workers: { routes: ["src/app/api/primes/route.rs"], threads: 2 },
+  },
+});
+```
+
+List paths from the project root. A path that doesn't match a file fails the build with
+`INVALID_OPTIONS`, so a typo can't leave a route on the main thread. `workers: true` moves every
+route. Each listed route gets its own pool of `threads`, which defaults to one less than the
+server's available parallelism. The Node server starts the threads before it listens. `farm dev`
+still serves every route on the main thread.
+
+List only the routes that compute. Each request to a worker route costs a message to a thread and
+back, so a route that does little work gets slower. Each thread has its own instance of the route,
+so global state lasts only across the requests that thread serves, and memory grows with the
+thread count. In Polyroute's measurement of a Farm.js production server, ten connections counted
+primes in Rust while a separate TypeScript route took requests. That route's p50 was 24–72 ms with
+the Rust route on the main thread and 1.4–2.9 ms with it on two worker threads.
+[Method and results](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.3/docs/benchmarks/2026-12-01-route-performance-round.md#worker-threads).
+
+### TinyGo
+
+From Polyroute `0.1.0-beta.3`, `experimental.tinygo` compiles Go routes with TinyGo instead of Go
+in `farm build`. The route's source and `go.mod` stay the same. The build machine needs TinyGo
+0.45 or newer, `wasm-tools`, and binaryen's `wasm-opt`.
+
+```ts
+polyroute({ experimental: { tinygo: { scheduler: "none" } } });
+```
+
+For Polyroute's slug route, the compiled route shrank from 6.9 MB to 1.8 MB and its first request
+dropped from 137 ms to 65 ms. With `scheduler: "none"`, it shrank to 0.9 MB, its first request
+took 40 ms, and its CPU time per request fell from 366 µs to 249 µs. A route that starts a
+goroutine, or uses a package that does, fails to build with that setting. `tinygo: true` keeps
+TinyGo's scheduler, which runs goroutines.
+
+TinyGo supports less of Go's standard library and reflection, so some packages don't build. A
+TinyGo build is an LLVM compile and takes longer: 25–40 seconds for the slug route. `farm dev`
+still builds Go routes with Go, so a route that only TinyGo rejects fails in `farm build`, not in
+development.
+[Method and results](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.3/docs/benchmarks/2026-12-01-route-performance-round.md#tinygo).
+
+Neither option can be combined with Polyroute's `experimental.runtime: "wasmtime"`; the build fails
+with `INVALID_OPTIONS`.
 
 ## MCP tool opt-in
 
