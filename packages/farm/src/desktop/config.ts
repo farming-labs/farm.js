@@ -58,22 +58,74 @@ export interface FarmDesktopWindowConfig {
 }
 
 /**
- * Devices the window may use on macOS. Each value is the sentence macOS shows when it asks the
- * user for access, such as `"Notes records voice memos."`. Leave a device out and macOS refuses
- * the window access to it. Windows and Linux builds ignore these keys.
+ * What the app may ask macOS for. Each value is the sentence macOS shows when it asks the user,
+ * such as `"Notes records voice memos."`. Leave a permission out and macOS refuses it without
+ * asking. Declaring one doesn't prompt anyone: macOS asks the first time the app uses it. Windows
+ * and Linux builds ignore these keys.
+ *
+ * The window's web APIs need `microphone`, `camera`, `location` and `speechRecognition`. The rest
+ * are for native code in the app's main process.
  */
 export interface FarmDesktopPermissionsConfig {
   /**
-   * Microphone access, for `navigator.mediaDevices.getUserMedia({ audio: true })`. Becomes
+   * Microphone, for `navigator.mediaDevices.getUserMedia({ audio: true })`. Becomes
    * `NSMicrophoneUsageDescription` in the app's Info.plist.
    */
   microphone?: string;
   /**
-   * Camera access, for `navigator.mediaDevices.getUserMedia({ video: true })`. Becomes
-   * `NSCameraUsageDescription` in the app's Info.plist.
+   * Camera, for `navigator.mediaDevices.getUserMedia({ video: true })`. Becomes
+   * `NSCameraUsageDescription`.
    */
   camera?: string;
+  /**
+   * Location, for `navigator.geolocation`. Becomes `NSLocationUsageDescription` and
+   * `NSLocationWhenInUseUsageDescription`.
+   */
+  location?: string;
+  /**
+   * Speech recognition, for the WebKit `SpeechRecognition` API (which also needs `microphone`).
+   * Becomes `NSSpeechRecognitionUsageDescription`.
+   */
+  speechRecognition?: string;
+  /** Bluetooth. Becomes `NSBluetoothAlwaysUsageDescription`. */
+  bluetooth?: string;
+  /** Contacts. Becomes `NSContactsUsageDescription`. */
+  contacts?: string;
+  /** Calendars. Becomes `NSCalendarsUsageDescription`. */
+  calendars?: string;
+  /** Reminders. Becomes `NSRemindersUsageDescription`. */
+  reminders?: string;
+  /** The Photos library. Becomes `NSPhotoLibraryUsageDescription`. */
+  photos?: string;
+  /** The Apple Music library. Becomes `NSAppleMusicUsageDescription`. */
+  music?: string;
+  /** Motion and fitness data. Becomes `NSMotionUsageDescription`. */
+  motion?: string;
+  /** Files in the Documents folder. Becomes `NSDocumentsFolderUsageDescription`. */
+  documents?: string;
+  /** Files in the Downloads folder. Becomes `NSDownloadsFolderUsageDescription`. */
+  downloads?: string;
+  /** Files on the Desktop. Becomes `NSDesktopFolderUsageDescription`. */
+  desktop?: string;
 }
+
+/** Every key `desktop.permissions` accepts, in the order configs and docs list them. */
+export const FARM_DESKTOP_PERMISSIONS = [
+  "microphone",
+  "camera",
+  "location",
+  "speechRecognition",
+  "bluetooth",
+  "contacts",
+  "calendars",
+  "reminders",
+  "photos",
+  "music",
+  "motion",
+  "documents",
+  "downloads",
+  "desktop",
+] as const satisfies readonly (keyof FarmDesktopPermissionsConfig)[];
 
 export interface FarmDesktopUserConfig {
   /** Display name of the app. Defaults to the package.json `productName` or `name`. */
@@ -92,8 +144,9 @@ export interface FarmDesktopUserConfig {
   icon?: string;
   window?: FarmDesktopWindowConfig;
   /**
-   * Devices the window may use on macOS, such as `{ microphone: "Notes records voice memos." }`.
-   * Without it, macOS gives the window no microphone or camera. Windows and Linux ignore it.
+   * What the app may ask macOS for, such as `{ microphone: "Notes records voice memos." }`: the
+   * microphone, camera, location and more. Without it, macOS refuses them all. Windows and Linux
+   * ignore it.
    */
   permissions?: FarmDesktopPermissionsConfig;
   /**
@@ -141,7 +194,7 @@ export interface ResolvedFarmDesktopConfig {
 
 const DESKTOP_KEYS = new Set(["name", "id", "version", "icon", "window", "permissions", "shell"]);
 const WINDOW_KEYS = new Set(["width", "height", "title", "hideOnClose"]);
-const PERMISSION_KEYS = new Set(["microphone", "camera"]);
+const PERMISSION_KEYS = new Set<string>(FARM_DESKTOP_PERMISSIONS);
 const APP_ID = /^[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$/;
 const SHELL_NAME = /^[a-z][a-z0-9-]*$/;
 const SHELL_PACKAGE =
@@ -260,8 +313,11 @@ export function resolveFarmDesktopConfig(
   const icon = config.icon ? path.resolve(root, config.icon.trim()) : undefined;
   if (icon && !existsSync(icon))
     desktopChecker(context).fail(`icon ${config.icon} was not found in ${root}.`);
-  const microphone = config.permissions?.microphone?.trim();
-  const camera = config.permissions?.camera?.trim();
+  const permissions: FarmDesktopPermissionsConfig = {};
+  for (const key of FARM_DESKTOP_PERMISSIONS) {
+    const sentence = config.permissions?.[key]?.trim();
+    if (sentence) permissions[key] = sentence;
+  }
   return {
     name,
     id: config.id?.trim() || `local.farm.${slug(name)}`,
@@ -274,9 +330,7 @@ export function resolveFarmDesktopConfig(
       title: config.window?.title?.trim() || name,
       hideOnClose: config.window?.hideOnClose === true,
     },
-    ...(microphone || camera
-      ? { permissions: { ...(microphone ? { microphone } : {}), ...(camera ? { camera } : {}) } }
-      : {}),
+    ...(Object.keys(permissions).length ? { permissions } : {}),
     shell,
     shellPackage: resolveFarmDesktopShellPackage(shell),
   };

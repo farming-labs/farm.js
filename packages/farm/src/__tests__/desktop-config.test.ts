@@ -15,9 +15,11 @@ import { createServer } from "../server/create-server";
 import { stripPlatformConfigSource } from "../build/strip-platform-config";
 import { parseAst } from "rolldown/parseAst";
 import {
+  FARM_DESKTOP_PERMISSIONS,
   installFarmDesktopSetup,
   resolveFarmDesktopConfig,
   validateFarmDesktopConfig,
+  type FarmDesktopPermissionsConfig,
 } from "../desktop/config";
 import { appDataDir, platform } from "../platform";
 import { farmServerOnlyEntriesPlugin } from "../vite";
@@ -111,10 +113,15 @@ describe("desktop config", () => {
       /desktop: permissions must be an object/,
     );
     expect(() => validateFarmDesktopConfig({ permissions: { microphon: "Records." } })).toThrow(
-      "desktop: unknown option permissions.microphon. Supported: microphone, camera.",
+      "desktop: unknown option permissions.microphon. Supported: microphone, camera, location, " +
+        "speechRecognition, bluetooth, contacts, calendars, reminders, photos, music, motion, " +
+        "documents, downloads, desktop.",
     );
-    expect(() => validateFarmDesktopConfig({ permissions: { location: "Maps." } })).toThrow(
-      /unknown option permissions.location/,
+    expect(() => validateFarmDesktopConfig({ permissions: { screen: "Shares." } })).toThrow(
+      /unknown option permissions.screen/,
+    );
+    expect(() => validateFarmDesktopConfig({ permissions: { location: "" } })).toThrow(
+      /permissions.location must be the sentence/,
     );
     expect(() => validateFarmDesktopConfig({ permissions: { microphone: true } })).toThrow(
       /desktop: permissions.microphone must be the sentence macOS shows when it asks for access/,
@@ -141,6 +148,18 @@ describe("desktop config", () => {
         root,
       ).permissions,
     ).toEqual({ microphone: "Records voice memos.", camera: "Scans receipts." });
+  });
+
+  it("accepts every macOS permission and resolves them in a fixed order", async () => {
+    const root = await appRoot({ name: "notes" });
+    const every = Object.fromEntries(
+      FARM_DESKTOP_PERMISSIONS.map((key) => [key, ` Needs ${key}. `]),
+    ) as FarmDesktopPermissionsConfig;
+    const reversed = Object.fromEntries(Object.entries(every).reverse());
+    const resolved = resolveFarmDesktopConfig({ permissions: reversed }, root).permissions!;
+    expect(Object.keys(resolved)).toEqual([...FARM_DESKTOP_PERMISSIONS]);
+    expect(resolved.location).toBe("Needs location.");
+    expect(resolved.speechRecognition).toBe("Needs speechRecognition.");
   });
 
   it("resolves desktop.permissions from a function-valued block in a desktop build", async () => {

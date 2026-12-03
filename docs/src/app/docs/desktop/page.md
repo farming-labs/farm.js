@@ -40,19 +40,18 @@ export default defineConfig({
 pnpm add -D @farm.js/desktop electrobun
 ```
 
-| Option                   | Default                              | Notes                                                              |
-| ------------------------ | ------------------------------------ | ------------------------------------------------------------------ |
-| `name`                   | package.json `productName` or `name` | Display name                                                       |
-| `id`                     | `local.farm.<name>`                  | Reverse-DNS identifier. The OS keys the app's data directory on it |
-| `version`                | package.json `version`               |                                                                    |
-| `icon`                   | the Farm.js icon                     | Square PNG relative to the app root; 1024×1024 recommended         |
-| `window.width`           | `1024`                               | Points                                                             |
-| `window.height`          | `768`                                | Points                                                             |
-| `window.title`           | `name`                               |                                                                    |
-| `window.hideOnClose`     | `false`                              | Closing the window hides it and the app keeps running (see below)  |
-| `permissions.microphone` | none                                 | macOS only: the sentence shown when the window asks (see below)    |
-| `permissions.camera`     | none                                 | macOS only: the sentence shown when the window asks (see below)    |
-| `shell`                  | `"electrobun"`                       | Resolves to `@farm.js/desktop/<shell>`, or a package name          |
+| Option               | Default                              | Notes                                                              |
+| -------------------- | ------------------------------------ | ------------------------------------------------------------------ |
+| `name`               | package.json `productName` or `name` | Display name                                                       |
+| `id`                 | `local.farm.<name>`                  | Reverse-DNS identifier. The OS keys the app's data directory on it |
+| `version`            | package.json `version`               |                                                                    |
+| `icon`               | the Farm.js icon                     | Square PNG relative to the app root; 1024×1024 recommended         |
+| `window.width`       | `1024`                               | Points                                                             |
+| `window.height`      | `768`                                | Points                                                             |
+| `window.title`       | `name`                               |                                                                    |
+| `window.hideOnClose` | `false`                              | Closing the window hides it and the app keeps running (see below)  |
+| `permissions.<name>` | none                                 | macOS only: the sentence shown when the app asks (see below)       |
+| `shell`              | `"electrobun"`                       | Resolves to `@farm.js/desktop/<shell>`, or a package name          |
 
 A web build checks a static block's shape and otherwise ignores it: Farm.js removes `desktop` from
 the config module a server bundle imports, so the output is byte-identical to the same app without
@@ -115,10 +114,11 @@ time, so `platform() === "desktop"` branches fold away.
 `appDataDir()` is server-only. Never write next to the app's code: a packaged app is read-only and
 signed.
 
-## Microphone and camera
+## Permissions
 
-macOS lets the window use the microphone or camera only when the app declares it, with a sentence
-that says why. Declare each device under `permissions`; the value is that sentence:
+macOS lets the app use the microphone, camera, location and other private data only when the app
+declares it, with a sentence that says why. Declare each one under `permissions`; the value is that
+sentence:
 
 **farm.config.ts**
 
@@ -130,6 +130,7 @@ export default defineConfig({
     permissions: {
       microphone: "Notes records voice memos.",
       camera: "Notes scans whiteboards into a note.",
+      location: "Notes tags a note with where you wrote it.",
     },
   },
 });
@@ -143,11 +144,31 @@ const recorder = new MediaRecorder(stream);
 recorder.start();
 ```
 
-Without `permissions.microphone`, macOS refuses `getUserMedia({ audio: true })`, and the same goes
-for `camera` and `{ video: true }`. Each value must be a non-empty string. On macOS the sentences
-go into the app's Info.plist (`NSMicrophoneUsageDescription`, `NSCameraUsageDescription`) when the
-shell is built, so a change applies on the next `farm dev --desktop` or `farm build --desktop`.
-Windows and Linux builds ignore them.
+| Name                | For                                              | Info.plist key                                                      |
+| ------------------- | ------------------------------------------------ | ------------------------------------------------------------------- |
+| `microphone`        | `getUserMedia({ audio: true })`                  | `NSMicrophoneUsageDescription`                                      |
+| `camera`            | `getUserMedia({ video: true })`                  | `NSCameraUsageDescription`                                          |
+| `location`          | `navigator.geolocation`                          | `NSLocationUsageDescription`, `NSLocationWhenInUseUsageDescription` |
+| `speechRecognition` | WebKit's `SpeechRecognition` (with `microphone`) | `NSSpeechRecognitionUsageDescription`                               |
+| `bluetooth`         | native code in the main process                  | `NSBluetoothAlwaysUsageDescription`                                 |
+| `contacts`          | native code                                      | `NSContactsUsageDescription`                                        |
+| `calendars`         | native code                                      | `NSCalendarsUsageDescription`                                       |
+| `reminders`         | native code                                      | `NSRemindersUsageDescription`                                       |
+| `photos`            | native code                                      | `NSPhotoLibraryUsageDescription`                                    |
+| `music`             | native code                                      | `NSAppleMusicUsageDescription`                                      |
+| `motion`            | native code                                      | `NSMotionUsageDescription`                                          |
+| `documents`         | files in Documents                               | `NSDocumentsFolderUsageDescription`                                 |
+| `downloads`         | files in Downloads                               | `NSDownloadsFolderUsageDescription`                                 |
+| `desktop`           | files on the Desktop                             | `NSDesktopFolderUsageDescription`                                   |
+
+Without a permission, macOS refuses it without asking: `getUserMedia({ audio: true })` fails with no
+`microphone`, `navigator.geolocation` with no `location`. Declaring one doesn't prompt anyone; macOS
+asks the first time the app uses it. Each value must be a non-empty string. The sentences go into
+the app's Info.plist when the shell is built, so a change applies on the next `farm dev --desktop`
+or `farm build --desktop`. Windows and Linux builds ignore them.
+
+Screen recording (`getDisplayMedia`) and notifications have no Info.plist key: macOS asks for them
+on first use without one.
 
 ## The local guard
 
@@ -210,9 +231,9 @@ Bun, and uses the system WebView (WKWebView on macOS), so no Chromium ships with
 - The window is sandboxed: page scripts and frames get no Electrobun RPC bridge.
 - `desktop.icon` (or the Farm.js icon) becomes the app's `AppIcon.icns` on macOS.
 - `desktop.permissions` becomes `build.mac.entitlements` (`com.apple.security.device.audio-input`
-  and `com.apple.security.device.camera`), which Electrobun writes into Info.plist. When the page
-  asks for a device, the user sees Electrobun's Allow/Block dialog and, the first time, macOS's
-  prompt with the app's sentence.
+  for `microphone`, `com.apple.security.device.camera` for `camera`, and so on), which Electrobun
+  writes into Info.plist. When the page asks for a device, the user sees Electrobun's Allow/Block
+  dialog and, the first time, macOS's prompt with the app's sentence.
 - Known limit: the first launch after an install or update leaves Electrobun's hidden unpacking
   process running until logout. Later launches don't.
 

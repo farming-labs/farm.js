@@ -5,6 +5,7 @@ import ts from "typescript";
 import { afterEach, describe, expect, it } from "vitest";
 import type { DesktopShellContext } from "@farm.js/core/desktop";
 import shell, { DEFAULT_ICON, resolveElectrobunCli } from "./index";
+import { ENTITLEMENTS } from "./templates";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -92,6 +93,47 @@ describe("@farm.js/desktop/electrobun", () => {
     expect(microphone.build.mac.entitlements).toEqual({
       "com.apple.security.device.audio-input": "Notes records voice memos.",
     });
+
+    // Location is two Info.plist keys: one for each entitlement Electrobun maps.
+    const location = await configOf({
+      ...base.desktop,
+      permissions: { location: "Shows nearby stores.", speechRecognition: "Takes dictation." },
+    });
+    expect(location.build.mac.entitlements).toEqual({
+      "com.apple.security.personal-information.location": "Shows nearby stores.",
+      "com.apple.security.personal-information.location-when-in-use": "Shows nearby stores.",
+      "com.apple.security.personal-information.speech-recognition": "Takes dictation.",
+    });
+
+    // Every permission core accepts (FARM_DESKTOP_PERMISSIONS) has entitlements here, in its order.
+    expect(Object.keys(ENTITLEMENTS)).toEqual([
+      "microphone",
+      "camera",
+      "location",
+      "speechRecognition",
+      "bluetooth",
+      "contacts",
+      "calendars",
+      "reminders",
+      "photos",
+      "music",
+      "motion",
+      "documents",
+      "downloads",
+      "desktop",
+    ]);
+    const every = await configOf({
+      ...base.desktop,
+      permissions: Object.fromEntries(
+        Object.keys(ENTITLEMENTS).map((key) => [key, `Needs ${key}.`]),
+      ),
+    });
+    expect(Object.keys(every.build.mac.entitlements)).toHaveLength(
+      Object.values(ENTITLEMENTS).flat().length,
+    );
+    expect(new Set(Object.values(ENTITLEMENTS).flat()).size).toBe(
+      Object.values(ENTITLEMENTS).flat().length,
+    );
 
     // Undeclared, or from a core that resolves no permissions: the config is unchanged.
     const unchanged = (await generated(base))["electrobun.config.ts"];
