@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { generateFarmClientPluginEntryCode } from "@farm.js/core/client-plugin-build";
+import * as SentryBrowser from "@sentry/browser";
 import {
   buildSentryBrowserInitOptions,
   createSentryBrowserReporter,
@@ -7,6 +9,7 @@ import {
   resolveSentryBrowserPublicConfig,
   resolveSentryBrowserSdk,
   sentryClient,
+  startSentryBrowserReporter,
   type SentryBrowserClientState,
   type SentryBrowserSdkLike,
   type SentryBrowserScopeLike,
@@ -15,6 +18,7 @@ import { sentryPlugin } from "./index";
 
 function createFakeBrowserSdk() {
   const captured: unknown[] = [];
+  const hints: unknown[] = [];
   const tags: Record<string, string> = {};
   const contexts: Record<string, Record<string, unknown> | null> = {};
   const inits: Record<string, unknown>[] = [];
@@ -28,8 +32,9 @@ function createFakeBrowserSdk() {
     getClient() {
       return client;
     },
-    captureException(error) {
+    captureException(error, hint) {
       captured.push(error);
+      hints.push(hint);
       return "event-id";
     },
     withScope(callback) {
@@ -45,13 +50,13 @@ function createFakeBrowserSdk() {
     },
   };
 
-  return { sdk, captured, tags, contexts, inits };
+  return { sdk, captured, hints, tags, contexts, inits };
 }
 
 function browserErrorEvent(overrides: Record<string, unknown> = {}) {
   return {
     error: new Error("boom"),
-    phase: "window",
+    phase: "hydration",
     location: {
       href: "https://example.com/users/42",
       pathname: "/users/42",
@@ -159,6 +164,71 @@ describe("resolveSentryBrowserSdk", () => {
   });
 });
 
+describe("startSentryBrowserReporter", () => {
+  it("reports with an already-initialized SDK without a browser DSN", () => {
+    const fake = createFakeBrowserSdk();
+    // The application already initialized this SDK.
+    fake.sdk.init?.({ dsn: "app-dsn" });
+    const initsBefore = fake.inits.length;
+
+    const state = startSentryBrowserReporter({ sdk: fake.sdk });
+
+    expect(state.enabled).toBe(true);
+    expect(state.sdk).toBe(fake.sdk);
+    // An initialized SDK is never initialized again.
+    expect(fake.inits).toHaveLength(initsBefore);
+  });
+
+  it("stays disabled for an uninitialized injected SDK without a browser DSN", () => {
+    const fake = createFakeBrowserSdk();
+
+    const state = startSentryBrowserReporter({ sdk: fake.sdk });
+
+    expect(state).toEqual({ sdk: undefined, enabled: false });
+    expect(fake.inits).toHaveLength(0);
+  });
+
+  it("initializes an uninitialized injected SDK from the browser DSN", () => {
+    const fake = createFakeBrowserSdk();
+
+    const state = startSentryBrowserReporter({ sdk: fake.sdk, browserDsn: "browser-dsn" });
+
+    expect(state.enabled).toBe(true);
+    expect(state.sdk).toBe(fake.sdk);
+    expect(fake.inits).toHaveLength(1);
+    expect(fake.inits[0]).toMatchObject({ dsn: "browser-dsn" });
+  });
+
+  it("does not wait for the SDK download in setup", async () => {
+    const state = startSentryBrowserReporter({ browserDsn: "https://key@example.com/2" });
+
+    // Setup returns before the SDK finished loading: nothing is ready yet.
+    expect(state.enabled).toBe(false);
+    expect(state.sdk).toBeUndefined();
+    expect(state.ready).toBeInstanceOf(Promise);
+
+    await state.ready;
+
+    // The error hook awaits this same promise before reporting.
+    expect(state.enabled).toBe(true);
+    expect(state.sdk).toBeDefined();
+    expect(state.sdk?.getClient?.()).toBeDefined();
+  });
+
+  it("stays disabled when reporting is off, even with a DSN", () => {
+    const fake = createFakeBrowserSdk();
+
+    const state = startSentryBrowserReporter({
+      sdk: fake.sdk,
+      browserDsn: "dsn",
+      enabled: false,
+    });
+
+    expect(state).toEqual({ sdk: undefined, enabled: false });
+    expect(fake.inits).toHaveLength(0);
+  });
+});
+
 describe("createSentryBrowserReporter", () => {
   it("stays disabled without a browser DSN and never initializes the SDK", async () => {
     const fake = createFakeBrowserSdk();
@@ -196,6 +266,16 @@ describe("createSentryBrowserReporter", () => {
     expect(fake.inits).toHaveLength(1);
     expect(fake.inits[0]).toMatchObject({ dsn: "browser-dsn", environment: "staging" });
   });
+
+  it("reports with an already-initialized SDK without a browser DSN", async () => {
+    const fake = createFakeBrowserSdk();
+    fake.sdk.init?.({ dsn: "app-dsn" });
+
+    const state = await createSentryBrowserReporter({ sdk: fake.sdk });
+
+    expect(state.enabled).toBe(true);
+    expect(state.sdk).toBe(fake.sdk);
+  });
 });
 
 describe("reportSentryBrowserError", () => {
@@ -207,8 +287,41 @@ describe("reportSentryBrowserError", () => {
 
     expect(fake.captured).toHaveLength(1);
     expect(fake.captured[0]).toBeInstanceOf(Error);
-    expect(fake.tags).toEqual({ "farm.phase": "window" });
+    expect(fake.tags).toEqual({ "farm.phase": "hydration" });
     expect(fake.contexts.page).toEqual({ path: "/users/42", route: "/users/[id]" });
+  });
+
+  it("passes an unhandled mechanism for errors Farm catches", () => {
+    const fake = createFakeBrowserSdk();
+    const state: SentryBrowserClientState = { sdk: fake.sdk, enabled: true };
+
+    reportSentryBrowserError(state, browserErrorEvent());
+
+    expect(fake.hints).toHaveLength(1);
+    expect(fake.hints[0]).toEqual({ mechanism: { type: "generic", handled: false } });
+  });
+
+  it("leaves window errors to Sentry's own handlers", () => {
+    const fake = createFakeBrowserSdk();
+    const state: SentryBrowserClientState = { sdk: fake.sdk, enabled: true };
+
+    reportSentryBrowserError(state, browserErrorEvent({ phase: "window" }));
+
+    expect(fake.captured).toHaveLength(0);
+  });
+
+  it("leaves unhandled rejections to Sentry's own handlers", () => {
+    const fake = createFakeBrowserSdk();
+    const state: SentryBrowserClientState = { sdk: fake.sdk, enabled: true };
+
+    // A non-Error rejection such as Promise.reject("x") was sent twice:
+    // once by Sentry's GlobalHandlers, once by this reporter.
+    reportSentryBrowserError(
+      state,
+      browserErrorEvent({ error: "x", phase: "unhandled-rejection" }),
+    );
+
+    expect(fake.captured).toHaveLength(0);
   });
 
   it("omits the route when the navigation has no pattern", () => {
@@ -250,13 +363,28 @@ describe("sentryClient", () => {
     const state = await plugin.setup?.({} as never);
 
     expect(state?.enabled).toBe(true);
-    plugin.error?.({
+    await plugin.error?.({
       state,
       ...browserErrorEvent(),
     } as never);
 
     expect(fake.captured).toHaveLength(1);
-    expect(fake.tags).toEqual({ "farm.phase": "window" });
+    expect(fake.tags).toEqual({ "farm.phase": "hydration" });
+  });
+
+  it("reports with an already-initialized SDK without a browser DSN", async () => {
+    const fake = createFakeBrowserSdk();
+    fake.sdk.init?.({ dsn: "app-dsn" });
+    const plugin = sentryClient({ sdk: fake.sdk });
+    const state = await plugin.setup?.({} as never);
+
+    expect(state?.enabled).toBe(true);
+    await plugin.error?.({
+      state,
+      ...browserErrorEvent(),
+    } as never);
+
+    expect(fake.captured).toHaveLength(1);
   });
 
   it("registers inert hooks without a browser DSN", async () => {
@@ -265,13 +393,88 @@ describe("sentryClient", () => {
     const state = await plugin.setup?.({} as never);
 
     expect(state).toEqual({ sdk: undefined, enabled: false });
-    plugin.error?.({
+    await plugin.error?.({
       state,
       ...browserErrorEvent(),
     } as never);
 
     expect(fake.captured).toHaveLength(0);
     expect(fake.inits).toHaveLength(0);
+  });
+
+  it("does not make the error hook wait for setup, only for the SDK load", async () => {
+    const plugin = sentryClient({
+      browserDsn: "https://key@example.com/2",
+    });
+    const state = await plugin.setup?.({} as never);
+
+    // Setup returned before the SDK finished loading.
+    expect(state?.enabled).toBe(false);
+    expect(state?.ready).toBeInstanceOf(Promise);
+
+    // The error hook awaits the load, then reports exactly once.
+    const captured: unknown[] = [];
+    SentryBrowser.getCurrentScope().addEventProcessor((event) => {
+      captured.push(event);
+      return event;
+    });
+    const error = new Error("real hydration failure");
+    await plugin.error?.({
+      state,
+      ...browserErrorEvent({ error }),
+    } as never);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(captured).toHaveLength(1);
+  });
+});
+
+describe("sentryClient with the real @sentry/browser", () => {
+  it("reports a real error exactly once", async () => {
+    const plugin = sentryClient({
+      browserDsn: "https://key@example.com/2",
+    });
+    const state = await plugin.setup?.({} as never);
+    const error = new Error("real error, reported once");
+
+    const captured: unknown[] = [];
+    SentryBrowser.getCurrentScope().addEventProcessor((event) => {
+      captured.push(event);
+      return event;
+    });
+    await plugin.error?.({
+      state,
+      ...browserErrorEvent({ error }),
+    } as never);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(captured).toHaveLength(1);
+    const event = captured[0] as { exception?: { values?: { value?: string }[] } };
+    expect(event.exception?.values?.[0]?.value).toBe("real error, reported once");
+  });
+
+  it("does not report window errors or unhandled rejections", async () => {
+    const plugin = sentryClient({
+      browserDsn: "https://key@example.com/2",
+    });
+    const state = await plugin.setup?.({} as never);
+
+    const captured: unknown[] = [];
+    SentryBrowser.getCurrentScope().addEventProcessor((event) => {
+      captured.push(event);
+      return event;
+    });
+    await plugin.error?.({
+      state,
+      ...browserErrorEvent({ phase: "window" }),
+    } as never);
+    await plugin.error?.({
+      state,
+      ...browserErrorEvent({ error: "x", phase: "unhandled-rejection" }),
+    } as never);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(captured).toHaveLength(0);
   });
 });
 
@@ -294,6 +497,67 @@ describe("sentryPlugin browser reporting", () => {
       sendDefaultPii: false,
     });
     expect(JSON.stringify(plugin.client?.public)).not.toContain("server-secret");
+  });
+
+  it("serializes the inline setup and error hooks into the client entry", () => {
+    const plugin = sentryPlugin({ dsn: "server-secret", browserDsn: "browser-dsn" });
+
+    const generated = generateFarmClientPluginEntryCode(
+      [plugin],
+      undefined,
+      "src",
+      undefined,
+      "web",
+    );
+
+    expect(generated.empty).toBe(false);
+    expect(generated.registrations).toContain('name: "farm:sentry"');
+    expect(generated.registrations).toContain("startSentryBrowserReporter");
+    // The error hook leaves window errors and unhandled rejections to Sentry.
+    expect(generated.registrations).toContain('"window"');
+    expect(generated.registrations).toContain('"unhandled-rejection"');
+    // Only the browser DSN crosses into the browser bundle.
+    expect(generated.registrations).toContain("browser-dsn");
+    expect(generated.registrations).not.toContain("server-secret");
+  });
+
+  it("runs the serialized inline setup and error hooks", async () => {
+    const plugin = sentryPlugin({
+      dsn: "server-secret",
+      browserDsn: "https://key@example.com/2",
+    });
+    const client = plugin.client;
+    if (!client?.setup || !client.error) throw new Error("sentryPlugin must define client hooks");
+
+    const setupEvent = { public: client.public } as never;
+    const state = await client.setup(setupEvent);
+
+    // Setup returns before the real SDK finished loading.
+    expect(state.enabled).toBe(false);
+    await state.ready;
+    expect(state.enabled).toBe(true);
+    expect(state.sdk?.getClient?.()).toBeDefined();
+
+    // A hydration error the framework caught is reported.
+    const captured: unknown[] = [];
+    SentryBrowser.getCurrentScope().addEventProcessor((event) => {
+      captured.push(event);
+      return event;
+    });
+    await client.error({
+      state,
+      ...browserErrorEvent(),
+    } as never);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(captured).toHaveLength(1);
+
+    // A window error is left to Sentry's own handlers: not reported here.
+    await client.error({
+      state,
+      ...browserErrorEvent({ phase: "window" }),
+    } as never);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(captured).toHaveLength(1);
   });
 
   it("registers the browser reporter from the public config", () => {
