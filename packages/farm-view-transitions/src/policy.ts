@@ -109,18 +109,49 @@ function matchSegments(wanted: string[], actual: string[], actualIsPattern: bool
 }
 
 /**
+ * The app-relative path a route pattern matched, rebuilt from the route's
+ * params, or undefined when a dynamic segment has no param value.
+ */
+function resolveRoutePath(
+  routePattern: string,
+  params: Record<string, string>,
+): string | undefined {
+  const resolved: string[] = [];
+  for (const segment of segments(routePattern)) {
+    if (segmentKind(segment) === "literal") {
+      resolved.push(segment);
+      continue;
+    }
+    const name = segment.replace(/^\[{1,2}(?:\.\.\.)?|\]{1,2}$|^:/g, "");
+    const value = params[name];
+    if (typeof value !== "string") return undefined;
+    // A catch-all's value is its segments joined with "/"; an optional one
+    // may be empty.
+    if (value) resolved.push(value);
+  }
+  return `/${resolved.join("/")}`;
+}
+
+/**
  * True when any opt-out pattern matches the destination. Where the router
- * supplies the matched route pattern, patterns match that app-relative
- * route pattern (the base path and locale prefix are NOT part of the
- * match); otherwise they match the destination pathname, which DOES
- * include the base path and locale prefix.
+ * supplies the matched route pattern, patterns match the app-relative path
+ * (the base path and locale prefix are NOT part of the match): rebuilt
+ * from the route's params when it has them, so `"/users/admin"` excludes
+ * only that user and not every `/users/[id]` page; otherwise the route
+ * pattern itself. Without a route pattern they match the destination
+ * pathname, which DOES include the base path and locale prefix.
  */
 export function isRouteExcluded(
   patterns: readonly string[],
   pathname: string,
   routePattern?: string | null,
+  routeParams?: Record<string, string>,
 ): boolean {
   if (routePattern) {
+    const routePath = routeParams ? resolveRoutePath(routePattern, routeParams) : undefined;
+    if (routePath !== undefined) {
+      return patterns.some((pattern) => matchRoutePattern(pattern, routePath));
+    }
     return patterns.some((pattern) => matchRoutePatternAgainstRoute(pattern, routePattern));
   }
   return patterns.some((pattern) => matchRoutePattern(pattern, pathname));

@@ -10,9 +10,11 @@ export interface ViewTransitionsOptions {
    * Defaults to no exclusions.
    *
    * Where the router supplies the matched route (`event.route.pattern`,
-   * the RSC/universal navigation path), patterns match that app-relative
-   * route pattern: the base path and any locale prefix are NOT part of
-   * the match, so write `"/users/[id]"`, not `"/base/fr/users/[id]"`.
+   * the RSC/universal navigation path), patterns match its app-relative
+   * path: the base path and any locale prefix are NOT part of the match,
+   * so write `"/users/[id]"`, not `"/base/fr/users/[id]"`. A literal such
+   * as `"/users/admin"` excludes only that page, not every `/users/[id]`
+   * page.
    * Where no route pattern is supplied (the SPA router path), patterns
    * match the destination pathname as shown in the address bar, which
    * DOES include the base path and locale prefix. */

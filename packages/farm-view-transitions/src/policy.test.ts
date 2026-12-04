@@ -126,6 +126,26 @@ describe("isRouteExcluded", () => {
     expect(isRouteExcluded(patterns, "/base/fr/users/123", "/users/[id]")).toBe(true);
   });
 
+  it("excludes only the listed path when the route supplies its params", () => {
+    // A literal exclude must not take out every page of a dynamic route.
+    const patterns = ["/users/admin", "/docs/intro"];
+    expect(isRouteExcluded(patterns, "/users/123", "/users/[id]", { id: "123" })).toBe(false);
+    expect(isRouteExcluded(patterns, "/users/admin", "/users/[id]", { id: "admin" })).toBe(true);
+    expect(isRouteExcluded(patterns, "/docs/a/b", "/docs/[...slug]", { slug: "a/b" })).toBe(false);
+    expect(isRouteExcluded(patterns, "/docs/intro", "/docs/[...slug]", { slug: "intro" })).toBe(
+      true,
+    );
+    // Parameterised patterns still cover every page of their route, and the
+    // match stays app-relative.
+    expect(
+      isRouteExcluded(["/users/[id]"], "/base/fr/users/123", "/users/[id]", { id: "123" }),
+    ).toBe(true);
+    expect(isRouteExcluded(["/docs"], "/docs", "/docs/[[...slug]]", { slug: "" })).toBe(true);
+    expect(
+      isRouteExcluded(["/docs/[[...slug]]"], "/docs/a", "/docs/[[...slug]]", { slug: "a" }),
+    ).toBe(true);
+  });
+
   it("matches against the pathname when no route pattern is supplied", () => {
     const patterns = ["/users/[id]"];
     expect(isRouteExcluded(patterns, "/users/123")).toBe(true);

@@ -75,7 +75,9 @@ export function startViewTransitionsRuntime(
     const doc = runtimeWindow.document as unknown as ViewTransitionDocument | undefined;
     if (!supportsViewTransitions(doc)) return Promise.resolve();
     if (prefersReducedMotion(runtimeWindow)) return Promise.resolve();
-    if (isRouteExcluded(options.exclude, event.to.pathname, event.route?.pattern)) {
+    if (
+      isRouteExcluded(options.exclude, event.to.pathname, event.route?.pattern, event.route?.params)
+    ) {
       return Promise.resolve();
     }
 
