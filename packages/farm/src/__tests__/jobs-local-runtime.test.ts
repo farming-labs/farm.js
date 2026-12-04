@@ -400,6 +400,37 @@ describe("local() jobs runtime", () => {
     });
   });
 
+  it("leaves a run this process still executes out of the tick's tickLimit", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    let hungAttempts = 0;
+    const quick = vi.fn(() => "done");
+    const jobsHarness = harness(
+      defineTasks({
+        hang: task({
+          run() {
+            hungAttempts += 1;
+            // Ignores its signal and never settles.
+            return new Promise<never>(() => {});
+          },
+        }),
+        quick: task({ run: quick }),
+      }),
+      { leaseMs: 60_000, tickLimit: 1 },
+    );
+    await jobsHarness.trigger("hang", {});
+    const first = jobsHarness.tick();
+    await vi.waitFor(() => expect(hungAttempts).toBe(1));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settled(first);
+
+    // The hung run's lease entry is due again and sorts first, yet this process still runs it.
+    const other = await jobsHarness.trigger("quick", {});
+    expect((await jobsHarness.tick()).body).toMatchObject({ started: 1, completed: 1 });
+    expect(quick).toHaveBeenCalledOnce();
+    expect((await jobsHarness.status("quick", other.body.handleId)).body.status).toBe("completed");
+    expect(hungAttempts).toBe(1);
+  });
+
   it("records the result of an attempt that outlived its lease once it returns", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const finishes: Array<(value: string) => void> = [];

@@ -614,9 +614,11 @@ function createLocalRuntime(
     const storage = await store();
     const now = Date.now();
 
+    // A run this process still executes past its lease keeps a due entry, and claim() skips it.
+    // Leave such runs out here so they cannot take the tick's tickLimit slots from other runs.
     const due = (await storage.getKeys("due"))
       .map((key) => ({ key, parsed: parseIndexKey(key) }))
-      .filter((entry) => entry.parsed && entry.parsed.at <= now)
+      .filter((entry) => entry.parsed && entry.parsed.at <= now && !inFlight.has(entry.parsed.id))
       .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
       .slice(0, tickLimit);
     for (const entry of due) {
