@@ -477,8 +477,11 @@ export class SPARouter {
         refresh: refresh && fullPath === from,
         viewTransition,
       });
+      if (!this.isCurrentNavigation(navigation, clientNavigation)) {
+        this.cancelBegunNavigation(clientNavigation);
+        return;
+      }
       this.activeClientNavigation = clientNavigation;
-      if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
 
       // Fetch page data (from cache or server). Islands mode in dev fetches the page itself.
       const pageData = await this.fetchPageData(
@@ -1167,8 +1170,11 @@ export class SPARouter {
         to: window.location.href,
         action: "pop",
       });
+      if (!this.isCurrentNavigation(navigation, clientNavigation)) {
+        this.cancelBegunNavigation(clientNavigation);
+        return;
+      }
       this.activeClientNavigation = clientNavigation;
-      if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       const interceptFrom =
         typeof event.state?.[FARM_INTERCEPT_FROM_KEY] === "string"
           ? event.state[FARM_INTERCEPT_FROM_KEY]
@@ -1345,6 +1351,16 @@ export class SPARouter {
     this.activeNavigation = undefined;
     this.activeClientNavigation = undefined;
     this.setNavigationState(IDLE_NAVIGATION_STATE);
+  }
+
+  /**
+   * End a plugin session whose navigation was cancelled while plugins began it. A hash link
+   * clicked during an async `navigation.before` cancels before the router holds the session,
+   * so nothing else would abort it and a progress bar would stay up. The manager ignores a
+   * session a newer navigation already superseded.
+   */
+  private cancelBegunNavigation(clientNavigation: FarmClientNavigationSession | undefined): void {
+    if (clientNavigation) this.clientPlugins?.cancelNavigation(clientNavigation, "superseded");
   }
 
   private cancelActiveNavigation(): void {
