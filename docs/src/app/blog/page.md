@@ -11,6 +11,10 @@ Releases, engineering notes, and ideas.
 
 What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra.
 
+## [Why build on Farm.js. One app for people and their agents.](/blog/why-farmjs)
+
+The case for building on Farm.js, one claim at a time: agents that ship with your app, Markdown on every page, fast dev and builds, less JavaScript, your choice of renderer and language, native screens, and any host.
+
 ## [Three ways to compile React. One table to compare them.](/blog/react-compilers-compared)
 
 React Compiler, Million.js, and Farm.js's compiler on one keyed table, with the same React, the same browser, and a correctness check before any timing.
