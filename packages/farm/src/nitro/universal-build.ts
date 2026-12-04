@@ -209,6 +209,7 @@ import {
   listFarmDocsAdapterPages,
   listFarmDocsAdapterRoutes,
   listFarmDocsPagePaths,
+  loadFarmDocsAdapterPageDataPath,
 } from "../docs/adapter";
 import {
   createFarmClientModulePreloadPlugin,
@@ -15309,6 +15310,12 @@ async function buildNitroUniversal(
     ...routeRuntimeManifest,
     routes: routeRuntimeManifest.routes.filter((entry) => entry.kind !== "page"),
   };
+  // Docs page data is JSON, so the check that keeps a non-HTML page on the server skips it.
+  const docsPageDataRoutes = new Set<string>();
+  const docsPageDataPath =
+    docsPrerenderPages.length > 0 && config.docs
+      ? await loadFarmDocsAdapterPageDataPath(config.docs, { root })
+      : null;
   for (const pathname of docsPrerenderPages) {
     if (prerenderRoutes.includes(pathname)) continue;
     const reason = getPhysicalPrerenderBypassReason({
@@ -15324,6 +15331,24 @@ async function buildNitroUniversal(
       continue;
     }
     addPrerenderRoute(pathname);
+    // The page's HTML already carries this data. It is a file too, unless something that runs
+    // on request (middleware, a redirect or rewrite) answers its own URL; then the server does.
+    const dataPath = docsPageDataPath?.(pathname);
+    if (
+      dataPath &&
+      !prerenderRoutes.includes(dataPath) &&
+      !getPhysicalPrerenderBypassReason({
+        config,
+        middlewareRoutes: serverMiddlewareRoutes,
+        routeRuntimeManifest: docsRouteRuntimeManifest,
+        redirectSources,
+        rewriteSources,
+        pathname: dataPath,
+      })
+    ) {
+      addPrerenderRoute(dataPath);
+      docsPageDataRoutes.add(dataPath);
+    }
   }
   for (const skipped of skippedPrerenderRoutes) {
     logger.info(`↪ Keeping SSG route ${skipped.pathname} server-handled (${skipped.reason})`);
@@ -16200,7 +16225,11 @@ function toFarmNodeResponse(request, response) {
   // `redirect()` it calls, has no page to save: Nitro would write that empty body as the page's
   // file and serve it as a blank 200. Keep such a page server-handled, with the route rules any
   // other server-handled page has, so each request gets the page's own response.
-  const prerenderPagePaths = new Set(prerenderRoutes.map(toPrerenderPublicPath));
+  const prerenderPagePaths = new Set(
+    prerenderRoutes
+      .filter((pathname) => !docsPageDataRoutes.has(pathname))
+      .map(toPrerenderPublicPath),
+  );
   let skippedNonHtmlPrerenderRoute = false;
   const keepPrerenderRouteServerHandled = (route: { route: string; skip?: boolean }) => {
     route.skip = true;

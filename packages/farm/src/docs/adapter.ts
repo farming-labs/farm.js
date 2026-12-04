@@ -79,6 +79,12 @@ interface FarmDocsAdapterServerModule {
     options: { rootDir: string },
   ) => readonly string[] | Promise<readonly string[]>;
   /**
+   * The URL of a page's client-navigation data. A build that prerenders the page writes this
+   * file beside it, so navigating to the page downloads its data instead of its whole HTML.
+   * Older adapters do not export it, and navigation keeps fetching the page.
+   */
+  getFarmDocsPageDataPath?: (pathname: string) => string;
+  /**
    * Every path the runtime answers, for a build that serves a static 404 page to the rest
    * (`experimental.staticNotFound`). Older adapters do not export it, and every path keeps
    * reaching the server.
@@ -349,6 +355,32 @@ export async function listFarmDocsAdapterPages(
     );
   }
   return [...new Set(pages)];
+}
+
+/**
+ * Maps a docs page path to the URL of its client-navigation data, read from the adapter's server
+ * entry during the build, or null when the adapter has no such URL.
+ */
+export async function loadFarmDocsAdapterPageDataPath(
+  docs: FarmDocsResolvedConfig,
+  options: { root: string },
+): Promise<((pathname: string) => string) | null> {
+  if (!hasFarmDocsRuntimeAdapter(docs)) return null;
+  const requireFromApp = createRequire(path.join(options.root, "package.json"));
+  const serverModule = (await import(
+    /* @vite-ignore */ pathToFileURL(requireFromApp.resolve(docs.adapter.server)).href
+  )) as FarmDocsAdapterServerModule;
+  const getDataPath = serverModule.getFarmDocsPageDataPath;
+  if (typeof getDataPath !== "function") return null;
+  return (pathname) => {
+    const dataPath = getDataPath(pathname);
+    if (typeof dataPath !== "string" || !dataPath.startsWith("/")) {
+      throw new Error(
+        `Farm docs adapter ${JSON.stringify(docs.adapter.id)} gave the page ${JSON.stringify(pathname)} a data path that is not absolute.`,
+      );
+    }
+    return dataPath;
+  };
 }
 
 /**
