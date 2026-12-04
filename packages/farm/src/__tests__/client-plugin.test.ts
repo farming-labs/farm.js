@@ -357,7 +357,6 @@ describe("client plugin lifecycle", () => {
     await manager.close();
   });
 
-
   it("does not install the runtime error overlay in production", async () => {
     const error = vi.fn();
     const manager = createClientPluginManager([{ name: "monitoring", definition: { error } }], {
