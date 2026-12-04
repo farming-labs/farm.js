@@ -3,9 +3,7 @@ import { authjs } from "@farm.js/authjs";
 import { nextAuth } from "./auth.ts";
 
 export default defineConfig({
-  experimental: {
-    serverComponents: true,
-  },
+  serverComponents: true,
   integrations: {
     auth: authjs({
       instance: nextAuth,

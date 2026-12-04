@@ -18,8 +18,10 @@ import { parseSync } from "rolldown/utils";
 import { FARM_VERSION } from "./version";
 import {
   farmSourceSnapshotPathKey,
+  hasFarmNodeModulesDirectory,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
+  readFarmPackageManifest,
 } from "./utils/source-snapshot";
 
 type AstNode = Record<string, any>;
@@ -57,11 +59,26 @@ function packageNameOf(specifier: string): { name: string; subpath: string } | n
 }
 
 function findPackageDirectory(importer: string, name: string): string | null {
-  for (let current = path.dirname(importer); ; current = path.dirname(current)) {
-    const directory = path.join(current, "node_modules", name);
-    if (fs.existsSync(path.join(directory, "package.json"))) return fs.realpathSync(directory);
-    if (path.dirname(current) === current) return null;
-  }
+  const start = path.dirname(importer);
+  // Every route module that reaches a module asks again for the packages it imports. A package
+  // installed later can fill a miss, so a miss holds for this plan only.
+  return memoizeInFarmSourceSnapshot(
+    "package-directory",
+    `${farmSourceSnapshotPathKey(start)}\0${name}`,
+    () => {
+      for (let current = start; ; current = path.dirname(current)) {
+        const directory = path.join(current, "node_modules", name);
+        if (
+          hasFarmNodeModulesDirectory(current) &&
+          fs.existsSync(path.join(directory, "package.json"))
+        ) {
+          return fs.realpathSync(directory);
+        }
+        if (path.dirname(current) === current) return null;
+      }
+    },
+    (directory) => directory !== null,
+  );
 }
 
 /** Node's conditional export resolution: the first key, in object order, that matches. */
@@ -214,7 +231,8 @@ export function resolveFarmPackageDefaultEntry(
   const directory = findPackageDirectory(importer, parsed.name);
   if (!directory) return null;
   try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
+    const manifest = readFarmPackageManifest(path.join(directory, "package.json"));
+    if (manifest === null) return null;
     const target =
       pickTarget(exportEntry(manifest.exports, parsed.subpath), conditions) ??
       (!parsed.subpath ? (manifest.module ?? manifest.main ?? "index.js") : parsed.subpath);
@@ -317,7 +335,13 @@ function traceExport(file: string, name: string, depth: number): TracedExport | 
  * packages.
  */
 export function traceFarmExport(file: string, name: string): "client" | "server" | undefined {
-  return traceExport(file, name, 0)?.kind;
+  // Every route that imports a name from a package traces it from the same entry, through an icon
+  // barrel's thousands of export statements.
+  return memoizeInFarmSourceSnapshot(
+    "export-kind",
+    `${farmSourceSnapshotPathKey(file)}\0${name}`,
+    () => traceExport(file, name, 0)?.kind,
+  );
 }
 
 /**
@@ -740,9 +764,37 @@ function readModuleImports(file: string): StaticImports | null {
 /** Files already walked without reaching `client-only`. */
 const clientOnlyFreeFiles = new Set<string>();
 
-/** Forgets the walked files (a file changed in development). */
-export function invalidateFarmClientOnlyScan(): void {
+/**
+ * Forgets the walked files (a file changed in development) when the change can alter what one of
+ * them reaches: an edit to a walked file or a package manifest, or a file added or removed, which
+ * an import may resolve to now. A walk keeps every file it reads, so an edit to any other file (a
+ * page, a stylesheet, generated output) leaves their answers as they are. Without a file, forgets
+ * them all.
+ */
+export function invalidateFarmClientOnlyScan(
+  file?: string,
+  event?: "create" | "update" | "delete",
+): void {
+  if (
+    file &&
+    event === "update" &&
+    path.basename(file) !== "package.json" &&
+    !isClientOnlyScanned(file)
+  ) {
+    return;
+  }
   clientOnlyFreeFiles.clear();
+}
+
+function isClientOnlyScanned(file: string): boolean {
+  const resolved = path.resolve(file);
+  if (clientOnlyFreeFiles.has(resolved)) return true;
+  // Walks name packages' files by their real path; the watcher may name one through a link.
+  try {
+    return clientOnlyFreeFiles.has(fs.realpathSync(resolved));
+  } catch {
+    return true;
+  }
 }
 
 /** The build of `specifier` a server module loads. */
@@ -877,6 +929,7 @@ const IMPORT_SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"'./][^"']*)["']
 const STYLESHEET_IMPORT =
   /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'][^"']+\.(?:css|scss|sass|less|styl)["']/;
 const MAX_SCANNED_FILES = 2000;
+const FARM_FONT_MODULE = "@farm.js/core/font";
 
 interface PackageScan {
   /** The bare specifiers its script files import. */
@@ -1055,6 +1108,8 @@ function scanPackage(directory: string): PackageScan {
  * null. That is a package whose own script files import stylesheets (react-tweet's CSS modules),
  * or one that ships an ES module build only through `module` beside a CommonJS `main`
  * (react-wrap-balancer), whose default export Node would read as the whole CommonJS exports object.
+ * A package that defines fonts with `@farm.js/core/font` is bundled too, because its `localFont`
+ * calls only work once Farm's font compiler has transformed them.
  */
 export function findFarmServerBundledPackage(
   importer: string,
@@ -1082,7 +1137,10 @@ export function findFarmServerBundledPackage(
   } catch {
     return null;
   }
-  return scanPackage(directory).stylesheets ? { name: parsed.name, prebundle: false } : null;
+  const scan = scanPackage(directory);
+  if (scan.imports.has(FARM_FONT_MODULE))
+    return { name: parsed.name, prebundle: false, fonts: true };
+  return scan.stylesheets ? { name: parsed.name, prebundle: false } : null;
 }
 
 /**
@@ -1116,6 +1174,11 @@ export interface FarmServerBundledPackage {
    * package bundled for its stylesheet imports is never pre-bundled.
    */
   prebundle: boolean;
+  /**
+   * It defines fonts with `@farm.js/core/font`. No dependency optimizer may bundle it, for the
+   * browser either, because only Farm's font compiler can turn its `localFont` calls into fonts.
+   */
+  fonts?: true;
 }
 
 /**

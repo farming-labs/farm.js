@@ -91,15 +91,54 @@ Use `store.use([0, selected])` to select multiple fields. Subscriptions only not
 selected values, including updates through patches, `replace`, or `reset`. Numeric keys follow
 normal object semantics (`0` names the same property as `"0"`); symbols retain their identity,
 even when their descriptions match. State contains own enumerable properties, including symbols.
-String names used by the store API, such as `use` and `set`, remain reserved.
+String names used by the store API, such as `use`, `set`, and `getSnapshot`, remain reserved.
+
+The store is also a `FarmClientStore`: `getSnapshot()` returns the whole state and `subscribe()`
+reports changes, so code outside React can read it. Solid, Vue, Svelte, and custom renderers import
+the same store without `use()` from `@farm.js/core/renderer-client`; see
+[Shared client state](/docs/renderers#shared-client-state).
 
 The example creates one store per mounted component; share that instance through context when
 needed. Do not put request-specific server data in a process-global store. This store does not
 persist data or serialize symbol keys across server/client boundaries.
 
+### Compiled store fields
+
+With `react({ compiler: true })`, add `"use compiler"` to a component or module to try compiled
+store fields. Two components can subscribe to the same field and patch their own text or attributes:
+
+```tsx
+"use client";
+"use compiler";
+
+import { createStore } from "@farm.js/core/client";
+
+const cart = createStore({ quantity: 0 });
+
+export function CartQuantity() {
+  const quantity = cart.use("quantity");
+  return <output>{quantity}</output>;
+}
+
+export function AddItem() {
+  const quantity = cart.use("quantity");
+  return <button onClick={() => cart.quantity.set((n) => n + 1)}>Add ({quantity})</button>;
+}
+```
+
+Put single-field selectors before local declarations. The compiler recognizes literal string
+and numeric keys on a module-level `const` created by the imported `createStore(initialState)`
+in that module. A selector can be the component's only reactive input. React runs the selector
+when its field changes. An eligible primitive snapshot updates the compiled DOM bindings
+without running the render plan again. With the compiler disabled, the same code runs as React.
+Imported store instances, stores received as props, and dynamic selectors use ordinary React.
+
+This example starts every server render from an empty cart. For user-specific data, create a
+store per request and seed the client with the same initial snapshot.
+
 ## AOT compiler
 
-Farm's experimental React compiler moves a narrow class of local state-update work from React's
+Farm.js's experimental React compiler moves a narrow class of local state-update work from React's
 runtime render-and-reconcile path into build-time binding metadata. It is opt-in, disabled by
 default, and only affects the React renderer that enables it. Preact, Solid, Vue, Svelte, and
 custom renderers do not receive this transform.
@@ -118,7 +157,7 @@ tree, reconcile it with the previous tree, and commit the changed DOM. That gene
 for dynamic React applications, but it repeats work when a component's structure is fixed and only
 a few text or attribute values can change.
 
-For that safe subset, Farm prepares three things ahead of time:
+For that safe subset, Farm.js prepares three things ahead of time:
 
 1. local state cells plus read-only cells for eligible primitive props;
 2. the DOM path of every state-driven text or attribute binding; and
@@ -205,7 +244,7 @@ React unless `onUnsupported: "error"` deliberately makes them a build error.
 
 The compiler and [isolated client hydration](/docs/configuration#isolated-client-hydration) optimize
 different parts of the same client component. Isolated hydration keeps the server-owned layout out
-of the browser graph and gives an eligible client leaf its own root. The compiler keeps React in
+of the browser graph and hydrates an eligible client component as an island with its own root. The compiler keeps React in
 charge of that root's SSR, hydration, events, and unmounting, then patches compiler-proven state
 bindings directly after mount.
 
@@ -223,7 +262,7 @@ export default defineConfig({
 });
 ```
 
-Farm's maintained [isolated hydration benchmark](https://github.com/farming-labs/farm.js/blob/main/benchmarks/isolated-hydration/results/latest.md)
+Farm.js's maintained [isolated hydration benchmark](https://github.com/farming-labs/farm.js/blob/main/benchmarks/isolated-hydration/results/latest.md)
 builds the same route-wide and isolated fixtures with the compiler off and on. Compiler builds must
 prove that every measured component compiled. The cost guard checks initial transfer, hydration,
 heap, and repeated state updates separately so a steady-state compiler win cannot hide an isolated
@@ -301,7 +340,7 @@ installed the root uses React DOM, and edits keep their usual state-preserving b
 Fast Refresh, an edit reloads the page.
 
 Imports that also name `hydrateRoot`, default or namespace imports, dependencies, and server
-modules keep React DOM. Pages that Farm renders and hydrates are not affected. Set
+modules keep React DOM. Pages that Farm.js renders and hydrates are not affected. Set
 `compiledRoot: false` to keep React DOM for every root. That also compiles `onChange` rows beside or
 inside conditional content or in a list between static siblings to the React-owned list, which
 ships less code when no root mounts without React DOM; with `compiledRoot` on, those rows compile to
@@ -328,7 +367,7 @@ comparison and diagnostic mode. `"hybrid"` is the default because it can avoid i
 preserving the compiler's safe fallback and React ownership boundaries. Both modes cache the last
 committed direct-binding value and skip an identical DOM write.
 
-When Suspense (or React 19's Activity) temporarily hides a compiled component, Farm retains
+When Suspense (or React 19's Activity) temporarily hides a compiled component, Farm.js retains
 its pending local state and React-owned text-node snapshots. On reappearance, it synchronizes
 the current committed props before rebuilding binding dependencies and drains queued updates
 in order. Hiding is not treated as permanent disposal: host refs and refresh subscriptions
@@ -444,7 +483,7 @@ renderer: react({
 }),
 ```
 
-After a successful build, Farm writes `.farm/react-compiler.json`:
+After a successful build, Farm.js writes `.farm/react-compiler.json`:
 
 ```json
 {
@@ -725,14 +764,14 @@ export function StatusPanel() {
 }
 ```
 
-At build time, Farm records each condition's state cells and prepares a descriptor plus exact
+At build time, Farm.js records each condition's state cells and prepares a descriptor plus exact
 text/attribute/style bindings for every host branch. It also counts the static host elements before
 each range and after the final range. React still creates the complete initial tree during client
-rendering, SSR, or hydration. After mount, Farm adopts the original container, its static siblings,
+rendering, SSR, or hydration. After mount, Farm.js adopts the original container, its static siblings,
 and any active branches. It does not add a wrapper, comment marker, or hydration attribute.
 
-When a state update keeps the same branch, Farm patches only that branch's changed bindings and
-preserves its DOM identity. When the condition changes, Farm inserts, removes, or replaces only that
+When a state update keeps the same branch, Farm.js patches only that branch's changed bindings and
+preserves its DOM identity. When the condition changes, Farm.js inserts, removes, or replaces only that
 range. Multiple ranges are evaluated from one state snapshot and committed from right to left, so
 adjacent empty ranges and simultaneous changes keep their original order. Root attributes and
 ordinary bindings such as `data-update` above continue to patch the same physical root. The user
@@ -896,19 +935,19 @@ export function Inventory() {
 }
 ```
 
-This dedicated `ul` has one meaningful child and each row is a host-only tree. Farm can therefore
+This dedicated `ul` has one meaningful child and each row is a host-only tree. Farm.js can therefore
 prepare the row's host descriptor, key reader, and exact text, attribute, and style bindings at
 build time. React still creates the initial elements during client render or hydration. After the
-component mounts, Farm adopts those elements as keyed row instances.
+component mounts, Farm.js adopts those elements as keyed row instances.
 
 Updating `items` then does not execute `Inventory` or its JSX row-render callback. Surviving rows
 are found by key and their prepared bindings are patched directly. Missing keys remove only their
-row, and new keys create only their prepared host tree. During a reorder, Farm calculates the
+row, and new keys create only their prepared host tree. During a reorder, Farm.js calculates the
 longest increasing subsequence (LIS) of the old row positions. Rows in that subsequence stay in
 place; only the other surviving rows move. LIS is a runtime move planner over compiler-prepared
 rows, not a claim that the future contents of an array are known at build time.
 
-When an update keeps every row and changes only a few positions, such as swapping two rows, Farm
+When an update keeps every row and changes only a few positions, such as swapping two rows, Farm.js
 compares the new keys with the committed order position by position, confirms that the changed
 positions only trade rows among themselves, and plans moves over those positions alone. A swap moves
 two rows without building a set of every key. Every row's bindings are still reread, as React would
@@ -1030,7 +1069,7 @@ changed-key set; it does not scan unaffected rows. Single-binding refreshes reta
 #### Producer-side Set and Map deltas
 
 The Set-membership and Map-lookup paths above normally compare complete previous and next
-snapshots to discover which keys changed. Farm can remove that second collection scan when it can
+snapshots to discover which keys changed. Farm.js can remove that second collection scan when it can
 prove a compiler-owned immutable functional update:
 
 ```tsx
@@ -1078,7 +1117,7 @@ setItems((current) =>
 );
 ```
 
-This needs no option or component primitive. At build time, Farm recognizes a functional setter on
+This needs no option or component primitive. At build time, Farm.js recognizes a functional setter on
 the direct `useState` collection used by a compiled keyed map or `List`. The setter may be concise or
 use a block containing exactly one value-returning `return`, and that returned expression may contain
 one or more consecutive `map()` calls. Extra updater statements, conditional returns, or a missing
@@ -1109,14 +1148,14 @@ setItems((current) =>
 );
 ```
 
-Every native `map()` still runs and is still O(n). After the complete chain succeeds, Farm compares
+Every native `map()` still runs and is still O(n). After the complete chain succeeds, Farm.js compares
 the committed and final item identities once, validates the final key and position for every
 changed row, and patches each final row once. Intermediate arrays never receive DOM work. The
 optimization removes the runtime's second full key-and-binding scan rather than removing the
 application's map work. Multiple hinted functional updates queued in one compiler flush are
 combined.
 
-Farm preserves each source property lookup and call. It records metadata only after an exact native
+Farm.js preserves each source property lookup and call. It records metadata only after an exact native
 `Array.prototype.map` succeeds on ordinary dense arrays. A custom method, sparse or subclassed
 array, unsupported mapper anywhere in the chain, changed key, insert, removal, reorder, relevant
 second dependency, or failed runtime check uses the existing complete keyed reconciliation and LIS
@@ -1140,13 +1179,13 @@ setItems((current) => {
 });
 ```
 
-At build time, Farm recognizes a concise functional setter or a setter block containing exactly one
+At build time, Farm.js recognizes a concise functional setter or a setter block containing exactly one
 direct value-returning `return`. Its returned array literal must start with exactly `...current` and
 have at least one trailing item or spread. The application still creates its normal immutable array.
 Generated metadata connects that result to the last committed array and records where its appended
 suffix begins. Queued functional appends form one validated chain.
 
-At update time, existing keyed rows already have the same item, key, and index. Farm therefore
+At update time, existing keyed rows already have the same item, key, and index. Farm.js therefore
 reads keys, descriptors, and bindings only for the appended suffix, creates only those host rows,
 and inserts them together with a document fragment. It does not rerun the owner component or touch
 the existing row DOM.
@@ -1185,7 +1224,7 @@ setItems((current) => [...current, incoming]);
 ```
 
 The setters still execute in order and still create their normal native arrays. Before changing the
-DOM, Farm validates the original committed token, every filter or slice survivor, the complete final
+DOM, Farm.js validates the original committed token, every filter or slice survivor, the complete final
 length, and every incoming key. It prepares all incoming keys, descriptors, bindings, and detached
 host rows first; only then does it remove rejected rows, update survivor indexes, and append the new
 suffix in one fragment. Existing survivors are neither rebound nor recreated, and additional
@@ -1194,7 +1233,7 @@ filter or slice work while removing the keyed runtime's second full scan.
 
 One or more immediately adjacent safe same-key `map()` setters may run between the filter or slice
 and the append, after the append, or in both positions. A safe map may also precede the structural
-removal. Farm carries the original survivor indices or retained interval through those native maps
+removal. Farm.js carries the original survivor indices or retained interval through those native maps
 and records each replacement against its committed row. Before touching the DOM it validates the
 complete dense result, every survivor identity, every changed key and binding, and every incoming
 row. It then removes only rejected rows, patches only changed survivors, and creates the suffix from
@@ -1243,26 +1282,26 @@ setItems((current) =>
 setItems((current) => [nextItem, ...current]);
 ```
 
-At build time, Farm recognizes a concise functional setter or a setter block containing exactly one
+At build time, Farm.js recognizes a concise functional setter or a setter block containing exactly one
 direct value-returning `return`. Its returned array literal must end with exactly `...current` and
 have at least one leading item or spread. The application still creates its normal immutable array.
 Generated metadata connects the result to the last committed array and records the prefix length.
 Multiple hinted prepends queued before one compiler flush form one validated chain.
 
-At update time, Farm verifies native arrays, source identity, lengths, and every existing suffix
+At update time, Farm.js verifies native arrays, source identity, lengths, and every existing suffix
 item before changing the DOM. It reads keys, descriptors, and bindings only for the new prefix,
 creates only those host rows, inserts them before the first existing row, and shifts the stored
 indexes used by delegated row events. Existing row DOM is neither recreated nor rebound.
 
 An immediately adjacent compiler-proven `filter()` or bounded `slice()` may feed one or more of
-these prepends. Farm carries the original survivor positions or retained interval through the
+these prepends. Farm.js carries the original survivor positions or retained interval through the
 queued setters. Before mutation it validates the committed token, the complete dense final array,
 every survivor identity, and every prefix key, descriptor, and binding. It then removes rejected
 rows, inserts the prepared prefix once, and updates survivor event indexes. Surviving rows keep
 their exact DOM nodes and do not rerun their bindings.
 
 One or more immediately adjacent safe same-key `map()` setters may run after the prepend or between
-the removal and prepend. A safe map may also run immediately before the removal. Farm carries every
+the removal and prepend. A safe map may also run immediately before the removal. Farm.js carries every
 survivor back to its committed row, validates the complete dense result and all final keys and
 bindings before mutation, then patches only changed survivors and creates the prefix from its final
 mapped values. The component owner stays mounted and surviving DOM identity is preserved.
@@ -1296,17 +1335,17 @@ setItems((current) => {
 });
 ```
 
-At build time, Farm recognizes a concise functional setter or a setter block containing exactly one
+At build time, Farm.js recognizes a concise functional setter or a setter block containing exactly one
 direct value-returning `return`. The returned expression must directly call native `slice()` with
 one or two safe-integer literals or compiler-safe runtime expressions. Identifiers, property reads,
 side-effect-free arithmetic and conditionals, and safe `Math` calls are supported. User-defined
-calls, assignments, update expressions, and other effectful forms are not transformed. Farm
+calls, assignments, update expressions, and other effectful forms are not transformed. Farm.js
 preserves the original method lookup and argument evaluation order, evaluates each bound once, and
 preserves the native call, coercion, return value, and thrown errors. Generated metadata records the
 normalized retained interval only when every evaluated bound is already a safe integer, and links
 multiple slice or filter updates queued before one compiler flush.
 
-At update time, Farm validates the native arrays, committed source, queued lengths, interval, and
+At update time, Farm.js validates the native arrays, committed source, queued lengths, interval, and
 surviving item identities before changing the DOM. It removes only rows outside the interval,
 updates stored indexes used by delegated row events, and preserves every surviving element. A
 slice-only chain does not reread surviving keys, descriptors, or bindings, and the owner component
@@ -1340,20 +1379,20 @@ setItems((current) => {
 });
 ```
 
-At build time, Farm recognizes a concise functional setter or a setter block containing exactly one
+At build time, Farm.js recognizes a concise functional setter or a setter block containing exactly one
 direct value-returning `return`. The first array entry must spread a direct native
 `current.slice(bound)`, and the remaining entries must be compiler-safe incoming values. The single
 bound may be a safe-integer literal or a compiler-safe runtime expression: identifiers, property
 reads, side-effect-free arithmetic and conditionals, and safe `Math` calls are supported. The
-application still performs the same slice and array construction. Farm preserves method lookup and
+application still performs the same slice and array construction. Farm.js preserves method lookup and
 argument evaluation order, evaluates the bound once, and records only metadata that connects the
 final array to its committed source and retained interval.
 
-At update time, Farm validates native arrays, the complete metadata chain back to the committed
+At update time, Farm.js validates native arrays, the complete metadata chain back to the committed
 source token, the exact retained tail, every retained item identity, and every final incoming key
 before changing the DOM. Multiple rolling setters queued before one compiler flush collapse into
 one cumulative prefix removal. Rows introduced by an earlier setter are created only if they remain
-in the final suffix. Farm removes the expired committed prefix, updates stored event indexes,
+in the final suffix. Farm.js removes the expired committed prefix, updates stored event indexes,
 preserves every retained element, and creates only that final incoming suffix. Incoming keys are
 checked against the complete committed window; reusing an expired key takes full keyed
 reconciliation so React key identity is preserved.
@@ -1376,7 +1415,7 @@ setItems((current) =>
 ```
 
 Each map may use a compiler-safe nested conditional to update several retained rows.
-Farm links mapped retained items back to their committed rows, creates the incoming suffix from its
+Farm.js links mapped retained items back to their committed rows, creates the incoming suffix from its
 final mapped values, and prepares every changed binding and incoming row before the first live DOM
 write. Unchanged survivors keep their elements, focus, selection, scopes, and delegated-event
 indexes. One rolling setter lowers through the existing structural append/map runtime. A segment
@@ -1433,7 +1472,7 @@ available. Any sibling with targets, conditional content, host scopes, or broade
 retains the corresponding full-capability runtime. Batch insertion and window replacement keep
 their existing runtimes. This changes payload size, not array-method or React behavior.
 
-At build time, Farm recognizes concise functional setters or setter blocks containing exactly one
+At build time, Farm.js recognizes concise functional setters or setter blocks containing exactly one
 direct `return`. The position—and, for `toSpliced()`, delete count—must be a safe-integer literal or
 compiler-safe runtime expression.
 Identifiers, property reads,
@@ -1445,7 +1484,7 @@ explicit items or a safe spread; `with()` must replace exactly one item. A liter
 with an explicit pair or a safe spread such as `...incomingItems` selects the batch insertion path
 when at least two items are produced at runtime. A literal delete count above one with any incoming
 item, a positive literal count with multiple items or a spread, or any compiler-safe runtime delete
-count selects exact-window replacement; the spread may evaluate to zero, one, or many items. Farm
+count selects exact-window replacement; the spread may evaluate to zero, one, or many items. Farm.js
 preserves the original method lookup,
 evaluates every argument once in its original order, and preserves the native call, return value,
 coercion, and thrown errors. The runtime records metadata only after the native call proves that the
@@ -1453,18 +1492,18 @@ evaluated position is already a safe integer and the evaluated delete count is a
 safe integer. A custom method or a count that is zero, negative, fractional, non-numeric, or
 otherwise unsafe still runs normally but takes complete keyed reconciliation.
 
-At update time, Farm validates the committed native source, result length, source token, normalized
-position, clamped removal count, and any incoming key before changing the DOM. For a batch, Farm
+At update time, Farm.js validates the committed native source, result length, source token, normalized
+position, clamped removal count, and any incoming key before changing the DOM. For a batch, Farm.js
 checks existing-key collisions against the committed row map and keeps a temporary set of only
 the incoming batch's keys. It does not copy every existing key into that set. Complete source-row
-validation still runs, and Farm computes every incoming key, descriptor, binding snapshot, and
+validation still runs, and Farm.js computes every incoming key, descriptor, binding snapshot, and
 detached host row before mutating the live tree. Duplicate incoming keys or collisions with
 existing keys therefore take complete reconciliation without a partial insertion. Valid rows
 are mounted in one document fragment;
 surrounding elements remain connected and only stored suffix indexes shift. Exact-window
 replacement with fresh keys removes only the proven old interval after every incoming row is
 prepared. If the incoming interval has the same length and exactly the same keys in the same order,
-Farm first evaluates all keys and binding snapshots and resolves every changed target across the
+Farm.js first evaluates all keys and binding snapshots and resolves every changed target across the
 complete interval. It then patches only changed bindings in place and updates each stored row
 object, so later delegated or cached handlers observe the latest data. No descriptor or DOM row is
 created, and every row keeps its identity, focus, and text selection. Validated same-key row and
@@ -1473,7 +1512,7 @@ cleanup after the bindings are patched. Source and key validation still run, and
 the new collection token so subsequent updates use current state.
 Structural changes retain index rebuilding and cache cleanup. A window may instead grow or
 shrink while it reorders keys from inside its own removed interval and mixes them with globally
-fresh keys. Farm prepares all reused binding updates, new descriptors, binding snapshots, and
+fresh keys. Farm.js prepares all reused binding updates, new descriptors, binding snapshots, and
 detached rows before the first DOM write. It removes only retired rows, preserves each reused row,
 batches adjacent new rows in a fragment, updates shifted suffix indexes, and applies LIS only to
 the reused part of that interval so it moves the fewest connected rows needed by the local
@@ -1481,7 +1520,7 @@ permutation. Rows outside the interval are not rerendered or rebound. Multiple l
 same-key windows queued before one compiler flush compose into one atomic refresh. Fixed-length
 queued windows may mix same-key rows with globally new final keys, and both disjoint and
 overlapping windows are supported. An overlapping position uses the last queued value;
-intermediate identities are never mounted. Farm validates the complete chain and final key set,
+intermediate identities are never mounted. Farm.js validates the complete chain and final key set,
 using the committed row map directly for key collisions instead of copying every existing key
 into a temporary set. For length-preserving queued windows, it sorts the window ranges and walks
 them alongside the rows, without building a set of touched positions or sorting those positions.
@@ -1491,7 +1530,7 @@ preparation. It then prepares every touched key, binding value, DOM target, new 
 snapshot, and disconnected DOM row before the first write. It patches same-key positions and swaps only final
 fresh-key positions. Untouched rows retain their identity. Duplicate final keys and keys reused
 from outside a single removed interval take complete reconciliation before fast-path mutation. A
-queued chain may also contain disjoint grow or shrink windows. Farm maps every immediate-source
+queued chain may also contain disjoint grow or shrink windows. Farm.js maps every immediate-source
 position through earlier length changes, proves that the source and final intervals remain
 disjoint, and prepares all local key reuse, fresh rows, binding updates, cleanup, and per-window LIS
 moves before changing the DOM. Adjacent windows and empty incoming intervals remain eligible. An
@@ -1530,7 +1569,7 @@ setItems((current) => {
 });
 ```
 
-Farm recognizes the concise functional-setter form and a setter block containing exactly one direct
+Farm.js recognizes the concise functional-setter form and a setter block containing exactly one direct
 `return`. It preserves the original method lookup, native call, returned array, and thrown errors.
 Metadata is recorded only when the result is an ordinary native array, the executed method is the
 native `toReversed()` method, and the reorder chain starts at the committed collection. A custom or
@@ -1542,7 +1581,7 @@ Separate map and append updates and complete reconciliation remain available. Co
 target bindings, nested host blocks, row conditionals, or combined structural hints retain their
 existing runtime capabilities. No new option is required.
 
-At update time, Farm verifies the committed source token, equal lengths, every source row identity,
+At update time, Farm.js verifies the committed source token, equal lengths, every source row identity,
 and the exact reversed result before moving the DOM. The runtime leaves one row in place and moves
 the other rows through connected `insertBefore()` operations, the minimum `n - 1` moves for a
 reverse. It does not call row keys, recreate descriptors, reread bindings, or run the generic LIS
@@ -1555,10 +1594,10 @@ setItems((current) => current.toSorted((left, right) => left.rank - right.rank))
 setItems((current) => current.toReversed());
 ```
 
-Each setter still executes in order with normal JavaScript semantics. Farm carries the original
+Each setter still executes in order with normal JavaScript semantics. Farm.js carries the original
 committed token through consecutive native `toSorted()` and `toReversed()` results, validates the
 final array as the exact same set of unique item identities, and reconciles that final order once.
-Intermediate orders never reach the DOM. For a chain made only of reversals, Farm tracks whether
+Intermediate orders never reach the DOM. For a chain made only of reversals, Farm.js tracks whether
 the final order is exactly the committed order or its reverse. An even count validates identity and
 does not build the generic item map, run LIS, or move a DOM node. An odd count validates reverse and
 uses the specialized minimum `n - 1` move path. Any sort makes the final order a general
@@ -1574,7 +1613,7 @@ setItems((current) => {
 });
 ```
 
-Farm prepares this pipeline at build time and evaluates each property lookup, inline comparator,
+Farm.js prepares this pipeline at build time and evaluates each property lookup, inline comparator,
 and native call in its original JavaScript order. The intermediate arrays do not reach the DOM.
 The runtime validates only the final order against the committed collection. A cancelling
 `current.toReversed().toReversed()` pipeline uses the exact-identity path described above; mixed
@@ -1595,7 +1634,7 @@ setItems((current) =>
 );
 ```
 
-Farm executes every native method normally, carries the structural survivor proof into the final
+Farm.js executes every native method normally, carries the structural survivor proof into the final
 reorder result, and validates the complete operation before touching the DOM. It removes only
 rejected rows, uses LIS once for the surviving final order, and preserves every surviving element,
 handler, and form control without recreating descriptors or rereading bindings. Concise or exact
@@ -1610,7 +1649,7 @@ reordering, an unhinted intermediate update, React-owned rows, nested host block
 unrelated dirty dependencies, and any identity mismatch use complete keyed reconciliation. No
 option or component is added. Reports count every compiled structural and reorder step in its
 existing hint counter; modules without those steps do not retain their optional runtimes. The
-application runtime must provide `Array.prototype.toReversed`; Farm does not polyfill it.
+application runtime must provide `Array.prototype.toReversed`; Farm.js does not polyfill it.
 
 #### Same-key map and reorder pipelines
 
@@ -1625,7 +1664,7 @@ setItems((current) =>
 );
 ```
 
-For a concise functional setter or a setter block containing exactly one direct `return`, Farm can
+For a concise functional setter or a setter block containing exactly one direct `return`, Farm.js can
 prepare one or more consecutive safe same-key `map()` calls before or after native `toSorted()` or
 `toReversed()` calls as one update pipeline.
 JavaScript still performs every map and reorder normally. For two or more accepted maps, the
@@ -1689,7 +1728,7 @@ setItems((current) =>
 );
 ```
 
-Each callback still evaluates in normal JavaScript order. Farm carries both proofs across the
+Each callback still evaluates in normal JavaScript order. Farm.js carries both proofs across the
 pipeline: which committed rows survived and which surviving items replaced their source items. It
 validates every survivor and key before the first DOM write, removes rejected rows, performs LIS
 moves only when a reorder needs them, and patches bindings only for changed survivors. A changed
@@ -1716,7 +1755,7 @@ setItems((current) =>
 );
 ```
 
-Farm links only consecutive calls to the same setter. A leading map retains its first committed
+Farm.js links only consecutive calls to the same setter. A leading map retains its first committed
 source through later structural work; a terminal map consumes the saved survivor lineage from the
 preceding filter or slice. Multiple safe steps in either segment may share the proof, and mixed
 map/structural/map sequences compose. Every result and key is validated before the queued commit
@@ -1734,12 +1773,12 @@ setItems((current) => current.toSorted((left, right) => left.rank - right.rank))
 setItems((current) => current.toReversed());
 ```
 
-Farm keeps the retained-row positions and same-key replacements attached to the same committed
+Farm.js keeps the retained-row positions and same-key replacements attached to the same committed
 collection. The final update removes rejected rows, patches changed survivors, and applies the
 resulting order in one validated DOM transaction. Exact reverse chains use the minimum-move reverse
 path; an arbitrary sort uses one source lookup and LIS. The native setters still run in order. If
 the calls are not adjacent, target another state value, use an unsupported callback or method, or
-fail a runtime shape/key check, Farm discards the proof and performs complete reconciliation.
+fail a runtime shape/key check, Farm.js discards the proof and performs complete reconciliation.
 
 A safe map may also be the final pipeline step:
 
@@ -1754,7 +1793,7 @@ setItems((current) =>
 
 Here the maps retain the preceding reorder lineage instead of turning the final value into an
 unhinted snapshot. An exact reverse uses the direct minimum-move reverse path and patches only
-changed rows. An earlier sort retains its general permutation proof, so Farm creates one
+changed rows. An earlier sort retains its general permutation proof, so Farm.js creates one
 source-item lookup, runs LIS once, and still skips key and binding reads for unchanged rows. Map
 segments on both sides of a reorder flatten replacements back to the same committed source rows.
 
@@ -1770,7 +1809,7 @@ setItems((current) =>
 );
 ```
 
-Farm links only consecutive concise calls to the same setter. Each accepted standalone map keeps
+Farm.js links only consecutive concise calls to the same setter. Each accepted standalone map keeps
 the earlier reorder token, so an exact reverse still takes the direct minimum-move path and a sort
 still performs one validated lookup and LIS. Adjacent compiler-safe filter or slice work switches
 the chain to the structural proof described above. An intervening statement, a different setter,
@@ -1790,7 +1829,7 @@ setItems((current) =>
 setItems((current) => current.toReversed());
 ```
 
-Farm records safe replacement lineage from the committed collection, then carries it into the
+Farm.js records safe replacement lineage from the committed collection, then carries it into the
 following native reverse or sort. This produces the same final result as React's queued functional
 setters while reconciling the keyed block once. Only adjacent concise calls to the same setter are
 linked; any statement or unsupported update between them keeps the existing fallback.
@@ -1806,7 +1845,7 @@ setItems((current) => current.toSorted((left, right) => left.rank - right.rank))
 setItems((current) => current.toReversed());
 ```
 
-Farm still executes every updater and native method in order. Each accepted reverse or sort carries
+Farm.js still executes every updater and native method in order. Each accepted reverse or sort carries
 the same committed-row proof forward, so the final value needs one validated keyed reconciliation
 rather than losing map lineage after the first reorder. A `map().toReversed()` pipeline can start
 the same adjacent chain. Adjacent compiler-safe filter or slice work changes this into a structural
@@ -1823,7 +1862,7 @@ setItems((current) =>
 ```
 
 When the maps are followed directly by `toReversed()`, their same-order lineage proves the exact
-final permutation. Farm validates each mirrored source item and every changed replacement before
+final permutation. Farm.js validates each mirrored source item and every changed replacement before
 the first DOM write, then uses the minimum-move reverse operation directly. It does not allocate a
 second source-item lookup map or run LIS for that case. Further exact reversals toggle the proof:
 two reversals patch changed rows in committed order with zero DOM moves, while three use the exact
@@ -1849,7 +1888,7 @@ No API or option is added. Reports count the prepared map and reorder calls thro
 not contain a supported map-and-reorder pipeline do not retain its optional runtime. When every
 keyed list in a component is target-free, the compiler also omits identity-selection, membership,
 and map-lookup target machinery. A target used by any sibling list keeps the full target runtime;
-map, append, reorder, and complete-reconciliation behavior is unchanged. Farm does not polyfill
+map, append, reorder, and complete-reconciliation behavior is unchanged. Farm.js does not polyfill
 `Array.prototype.toSorted` or `Array.prototype.toReversed`.
 
 #### Keyed array sort hints
@@ -1864,13 +1903,13 @@ setItems((current) => {
 });
 ```
 
-Farm recognizes a concise functional setter or a setter block containing exactly one direct
+Farm.js recognizes a concise functional setter or a setter block containing exactly one direct
 `return`, with either no comparator or an inline synchronous comparator from the compiler's safe
 expression subset. It preserves the original method lookup, comparator execution, native result,
 stable-sort behavior, and thrown errors. The native sort still does the comparison work; this
 optimization removes repeated keyed-row work after the result is known.
 
-At commit time, Farm verifies an ordinary dense array whose reorder chain starts at the committed
+At commit time, Farm.js verifies an ordinary dense array whose reorder chain starts at the committed
 collection, the native `toSorted()` method, equal lengths, and a one-to-one identity match between
 the committed and final items. It then computes the longest increasing subsequence of the resulting
 permutation and moves only the rows outside that subsequence. Consecutive concise native sorts and
@@ -1887,7 +1926,7 @@ reordering, React-owned rows, nested host blocks, row conditionals, unrelated di
 and failed validation keep complete keyed reconciliation. Native sort/reverse chains may start with
 compiler-safe `filter()` and bounded `slice()` calls; other chained calls fall back. Reports count
 each compiled sort step as a `keyedArraySortHints` entry. Sort shares the optional reorder runtime,
-and Farm does not polyfill `Array.prototype.toSorted`.
+and Farm.js does not polyfill `Array.prototype.toSorted`.
 
 #### Keyed array filter hints
 
@@ -1906,14 +1945,14 @@ setItems((current) =>
 );
 ```
 
-At build time, Farm recognizes a concise functional setter or a setter block containing exactly one
+At build time, Farm.js recognizes a concise functional setter or a setter block containing exactly one
 direct value-returning `return`. The returned expression must directly call native `filter()` with
 a synchronous, one-parameter predicate from the compiler's safe expression subset. The predicate
 may be a concise expression or a block containing exactly one direct value-returning `return`. The
 native `filter()` still runs normally. Its generated wrapper records rejected positions and links
 queued filters to the last committed array.
 
-At update time, Farm validates the native-array chain, result lengths, surviving item identities,
+At update time, Farm.js validates the native-array chain, result lengths, surviving item identities,
 and surviving keys before changing the DOM. It then removes only rejected row elements, updates
 the stored positions used by delegated row events, and keeps all surviving elements in place. Row
 descriptors and bindings are not recreated or reread, and the owner component does not rerun.
@@ -1963,7 +2002,7 @@ export function Inventory() {
 ```
 
 This uses a hybrid ownership model. React creates or hydrates every row, installs the event props,
-and performs every structural insert, removal, or reorder. Farm does not call `addEventListener`
+and performs every structural insert, removal, or reorder. Farm.js does not call `addEventListener`
 and does not create an eventful row outside React's Fiber tree. At build time, the compiler replaces
 each eligible row event prop with a stable keyed proxy and prepares the row's ordinary bindings.
 
@@ -1972,9 +2011,9 @@ latest item and index to the original handler. Replacing `{ id: "a", label: "Alp
 object for key `"a"`, or moving it to a new index, therefore cannot leave the handler with the item
 or index captured by an older map execution.
 
-If an update keeps the exact key sequence, Farm patches changed text, attributes, and styles without
+If an update keeps the exact key sequence, Farm.js patches changed text, attributes, and styles without
 executing the owner component or map callback. If keys are inserted, removed, or reordered, the
-internal boundary renders once and lets React reconcile. After that commit, Farm validates and
+internal boundary renders once and lets React reconcile. After that commit, Farm.js validates and
 re-adopts the host rows, reapplies every current binding, and resumes direct same-key updates. The
 reapply step is important because React compares its next props with its previous virtual props,
 which may predate a direct DOM patch.
@@ -2024,7 +2063,7 @@ An eligible host row can contain ordinary controlled form fields:
 ```
 
 React still creates or hydrates the controls, dispatches `change`, `input`, selection, and
-composition events, and reconciles any key insertion, removal, or reorder. Farm prepares the
+composition events, and reconciles any key insertion, removal, or reorder. Farm.js prepares the
 `value` and `checked` property bindings at build time. A same-key edit flushes the collection cell,
 looks up that row instance, and writes only the affected form properties and dependent row output;
 the owner component and map do not execute again.
@@ -2134,7 +2173,7 @@ dynamic options keep the React-owned list.
 
 Hooks, custom components, refs, SVG, fragments, JSX spreads, dangerous HTML, and any unproven shape
 stay on React.
-Interactive rows outside that event contract keep their React-owned conditional-slot behavior: Farm
+Interactive rows outside that event contract keep their React-owned conditional-slot behavior: Farm.js
 compares row snapshots and asks React to refresh a changed slot, while React retains event, Fiber,
 hydration, and structural-list ownership. Duplicate runtime keys or an invalid adopted shape also
 switch the complete mounted list to React.
@@ -2277,7 +2316,7 @@ compiler does not claim that filtering or sorting is free: it avoids unrelated c
 and React reconciliation, while the necessary collection work still runs when one of its own
 dependencies changes.
 
-Farm leaves these standard methods in the generated JavaScript; it does not inject a polyfill.
+Farm.js leaves these standard methods in the generated JavaScript; it does not inject a polyfill.
 Applications using `toSorted` or `toReversed` must target runtimes that provide them and include an
 ES2023 TypeScript library. `filter` and `slice` do not require that newer library.
 
@@ -2321,13 +2360,13 @@ row component such as `InventoryRow`, never directly inside the `List` child fun
 The compiler uses four keyed-list tiers:
 
 1. A dedicated nested host container with one direct map or one `List`, returning a non-interactive
-   host-only row, becomes compiler-owned keyed row instances. Farm patches bindings and uses LIS;
+   host-only row, becomes compiler-owned keyed row instances. Farm.js patches bindings and uses LIS;
    eligible outer rows may carry separately scoped nested keyed ranges.
 2. A nested or component-root host container with one or more non-interactive keyed host ranges
-   becomes one compiler-owned range block. Farm preserves any static segments and applies the same
+   becomes one compiler-owned range block. Farm.js preserves any static segments and applies the same
    row descriptors and LIS reconciliation independently inside each range.
 3. The dedicated single-list shape with eligible inline events or other React-owned row-local slots
-   keeps React event and structural ownership, while Farm patches same-key row bindings and refreshes
+   keeps React event and structural ownership, while Farm.js patches same-key row bindings and refreshes
    only changed conditional boundaries.
 4. A safe keyed map or `List` that cannot use an optimized row shape becomes a small React-owned keyed
    boundary. React reconciles its rows, while the outer user component still avoids rerunning.
@@ -2413,14 +2452,14 @@ the current item and index through the keyed row table. The lookup is rebuilt wh
 definition is adopted, including after compatible Fast Refresh.
 
 Stable keys must be unique among siblings and come from the item's identity, such as a database ID.
-If duplicate keys appear at runtime, Farm remounts that list container through its original React
+If duplicate keys appear at runtime, Farm.js remounts that list container through its original React
 render instead of guessing which row owns the identity. Later updates remain on the React fallback
 for that mounted list. Interactive fallback handlers use ordinary per-render item/index closures,
 not ambiguous keyed lookup. Unsupported source shapes also keep React ownership from the beginning.
 
 When a parent-prop change or compatible Fast Refresh hands a compiled keyed-row container back to
-React, Farm checks its direct row elements against the last React adoption. If compiler updates
-have inserted, removed, replaced, or reordered those elements, Farm remounts that container once
+React, Farm.js checks its direct row elements against the last React adoption. If compiler updates
+have inserted, removed, replaced, or reordered those elements, Farm.js remounts that container once
 before React reconciles it, then adopts the new tree. This preserves the compiled component's
 local state, but the stale container's DOM identity, focus, selection, and uncontrolled form values
 reset at that handoff. A current row structure is not remounted; same-key binding updates and later
@@ -2431,7 +2470,7 @@ Once a keyed list or keyed-range container is on React fallback, updates with un
 in place. Unchanged form controls, user-entered values, focus, selection, local component state, and
 DOM identity therefore survive later safe updates. A render containing duplicate keys still forces
 a complete remount, as does the first unique-key render after it; that recovery reset prevents React
-from reusing an identity made ambiguous by the preceding duplicate keys. Farm applies the same
+from reusing an identity made ambiguous by the preceding duplicate keys. Farm.js applies the same
 check when the collection changes through compiler state or through new parent props.
 
 Mixed conditional-and-keyed range containers use the same recovery rule for their direct keyed
@@ -2439,7 +2478,7 @@ ranges. Once React owns the fallback subtree, branch changes and uniquely keyed 
 unaffected controls, focus, selection, child state, and DOM identity. Duplicate or unreadable keys
 still reset the subtree, followed by one recovery reset when the keys become safe again. The same
 rule applies recursively to keyed ranges nested inside conditional branches, mixed ranges, and
-keyed rows: Farm inspects every live nested row before reuse, while any duplicate, unreadable key,
+keyed rows: Farm.js inspects every live nested row before reuse, while any duplicate, unreadable key,
 or failed descriptor read keeps the complete React reset.
 
 For example, changing `[A, B, C, D]` to `[D, A, B, C]` keeps `[A, B, C]` as the LIS and moves only
@@ -2574,9 +2613,9 @@ row path; put Hooks inside a keyed row component.
 | Setters called outside JSX event handlers                                                                                             | The compiler only controls and batches event-driven local updates.                 |
 
 Keys do not make list work disappear. A key identifies the row that survives an insert, removal,
-or move. On the non-interactive compiler-owned host path, Farm compares those keys, reuses matching
+or move. On the non-interactive compiler-owned host path, Farm.js compares those keys, reuses matching
 row instances, and applies LIS to minimize moves. On the hybrid interactive path, React compares
-the keyed elements for structural changes while Farm uses the same key to find the newest row data
+the keyed elements for structural changes while Farm.js uses the same key to find the newest row data
 for direct same-key bindings and event dispatch. On the fallback path, React owns the complete row
 update. Calling a Hook directly inside a list iteration is invalid React because the number or
 order of calls can change. Put the Hook inside a keyed child component instead; that custom row
@@ -2671,7 +2710,7 @@ The server output is ordinary React HTML and contains no compiler marker. React 
 markup normally; direct binding updates begin after the component mounts. Eligible conditional and
 keyed-row containers validate and adopt their already-hydrated child elements, so valid server DOM
 is not replaced during hydration. Interactive rows keep their React event props throughout this
-process. A hydration mismatch stays on React's recoverable-error path; Farm adopts only the host
+process. A hydration mismatch stays on React's recoverable-error path; Farm.js adopts only the host
 shape React committed.
 
 In development, React 18 and React 19 Strict Mode can replay mount lifecycles. Eligible keyed-row
@@ -2716,18 +2755,18 @@ unmount behavior.
 During development, compiled components receive a module-and-component identity plus a state-layout
 signature. A compatible Fast Refresh replaces the compiled definition while retaining the React
 component type and its local cells. An interactive keyed boundary lets React commit the refreshed
-event layout before Farm re-adopts it, and keyed proxies read the current definition, so a refreshed
+event layout before Farm.js re-adopts it, and keyed proxies read the current definition, so a refreshed
 handler cannot keep executing its older closure. Compiler-owned host conditionals, keyed rows, and
 conditional, keyed, and mixed ranges also move their update subscription when the refreshed
 definition assigns that mounted boundary a different internal block ID. Later local updates cannot
 remain routed to the previous definition. Compiler-owned host conditionals, keyed rows, and
 conditional, keyed, and mixed ranges also pass through React once when their definition changes,
-then Farm re-adopts them. This refreshes their static markup even when binding values are unchanged
+then Farm.js re-adopts them. This refreshes their static markup even when binding values are unchanged
 while preserving matching branch, range, and keyed DOM identity, except for the stale keyed-row
 container handoff described above. React-owned conditional
 boundaries move their retained root registration with the same ID change, so neighboring path-based
 bindings continue to skip the branch React preserved. Interactive keyed rows validate the complete
-refreshed row set before Farm reapplies bindings; a later invalid row therefore returns the
+refreshed row set before Farm.js reapplies bindings; a later invalid row therefore returns the
 container to React without first patching an earlier row. Conditional, keyed, and mixed range
 owners likewise validate every static binding target before applying any binding update, so a
 later invalid target cannot partially change an earlier static sibling before React takes over.
@@ -2760,7 +2799,7 @@ complex dynamic structure back to React. Compiler-owned branches and non-interac
 limited to complete host-only containers because manually inserted DOM has no React Fiber for
 events, components, or Hooks. Interactive rows and other rows that require local conditional
 Fibers therefore never use the manual insertion/removal/LIS path: React reconciles their structure,
-and Farm only adopts committed host elements for binding patches and row-local snapshot refreshes.
+and Farm.js only adopts committed host elements for binding patches and row-local snapshot refreshes.
 Proven non-interactive host conditions are part of the keyed descriptor instead, so their scopes
 can move safely with the existing LIS path.
 Unsupported dynamic component types, refs, effects, and other unproven shapes keep React ownership;
@@ -3074,8 +3113,7 @@ Choose React when the application needs the complete built-in client layer:
 - `useAction`, fetcher forms, mutations, and server-query hooks;
 - `useTheme`, `useLocale`, translations, and the built-in auth hook;
 - integration providers and generated integration UI;
-- Markdown/MDX visual routes and the docs adapter;
-- generated JSX metadata images;
+- interactive islands inside Markdown pages, and the docs adapter;
 - experimental React Server Components and optimized Strata boundaries.
 
 Server APIs such as endpoints, server functions, middleware, storage, caching, observability, and

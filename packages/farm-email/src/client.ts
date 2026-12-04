@@ -229,3 +229,140 @@ export function createResendClientApi<
 }
 
 export const resendClient: ResendDefaultClientAPI = createResendClientApi<EmailTemplates>();
+
+/** Preview input for any email integration; the same shape as `ResendEmailPreviewInput`. */
+export type EmailPreviewInput<TTemplates extends EmailTemplates> =
+  ResendEmailPreviewInput<TTemplates>;
+/** Preview result for any email integration; the same shape as `ResendEmailPreviewResult`. */
+export type EmailPreviewResult<TTemplates extends EmailTemplates = EmailTemplates> =
+  ResendEmailPreviewResult<TTemplates>;
+/** Template listing for any email integration; the same shape as `ResendEmailTemplateInfo`. */
+export type EmailTemplateInfo<TTemplates extends EmailTemplates = EmailTemplates> =
+  ResendEmailTemplateInfo<TTemplates>;
+
+/**
+ * A file attached by a caller of the SMTP integration. Only inline base64
+ * content is accepted: the integration never reads a file path or fetches a URL.
+ */
+export interface SmtpEmailAttachment {
+  filename: string;
+  /** Base64-encoded file content. */
+  content: string;
+  contentType?: string;
+}
+
+export interface SmtpEmailSendBaseInput {
+  to: string | string[];
+  cc?: string | string[];
+  bcc?: string | string[];
+  from?: string;
+  replyTo?: string | string[];
+  attachments?: SmtpEmailAttachment[];
+}
+
+export type SmtpEmailSendInput<TTemplates extends EmailTemplates> = {
+  [TTemplateId in keyof TTemplates & string]: SmtpEmailSendBaseInput & {
+    templateId: TTemplateId;
+    data: InferTemplateData<TTemplates[TTemplateId]>;
+  };
+}[keyof TTemplates & string];
+
+export type SmtpEmailSendResult<TTemplates extends EmailTemplates = EmailTemplates> = {
+  [TTemplateId in keyof TTemplates & string]: {
+    /** The `Message-ID` header of the sent message. */
+    id: string;
+    provider: "smtp";
+    templateId: TTemplateId;
+    from: string;
+    to: string[];
+    subject: string;
+    previewText: string | null;
+    /** Recipients the mail server accepted; empty when the transport does not report them. */
+    accepted: string[];
+    /** Recipients the mail server refused while it accepted the message for the others. */
+    rejected: string[];
+  };
+}[keyof TTemplates & string];
+
+export interface SmtpClientPathOptions {
+  sendPath?: string;
+  previewPath?: string;
+  templatesPath?: string;
+}
+
+type SmtpClientEntries<TTemplates extends EmailTemplates, TInput extends SmtpClientPathOptions> = [
+  PathInferredClientOperation<
+    ResolvedResendClientPath<TInput["sendPath"], "/api/email/send">,
+    ReturnType<typeof api.post<SmtpEmailSendInput<TTemplates>, SmtpEmailSendResult<TTemplates>>>
+  >,
+  PathInferredClientOperation<
+    ResolvedResendClientPath<TInput["previewPath"], "/api/email/preview">,
+    ReturnType<typeof api.post<EmailPreviewInput<TTemplates>, EmailPreviewResult<TTemplates>>>
+  >,
+  PathInferredClientOperation<
+    ResolvedResendClientPath<TInput["templatesPath"], "/api/email/templates">,
+    ReturnType<typeof api.get<Array<EmailTemplateInfo<TTemplates>>>>
+  >,
+];
+
+/** Typed callers for the SMTP integration. There is no `schedule` operation: SMTP cannot schedule. */
+export type SmtpClientAPI<
+  TTemplates extends EmailTemplates,
+  TInput extends SmtpClientPathOptions = {},
+> = InferPathInferredClientAPI<SmtpClientEntries<TTemplates, TInput>>;
+
+export type SmtpDefaultClientAPI<TTemplates extends EmailTemplates = EmailTemplates> =
+  SmtpClientAPI<TTemplates>;
+
+export function createSmtpClientApi<
+  TTemplates extends EmailTemplates,
+>(): SmtpDefaultClientAPI<TTemplates>;
+export function createSmtpClientApi<
+  TTemplates extends EmailTemplates,
+  const TInput extends SmtpClientPathOptions,
+>(input: TInput): SmtpClientAPI<TTemplates, TInput>;
+export function createSmtpClientApi<
+  TTemplates extends EmailTemplates,
+  TInput extends SmtpClientPathOptions,
+>(input?: TInput) {
+  const sendPath = (input?.sendPath ?? "/api/email/send") as ResolvedResendClientPath<
+    TInput["sendPath"],
+    "/api/email/send"
+  >;
+  const previewPath = (input?.previewPath ?? "/api/email/preview") as ResolvedResendClientPath<
+    TInput["previewPath"],
+    "/api/email/preview"
+  >;
+  const templatesPath = (input?.templatesPath ??
+    "/api/email/templates") as ResolvedResendClientPath<
+    TInput["templatesPath"],
+    "/api/email/templates"
+  >;
+
+  return createPathInferredClientApi(
+    {
+      path: sendPath,
+      operation: api.post<SmtpEmailSendInput<TTemplates>, SmtpEmailSendResult<TTemplates>>(
+        sendPath,
+        {
+          responseFormat: "json",
+        },
+      ),
+    },
+    {
+      path: previewPath,
+      operation: api.post<EmailPreviewInput<TTemplates>, EmailPreviewResult<TTemplates>>(
+        previewPath,
+        {
+          responseFormat: "json",
+        },
+      ),
+    },
+    {
+      path: templatesPath,
+      operation: api.get<Array<EmailTemplateInfo<TTemplates>>>(templatesPath, {
+        responseFormat: "json",
+      }),
+    },
+  ) as SmtpDefaultClientAPI<TTemplates> | SmtpClientAPI<TTemplates, TInput>;
+}

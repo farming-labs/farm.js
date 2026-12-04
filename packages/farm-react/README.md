@@ -103,6 +103,7 @@ The current compiler handles components that it can prove have:
 - an identifier props parameter or flat object destructuring with aliases and defaults;
 - build-time dependency cells for referenced flat primitive props, with runtime identity guards;
 - top-level `useState` declarations;
+- in explicitly annotated components, leading single-field selectors on a same-module Farm store, such as `const count = cart.use("count")`, including components with no local state;
 - optional compiler-safe derived `const` values declared after state and in source order;
 - whitelisted `Boolean`, `Number`, `String`, and deterministic `Math` calculations;
 - optional synchronous `const` or function-declaration handlers used by JSX events;

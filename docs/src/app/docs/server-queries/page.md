@@ -10,7 +10,7 @@ section: "Data and APIs"
 
 The browser lifecycle is intentionally familiar to React Query and TanStack Query users: request
 deduplication, prefetching, `staleTime`, stale-while-revalidate, focus and reconnect refresh, shared
-invalidation, and optimistic cache writes. Farm implements this behavior in its own cache and
+invalidation, and optimistic cache writes. Farm.js implements this behavior in its own cache and
 generated server references; it does not install or wrap TanStack Query.
 
 > **Browser usage requires the server-function transform**
@@ -19,7 +19,7 @@ generated server references; it does not install or wrap TanStack Query.
 > adding the plugin and setting `experimental.serverActions: true` in `farm.config.ts`. Without it,
 > `useServerQuery`, `prefetchServerQuery`, and `fetchServerQuery` can only run during server
 > rendering: importing a query module from `"use client"` code would bundle the server handler into
-> the browser, and Farm fails the build with a boundary error instead. In apps without the
+> the browser, and Farm.js fails the build with a boundary error instead. In apps without the
 > transform, call queries from server components, or expose an API route and use
 > [`apiClient` from `createApiClients()`](/docs/api-client) from client components.
 
@@ -51,7 +51,7 @@ export const productQuery = createServerQuery({
 });
 ```
 
-Farm adds the server-module boundary during compilation. Keep exported `createServerQuery` declarations out of files with `"use client"`, just like `createServerFn` declarations.
+Farm.js adds the server-module boundary during compilation. Keep exported `createServerQuery` declarations out of files with `"use client"`, just like `createServerFn` declarations.
 
 The `input`, `output`, and middleware contracts are the same as `createServerFn`. Input is validated before the key and handler run. Output is validated before it enters either the server or browser cache. A value that route data or another producer cached under the same key also passes the query's `output` schema before the query returns it, so a narrow schema keeps out fields another producer stored.
 
@@ -112,7 +112,7 @@ export function ProductPrice({ id }: { id: string }) {
 }
 ```
 
-The hook returns `data`, `error`, `status`, `pending`, `fetching`, `stale`, and `refetch`. Stale data remains visible while Farm refreshes it in the background. Stale queries also refresh on window focus and reconnect unless those options are disabled.
+The hook returns `data`, `error`, `status`, `pending`, `fetching`, `stale`, and `refetch`. Stale data remains visible while Farm.js refreshes it in the background. Stale queries also refresh on window focus and reconnect unless those options are disabled.
 
 The browser cache lives only in the browser. During server rendering, `useServerQuery` (and the
 Solid, Vue, and Svelte bindings) returns an idle snapshot and starts no read; the browser loads the
@@ -170,7 +170,7 @@ export const updateProduct = createServerFn({
 });
 ```
 
-During a browser server-action call, Farm carries structured invalidations back with the action response. Mounted stale queries refetch automatically, and concurrent consumers still produce one request.
+During a browser server-action call, Farm.js carries structured invalidations back with the action response. Mounted stale queries refetch automatically, and concurrent consumers still produce one request.
 If invalidation arrives while a query is still resolving its canonical server key, the invalidation
 follows that key and the older response cannot make the entry fresh again.
 
@@ -236,7 +236,7 @@ The route, API caller, and server query now read and invalidate the same canonic
 When overlapping server-query requests use different function references but resolve to the same
 canonical key, a late older response cannot replace a newer request's cached result. Each caller
 still receives its own result. Once both references' keys are known, newer pending and error states
-are protected too. A key cannot be associated with a previously unknown reference until a Farm
+are protected too. A key cannot be associated with a previously unknown reference until a Farm.js
 transport returns its cache metadata; plain-data transports remain scoped to the function and input.
 
 Expired shared-cache entries keep their aliases and invalidation marks while a related subscription
@@ -280,7 +280,7 @@ await api.products.post(
 );
 ```
 
-This works through the shared Farm client cache; `useServerQuery` does not expose a separate
+This works through the shared Farm.js client cache; `useServerQuery` does not expose a separate
 optimistic option. Keep the API response and server-query result contracts identical whenever they
 share a key.
 

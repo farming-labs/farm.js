@@ -1,12 +1,12 @@
 ---
 title: "Testing"
-description: "Test Farm requests, programmatic routes, API endpoints, and server functions with the real framework runtimes."
+description: "Test Farm.js requests, programmatic routes, API endpoints, and server functions with the real framework runtimes."
 section: "Reference"
 ---
 
 # Testing
 
-Farm provides runner-agnostic helpers from `@farm.js/core/testing`. They use Web `Request` and `Response` objects and call the same route data, API endpoint, and server-function runtimes used by the application.
+Farm.js provides runner-agnostic helpers from `@farm.js/core/testing`. They use Web `Request` and `Response` objects and call the same route data, API endpoint, and server-function runtimes used by the application.
 
 ## Create a harness
 
@@ -35,7 +35,7 @@ Harness defaults are merged with each call. Per-call headers and cookies win whe
 
 ## Test a route
 
-Pass the exported `createRoute` value directly. Farm builds the URL, validates params and search, resolves request context, runs the guard, then runs `data.before`, `data.main`, and `data.after` in production order.
+Pass the exported `createRoute` value directly. Farm.js builds the URL, validates params and search, resolves request context, runs the guard, then runs `data.before`, `data.main`, and `data.after` in production order.
 
 ```ts
 import { expect, test } from "vitest";

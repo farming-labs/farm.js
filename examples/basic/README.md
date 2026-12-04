@@ -32,9 +32,7 @@ This example enables route-level `loading.tsx` and `error.tsx` boundaries with:
 ```ts
 // examples/basic/farm.config.ts
 export default defineConfig({
-  experimental: {
-    serverComponents: true,
-  },
+  serverComponents: true,
 });
 ```
 

@@ -1,6 +1,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
+const semver = require("semver");
+
 const workspaceRoot = path.resolve(__dirname, "..");
 
 function readPublicPackages(root = workspaceRoot) {
@@ -21,4 +23,58 @@ function readPublicPackages(root = workspaceRoot) {
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 
-module.exports = { readPublicPackages };
+const coreName = "@farm.js/core";
+
+// The CLI runs the app's build, so it ships in the shared release group with an exact core.
+const exactCoreDependents = new Set(["@farm.js/cli"]);
+
+/**
+ * Packages that would install a second core, or refuse the next core minor.
+ *
+ * A `workspace:*` dependency publishes as the exact core it was released with, so an app on a newer
+ * core gets a nested copy per package. A peer range has to accept the next minor, or every package
+ * not republished for that release fails to install with npm once it ships.
+ */
+function findCoreDependencyProblems(packages) {
+  const core = packages.find((pkg) => pkg.name === coreName);
+  const current = core && semver.parse(core.version);
+  if (!current) throw new Error(`Cannot read the ${coreName} workspace version.`);
+  const nextMinorLabel = `${current.major}.${current.minor + 1}.0`;
+
+  const problems = [];
+  for (const { name, manifest } of packages) {
+    if (name === coreName || exactCoreDependents.has(name)) continue;
+    for (const field of ["dependencies", "optionalDependencies"]) {
+      if (manifest[field]?.[coreName]) {
+        problems.push(
+          `${name}: move ${coreName} from \`${field}\` to \`peerDependencies\` (with \`workspace:*\` in \`devDependencies\`).`,
+        );
+      }
+    }
+    const range = manifest.peerDependencies?.[coreName];
+    if (range === undefined) continue;
+    if (manifest.devDependencies?.[coreName] !== "workspace:*") {
+      problems.push(`${name}: add \`"${coreName}": "workspace:*"\` to \`devDependencies\`.`);
+    }
+    const bounded = range.split(" || ").every((part) => /^>=\S+ <\S+$/.test(part));
+    if (!bounded || !semver.validRange(range)) {
+      problems.push(
+        `${name}: write the ${coreName} peer as \`>=<floor> <<ceiling>\`, not \`${range}\`.`,
+      );
+      continue;
+    }
+    if (!semver.satisfies(current, range)) {
+      problems.push(
+        `${name}: the ${coreName} peer \`${range}\` excludes the workspace core ${core.version}.`,
+      );
+    }
+    if (!semver.satisfies(nextMinorLabel, range)) {
+      problems.push(
+        `${name}: the ${coreName} peer \`${range}\` refuses core ${nextMinorLabel}; raise its upper bound past ${nextMinorLabel}.`,
+      );
+    }
+  }
+  return problems;
+}
+
+module.exports = { findCoreDependencyProblems, readPublicPackages };

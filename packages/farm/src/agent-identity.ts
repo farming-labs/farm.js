@@ -118,9 +118,9 @@ const CLIENT_TOKENS: [string, string, Family, Category][] = [
   ["got", "got", "unknown", "script"],
 ];
 
-// MCP clients by the name each gives in `initialize` (`clientInfo.name`):
-// [names, slug, name, family]. Names from the clients' own handshakes (Claude Code 2.1.319 sends
-// `claude-code`) and the mcp-client-capabilities index (0.0.14). See rfcs/0009.
+// MCP clients by the name each gives in `clientInfo.name`: [names, slug, name, family]. Names
+// from the clients' own requests (Claude Code 2.1.319 sends `claude-code`, the MCP Inspector
+// 2.17.0's CLI `inspector-cli`) and the mcp-client-capabilities index (0.0.14). See rfcs/0009.
 const MCP_CLIENTS: [readonly string[], string, string, Family][] = [
   [["claude-ai"], "claude", "Claude", "anthropic"],
   [["claude-code"], "claude-code", "Claude Code", "anthropic"],
@@ -165,10 +165,23 @@ const MCP_CLIENTS: [readonly string[], string, string, Family][] = [
   [["Alpic"], "alpic", "Alpic", "other"],
   [["Postman-Client"], "postman", "Postman", "other"],
   [["gitguardian"], "gitguardian", "GitGuardian", "other"],
+  [["inspector-cli", "mcp-inspector"], "inspector", "MCP Inspector", "other"],
+  [["mcp-remote-fallback-test"], "mcp-remote", "mcp-remote", "other"],
 ];
 const MCP_CLIENT_BY_NAME = new Map(
   MCP_CLIENTS.flatMap(([names, slug]) => names.map((name) => [name.toLowerCase(), slug])),
 );
+// mcp-remote, the bridge Claude Desktop and other stdio-only clients use to reach a remote
+// server, renames the client it carries: `claude-ai (via mcp-remote 0.17.2)`.
+const MCP_REMOTE_SUFFIX = " (via mcp-remote";
+
+/** Farm's slug for the client a `clientInfo.name` names, or `undefined` for one it doesn't list. */
+function mcpClientSlug(clientInfoName: unknown): string | undefined {
+  if (typeof clientInfoName !== "string") return undefined;
+  const bridged = clientInfoName.endsWith(")") ? clientInfoName.lastIndexOf(MCP_REMOTE_SUFFIX) : -1;
+  const name = bridged < 0 ? clientInfoName : clientInfoName.slice(0, bridged);
+  return MCP_CLIENT_BY_NAME.get(name.toLowerCase()) ?? (bridged < 0 ? undefined : "mcp-remote");
+}
 const MCP_CLIENT_BY_SLUG = new Map<string, TokenMatch>(
   MCP_CLIENTS.map(([, slug, name, family]) => [slug, { name, family, category: "harness" }]),
 );
@@ -280,8 +293,7 @@ function declared({ name, family, category }: TokenMatch): FarmClientIdentity {
  * Farm's own slug, never the client's string, and grants nothing. See rfcs/0009.
  */
 export function _farmMCPClientSession(clientInfoName: unknown): string | undefined {
-  if (typeof clientInfoName !== "string") return undefined;
-  const slug = MCP_CLIENT_BY_NAME.get(clientInfoName.toLowerCase());
+  const slug = mcpClientSlug(clientInfoName);
   if (!slug) return undefined;
   const random = crypto.getRandomValues(new Uint8Array(16));
   return `farm.${slug}.${Array.from(random, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
@@ -295,6 +307,17 @@ export function _classifyFarmMCPSession(
   sessionId: string | null | undefined,
 ): FarmClientIdentity | undefined {
   const slug = MCP_SESSION.exec(sessionId ?? "")?.[1];
+  const client = slug === undefined ? undefined : MCP_CLIENT_BY_SLUG.get(slug);
+  return client && declared(client);
+}
+
+/**
+ * @internal The MCP client a `clientInfo.name` names, or `undefined` for one Farm doesn't list.
+ * MCP 2026-07-28 drops `initialize` and sessions, and each request names its client in
+ * `_meta["io.modelcontextprotocol/clientInfo"]` instead.
+ */
+export function _classifyFarmMCPClient(clientInfoName: unknown): FarmClientIdentity | undefined {
+  const slug = mcpClientSlug(clientInfoName);
   const client = slug === undefined ? undefined : MCP_CLIENT_BY_SLUG.get(slug);
   return client && declared(client);
 }

@@ -4,9 +4,7 @@ export default defineConfig({
   deploy: {
     target: 'vercel',
   },
-  experimental: {
-    serverComponents: true,
-  },
+  serverComponents: true,
   notFound: {
     component: './src/app/not-found.tsx',
   },

@@ -11,11 +11,10 @@ pnpm add react@^19.2.8 react-dom@^19.2.8
 ```
 
 This package peers on `react@>=19.2.8`. React Native 0.88 declares `react@^19.3.0` (its renderer is
-built from React 19.3.0), but the mobile example runs its native screens on React 19.2.8, the
-version Farm core is tested on, with one React in the dev bundle. On 19.2.8 your package manager
-warns about React Native's peer; 19.2.8 is verified in `farm dev --mobile` on an Android emulator,
-not yet in a production (Hermes bytecode) build. The web pages and the native screens bundle the
-app's one `react`, so keep `react` and `react-dom` on a single version for both.
+built from React 19.3.0), so on 19.2 your package manager warns about that peer. `farm dev --mobile`
+was verified on an Android emulator with React 19.2.8, not yet with 19.3 or in a production (Hermes
+bytecode) build. The web pages and the native screens bundle the app's one `react`, so keep `react`
+and `react-dom` on a single version for both.
 
 ```tsx
 // src/app/map/page.native.tsx

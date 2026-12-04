@@ -8,12 +8,14 @@ section: "Start"
 
 Create a Farm.js app, understand the files that matter, and run the development server.
 
-Farm requires Node.js 22.13 or newer. This is the first Node 22 release that exposes
+Farm.js requires Node.js 22.13 or newer. This is the first Node 22 release that exposes
 the built-in `node:sqlite` module without an experimental command-line flag.
+For production, use Node.js 22.20 or 24.5 or newer: these releases ship OpenSSL 3.5, which
+negotiates post-quantum TLS (`X25519MLKEM768`) by default for HTTPS requests your server makes.
 
 ## Create an app
 
-Farm keeps the first project small: an app directory, a config file, package metadata, and TypeScript. Vite config and platform config are optional escape hatches, not required setup.
+Farm.js keeps the first project small: an app directory, a config file, package metadata, and TypeScript. Vite config and platform config are optional escape hatches, not required setup.
 
 **Terminal**
 
@@ -94,7 +96,7 @@ pnpm create @farm.js/app stripe-app --template stripe --typescript
 
 The generated README lists the required environment values and links to the provider guide.
 
-To explore Farm's experimental React AOT compiler with the shared dark starter UI:
+To explore Farm.js's experimental React AOT compiler with the shared dark starter UI:
 
 ```bash
 pnpm create @farm.js/app compiler-app --template react-compiler --typescript
@@ -109,7 +111,7 @@ The same project is available as the standalone
 - Renderer-owned pages, layouts, loading, error, and not-found boundaries.
 - Route types generated from the route tree.
 - API routes and a generated client for api.users.get style calls.
-- Deployment output powered by Farm config instead of extra root files.
+- Deployment output powered by Farm.js config instead of extra root files.
 
 ## Your first page
 
@@ -148,7 +150,7 @@ export default function RootLayout({ children }: LayoutProps) {
 
 ## Add an API route
 
-Farm API routes live beside pages and use the same route tree. Define an endpoint, add Zod input when needed, then call it through the generated API client.
+Farm.js API routes live beside pages and use the same route tree. Define an endpoint, add Zod input when needed, then call it through the generated API client.
 
 **src/app/api/hello/route.ts**
 
@@ -171,7 +173,7 @@ export const POST = createEndpoint(
 );
 ```
 
-Create the two callers once in a shared module. Farm generates the route types and path manifest;
+Create the two callers once in a shared module. Farm.js generates the route types and path manifest;
 the endpoint handler is defined only in the route file above.
 
 **src/lib/api.ts**
@@ -212,7 +214,7 @@ export function HelloButton() {
 
 ## Add authentication
 
-For the default email/password flow, install the optional Farm Auth runtime and enable one config key:
+For the default email/password flow, install the optional Farm.js Auth runtime and enable one config key:
 
 ```bash
 pnpm add @farm.js/auth

@@ -1,0 +1,877 @@
+{
+  "benchmark": "client-chunking",
+  "node": "v24.21.0",
+  "platform": "darwin-arm64",
+  "cpus": 8,
+  "loadAverage": [2.24, 6.5, 17.5],
+  "runs": 8,
+  "warmups": 2,
+  "builds": {
+    "before": {
+      "chunks": {
+        "count": 367,
+        "totalBytes": 18850062,
+        "totalGzip": 4539632,
+        "medianBytes": 48892,
+        "p10Bytes": 22819,
+        "p90Bytes": 80563.80000000002,
+        "under2k": 4,
+        "under10k": 15
+      },
+      "entryClosureChunks": 4,
+      "missingPreloads": [],
+      "routes": {
+        "modulepreloads": {
+          "median": 12,
+          "p95": 15,
+          "max": 17
+        },
+        "staticChunks": {
+          "median": 12,
+          "p95": 15,
+          "max": 17
+        },
+        "staticJsGzip": {
+          "median": 170996,
+          "p95": 186907.6,
+          "max": 204173
+        },
+        "preloadsOutsideClosure": {
+          "median": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "closureNotPreloaded": {
+          "median": 0,
+          "p95": 0,
+          "max": 0
+        }
+      }
+    },
+    "after": {
+      "chunks": {
+        "count": 347,
+        "totalBytes": 36745246,
+        "totalGzip": 8375689,
+        "medianBytes": 108230,
+        "p10Bytes": 69893.2,
+        "p90Bytes": 137166.6,
+        "under2k": 4,
+        "under10k": 4
+      },
+      "entryClosureChunks": 4,
+      "missingPreloads": [],
+      "routes": {
+        "modulepreloads": {
+          "median": 6,
+          "p95": 7,
+          "max": 8
+        },
+        "staticChunks": {
+          "median": 6,
+          "p95": 7,
+          "max": 8
+        },
+        "staticJsGzip": {
+          "median": 163317,
+          "p95": 173250.8,
+          "max": 183325
+        },
+        "preloadsOutsideClosure": {
+          "median": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "closureNotPreloaded": {
+          "median": 0,
+          "p95": 0,
+          "max": 0
+        }
+      }
+    }
+  },
+  "perRouteGzipChange": {
+    "after": {
+      "routesIncreased": 0,
+      "routesDecreased": 337,
+      "routes": 337,
+      "maxIncreaseBytes": 0,
+      "medianChangeBytes": -7547
+    }
+  },
+  "timedRoutes": {
+    "/docs/s0/p4": {
+      "before": {
+        "modulepreloads": 17,
+        "staticJsGzip": 198125
+      },
+      "after": {
+        "modulepreloads": 7,
+        "staticJsGzip": 174649
+      }
+    },
+    "/docs/s7/p9": {
+      "before": {
+        "modulepreloads": 12,
+        "staticJsGzip": 171662
+      },
+      "after": {
+        "modulepreloads": 6,
+        "staticJsGzip": 163721
+      }
+    }
+  },
+  "correctness": {
+    "/": {
+      "sameContent": true,
+      "sameLazyContent": true,
+      "counterWorks": true,
+      "errors": {
+        "before": [],
+        "after": [],
+        "before-aa": []
+      },
+      "failedRequests": {
+        "before": [],
+        "after": [],
+        "before-aa": []
+      }
+    },
+    "/docs/s0/p4": {
+      "sameContent": true,
+      "sameLazyContent": true,
+      "counterWorks": true,
+      "errors": {
+        "before": [],
+        "after": [],
+        "before-aa": []
+      },
+      "failedRequests": {
+        "before": [],
+        "after": [],
+        "before-aa": []
+      }
+    },
+    "/docs/s7/p9": {
+      "sameContent": true,
+      "sameLazyContent": true,
+      "counterWorks": true,
+      "errors": {
+        "before": [],
+        "after": [],
+        "before-aa": []
+      },
+      "failedRequests": {
+        "before": [],
+        "after": [],
+        "before-aa": []
+      }
+    },
+    "/docs/s0/p0": {
+      "sameContent": true,
+      "sameLazyContent": true,
+      "counterWorks": true,
+      "errors": {
+        "before": [],
+        "after": [],
+        "before-aa": []
+      },
+      "failedRequests": {
+        "before": [],
+        "after": [],
+        "before-aa": []
+      }
+    },
+    "/docs/s0/p2": {
+      "sameContent": true,
+      "sameLazyContent": true,
+      "counterWorks": true,
+      "errors": {
+        "before": [],
+        "after": [],
+        "before-aa": []
+      },
+      "failedRequests": {
+        "before": [],
+        "after": [],
+        "before-aa": []
+      }
+    }
+  },
+  "protocols": ["http/1.1"],
+  "pageLoad": {
+    "desktop /docs/s0/p4 before": {
+      "dcl": {
+        "median": 224,
+        "p95": 227,
+        "min": 220,
+        "max": 228
+      },
+      "load": {
+        "median": 224,
+        "p95": 227,
+        "min": 220,
+        "max": 228
+      },
+      "lcp": {
+        "median": 108,
+        "p95": 115,
+        "min": 104,
+        "max": 116
+      },
+      "tbt": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "hydrated": {
+        "median": 271,
+        "p95": 273,
+        "min": 266,
+        "max": 273
+      },
+      "jsRequests": {
+        "median": 18,
+        "p95": 18,
+        "min": 18,
+        "max": 18
+      },
+      "jsTransferBytes": {
+        "median": 175919,
+        "p95": 175919,
+        "min": 175919,
+        "max": 175919
+      },
+      "failed": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "desktop /docs/s0/p4 after": {
+      "dcl": {
+        "median": 224,
+        "p95": 228,
+        "min": 218,
+        "max": 231
+      },
+      "load": {
+        "median": 224,
+        "p95": 228,
+        "min": 218,
+        "max": 231
+      },
+      "lcp": {
+        "median": 112,
+        "p95": 119,
+        "min": 108,
+        "max": 120
+      },
+      "tbt": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "hydrated": {
+        "median": 243,
+        "p95": 249,
+        "min": 238,
+        "max": 253
+      },
+      "jsRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8
+      },
+      "jsTransferBytes": {
+        "median": 151102,
+        "p95": 151102,
+        "min": 151102,
+        "max": 151102
+      },
+      "failed": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "desktop /docs/s0/p4 before-aa": {
+      "dcl": {
+        "median": 223,
+        "p95": 228,
+        "min": 220,
+        "max": 229
+      },
+      "load": {
+        "median": 224,
+        "p95": 228,
+        "min": 220,
+        "max": 230
+      },
+      "lcp": {
+        "median": 108,
+        "p95": 115,
+        "min": 108,
+        "max": 116
+      },
+      "tbt": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "hydrated": {
+        "median": 271,
+        "p95": 275,
+        "min": 267,
+        "max": 276
+      },
+      "jsRequests": {
+        "median": 18,
+        "p95": 18,
+        "min": 18,
+        "max": 18
+      },
+      "jsTransferBytes": {
+        "median": 175919,
+        "p95": 175919,
+        "min": 175919,
+        "max": 175919
+      },
+      "failed": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "desktop /docs/s7/p9 before": {
+      "dcl": {
+        "median": 227,
+        "p95": 237,
+        "min": 225,
+        "max": 240
+      },
+      "load": {
+        "median": 227,
+        "p95": 238,
+        "min": 225,
+        "max": 240
+      },
+      "lcp": {
+        "median": 112,
+        "p95": 116,
+        "min": 108,
+        "max": 116
+      },
+      "tbt": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "hydrated": {
+        "median": 246,
+        "p95": 266,
+        "min": 238,
+        "max": 272
+      },
+      "jsRequests": {
+        "median": 13,
+        "p95": 13,
+        "min": 13,
+        "max": 13
+      },
+      "jsTransferBytes": {
+        "median": 152028,
+        "p95": 152028,
+        "min": 152028,
+        "max": 152028
+      },
+      "failed": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "desktop /docs/s7/p9 after": {
+      "dcl": {
+        "median": 214,
+        "p95": 221,
+        "min": 210,
+        "max": 224
+      },
+      "load": {
+        "median": 214,
+        "p95": 221,
+        "min": 210,
+        "max": 224
+      },
+      "lcp": {
+        "median": 112,
+        "p95": 119,
+        "min": 108,
+        "max": 120
+      },
+      "tbt": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "hydrated": {
+        "median": 233,
+        "p95": 240,
+        "min": 230,
+        "max": 242
+      },
+      "jsRequests": {
+        "median": 7,
+        "p95": 7,
+        "min": 7,
+        "max": 7
+      },
+      "jsTransferBytes": {
+        "median": 142546,
+        "p95": 142546,
+        "min": 142546,
+        "max": 142546
+      },
+      "failed": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "desktop /docs/s7/p9 before-aa": {
+      "dcl": {
+        "median": 226,
+        "p95": 231,
+        "min": 224,
+        "max": 233
+      },
+      "load": {
+        "median": 226,
+        "p95": 231,
+        "min": 224,
+        "max": 233
+      },
+      "lcp": {
+        "median": 110,
+        "p95": 115,
+        "min": 108,
+        "max": 116
+      },
+      "tbt": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "hydrated": {
+        "median": 243,
+        "p95": 248,
+        "min": 239,
+        "max": 250
+      },
+      "jsRequests": {
+        "median": 13,
+        "p95": 13,
+        "min": 13,
+        "max": 13
+      },
+      "jsTransferBytes": {
+        "median": 152028,
+        "p95": 152028,
+        "min": 152028,
+        "max": 152028
+      },
+      "failed": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "mobile /docs/s0/p4 before": {
+      "dcl": {
+        "median": 1292,
+        "p95": 1301,
+        "min": 1291,
+        "max": 1301
+      },
+      "load": {
+        "median": 1293,
+        "p95": 1301,
+        "min": 1291,
+        "max": 1301
+      },
+      "lcp": {
+        "median": 392,
+        "p95": 404,
+        "min": 384,
+        "max": 408
+      },
+      "tbt": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "hydrated": {
+        "median": 1373,
+        "p95": 1387,
+        "min": 1369,
+        "max": 1389
+      },
+      "jsRequests": {
+        "median": 18,
+        "p95": 18,
+        "min": 18,
+        "max": 18
+      },
+      "jsTransferBytes": {
+        "median": 175919,
+        "p95": 175919,
+        "min": 175919,
+        "max": 175919
+      },
+      "failed": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "mobile /docs/s0/p4 after": {
+      "dcl": {
+        "median": 1127,
+        "p95": 1136,
+        "min": 1123,
+        "max": 1136
+      },
+      "load": {
+        "median": 1128,
+        "p95": 1136,
+        "min": 1123,
+        "max": 1137
+      },
+      "lcp": {
+        "median": 388,
+        "p95": 400,
+        "min": 380,
+        "max": 400
+      },
+      "tbt": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "hydrated": {
+        "median": 1208,
+        "p95": 1221,
+        "min": 1200,
+        "max": 1222
+      },
+      "jsRequests": {
+        "median": 8,
+        "p95": 8,
+        "min": 8,
+        "max": 8
+      },
+      "jsTransferBytes": {
+        "median": 151102,
+        "p95": 151102,
+        "min": 151102,
+        "max": 151102
+      },
+      "failed": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "mobile /docs/s0/p4 before-aa": {
+      "dcl": {
+        "median": 1294,
+        "p95": 1305,
+        "min": 1290,
+        "max": 1307
+      },
+      "load": {
+        "median": 1295,
+        "p95": 1305,
+        "min": 1291,
+        "max": 1307
+      },
+      "lcp": {
+        "median": 390,
+        "p95": 399,
+        "min": 384,
+        "max": 400
+      },
+      "tbt": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "hydrated": {
+        "median": 1372,
+        "p95": 1395,
+        "min": 1368,
+        "max": 1401
+      },
+      "jsRequests": {
+        "median": 18,
+        "p95": 18,
+        "min": 18,
+        "max": 18
+      },
+      "jsTransferBytes": {
+        "median": 175919,
+        "p95": 175919,
+        "min": 175919,
+        "max": 175919
+      },
+      "failed": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "mobile /docs/s7/p9 before": {
+      "dcl": {
+        "median": 1149,
+        "p95": 1158,
+        "min": 1147,
+        "max": 1158
+      },
+      "load": {
+        "median": 1150,
+        "p95": 1158,
+        "min": 1148,
+        "max": 1158
+      },
+      "lcp": {
+        "median": 388,
+        "p95": 400,
+        "min": 384,
+        "max": 404
+      },
+      "tbt": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "hydrated": {
+        "median": 1224,
+        "p95": 1236,
+        "min": 1218,
+        "max": 1238
+      },
+      "jsRequests": {
+        "median": 13,
+        "p95": 13,
+        "min": 13,
+        "max": 13
+      },
+      "jsTransferBytes": {
+        "median": 152028,
+        "p95": 152028,
+        "min": 152028,
+        "max": 152028
+      },
+      "failed": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "mobile /docs/s7/p9 after": {
+      "dcl": {
+        "median": 1075,
+        "p95": 1096,
+        "min": 1071,
+        "max": 1100
+      },
+      "load": {
+        "median": 1075,
+        "p95": 1096,
+        "min": 1071,
+        "max": 1100
+      },
+      "lcp": {
+        "median": 388,
+        "p95": 404,
+        "min": 380,
+        "max": 408
+      },
+      "tbt": {
+        "median": 0,
+        "p95": 2,
+        "min": 0,
+        "max": 3
+      },
+      "hydrated": {
+        "median": 1148,
+        "p95": 1180,
+        "min": 1144,
+        "max": 1187
+      },
+      "jsRequests": {
+        "median": 7,
+        "p95": 7,
+        "min": 7,
+        "max": 7
+      },
+      "jsTransferBytes": {
+        "median": 142546,
+        "p95": 142546,
+        "min": 142546,
+        "max": 142546
+      },
+      "failed": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      }
+    },
+    "mobile /docs/s7/p9 before-aa": {
+      "dcl": {
+        "median": 1150,
+        "p95": 1156,
+        "min": 1146,
+        "max": 1156
+      },
+      "load": {
+        "median": 1150,
+        "p95": 1156,
+        "min": 1146,
+        "max": 1157
+      },
+      "lcp": {
+        "median": 388,
+        "p95": 403,
+        "min": 384,
+        "max": 404
+      },
+      "tbt": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "hydrated": {
+        "median": 1225,
+        "p95": 1232,
+        "min": 1220,
+        "max": 1233
+      },
+      "jsRequests": {
+        "median": 13,
+        "p95": 13,
+        "min": 13,
+        "max": 13
+      },
+      "jsTransferBytes": {
+        "median": 152028,
+        "p95": 152028,
+        "min": 152028,
+        "max": 152028
+      },
+      "failed": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      },
+      "errors": {
+        "median": 0,
+        "p95": 0,
+        "min": 0,
+        "max": 0
+      }
+    }
+  },
+  "loadAverageAfter": [4.14, 4.76, 11.59]
+}

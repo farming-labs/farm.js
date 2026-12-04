@@ -6,10 +6,10 @@ section: "Plugin Ecosystem"
 
 # DevTools
 
-`@farm.js/devtools` is Farm's official DevTools. It brings the runtime snapshot into a
+`@farm.js/devtools` is Farm.js's official DevTools. It brings the runtime snapshot into a
 development-only workspace: browse routes and their runtime settings, inspect configured
 integrations, and compare application source with the JavaScript Vite served. The interface
-uses the Farm logo, locally bundled Geist fonts, light and dark themes, and syntax-highlighted
+uses the Farm.js logo, locally bundled Geist fonts, light and dark themes, and syntax-highlighted
 code with copy controls. It replaces the deprecated built-in dashboard from
 [Built-in DevTools](/docs/devtools).
 
@@ -35,7 +35,7 @@ Run `farm dev`, then use the **DevTools** button in the lower-left corner. The e
 `Command + Shift + .` shortcut on macOS, or `Ctrl + Shift + .` on Windows and Linux, opens the
 same window. `Escape`, the close button, or clicking outside returns to the app.
 
-The launcher matches Hints' compact, rounded trigger, with a small Farm logo and a Geist Mono
+The launcher matches Hints' compact, rounded trigger, with a small Farm.js logo and a Geist Mono
 label. It follows your system's light or dark theme, independently of the window's theme choice.
 
 The window dims and blurs the app behind it. Its content scrolls independently, and closing it
@@ -55,7 +55,7 @@ the separate Hints plugin.
 | Routes      | Filter pages, layouts, loading states, and error boundaries; inspect source paths and effective runtime, regions, and duration. |
 | API         | Registered methods and paths, source modules, and server runtime controls. Selecting an endpoint never invokes it.              |
 | Systems     | Integration routes, middleware/provider/model counts, request middleware, and KV mount metadata.                                |
-| Plugins     | Active Farm plugins in execution order, with versions and declared server/client hook names.                                    |
+| Plugins     | Active Farm.js plugins in execution order, with versions and declared server/client hook names.                                 |
 | Runtime     | Deployment target, Nitro preset, output directory, schedules, workflows, layers, feature switches, and environment key names.   |
 | Inspect     | Source and served JavaScript for already-transformed browser modules, with imports and importers.                               |
 | Diagnostics | Runtime configuration checks shared with `farm doctor`. These are not TypeScript or accessibility checks.                       |
@@ -76,7 +76,7 @@ and separate server/client hook lists. Legacy hooks appear under their original 
 This is not an execution trace: parallel lifecycle hooks can complete in a different order,
 and a registered hook may not run for every request. Plugin options, public data, function
 source, and private setup state are excluded. Vite-only plugins and the app-owned
-`src/client.ts` entry are not Farm plugin registrations and are not listed here.
+`src/client.ts` entry are not Farm.js plugin registrations and are not listed here.
 
 ## Inspect source and generated code
 
@@ -107,7 +107,8 @@ to `/__farm/devtools` has no parent-app HMR connection, so use **Refresh** there
 Only known, already-transformed browser modules inside the project are eligible. Server-only
 modules, virtual modules, dependencies, hidden paths, and symlinks escaping the project are
 excluded. Supported source extensions are JS/TS (including JSX, TSX, MJS, CJS, MTS, and CTS),
-CSS, Vue, and Svelte. The list is capped at 500 modules. Source and generated output are each
+CSS, Vue, Svelte, and the renderer's own `componentExtensions`, such as a custom renderer's
+`.leaf`. The list is capped at 500 modules. Source and generated output are each
 limited to 1 MiB; the display shows up to 1,500 lines, while Copy includes the full bounded text.
 
 ## Options
@@ -123,7 +124,7 @@ devtools({
 ```
 
 All options are optional and typed. `launcher` and `inspect` default to `true`. If `shortcut` is
-omitted, Farm's existing shortcut configuration is preserved. Register one DevTools instance.
+omitted, Farm.js's existing shortcut configuration is preserved. Register one DevTools instance.
 
 Without this plugin, apps fall back to the deprecated built-in dashboard; the top-level
 `devtools` configuration keeps working during the transition. Remove `devtools: false` or

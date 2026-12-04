@@ -16,10 +16,56 @@ function toImportPath(from: string, to: string): string {
   return relative.startsWith(".") ? relative : `./${relative}`;
 }
 
+/**
+ * Electrobun's entitlements for each `desktop.permissions` key. Electrobun adds them to its own
+ * and writes each sentence into Info.plist under the key in the comment, which macOS shows when
+ * it asks. Without one, macOS refuses that permission without asking.
+ */
+export const ENTITLEMENTS: Readonly<Record<string, readonly string[]>> = {
+  // NSMicrophoneUsageDescription
+  microphone: ["com.apple.security.device.audio-input"],
+  // NSCameraUsageDescription
+  camera: ["com.apple.security.device.camera"],
+  // NSLocationUsageDescription, NSLocationWhenInUseUsageDescription
+  location: [
+    "com.apple.security.personal-information.location",
+    "com.apple.security.personal-information.location-when-in-use",
+  ],
+  // NSSpeechRecognitionUsageDescription
+  speechRecognition: ["com.apple.security.personal-information.speech-recognition"],
+  // NSBluetoothAlwaysUsageDescription
+  bluetooth: ["com.apple.security.device.bluetooth"],
+  // NSContactsUsageDescription
+  contacts: ["com.apple.security.personal-information.contacts"],
+  // NSCalendarsUsageDescription
+  calendars: ["com.apple.security.personal-information.calendars"],
+  // NSRemindersUsageDescription
+  reminders: ["com.apple.security.personal-information.reminders"],
+  // NSPhotoLibraryUsageDescription
+  photos: ["com.apple.security.personal-information.photos-library"],
+  // NSAppleMusicUsageDescription
+  music: ["com.apple.security.personal-information.apple-music-library"],
+  // NSMotionUsageDescription
+  motion: ["com.apple.security.personal-information.motion"],
+  // NSDocumentsFolderUsageDescription
+  documents: ["com.apple.security.files.user-selected.read-write"],
+  // NSDownloadsFolderUsageDescription
+  downloads: ["com.apple.security.files.downloads.read-write"],
+  // NSDesktopFolderUsageDescription
+  desktop: ["com.apple.security.files.desktop.read-write"],
+};
+
 /** `electrobun.config.ts` for the generated shell project. */
 export function createElectrobunConfig(context: DesktopShellContext): string {
   const { desktop } = context;
   const serverSource = toImportPath(context.shellDir, context.serverDir);
+  // A core older than this adapter resolves fewer permissions, or none: fewer entitlements, as before.
+  const permissions = (desktop.permissions ?? {}) as Record<string, string | undefined>;
+  const entitlements: Record<string, string> = {};
+  for (const [key, names] of Object.entries(ENTITLEMENTS)) {
+    const sentence = permissions[key];
+    if (sentence) for (const name of names) entitlements[name] = sentence;
+  }
   const config = {
     app: {
       name: desktop.name,
@@ -31,7 +77,12 @@ export function createElectrobunConfig(context: DesktopShellContext): string {
       // The Farm server built for Bun. main.ts imports its entry from Resources/app/farm.
       copy: { [serverSource]: SERVER_RESOURCE_DIR },
       // The system WebView (WKWebView, WebView2, WebKitGTK): no bundled Chromium.
-      mac: { bundleCEF: false, createDmg: false, icons: ICONSET_DIR },
+      mac: {
+        bundleCEF: false,
+        createDmg: false,
+        icons: ICONSET_DIR,
+        ...(Object.keys(entitlements).length ? { entitlements } : {}),
+      },
       linux: { bundleCEF: false },
       win: { bundleCEF: false },
     },
@@ -57,6 +108,8 @@ export function createElectrobunMain(context: DesktopShellContext): string {
     title: desktop.window.title,
     width: desktop.window.width,
     height: desktop.window.height,
+    // A core older than this adapter resolves no hideOnClose: the window closes, as before.
+    hideOnClose: desktop.window.hideOnClose === true,
     basePath: context.basePath,
     serverEntry: `${SERVER_RESOURCE_DIR}/server/index.mjs`,
   };
@@ -127,11 +180,35 @@ Electrobun.events.on("new-window-open", (event) => {
   openOutside(typeof detail === "string" ? detail : detail?.url);
 });
 
-// Drain requests and run Farm's shutdown hooks, then quit for real.
+// desktop.window.hideOnClose: closing the window hides it and the app keeps running. The Dock
+// icon shows it again (the app's own code can call win.show() too). Quitting still closes it.
+let quitting = false;
+if (options.hideOnClose) {
+  win.on("will-close", (event) => {
+    if (quitting) return;
+    event.response = { allow: false };
+    win.hide();
+  });
+  Electrobun.events.on("reopen", () => win.show());
+}
+
+// Close the window, drain requests and run Farm's shutdown hooks, then quit for real. The window
+// goes first, as when closing it quits the app: the app is gone at once, and the page's open
+// streams end with it instead of holding the drain for server.gracefulShutdownTimeout. Closing
+// the last window asks to quit again; that request waits for this one.
+let windowOpen = true;
+win.on("close", () => {
+  windowOpen = false;
+});
 let farmStopped = farm.mode === "development";
+let stopping = false;
 Electrobun.events.on("before-quit", (event) => {
+  quitting = true;
   if (farmStopped) return;
   event.response = { allow: false };
+  if (stopping) return;
+  stopping = true;
+  if (windowOpen) win.close();
   farm
     .stop()
     .catch((error) => console.error("[farm] desktop server shutdown failed:", error))

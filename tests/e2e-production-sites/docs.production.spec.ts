@@ -80,11 +80,112 @@ test("boots the emitted docs site and navigates into the guide", async ({ page }
 
   const getStarted = page.getByRole("link", { name: "Get Started", exact: true }).first();
   await expect(getStarted).toBeVisible();
+  const heroAgents = page.locator('a.farm-action-link[href="/agents"]');
+  await expect(heroAgents).toHaveCount(1);
+  await expect(heroAgents).toBeVisible();
+  await expect(heroAgents).toHaveText(/Agents/);
   await getStarted.click();
 
   await expect(page).toHaveURL(/\/docs\/getting-started$/);
   await expect(page.getByRole("heading", { name: "Getting Started", level: 1 })).toBeVisible();
+  // The docs page imports its config module before it hydrates, so an error thrown there stops
+  // hydration. Wait for one or the other rather than checking errors before that module runs.
+  await expect
+    .poll(
+      async () =>
+        browserErrors.length > 0 ||
+        (await page.evaluate(() => {
+          const root = document.getElementById("farm-docs-root");
+          return (
+            root !== null && Object.keys(root).some((key) => key.startsWith("__reactContainer$"))
+          );
+        })),
+    )
+    .toBe(true);
   expect(browserErrors).toEqual([]);
+});
+
+test("docs version picker keeps the page across release lines", async ({ page }) => {
+  const browserErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") browserErrors.push(`console: ${message.text()}`);
+  });
+  page.on("pageerror", (error) => browserErrors.push(`page: ${error.message}`));
+
+  await page.goto("/docs/routing");
+  const picker = page.locator("#nd-sidebar .farm-docs-version");
+  await expect(picker.locator("summary")).toHaveAttribute("aria-label", /^Docs version: v0\.\d/);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const root = document.getElementById("farm-docs-root");
+        return (
+          root !== null && Object.keys(root).some((key) => key.startsWith("__reactContainer$"))
+        );
+      }),
+    )
+    .toBe(true);
+
+  await picker.locator("summary").click();
+  const v01 = picker.getByRole("link", { name: /^v0\.1/ });
+  await expect(v01).toHaveAttribute("href", "/docs/0.1/routing");
+  await v01.click();
+
+  await expect(page).toHaveURL(/\/docs\/0\.1\/routing$/);
+  await expect(page).toHaveTitle(/Farm\.js 0\.1 Docs/);
+  await expect(page.locator("#file-routes")).toBeVisible();
+  await expect(page.getByText("Page module missing")).toHaveCount(0);
+  await expect(picker.locator("summary")).toHaveAttribute("aria-label", /^Docs version: v0\.1/);
+  await expect(page.locator('#nd-sidebar a[data-active="true"]')).toHaveAttribute(
+    "href",
+    "/docs/0.1/routing",
+  );
+  await expect(
+    page.locator(".fd-docs-content a", { hasText: "Renderers" }).first(),
+  ).toHaveAttribute("href", "/docs/0.1/renderers");
+
+  await picker.locator("summary").click();
+  await expect(picker).toHaveAttribute("open", "");
+  await page.keyboard.press("Escape");
+  await expect(picker).not.toHaveAttribute("open", "");
+  await expect(picker.locator("summary")).toBeFocused();
+
+  await picker.locator("summary").click();
+  const current = picker.locator("a").first();
+  await expect(current).toHaveAttribute("href", "/docs/routing");
+  await current.click();
+  await expect(page).toHaveURL(/\/docs\/routing$/);
+  await expect(page.locator("#file-routes")).toBeVisible();
+
+  // A second trip into 0.1 must render the page too, not only the sidebar.
+  await picker.locator("summary").click();
+  await picker.getByRole("link", { name: /^v0\.1/ }).click();
+  await expect(page).toHaveURL(/\/docs\/0\.1\/routing$/);
+  await expect(page.locator("#file-routes")).toBeVisible();
+  await expect(page.getByText("Page module missing")).toHaveCount(0);
+  expect(browserErrors).toEqual([]);
+});
+
+test("docs version picker opens and links each line without JavaScript", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({ baseURL, javaScriptEnabled: false });
+  const page = await context.newPage();
+  try {
+    await page.goto("/docs/routing");
+    const picker = page.locator("#nd-sidebar .farm-docs-version");
+    await picker.locator("summary").click();
+    const v01 = picker.getByRole("link", { name: /^v0\.1/ });
+    await expect(v01).toBeVisible();
+    await expect(v01).toHaveAttribute("href", "/docs/0.1");
+    await v01.click();
+    await expect(page).toHaveURL(/\/docs\/0\.1$/);
+    await expect(picker.locator("summary")).toHaveAttribute("aria-label", /^Docs version: v0\.1/);
+    await expect(page.getByText("Page module missing")).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
 });
 
 test("blog connects the index, article, contents, and Markdown mirror", async ({ page }) => {
@@ -98,19 +199,16 @@ test("blog connects the index, article, contents, and Markdown mirror", async ({
   await expect(page.locator(".blog-featured h3 a > span")).toHaveCSS("display", "inline");
   await expect(page.locator(".blog-featured h3")).toHaveCSS("text-wrap", "balance");
   await expect(page.getByRole("link", { name: /Follow the releases/i })).toHaveCount(0);
-  // The index features the newest post and lists the rest, so these follow the collection.
-  await expect(page.locator(".blog-featured h3 a")).toHaveAttribute(
-    "href",
-    "/blog/agent-markdown-scan",
-  );
-  await expect(page.locator(".blog-featured .blog-post-meta time")).toHaveText("Nov 2026");
+  // The index features the first post in the collection and lists the rest.
+  await expect(page.locator(".blog-featured h3 a")).toHaveAttribute("href", "/blog/0.2");
+  await expect(page.locator(".blog-featured .blog-post-meta time")).toHaveText("Dec 2026");
   await expect(page.locator(".blog-featured .blog-post-meta time")).toHaveAttribute(
     "datetime",
-    "2026-11-16",
+    "2026-12-01",
   );
   await expect(page.locator(".blog-featured .blog-post-meta time")).toHaveCSS(
     "font-family",
-    /Geist Sans/,
+    /Graft/,
   );
   const listed = page.locator('.blog-post-list a[href="/blog/0.1.0"]');
   await expect(listed).toHaveCount(1);
@@ -137,10 +235,7 @@ test("blog connects the index, article, contents, and Markdown mirror", async ({
   await expect(page.locator(".blog-featured-bottom img")).toHaveAttribute("width", "36");
   await expect(page.locator(".blog-author small")).toHaveCSS("margin-top", "0px");
   await expect(page.locator(".blog-read-link")).toHaveText("Read article");
-  await expect(page.locator(".blog-read-link")).toHaveAttribute(
-    "href",
-    "/blog/agent-markdown-scan",
-  );
+  await expect(page.locator(".blog-read-link")).toHaveAttribute("href", "/blog/0.2");
   await expect(page.locator(".blog-explore a")).toHaveCount(2);
   await expect(page.locator(".blog-explore a").first()).toHaveAttribute(
     "href",
@@ -209,8 +304,8 @@ test("blog connects the index, article, contents, and Markdown mirror", async ({
     page.getByRole("heading", { name: "Typed content collections", exact: true }),
   ).toBeInViewport();
   await expect(page).toHaveURL(/#typed-content-collections$/);
-  await contents.getByRole("link", { name: "Built with Farm: Viby" }).click();
-  await expect(page.getByRole("heading", { name: "Built with Farm: Viby" })).toBeInViewport();
+  await contents.getByRole("link", { name: "Built with Farm.js: Viby" }).click();
+  await expect(page.getByRole("heading", { name: "Built with Farm.js: Viby" })).toBeInViewport();
   await expect(page.getByRole("link", { name: "Explore the SDK", exact: true })).toHaveAttribute(
     "href",
     "https://viby.farming-labs.dev",
@@ -231,7 +326,7 @@ test("blog connects the index, article, contents, and Markdown mirror", async ({
   const markdown = await page.request.get("/blog/0.1.0.md");
   expect(markdown.ok()).toBe(true);
   expect(await markdown.text()).toContain("# Farm.js v0.1.0: Stable, Integrated, and Agent-Native");
-  expect(await markdown.text()).toContain("## Built with Farm: Viby");
+  expect(await markdown.text()).toContain("## Built with Farm.js: Viby");
   await page.goto("/blog/0.1.0.md");
   await expect(page).toHaveURL(/\/blog\/0\.1\.0\.md$/);
   await expect(page.locator("body")).toContainText("# Farm.js v0.1.0");
@@ -408,12 +503,15 @@ test("blog enhancements survive client navigation, re-entry, and back/forward wi
     };
   });
 
-  // Each page has its own header artwork: the index features the newest post's scripted figure,
-  // and the launch post keeps the release reel.
+  // Each page has its own release reel: the index features the 0.2 preview's, and the launch post
+  // keeps its own.
   async function checkArtwork(where: "index" | "article") {
     expect(await page.evaluate(() => Reflect.get(window, "blogNavigationDocument"))).toBe(true);
     if (where === "index") {
-      await expect(page.locator(".blog-featured [data-figure]")).toHaveAttribute("data-ready", "");
+      await expect(page.locator(".blog-featured > .blog-release-art")).toHaveAttribute(
+        "data-motion",
+        "running",
+      );
     } else {
       // The reel pauses when it scrolls out of view, and the post list sits below the fold, so
       // bring it on screen before asking whether it is running.
@@ -446,7 +544,7 @@ test("blog enhancements survive client navigation, re-entry, and back/forward wi
     await checkArtwork("article");
     await expect(page.locator(".blog-code-copy:visible")).toHaveCount(3);
     const nav = page.locator(".blog-contents-links").first();
-    const link = nav.getByRole("link", { name: "Built with Farm: Viby" });
+    const link = nav.getByRole("link", { name: "Built with Farm.js: Viby" });
     await link.click();
     await expect(link).toHaveAttribute("aria-current", "location");
     await expect(nav).toHaveAttribute("data-highlight-ready", "true");
@@ -489,7 +587,10 @@ test("blog enhancements survive client navigation, re-entry, and back/forward wi
 test("shared artwork rolls down, waves, pauses offscreen, and respects reduced motion", async ({
   page,
 }) => {
-  for (const path of ["/blog/0.1.0"]) {
+  for (const [path, digits] of [
+    ["/blog/0.1.0", ["0", "1", "0"]],
+    ["/blog/0.2", ["0", "2", "0"]],
+  ] as const) {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.goto(path);
@@ -497,7 +598,7 @@ test("shared artwork rolls down, waves, pauses offscreen, and respects reduced m
     const art = page.locator(".blog-release-art");
     const version = art.locator(".blog-art-version");
     await expect(art).toHaveAttribute("data-motion", "running");
-    await expect(version.locator(".blog-art-value")).toHaveText(["0", "1", "0"]);
+    await expect(version.locator(".blog-art-value")).toHaveText([...digits]);
     await expect(version.locator(".blog-art-dot")).toHaveCount(2);
     const reels = art.locator(".blog-art-reel");
     await expect(reels).toHaveCount(3);
@@ -653,12 +754,12 @@ test("article sidebar tracks native navigation, reading position, pointer, and k
   await expect(integrations).toHaveAttribute("aria-current", "location");
   await expect(page).toHaveURL(/#an-integrations-ecosystem$/);
   await page.locator("#built-with-farm-viby").evaluate((section) => section.scrollIntoView());
-  await expect(nav.getByRole("link", { name: "Built with Farm: Viby" })).toHaveAttribute(
+  await expect(nav.getByRole("link", { name: "Built with Farm.js: Viby" })).toHaveAttribute(
     "aria-current",
     "location",
   );
   const activeBounds = (await nav
-    .getByRole("link", { name: "Built with Farm: Viby" })
+    .getByRole("link", { name: "Built with Farm.js: Viby" })
     .boundingBox())!;
   await expect
     .poll(async () => (await indicator.boundingBox())!.y)
@@ -669,7 +770,7 @@ test("article sidebar tracks native navigation, reading position, pointer, and k
     .poll(async () => (await highlight.boundingBox())!.y)
     .toBe((await first.boundingBox())!.y);
   expect(await indicator.boundingBox()).toEqual(markerPosition);
-  await expect(nav.getByRole("link", { name: "Built with Farm: Viby" })).toHaveAttribute(
+  await expect(nav.getByRole("link", { name: "Built with Farm.js: Viby" })).toHaveAttribute(
     "aria-current",
     "location",
   );
@@ -693,7 +794,7 @@ test("article sidebar tracks native navigation, reading position, pointer, and k
   await expect(integrations).toHaveAttribute("aria-current", "location");
   await page.goto("/blog/0.1.0#built-with-farm-viby");
   await page.evaluate(() => document.fonts.ready);
-  await expect(nav.getByRole("link", { name: "Built with Farm: Viby" })).toHaveAttribute(
+  await expect(nav.getByRole("link", { name: "Built with Farm.js: Viby" })).toHaveAttribute(
     "aria-current",
     "location",
   );
@@ -702,6 +803,43 @@ test("article sidebar tracks native navigation, reading position, pointer, and k
   await page.mouse.wheel(0, 120);
   await expect(nav).toHaveAttribute("data-input", "scroll");
   await expect(indicator).toHaveCSS("transition-duration", "0.22s");
+});
+
+test("article sidebar moves straight to a clicked section while the page scrolls smoothly", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/blog/0.1.0");
+  await expect(page.locator("html")).toHaveCSS("scroll-behavior", "smooth");
+  const nav = page.locator(".blog-contents-links").first();
+  const viby = nav.getByRole("link", { name: "Built with Farm.js: Viby" });
+  await expect(nav).toHaveAttribute("data-highlight-ready", "true");
+  // Record each section the sidebar marks current, frame by frame, from before the click until the
+  // smooth scroll has been still for longer than the sidebar waits before measuring again.
+  const marked = page.evaluate(
+    () =>
+      new Promise<string[]>((resolve) => {
+        const links = document.querySelector(".blog-contents-links")!;
+        const seen: string[] = [];
+        let lastY = scrollY;
+        let moved = false;
+        let stillFrames = 0;
+        function frame() {
+          const current = links.querySelector('[aria-current="location"]')?.getAttribute("href");
+          if (current && seen.at(-1) !== current) seen.push(current);
+          if (scrollY !== lastY) moved = true;
+          stillFrames = scrollY === lastY ? stillFrames + 1 : 0;
+          lastY = scrollY;
+          if (moved && stillFrames >= 45) resolve(seen);
+          else requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      }),
+  );
+  await viby.click();
+  expect(await marked).toEqual(["#what-stable-means", "#built-with-farm-viby"]);
+  await expect(page).toHaveURL(/#built-with-farm-viby$/);
+  await expect(viby).toHaveAttribute("aria-current", "location");
 });
 
 test("agents page connects the blog, planned capabilities, and Markdown", async ({ page }) => {
@@ -757,7 +895,7 @@ test("agents page connects the blog, planned capabilities, and Markdown", async 
       .locator(".truncate")
       .evaluateAll((labels) => labels.every((label) => label.scrollWidth <= label.clientWidth)),
   ).toBe(true);
-  // The site banner has its own "Read the announcement" link; use the agents page's section link.
+  // Pick the agents page's section link by its anchor, not by its text alone.
   await page
     .getByRole("link", { name: "Read the announcement", exact: true })
     .and(page.locator('[href$="#agent-infrastructure"]'))
@@ -823,7 +961,8 @@ test("blog and agents omit removed illustrations after navigation", async ({ pag
   await page.getByRole("link", { name: "Explore agent infrastructure", exact: true }).click();
   await expect(page).toHaveURL(/\/agents$/);
   await expect(page.locator("[data-story], .farm-story, .agents-illustration")).toHaveCount(0);
-  await expect(page.getByRole("form", { name: "Agent infrastructure waitlist" })).toHaveCount(1);
+  await expect(page.locator(".agents-cta-start")).toHaveAttribute("href", "https://app.farmjs.dev");
+  await expect(page.locator(".agents-cta-prompt")).toHaveCount(1);
   await expect(page.locator(".agents-capabilities article")).toHaveCount(4);
   expect(
     await page
@@ -900,21 +1039,28 @@ test("agents page stays readable on mobile and without JavaScript", async ({
     const page = await context.newPage();
     try {
       await page.goto("/agents");
-      const form = page.getByRole("form", { name: "Agent infrastructure waitlist" });
+      const start = page.locator(".agents-cta-start");
+      const prompt = page.locator(".agents-cta-prompt");
+      await expect(page.locator('input[type="email"], [data-agent-waitlist-root]')).toHaveCount(0);
+      await expect(start).toHaveAttribute("href", "https://app.farmjs.dev");
+      await expect(prompt).toBeVisible();
       if (javaScriptEnabled) {
-        const email = form.getByLabel("Email address");
-        const submit = form.getByRole("button");
-        await expect(submit).toHaveAttribute("data-sw-state", "on");
-        await submit.evaluate((button) => {
+        await expect(prompt).toHaveAttribute("data-sw-state", "on");
+        await prompt.evaluate((button) => {
           button.dataset.swState = "press";
         });
-        await submit.hover();
-        await expect(submit).toHaveCSS("background-color", "rgb(204, 204, 204)");
-        await email.focus();
-        await expect(submit).toHaveAttribute("data-sw-state", "off");
-        await expect(page.locator(".farm-sw-wire")).toHaveCSS("opacity", "0");
-        await page.getByRole("link", { name: "Skip to content" }).focus();
-        await expect(submit).toHaveAttribute("data-sw-state", "on");
+        await prompt.hover();
+        await expect(prompt).toHaveCSS("background-color", "rgb(31, 31, 31)");
+        await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+        const idleWidth = (await prompt.boundingBox())!.width;
+        await prompt.click();
+        await expect(prompt).toHaveAttribute("data-state", "copied");
+        await expect(prompt).toHaveAccessibleName("Prompt copied");
+        expect((await prompt.boundingBox())!.width).toBe(idleWidth);
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        expect(copied).toContain("https://farmjs.dev/skill.md");
+        expect(copied).toContain("npx farm login");
+        expect(copied).toContain("https://farmjs.dev/docs/preview.md");
       }
       for (const width of [320, 390, 768, 1024, 1440]) {
         await page.setViewportSize({ width, height: 900 });
@@ -947,14 +1093,11 @@ test("agents page stays readable on mobile and without JavaScript", async ({
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
-        if (javaScriptEnabled) {
-          await expect(form).toBeVisible();
-          for (const control of [form.getByLabel("Email address"), form.getByRole("button")]) {
-            const box = await control.boundingBox();
-            expect(box!.height).toBeGreaterThanOrEqual(44);
-            expect(box!.x).toBeGreaterThanOrEqual(0);
-            expect(box!.x + box!.width).toBeLessThanOrEqual(width);
-          }
+        for (const control of [start, prompt]) {
+          const box = await control.boundingBox();
+          expect(box!.height).toBeGreaterThanOrEqual(44);
+          expect(box!.x).toBeGreaterThanOrEqual(0);
+          expect(box!.x + box!.width).toBeLessThanOrEqual(width);
         }
       }
       await page.setViewportSize({ width: 390, height: 900 });
@@ -1030,11 +1173,14 @@ for (const width of [280, 320, 345, 360, 1440]) {
     try {
       for (const pathname of [
         "/blog/0.1.0",
+        "/blog/0.2",
         "/blog/agent-native",
         "/blog/web-to-native",
         "/blog/native-internals",
         "/blog/agent-markdown-scan",
-        "/blog",
+        "/blog/bring-your-own-renderer",
+        // The index is left out: its pinned 0.2 card shows the release art, which has no panels.
+        "/blog/rust-and-go-routes",
         "/",
       ]) {
         await page.goto(pathname);
@@ -1092,6 +1238,7 @@ test("blog figure captions stay in view while their figures scroll sideways", as
       "/blog/web-to-native",
       "/blog/native-internals",
       "/blog/agent-markdown-scan",
+      "/blog/bring-your-own-renderer",
     ]) {
       await page.goto(pathname);
       const result = await page
@@ -1137,10 +1284,10 @@ for (const width of [320, 390, 768]) {
       await page.goto("/blog");
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
-      // The featured card's figure reads without script and stays inside the card.
+      // The featured card's artwork renders without script and stays inside the card.
       expect(
         await page
-          .locator(".blog-featured [data-figure] .bf-stage")
+          .locator(".blog-featured > .blog-release-art")
           .first()
           .evaluate((stage) => {
             const art = stage.getBoundingClientRect();

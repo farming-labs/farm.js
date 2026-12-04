@@ -1,22 +1,22 @@
 ---
 title: "Sentry"
-description: "Report Farm server errors with route context, trace requests, and flush pending Sentry events safely."
+description: "Report Farm.js server errors with route context, trace requests, and flush pending Sentry events safely."
 section: "Plugin Ecosystem"
 ---
 
 # Sentry
 
-`@farm.js/sentry` connects Farm's request, render, build, and shutdown lifecycle to Sentry. It reports server errors with Farm event and route context, names request spans by route pattern, and safely flushes pending events without letting monitoring failures stop the application.
+`@farm.js/sentry` connects Farm.js's request, render, build, and shutdown lifecycle to Sentry. It reports server errors with Farm.js event and route context, names request spans by route pattern, and safely flushes pending events without letting monitoring failures stop the application.
 
 ## Install
 
-Install the Farm plugin and the Sentry Node SDK:
+Install the Farm.js plugin and the Sentry Node SDK:
 
 ```bash
 pnpm add @farm.js/sentry @sentry/node
 ```
 
-`@farm.js/sentry` provides the Farm lifecycle integration. `@sentry/node` collects and sends the events. The SDK is an optional peer dependency so applications can control its version or supply a compatible SDK explicitly.
+`@farm.js/sentry` provides the Farm.js lifecycle integration. `@sentry/node` collects and sends the events. The SDK is an optional peer dependency so applications can control its version or supply a compatible SDK explicitly.
 
 ## Configure
 
@@ -57,21 +57,20 @@ export const register = registerSentry({
 });
 ```
 
-The plugin still captures Farm errors without this file, but automatic HTTP and database instrumentation will not attach.
+The plugin still captures Farm.js errors without this file, but automatic HTTP and database instrumentation will not attach.
 
 ## What it captures
 
-| Farm lifecycle            | Sentry behavior                                                                                                                      |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Runtime start             | Resolves and initializes the SDK once.                                                                                               |
-| Request context           | Names the request span by route pattern, such as `GET /users/[id]`.                                                                  |
-| Response                  | Records the response status and finishes plugin-owned spans.                                                                         |
-| Runtime and render errors | Captures the exception with the Farm event, request kind, and route context.                                                         |
-| Browser errors            | Captures window errors, unhandled rejections, and hydration failures with the Farm phase and page context, when `browserDsn` is set. |
-| Runtime shutdown          | Flushes pending events without allowing a flush failure to stop shutdown.                                                            |
-| Production build          | Generates source maps when `sourceMaps` is enabled.                                                                                  |
+| Farm.js lifecycle         | Sentry behavior                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------- |
+| Runtime start             | Resolves and initializes the SDK once.                                          |
+| Request context           | Names the request span by route pattern, such as `GET /users/[id]`.             |
+| Response                  | Records the response status and finishes plugin-owned spans.                    |
+| Runtime and render errors | Captures the exception with the Farm.js event, request kind, and route context. |
+| Runtime shutdown          | Flushes pending events without allowing a flush failure to stop shutdown.       |
+| Production build          | Generates source maps when `sourceMaps` is enabled.                             |
 
-When the Sentry SDK already created an HTTP span, Farm renames that span instead of creating a competing request span. Automatic HTTP and database spans therefore remain correctly nested.
+When the Sentry SDK already created an HTTP span, Farm.js renames that span instead of creating a competing request span. Automatic HTTP and database spans therefore remain correctly nested.
 
 ## Serverless deployments
 
@@ -84,7 +83,7 @@ sentryPlugin({
 });
 ```
 
-Farm hands the flush promise to `waitUntil`, allowing supported hosts to keep the invocation alive long enough to deliver pending events. Rejected flushes are logged and do not replace the application response or original error.
+Farm.js hands the flush promise to `waitUntil`, allowing supported hosts to keep the invocation alive long enough to deliver pending events. Rejected flushes are logged and do not replace the application response or original error.
 
 ## Pass an existing SDK
 
@@ -133,36 +132,4 @@ pnpm add -D @rollup/plugin-terser
 
 The default SDK integration currently supports Node presets. Cloudflare Workers require `@sentry/cloudflare`, so early `registerSentry` initialization is a no-op for `edge` and `bun` runtimes.
 
-## Browser errors
-
-Window errors, unhandled rejections, and hydration failures reach the client `error` hook, which has no consumer until a browser DSN is configured:
-
-```ts
-sentryPlugin({
-  dsn: process.env.SENTRY_DSN,
-  browserDsn: process.env.PUBLIC_SENTRY_DSN,
-});
-```
-
-`browserDsn` must be a separate browser DSN, provided explicitly — never reuse the server DSN. A browser DSN is public by design (it ships in the browser bundle); a server DSN is a secret. Only the browser DSN and scalar options cross into the browser bundle. Without `browserDsn` no browser code is registered and `@sentry/browser` stays out of the browser bundle.
-
-Browser errors are tagged with the Farm error phase (`farm.phase`) and the page they happened on, with the route pattern when the error happened during a navigation. Install the browser SDK for this:
-
-```bash
-pnpm add @sentry/browser
-```
-
-To pass an SDK the application already initialized instead, register the reporter from the app client entry:
-
-```ts
-// src/client.ts
-import { defineClient } from "@farm.js/core/client";
-import { sentryClient } from "@farm.js/sentry/client";
-import * as Sentry from "@sentry/browser";
-
-export default defineClient(
-  sentryClient({ sdk: Sentry, browserDsn: import.meta.env.PUBLIC_SENTRY_DSN }),
-);
-```
-
-If a browser DSN is configured but no SDK resolves, Farm logs a clear error and continues without reporting. Monitoring failures must not prevent the application from starting, responding, or shutting down.
+If a DSN is configured but no SDK resolves, Farm.js logs a clear error and continues without reporting. Monitoring failures must not prevent the application from starting, responding, or shutting down.

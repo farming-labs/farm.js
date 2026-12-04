@@ -357,7 +357,7 @@ test("farm config inspect --desktop prints the resolved block for an OS and prof
       name: "Notes beta",
       id: "com.example.notes.beta",
       version: "1.0.0",
-      window: { width: 1024, height: 768, title: "Notes beta" },
+      window: { width: 1024, height: 768, title: "Notes beta", hideOnClose: false },
       shell: "fake",
       shellPackage: "@farm.js/desktop/fake",
     },

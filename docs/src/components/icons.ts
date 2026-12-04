@@ -12,6 +12,7 @@ import {
   Braces as LucideBraces,
   Check as LucideCheck,
   ChevronRight as LucideChevronRight,
+  ChevronsUpDown as LucideChevronsUpDown,
   CloudCog as LucideCloudCog,
   Code2 as LucideCode2,
   Copy as LucideCopy,
@@ -80,6 +81,7 @@ export const Bot = lean(LucideBot);
 export const Braces = lean(LucideBraces);
 export const Check = lean(LucideCheck);
 export const ChevronRight = lean(LucideChevronRight);
+export const ChevronsUpDown = lean(LucideChevronsUpDown);
 export const CloudCog = lean(LucideCloudCog);
 export const Code2 = lean(LucideCode2);
 export const Copy = lean(LucideCopy);

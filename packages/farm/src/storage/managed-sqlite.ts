@@ -10,10 +10,20 @@ export interface ManagedSqliteOptions {
   url?: never;
 }
 
+/**
+ * What a hosted mount holds. A `"kv"` mount is read with `getStorage()`, a `"sql"` mount with
+ * `getDatabase()`. One mount is never both.
+ */
+export type ManagedStorageType = "kv" | "sql";
+
 export interface ManagedSqliteMount {
   driver: "farm-managed-sqlite";
+  /** Driver selected in the app config, when reported by the declaring framework. */
+  declaredDriver?: string;
   managed: ManagedSqliteOptions["managed"];
   schema?: SchemaDefinition;
+  /** Absent only on a mount from a deprecated untyped `farmStorage()` call. */
+  type?: ManagedStorageType;
 }
 
 export function managedSqliteName(mount: string, managed: unknown) {
@@ -48,7 +58,11 @@ function secureUrl(value: string) {
   return url;
 }
 
-export async function requestSqliteResource(name: string, operation: "provision" | "token") {
+export async function requestSqliteResource(
+  name: string,
+  operation: "provision" | "token",
+  declarations?: { mount: string; driver: string }[],
+) {
   const key = process.env.FARMJS_API_KEY;
   if (!key) throw new Error("Set FARMJS_API_KEY on the server to access managed SQLite.");
   const base = secureUrl(process.env.FARMJS_API_URL || "https://app.farmjs.dev");
@@ -63,7 +77,7 @@ export async function requestSqliteResource(name: string, operation: "provision"
   const response = await fetch(new URL("/api/storage/sqlite/" + operation, base), {
     method: operation === "token" ? "POST" : "PUT",
     headers,
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(operation === "provision" ? { name, declarations } : { name }),
     redirect: "error",
     signal: AbortSignal.timeout(15000),
   });
@@ -95,7 +109,7 @@ async function credential(name: string) {
   };
 }
 
-type LoadClient = () => Promise<typeof import("@libsql/client/http")>;
+type LoadClient = () => Promise<typeof import("./libsql-http")>;
 
 async function connect(name: string, loadClient: LoadClient) {
   const [{ createClient }, initial] = await Promise.all([loadClient(), credential(name)]);
@@ -126,11 +140,19 @@ export const databaseAccessor = Symbol.for("farmjs.storage.managedDatabase");
 
 export const mountSchema = Symbol.for("farmjs.storage.managedSchema");
 
+export const mountType = Symbol.for("farmjs.storage.managedType");
+
 export function managedSqliteDriver(
   name: string,
   loadClient: LoadClient,
   schema?: SchemaDefinition,
-): Driver & { [databaseAccessor]: () => Promise<Client>; [mountSchema]?: SchemaDefinition } {
+  type?: ManagedStorageType,
+  mount = name,
+): Driver & {
+  [databaseAccessor]: () => Promise<Client>;
+  [mountSchema]?: SchemaDefinition;
+  [mountType]?: ManagedStorageType;
+} {
   let pending: Promise<Client> | undefined;
   let initialized: Promise<Client> | undefined;
   let closed = false;
@@ -142,6 +164,14 @@ export function managedSqliteDriver(
     }));
   }
   function kv() {
+    if (type === "sql")
+      return Promise.reject(
+        new TypeError(
+          `Storage mount ${JSON.stringify(mount)} is a SQL mount. ` +
+            `Use getDatabase(${JSON.stringify(mount)}) to read and write it, ` +
+            'or add a mount with `type: "kv"` for key-value data.',
+        ),
+      );
     return (initialized ??= client()
       .then(async (db) => {
         await db.execute(
@@ -158,6 +188,7 @@ export function managedSqliteDriver(
     name: "farm-managed-sqlite",
     [databaseAccessor]: client,
     [mountSchema]: schema,
+    [mountType]: type,
     async hasItem(key) {
       return (
         (await (await kv()).execute({ sql: "SELECT 1 FROM _farm_kv WHERE key=?", args: [key] }))
@@ -171,6 +202,8 @@ export function managedSqliteDriver(
       return rows[0]?.value ?? null;
     },
     async getKeys(base = "") {
+      // A SQL mount holds no keys, so a listing that spans every mount still succeeds.
+      if (type === "sql") return [];
       const { rows } = await (
         await kv()
       ).execute({
@@ -191,6 +224,7 @@ export function managedSqliteDriver(
       await (await kv()).execute({ sql: "DELETE FROM _farm_kv WHERE key=?", args: [key] });
     },
     async clear(base = "") {
+      if (type === "sql") return;
       await (
         await kv()
       ).execute({ sql: "DELETE FROM _farm_kv WHERE instr(key,?)=1", args: [base] });

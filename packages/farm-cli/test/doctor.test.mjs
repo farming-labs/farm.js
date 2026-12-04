@@ -257,6 +257,36 @@ test("detects stale generated artifacts without changing them", async () => {
   }
 });
 
+test("checks a Polyroute app's generated client with its Rust routes", async () => {
+  const root = await createTempProject();
+
+  try {
+    const configPath = path.join(root, "farm.config.mjs");
+    const config = await readFile(configPath, "utf8");
+    await writeFile(
+      configPath,
+      config.replace(
+        "export default {",
+        "export default {\n  vite: { plugins: [[{ name: 'polyroute' }]] },",
+      ),
+    );
+    await mkdir(path.join(root, "src/app/api/primes"), { recursive: true });
+    await writeFile(path.join(root, "src/app/api/primes/route.rs"), "// Rust\n");
+    await generateFarmArtifacts({ root });
+    const apiTypes = await readFile(path.join(root, "src/lib/api.generated.ts"), "utf8");
+    assert.match(apiTypes, /primes: \{\n\s+get: TypedEndpoint<any, any>;/);
+
+    const report = await runFarmDoctor({ root, offline: true });
+
+    assert.equal(
+      report.checks.find((entry) => entry.code.startsWith("GENERATED_ARTIFACTS"))?.code,
+      "GENERATED_ARTIFACTS_CURRENT",
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("reports missing renderer entrypoints without importing them", async () => {
   const root = await createTempProject();
 
@@ -467,18 +497,12 @@ test("fails when docs are enabled without @farming-labs/docs", async () => {
   }
 });
 
-test("reports whether experimental.serverComponents runs React Server Components", async () => {
+test("reports whether serverComponents runs React Server Components", async () => {
   const root = await createTempProject();
   const writeConfig = (lines) =>
     writeFile(
       path.join(root, "farm.config.mjs"),
-      [
-        "export default {",
-        '  experimental: { serverComponents: { mode: "rsc" } },',
-        ...lines,
-        "};",
-        "",
-      ].join("\n"),
+      ["export default {", '  serverComponents: { mode: "rsc" },', ...lines, "};", ""].join("\n"),
     );
 
   try {
@@ -509,12 +533,13 @@ test("reports whether experimental.serverComponents runs React Server Components
       "farm dev and farm build run the RSC pipeline; it ignores plugins (except their configure and client hooks).",
     );
 
-    // `true` and `{ mode: "islands" }` both run islands mode.
-    for (const value of ["true", '{ mode: "islands" }']) {
-      await writeFile(
-        path.join(root, "farm.config.mjs"),
-        `export default { experimental: { serverComponents: ${value} } };\n`,
-      );
+    // `true` and `{ mode: "islands" }` both run islands mode, in either spelling.
+    for (const value of [
+      "serverComponents: true",
+      'serverComponents: { mode: "islands" }',
+      "experimental: { serverComponents: true }",
+    ]) {
+      await writeFile(path.join(root, "farm.config.mjs"), `export default { ${value} };\n`);
       const islands = await runFarmDoctor({ root, offline: true });
       assert.equal(
         islands.checks.find((entry) => entry.code === "SERVER_COMPONENTS_ISLANDS")?.status,
@@ -718,13 +743,70 @@ test("finds cron routes mounted under a custom API base path", async () => {
   }
 });
 
+test("doctor returns a usage error before applying fixes in JSON mode", async (t) => {
+  const root = await createTempProject({ layout: false });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cases = [
+    [["--unknown-option", "--json"], "--unknown-option"],
+    [["--json", "--port"], "--port"],
+    [["--json", "--root="], "--root"],
+    [["--json", "--config="], "--config"],
+    [["--json", "unexpected"], "argument"],
+    [["--timeout", "12ms", "--json"], "--timeout"],
+    [["--json", "--timeout", "2147483648"], "--timeout"],
+    [["--port", "65536", "--json"], "--port"],
+    [["--json", "--url", "ftp://localhost"], "--url"],
+    [["--json", "--host", "localhost/path"], "--host"],
+  ];
+  for (const [args, detail] of cases) {
+    await assert.rejects(
+      execFileAsync(process.execPath, [cliBin, "doctor", "--root", root, "--fix", ...args]),
+      (error) => {
+        assert.equal(error.code, 2, args.join(" "));
+        const result = JSON.parse(error.stdout);
+        assert.equal(result.schemaVersion, 1);
+        assert.equal(result.error.code, "DOCTOR_INVALID_ARGUMENTS");
+        assert.ok(result.error.message.includes(detail), result.error.message);
+        assert.equal(error.stderr, "");
+        return true;
+      },
+    );
+  }
+  await assert.rejects(stat(path.join(root, "src/app/layout.tsx")), { code: "ENOENT" });
+});
+
+test("doctor keeps terminal usage errors on stderr", async () => {
+  await assert.rejects(
+    execFileAsync(process.execPath, [cliBin, "doctor", "--timeout", "bad"]),
+    (error) => {
+      assert.equal(error.code, 1);
+      assert.equal(error.stdout, "");
+      assert.match(error.stderr, /--timeout/);
+      return true;
+    },
+  );
+});
+
 test("prints a machine-readable report through the CLI", async () => {
   const root = await createTempProject();
 
   try {
     const result = await execFileAsync(
       process.execPath,
-      [cliBin, "doctor", "--offline", "--root", root, "--json"],
+      [
+        cliBin,
+        "doctor",
+        "--offline",
+        "--root",
+        root,
+        "--host",
+        "::1",
+        "--port",
+        "65535",
+        "--timeout",
+        "1",
+        "--json",
+      ],
       { env: { ...process.env, CRON_SECRET: "configured" } },
     );
     const report = JSON.parse(result.stdout);

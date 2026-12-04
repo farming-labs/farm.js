@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ViteDevServer } from "vite";
 import { createServer, startDevServer } from "../server/create-server";
 import { getAvailablePort } from "./dev-server-port";
@@ -35,7 +35,7 @@ type ResourceState = {
   failRestart?: boolean;
 };
 
-async function createProject(middlewareMode = false) {
+async function createProject(middlewareMode = false, depsBuildDelayMs = 0) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-dev-restart-")));
   const project: { root: string; server?: ViteDevServer } = { root };
   projects.push(project);
@@ -75,7 +75,15 @@ export default {
     },
   }],
   vite: {
-    server: { middlewareMode: ${middlewareMode} },
+    server: { middlewareMode: ${middlewareMode} },${
+      depsBuildDelayMs
+        ? `
+    optimizeDeps: { rolldownOptions: { plugins: [{
+      name: "deps-build-delay",
+      generateBundle: () => new Promise((resolve) => setTimeout(resolve, ${depsBuildDelayMs})),
+    }] } },`
+        : ""
+    }
     plugins: [{
       name: "restart-control",
       async config() {
@@ -125,6 +133,54 @@ export function shutdown() { state.shutdown++; state.onShutdown?.(); }`,
 }
 
 describe("development server restart lifecycle", () => {
+  it("warns that a farm.config.ts edit needs a dev server restart to apply (#3324)", async () => {
+    const { server } = await createProject();
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map((arg) => String(arg)).join(" "));
+    };
+    try {
+      // File watching is unavailable in sandboxed environments (inotify
+      // returns ENOSPC), so drive the watcher's registered handler directly
+      // after making the real edit: the transport is Vite/chokidar's job,
+      // and the issue's repro shows the handler runs on real config edits.
+      const pagePath = path.join(server.config.root, "src", "app", "page.tsx");
+      await fs.writeFile(
+        pagePath,
+        "export default function Page() { return <main>restarted</main>; }",
+      );
+      server.watcher.emit("change", pagePath);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      // A route edit refreshes types without a restart notice: only config
+      // files need the server restarted.
+      expect(warnings.join("\n")).not.toContain("Restart the dev server");
+
+      // The issue's repro: flip the default theme in farm.config.ts.
+      const configPath = path.join(server.config.root, "farm.config.ts");
+      const config = await fs.readFile(configPath, "utf8");
+      expect(config).toContain('images: { provider: "none" },');
+      await fs.writeFile(
+        configPath,
+        config.replace(
+          'images: { provider: "none" },',
+          'images: { provider: "none" },\n  theme: { default: "light" },',
+        ),
+      );
+      server.watcher.emit("change", configPath);
+      await vi.waitFor(
+        () => {
+          expect(warnings.join("\n")).toContain("Restart the dev server");
+        },
+        { timeout: 10_000 },
+      );
+      expect(warnings.join("\n")).toContain("farm.config.ts");
+    } finally {
+      console.warn = originalWarn;
+    }
+    await server.close();
+  }, 60_000);
+
   it("keeps plugin resources and instrumentation alive across repeated and forced restarts", async () => {
     const { server, state, resource } = await createProject();
     expect(await resource()).toEqual({ status: 200, body: "resource open" });
@@ -175,6 +231,16 @@ describe("development server restart lifecycle", () => {
     expect(state.dispose).toBe(1);
     expect(state.shutdown).toBe(1);
     expect(server.watcher.closed).toBe(true);
+  }, 60_000);
+
+  it("finishes the dependency build of the generation a restart retires before close resolves", async () => {
+    // Vite starts a dependency build after its startup scan. Once the import crawl has ended, the
+    // close a restart runs does not cancel it, and it kept writing into the project after close().
+    const { server } = await createProject(false, 500);
+    await server.restart();
+    await server.close();
+    const cache = await fs.readdir(path.join(server.config.root, "node_modules", ".vite"));
+    expect(cache.filter((entry) => entry.startsWith("deps_temp"))).toEqual([]);
   }, 60_000);
 
   it("releases resources when the replacement HTTP listener is closed directly", async () => {

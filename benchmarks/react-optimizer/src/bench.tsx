@@ -63,7 +63,7 @@ export function Bench() {
           >
             <span>{row.id}</span>
             <strong>{row.label}</strong>
-            <input aria-label={`Draft for row ${row.id}`} defaultValue={`draft-${row.id}`} />
+            <input aria-label={`Draft for row ${row.id}`} />
           </div>
         ))}
       </div>
