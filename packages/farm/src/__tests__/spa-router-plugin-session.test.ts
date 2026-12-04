@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SPARouter } from "../client/spa-router";
 import type { FarmClientPluginManager } from "../client/plugin";
+import { createFarmPageDataRedirectResponse } from "../navigation/page-data-redirect";
 
 const routers: SPARouter[] = [];
 
@@ -153,6 +154,27 @@ describe("SPA router plugin sessions", () => {
     await router.navigate("/target", { viewTransition: true });
     expect(calls).toContain("before:/target refresh:false viewTransition:true");
     expect(window.location.pathname).toBe("/target");
+  });
+
+  it("reports a navigation that follows a redirect as a navigation, not a refresh", async () => {
+    const { router } = createRouter();
+    const { manager, calls } = createPluginManager();
+    router.setClientPluginManager(manager);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), window.location.origin).searchParams.get("path")!;
+        const { pathname } = new URL(path, window.location.origin);
+        return pathname === "/old"
+          ? createFarmPageDataRedirectResponse({ location: "/new", status: 307 })
+          : pageData(pathname);
+      }),
+    );
+
+    await router.navigate("/old");
+    expect(window.location.pathname).toBe("/new");
+    expect(calls).toContain("before:/old refresh:false viewTransition:false");
+    expect(calls).toContain("before:/new refresh:false viewTransition:false");
   });
 
   it("does not abort a resolved plugin session on a later cancel", async () => {
