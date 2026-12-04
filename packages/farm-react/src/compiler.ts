@@ -1097,6 +1097,7 @@ function effectScope(
   locals: readonly LocalBinding[],
   propsParameter: t.Identifier,
   stateParameter: t.Identifier,
+  wrapperNames: readonly string[] = [],
 ): t.BlockStatement {
   const cell = (index: number, member: "get" | "set") =>
     t.memberExpression(
@@ -1109,6 +1110,21 @@ function effectScope(
     statements.push(
       t.variableDeclaration("const", [
         t.variableDeclarator(t.cloneNode(parameter, true) as t.LVal, t.cloneNode(propsParameter)),
+      ]),
+    );
+  }
+  // Store field and context reads run in the wrapper, which passes their values in as props.
+  if (wrapperNames.length > 0) {
+    statements.push(
+      t.variableDeclaration("const", [
+        t.variableDeclarator(
+          t.objectPattern(
+            wrapperNames.map((name) =>
+              t.objectProperty(t.identifier(name), t.identifier(name), false, true),
+            ),
+          ),
+          t.cloneNode(propsParameter),
+        ),
       ]),
     );
   }
@@ -11837,7 +11853,15 @@ function compileCandidate(
               t.identifier("effects"),
               t.arrowFunctionExpression(
                 [t.cloneNode(propsParameter), t.cloneNode(stateParameter)],
-                effectScope(path, effects, statesByValue, locals, propsParameter, stateParameter),
+                effectScope(
+                  path,
+                  effects,
+                  statesByValue,
+                  locals,
+                  propsParameter,
+                  stateParameter,
+                  wrapperNames,
+                ),
               ),
             ),
           ]
