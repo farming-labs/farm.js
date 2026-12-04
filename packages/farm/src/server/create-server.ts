@@ -792,6 +792,13 @@ export async function startDevServer(
         continue;
       }
       if (current && rejected && sameConfigSnapshot(before, rejected)) continue;
+      // An editor that saves in place empties the file before it writes it. A watcher can report
+      // the emptied file and drop the write as a second change within its throttle, so wait for
+      // the write here instead of starting a server with an empty config.
+      if ([...before.values()].includes("")) {
+        await waitForEdit(before);
+        continue;
+      }
       let preloadedConfig: PreloadedFarmConfig;
       try {
         // The running server stays up for a config that does not load, as Vite's does. The new

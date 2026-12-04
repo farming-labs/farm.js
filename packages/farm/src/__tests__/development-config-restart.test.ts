@@ -176,6 +176,22 @@ describe("development server on a Farm config edit", () => {
     expect(await theme()).toBe("light");
   }, 90_000);
 
+  it("waits for a save in place to write the file before it restarts", async () => {
+    const root = await createProject();
+    const { restarts, theme, editConfig } = await start(root);
+
+    // An editor that saves in place empties the file, then writes it. The watcher can report the
+    // emptied file and drop the write as a second change within its throttle.
+    await editConfig("");
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(restarts).toHaveLength(0);
+    expect(await theme()).toBe("dark");
+
+    await fs.writeFile(path.join(root, "farm.config.ts"), config("light"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("light");
+  }, 90_000);
+
   it("reports a rejected config again after the file went back to the loaded one", async () => {
     const root = await createProject();
     const errors: string[] = [];
