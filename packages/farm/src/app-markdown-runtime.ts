@@ -13,6 +13,7 @@ import { withoutFarmDeploymentCookie } from "./deployment";
 import { createFarmMarkdownViewResponse } from "./markdown-view";
 import { FARM_ANONYMOUS_CLIENT_ADDRESS } from "./anonymous-client-address";
 import type { FarmMdxComponents, FarmMdxResolvedConfig } from "./app-markdown-config";
+import type { FarmRendererServerModule } from "./renderer";
 
 // Preserve the existing entry points while keeping response-only imports
 // independent of the MDX compiler's dynamic dependency graph.
@@ -35,7 +36,17 @@ export interface FarmMarkdownPageModuleInput extends FarmMarkdownPageSource {
    */
   components?: FarmMdxComponents | (() => Promise<FarmMdxComponents>);
   config?: FarmMdxResolvedConfig;
+  /**
+   * The app's server renderer, when it isn't React. The page is built from its element
+   * primitives, so the renderer only gets elements it created.
+   */
+  renderer?: FarmMarkdownPageRenderer;
 }
+
+export type FarmMarkdownPageRenderer = Pick<
+  FarmRendererServerModule,
+  "createElement" | "Fragment" | "markFunctionComponent"
+>;
 
 export function isFarmMarkdownPageFile(filePath: string): boolean {
   return /(^|[/\\])page\.mdx?$/i.test(filePath);
@@ -122,16 +133,8 @@ export function createMarkdownMetadata(
  * the pages it prerenders with it, so the prerender pass runs what a render would compile.
  */
 export async function compileFarmMarkdownPage(body: string): Promise<string> {
-  const [{ compile }, remarkGfmModule] = await Promise.all([
-    import("@mdx-js/mdx"),
-    import("remark-gfm"),
-  ]);
-  // What `evaluate` from @mdx-js/mdx compiles with.
-  const compiled = await compile(body, {
-    outputFormat: "function-body",
-    remarkPlugins: [remarkGfmModule.default],
-  });
-  return String(compiled);
+  const { compileMarkdownPageBody } = await import("./app-markdown-compiler");
+  return compileMarkdownPageBody(body);
 }
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
@@ -139,9 +142,42 @@ const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
 ) => (options: Record<string, unknown>) => Promise<{ default: ComponentType<any> }>;
 
 /** Runs compiled page code as `run` from @mdx-js/mdx does, without loading the compiler. */
-async function runFarmMarkdownPage(code: string, filePath: string) {
-  const { Fragment, jsx, jsxs } = await import("react/jsx-runtime");
-  return new AsyncFunction(code)({ Fragment, jsx, jsxs, baseUrl: pathToFileURL(filePath) });
+async function runFarmMarkdownPage(
+  code: string,
+  filePath: string,
+  renderer: FarmMarkdownPageRenderer | undefined,
+) {
+  const { Fragment, jsx, jsxs } = renderer
+    ? createFarmMarkdownJsxRuntime(renderer)
+    : await import("react/jsx-runtime");
+  const evaluated = await new AsyncFunction(code)({
+    Fragment,
+    jsx,
+    jsxs,
+    baseUrl: pathToFileURL(filePath),
+  });
+  // The page's content component is a plain function that returns the renderer's elements.
+  // Renderers that compile their own components (Vue, Svelte) call it only once it is marked.
+  renderer?.markFunctionComponent?.(evaluated.default);
+  return evaluated;
+}
+
+/**
+ * The automatic JSX runtime MDX compiles to, on a renderer's `createElement`. Children move from
+ * props to arguments, where `createElement` takes them; `jsxs` children are a static list, so each
+ * one is its own argument, as in a hand-written call.
+ */
+function createFarmMarkdownJsxRuntime(renderer: FarmMarkdownPageRenderer) {
+  const toElement =
+    (staticChildren: boolean) => (type: unknown, props: Record<string, unknown>, key?: unknown) => {
+      const { children, ...rest } = props;
+      if (key !== undefined) rest.key = key;
+      if (children === undefined) return renderer.createElement(type, rest);
+      return staticChildren && Array.isArray(children)
+        ? renderer.createElement(type, rest, ...children)
+        : renderer.createElement(type, rest, children);
+    };
+  return { Fragment: renderer.Fragment, jsx: toElement(false), jsxs: toElement(true) };
 }
 
 /**
@@ -157,9 +193,13 @@ function precompiledFarmMarkdownPage(body: string): string | undefined {
   return pages?.get(body);
 }
 
-async function evaluateMdxSource(body: string, filePath: string) {
+async function evaluateMdxSource(
+  body: string,
+  filePath: string,
+  renderer: FarmMarkdownPageRenderer | undefined,
+) {
   const code = precompiledFarmMarkdownPage(body) ?? (await compileFarmMarkdownPage(body));
-  return runFarmMarkdownPage(code, filePath);
+  return runFarmMarkdownPage(code, filePath, renderer);
 }
 
 type FarmMarkdownRouteConfig = Pick<RouteModule, "dynamic" | "revalidate" | "ssg">;
@@ -175,19 +215,7 @@ const MARKDOWN_ROUTE_CONFIG_EXPORT =
  */
 export function readFarmMarkdownRouteConfig(body: string): FarmMarkdownRouteConfig {
   const config: Record<string, unknown> = {};
-  let fence: string | undefined;
-  for (const line of body.split(/\r?\n/)) {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
-    if (fence) {
-      if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
-      continue;
-    }
-    if (marker) {
-      fence = marker;
-      continue;
-    }
-    const match = line.match(MARKDOWN_ROUTE_CONFIG_EXPORT);
-    if (!match) continue;
+  for (const match of findFarmMarkdownRouteConfigExports(body.split("\n")).values()) {
     const literal = match[2];
     config[match[1]] =
       literal === "true"
@@ -201,6 +229,40 @@ export function readFarmMarkdownRouteConfig(body: string): FarmMarkdownRouteConf
   return config as FarmMarkdownRouteConfig;
 }
 
+/** The route config export on each line of `lines`, by index. Fenced code blocks hold examples. */
+function findFarmMarkdownRouteConfigExports(
+  lines: readonly string[],
+): Map<number, RegExpMatchArray> {
+  const exports = new Map<number, RegExpMatchArray>();
+  let fence: string | undefined;
+  lines.forEach((raw, index) => {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (fence) {
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
+      return;
+    }
+    if (marker) {
+      fence = marker;
+      return;
+    }
+    const match = line.match(MARKDOWN_ROUTE_CONFIG_EXPORT);
+    if (match) exports.set(index, match);
+  });
+  return exports;
+}
+
+/**
+ * A Markdown page's source without its route config exports. They tell Farm how to render the
+ * page; the Markdown copy readers get is the page's content.
+ */
+export function withoutFarmMarkdownRouteConfig(source: string): string {
+  const lines = source.split("\n");
+  const exports = findFarmMarkdownRouteConfigExports(lines);
+  if (exports.size === 0) return source;
+  return lines.filter((_, index) => !exports.has(index)).join("\n");
+}
+
 export function createFarmMarkdownRouteModule(
   input: FarmMarkdownPageModuleInput,
 ): RouteModule & { source: string } {
@@ -210,7 +272,7 @@ export function createFarmMarkdownRouteModule(
   let componentsPromise: Promise<FarmMdxComponents> | undefined;
 
   const loadContent = async () => {
-    evaluatedPromise ??= evaluateMdxSource(body, input.filePath) as Promise<{
+    evaluatedPromise ??= evaluateMdxSource(body, input.filePath, input.renderer) as Promise<{
       default: ComponentType<any>;
     }>;
     return evaluatedPromise;
@@ -228,7 +290,7 @@ export function createFarmMarkdownRouteModule(
   };
 
   async function FarmMarkdownPage(props: any) {
-    const { createElement } = await import("react");
+    const { createElement } = input.renderer ?? (await import("react"));
     const [evaluated, components] = await Promise.all([loadContent(), loadComponents()]);
     const MDXContent = evaluated.default;
     return createElement(
@@ -516,7 +578,7 @@ export async function createFarmMarkdownSourceResponse(options: {
   return createFarmMarkdownViewResponse({
     request: options.request,
     requestUrl: url,
-    markdown: source.source,
+    markdown: withoutFarmMarkdownRouteConfig(source.source),
     status: 200,
     headers,
     markdownPath: headers.get("Content-Location")!,

@@ -251,6 +251,40 @@ describe("classifyFarmClient", () => {
     expect(named("my-agent").name).toBe("MCP client");
   });
 
+  it("names the client mcp-remote carries, and mcp-remote for a client Farm doesn't list", () => {
+    const named = (clientInfoName: string) =>
+      client("undici", {
+        "mcp-protocol-version": "2025-06-18",
+        "mcp-session-id": _farmMCPClientSession(clientInfoName) ?? "",
+      });
+    // mcp-remote 0.17.2, the bridge Claude Desktop uses for a remote server, renames the client.
+    expect(named("claude-ai (via mcp-remote 0.17.2)")).toMatchObject({
+      family: "anthropic",
+      name: "Claude",
+    });
+    expect(named("cursor-vscode (via mcp-remote 0.1.37)").name).toBe("Cursor");
+    expect(named("my-agent (via mcp-remote 0.17.2)")).toMatchObject({
+      family: "other",
+      category: "harness",
+      name: "mcp-remote",
+    });
+    // Its probe before the client's own initialize.
+    expect(named("mcp-remote-fallback-test").name).toBe("mcp-remote");
+    // Only mcp-remote's own suffix, and only at the end.
+    expect(named("claude-ai (via other-bridge 1.0)").name).toBe("MCP client");
+    expect(named("claude-ai (via mcp-remote 0.17.2) fork").name).toBe("MCP client");
+  });
+
+  it("names the MCP Inspector by the names its CLI and app send", () => {
+    for (const name of ["inspector-cli", "mcp-inspector"])
+      expect(
+        client("node", {
+          "mcp-protocol-version": "2025-11-25",
+          "mcp-session-id": _farmMCPClientSession(name) ?? "",
+        }),
+      ).toMatchObject({ family: "other", category: "harness", name: "MCP Inspector" });
+  });
+
   it("holds each session ID to Farm's own form and its own list of clients", () => {
     const session = _farmMCPClientSession("cursor-vscode")!;
     expect(session).toMatch(/^farm\.cursor\.[0-9a-f]{32}$/);

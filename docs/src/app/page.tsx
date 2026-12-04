@@ -59,6 +59,8 @@ import {
   SiteFooter as Footer,
 } from "../components/site-chrome";
 import { BenchmarkSection } from "../components/home/benchmark-section";
+import { RuntimeBenchmarkSection } from "../components/home/runtime-section";
+import { compilerSwapSpeedup } from "../lib/runtime-benchmarks";
 import { HeroTitle } from "../components/home/hero-title";
 import {
   HighlightedCode,
@@ -82,6 +84,8 @@ import "../components/blog/figures.css";
 const homepageTitle = "Farm.js - The framework for the web and agents";
 const homepageDescription =
   "Farm.js is the full-stack framework for the web and agents: apps are agent-ready by default and run any agent runtime you bring. Built on Vite and Nitro.";
+
+export const dynamic = "force-static";
 
 export const metadata = {
   metadataBase: "https://farmjs.dev",
@@ -133,7 +137,7 @@ const integrationDirectoryItems = [
   {
     row: 0,
     col: 0,
-    label: "Farm Auth",
+    label: "Farm.js Auth",
     href: "/docs/auth",
     icon: Lock,
   },
@@ -457,7 +461,7 @@ const reactCompilerConfigPrefix = `import { defineConfig } from "@farm.js/core";
 import { react } from "@farm.js/react";
 
 export default defineConfig({
-  renderer: react({ experimental: {`;
+  renderer: react({`;
 const reactCompilerConfigVariants = [
   {
     id: "automatic",
@@ -471,7 +475,7 @@ const reactCompilerConfigVariants = [
     },`,
   },
 ] as const satisfies readonly [HighlightedCodeValueVariant, ...HighlightedCodeValueVariant[]];
-const reactCompilerConfigSuffix = `  } }),
+const reactCompilerConfigSuffix = `  }),
 });`;
 const layersConfigTabs = [
   {
@@ -690,7 +694,7 @@ function Hero() {
           tag="/agents"
           word="product-integrated"
         />
-        <p className="mt-5 max-w-[38rem] text-balance text-[12px] font-light leading-[1.65] text-white/56 sm:text-[13px]">
+        <p className="mt-5 max-w-[38rem] text-balance text-[14px] font-light leading-[1.65] text-white/56 sm:text-[15px]">
           Bring the stack you already use. Farm.js turns it into one product for people and agents
           <span className="hidden sm:inline">
             , with typed APIs, integrations, docs, and deploys built in
@@ -700,6 +704,9 @@ function Hero() {
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <ButtonLink href="/docs/getting-started" glyph=">_" size="compact">
             Get Started
+          </ButtonLink>
+          <ButtonLink href="/agents" glyph="#" size="compact" variant="secondary">
+            Agents
           </ButtonLink>
         </div>
         <div className="mt-6 w-[calc(100%-3rem)] max-w-[34rem] text-left">
@@ -1151,8 +1158,10 @@ function DeveloperExperienceGrid() {
       <FeatureCell
         body={
           <>
-            Farm prepares safe state updates at build time and updates the DOM directly. React
-            handles anything the compiler cannot safely optimize.
+            Farm.js prepares safe state updates at build time and updates the DOM directly, so a row
+            swap runs{" "}
+            <span className="font-mono font-bold text-white">{compilerSwapSpeedup}× faster</span>{" "}
+            than plain React. React handles anything the compiler cannot safely optimize.
           </>
         }
         className="border-t border-white/12 lg:border-l"
@@ -1360,7 +1369,7 @@ function LayersVisual() {
     <FoundationCodeTabsVisual
       id="farm-layers-code"
       tabs={layersConfigTabs}
-      tabsLabel="Farm Layers examples"
+      tabsLabel="Farm.js Layers examples"
     />
   );
 }
@@ -1370,7 +1379,7 @@ function StorageVisual() {
     <FoundationCodeTabsVisual
       id="farm-storage-code"
       tabs={storageCodeTabs}
-      tabsLabel="Farm KV storage examples"
+      tabsLabel="Farm.js KV storage examples"
     />
   );
 }
@@ -1381,7 +1390,7 @@ function AdvancedRoutesVisual() {
       compact
       id="farm-advanced-routes-code"
       tabs={routeCodeTabs}
-      tabsLabel="Farm advanced route examples"
+      tabsLabel="Farm.js advanced route examples"
     />
   );
 }
@@ -1442,7 +1451,7 @@ function AgentClientVisual() {
       compact
       id="farm-agent-client-code"
       tabs={agentClientCodeTabs}
-      tabsLabel="Farm agent client examples"
+      tabsLabel="Farm.js agent client examples"
     />
   );
 }
@@ -1512,7 +1521,7 @@ function FoundationGrid() {
       <FeatureCell
         body={
           <>
-            Farm detects large, host-only Server Component regions and renders eligible trees
+            Farm.js detects large, host-only Server Component regions and renders eligible trees
             through{" "}
             <a
               className="font-medium text-white underline decoration-white/45 underline-offset-4 transition-[text-decoration-color] duration-150 hover:decoration-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
@@ -1597,8 +1606,8 @@ function AgentSectionIntro() {
               Bring the agent runtime you already use
             </h2>
             <p className="mt-5 text-sm text-white/48 sm:text-base">
-              Run Eve on Vercel or Cloudflare Agents on Workers. Farm joins each runtime to your app
-              in development and production while its native SDK stays intact.
+              Run Eve on Vercel or Cloudflare Agents on Workers. Farm.js joins each runtime to your
+              app in development and production while its native SDK stays intact.
             </p>
             <div className="mt-8 flex items-center">
               <ButtonLink href="/docs/integrations#agent-runtimes" glyph="#">
@@ -1620,7 +1629,7 @@ function AgentFeatureGrid() {
   return (
     <section data-agent-grid className="farm-full-rule grid w-full lg:grid-cols-2">
       <FeatureCell
-        body="Choose Eve or Cloudflare Agents. Farm starts the runtime in development, owns its same-origin routes, and composes supported production output."
+        body="Choose Eve or Cloudflare Agents. Farm.js starts the runtime in development, owns its same-origin routes, and composes supported production output."
         icon={Bot}
         index="03.1"
         label="Agent runtimes"
@@ -1629,7 +1638,7 @@ function AgentFeatureGrid() {
         <AgentRuntimeVisual />
       </FeatureCell>
       <FeatureCell
-        body="Use useEveAgent for durable conversations or useAgent for typed WebSocket state and RPC. Farm does not add a duplicate client layer."
+        body="Use useEveAgent for durable conversations or useAgent for typed WebSocket state and RPC. Farm.js does not add a duplicate client layer."
         className="border-t border-white/12 lg:border-l lg:border-t-0"
         icon={Network}
         index="03.2"
@@ -1718,7 +1727,7 @@ function IntegrationsSection() {
               Bring the tools you already use
             </h2>
             <p className="mt-5 text-sm text-white/48 sm:text-base">
-              Start with built-in Farm Auth, keep full control with Better Auth, then add
+              Start with built-in Farm.js Auth, keep full control with Better Auth, then add
               integrations for billing, email, jobs, KV storage, agents, API keys, and UI—or connect
               your own.
             </p>
@@ -1819,6 +1828,7 @@ export default function HomePage(_props: PageProps) {
             <EcosystemStrip />
             <DeveloperExperienceGrid />
             <BenchmarkSection />
+            <RuntimeBenchmarkSection />
             <IntegrationsSection />
             <FoundationGrid />
             <AgentSectionIntro />

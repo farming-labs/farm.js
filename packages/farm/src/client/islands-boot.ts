@@ -2,13 +2,17 @@
  * @internal Islands mode's entry for a document in which nothing hydrates at load (RFC 0003,
  * section 10). It loads the client runtime (React, islx, the router) when the page first needs it:
  * an island's own trigger, or intent to follow a link. Until then it holds the clicks and submits
- * that would be lost (in an island that has not hydrated, or on a link), and the runtime replays
- * them: islands through the pre-hydration queue its scheduler reads, links on the same element.
+ * that would be lost (in an island that has not hydrated, on a link, or a server component's form
+ * that islx posts without a page load), and the runtime replays them: islands through the
+ * pre-hydration queue its scheduler reads, links and forms on the same element.
+ * Once the page has loaded and the browser is idle, it fetches what a link runs, without running it,
+ * and it requests a link's page on the press or click that follows it.
  *
  * It imports nothing at runtime, and runs the client entry from the URL the server wrote on its
  * script: a module it shared with the entry, or an import of the entry itself, would change how
  * the entry splits into chunks, and every page that loads the runtime at once would pay for it.
  */
+import { isFarmSameDocumentFragment } from "./navigation-url";
 import type { FarmIslandReplayKind } from "../island";
 
 /** Kept equal to FARM_ISLAND_REPLAYABLE_SELECTOR (island.ts); a test compares them. */
@@ -23,8 +27,41 @@ interface FarmQueuedInteraction {
   createdAt: number;
 }
 
+/**
+ * @internal The request for a link pressed or clicked before the runtime ran, which the boot sends
+ * then (`window.__FARM_EARLY_NAVIGATION__`). The router's next navigation request takes the
+ * response when it would send the same request, and drops it otherwise.
+ */
+export interface FarmEarlyNavigation {
+  /** The absolute URL requested. */
+  url: string;
+  /** The request's headers, names in lower case. */
+  headers: Record<string, string>;
+  response: Promise<Response>;
+  /** When the request was sent (`Date.now()`). */
+  at: number;
+  /** Aborts the request. */
+  controller: AbortController;
+}
+
+/** Kept equal to the routers' deployment header (FARM_DEPLOYMENT_ID_HEADER); a test compares them. */
+export const FARM_ISLANDS_BOOT_DEPLOYMENT_HEADER = "x-farm-deployment-id";
+/** A `Link` that prefetches, as its attributes say (resolveLinkAttributes); a test compares them. */
+export const FARM_ISLANDS_BOOT_PREFETCHING_LINK =
+  'a[data-farm-link]:not([data-farm-prefetch="none"])';
+
 const ISLAND = "f-island";
 const HYDRATED_ISLAND = '[data-farm-island-hydrated="true"]';
+
+/** Kept equal to islx's FORM_REF_PREFIX, which names a server form's action field; a test compares them. */
+export const FARM_ISLANDS_BOOT_FORM_REF_PREFIX = "$F_REF_";
+
+/** Whether submitting `form` posts a server action: as postsServerAction (island-runtime.ts). */
+function postsServerAction(form: HTMLFormElement, submitter: HTMLElement | null): boolean {
+  const named = (element: Element | null) =>
+    !!element?.getAttribute("name")?.startsWith(FARM_ISLANDS_BOOT_FORM_REF_PREFIX);
+  return named(submitter) || Array.from(form.elements).some(named);
+}
 
 /** Whether replaying `target` submits a form: a held submit, or a click on a submit button. */
 function submitsForm(target: Element, kind: FarmIslandReplayKind): boolean {
@@ -60,7 +97,10 @@ function routedLink(target: EventTarget | null): HTMLAnchorElement | null {
   if (!anchor || !href) return null;
   if (anchor.hasAttribute("download") || href.startsWith("#") || href.startsWith("//")) return null;
   if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(href)) return null;
-  if (anchor.target && anchor.target !== "_self") return null;
+  // Keep the boot entry independent of the client runtime's targetsCurrentContext helper.
+  const linkTarget =
+    anchor.target || document.querySelector<HTMLBaseElement>("base[target]")?.target;
+  if (linkTarget && linkTarget !== "_self") return null;
   return anchor;
 }
 
@@ -105,21 +145,25 @@ export function startFarmIslandsBoot(load: () => Promise<unknown> = loadFarmClie
   const root = rootId ? document.getElementById(rootId) : null;
   // What the runtime imports as it starts, which the server lists relative to it, fetched with it
   // rather than each a round trip after the file that imports it: the entry's imports
-  // (data-farm-preload), the router a link's intent loads (-router), and the modules a root that
-  // waits for a click hydrates with (-root). A file listed twice is fetched once.
+  // (data-farm-preload), the router a link's intent loads (-router), the renderer the entry
+  // renders and hydrates with (-renderer), and the modules a root that waits for a click hydrates
+  // with (-root). A file listed twice is fetched once.
   const preloaded = new Set<string>();
-  const preload = (group: "farmPreload" | "farmPreloadRouter" | "farmPreloadRoot") => {
+  const runtime = new URL(script?.dataset.farmRuntime ?? "", document.baseURI);
+  const modulepreload = (file: string) => {
+    const link = document.createElement("link");
+    link.rel = "modulepreload";
+    link.href = new URL(file, runtime).href;
+    if (script?.nonce) link.nonce = script.nonce;
+    document.head.append(link);
+  };
+  const preload = (
+    group: "farmPreload" | "farmPreloadRouter" | "farmPreloadRenderer" | "farmPreloadRoot",
+  ) => {
     const files = script?.dataset[group];
     if (!script || !files || preloaded.has(group)) return;
     preloaded.add(group);
-    const base = new URL(script.dataset.farmRuntime ?? "", document.baseURI);
-    for (const file of files.split(" ")) {
-      const link = document.createElement("link");
-      link.rel = "modulepreload";
-      link.href = new URL(file, base).href;
-      if (script.nonce) link.nonce = script.nonce;
-      document.head.append(link);
-    }
+    for (const file of files.split(" ")) modulepreload(file);
   };
 
   // The runtime holds and replays from here on: its scheduler for islands, its router for links.
@@ -128,8 +172,12 @@ export function startFarmIslandsBoot(load: () => Promise<unknown> = loadFarmClie
   const release = () => {
     for (const cleanup of cleanups.splice(0)) cleanup();
   };
-  const start = (): Promise<unknown> => {
+  // `renderer`: whether what starts it renders or hydrates at once. A link does not: its page swaps
+  // in before React DOM runs (RFC 0010), inside a root that waits too, which keeps waiting (RFC
+  // 0011), and the entry imports React DOM once something hydrates rather than beside the router.
+  const start = (renderer = true): Promise<unknown> => {
     preload("farmPreload");
+    if (renderer) preload("farmPreloadRenderer");
     if (!loading) {
       loading = load().then(release, (error: unknown) => {
         release();
@@ -141,11 +189,16 @@ export function startFarmIslandsBoot(load: () => Promise<unknown> = loadFarmClie
     }
     return loading;
   };
-  // What an interaction on `target` needs besides the entry: the router for a link, and the
-  // modules of a root that waits around it, which hydrates on it (a link's hover included).
+  // What an interaction on `target` needs besides the entry: the router for a link, which swaps
+  // the next page in without hydrating anything; otherwise the renderer, and the modules of a root
+  // that waits around it, which hydrates on it.
   const forTarget = (target: Element) => {
-    if (routedLink(target)) preload("farmPreloadRouter");
+    if (routedLink(target)) {
+      preload("farmPreloadRouter");
+      return;
+    }
     if (root && pendingIsland(target, root) === root) preload("farmPreloadRoot");
+    preload("farmPreloadRenderer");
   };
   const listen = (type: string, handler: (event: Event) => void, capture: boolean) => {
     document.addEventListener(type, handler, capture);
@@ -184,7 +237,8 @@ export function startFarmIslandsBoot(load: () => Promise<unknown> = loadFarmClie
     (event) => {
       const form = event.target;
       if (event.defaultPrevented || !(form instanceof Element) || form.nodeName !== "FORM") return;
-      // A form outside islands posts natively, as it does before any JavaScript runs.
+      // A form outside islands is the bubble-phase listener's below: a server component's form
+      // waits for the runtime, and any other posts natively, as before any JavaScript runs.
       if (pendingIsland(form, root)) hold(event, form, "submit");
     },
     true,
@@ -200,11 +254,77 @@ export function startFarmIslandsBoot(load: () => Promise<unknown> = loadFarmClie
       routedLink(target) ||
       (event.type !== "mouseover" && (pendingIsland(target, root) || target.closest("form")))
     ) {
-      void start();
+      void start(false);
       forTarget(target);
     }
   };
   for (const type of ["pointerdown", "focusin", "mouseover"]) listen(type, observe, true);
+
+  // The page a held click goes to is requested with the click, or the press before it, alongside
+  // the runtime, rather than a round trip after it runs. The headers are the ones the router sends
+  // for that navigation from this document: the layouts it shows, and flush markers for a page that
+  // streams. From under a layout that hydrates as one root it asks for the page whole, as the
+  // router does for a page under it, and the router takes a whole page for one it would stream too.
+  // It names the island values the page holds, as the router does before islx loads
+  // (getFarmIslandValueHeaders): the router's swap keeps them, so the server leaves them out.
+  const requestPage = (href: string) => {
+    if (isFarmSameDocumentFragment(href, location.href)) return;
+    const scope = window as Window & {
+      __FARM_DEPLOYMENT_ID__?: string;
+      __FARM_EARLY_NAVIGATION__?: FarmEarlyNavigation;
+    };
+    const early = scope.__FARM_EARLY_NAVIGATION__;
+    // The press before this click requested the page already, and the router takes that response
+    // for 30 seconds (takeFarmEarlyNavigation).
+    if (early?.url === href && Date.now() - early.at <= 30_000) return;
+    // The router takes only the last request, so an earlier one is aborted.
+    early?.controller.abort();
+    const headers: Record<string, string> = { accept: "text/html" };
+    const content = document.getElementById("root") ?? document.body;
+    // The keys, script type, header and limit getFarmIslandValueHeaders uses; a test compares them.
+    const held = new Set(
+      Array.from(content.querySelectorAll('script[type="f/value"][name]'), (value) =>
+        value.getAttribute("name"),
+      ),
+    );
+    if (held.size) headers["f-values"] = [...held].slice(-128).join(",");
+    const layouts = Array.from(
+      content.querySelectorAll('[data-farm-layout-boundary="true"]'),
+      (boundary) =>
+        boundary.getAttribute("data-farm-layout-key") ||
+        boundary.getAttribute("data-farm-layout-pattern"),
+    ).filter(Boolean);
+    if (layouts.length) headers["f-layouts"] = JSON.stringify(layouts);
+    if (rootId !== "root") headers["f-stream"] = "flush";
+    if (scope.__FARM_DEPLOYMENT_ID__) {
+      headers[FARM_ISLANDS_BOOT_DEPLOYMENT_HEADER] = scope.__FARM_DEPLOYMENT_ID__;
+    }
+    const controller = new AbortController();
+    const response = fetch(href, { headers, redirect: "manual", signal: controller.signal });
+    // A request the router does not take is aborted, which is not an error.
+    response.catch(() => {});
+    scope.__FARM_EARLY_NAVIGATION__ = { url: href, headers, response, at: Date.now(), controller };
+  };
+
+  // A press on a `Link` requests its page then, rather than at the click that follows, as `Link`
+  // prefetches it on the same press once the runtime runs. Only a `Link` that prefetches: the page
+  // of any other link may change something on the server (a sign-out), so only its click asks.
+  listen(
+    "pointerdown",
+    (event) => {
+      const press = event as PointerEvent;
+      const anchor = routedLink(press.target);
+      if (
+        press.button ||
+        isModified(press) ||
+        !anchor?.matches(FARM_ISLANDS_BOOT_PREFETCHING_LINK)
+      ) {
+        return;
+      }
+      requestPage(anchor.href);
+    },
+    true,
+  );
 
   // A link clicked before the runtime runs: held, then clicked again once the router listens, so
   // it decides as for any click. Bubble phase, like the router, so a handler that prevents the
@@ -217,7 +337,8 @@ export function startFarmIslandsBoot(load: () => Promise<unknown> = loadFarmClie
       const anchor = routedLink(click.target);
       if (!anchor) return;
       click.preventDefault();
-      start().then(
+      requestPage(anchor.href);
+      start(false).then(
         () => {
           if (anchor.isConnected) {
             anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
@@ -226,6 +347,33 @@ export function startFarmIslandsBoot(load: () => Promise<unknown> = loadFarmClie
         () => location.assign(anchor.href),
       );
       forTarget(anchor);
+    },
+    false,
+  );
+
+  // A server component's form submitted before the runtime runs: held, then submitted again once it
+  // runs, which holds it until islx posts it without a page load. Bubble phase, as islx listens, so
+  // a handler that prevents the default first still wins. A repeat while it loads is held, not
+  // submitted again; after a failed load the form posts natively.
+  const heldForms = new Set<HTMLFormElement>();
+  listen(
+    "submit",
+    (event) => {
+      const form = event.target;
+      if (event.defaultPrevented || !(form instanceof HTMLFormElement)) return;
+      const submitter = (event as SubmitEvent).submitter ?? null;
+      if (!postsServerAction(form, submitter)) return;
+      event.preventDefault();
+      if (heldForms.has(form)) return;
+      heldForms.add(form);
+      const submit = () => {
+        heldForms.delete(form);
+        if (!form.isConnected) return;
+        const button = submitter as HTMLButtonElement | null;
+        form.requestSubmit(button?.isConnected && button.form === form ? button : undefined);
+      };
+      start().then(submit, submit);
+      forTarget(form);
     },
     false,
   );
@@ -242,22 +390,25 @@ export function startFarmIslandsBoot(load: () => Promise<unknown> = loadFarmClie
         )
       : null;
   if (visibility) cleanups.push(() => visibility.disconnect());
-  let idle = false;
-  const startWhenIdle = () => {
-    if (idle) return;
-    idle = true;
+  // The same timing as the island scheduler's idle trigger.
+  const whenIdle = (callback: () => void) => {
     const idleWindow = window as Window & {
       requestIdleCallback?: (callback: () => void, options?: { timeout?: number }) => number;
       cancelIdleCallback?: (handle: number) => void;
     };
-    // The same timing as the island scheduler's idle trigger.
     if (typeof idleWindow.requestIdleCallback === "function") {
-      const handle = idleWindow.requestIdleCallback(() => void start(), { timeout: 2_000 });
+      const handle = idleWindow.requestIdleCallback(callback, { timeout: 2_000 });
       cleanups.push(() => idleWindow.cancelIdleCallback?.(handle));
     } else {
-      const handle = window.setTimeout(() => void start(), 1);
+      const handle = window.setTimeout(callback, 1);
       cleanups.push(() => window.clearTimeout(handle));
     }
+  };
+  let idle = false;
+  const startWhenIdle = () => {
+    if (idle) return;
+    idle = true;
+    whenIdle(() => void start());
   };
   // Islands render with display:contents, so observe their children, as the scheduler does. They
   // are judged once parsed: a streamed island's children may not have arrived when it does.
@@ -315,5 +466,24 @@ export function startFarmIslandsBoot(load: () => Promise<unknown> = loadFarmClie
       observer.disconnect();
       document.removeEventListener("DOMContentLoaded", parsed);
     });
+  }
+
+  // Once the page has loaded and the browser is idle, what a link's intent runs (the entry, its
+  // imports, the router) is fetched, not run. A first tap then waits for its page alone, where on a
+  // slow connection the runtime took longer than the page. Nothing runs, so the page does no more
+  // work; a connection that asks to save data fetches it on intent, as before.
+  const prefetch = () => {
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } })
+      .connection;
+    if (loading || !script?.dataset.farmRuntime || connection?.saveData) return;
+    modulepreload(runtime.href);
+    preload("farmPreload");
+    preload("farmPreloadRouter");
+  };
+  const prefetchWhenIdle = () => whenIdle(prefetch);
+  if (document.readyState === "complete") prefetchWhenIdle();
+  else {
+    window.addEventListener("load", prefetchWhenIdle, { once: true });
+    cleanups.push(() => window.removeEventListener("load", prefetchWhenIdle));
   }
 }

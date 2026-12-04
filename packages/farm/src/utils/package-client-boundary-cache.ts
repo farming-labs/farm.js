@@ -144,6 +144,8 @@ class PackageClientBoundaryCache {
         else this.dirty = true;
       }
     }
+    // An inspection of one package on its own applies when it stopped nowhere, whatever it read.
+    if (visited.size === 0) return entries?.find((entry) => entry.stops.length === 0);
     return entries?.find(
       (entry) =>
         entry.stops.every((file) => visited.has(file)) &&
@@ -354,6 +356,19 @@ export async function withPackageClientBoundaryCache<T>(operation: () => Promise
   } finally {
     await cache.persist();
   }
+}
+
+/**
+ * @internal Returns a function that runs `operation` (synchronous) in the build's package
+ * inspection cache active now, from wherever it is called later. Rolldown calls a build's plugin
+ * hooks outside the build's async context, so a transform would see no cache and read every
+ * package entry graph a module imports again. A scope active at the call is used as it is.
+ */
+export function bindPackageClientBoundaryCache(): <T>(operation: () => T) => T {
+  const cache = getPackageClientBoundaryCache();
+  if (!cache) return (operation) => operation();
+  return (operation) =>
+    getPackageClientBoundaryCache() ? operation() : getStorage().run(cache, operation);
 }
 
 /** @internal Persist the current build's package inspections to `file`, reusing those it holds. */

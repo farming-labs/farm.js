@@ -1,19 +1,19 @@
 ---
 title: "Instant Preview"
-description: "Expose a running local Farm app through a public URL for sharing, webhook testing, OAuth callbacks, mobile QA, and browser automation."
+description: "Expose a running local Farm.js app through a public URL for sharing, webhook testing, OAuth callbacks, mobile QA, and browser automation."
 section: "Runtime"
 ---
 
 # Instant Preview
 
-Expose the Farm app that is already running on your machine through a temporary public URL.
+Expose the Farm.js app that is already running on your machine through a temporary public URL.
 
 ```bash
 farm dev --port 3000
 farm preview --port 3000
 ```
 
-`farm preview` is not a deployment command. It does not run `farm build`, upload output, or create a production release. It opens an outbound connection from the CLI to the Farm Preview gateway and forwards public traffic back to your local dev server.
+`farm preview` is not a deployment command. It does not run `farm build`, upload output, or create a production release. It opens an outbound connection from the CLI to the Farm.js Preview gateway and forwards public traffic back to your local dev server.
 
 Use it when an external system needs to reach the app you are actively developing:
 
@@ -106,6 +106,10 @@ may be restricted to one project slug: pass the matching `--project` when starti
 With the matching Infra access-control gateway, revoking a key also blocks existing
 preview traffic. **Stop preview** in the detail page revokes that grant across reconnects
 without stopping your local app; start a new `farm preview` to get another grant.
+A stopped preview releases its address: visitors get the same 404 as a preview that isn't
+running, the CLI reports that the preview is no longer authorized, and you can start a new
+preview under the same name right away. Other accounts can't claim the name for a short
+reservation window. The dashboard moves the preview from **Active** to **History**.
 Both transports check access before forwarding. WebSocket relays also check idle connections
 every five seconds; authority requests have a five-second timeout and fail closed.
 Work already executed locally cannot be undone. Older gateways without the access hook
@@ -172,9 +176,9 @@ farm preview --expires 1d
 
 The hosted service may cap the requested duration. The CLI prints the authoritative expiry returned
 by the service. Heartbeats do not extend it. After expiration, browser visitors see a friendly
-Farm preview-expired page.
+Farm.js preview-expired page.
 
-The preview lifecycle is tied to the local app. When `farm dev` stops or the configured local target becomes unreachable, the native tunnel closes its hosted relay session and `farm preview` exits. The compatibility path closes its gateway session the same way.
+The preview lifecycle is tied to the local app. When `farm dev` stops or the configured local target becomes unreachable, the native tunnel closes its hosted relay session and `farm preview` exits. The compatibility path closes its gateway session the same way. To tell, the CLI checks every two seconds that the local port still accepts connections. The check opens and closes a connection without sending a request, so it never runs your routes or shows up in your analytics, and a slow page doesn't end the preview. The hosted relay drops its connections at least every 30 minutes and whenever it is redeployed; when that happens to a connection that has been up for a while, the CLI reconnects and keeps the same public URL.
 
 The public URL is invalidated as soon as the session closes. Browser navigation receives an expired
 preview page; API-style requests receive `404`. You do not need to run a separate command to stop or
@@ -217,7 +221,7 @@ Farm.js Infrastructure dashboard.
 All three read the app's `.env` files the way `farm preview` does, and accept `--gateway` and
 `--root`.
 
-When no target is passed, Farm tries to detect a running app from the current project config and common development ports. Pass `--port` or `--url` when the app is running somewhere specific.
+When no target is passed, Farm.js tries to detect a running app from the current project config and common development ports. Pass `--port` or `--url` when the app is running somewhere specific.
 
 The pathname in `--url` is a mount point. For example, `--url
 http://localhost:4319/console` forwards the public preview root to `/console/` and a public
@@ -233,10 +237,10 @@ http://localhost:4319/console` forwards the public preview root to `/console/` a
 | `--name <name>`         | Request a readable preview URL name.                                                |
 | `--project <slug>`      | Group managed previews under an account-owned dashboard project.                    |
 | `--expires <duration>`  | Keep the URL live for a duration such as `30m`, `2h`, or `1d`.                      |
-| `--login`               | Sign in again instead of reusing the saved Farm Preview account.                    |
+| `--login`               | Sign in again instead of reusing the saved Farm.js Preview account.                 |
 | `--dry-run`             | Validate target detection and print the preview plan without opening a session.     |
 | `--no-probe`            | Skip the local reachability check when `--port` is provided.                        |
-| `--gateway <url>`       | Advanced: use a different Farm Preview gateway.                                     |
+| `--gateway <url>`       | Advanced: use a different Farm.js Preview gateway.                                  |
 | `--trust-gateway`       | Advanced: send your Farm.js Infrastructure API key to a `--gateway` you run.        |
 | `--provider <provider>` | Advanced: use `farm` for the hosted gateway or `local` for a custom local provider. |
 
@@ -248,7 +252,7 @@ Use `--name` when the URL needs to be pasted into a provider dashboard.
 farm preview --port 4324 --name stripe-webhook
 ```
 
-Farm normalizes the name into a safe subdomain:
+Farm.js normalizes the name into a safe subdomain:
 
 ```txt
 https://stripe-webhook.preview.farmjs.dev
@@ -281,13 +285,13 @@ The local `farm dev` terminal also logs the same app-level work:
 [FARM] [API] [POST] /api/auth/login - 200 (5ms)
 ```
 
-Use the preview terminal to confirm traffic is reaching the tunnel, and use the dev terminal to confirm Farm handled the route, API handler, middleware, or page render.
+Use the preview terminal to confirm traffic is reaching the tunnel, and use the dev terminal to confirm Farm.js handled the route, API handler, middleware, or page render.
 
 ## Interaction Model
 
 The hosted preview forwards HTTP requests from the public URL to your local app. Browser interaction works after the client runtime hydrates.
 
-In development, Vite serves many separate modules before hydration completes. Over a public tunnel that can make the first page load feel slower than localhost. Farm queues button clicks that happen before hydration and replays them after React attaches, so an early click on a client component does not silently disappear.
+In development, Vite serves many separate modules before hydration completes. Over a public tunnel that can make the first page load feel slower than localhost. Farm.js queues button clicks that happen before hydration and replays them after React attaches, so an early click on a client component does not silently disappear.
 
 After hydration, normal client-side handlers run in the browser and API calls go through the preview URL:
 
@@ -334,7 +338,7 @@ Use the public route in the provider dashboard:
 https://stripe-local.preview.farmjs.dev/api/stripe/webhook
 ```
 
-When the provider sends an event, the preview terminal shows the public request and the dev terminal shows the Farm API route. This is the fastest way to test integration routes before deploying them.
+When the provider sends an event, the preview terminal shows the public request and the dev terminal shows the Farm.js API route. This is the fastest way to test integration routes before deploying them.
 
 ## OAuth and Auth Callbacks
 
@@ -354,7 +358,7 @@ The default gateway is operated by Farming Labs:
 https://preview.farmjs.dev
 ```
 
-Regular Farm apps do not need Vercel, DNS, Redis, ngrok, `cloudflared`, or a separately installed tunnel binary. The CLI loads `@farm.js/tunnel`, tries to open one outbound WebSocket to the gateway, and forwards requests through its native Rust transport. Compatibility gateway polling keeps previews available while the hosted relay is being rolled out.
+Regular Farm.js apps do not need Vercel, DNS, Redis, ngrok, `cloudflared`, or a separately installed tunnel binary. The CLI loads `@farm.js/tunnel`, tries to open one outbound WebSocket to the gateway, and forwards requests through its native Rust transport. Compatibility gateway polling keeps previews available while the hosted relay is being rolled out.
 
 The hosted gateway owns:
 
@@ -448,7 +452,7 @@ itself. The proxy marks each request as preview traffic, so the protections belo
 tunnels too, and passes WebSocket upgrades such as Vite HMR through. Point the tunnel at the
 values it is given rather than at the app's own port, or the protections are skipped.
 
-Use this path only when the hosted Farm gateway is not appropriate for your environment.
+Use this path only when the hosted Farm.js gateway is not appropriate for your environment.
 
 ## Environment Variables
 
@@ -476,7 +480,7 @@ Use this path only when the hosted Farm gateway is not appropriate for your envi
 | No traffic appears in the preview terminal                            | The browser may still be loading modules, the URL may be stale, or the request may be blocked before reaching the gateway.              |
 | Traffic appears in preview terminal but not `farm dev`                | The local target may be wrong. Re-run with `--port` or `--url`.                                                                         |
 | HMR websocket errors appear in the browser console                    | The hosted preview currently forwards HTTP traffic. Vite HMR websocket forwarding is not part of the hosted gateway yet.                |
-| Webhook provider receives a non-2xx response                          | Check the local dev terminal for the actual Farm API route error.                                                                       |
+| Webhook provider receives a non-2xx response                          | Check the local dev terminal for the actual Farm.js API route error.                                                                    |
 
 ## Security
 
@@ -494,19 +498,22 @@ The preview URL forwards public internet traffic to your local app. Treat it lik
 - Do not expose admin-only routes, local dashboards, or secret-bearing pages unless you trust the audience.
 - Keep hardcoded secrets out of source files. A preview serves your app's modules the way the dev
   server does, so code under the source directory can be read as transformed JavaScript.
-- Don't treat the dev server's file serving as an access boundary. Farm narrows it for preview
+- Don't treat the dev server's file serving as an access boundary. Farm.js narrows it for preview
   traffic, described below, but the preview is still a development server.
 - Do not paste a preview URL into untrusted systems.
 - Rotate preview names after sharing sensitive routes.
 - Keep provider secrets in environment variables, not client code.
 - Remember that anyone with the URL can send requests while the session is active.
+- The relay and gateway replace forwarding headers with the public host and protocol, and drop
+  the hosting platform's own headers (`x-vercel-*`, including the gateway's OIDC token), so your
+  app never receives the gateway's credentials.
 
 ### What the preview serves from your machine
 
 The preview relay, the polling gateway client, and the local-provider proxy mark every tunnelled
 request with an `x-farm-preview` header and overwrite any value a visitor sends. For marked requests, the
 dev server serves your pages, API routes, and actions as usual, plus what the browser needs to run
-the app: Vite's client, Farm's client entry, public files, dependencies under `node_modules`, and
+the app: Vite's client, Farm.js's client entry, public files, dependencies under `node_modules`, and
 modules and assets inside the source directory (and layer source directories). It answers `403` for:
 
 - Files outside the source directory, such as `farm.config.ts`, `package.json`, local databases,
@@ -518,7 +525,7 @@ modules and assets inside the source directory (and layer source directories). I
 - DevTools (`/__farm/devtools*`) and Vite's open-in-editor endpoint.
 
 Independently of preview, the dev server never serves `.farm/` (the auth database, build caches,
-and the server bundle) or a custom `distDir`. Farm adds them to Vite's `server.fs.deny` and keeps
+and the server bundle) or a custom `distDir`. Farm.js adds them to Vite's `server.fs.deny` and keeps
 Vite's default entries, or appends them to your own `server.fs.deny` list.
 
 ## Production Deployments

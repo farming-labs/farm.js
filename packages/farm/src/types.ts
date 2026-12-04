@@ -258,11 +258,22 @@ export interface FarmConfig {
    * Use when you want to skip route-type errors on Link or don't use generated route types.
    */
   suppressLintOnLink?: boolean;
+  /**
+   * Server components: pages and layouts render on the server only, and `"use client"` marks
+   * what runs in the browser.
+   *
+   * - `{ mode: "islands" }`, or `true`: each client component hydrates on its own, as an island.
+   *   React runs pages on Farm's own engine (RFC 0003). Another renderer needs
+   *   `capabilities.islands`, and its islands hydrate through its `withIsland`.
+   * - `{ mode: "rsc" }`: React's Flight pipeline from `@farm.js/plugin/rsc`. React only.
+   *
+   * @default false
+   */
+  serverComponents?: FarmServerComponentsConfig;
   experimental?: {
     /**
-     * React Server Components. `true` is `{ mode: "rsc" }`: `farm dev` and `farm build` run
-     * React's Flight pipeline from `@farm.js/plugin/rsc`. `{ mode: "islands" }` is reserved for
-     * Farm's own engine (RFC 0003). Pages and layouts are server components either way.
+     * @deprecated Use the top-level `serverComponents`, which takes the same values. Setting both
+     * to different engines is an error. https://farmjs.dev/docs/server-rendering/islands
      */
     serverComponents?: FarmServerComponentsConfig;
     serverActions?: boolean;
@@ -287,7 +298,8 @@ export interface FarmConfig {
      *   back to route-wide hydration for unsupported module graphs.
      *
      * This does not enable React Server Components. `"use client"` remains a
-     * valid client-boundary declaration in normal SSR applications.
+     * valid client-boundary declaration in normal SSR applications. On a renderer
+     * besides React, turn islands on with `serverComponents: { mode: "islands" }`.
      *
      * @experimental
      * @default "off"
@@ -302,11 +314,61 @@ export interface FarmConfig {
      * @default false
      */
     optimizedBoundary?: boolean;
+    /**
+     * Packages whose named imports Farm rewrites to the modules their entry re-exports, on top of
+     * Farm's default list (lucide-react, date-fns, lodash-es, the icon sets, ...), so a page loads
+     * the icons it renders instead of the package's whole barrel. `false` turns the rewrite off.
+     * Applies to the RSC pipeline (`serverComponents: { mode: "rsc" }`) only.
+     *
+     * @default []
+     */
+    optimizePackageImports?: string[] | false;
+    /**
+     * On Vercel, serve the not-found page as a file, with status 404, to a URL no route could
+     * answer, as Next.js does, instead of invoking the server function for it. The build renders
+     * the page once. Paths the server may answer still reach it: pages, metadata and API routes,
+     * Farm's endpoints, and whatever middleware, redirects, rewrites, integrations, plugins and
+     * the docs runtime may match. So do `.md` URLs and requests asking for Markdown.
+     *
+     * The build keeps sending every URL to the server, and logs why, when something may answer
+     * any path: i18n, middleware or an integration's middleware without a path `matcher`, a
+     * redirect or rewrite like `/:path*`, a server plugin that runs on every request, a docs
+     * adapter that doesn't list its paths, or a not-found page that reads cookies, headers or its
+     * `pathname`. It does nothing on other targets, with `renderer: false`, or in RSC mode.
+     *
+     * @experimental
+     * @default false
+     */
+    staticNotFound?: boolean;
+    /**
+     * Prerender pages that set no rendering mode when their build-time render reads no request
+     * state, as Next.js does. A page qualifies when it exports no `ssg`, `revalidate`,
+     * `experimental_ppr`, rendering directive, or `dynamic` other than `"auto"`, lists its params
+     * if it has dynamic segments, names no request API in its source, and no middleware,
+     * redirect, rewrite, i18n, route context, server plugin, route rule or runtime control
+     * applies to its path. The build then renders it once:
+     *
+     * - A render that reads headers or cookies (directly, or through an auth helper, the server
+     *   `api` client or an integration client), answers an error status, throws, or gets
+     *   middleware data keeps the page server-handled. The build logs why.
+     * - Any other render is written as a file and served like a `force-static` page. Data the
+     *   render fetched stays as built until the next deploy: export `revalidate` or
+     *   `dynamic = "force-dynamic"` for a page that must stay fresh.
+     *
+     * `"analyze"` runs the same renders, writes no new files, and prints which pages would become
+     * static. Development is unchanged. In RSC mode the option does nothing.
+     *
+     * @experimental
+     * @default "off"
+     */
+    staticPages?: FarmStaticPagesMode;
   };
   vite?: any;
 }
 
 export type FarmIsolatedClientHydrationMode = "off" | "analyze" | "enabled";
+
+export type FarmStaticPagesMode = "off" | "analyze" | "enabled";
 
 /**
  * Middleware data available in page components
@@ -833,6 +895,11 @@ export interface SSGCollectionResult {
   ssg: SSGPage[];
   /** Routes that will be server-rendered on each request */
   ssr: string[];
+  /**
+   * experimental.staticPages: pages among `ssr` that the build may prerender, one entry per URL.
+   * Present only when the build asked for them.
+   */
+  staticCandidates?: SSGPage[];
 }
 
 /** Crawler directives for a robots `<meta>` tag. Unset fields are omitted. */

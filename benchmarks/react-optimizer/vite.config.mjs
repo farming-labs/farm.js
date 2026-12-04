@@ -59,8 +59,62 @@ function millionProofPlugin() {
   };
 }
 
+// React Compiler runs inside @vitejs/plugin-react's Babel pass, so the proof reads the bench module
+// after every transform and requires the compiler's memo-cache import.
+function reactCompilerProofPlugin() {
+  let compiled = false;
+  return {
+    name: "benchmark:react-compiler-proof",
+    enforce: "post",
+    transform(code, id) {
+      if (!id.replace(/\\/g, "/").endsWith("/src/bench.tsx")) return null;
+      compiled ||= code.includes("react/compiler-runtime");
+      return null;
+    },
+    closeBundle() {
+      fs.mkdirSync(artifactDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(artifactDir, "react-compiler-proof.json"),
+        `${JSON.stringify({ compiled }, null, 2)}\n`,
+      );
+      if (!compiled) throw new Error("React Compiler did not compile the workload.");
+    },
+  };
+}
+
+// Farm's compiler can compile Bench and still hand its rows to React (rows it can't own fall back
+// to a React-rendered list), so the proof requires the compiler-owned keyed rows block. The compiler
+// names its block runtime with Babel's `generateUidIdentifier("farmBlocks")`.
+function farmKeyedRowsProofPlugin() {
+  let keyedRows = false;
+  let transformed = "";
+  return {
+    name: "benchmark:farm-keyed-rows-proof",
+    enforce: "post",
+    transform(code, id) {
+      if (!id.replace(/\\/g, "/").endsWith("/src/bench.tsx")) return null;
+      transformed = code;
+      keyedRows ||= /\b_farmBlocks\d*\.KeyedRows\b/.test(code);
+      return null;
+    },
+    closeBundle() {
+      fs.mkdirSync(artifactDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(artifactDir, "farm-proof.json"),
+        `${JSON.stringify({ keyedRows }, null, 2)}\n`,
+      );
+      fs.writeFileSync(path.join(artifactDir, "farm-transform.js"), transformed);
+      if (!keyedRows) throw new Error("Farm left Bench's keyed rows to React.");
+    },
+  };
+}
+
 const optimizerPlugins = [];
-if (variant === "farm") {
+let reactOptions = {};
+if (variant === "react-compiler") {
+  reactOptions = { babel: { plugins: [["babel-plugin-react-compiler", {}]] } };
+  optimizerPlugins.push(reactCompilerProofPlugin());
+} else if (variant === "farm") {
   optimizerPlugins.push(
     ...createFarmRendererPlugin({
       rendererOptions: {
@@ -72,6 +126,7 @@ if (variant === "farm") {
         },
       },
     }),
+    farmKeyedRowsProofPlugin(),
   );
 } else if (isMillion) {
   optimizerPlugins.push(
@@ -85,12 +140,16 @@ if (variant === "farm") {
 }
 
 export default defineConfig({
-  plugins: [...optimizerPlugins, react()],
+  plugins: [...optimizerPlugins, react(reactOptions)],
   resolve: {
     alias: {
       "@farm.js/react/compiler-runtime": path.resolve(
         root,
         "../../packages/farm-react/dist/compiler-runtime.mjs",
+      ),
+      "@farm.js/react/compiled-root": path.resolve(
+        root,
+        "../../packages/farm-react/dist/compiled-root.mjs",
       ),
       "virtual:bench-component": path.resolve(
         root,

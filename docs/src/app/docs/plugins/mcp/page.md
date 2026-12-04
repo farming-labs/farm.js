@@ -6,7 +6,7 @@ section: "Plugin Ecosystem"
 
 # API MCP
 
-`@farm.js/mcp` composes selected Farm API routes, server functions, and standalone tools in one MCP
+`@farm.js/mcp` composes selected Farm.js API routes, server functions, and standalone tools in one MCP
 server. Reuse an endpoint's or a server function's validation and middleware, or use `defineTool()`
 for an operation that doesn't need either. All of them share the same transport, tool catalog, and
 authorization policy.
@@ -42,7 +42,7 @@ export default defineConfig({
 });
 ```
 
-The top-level config mounts the transport and owns its global authorization policy. Farm loads the
+The top-level config mounts the transport and owns its global authorization policy. Farm.js loads the
 installed `@farm.js/mcp` package only when this config is enabled. It never exposes an endpoint
 unless that endpoint opts in or is explicitly selected in `mcp.tools`.
 
@@ -117,7 +117,7 @@ name. The object form overrides metadata without changing the underlying API rou
 configured list, duplicate endpoint selection, or a missing mounted route fails the build.
 
 Config references require `createEndpoint("/api/...", options, handler)` with an explicit path
-matching the mounted route. Farm resolves the reference by method and path, not JavaScript object
+matching the mounted route. Farm.js resolves the reference by method and path, not JavaScript object
 identity, because config and route modules can be loaded independently. A `createRouteFactory()`
 definition can also be passed, provided its endpoint is mounted as an app route. This does not
 mount new HTTP routes or expose plugin-owned routes.
@@ -129,7 +129,7 @@ Keep endpoint imports server-only; never import this config or route module into
 
 Import `defineTool` from `@farm.js/mcp` and put its result in `mcp.tools`, alongside endpoint
 references or by itself. A standalone tool does not need `createEndpoint()`, a method, or a path.
-For example, `search_projects` above is callable through `/api/mcp`, but Farm does not create an
+For example, `search_projects` above is callable through `/api/mcp`, but Farm.js does not create an
 `/api/search_projects` route. A server with only standalone tools works without any app API routes.
 
 Each definition requires a unique `name`, an object `inputSchema`, and an `execute` function.
@@ -151,7 +151,7 @@ Standalone arguments are the schema's object directly, with no `body` or `query`
 }
 ```
 
-Farm advertises the schema's input shape and runs the original validator before `execute`,
+Farm.js advertises the schema's input shape and runs the original validator before `execute`,
 including async refinements, defaults, and transforms. The first argument is typed as the
 **validated output**, not the unparsed wire input. The second argument provides:
 
@@ -162,7 +162,7 @@ including async refinements, defaults, and transforms. The first argument is typ
   cancellation cannot undo side effects that already happened.
 
 Return JSON-serializable application data, not a `Response`, stream, or MCP protocol envelope.
-Farm returns its JSON as text content and as `structuredContent: { result: data }`, matching
+Farm.js returns its JSON as text content and as `structuredContent: { result: data }`, matching
 endpoint-backed tools. Validation and execution failures become tool errors. Input that fails the
 schema returns the validator's message. A thrown `EndpointFailure` or a server function's declared
 failure returns `{ "error": { "code", "status", "message", "data" } }`. Any other error, including
@@ -301,7 +301,7 @@ never reach the client. A server can offer only resources and prompts, with no t
 ## Validate tool results
 
 Add `outputSchema` to a standalone tool to check its returned data before sending it to the
-client. The handler's return type must match the schema's **input** type. Farm runs the original
+client. The handler's return type must match the schema's **input** type. Farm.js runs the original
 output validator once, including async refinements, defaults, and transforms, and advertises
 the schema's **output** shape in MCP discovery.
 
@@ -320,13 +320,13 @@ const countCharacters = defineTool({
 ```
 
 `outputSchema` describes your returned data, not the MCP envelope. A result of `{ count: 4 }`
-still produces JSON text content and `structuredContent: { result: { count: 4 } }`. Farm wraps
+still produces JSON text content and `structuredContent: { result: { count: 4 } }`. Farm.js wraps
 the advertised schema to match that existing envelope. Objects, arrays, scalars, and `null`
 work when they are JSON-compatible. The SDK also checks the serialized result against the
 advertised schema. An invalid result becomes a tool error, without successful structured data;
 standalone output-validator messages are not exposed to the client.
 
-For endpoint-backed tools, Farm derives the MCP output schema from the existing
+For endpoint-backed tools, Farm.js derives the MCP output schema from the existing
 `createRouteFactory()` **`output`** option. There is no second MCP-specific validator to maintain:
 
 ```ts title="src/app/api/health/route.ts"
@@ -365,7 +365,7 @@ Every `authorize` call receives:
   Endpoint entries also have HTTP `method` and route `path`; standalone entries do not.
   The catalog contains no handlers or validators.
 - `tool`: the untrusted requested name for a `tools/call`, if present. It is omitted for
-  initialization and listing. For a JSON-RPC batch, Farm calls `authorize` for every item with
+  initialization and listing. For a JSON-RPC batch, Farm.js calls `authorize` for every item with
   that item's tool name and rejects the entire batch before dispatch when any item is denied;
   compare it against the catalog rather than trusting it.
 - `resource` and `prompt`: the untrusted requested URI for a `resources/read` and name for a
@@ -387,7 +387,7 @@ Only allowed tools appear in discovery, and guessing a hidden name does not make
 Permissions are evaluated for each request and do not carry over between callers. A stable
 explicit `name`, such as `list_projects`, is the identifier to use in policy rules.
 
-`scopes` are authentication metadata; Farm does not automatically translate them into permissions.
+`scopes` are authentication metadata; Farm.js does not automatically translate them into permissions.
 Your policy must map them to allowed names, as above. Likewise, `readOnlyHint` and other annotations
 are descriptive, not security rules. For row-level or argument-dependent checks, keep authorization
 in endpoint middleware or a standalone tool's `execute` function. Standalone tools receive the
@@ -421,7 +421,7 @@ The 401 then links the endpoint's
 WWW-Authenticate: Bearer resource_metadata="https://app.example.com/.well-known/oauth-protected-resource/api/mcp", scope="projects:read projects:write"
 ```
 
-Farm serves that metadata, naming the endpoint as the `resource` and listing the authorization
+Farm.js serves that metadata, naming the endpoint as the `resource` and listing the authorization
 servers and scopes. It is built from the request, so it names the endpoint URL the client used.
 `authorize` still validates every token, including its audience; `oauth` only advertises where
 tokens come from. With a `basePath`, the metadata URL sits at the origin root, as RFC 9728 places it,
@@ -458,7 +458,7 @@ export const GET = createEndpoint(
 );
 ```
 
-Use `mcp: true` when the generated name is sufficient. Farm derives names from the method and path,
+Use `mcp: true` when the generated name is sufficient. Farm.js derives names from the method and path,
 such as `get_projects` for `GET /api/projects` and `get_projects_by_team` for
 `GET /api/projects/[team]`. Use an object to set `name`, `title`, `description`, or behavior hints.
 Duplicate or invalid explicit names fail the build. A path that cannot produce a valid derived name
@@ -504,7 +504,7 @@ deliberately public server.
 
 ## Generated tool inputs
 
-Farm maps route inputs into one MCP argument object:
+Farm.js maps route inputs into one MCP argument object:
 
 | Route input | Tool argument | Notes                                                                 |
 | ----------- | ------------- | --------------------------------------------------------------------- |
@@ -569,7 +569,7 @@ client configuration.
 
 ## Discovery
 
-Clients find the server from your origin alone. Farm serves an
+Clients find the server from your origin alone. Farm.js serves an
 [AI Catalog](https://github.com/Agent-Card/ai-catalog) at `/.well-known/ai-catalog.json` that lists
 an [MCP server card](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/2127-mcp-server-cards.md)
 for each mounted MCP server, and serves each card at `<endpoint>/server-card`, the location the
@@ -625,7 +625,7 @@ Turn discovery off with `agent: { aiCatalog: false }`. The
 [default read-only server](/docs/configuration#default-mcp-server) at `/mcp` is listed the same way
 while it serves; an app with neither serves none of it.
 
-### List an MCP server Farm does not serve
+### List an MCP server Farm.js does not serve
 
 An endpoint another runtime serves, such as an agent server mounted beside the app or a server on
 another host, joins the same catalog with `registerFarmMCPServer`. Call it when the server starts;
@@ -644,21 +644,21 @@ export const unregister = registerFarmMCPServer({
 ```
 
 `path` is the endpoint's path in this app, below the app `basePath`. It is taken literally, never
-moved by `api.basePath`, and Farm serves its card at `<path>/server-card`. Use `url` instead for an
+moved by `api.basePath`, and Farm.js serves its card at `<path>/server-card`. Use `url` instead for an
 endpoint on another origin; the catalog then points at `<url>/server-card`, which that host serves.
 Pass `protocolVersions` to list the versions the endpoint accepts in its card. Registering the same
 endpoint again replaces the entry. Registered servers appear in the AI catalog, `ard.json`, and
 `llms.txt`. The [docs engine](/docs/docs-engine)'s MCP endpoint is listed this way when its adapter
-registers it, and because the docs engine serves it inside the app, Farm also asks it for its tools
+registers it, and because the docs engine serves it inside the app, Farm.js also asks it for its tools
 with `tools/list`, in process. The `/.well-known/farmjs.json` manifest lists them as standalone
 tools (`source: "defineTool"`, like the default server's), and each `tools/call` the endpoint answers
-emits `mcp.tool.complete`, so [Farm Infra](/docs/infra-analytics) shows its tools and calls. A
+emits `mcp.tool.complete`, so [Farm.js Infra](/docs/infra-analytics) shows its tools and calls. A
 server served elsewhere, like the agent above, appears only in the catalogs.
 
 ## Observe tool executions
 
 Subscribe through the existing [observability API](/docs/observability), not by inspecting MCP
-response bodies. Farm emits `mcp.tool.complete` once a registered tool callback finishes:
+response bodies. Farm.js emits `mcp.tool.complete` once a registered tool callback finishes:
 
 ```ts title="farm.config.ts"
 export default defineConfig({
@@ -679,20 +679,20 @@ trace metadata. Endpoint failures, execution failures and output validation fail
 `error` even when MCP responds with HTTP 200. An `isError` property inside returned application
 data is not an MCP error envelope.
 
-For the docs engine's endpoint, Farm reads each outcome from the JSON-RPC response: a result
+For the docs engine's endpoint, Farm.js reads each outcome from the JSON-RPC response: a result
 with `isError: true` reports `error`, and a JSON-RPC error (an unknown tool, invalid arguments)
 means the tool never ran, so it reports nothing. The duration runs until the result arrives.
 
 These are **tool callback outcomes**, not agent runs, HTTP request totals or proof that the client
 received a response. Authorization failures, hidden/unknown tools and inputs rejected by the MCP
-SDK before the callback do not emit completion events. Validation performed inside Farm's callback
+SDK before the callback do not emit completion events. Validation performed inside Farm.js's callback
 does emit an error outcome. Keep HTTP request telemetry alongside tool telemetry to understand
 coverage; do not infer successful tool execution from an HTTP status.
 
 No arguments, results, credentials, principal, raw request URL or error message are included in
 this event. Tool/server names and configured paths are application-authored metadata: keep secrets
 out of them. Logging/export is opt-in through observability; this event does not send anything to
-Farm Infra or enable anonymous framework telemetry. Exporters must remain non-blocking and use
+Farm.js Infra or enable anonymous framework telemetry. Exporters must remain non-blocking and use
 bounded post-response work where the host requires it.
 
 ## Options
@@ -707,7 +707,7 @@ bounded post-response work where the host requires it.
 | `maxToolInputElements` | `10000`       | Most array elements and object members in one call's arguments; more is refused before it runs. |
 | `resources`            | none          | Read-only context from `defineResource()`, at a fixed URI or a URI template.                    |
 | `prompts`              | none          | Reusable prompt templates from `definePrompt()`.                                                |
-| `path`                 | `/api/mcp`    | Canonical Farm API path for the Streamable HTTP endpoint.                                       |
+| `path`                 | `/api/mcp`    | Canonical Farm.js API path for the Streamable HTTP endpoint.                                    |
 | `name`                 | `farm-api`    | MCP server name returned during initialization.                                                 |
 | `version`              | `1.0.0`       | Application server version returned during initialization.                                      |
 | `title`                | none          | Display name returned during initialization and in the server card.                             |
@@ -719,7 +719,7 @@ permissions or replace confirmation for consequential actions.
 
 ## Runtime support
 
-The MCP transport works in development and production on Farm's stable Node, Vercel, Cloudflare,
+The MCP transport works in development and production on Farm.js's stable Node, Vercel, Cloudflare,
 and Netlify targets. Removing the top-level `mcp` config removes the endpoint and MCP runtime from
 the application bundle.
 

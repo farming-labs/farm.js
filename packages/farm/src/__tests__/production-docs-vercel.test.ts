@@ -339,11 +339,13 @@ describe("Vercel docs content", () => {
           exports: { "./server": "./server.js", "./react": "./react.js" },
         }),
       );
-      // Answers with the root it routed to and that root's page, read from its contentDir.
+      // Answers with the root it routed to and that root's page, read from its contentDir. It
+      // takes rootDir and the page's source path the way @farming-labs/farmjs does; the browser
+      // finds the page's compiled module by that source path.
       await fs.writeFile(
         path.join(adapterDir, "server.js"),
         `import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 export function createFarmDocsMultiRuntimeHandler(configs, options) {
   return async (request) => {
     const { pathname } = new URL(request.url);
@@ -351,13 +353,16 @@ export function createFarmDocsMultiRuntimeHandler(configs, options) {
       .sort((a, b) => b.docsPath.length - a.docsPath.length)
       .find((c) => pathname === c.docsPath || pathname.startsWith(c.docsPath + "/"));
     if (!config) return null;
-    const page = readFileSync(resolve(options.rootDir, config.contentDir, "page.md"), "utf8");
+    const rootDir = resolve(options.rootDir ?? config.rootDir ?? process.cwd());
+    const pagePath = resolve(rootDir, config.contentDir, "page.md");
+    const page = readFileSync(pagePath, "utf8");
     return Response.json({
       roots: configs.map((c) => c.docsPath),
       docsPath: config.docsPath,
       title: config.nav && config.nav.title,
       footer: typeof config.renderFooter === "function" ? config.renderFooter() : null,
       description: (config.metadata && config.metadata.description) || null,
+      sourcePath: "/" + relative(rootDir, pagePath).split("\\\\").join("/"),
       page,
     });
   };
@@ -418,12 +423,25 @@ export function createFarmDocsMultiRuntimeHandler(configs, options) {
 
       await fs.rename(source, path.join(root, "source-not-deployed"));
       const functionRoot = path.resolve(root, config.deploy.outputDir, "functions", "__nitro.func");
-      // The main root keeps its directory; an extra root's copy sits beside it, not inside it.
+      // The main root keeps its directory; an extra root's copy sits beside it, not inside it,
+      // under its path from the app root.
       await expect(
         fs.readFile(path.join(functionRoot, "farm-docs-content", "page.md"), "utf8"),
       ).resolves.toBe("# Main docs\n");
       await expect(
-        fs.readFile(path.join(functionRoot, "farm-docs-roots", "0", "page.md"), "utf8"),
+        fs.readFile(
+          path.join(
+            functionRoot,
+            "farm-docs-roots",
+            "0",
+            "src",
+            "app",
+            "statewire",
+            "docs",
+            "page.md",
+          ),
+          "utf8",
+        ),
       ).resolves.toBe("# Statewire docs\n");
       const { default: handler } = await import(
         /* @vite-ignore */ pathToFileURL(path.join(functionRoot, "index.mjs")).href
@@ -442,6 +460,9 @@ export function createFarmDocsMultiRuntimeHandler(configs, options) {
           title: "Main",
           footer: null,
           description: null,
+          // Bundled data keeps the main root's source path portable; the adapter matches it to
+          // /src/app/docs/page.md by its entry.
+          sourcePath: "/page.md",
           page: "# Main docs\n",
         },
         {
@@ -450,6 +471,9 @@ export function createFarmDocsMultiRuntimeHandler(configs, options) {
           title: "Statewire",
           footer: "Statewire footer",
           description: "From farm.config",
+          // The compiled module's key, as in development. It was ../farm-docs-roots/0/page.md,
+          // which matched no module, so the page rendered without its content.
+          sourcePath: "/src/app/statewire/docs/page.md",
           page: "# Statewire docs\n",
         },
       ]);

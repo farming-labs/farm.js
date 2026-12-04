@@ -14,6 +14,7 @@ const { exportTarget } = require("./smoke-packed-integrations");
 // Entries where React is part of the product, not a stray import.
 const reactEntries = new Map([
   ["@farm.js/email", "renders React Email templates"],
+  ["@farm.js/email/smtp", "renders React Email templates"],
   ["@farm.js/integrations", "re-exports @farm.js/email"],
   ["@farm.js/integrations/email", "is @farm.js/email"],
   ["@farm.js/integrations/email/schedule", "is @farm.js/email/schedule"],

@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
+import { createElement, Fragment } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { POST_ART } from "../components/blog/post-art";
 import { getSectionId, launchSections, posts } from "./blog";
@@ -100,6 +102,20 @@ describe("every post", () => {
     const index = readFileSync(new URL("../app/blog/page.md", import.meta.url), "utf8");
     for (const { post: entry } of posts) expect(index).toContain(`](${entry.href})`);
   });
+
+  it.each(posts.map(({ post: entry }) => entry.href))(
+    "shows %s's heading and header artwork on the post itself",
+    async (href) => {
+      const { default: Layout } = await import(
+        `../app/blog/${href.slice("/blog/".length)}/layout.tsx`
+      );
+      const html = renderToStaticMarkup(createElement(Layout, null, "Body"));
+      const header = html.slice(html.indexOf('<header class="blog-post-header">'));
+      const art = POST_ART[href];
+      expect(header).toContain(renderToStaticMarkup(createElement("h1", null, art.heading)));
+      expect(header).toContain(renderToStaticMarkup(createElement(Fragment, null, art.header)));
+    },
+  );
 
   it("gives every post its heading and both pieces of artwork", () => {
     for (const { post: entry } of posts) {

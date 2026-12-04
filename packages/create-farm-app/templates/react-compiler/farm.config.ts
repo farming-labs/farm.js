@@ -22,6 +22,8 @@ export default defineConfig({
   // language-agnostic fallback/manifest); content lives in src/app/docs.
   docs: {
     enabled: true,
+    // Docs change only with a deploy, so the build renders each page once.
+    prerender: true,
   },
   deploy: {
     target: "node",

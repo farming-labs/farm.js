@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/react",
-  "version": "0.1.0-beta.44",
+  "version": "0.1.0-beta.47",
   "description": "React renderer and opt-in AOT compiler for FARMJS applications",
   "keywords": [
     "aot",
@@ -70,7 +70,7 @@
     "benchmark:reactivity": "node scripts/benchmark-reactivity.mjs",
     "benchmark:runtime-size": "pnpm build && node scripts/benchmark-runtime-size.mjs",
     "test:runtime-size": "pnpm build && node --test scripts/runtime-size-budget.test.mjs scripts/javascript-output-size.test.mjs && node scripts/benchmark-runtime-size.mjs --check && node scripts/benchmark-keyed-targets.mjs",
-    "test:compat": "pnpm build && node scripts/test-react-version.mjs 18.3.1 && node scripts/test-react-version.mjs 19.2.8",
+    "test:compat": "pnpm build && node scripts/test-react-version.mjs 18.3.1 && node scripts/test-react-version.mjs 19.2.8 && node scripts/test-react-version.mjs 19.3.1",
     "clean": "rm -rf dist"
   },
   "dependencies": {
@@ -90,7 +90,7 @@
     "vitest": "5.0.5"
   },
   "peerDependencies": {
-    "@farm.js/core": ">=0.1.0 <0.2.0",
+    "@farm.js/core": ">=0.1.0 <0.4.0 || >=0.2.0-beta.0 <0.2.0",
     "react": "^18.3.0 || ^19.0.0",
     "react-dom": "^18.3.0 || ^19.0.0"
   },

@@ -26,7 +26,7 @@ pnpm add @farm.js/prefetch
 
 ## Complete example
 
-Register the plugin once in Farm config:
+Register the plugin once in Farm.js config:
 
 **farm.config.ts**
 
@@ -57,7 +57,7 @@ prefetch({
 | --------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mode`          | `"intent"` | When plain links are prefetched: `"intent"` on hover, focus or touch, `"viewport"` when near the viewport, `"render"` once on the page, `"none"` never. |
 | `intentDelayMs` | `50`       | Delay before an intent prefetch. The same default as `Link`'s `prefetchDelay`.                                                                          |
-| `allow`         | `[]`       | Route patterns that may be prefetched, `Link`'s included, in Farm route syntax. Empty allows every path.                                                |
+| `allow`         | `[]`       | Route patterns that may be prefetched, `Link`'s included, in Farm.js route syntax. Empty allows every path.                                             |
 | `deny`          | `[]`       | Route patterns that are never prefetched, `Link`'s included. Checked first, so `deny` wins.                                                             |
 
 Patterns use core's route matcher, so `[id]` matches one segment, `[...rest]` one or more, and
@@ -71,7 +71,7 @@ with every problem listed at once.
 `router.prefetch`. The plugin puts its rules in front of it, so they hold everywhere:
 
 - a path `deny` names, or `allow` leaves out, is never prefetched
-- under `Save-Data` or `prefers-reduced-data: reduce`, nothing is prefetched
+- when `Save-Data` or `prefers-reduced-data: reduce` becomes active, subsequent prefetches are skipped, including those from plain links added after startup
 
 A blocked prefetch resolves without a request, and the click fetches the page. To keep `Link`'s
 prefetching as it is and only add rules, use `mode: "none"`:
@@ -107,7 +107,7 @@ An unknown value, such as `"off"` or a typo, never prefetches.
 
 ## Limits
 
-- Server Components mode (`experimental.serverComponents: "rsc"`) has no router prefetch, so the
+- Server Components mode (`serverComponents: { mode: "rsc" }`) has no router prefetch, so the
   plugin stays off there.
 - Pages rendered by the built-in docs engine navigate with their own runtime and are skipped.
 - Register `prefetch()` once per app. A second instance fails the build.

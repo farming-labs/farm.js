@@ -54,7 +54,7 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
       // is only called by --desktop.
       if (typeof userConfig.desktop !== "function") validateFarmDesktopConfig(userConfig.desktop);
 
-      // experimental.serverComponents: the RSC pipeline builds the app for the deploy preset.
+      // serverComponents: the RSC pipeline builds the app for the deploy preset.
       await ensureFarmRscPackages(userConfig, root);
       const buildRuntime = buildRuntimeResult.value;
       if (

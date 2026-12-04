@@ -15,8 +15,8 @@
     "@farm.js/core": "workspace:*",
     "better-auth": "1.6.11",
     "convex": "1.48.0",
-    "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@farm.js/cli": "workspace:*",

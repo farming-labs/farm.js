@@ -11,7 +11,7 @@ React Server Components themselves are an experimental feature outside that prom
 
 ## Install
 
-Most apps never install this package by hand. With `experimental.serverComponents` set in
+Most apps never install this package by hand. With `serverComponents: { mode: "rsc" }` set in
 `farm.config.ts`, `farm dev` and `farm build` install `@farm.js/plugin` at the version of the
 installed `@farm.js/core`, and its RSC peers at the versions it pins. CI never changes dependencies,
 and `FARM_SKIP_RSC_INSTALL=1` turns the install off anywhere else. To install it yourself:
@@ -34,8 +34,8 @@ The usual setup is one flag in `farm.config.ts`. Farm maps the config onto this 
 import { defineConfig } from "@farm.js/core";
 
 export default defineConfig({
+  serverComponents: { mode: "rsc" },
   experimental: {
-    serverComponents: true,
     // Opt in separately to client-callable server actions and server functions.
     serverActions: true,
   },

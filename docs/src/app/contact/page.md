@@ -3,6 +3,8 @@ title: "Contact Farm.js"
 description: "How to reach the Farm.js team at Farming Labs: GitHub issues and discussions, email, X, and private security reports."
 ---
 
+export const dynamic = "force-static";
+
 # Contact Farm.js
 
 Farm.js is built in the open by [Farming Labs](https://farming-labs.dev). Most questions get the fastest answer on GitHub, where the people who write the framework read every issue and discussion.
@@ -17,7 +19,7 @@ Ask in [GitHub Discussions](https://github.com/farming-labs/farm.js/discussions)
 
 ## Email
 
-Write to [contact@farming-labs.dev](mailto:contact@farming-labs.dev) for anything that should not be public: partnerships, press, questions about the [agent infrastructure waitlist](/agents#waitlist), or a request about data described in the [privacy notice](/privacy).
+Write to [contact@farming-labs.dev](mailto:contact@farming-labs.dev) for anything that should not be public: partnerships, press, questions about [agent infrastructure](/agents), or a request about data described in the [privacy notice](/privacy).
 
 ## Security issues
 

@@ -1,12 +1,15 @@
 /**
  * `@farm.js/core/desktop`: the hook file contract (`src/desktop.ts`) and the interface desktop
- * shell adapters implement. Types and an identity helper only; nothing here runs in a web build.
+ * shell adapters implement. Types, the permission names and an identity helper; nothing here runs
+ * in a web build.
  */
 import type { ResolvedFarmDesktopConfig } from "./config";
+export { FARM_DESKTOP_PERMISSIONS } from "./permissions";
 
 export type {
   FarmDesktopConfigInput,
   FarmDesktopContext,
+  FarmDesktopPermissionsConfig,
   FarmDesktopUserConfig,
   FarmDesktopWindowConfig,
   ResolvedFarmDesktopConfig,

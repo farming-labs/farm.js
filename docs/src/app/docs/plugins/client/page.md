@@ -1,17 +1,17 @@
 ---
 title: "Client Plugin API"
-description: "Define typed hydration, navigation, error, performance, and cleanup hooks directly inside a Farm plugin."
+description: "Define typed hydration, navigation, error, performance, and cleanup hooks directly inside a Farm.js plugin."
 section: "Plugin Ecosystem"
 ---
 
 # Client Plugin API
 
-A Farm plugin can own server and browser behavior through one `definePlugin()` call. Add lifecycle hooks directly under `client`; Farm extracts those hooks into its generated browser runtime in development and production.
+A Farm.js plugin can own server and browser behavior through one `definePlugin()` call. Add lifecycle hooks directly under `client`; Farm.js extracts those hooks into its generated browser runtime in development and production.
 
 Application code does not mount a provider, initialize a second registry, or forward router events.
 
 Client hooks run with both [server components](/docs/server-rendering) engines. In `rsc` mode
-(`serverComponents: { mode: "rsc" }`) they and `configure` are the only parts of a plugin Farm
+(`serverComponents: { mode: "rsc" }`) they and `configure` are the only parts of a plugin Farm.js
 runs yet: its server, build, and dev hooks don't run there.
 
 ## Define both sides
@@ -105,7 +105,7 @@ Server `setup` state and client `setup` state are intentionally separate. Neithe
 
 ## Browser boundary
 
-Farm extracts only known properties under `client` into a generated browser module. A client hook does not close over the surrounding server module.
+Farm.js extracts only known properties under `client` into a generated browser module. A client hook does not close over the surrounding server module.
 
 Everything a client hook needs should come from:
 
@@ -137,19 +137,19 @@ Do not reference a server module variable from a client hook. Put intentionally 
 
 | Hook                         | When it runs                                                                                          |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `client.setup`               | Once when Farm starts the generated browser runtime. May return typed private client state.           |
-| `client.hydration.before`    | Immediately before Farm hydrates or initially renders a hydratable route.                             |
+| `client.setup`               | Once when Farm.js starts the generated browser runtime. May return typed private client state.        |
+| `client.hydration.before`    | Immediately before Farm.js hydrates or initially renders a hydratable route.                          |
 | `client.hydration.after`     | After React accepts the initial hydrate or render operation.                                          |
 | `client.navigation.before`   | After navigation blockers pass and before route data or code loads.                                   |
 | `client.navigation.loaded`   | After route data, route code, or server HTML is ready.                                                |
-| `client.navigation.resolved` | After Farm updates history and commits the navigation render.                                         |
+| `client.navigation.resolved` | After Farm.js updates history and commits the navigation render.                                      |
 | `client.navigation.rendered` | After the browser receives two animation frames for the committed route.                              |
 | `client.navigation.error`    | When loading or committing that navigation fails.                                                     |
 | `client.error`               | For hook failures, browser errors, unhandled rejections, hydration failures, and navigation failures. |
-| `client.performance`         | For supported browser `PerformanceEntry` values. Farm observes only when this hook exists.            |
+| `client.performance`         | For supported browser `PerformanceEntry` values. Farm.js observes only when this hook exists.         |
 | `client.close`               | During page hide, HMR disposal, or explicit runtime cleanup.                                          |
 
-Hydration events include `mode: "hydrate" | "render"`, the root `container`, timing, and whether Farm recovered. A server-only page still starts client plugins but does not emit hydration hooks when no browser render occurs.
+Hydration events include `mode: "hydrate" | "render"`, the root `container`, timing, and whether Farm.js recovered. A server-only page still starts client plugins but does not emit hydration hooks when no browser render occurs.
 
 Navigation events include:
 
@@ -159,7 +159,7 @@ Navigation events include:
 - `durationMs` after loading begins
 - loaded route data in `navigation.loaded`
 
-Farm skips later lifecycle hooks for an aborted navigation.
+Farm.js skips later lifecycle hooks for an aborted navigation.
 
 ## Shared event values
 
@@ -169,7 +169,7 @@ Farm skips later lifecycle hooks for an aborted navigation.
 | `public`           | Read-only JSON-safe data declared as `client.public`.                            |
 | `router`           | Active client router with `navigate`, optional `prefetch`, and navigation state. |
 | `isDev` / `isProd` | Current browser build mode.                                                      |
-| `deploymentId`     | Farm deployment identifier when available.                                       |
+| `deploymentId`     | Farm.js deployment identifier when available.                                    |
 | `state`            | This plugin's `client.setup` result, available after setup.                      |
 
 ## Ordering and failures
@@ -180,18 +180,18 @@ Client hooks use the parent plugin's `enforce` order:
 2. normal plugins
 3. `post` plugins
 
-Farm runs hooks serially in that order. Cleanup runs in reverse order. A failed hook does not stop sibling plugins or application rendering; Farm logs it and sends it to other client error hooks with a phase such as `plugin:navigation.before`.
+Farm.js runs hooks serially in that order. Cleanup runs in reverse order. A failed hook does not stop sibling plugins or application rendering; Farm.js logs it and sends it to other client error hooks with a phase such as `plugin:navigation.before`.
 
 ## Security boundary
 
 The browser entry is an allowlisted extraction, not a serialization of the whole plugin.
 
-- Farm copies only `setup`, `hydration`, `navigation`, `error`, `performance`, and `close` from `client`.
+- Farm.js copies only `setup`, `hydration`, `navigation`, `error`, `performance`, and `close` from `client`.
 - Server hooks, server setup state, request context, imports, and environment values are not copied.
 - Only `client.public` data crosses the server-to-browser boundary.
 - Public data must contain JSON-safe scalars, dense arrays, and plain objects.
-- Farm rejects functions, symbols, bigint values, non-finite numbers, class instances, dates, `undefined`, accessors, hidden properties, sparse arrays, and circular references.
-- Farm rejects unknown lifecycle fields, accessors, and native or bound hook functions.
+- Farm.js rejects functions, symbols, bigint values, non-finite numbers, class instances, dates, `undefined`, accessors, hidden properties, sparse arrays, and circular references.
+- Farm.js rejects unknown lifecycle fields, accessors, and native or bound hook functions.
 - Every public value is visible to anyone who can load the application JavaScript.
 
 ## Published plugins
@@ -223,7 +223,7 @@ export function analyticsPlugin(projectId: string) {
 }
 ```
 
-Use a modern JavaScript target when publishing inline lifecycle hooks so function source remains available to Farm's build extraction.
+Use a modern JavaScript target when publishing inline lifecycle hooks so function source remains available to Farm.js's build extraction.
 
 ## Good use cases
 
@@ -235,7 +235,7 @@ Use a modern JavaScript target when publishing inline lifecycle hooks so functio
 - route progress UI owned by framework tooling
 - client cache observers shared by a server plugin
 
-Product SDK providers and typed product endpoints still belong in an [integration](/docs/integrations). Use a client plugin when behavior follows Farm's browser lifecycle across unrelated applications.
+Product SDK providers and typed product endpoints still belong in an [integration](/docs/integrations). Use a client plugin when behavior follows Farm.js's browser lifecycle across unrelated applications.
 
 ## Production checklist
 

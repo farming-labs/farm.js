@@ -7,10 +7,10 @@ Demo app for Farm.js with RSC, deployed via Nitro to Vercel.
 Farm pins React's framework-level RSC APIs to one tested combination:
 
 ```text
-react                        19.2.8
-react-dom                    19.2.8
-react-server-dom-webpack     19.2.8
-@vitejs/plugin-rsc           0.5.32
+react                        19.3.1
+react-dom                    19.3.1
+react-server-dom-webpack     19.3.1
+@vitejs/plugin-rsc           0.5.38
 ```
 
 The RSC plugin stops startup with an actionable error when an application resolves a missing or

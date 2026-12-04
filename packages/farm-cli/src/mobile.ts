@@ -450,7 +450,7 @@ export async function buildFarmMobile(options: FarmMobileBuildOptions = {}): Pro
     });
     const { build, buildFarmRsc, farmAppUsesRscPipeline, resolveFarmRscCheckConfig } =
       await import("@farm.js/core/internal/build-runtime");
-    // experimental.serverComponents: the RSC pipeline makes the deployment's build, as in
+    // serverComponents: the RSC pipeline makes the deployment's build, as in
     // `farm build`, and adds its own mobile entry.
     await ensureFarmRscPackages(userConfig, root);
     if (
@@ -458,9 +458,7 @@ export async function buildFarmMobile(options: FarmMobileBuildOptions = {}): Pro
     ) {
       // The RSC server has no page shell mode, so these apps bundle no shells yet.
       if (preflight.mobile.shells)
-        runtime.logger.warn(
-          "mobile.shells: apps with experimental.serverComponents get no page shells yet.",
-        );
+        runtime.logger.warn("mobile.shells: apps with serverComponents get no page shells yet.");
       await buildFarmRsc(userConfig ?? {}, { root, preset: "node-server", outputDir: dirs.www });
     } else {
       // mobile.shells: this build's server, and only it, renders page shells for a random token.

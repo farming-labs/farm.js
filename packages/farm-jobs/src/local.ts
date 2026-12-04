@@ -36,8 +36,10 @@ export interface LocalJobsRuntimeOptions {
    */
   pollIntervalMs?: number | false;
   /**
-   * How long one attempt holds its run. When it ends without a result, the
-   * process is assumed to have died and the run is attempted again.
+   * How long one attempt holds its run. When it ends, the attempt's `signal`
+   * aborts and the task should stop. A run whose lease ended without a result
+   * is attempted again, but never while this process still runs its previous
+   * attempt.
    * @default 300000
    */
   leaseMs?: number;
@@ -273,6 +275,7 @@ function createLocalRuntime(
   let poller: ReturnType<typeof setInterval> | undefined;
   let disposed = false;
   let tickChain: Promise<unknown> = Promise.resolve();
+  let pendingTicks = 0;
   let warnedNoStart = false;
   let lastPollError: string | undefined;
 
@@ -353,6 +356,9 @@ function createLocalRuntime(
   function ensurePolling() {
     if (poller || disposed || pollIntervalMs === false || typeof setInterval !== "function") return;
     poller = setInterval(() => {
+      // A tick that is queued or running already looks for due runs. Skipping keeps a slow
+      // tick from collecting a new queued tick on every interval.
+      if (pendingTicks > 0) return;
       void enqueueTick().then(
         () => {
           lastPollError = undefined;
@@ -400,12 +406,18 @@ function createLocalRuntime(
   interface RunAttempt {
     /** Whether an attempt called the task's `run`. */
     started: boolean;
-    outcome: RunOutcome;
+    /** `running`: the attempt outlived its lease and continues detached. */
+    outcome: RunOutcome | "running";
   }
 
   type Claim =
     | { kind: "done"; attempt: RunAttempt }
-    | { kind: "claimed"; storage: JobsKeyValueStorage; record: LocalRunRecord };
+    | {
+        kind: "claimed";
+        storage: JobsKeyValueStorage;
+        record: LocalRunRecord;
+        previous: LocalRunRecord;
+      };
 
   /** Takes the lease on run `id` when it is due. Runs inside the run's lock. */
   async function claim(id: string, indexEntry: string | undefined): Promise<Claim> {
@@ -419,9 +431,13 @@ function createLocalRuntime(
       return skipped;
     }
     if (indexEntry && record.dueKey !== indexEntry) {
-      // A stale index entry left by a write that was interrupted.
+      // A claim or retry may have persisted the run but not its replacement due key.
+      // Keep this entry discoverable until the current schedule is indexed again.
+      const dueKey = record.dueKey;
+      const needsRepair = dueKey !== null && (await storage.getItem(dueKey)) == null;
+      if (needsRepair) await storage.setItem(dueKey, id);
       await storage.removeItem(indexEntry);
-      return skipped;
+      if (!needsRepair) return skipped;
     }
     if (TERMINAL_STATES.has(record.state) || record.runAt > now || inFlight.has(id)) {
       return skipped;
@@ -441,6 +457,8 @@ function createLocalRuntime(
       return { kind: "done", attempt: { started: false, outcome: "failed" } };
     }
 
+    // dispose() may have run while this claim awaited storage.
+    if (disposed) return skipped;
     const leaseId = randomHex();
     const leaseUntil = now + leaseMs;
     const leaseKey = indexKey("due", leaseUntil, id);
@@ -458,23 +476,64 @@ function createLocalRuntime(
     // Another instance may have claimed it between our read and write. The last
     // writer keeps the lease; this check makes the loser back off.
     if ((await readRun(storage, id))?.leaseId !== leaseId) return skipped;
-    return { kind: "claimed", storage, record: claimed };
+    return { kind: "claimed", storage, record: claimed, previous: record };
   }
 
-  /** Claims run `id`, calls its task outside the lock so cancel stays prompt, and records the result. */
+  /** Hands a claimed run back as it was before the claim. Runs inside the run's lock. */
+  async function releaseClaim(claimed: Extract<Claim, { kind: "claimed" }>) {
+    const { storage, record, previous } = claimed;
+    if ((await readRun(storage, record.id))?.leaseId !== record.leaseId) return;
+    await writeRun(storage, previous);
+    await moveIndex(storage, record, previous.dueKey);
+  }
+
+  /**
+   * Claims run `id`, calls its task outside the lock so cancel stays prompt, and records the result.
+   * Waits for the attempt until its lease ends at most. A task that ignores its aborted signal then
+   * keeps running detached: it holds only its own run, and its result is recorded when it settles.
+   */
   async function claimAndRun(id: string, indexEntry?: string): Promise<RunAttempt> {
     const claimed = await withLock(`run:${id}`, () => claim(id, indexEntry));
     if (claimed.kind === "done") return claimed.attempt;
+    if (disposed) {
+      // dispose() ran during the claim's writes. Start nothing, and leave the run as it was.
+      await withLock(`run:${id}`, () => releaseClaim(claimed));
+      return { started: false, outcome: "skipped" };
+    }
     const { storage, record } = claimed;
 
     const controller = new AbortController();
     inFlight.set(id, controller);
-    const timer = setTimeout(
-      () => controller.abort(new Error(`The attempt outlived leaseMs (${leaseMs} ms).`)),
-      leaseMs,
-    );
+    let leaseEnded!: () => void;
+    const pastLease = new Promise<RunAttempt>((resolve) => {
+      leaseEnded = () => resolve({ started: true, outcome: "running" });
+    });
+    const timer = setTimeout(() => {
+      controller.abort(new Error(`The attempt outlived leaseMs (${leaseMs} ms).`));
+      leaseEnded();
+    }, leaseMs);
     (timer as { unref?: () => void }).unref?.();
 
+    const attempt = runClaimed(id, storage, record, controller.signal, timer);
+    const first = await Promise.race([attempt, pastLease]);
+    if (first.outcome === "running") {
+      void attempt.catch((error: unknown) => {
+        context.logger.error(
+          `Run ${id} outlived its lease and failed to record its result:`,
+          error instanceof Error ? error.message : String(error),
+        );
+      });
+    }
+    return first;
+  }
+
+  async function runClaimed(
+    id: string,
+    storage: JobsKeyValueStorage,
+    record: LocalRunRecord,
+    signal: AbortSignal,
+    timer: ReturnType<typeof setTimeout>,
+  ): Promise<RunAttempt> {
     let result: Awaited<ReturnType<JobsRuntimeContext["execute"]>>;
     let retryable = true;
     try {
@@ -482,7 +541,7 @@ function createLocalRuntime(
         task: record.task,
         input: record.input,
         run: { id, attempt: record.attempt },
-        signal: controller.signal,
+        signal,
       });
       if (result.ok) {
         try {
@@ -575,16 +634,20 @@ function createLocalRuntime(
     const storage = await store();
     const now = Date.now();
 
+    // A run this process still executes past its lease keeps a due entry, and claim() skips it.
+    // Leave such runs out here so they cannot take the tick's tickLimit slots from other runs.
     const due = (await storage.getKeys("due"))
       .map((key) => ({ key, parsed: parseIndexKey(key) }))
-      .filter((entry) => entry.parsed && entry.parsed.at <= now)
+      .filter((entry) => entry.parsed && entry.parsed.at <= now && !inFlight.has(entry.parsed.id))
       .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
       .slice(0, tickLimit);
     for (const entry of due) {
       const id = entry.parsed!.id;
       const attempt = await claimAndRun(id, entry.key);
       if (attempt.started) result.started += 1;
-      if (attempt.outcome !== "skipped") result[attempt.outcome] += 1;
+      if (attempt.outcome !== "skipped" && attempt.outcome !== "running") {
+        result[attempt.outcome] += 1;
+      }
     }
 
     const collectable = (await storage.getKeys("gc"))
@@ -601,8 +664,12 @@ function createLocalRuntime(
 
   /** Ticks never overlap in one process, whether the poller or the route started them. */
   function enqueueTick(): Promise<LocalJobsTickResult> {
+    pendingTicks += 1;
+    const settled = () => {
+      pendingTicks -= 1;
+    };
     const next = tickChain.then(tick, tick);
-    tickChain = next.catch(() => undefined);
+    tickChain = next.then(settled, settled);
     return next;
   }
 
@@ -654,6 +721,38 @@ function createLocalRuntime(
     return { storage, record, dueKey, immediate: runAt <= now };
   }
 
+  /**
+   * Removes what a trigger wrote before one of its writes failed. A run left without its due
+   * entry is never started or collected, and one left startable would run alongside the run a
+   * retry of the failed trigger creates. Best effort: a removal that fails is reported, and the
+   * caller sees the trigger's own error.
+   */
+  async function discardTrigger(
+    storage: JobsKeyValueStorage,
+    record: LocalRunRecord,
+    pointer: string | undefined,
+  ) {
+    const discard = async (key: string, remove: () => Promise<unknown>) => {
+      try {
+        await remove();
+      } catch (error) {
+        context.logger.error(
+          `Run ${record.id} could not be stored, and removing ${key} failed:`,
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    };
+    const dueKey = record.dueKey;
+    if (dueKey) await discard(dueKey, async () => storage.removeItem(dueKey));
+    if (pointer) {
+      await discard(pointer, async () => {
+        // Another instance may have pointed the key at its own run since.
+        if ((await storage.getItem(pointer)) === record.id) await storage.removeItem(pointer);
+      });
+    }
+    await discard(`runs:${record.id}`, async () => storage.removeItem(`runs:${record.id}`));
+  }
+
   async function trigger(
     task: JobsRuntimeTask,
     input: unknown,
@@ -663,9 +762,10 @@ function createLocalRuntime(
     const create = async () => {
       const prepared = await launch(task, input, launchOptions);
       const { storage, record } = prepared;
+      let pointer: string | undefined;
       if (launchOptions.idempotencyKey) {
         const hashed = await sha256Hex(`${task.id}\n${launchOptions.idempotencyKey}`);
-        const pointer = `idem:${hashed}`;
+        pointer = `idem:${hashed}`;
         const existingId = await storage.getItem(pointer);
         if (typeof existingId === "string") {
           const existing = await readRun(storage, existingId);
@@ -674,12 +774,15 @@ function createLocalRuntime(
           }
         }
         record.idempotencyKey = hashed;
+      }
+      try {
         await writeRun(storage, record);
+        if (pointer) await storage.setItem(pointer, record.id);
+        // The due entry makes the run startable, so it is written last.
         await storage.setItem(prepared.dueKey, record.id);
-        await storage.setItem(pointer, record.id);
-      } else {
-        await writeRun(storage, record);
-        await storage.setItem(prepared.dueKey, record.id);
+      } catch (error) {
+        await discardTrigger(storage, record, pointer);
+        throw error;
       }
       return { handleId: record.id, queuedAt: record.queuedAt, immediate: prepared.immediate };
     };

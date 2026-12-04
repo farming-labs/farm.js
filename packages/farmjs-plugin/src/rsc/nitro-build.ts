@@ -451,14 +451,15 @@ function patchRscServerBundles(
       const start = manifestContent.indexOf("{");
       const end = manifestContent.lastIndexOf("}") + 1;
       if (start >= 0 && end > start) {
+        // @vitejs/plugin-rsc records the client entry's URL. Its SSR code builds the bootstrap
+        // script, `import(<url>)`, from that URL at runtime.
         const manifest = JSON.parse(manifestContent.slice(start, end)) as {
-          bootstrapScriptContent?: string;
+          clientEntryUrl?: unknown;
         };
-        bootstrapScriptContent = manifest.bootstrapScriptContent || "";
-        const importMatch = bootstrapScriptContent.match(
-          /^import\s*\(\s*["']([^"']+)["']\s*\)\s*$/,
-        );
-        if (importMatch) clientEntryHref = importMatch[1];
+        if (typeof manifest.clientEntryUrl === "string") {
+          clientEntryHref = manifest.clientEntryUrl;
+          bootstrapScriptContent = `import(${JSON.stringify(clientEntryHref)})`;
+        }
       }
     } catch {
       // ignore
@@ -467,20 +468,6 @@ function patchRscServerBundles(
   const fullBootstrap = bootstrapScriptContent
     ? RSC_CALL_SERVER_PLACEHOLDER + bootstrapScriptContent
     : "";
-  // Patch manifest so production SSR gets bootstrap with __viteRscCallServer placeholder (SSR reads assetsManifest.bootstrapScriptContent)
-  if (fullBootstrap && existsSync(manifestPath)) {
-    try {
-      let manifestCode = readFileSync(manifestPath, "utf-8");
-      const escaped = JSON.stringify(bootstrapScriptContent);
-      const escapedFull = JSON.stringify(fullBootstrap);
-      if (manifestCode.includes(escaped) && escaped !== escapedFull) {
-        manifestCode = manifestCode.replace(escaped, escapedFull);
-        writeFileSync(manifestPath, manifestCode, "utf-8");
-      }
-    } catch {
-      // ignore
-    }
-  }
   const assetsDirName = assetsDir ?? "assets";
   const assetsRoot = path.join(publicDir, assetsDirName);
   let clientCssHref = "";
@@ -690,6 +677,10 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
           publicDir: path.join(outputDir, "public"),
         },
     publicAssets,
+    // A self-hosted Node server sends static files itself, so Nitro precompresses them with gzip,
+    // as Farm's core build does; its prerender pass (prerenderRscPages) writes the copies. The
+    // other presets sit behind a CDN that compresses.
+    ...(preset === "node-server" ? { compressPublicAssets: { gzip: true } } : {}),
     renderer: { handler: entryPath },
     // The prebuilt RSC/SSR bundles are copied after Nitro finishes, so Nitro's
     // module graph cannot otherwise see their bare package imports. Trace both

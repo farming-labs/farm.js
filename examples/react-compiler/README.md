@@ -37,6 +37,15 @@ noise, the static compiler scheduler, and hybrid reactivity. It verifies the com
 configured reactivity in each browser bundle before measuring the 768-host-node workload and the
 component-island workload.
 
+## Shared state
+
+For a counter shared by two components, add `"use compiler"` and create a store in their client module with
+`const cart = createStore({ quantity: 0 })` from `@farm.js/core/client`. Read it at the start
+of each component with `const quantity = cart.use("quantity")`, and update it in an event with
+`cart.quantity.set((n) => n + 1)`. Both wrappers subscribe through React. Eligible text and
+attribute bindings update without another compiled render plan. The [React renderer
+example](../../docs/src/app/docs/renderers/react/page.md#compiled-store-fields) shows both components.
+
 ## Expected report
 
 | Experiment                  | Compiled result                                         | Base React / fallback result                   | What it proves                                                         |

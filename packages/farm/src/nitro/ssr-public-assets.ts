@@ -38,6 +38,34 @@ function replaceServerFileReferences(
   });
 }
 
+/**
+ * A WebAssembly module import of an emitted file: `from "<relative path>.wasm?module"`. The bundler
+ * that packages the server for an edge runtime (Nitro's Cloudflare presets, Wrangler) loads it as a
+ * precompiled module and deploys it with the server code; Polyroute writes these for Cloudflare.
+ */
+const SERVER_MODULE_IMPORT_RE = /(\bfrom\s*|\bimport\s*\(\s*)(["'`])([^"'`\\]+\.wasm\?module)\2/g;
+
+/** A core module Polyroute writes next to the chunk that loads it: `polyroute/<hash>/<file>.wasm`. */
+const POLYROUTE_CORE_MODULE_RE = /(?:^|\/)polyroute\/[a-f0-9]+\/[^/]+\.wasm$/;
+
+/** Replace each `.wasm?module` import in a chunk of `bundle` that names an asset it emitted. */
+function replaceServerModuleImports(
+  bundle: Rollup.OutputBundle,
+  chunkFileName: string,
+  code: string,
+  replace: (assetFileName: string) => string,
+): string {
+  return code.replace(
+    SERVER_MODULE_IMPORT_RE,
+    (reference, prefix: string, quote: string, relativeUrl: string) => {
+      const target = resolveBundleFileName(chunkFileName, relativeUrl);
+      return target && bundle[target]?.type === "asset"
+        ? `${prefix}${quote}${replace(target)}${quote}`
+        : reference;
+    },
+  );
+}
+
 /** Every SSR asset server code reads through a server file reference, public or not. */
 export function collectServerReadSSRAssets(bundle: Rollup.OutputBundle): Set<string> {
   const assets = new Set<string>();
@@ -53,30 +81,35 @@ export function collectServerReadSSRAssets(bundle: Rollup.OutputBundle): Set<str
 
 /**
  * The SSR assets only server code can reach: every reference to them in the server bundle is a
- * server file reference. Server code reads these files beside its own chunks, so they must not be
- * copied to the public output.
+ * server file reference or a `.wasm?module` import. Server code reads or imports these files beside
+ * its own chunks, so they must not be copied to the public output.
  *
  * Every other SSR asset stays public. Rendered pages point the browser at an asset through its
  * public URL (`?url` and image imports, metadata images) or through a stylesheet `url()`; an
  * asset that is also referenced that way is browser-reachable by design.
  */
-export function collectServerOnlySSRAssets(bundle: Rollup.OutputBundle): Set<string> {
+export function collectServerOnlySSRAssets(
+  bundle: Rollup.OutputBundle,
+  polyroute = false,
+): Set<string> {
   const serverOnly = new Set<string>();
   const publicReferenceSources: string[] = [];
 
+  const markServerOnly = (assetFileName: string) => {
+    serverOnly.add(assetFileName);
+    return "";
+  };
   for (const [fileName, output] of Object.entries(bundle)) {
     if (output.type !== "chunk") continue;
-    if (!output.code.includes("import.meta.url")) {
-      publicReferenceSources.push(output.code);
-      continue;
+    // Drop the server references themselves so only other references remain to be checked.
+    let code = output.code;
+    if (code.includes(".wasm?module")) {
+      code = replaceServerModuleImports(bundle, fileName, code, markServerOnly);
     }
-    // Drop the server file references themselves so only other references remain to be checked.
-    publicReferenceSources.push(
-      replaceServerFileReferences(bundle, fileName, output.code, (assetFileName) => {
-        serverOnly.add(assetFileName);
-        return "";
-      }),
-    );
+    if (code.includes("import.meta.url")) {
+      code = replaceServerFileReferences(bundle, fileName, code, markServerOnly);
+    }
+    publicReferenceSources.push(code);
   }
   if (serverOnly.size === 0) return serverOnly;
 
@@ -86,6 +119,8 @@ export function collectServerOnlySSRAssets(bundle: Rollup.OutputBundle): Set<str
     }
   }
   for (const fileName of serverOnly) {
+    // Polyroute also uses the basename as a lookup key in its server-side module table.
+    if (polyroute && POLYROUTE_CORE_MODULE_RE.test(fileName)) continue;
     const name = path.posix.basename(fileName);
     if (publicReferenceSources.some((source) => source.includes(name))) {
       serverOnly.delete(fileName);
@@ -111,10 +146,22 @@ export function assertServerReadSSRAssetsSupported(
   bundle: Rollup.OutputBundle,
   preset: string,
   root: string,
+  polyroute = false,
 ): void {
   if (canReadServerFiles(preset)) return;
   const assets = [...collectServerReadSSRAssets(bundle)];
   if (assets.length === 0) return;
+
+  if (polyroute && assets.some((fileName) => POLYROUTE_CORE_MODULE_RE.test(fileName))) {
+    // A Polyroute release without `api.setCoreModules` kept reading its core modules from files.
+    throw new Error(
+      `The "${preset}" preset cannot run this app's Polyroute routes: they read their ` +
+        "WebAssembly from files beside the server bundle, which this edge runtime doesn't " +
+        "deploy. On Cloudflare, Polyroute 0.1.0-beta.5 and newer import it instead; upgrade " +
+        "@farming-labs/polyroute, or deploy to a Node target such as node-server, vercel or " +
+        "netlify.",
+    );
+  }
 
   const sources = assets.map((fileName) => {
     const output = bundle[fileName];

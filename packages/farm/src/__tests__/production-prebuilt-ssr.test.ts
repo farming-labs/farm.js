@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { chromium, type Page } from "@playwright/test";
 import { imageSize } from "image-size";
@@ -224,11 +224,22 @@ async function linkReact18(root: string): Promise<void> {
   await fs.symlink(reactDOMPath, path.join(root, "node_modules", "react-dom"), "junction");
 }
 
+/** The client entry and the chunks it imports statically, which run before it. */
 async function readClientBundle(root: string): Promise<string> {
   const clientDir = path.join(root, ".farm", "client");
   const entries = await fs.readdir(clientDir);
   const fingerprinted = entries.find((name) => /^farm-client-h[0-9a-f]+\.js$/.test(name));
-  return fs.readFile(path.join(clientDir, fingerprinted ?? "farm-client.js"), "utf8");
+  const manifest = JSON.parse(
+    await fs.readFile(path.join(root, ".farm", "client-module-preloads.json"), "utf8"),
+  ) as { files: string[]; entry: number[] } | null;
+  const files = [
+    fingerprinted ?? "farm-client.js",
+    ...(manifest?.entry ?? []).map((index) => manifest!.files[index]!),
+  ];
+  const contents = await Promise.all(
+    files.map((file) => fs.readFile(path.join(clientDir, file), "utf8")),
+  );
+  return contents.join("\n");
 }
 
 /** The client route table chunk, which the entry imports on the first navigation. */
@@ -885,8 +896,20 @@ export default function Page() {
       const entryCode = await fs.readFile(path.join(publicDir, entry!), "utf8");
       const manifest = JSON.parse(
         await fs.readFile(path.join(root, ".farm", "client-module-preloads.json"), "utf8"),
-      ) as { files: string[]; entry: number[]; modules: Record<string, number[]> };
+      ) as {
+        files: string[];
+        entry: number[];
+        entryCode?: number[];
+        modules: Record<string, number[]>;
+      };
       const entryImports = manifest.entry.map((index) => manifest.files[index]!);
+      // The app's own chunk groups keep the entry chunk holding its code, so the only preload at
+      // the entry's priority is Rolldown's runtime, which the entry imports
+      // (production-client-chunks covers a stub entry).
+      expect((manifest.entryCode ?? []).map((index) => manifest.files[index])).toEqual([
+        expect.stringMatching(/^chunks\/rolldown-runtime-h[0-9a-f]+\.js$/),
+      ]);
+      const runtime = manifest.files[manifest.entryCode![0]!]!;
       const moduleChunk = (moduleId: string) => manifest.files[manifest.modules[moduleId]![0]!]!;
       expect(entryImports.length).toBeGreaterThan(0);
       // Every file the manifest can list was written, including after Vite removed the
@@ -902,9 +925,12 @@ export default function Page() {
 
       const preloadsIn = async (html: string) => {
         const head = html.slice(0, html.indexOf("</head>"));
-        const files = [
-          ...head.matchAll(/<link rel="modulepreload" href="\/([^"]+)" fetchpriority="low">/g),
-        ].map(([, file]) => file!);
+        const links = [
+          ...head.matchAll(/<link rel="modulepreload" href="\/([^"]+)"( fetchpriority="low")?>/g),
+        ];
+        expect(head.match(/<link rel="modulepreload"/g) ?? []).toHaveLength(links.length);
+        const files = links.map(([, file]) => file!);
+        for (const [, file, low] of links) if (!low) expect(file).toBe(runtime);
         expect(new Set(files).size).toBe(files.length);
         expect(files).not.toContain(entry);
         await Promise.all(files.map((file) => fs.access(path.join(publicDir, file))));
@@ -1384,6 +1410,118 @@ export default function Page() {
     },
     120_000,
   );
+
+  it("holds a submit made before a production page hydrates and stops holding once it has", async () => {
+    const root = await createProductionFixture();
+    try {
+      await fs.mkdir(path.join(root, "src", "app", "hold"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "hold", "page.tsx"),
+        `
+"use client";
+import { useState } from "react";
+export default function HoldPage() {
+  const [submitted, setSubmitted] = useState("");
+  return (
+    <main>
+      <form
+        id="hold-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSubmitted(String(new FormData(event.currentTarget).get("name")));
+        }}
+      >
+        <input name="name" defaultValue="wheat" />
+        <button id="hold-submit" type="submit">Save</button>
+      </form>
+      <p id="hold-result">{submitted}</p>
+      <a id="hold-next-link" href="/hold-next">Next</a>
+    </main>
+  );
+}`,
+      );
+      await fs.mkdir(path.join(root, "src", "app", "hold-next"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "hold-next", "page.tsx"),
+        `
+"use client";
+import { useState } from "react";
+export default function HoldNextPage() {
+  const [count, setCount] = useState(0);
+  return <button id="hold-next-count" onClick={() => setCount(count + 1)}>{count}</button>;
+}`,
+      );
+      await fs.mkdir(path.join(root, "src", "app", "static-form"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "static-form", "page.tsx"),
+        `export default function Page() { return <form><input name="q" /></form>; }`,
+      );
+      const config = await resolveConfig(
+        { root, srcDir: "src", images: { provider: "none" }, telemetry: false },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        // The hold runs from the head, before the page's markup can be clicked. A page nothing
+        // hydrates over has nothing to replay a held submit, so it holds none.
+        const hydrating = await (await fetch(`${production.origin}/hold`)).text();
+        const head = hydrating.slice(0, hydrating.indexOf("</head>"));
+        expect(head).toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
+        const serverOnly = await (await fetch(`${production.origin}/static-form`)).text();
+        expect(serverOnly).not.toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
+
+        const executablePath = await resolveInstalledChromiumExecutable();
+        if (!executablePath) return;
+        const browser = await chromium.launch({ headless: true, executablePath });
+        try {
+          const page = await browser.newPage();
+          const navigations: string[] = [];
+          page.on("request", (request) => {
+            if (request.isNavigationRequest()) navigations.push(request.url());
+          });
+          // Keep every script waiting until the submit is made, so the page cannot hydrate first.
+          let releaseScripts!: () => void;
+          const scriptsReleased = new Promise<void>((resolve) => {
+            releaseScripts = resolve;
+          });
+          await page.route("**/*", async (route) => {
+            if (route.request().resourceType() === "script") await scriptsReleased;
+            await route.continue();
+          });
+          await page.goto(`${production.origin}/hold`, { waitUntil: "commit" });
+          await page.locator("#hold-submit").click({ noWaitAfter: true });
+          releaseScripts();
+
+          await expect
+            .poll(() => page.locator("#hold-result").textContent(), { timeout: 15_000 })
+            .toBe("wheat");
+          expect(navigations).toEqual([`${production.origin}/hold`]);
+          expect(page.url()).toBe(`${production.origin}/hold`);
+          expect(await page.evaluate(() => document.documentElement.dataset.farmHydrated)).toBe(
+            "true",
+          );
+
+          // The page a client navigation renders is live at once: none of its clicks are held.
+          await page.locator("#hold-next-link").click();
+          await page.locator("#hold-next-count").waitFor();
+          await page.locator("#hold-next-count").click();
+          await expect
+            .poll(() => page.locator("#hold-next-count").textContent(), { timeout: 5_000 })
+            .toBe("1");
+          expect(navigations).toEqual([`${production.origin}/hold`]);
+        } finally {
+          await browser.close();
+        }
+      } catch (error) {
+        throw new Error(`${String(error)}\nProduction output:\n${production.output()}`);
+      } finally {
+        await production.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it("hashes only Farm's and opted-in inline scripts in prerendered production HTML", async () => {
     const root = await createProductionFixture();
@@ -3484,8 +3622,9 @@ export default function Page() {
     }
   }, 120_000);
 
-  it("prerenders a serverless target from the prebuilt SSR bundle, outside its function", async () => {
+  it("builds a Vercel function from the prebuilt SSR bundle and prerenders outside it", async () => {
     const root = await createProductionFixture();
+    const isolatedRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-vercel-prebuilt-ssr-"));
 
     try {
       await fs.writeFile(
@@ -3493,6 +3632,13 @@ export default function Page() {
         `export const ssg = true;
 export default function Page() {
   return <main data-prerendered="vercel">static</main>;
+}`,
+      );
+      await fs.mkdir(path.join(root, "src", "app", "live"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "live", "page.tsx"),
+        `export default function Page() {
+  return <main data-function="vercel">rendered by the function</main>;
 }`,
       );
       const config = await resolveConfig(
@@ -3520,15 +3666,50 @@ export default function Page() {
       );
       expect(prerenderPackage.imports?.["#farm-ssr-entry"]).toMatch(/^\.\/farm-ssr\//);
       await expect(fs.stat(path.join(prerenderServer, "farm-ssr"))).resolves.toBeTruthy();
-      // The function the deploy ships bundles the SSR graph as before and holds none of that.
+      // The function imports the same bundle rather than a second Nitro bundle of the SSR graph.
       const functionDir = path.join(output, "functions", "__nitro.func");
-      await expect(fs.stat(path.join(functionDir, "farm-ssr"))).rejects.toThrow();
-      const functionPackage = await fs
-        .readFile(path.join(functionDir, "package.json"), "utf8")
-        .catch(() => "{}");
-      expect(functionPackage).not.toContain("#farm-ssr-entry");
+      const functionPackage = JSON.parse(
+        await fs.readFile(path.join(functionDir, "package.json"), "utf8"),
+      );
+      expect(functionPackage.imports?.["#farm-ssr-entry"]).toMatch(/^\.\/farm-ssr\//);
+      await expect(fs.stat(path.join(functionDir, "farm-ssr"))).resolves.toBeTruthy();
+      await expect(
+        fs.stat(path.join(functionDir, "_virtual_farm-ssr-entry.mjs")),
+      ).rejects.toThrow();
+
+      // Run the function from outside the checkout, in its own process with its folder as the
+      // working directory and no NODE_PATH, as Vercel does, so a module it fails to ship cannot
+      // resolve from the workspace's node_modules.
+      const isolatedFunction = path.join(isolatedRoot, "function");
+      await fs.cp(functionDir, isolatedFunction, { recursive: true, dereference: true });
+      const vcConfig = JSON.parse(
+        await fs.readFile(path.join(isolatedFunction, ".vc-config.json"), "utf8"),
+      );
+      const handlerUrl = pathToFileURL(path.join(isolatedFunction, vcConfig.handler)).href;
+      const run = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "--eval",
+          `const { default: handler } = await import(${JSON.stringify(handlerUrl)});
+const response = await handler.fetch(new Request("https://farm.test/live"));
+const result = JSON.stringify({ status: response.status, body: await response.text() });
+process.stdout.write(result, () => process.exit(0));`,
+        ],
+        {
+          cwd: isolatedFunction,
+          env: { ...process.env, NODE_ENV: "production", NODE_PATH: "" },
+          encoding: "utf8",
+          timeout: 60_000,
+        },
+      );
+      expect(run.status, run.stderr).toBe(0);
+      const response = JSON.parse(run.stdout) as { status: number; body: string };
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('data-function="vercel"');
     } finally {
       await fs.rm(root, { recursive: true, force: true });
+      await fs.rm(isolatedRoot, { recursive: true, force: true });
     }
   }, 120_000);
 

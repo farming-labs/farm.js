@@ -4,12 +4,16 @@ import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { Rollup } from "vite";
+import type { Plugin, Rollup } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
 import { build } from "../build";
 import { resolveConfig } from "../config";
 import { definePlugin } from "../plugin";
-import { collectServerOnlySSRAssets, collectServerReadSSRAssets } from "../nitro/ssr-public-assets";
+import {
+  assertServerReadSSRAssetsSupported,
+  collectServerOnlySSRAssets,
+  collectServerReadSSRAssets,
+} from "../nitro/ssr-public-assets";
 import { startProductionServer } from "./production-server";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -94,6 +98,74 @@ async function listRelativeFiles(directory: string): Promise<string[]> {
   );
 }
 
+/** An app with one Rust API route, which a fake Polyroute compiles. */
+async function createPolyrouteFixture(): Promise<string> {
+  const root = await fs.mkdtemp(path.join(packageRoot, ".tmp-ssr-public-assets-"));
+  temporaryRoots.add(root);
+  await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
+  await fs.symlink(packageRoot, path.join(root, "node_modules", "@farm.js", "core"), "junction");
+  await fs.writeFile(path.join(root, "package.json"), '{"private":true,"type":"module"}');
+  await writeModule(root, "src/app/api/rust/route.rs", "// handled by the fake Polyroute");
+  return root;
+}
+
+const POLYROUTE_CORE_MODULE = "polyroute/abc012/route.core.wasm";
+
+/**
+ * Stands in for Polyroute's build output. By default a route reads its core module from a file
+ * beside its chunk, as Polyroute does for Node. After `api.setCoreModules("import")`, it imports
+ * the file with `.wasm?module`, behind a placeholder `renderChunk` resolves, as Polyroute 0.1.0-beta.5
+ * does for Cloudflare Workers. `withApi: false` is a release from before that API.
+ */
+function createFakePolyroute({ withApi = true } = {}) {
+  const calls: string[] = [];
+  let loading = "file";
+  const plugin: Plugin = {
+    name: "polyroute",
+    enforce: "pre",
+    ...(withApi && {
+      api: {
+        setCoreModules(mode: string) {
+          calls.push(mode);
+          loading = mode;
+        },
+      },
+    }),
+    resolveId(id) {
+      if (id.startsWith("polyroute-core-module:")) return { id, external: true };
+    },
+    load(id) {
+      if (!id.endsWith("/route.rs")) return;
+      return loading === "import"
+        ? `import core from "polyroute-core-module:${POLYROUTE_CORE_MODULE}";
+export function GET() {
+  const { add } = new WebAssembly.Instance(core).exports;
+  return Response.json({ sum: add(20, 22) });
+}`
+        : `import { readFile } from "node:fs/promises";
+export async function GET() {
+  const { instance } = await WebAssembly.instantiate(
+    await readFile(new URL("./${POLYROUTE_CORE_MODULE}", import.meta.url)),
+  );
+  return Response.json({ sum: instance.exports.add(20, 22) });
+}`;
+    },
+    renderChunk(code) {
+      if (!code.includes("polyroute-core-module:")) return null;
+      return code.replace(/"polyroute-core-module:([^"]+)"/g, (_match, file: string) =>
+        JSON.stringify(`./${file}?module`),
+      );
+    },
+    generateBundle: {
+      order: "post",
+      handler() {
+        this.emitFile({ type: "asset", fileName: POLYROUTE_CORE_MODULE, source: ADD_WASM });
+      },
+    },
+  };
+  return { plugin, calls };
+}
+
 async function withProductionServer(
   serverDir: string,
   run: (origin: string) => Promise<void>,
@@ -108,6 +180,50 @@ async function withProductionServer(
 }
 
 describe("SSR assets in the public output", () => {
+  it("packages a late Polyroute server asset beside the route and keeps it private", async () => {
+    const root = await createServerWasmFixture();
+    await writeModule(root, "src/app/api/rust/route.rs", "// handled by the fixture compiler");
+    const asset = "polyroute/abc012/route.core.wasm";
+    const config = await resolveConfig(
+      {
+        root,
+        renderer: false,
+        vite: {
+          plugins: [
+            {
+              name: "polyroute",
+              enforce: "pre",
+              load(id) {
+                if (!id.endsWith("/route.rs")) return;
+                return `import { readFile } from "node:fs/promises";
+            const files = { "route.core.wasm": new URL("./${asset}", import.meta.url) };
+            export async function GET() {
+              const data = await readFile(files["route.core.wasm"]);
+              return Response.json([...data]);
+            }`;
+              },
+              generateBundle: {
+                order: "post",
+                handler() {
+                  this.emitFile({ type: "asset", fileName: asset, source: ADD_WASM });
+                },
+              },
+            },
+          ],
+        },
+      },
+      "production",
+    );
+    await build(config, { root, preset: "node-server" });
+    const output = path.join(root, ".farm/.output");
+    expect(await listRelativeFiles(path.join(output, "public"))).not.toContain(asset);
+    await withProductionServer(path.join(output, "server"), async (origin) => {
+      const response = await fetch(origin + "/api/rust");
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual([...ADD_WASM]);
+    });
+  });
+
   it("keeps an asset only server code reads out of the public output", async () => {
     const root = await createServerWasmFixture();
     // A copy an earlier build published; without a client build nothing else clears it.
@@ -139,6 +255,28 @@ describe("SSR assets in the public output", () => {
     expect(await listRelativeFiles(path.join(root, ".farm", "client"))).not.toContain(
       wasmUrl.slice(1),
     );
+  }, 180_000);
+
+  it("ships an asset only server code reads inside a Vercel function's SSR bundle", async () => {
+    const root = await createServerWasmFixture({ lazy: true });
+    const config = await resolveConfig({ root, renderer: false }, "production");
+    await build(config, { root, preset: "vercel" });
+
+    const output = path.join(root, ".vercel", "output");
+    const functionDir = path.join(output, "functions", "__nitro.func");
+    const functionFiles = await listRelativeFiles(functionDir);
+    expect(
+      functionFiles.filter((file) => file.endsWith(".wasm")),
+      functionFiles.join("\n"),
+    ).toEqual([expect.stringMatching(/^farm-ssr\/assets\/math-[\w-]+\.wasm$/)]);
+    const staticFiles = await listRelativeFiles(path.join(output, "static"));
+    expect(staticFiles.filter((file) => file.endsWith(".wasm"))).toEqual([]);
+
+    const response = await requestFunctionModule(
+      path.join(functionDir, "index.mjs"),
+      "http://localhost/api/add?a=20&b=22",
+    );
+    expect(response, response.body).toEqual({ status: 200, body: '{"sum":42}' });
   }, 180_000);
 
   it("keeps serving the assets a server-rendered page references", async () => {
@@ -272,7 +410,6 @@ async function expectServerReadsWasm(serverDir: string): Promise<void> {
 describe("SSR assets server code reads, once Nitro rebundles the server", () => {
   it.for([
     { preset: "bun", serverDir: ".farm/.output/server", entry: "index.mjs" },
-    { preset: "vercel", serverDir: ".vercel/output/functions/__nitro.func", entry: "index.mjs" },
     { preset: "netlify", serverDir: ".netlify/functions-internal/server", entry: "main.mjs" },
   ])(
     "deploys the binary with the $preset server code",
@@ -311,41 +448,56 @@ describe("SSR assets server code reads, once Nitro rebundles the server", () => 
     180_000,
   );
 
-  it("deploys the binary with a node-server build Nitro bundles", async () => {
-    const root = await createServerWasmFixture({ lazy: true });
-    const config = await resolveConfig(
-      {
-        root,
-        renderer: false,
-        plugins: [
-          definePlugin({
-            name: "custom-rollup-plugin",
-            build: {
-              // Any Rollup plugin keeps Nitro bundling the SSR output instead of reusing it.
-              configure: (nitroConfig) => ({
-                ...nitroConfig,
-                rollupConfig: {
-                  ...nitroConfig.rollupConfig,
-                  plugins: [{ name: "custom-rollup-plugin" }],
-                },
-              }),
-            },
-          }),
-        ],
-      },
-      "production",
-    );
-    await build(config, { root, preset: "node-server" });
+  it.for(["node-server", "vercel"])(
+    "deploys the binary with a %s build Nitro bundles",
+    async (preset) => {
+      const root = await createServerWasmFixture({ lazy: true });
+      const config = await resolveConfig(
+        {
+          root,
+          renderer: false,
+          plugins: [
+            definePlugin({
+              name: "custom-rollup-plugin",
+              build: {
+                // Any Rollup plugin keeps Nitro bundling the SSR output instead of reusing it.
+                configure: (nitroConfig) => ({
+                  ...nitroConfig,
+                  rollupConfig: {
+                    ...nitroConfig.rollupConfig,
+                    plugins: [{ name: "custom-rollup-plugin" }],
+                  },
+                }),
+              },
+            }),
+          ],
+        },
+        "production",
+      );
+      await build(config, { root, preset });
 
-    const serverDir = path.join(root, ".farm", ".output", "server");
-    await expect(fs.access(path.join(serverDir, "farm-ssr"))).rejects.toThrow();
-    await expectServerReadsWasm(serverDir);
-    await withProductionServer(serverDir, async (origin) => {
-      const sum = await fetch(`${origin}/api/add?a=20&b=22`);
-      expect(sum.status).toBe(200);
-      await expect(sum.json()).resolves.toEqual({ sum: 42 });
-    });
-  }, 180_000);
+      if (preset === "vercel") {
+        const functionDir = path.join(root, ".vercel", "output", "functions", "__nitro.func");
+        await expect(fs.access(path.join(functionDir, "farm-ssr"))).rejects.toThrow();
+        await expectServerReadsWasm(functionDir);
+        const response = await requestFunctionModule(
+          path.join(functionDir, "index.mjs"),
+          "http://localhost/api/add?a=20&b=22",
+        );
+        expect(response, response.body).toEqual({ status: 200, body: '{"sum":42}' });
+        return;
+      }
+      const serverDir = path.join(root, ".farm", ".output", "server");
+      await expect(fs.access(path.join(serverDir, "farm-ssr"))).rejects.toThrow();
+      await expectServerReadsWasm(serverDir);
+      await withProductionServer(serverDir, async (origin) => {
+        const sum = await fetch(`${origin}/api/add?a=20&b=22`);
+        expect(sum.status).toBe(200);
+        await expect(sum.json()).resolves.toEqual({ sum: 42 });
+      });
+    },
+    180_000,
+  );
 
   it("fails a Cloudflare Workers build that would read the binary at runtime", async () => {
     const root = await createServerWasmFixture();
@@ -355,6 +507,85 @@ describe("SSR assets server code reads, once Nitro rebundles the server", () => 
       /"cloudflare-module" preset cannot run server code that imports src\/wasm\/math\.wasm\..*@farm\.js\/wasm/,
     );
     await expect(fs.access(path.join(root, ".farm", ".output", "server"))).rejects.toThrow();
+  }, 180_000);
+});
+
+describe("Polyroute routes on Cloudflare", () => {
+  it("imports a route's WebAssembly as a Worker module, keeps it private, and runs it in workerd", async () => {
+    const root = await createPolyrouteFixture();
+    const polyroute = createFakePolyroute();
+    const config = await resolveConfig(
+      { root, renderer: false, vite: { plugins: [polyroute.plugin] } },
+      "production",
+    );
+    await build(config, { root, preset: "cloudflare-pages" });
+
+    expect(polyroute.calls).toEqual(["import"]);
+    const output = path.join(root, ".farm", ".output");
+    const files = await listRelativeFiles(output);
+    // Only the Worker carries the module; nothing under the public output does.
+    const wasmFiles = files.filter((file) => file.endsWith(".wasm"));
+    expect(wasmFiles.length, files.join("\n")).toBeGreaterThan(0);
+    expect(
+      wasmFiles.every((file) => file.startsWith("_worker.js/")),
+      wasmFiles.join("\n"),
+    ).toBe(true);
+
+    const { Miniflare } = await import("miniflare");
+    const workerDirectory = path.join(output, "_worker.js");
+    const worker = new Miniflare({
+      compatibilityDate: "2026-07-01",
+      compatibilityFlags: ["nodejs_compat"],
+      modules: true,
+      modulesRoot: workerDirectory,
+      // Pages' default rules: a `.wasm` file loads as a precompiled module.
+      modulesRules: [
+        { type: "ESModule", include: ["**/*.js", "**/*.mjs"] },
+        { type: "CompiledWasm", include: ["**/*.wasm"] },
+      ],
+      scriptPath: path.join(workerDirectory, "index.js"),
+    });
+    try {
+      const response = await worker.dispatchFetch("https://farm-runtime.test/api/rust");
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ sum: 42 });
+    } finally {
+      await worker.dispose();
+    }
+  }, 180_000);
+
+  it("leaves a Node build reading the route's WebAssembly from files", async () => {
+    const root = await createPolyrouteFixture();
+    const polyroute = createFakePolyroute();
+    const config = await resolveConfig(
+      { root, renderer: false, vite: { plugins: [polyroute.plugin] } },
+      "production",
+    );
+    await build(config, { root, preset: "node-server" });
+
+    expect(polyroute.calls).toEqual([]);
+    const output = path.join(root, ".farm", ".output");
+    expect(await listRelativeFiles(path.join(output, "public"))).not.toContain(
+      POLYROUTE_CORE_MODULE,
+    );
+    await withProductionServer(path.join(output, "server"), async (origin) => {
+      const response = await fetch(origin + "/api/rust");
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ sum: 42 });
+    });
+  }, 180_000);
+
+  it("names the Polyroute upgrade when a release without the API would read files on Cloudflare", async () => {
+    const root = await createPolyrouteFixture();
+    const polyroute = createFakePolyroute({ withApi: false });
+    const config = await resolveConfig(
+      { root, renderer: false, vite: { plugins: [polyroute.plugin] } },
+      "production",
+    );
+
+    await expect(build(config, { root, preset: "cloudflare-pages" })).rejects.toThrow(
+      /"cloudflare-pages" preset cannot run this app's Polyroute routes.*Polyroute 0\.1\.0-beta\.5 and newer/,
+    );
   }, 180_000);
 });
 
@@ -369,6 +600,35 @@ function asset(fileName: string, source: string | Uint8Array = ""): Rollup.Outpu
 function bundleOf(...outputs: Array<Rollup.OutputChunk | Rollup.OutputAsset>): Rollup.OutputBundle {
   return Object.fromEntries(outputs.map((output) => [output.fileName, output]));
 }
+
+describe("assertServerReadSSRAssetsSupported", () => {
+  const readsPolyrouteFile = () =>
+    bundleOf(
+      chunk(
+        "entry.js",
+        `const file = new URL("./polyroute/abc012/route.core.wasm", import.meta.url);`,
+      ),
+      asset("polyroute/abc012/route.core.wasm"),
+    );
+
+  it("names the Polyroute upgrade where Farm asks Polyroute to import its modules", () => {
+    expect(() =>
+      assertServerReadSSRAssetsSupported(readsPolyrouteFile(), "cloudflare-pages", "/app", true),
+    ).toThrow(/cannot run this app's Polyroute routes.*0\.1\.0-beta\.5/);
+  });
+
+  it("gives other edge presets the general error, since no Polyroute release fixes them", () => {
+    expect(() =>
+      assertServerReadSSRAssetsSupported(readsPolyrouteFile(), "netlify-edge", "/app", false),
+    ).toThrow(/"netlify-edge" preset cannot run server code that imports polyroute\/abc012/);
+  });
+
+  it("leaves Node presets alone", () => {
+    expect(() =>
+      assertServerReadSSRAssetsSupported(readsPolyrouteFile(), "node-server", "/app", false),
+    ).not.toThrow();
+  });
+});
 
 describe("collectServerOnlySSRAssets", () => {
   it("treats an asset reached only through server file URLs as server-only", () => {
@@ -385,6 +645,26 @@ describe("collectServerOnlySSRAssets", () => {
       "assets/init-def.wasm",
       "assets/math-abc.wasm",
     ]);
+  });
+
+  it("treats an asset reached only through `.wasm?module` imports as server-only", () => {
+    const bundle = bundleOf(
+      chunk("entry.js", `import core from "./polyroute/abc012/route.core.wasm?module";`),
+      chunk("chunks/route.js", "import c2 from '../polyroute/abc012/route.core2.wasm?module';"),
+      chunk("chunks/lazy.js", "const m = await import(`./lazy-def.wasm?module`);"),
+      // Not emitted by this build, so nothing to keep private.
+      chunk("chunks/other.js", `import x from "./elsewhere.wasm?module";`),
+      asset("polyroute/abc012/route.core.wasm"),
+      asset("polyroute/abc012/route.core2.wasm"),
+      asset("chunks/lazy-def.wasm"),
+    );
+    expect([...collectServerOnlySSRAssets(bundle)].sort()).toEqual([
+      "chunks/lazy-def.wasm",
+      "polyroute/abc012/route.core.wasm",
+      "polyroute/abc012/route.core2.wasm",
+    ]);
+    // An import isn't a file read, so an edge runtime can still run it.
+    expect(collectServerReadSSRAssets(bundle).size).toBe(0);
   });
 
   it("keeps an asset public when anything else in the bundle references it", () => {

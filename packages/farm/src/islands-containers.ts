@@ -39,6 +39,10 @@ const ISLAND_CONTAINER_TAGS = new Set([
   "ol",
 ]);
 
+/** Matches source that opens one of `ISLAND_CONTAINER_TAGS`. Source without one has nothing to wrap. */
+export const FARM_ISLAND_CONTAINER_TAG =
+  /<(?:table|thead|tbody|tfoot|tr|select|optgroup|datalist|svg|ul|ol)[\s>/]/;
+
 /** Elements inside a container whose content is ordinary flow content again. */
 const FLOW_CONTENT_TAGS = new Set(["td", "th", "caption", "foreignObject", "li"]);
 
@@ -119,9 +123,7 @@ export function findFarmIslandContainers(
 ): FarmIslandContainer[] | null {
   if (bindings.length === 0) return [];
   // Cheap check first: no container tag, nothing to wrap.
-  if (!/<(?:table|thead|tbody|tfoot|tr|select|optgroup|datalist|svg|ul|ol)[\s>/]/.test(code)) {
-    return [];
-  }
+  if (!FARM_ISLAND_CONTAINER_TAG.test(code)) return [];
   const program = parse(code, file);
   if (!program) return null;
   const names = new Set(bindings);
