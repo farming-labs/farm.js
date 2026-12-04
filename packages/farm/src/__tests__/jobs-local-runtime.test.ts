@@ -34,6 +34,17 @@ function testRuntime(options: LocalJobsRuntimeOptions = {}) {
   return local({ storage: memory(), pollIntervalMs: false, retryDelayMs: 0, ...options });
 }
 
+/** Fails within vi.waitFor's timeout, instead of the test's, when `promise` never settles. */
+async function settled<T>(promise: Promise<T>): Promise<T> {
+  let done = false;
+  const mark = () => {
+    done = true;
+  };
+  void promise.then(mark, mark);
+  await vi.waitFor(() => expect(done, "the promise settled").toBe(true));
+  return promise;
+}
+
 function harness<TTasks extends Parameters<typeof jobs>[0]["tasks"]>(
   tasks: TTasks,
   options: LocalJobsRuntimeOptions = {},
@@ -346,6 +357,141 @@ describe("local() jobs runtime", () => {
       output: "recovered",
       raw: { attempt: 2 },
     });
+  });
+
+  it("keeps ticking past a task that ignores its signal once its lease ends", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    let hungAttempts = 0;
+    let signal: AbortSignal | undefined;
+    const quick = vi.fn(() => "done");
+    const jobsHarness = harness(
+      defineTasks({
+        hang: task({
+          run(_input: unknown, context) {
+            hungAttempts += 1;
+            signal = context.signal;
+            // Ignores its signal and never settles.
+            return new Promise<never>(() => {});
+          },
+        }),
+        quick: task({ run: quick }),
+      }),
+      { leaseMs: 60_000 },
+    );
+    const hung = await jobsHarness.trigger("hang", {});
+    const first = jobsHarness.tick();
+    await vi.waitFor(() => expect(hungAttempts).toBe(1));
+    const other = await jobsHarness.trigger("quick", {});
+    const second = jobsHarness.tick();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(signal?.aborted).toBe(true);
+    expect((await settled(second)).body).toMatchObject({ started: 1, completed: 1 });
+    expect((await first).body).toMatchObject({ started: 1, completed: 0, failed: 0, retried: 0 });
+    expect(quick).toHaveBeenCalledOnce();
+    expect((await jobsHarness.status("quick", other.body.handleId)).body.status).toBe("completed");
+
+    // The lease ended, but this process still runs attempt 1, so it starts no second one.
+    expect((await jobsHarness.tick()).body.started).toBe(0);
+    expect(hungAttempts).toBe(1);
+    expect((await jobsHarness.status("hang", hung.body.handleId)).body).toMatchObject({
+      status: "running",
+      raw: { attempt: 1 },
+    });
+  });
+
+  it("records the result of an attempt that outlived its lease once it returns", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const finishes: Array<(value: string) => void> = [];
+    const jobsHarness = harness(
+      defineTasks({
+        stubborn: task({
+          run: () => new Promise<string>((resolve) => finishes.push(resolve)),
+        }),
+      }),
+      { leaseMs: 60_000 },
+    );
+    const { body } = await jobsHarness.trigger("stubborn", {});
+    const first = jobsHarness.tick();
+    await vi.waitFor(() => expect(finishes).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await settled(first)).body).toMatchObject({ started: 1, completed: 0 });
+    expect((await jobsHarness.tick()).body.started).toBe(0);
+
+    finishes[0]!("late");
+    await vi.waitFor(async () => {
+      expect((await jobsHarness.status("stubborn", body.handleId)).body).toMatchObject({
+        status: "completed",
+        output: "late",
+        raw: { attempt: 1 },
+      });
+    });
+    expect((await jobsHarness.tick()).body.started).toBe(0);
+    expect(finishes).toHaveLength(1);
+  });
+
+  it("reports an attempt that outlived its lease and then failed to store its result", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const storage = memory();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    let finish: ((value: string) => void) | undefined;
+    const jobsHarness = harness(
+      defineTasks({
+        stubborn: task({
+          run: () =>
+            new Promise<string>((resolve) => {
+              finish = resolve;
+            }),
+        }),
+      }),
+      { storage, leaseMs: 60_000 },
+    );
+    await jobsHarness.trigger("stubborn", {});
+    const first = jobsHarness.tick();
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settled(first);
+
+    vi.spyOn(storage, "setItem").mockRejectedValue(new Error("storage is down"));
+    finish!("late");
+    await vi.waitFor(() =>
+      expect(consoleError).toHaveBeenCalledWith(
+        "[farm:jobs:local]",
+        expect.stringContaining("outlived its lease and failed to record its result"),
+        "storage is down",
+      ),
+    );
+  });
+
+  it("does not queue another poll tick while one is still running", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    const storage = memory();
+    const getKeys = vi.spyOn(storage, "getKeys");
+    const dueScans = () => getKeys.mock.calls.filter(([base]) => base === "due").length;
+    let finish: (() => void) | undefined;
+    const jobsHarness = harness(
+      defineTasks({
+        slow: task({
+          run: () =>
+            new Promise<void>((resolve) => {
+              finish = resolve;
+            }),
+        }),
+      }),
+      { storage, pollIntervalMs: 1_000, leaseMs: 3_600_000 },
+    );
+    await jobsHarness.trigger("slow", {});
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(finish).toBeTypeOf("function");
+    expect(dueScans()).toBe(1);
+
+    finish!();
+    // The route's tick queues behind every pending tick, so it answers after they all ran.
+    await jobsHarness.tick();
+    expect(dueScans()).toBe(2);
+    await (
+      jobsHarness.integration as unknown as { dispose(context: unknown): Promise<void> }
+    ).dispose({});
   });
 
   it("hides runs from other tasks and unknown handles", async () => {

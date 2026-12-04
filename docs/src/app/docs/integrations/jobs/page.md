@@ -158,7 +158,7 @@ returns what it did: `{ started, completed, failed, retried, expired, removed }`
 | ---------------- | -------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `storage`        | `"jobs"`                               | A storage namespace name, or a storage instance.                                             |
 | `pollIntervalMs` | `1000`                                 | How often a running server looks for due runs. `false` leaves it to the tick route.          |
-| `leaseMs`        | `300000`                               | How long one attempt may run. After that its `signal` aborts and the run is attempted again. |
+| `leaseMs`        | `300000`                               | How long one attempt may run. After that its `signal` aborts and the task must stop running. |
 | `retryDelayMs`   | `1000 * 2 ** (n - 1)`, at most `60000` | The wait after attempt `n` fails. A number, or a function of `n`.                            |
 | `retentionMs`    | `604800000` (7 days)                   | How long a finished run stays readable through `status`.                                     |
 | `tickLimit`      | `25`                                   | Most runs one tick starts.                                                                   |
@@ -184,8 +184,9 @@ Task defaults map like this:
 ### Limits
 
 - Delivery is at least once. If a process stops after a task finished but before its result was stored, the run is attempted again, so make tasks safe to repeat.
-- In one process a run never executes twice at the same time. Storage has no atomic claim, so instances sharing storage can occasionally both start the same due run. Use a provider runtime for work that must run once across instances.
-- The runs one tick starts go one after another, so a slow task delays the rest of that tick. Runs started by `after()` don't wait for each other.
+- In one process a run never executes twice at the same time. Storage has no atomic claim, so instances sharing storage can occasionally both start the same due run. For the same reason, a claim or result that another instance was already writing can overwrite a `cancel`, and a `cancel` aborts `signal` only on the instance that handled it, so an attempt running on another instance continues until it returns. Use a provider runtime for work that must run once across instances.
+- The runs one tick starts go one after another, so a slow task delays the rest of that tick, by at most `leaseMs` per run. Runs started by `after()` don't wait for each other.
+- A task must stop when `signal` aborts. One that ignores it keeps running after its lease ends and holds only its own run: later runs and ticks go on, and that process does not attempt the run again until the task returns. Another instance sharing the storage can attempt it once the lease has ended.
 - There is no queue or concurrency limit.
 - On Cloudflare Workers, a run still starts after its response through `after()`, but nothing looks for due runs between requests, so delayed runs, scheduled runs, and retries wait for the tick route. Schedule it as above: `deploy.preset: "cloudflare-module"` installs it as a Cron Trigger, and Pages output installs none, so call the route from an external scheduler there (see [Cron production output](/docs/cron#production-output)). Mount `jobs` on a KV namespace with `{ driver: "cloudflare-kv-binding", binding: "JOBS_KV" }`; a worker refuses the in-memory default as a production build does.
 
