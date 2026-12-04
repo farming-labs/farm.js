@@ -68,10 +68,12 @@ Vite server; `startDevServer` also listens and starts Farm.js's runtime lifecycl
 
 You can pass an already-resolved config without rerunning its environment parsers or
 generating its integration/layer plugins again. Runtime-form config fields remain
-supported. Config callbacks resolve during creation, not on each Vite restart. Editing
-`farm.config.ts` while `farm dev` runs does not apply the change; restart the
-development server. The
+supported. Config callbacks resolve during creation, not on each Vite restart. The
 same plugin runtime survives a restart; final `server.close()` owns cleanup.
+
+Editing the app's or a layer's `farm.config.ts` while `farm dev` runs does not apply the
+change, and `server.restart()` keeps the old config. Stop `farm dev` and start it again; with
+`createServer` or `startDevServer`, call `server.close()` and create a new server.
 
 ## TypeScript
 
