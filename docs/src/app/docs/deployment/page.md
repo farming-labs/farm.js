@@ -406,7 +406,7 @@ Farm.js's Nitro version has no `vercel-edge` preset: Nitro replaced it with `ver
 
 Server code can import a local file that it reads at runtime, such as a `.wasm` binary an API route imports without `@farm.js/wasm`. Farm.js deploys that file with the server code and keeps it out of the public assets: in `server/` for `node-server` and `bun`, in the function directory for `vercel` and `netlify`, and in the server output of other Nitro presets that run on Node.
 
-Edge presets (`cloudflare-pages`, `cloudflare-module`, `netlify-edge`) deploy no file to read, and Cloudflare Workers also refuse to compile WebAssembly from bytes. On those presets `farm build` fails and names the file. Load the module in the browser instead, with `@farm.js/wasm` or a `?url` import, or deploy that server code to a Node target.
+Edge presets (`cloudflare-pages`, `cloudflare-module`, `netlify-edge`) deploy no file to read, and Cloudflare Workers also refuse to compile WebAssembly from bytes. On those presets `farm build` fails and names the file. Load the module in the browser instead, with `@farm.js/wasm` or a `?url` import, or deploy that server code to a Node target. From Farm.js `0.2.5` with Polyroute `0.1.0-beta.5` or newer, [Rust, Go, and Python API routes](/docs/api-routes#experimental-rust-go-and-python-routes) are the exception on Cloudflare: their WebAssembly ships as Worker modules instead of files. With an older Farm.js or Polyroute, their Cloudflare build fails too.
 
 ## Build
 
