@@ -174,11 +174,8 @@ import {
   mergeScheduledTasks,
   prepareFarmCronForNitro,
 } from "../cron";
-import {
-  nitroRouteRulesBelowBasePath,
-  routeRulesToNitroRouteRules,
-  varyFarmNitroCacheRules,
-} from "../route-rules";
+import { nitroRouteRulesBelowBasePath, routeRulesToNitroRouteRules } from "../route-rules";
+import { varyFarmNitroCacheRules } from "./cache-vary";
 import { collectFarmRouteConditionCacheKeys } from "../plugins/route-conditions";
 import { getFarmAppDirectories } from "../layers";
 import { HOISTED_HEAD_ELEMENT } from "../server/full-document";
