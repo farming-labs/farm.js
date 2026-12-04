@@ -11,11 +11,21 @@ async function getReports(page: Page) {
   });
 }
 
-/** Click a nav link without Playwright scrolling it into view first. */
+/**
+ * Click a nav link, waiting for it to be back in the DOM first.
+ *
+ * `router.refresh()` (and any client navigation) tears the page down and
+ * rebuilds it: the router unmounts the React roots and replaces `#root`'s
+ * children, and on a render error it falls back to a full document load.
+ * A one-shot `document.querySelector(...).click()` inside `page.evaluate`
+ * therefore races the rebuild — it threw `Cannot read properties of null`
+ * when the nav had not re-attached yet. A locator click auto-waits for the
+ * link to be attached and visible, so the click lands after the rebuild.
+ * Scrolling into view is a non-issue here: this spec asserts no scroll
+ * position, and the nav sits at the top of the page.
+ */
 async function clickNav(page: Page, href: string, title: string) {
-  await page.evaluate((target) => {
-    document.querySelector<HTMLAnchorElement>(`nav a[href="${target}"]`)!.click();
-  }, href);
+  await page.locator(`nav a[href="${href}"]`).click();
   await expect(page).toHaveTitle(title);
 }
 
@@ -56,21 +66,31 @@ test("reports web vitals per route to /api/vitals", async ({ page }) => {
   expect(homeReport.lcp).toBeGreaterThan(0);
 
   await clickNav(page, "/about", "About | Farm.js");
-  // Let the click fall out of the 500 ms recent-input window, then shift the
+  // Wait for the /about page to render, then let the click fall out of the
+  // 500 ms recent-input window — shifts inside it don't count toward CLS, so
+  // the gap is a time rule, not a readiness wait — before shifting the
   // layout so /about has a CLS entry to report.
-  await page.waitForTimeout(1000);
+  await expect(page.getByRole("heading", { level: 1, name: /About/ })).toBeVisible();
+  await page.waitForTimeout(600);
+  // The probe lives inside the page content, not on document.body outside
+  // the app root: it shifts the page's own layout, and the refresh below
+  // re-renders the page from the server.
   await page.evaluate(() => {
     const probe = document.createElement("div");
     probe.style.height = "600px";
     probe.textContent = "web-vitals shift probe";
-    document.body.prepend(probe);
+    document.querySelector("#__farm_page__")?.prepend(probe);
   });
-  await page.waitForTimeout(500);
+  // Wait until the shift has actually been observed: unlike LCP,
+  // layout-shift entries are in the performance timeline.
+  await expect
+    .poll(() => page.evaluate(() => performance.getEntriesByType("layout-shift").length))
+    .toBeGreaterThan(0);
 
   // router.refresh() re-renders the same URL: it must not split the /about
-  // page view into two reports.
+  // page view into two reports. The click below waits for the nav link to be
+  // back in the DOM, which is the readiness check for the rebuild.
   await page.evaluate(() => (window as any).__FARM_SPA_ROUTER__.refresh());
-  await page.waitForTimeout(500);
 
   await clickNav(page, "/", "Home | Farm.js");
   await expect
