@@ -361,7 +361,11 @@ import {
 } from "./metadata";
 import { FARM_VIDEO_PLAYER_HTML } from "./video-player";
 import { FARM_CONFIG_HEADERS_PLUGIN_NAME } from "./plugins/headers";
-import { FARM_CONFIG_REDIRECTS_PLUGIN_NAME, getConfigRedirectMatcher } from "./plugins/redirects";
+import {
+  configRedirectMatcherHasConditions,
+  FARM_CONFIG_REDIRECTS_PLUGIN_NAME,
+  getConfigRedirectMatcher,
+} from "./plugins/redirects";
 import { FARM_CONFIG_REWRITES_PLUGIN_NAME } from "./plugins/rewrites";
 import { toFarmRouteConditionHeaders } from "./plugins/route-conditions";
 import { isFarmPreviewDeploymentEnvironment } from "./deployment-environment";
@@ -2350,6 +2354,11 @@ export function farmPlugin(
         const matcher = getConfigRedirectMatcher(plugin);
         return matcher ? [matcher] : [];
       });
+      // Copying the request headers costs a Headers build per request; only a
+      // redirect rule with conditions reads them, so skip the copy when none does.
+      const configRedirectsHaveConditions = (pm?.getPlugins() ?? []).some((plugin) =>
+        configRedirectMatcherHasConditions(plugin),
+      );
       const emitPluginError = async (
         phase: string,
         error: unknown,
@@ -3462,7 +3471,9 @@ export function farmPlugin(
               for (const matchRedirect of configRedirectMatchers) {
                 redirect ??= matchRedirect(
                   parsedRequestUrl,
-                  toFarmRouteConditionHeaders(req.headers),
+                  configRedirectsHaveConditions
+                    ? (toFarmRouteConditionHeaders(req.headers) ?? new Headers())
+                    : new Headers(),
                 );
               }
             } catch (error) {
