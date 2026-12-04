@@ -145,11 +145,18 @@ needs none of them. How a route loads its compiled WebAssembly depends on the ta
 - **Cloudflare** can't read those files, and workerd refuses to compile WebAssembly from bytes.
   From Farm.js `0.2.5` with Polyroute `0.1.0-beta.5` or newer, a Cloudflare build imports each
   route's WebAssembly as a Worker module instead, which Cloudflare compiles when the Worker is
-  uploaded. With an older Polyroute, the build fails and names the upgrade. The Worker's size limit,
+  uploaded. With an older Polyroute, the build fails and names the upgrade. Farm.js `0.2.5` isn't
+  released yet, so the Farm.js `0.2.1` the install command above pins builds these routes for the
+  Node server, Vercel, and Netlify, not Cloudflare. The Worker's size limit,
   3 MB compressed on the Free plan and 10 MB on Paid, decides which routes fit. Compressed, the
   Rust prime-counting route added about 120 KiB, the slug route about 415 KiB built with TinyGo and
-  1.9 MiB with Go, and the Python stats route about 6.1 MiB. The routes ran in workerd through
-  Miniflare, not yet on a deployed Worker.
+  1.9 MiB with Go, and the Python stats route about 6.1 MiB. Deployed with Wrangler
+  4.171.0 and the `cloudflare-module` preset, a Worker with a TypeScript route and the Rust, TinyGo,
+  and Python example routes started in under 10 ms, and every route answered. Measured from one
+  client, including the network, the TypeScript, Rust, and TinyGo routes answered in 72 to 272 ms.
+  The Python route took 1.05 s on its first request, which instantiates its 11 MB uncompressed core
+  module in that isolate, and 0.16 to 0.71 s on the four after it. The test didn't record which
+  isolate served each request.
 
 The Node server starts each route before it listens, so a route's first request doesn't wait for
 its WebAssembly to compile and its instance to start. This shipped in Farm.js `0.2.0-beta.2` and needs
