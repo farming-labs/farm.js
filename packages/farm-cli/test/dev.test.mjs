@@ -74,3 +74,37 @@ test("`farm dev` still checks React Server Components packages when core asks", 
   );
   assert.equal(loadedCliRuntime().length, 1);
 });
+
+test("`farm dev` runs the app's own @farm.js/core when it differs from the CLI's", async (t) => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-cli-dev-core-")));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.writeFile(path.join(dir, "package.json"), '{"name":"app","private":true}');
+  // The app installed another core release than the one the CLI depends on.
+  const core = path.join(dir, "node_modules", "@farm.js", "core");
+  await fs.mkdir(path.join(core, "dist"), { recursive: true });
+  await fs.writeFile(
+    path.join(core, "package.json"),
+    JSON.stringify({
+      name: "@farm.js/core",
+      version: "0.0.0-app",
+      exports: { "./server": { types: "./dist/server.d.ts", import: "./dist/server.mjs" } },
+    }),
+  );
+  await fs.writeFile(
+    path.join(core, "dist", "server.mjs"),
+    "export async function startDevServer(config, port) {\n" +
+      '  return { core: "app", root: config.root, port };\n' +
+      "}\n",
+  );
+  const warnings = [];
+  t.mock.method(console, "warn", (...args) => warnings.push(args.join(" ")));
+
+  const { startDevServer } = require("../dist/dev.js");
+  assert.deepEqual(await startDevServer({ root: dir }, 4321), {
+    core: "app",
+    root: dir,
+    port: 4321,
+  });
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /app's @farm\.js\/core 0\.0\.0-app/);
+});

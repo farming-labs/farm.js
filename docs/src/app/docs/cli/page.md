@@ -115,6 +115,10 @@ is a regular, development, optional, or peer dependency (including packages repe
 `link:`, `portal:`, and `catalog:` references. Use `--dry-run` to inspect the commands without
 changing the project.
 
+`farm dev` runs the app's own `@farm.js/core`, the copy its config and modules import, even when
+`@farm.js/cli` was released with another core version. It warns when the two versions differ;
+keep them on the same release, which `farm upgrade` does.
+
 ## Provider names
 
 The integration generator supports ai, stripe, supabase, workos, auth0, clerk, better-auth, authjs, autumn, polar, resend, jobs-trigger, jobs-inngest, and unkey.
