@@ -30,6 +30,12 @@ export interface ResolvedWebVitalsOptions {
 export interface WebVitalsReport {
   /** The route pathname the batch was collected for. */
   route: string;
+  /** Id of the page view this batch belongs to: stable across every report
+   * for the same view, new for every navigation (including back/forward to
+   * a route seen before). Values are cumulative for the view, so a later
+   * report with the same id replaces an earlier one — a backend keys on
+   * this id and keeps the latest report. */
+  pageViewId: string;
   /** Latest largest-contentful-paint `startTime` on the first-loaded page.
    * Content painted after a client navigation is not the page's LCP. */
   lcp?: number;
@@ -54,7 +60,9 @@ export interface WebVitalsCollector {
    * Called from the plugin's `navigation.before` hook. Starts a new route
    * segment and flushes the batch for the route being left — unless the
    * navigation stays on the same pathname (`router.refresh()`), which keeps
-   * the current page view.
+   * the current page view. The flush reports the view's values so far
+   * without resetting them; a later report for the same `pageViewId`
+   * replaces it.
    */
   navigationBefore(event: {
     from?: { pathname: string } | null;
