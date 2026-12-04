@@ -9,12 +9,19 @@ import {
   resolveConfigRedirectDestination,
   resolveConfigRoutePathname,
 } from "./route-pattern";
-import { matchesFarmRouteConditions, validateFarmRouteConditions } from "./route-conditions";
+import {
+  compileFarmRouteConditions,
+  matchesFarmRouteConditions,
+  validateFarmRouteConditions,
+} from "./route-conditions";
 
 /**
  * Matchers for the config `redirects()`, `rewrites()` and `headers()`, shared by the dev plugins
  * and the servers that answer with Web `Response`s (the React Server Components pipeline). Each
  * source matches the app-relative path: the basePath and any locale prefix are stripped first.
+ * `headers` is required: a `has` rule must see the request headers, and a `missing` rule must
+ * not apply just because no headers were passed. Callers with no conditional rule pass an empty
+ * `Headers` instead of copying the request's.
  */
 export interface FarmConfigRouteMatchOptions {
   i18n?: ResolvedFarmI18nConfig;
@@ -25,14 +32,37 @@ export interface FarmConfigRouteMatchOptions {
 export type FarmConfigRedirectMatcher = (
   url: URL,
   /** Request headers, for `has`/`missing` conditions on cookies and headers. */
-  headers?: Headers,
+  headers: Headers,
 ) => { destination: string; statusCode: number } | null;
 
 /** The destination a request URL is rewritten to (its query kept when it names none), or null. */
-export type FarmConfigRewriteMatcher = (url: URL, headers?: Headers) => URL | null;
+export type FarmConfigRewriteMatcher = (url: URL, headers: Headers) => URL | null;
 
 /** The `headers` of every config entry whose source matches the request URL, in config order. */
 export type FarmConfigHeadersMatcher = (url: URL) => HeaderConfig["headers"][];
+
+/**
+ * Whether any config redirect, rewrite or headers rule's source matches the
+ * pathname, ignoring `has`/`missing` conditions. A page behind a conditional
+ * rule is never prerendered: the rule may apply to some requests, so the page
+ * stays server-rendered.
+ */
+export type FarmConfigRouteSourceMatcher = (pathname: string) => boolean;
+
+export function createConfigRouteSourceMatcher(
+  redirects: readonly RedirectConfig[],
+  rewrites: readonly RewriteConfig[],
+  headers: readonly HeaderConfig[],
+  { i18n, basePath }: FarmConfigRouteMatchOptions = {},
+): FarmConfigRouteSourceMatcher {
+  const patterns = [...redirects, ...rewrites, ...headers].map((rule) =>
+    compileConfigRoutePattern(rule.source),
+  );
+  return (pathname) => {
+    const routePath = resolveConfigRoutePathname(pathname, i18n, basePath);
+    return patterns.some((pattern) => pattern.regex.test(routePath.pathname));
+  };
+}
 
 export function createConfigRedirectMatcher(
   redirects: readonly RedirectConfig[],
@@ -50,17 +80,20 @@ export function createConfigRedirectMatcher(
   const compiledRedirects = redirects.map((redirect) => ({
     redirect,
     pattern: compileConfigRoutePattern(redirect.source),
+    // Each value is compiled once, here, so matching never builds a RegExp.
+    has: compileFarmRouteConditions(redirect.has),
+    missing: compileFarmRouteConditions(redirect.missing),
   }));
 
   return (url, headers) => {
     if (compiledRedirects.length === 0) return null;
     const routePath = resolveConfigRoutePathname(url.pathname, i18n, basePath);
-    for (const { redirect, pattern } of compiledRedirects) {
+    for (const { redirect, pattern, has, missing } of compiledRedirects) {
       const match = routePath.pathname.match(pattern.regex);
       if (!match) continue;
       // A rule whose conditions fail is skipped, so a later rule for the same
       // source can still apply.
-      if (!matchesFarmRouteConditions(redirect.has, redirect.missing, url, headers)) continue;
+      if (!matchesFarmRouteConditions(has, missing, url, headers)) continue;
       const localizedDestination = resolveConfigRedirectDestination(
         interpolateConfigRouteDestination(redirect.destination, match, pattern.tokens),
         routePath.locale,
@@ -87,17 +120,20 @@ export function createConfigRewriteMatcher(
   const compiledRewrites = rewrites.map((rewrite) => ({
     rewrite,
     pattern: compileConfigRoutePattern(rewrite.source),
+    // Each value is compiled once, here, so matching never builds a RegExp.
+    has: compileFarmRouteConditions(rewrite.has),
+    missing: compileFarmRouteConditions(rewrite.missing),
   }));
 
   return (url, headers) => {
     if (compiledRewrites.length === 0) return null;
     const routePath = resolveConfigRoutePathname(url.pathname, i18n, basePath);
-    for (const { rewrite, pattern } of compiledRewrites) {
+    for (const { rewrite, pattern, has, missing } of compiledRewrites) {
       const match = routePath.pathname.match(pattern.regex);
       if (!match) continue;
       // A rule whose conditions fail is skipped, so a later rule for the same
       // source can still apply.
-      if (!matchesFarmRouteConditions(rewrite.has, rewrite.missing, url, headers)) continue;
+      if (!matchesFarmRouteConditions(has, missing, url, headers)) continue;
       const destinationUrl = new URL(
         localizeConfigRouteDestination(
           interpolateConfigRouteDestination(rewrite.destination, match, pattern.tokens),
