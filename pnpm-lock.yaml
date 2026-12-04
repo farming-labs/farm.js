@@ -3689,6 +3689,9 @@ importers:
       '@farm.js/core':
         specifier: workspace:*
         version: link:../farm
+      '@sentry/browser':
+        specifier: ^10.71.0
+        version: 10.78.0
       '@sentry/node':
         specifier: ^10.71.0
         version: 10.71.0(@opentelemetry/core@2.12.0)(supports-color@10.2.2)
