@@ -312,11 +312,20 @@ export async function createServer(
         await import("../rsc-pipeline");
       await options.ensureServerComponentsPackages?.(rscConfig, root);
       if (farmAppUsesRscPipeline(await resolveFarmRscCheckConfig(rscConfig, root, mode), root)) {
-        return await createFarmRscDevServer(rscConfig, {
+        const rscServer = await createFarmRscDevServer(rscConfig, {
           root,
           port: options.port,
           host: options.host,
         });
+        if (options.onConfigChange) {
+          reportFarmConfigEdits(
+            rscServer,
+            root,
+            options.preloadedConfig?.resolvedConfig.layers ?? [],
+            options.onConfigChange,
+          );
+        }
+        return rscServer;
       }
     }
 
@@ -729,7 +738,11 @@ export async function startDevServer(
     });
     const address = server.httpServer?.address();
     if (typeof address === "object" && address) listenPort = address.port;
-    noteLayers((server as { __farmResolvedConfig?: ResolvedFarmConfig }).__farmResolvedConfig);
+    // An app with `serverComponents` runs without Farm's resolved config: keep the loaded one's.
+    noteLayers(
+      (server as { __farmResolvedConfig?: ResolvedFarmConfig }).__farmResolvedConfig ??
+        preloadedConfig?.resolvedConfig,
+    );
     return server;
   };
 
@@ -895,6 +908,32 @@ function sameConfigSnapshot(left: ConfigSnapshot, right: ConfigSnapshot): boolea
 }
 
 const FARM_CONFIG_FILE_NAME = /^(?:farm\.)?config\.[cm]?[jt]sx?$/;
+
+/**
+ * Reports an edit to the app's or a layer's config file to `onConfigChange`. Farm's Vite plugin
+ * does this for other apps; the RSC pipeline that serves an app with `serverComponents` has none.
+ */
+function reportFarmConfigEdits(
+  server: ViteDevServer,
+  root: string,
+  layers: ResolvedFarmConfig["layers"],
+  onConfigChange: (file: string) => void,
+): void {
+  const directories = new Set([root, ...layers.map((layer) => layer.root)].map((dir) => path.resolve(dir)));
+  // Vite watches the app root; a layer outside it is watched for its config file only.
+  const layerConfigFiles = layers.flatMap((layer) =>
+    layer.configFile ? [path.resolve(layer.configFile)] : [],
+  );
+  if (layerConfigFiles.length > 0) server.watcher.add(layerConfigFiles);
+  for (const event of ["add", "change", "unlink"] as const) {
+    server.watcher.on(event, (file: string) => {
+      const resolved = path.resolve(file);
+      if (!directories.has(path.dirname(resolved))) return;
+      if (!FARM_CONFIG_FILE_NAME.test(path.basename(resolved))) return;
+      onConfigChange(path.relative(root, resolved).split(path.sep).join("/"));
+    });
+  }
+}
 
 function formatRestartError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
