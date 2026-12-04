@@ -194,6 +194,7 @@ describe("web vitals through the real client plugin manager", () => {
     expect(beacons[0].url).toBe("/api/vitals");
     expect(beacons[0].body).toEqual({
       route: "/",
+      pageViewId: expect.any(String),
       lcp: 900,
       cls: 0.05,
       inp: 80,
@@ -219,15 +220,28 @@ describe("web vitals through the real client plugin manager", () => {
     // The shift on /about flushes the late / batch.
     expect(beacons).toHaveLength(2);
     expect(beacons[0].body).toEqual(expect.objectContaining({ route: "/", lcp: 900, ttfb: 120 }));
-    expect(beacons[1].body).toEqual(expect.objectContaining({ route: "/", lcp: lateStart }));
+    // One page view, two reports: the late entry folds into the same
+    // cumulative values under the same page-view id, so the second report
+    // replaces the first — LCP is the latest paint seen, never rewound by
+    // the late entry. /about gets its own id below.
+    expect(beacons[1].body).toEqual(
+      expect.objectContaining({
+        route: "/",
+        pageViewId: beacons[0].body.pageViewId,
+        lcp: Math.max(900, lateStart),
+        ttfb: 120,
+      }),
+    );
 
     await navigate({ from: "/about", to: "/", action: "pop" });
     expect(beacons).toHaveLength(3);
     expect(beacons[2].body).toEqual({
       route: "/about",
+      pageViewId: expect.any(String),
       cls: 0.03,
       collectedAt: expect.any(Number),
     });
+    expect(beacons[2].body.pageViewId).not.toBe(beacons[0].body.pageViewId);
   });
 
   it("does not split a page view on router.refresh()", async () => {
