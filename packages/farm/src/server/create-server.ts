@@ -663,59 +663,41 @@ export async function startDevServer(
   const { restartOnConfigChange, onRestart, ...createOptions } = options;
   if (!restartOnConfigChange) return startDevServerOnce(config, port, createOptions);
 
-  const root = config.root || process.cwd();
+  const root = path.resolve(config.root || process.cwd());
   const mode = process.env.NODE_ENV === "production" ? "production" : "development";
-  let current: FarmDevServer;
+  // The running server; null after a restart closed it and the next one did not start.
+  let current: FarmDevServer | null = null;
   // The port the server listens on, kept across a failed restart (an ephemeral `0` included).
   let listenPort = port;
-  let restarting: Promise<void> | null = null;
-  let changedAgain: string | null = null;
-  // The text of each config file the running server loaded. A save that keeps it (an editor that
-  // writes twice, a watcher that reports one write twice) changes nothing to restart for.
-  const loadedSources = new Map<string, string | null>();
-  const readSource = (file: string) =>
-    fs.promises.readFile(path.resolve(root, file), "utf8").catch(() => null);
-  // Edits made while a restart runs start one more restart once it finishes, which reads them.
-  const onConfigChange = (file: string) => {
-    if (restarting) {
-      changedAgain = file;
-      return;
-    }
-    // No server listens between closing one and starting the next: keep the process up meanwhile.
-    const keepAlive = setInterval(() => {}, 60_000);
-    restarting = (async () => {
-      let next: string | null = file;
-      while (next) {
-        changedAgain = null;
-        await restart(next);
-        next = changedAgain;
-      }
-    })()
-      .catch((error: unknown) => {
-        logger.error(
-          `The dev server did not restart after a Farm config change: ${formatRestartError(error)}`,
-        );
-      })
-      .finally(() => {
-        clearInterval(keepAlive);
-        restarting = null;
-      });
-  };
-  // What the server loaded, so a first save that changes nothing is recognized too.
-  const recordConfigSources = async (server: FarmDevServer) => {
-    const resolved = (server as { __farmResolvedConfig?: ResolvedFarmConfig }).__farmResolvedConfig;
-    const files = [
-      ...(await fs.promises.readdir(root).catch(() => [] as string[]))
+  // The layer config files the last resolved config named. With the app root's config files,
+  // they are every file a config load reads that an edit can change.
+  let layerConfigFiles: string[] = [];
+  // The config files' text, read before the running server's config was loaded from them.
+  let loaded: ConfigSnapshot = new Map();
+  // The text of an edit whose config failed to load while a server kept running.
+  let rejected: ConfigSnapshot | null = null;
+  // A config change not yet handled, and the file it was reported for.
+  let dirty = false;
+  let changedFile = "farm.config.ts";
+  let loop: Promise<void> | null = null;
+  // Ends the wait for an edit when the change arrives another way (a server's watcher).
+  let wake: (() => void) | null = null;
+
+  const snapshot = async (): Promise<ConfigSnapshot> => {
+    const names = await fs.promises.readdir(root).catch(() => [] as string[]);
+    const files = new Set([
+      ...names
         .filter((name) => FARM_CONFIG_FILE_NAME.test(name))
         .map((name) => path.join(root, name)),
-      ...(resolved?.layers ?? []).flatMap((layer) => (layer.configFile ? [layer.configFile] : [])),
-    ];
-    const rootSlug = toPosix(path.resolve(resolved?.root ?? root));
-    for (const file of files) {
-      const key = path.posix.relative(rootSlug, toPosix(path.resolve(file)));
-      loadedSources.set(key, await readSource(key));
+      ...layerConfigFiles,
+    ]);
+    const texts: ConfigSnapshot = new Map();
+    for (const file of [...files].sort()) {
+      texts.set(file, await fs.promises.readFile(file, "utf8").catch(() => null));
     }
+    return texts;
   };
+
   const start = async (preloadedConfig?: PreloadedFarmConfig) => {
     const server = await startDevServerOnce(config, listenPort, {
       ...createOptions,
@@ -724,73 +706,174 @@ export async function startDevServer(
     });
     const address = server.httpServer?.address();
     if (typeof address === "object" && address) listenPort = address.port;
-    await recordConfigSources(server);
+    const resolved = (server as { __farmResolvedConfig?: ResolvedFarmConfig }).__farmResolvedConfig;
+    layerConfigFiles = (resolved?.layers ?? []).flatMap((layer) =>
+      layer.configFile ? [path.resolve(layer.configFile)] : [],
+    );
     return server;
   };
 
-  const restart = async (file: string): Promise<void> => {
-    const source = await readSource(file);
-    if (loadedSources.has(file) && loadedSources.get(file) === source) return;
-    loadedSources.set(file, source);
-    let preloadedConfig: PreloadedFarmConfig;
-    try {
-      // The running server stays up for a config that does not load, as Vite's does. The new
-      // server takes what this loaded, so the config's module and callbacks run once.
-      const userConfig = await loadConfig(root, undefined, mode);
-      preloadedConfig = {
-        userConfig,
-        resolvedConfig: userConfig
-          ? await resolveConfig(userConfig, mode)
-          : await resolveInlineConfig(config, mode),
-      };
-    } catch (error) {
-      logger.error(
-        `Farm config changed (${file}) but failed to load, so the dev server keeps the previous config: ${formatRestartError(error)}`,
-      );
-      return;
-    }
-    logger.info(`Farm config changed (${file}). Restarting the dev server...`);
-    (current as FarmDevServer & { __farmRestarting?: boolean }).__farmRestarting = true;
-    await current.close();
-    try {
-      current = await start(preloadedConfig);
-    } catch (error) {
-      logger.error(
-        `The dev server did not restart after a Farm config change: ${formatRestartError(error)}. Fix the error and save the config again.`,
-      );
-      await waitForConfigEdit(path.resolve(root, file));
-      loadedSources.delete(file);
-      return restart(file);
-    }
-    onRestart?.(current);
+  // Once the new server's watcher is ready, what was read before the load becomes the baseline.
+  // An edit saved since then (after the read, before the watcher saw anything) is still pending.
+  const settle = async (before: ConfigSnapshot): Promise<boolean> => {
+    const now = await snapshot();
+    // A layer config the load found for the first time was read by it; take its current text.
+    for (const [file, text] of now) if (!before.has(file)) before.set(file, text);
+    loaded = before;
+    return !sameConfigSnapshot(now, before);
   };
 
-  current = await start();
-  return current;
+  // With no server watching, waits for the next edit to a config file. An edit saved before the
+  // watch opened ends the wait too, as does a change reported meanwhile.
+  const waitForEdit = (seen: ConfigSnapshot) =>
+    new Promise<void>((resolve) => {
+      const watchers: fs.FSWatcher[] = [];
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        wake = null;
+        for (const watcher of watchers) watcher.close();
+        resolve();
+      };
+      if (dirty) return finish();
+      wake = finish;
+      for (const directory of new Set([
+        root,
+        ...layerConfigFiles.map((file) => path.dirname(file)),
+      ])) {
+        try {
+          const watcher = fs.watch(directory, (_event, name) => {
+            if (name && FARM_CONFIG_FILE_NAME.test(String(name))) finish();
+          });
+          // A watched directory removed meanwhile closes its watcher; the others keep watching.
+          watcher.on("error", () => watcher.close());
+          watchers.push(watcher);
+        } catch {
+          // A layer directory that is gone: the others still report an edit.
+        }
+      }
+      void snapshot().then((now) => {
+        if (!sameConfigSnapshot(now, seen)) finish();
+      });
+    }).then(() => {
+      dirty = true;
+    });
+
+  const run = async () => {
+    while (dirty) {
+      dirty = false;
+      const file = changedFile;
+      const before = await snapshot();
+      // A save that keeps the text the running server loaded, or one it already rejected, has
+      // nothing to apply (an editor that writes twice, a watcher that reports a write twice).
+      if (
+        current &&
+        (sameConfigSnapshot(before, loaded) || (rejected && sameConfigSnapshot(before, rejected)))
+      ) {
+        continue;
+      }
+      let preloadedConfig: PreloadedFarmConfig;
+      try {
+        // The running server stays up for a config that does not load, as Vite's does. The new
+        // server takes what this loaded, so the config's module and callbacks run once.
+        const userConfig = await loadConfig(root, undefined, mode);
+        preloadedConfig = {
+          userConfig,
+          resolvedConfig: userConfig
+            ? await resolveConfig(userConfig, mode)
+            : await resolveInlineConfig(config, mode),
+        };
+      } catch (error) {
+        if (current) {
+          rejected = before;
+          logger.error(
+            `Farm config changed (${file}) but failed to load, so the dev server keeps the previous config: ${formatRestartError(error)}`,
+          );
+        } else {
+          logger.error(
+            `Farm config (${file}) failed to load: ${formatRestartError(error)}. Fix the error and save the config again.`,
+          );
+          await waitForEdit(before);
+        }
+        continue;
+      }
+      rejected = null;
+      if (current) {
+        logger.info(`Farm config changed (${file}). Restarting the dev server...`);
+        const closing = current as FarmDevServer & { __farmRestarting?: boolean };
+        closing.__farmRestarting = true;
+        current = null;
+        try {
+          await closing.close();
+        } catch (error) {
+          logger.error(`The dev server did not close cleanly: ${formatRestartError(error)}`);
+        }
+      }
+      try {
+        current = await start(preloadedConfig);
+      } catch (error) {
+        logger.error(
+          `The dev server did not restart after a Farm config change: ${formatRestartError(error)}. Fix the error and save the config again.`,
+        );
+        await waitForEdit(before);
+        continue;
+      }
+      if (await settle(before)) dirty = true;
+      onRestart?.(current);
+    }
+  };
+
+  function onConfigChange(file: string) {
+    dirty = true;
+    changedFile = file;
+    wake?.();
+    if (loop) return;
+    // No server may listen between closing one and starting the next: keep the process up.
+    const keepAlive = setInterval(() => {}, 60_000);
+    loop = run()
+      .catch((error: unknown) => {
+        logger.error(
+          `The dev server did not restart after a Farm config change: ${formatRestartError(error)}`,
+        );
+      })
+      .finally(() => {
+        clearInterval(keepAlive);
+        loop = null;
+      });
+  }
+
+  const before = await snapshot();
+  const server = await start();
+  current = server;
+  // An edit saved while the first server started applies as soon as it is up.
+  if (await settle(before)) onConfigChange(changedFile);
+  return server;
+}
+
+async function closeListeningHttpServer(
+  httpServer: FarmDevServer["httpServer"] | undefined,
+): Promise<void> {
+  if (!httpServer?.listening) return;
+  (httpServer as { closeAllConnections?: () => void }).closeAllConnections?.();
+  await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+}
+
+/** Each config file's text (null when it is missing), by absolute path. */
+type ConfigSnapshot = Map<string, string | null>;
+
+function sameConfigSnapshot(left: ConfigSnapshot, right: ConfigSnapshot): boolean {
+  if (left.size !== right.size) return false;
+  for (const [file, text] of left) {
+    if (!right.has(file) || right.get(file) !== text) return false;
+  }
+  return true;
 }
 
 const FARM_CONFIG_FILE_NAME = /^(?:farm\.)?config\.[cm]?[jt]sx?$/;
 
-function toPosix(file: string): string {
-  return file.replace(/\\/g, "/");
-}
-
 function formatRestartError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * Resolves on the next change to a Farm config file in `file`'s directory, while no dev server
- * watches it. The directory, not the file: an editor may replace the file.
- */
-function waitForConfigEdit(file: string): Promise<void> {
-  return new Promise((resolve) => {
-    const watcher = fs.watch(path.dirname(file), (_event, name) => {
-      if (!name || !FARM_CONFIG_FILE_NAME.test(String(name))) return;
-      watcher.close();
-      resolve();
-    });
-  });
 }
 
 async function startDevServerOnce(
@@ -823,7 +906,12 @@ async function startDevServerOnce(
     await pluginManager?.startRuntime();
     noticeSchemaChangesInBackground((server as any).__farmResolvedConfig);
   } catch (error) {
-    if (error instanceof FarmDeferredStartupError) throw error.cause;
+    if (error instanceof FarmDeferredStartupError) {
+      // A setup that failed before `listen` ran was cleaned up first, so the listener opened
+      // after that is still up. Release the port: a restart after a config edit reuses it.
+      await closeListeningHttpServer(server.httpServer);
+      throw error.cause;
+    }
     // Creation failures are reported by createServer above. Failures in listen
     // or runtime.start need their own notification while plugin state is alive.
     try {
