@@ -77,7 +77,7 @@ Polyroute in your app. Add the Rust target on the machine where you build the ap
 
 ```sh
 pnpm add --save-exact @farm.js/core@0.2.1
-pnpm add -D --save-exact @farm.js/cli@0.2.1 @farming-labs/polyroute@0.1.0-beta.4
+pnpm add -D --save-exact @farm.js/cli@0.2.1 @farming-labs/polyroute@0.1.0-beta.5
 rustup target add wasm32-wasip2
 ```
 
@@ -90,13 +90,13 @@ export default defineConfig({
 });
 ```
 
-For example, put the [prime-counting handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.4/examples/polyglot/app/api/primes/route.rs)
+For example, put the [prime-counting handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.5/examples/polyglot/app/api/primes/route.rs)
 at `src/app/api/primes/route.rs`. Start `farm dev` and request `/api/primes?limit=10` to get
 `{"limit":10,"primes":4}`. The Rust handler decides which HTTP methods it accepts.
 
 A Go route is a `main` package with its own `go.mod` beside `route.go`, built with Go 1.27.1 or
 newer. Other `.go` files in that directory belong to the route, but only `route.go` defines the URL.
-Copy Polyroute’s [slug handler](https://github.com/farming-labs/polyroute/tree/v0.1.0-beta.4/examples/polyglot/app/api/slug)
+Copy Polyroute’s [slug handler](https://github.com/farming-labs/polyroute/tree/v0.1.0-beta.5/examples/polyglot/app/api/slug)
 (`route.go`, `go.mod`, and `go.sum`) into `src/app/api/slug/`, then request
 `/api/slug?text=Hello%20Farm` to get `{"slug":"hello-farm","text":"Hello Farm"}`. The first build
 downloads the route’s Go modules, so it needs the Go module proxy or a module cache that has them.
@@ -105,7 +105,7 @@ A Python route defines a function per HTTP method, such as `def POST(request: Re
 with `Request` and `Response` imported from Polyroute’s `polyroute` module. It can import the
 standard library and modules beside `route.py`, but only `route.py` defines the URL. Build it with
 componentize-py 0.25 (`pip install componentize-py==0.25.1`). Copy Polyroute’s
-[stats handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.4/examples/polyglot/app/api/stats/route.py)
+[stats handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.5/examples/polyglot/app/api/stats/route.py)
 to `src/app/api/stats/route.py`, then `POST` `[1, 2, 3, 4]` to `/api/stats` to get
 `{"count":4,"mean":2.5,"median":2.5}`. componentize-py runs the route’s top-level code once, at
 build time, and snapshots the result.
@@ -134,9 +134,22 @@ as `{ limit: number; primes: number }`. `farm dev` regenerates the client when t
 `farm generate` and `farm build` read it too. Nothing checks the declaration against the handler,
 so keep the two in step when you change either one.
 
-Run `farm build --preset node-server` on a machine with the toolchain for each route language.
-Deploy the entire Node output so the compiled Wasm files travel with the Fetch adapter. The running
-server needs only Node. Provider deployments are outside the verified Farm.js surface.
+Run `farm build` on a machine with the toolchain for each route language. The deployed server
+needs none of them. How a route loads its compiled WebAssembly depends on the target:
+
+- **Node server, Vercel, and Netlify** read it from files beside the server code, so deploy the
+  whole output. `farm build --preset node-server` writes the files next to the server bundle, and
+  the Vercel and Netlify builds put them inside the server function. Called locally, the built
+  Vercel and Netlify functions served Rust, Go, and Python routes; they haven't run on a deployment
+  yet.
+- **Cloudflare** can't read those files, and workerd refuses to compile WebAssembly from bytes.
+  From Farm.js `0.2.5` with Polyroute `0.1.0-beta.5` or newer, a Cloudflare build imports each
+  route's WebAssembly as a Worker module instead, which Cloudflare compiles when the Worker is
+  uploaded. With an older Polyroute, the build fails and names the upgrade. The Worker's size limit,
+  3 MB compressed on the Free plan and 10 MB on Paid, decides which routes fit. Compressed, the
+  Rust prime-counting route added about 120 KiB, the slug route about 415 KiB built with TinyGo and
+  1.9 MiB with Go, and the Python stats route about 6.1 MiB. The routes ran in workerd through
+  Miniflare, not yet on a deployed Worker.
 
 The Node server starts each route before it listens, so a route's first request doesn't wait for
 its WebAssembly to compile and its instance to start. This shipped in Farm.js `0.2.0-beta.2` and needs
