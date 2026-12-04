@@ -39,7 +39,7 @@
     "test:e2e:custom-renderer": "pnpm --filter @farm.js/core build && pnpm --filter @farm.js/cli build && pnpm test:e2e:custom-renderer:run",
     "test:e2e:custom-renderer:run": "FARM_CUSTOM_RENDERER_SERVER=dev playwright test --config playwright.custom-renderer.config.ts && playwright test --config playwright.custom-renderer.config.ts",
     "test:e2e:renderer-plugins": "pnpm --filter @farm.js/core build && pnpm --filter @farm.js/cli build && pnpm test:e2e:renderer-plugins:run",
-    "test:e2e:renderer-plugins:run": "pnpm --filter @farm.js/react build && pnpm --filter @farm.js/preact build && pnpm --filter @farm.js/solid build && pnpm --filter @farm.js/vue build && pnpm --filter @farm.js/svelte build && pnpm --filter @farm.js/prefetch build && pnpm --filter @farm.js/scroll-restoration build && playwright test --config playwright.renderer-plugins.config.ts",
+    "test:e2e:renderer-plugins:run": "pnpm --filter @farm.js/react build && pnpm --filter @farm.js/preact build && pnpm --filter @farm.js/solid build && pnpm --filter @farm.js/vue build && pnpm --filter @farm.js/svelte build && pnpm --filter @farm.js/prefetch build && pnpm --filter @farm.js/scroll-restoration build && pnpm --filter @farm.js/view-transitions build && playwright test --config playwright.renderer-plugins.config.ts",
     "test:e2e:list": "playwright test --list",
     "test:e2e:wasm": "pnpm --filter @farm.js/core build && pnpm --filter @farm.js/cli build && pnpm --filter @farm.js/react build && pnpm --filter @farm.js/wasm build && pnpm test:e2e:wasm:run",
     "test:e2e:wasm:run": "playwright test --config playwright.wasm.config.ts",
