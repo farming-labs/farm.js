@@ -2910,6 +2910,8 @@ export function generateUniversalRouterStateRuntime(streamNavigations = false): 
 const FARM_PAGE_STATE_KEY = "__farmPageState";
 const FARM_HISTORY_INDEX_KEY = "__farmHistoryIndex";
 const FARM_HISTORY_KEY = "__farmHistoryKey";
+// The page an intercepted entry was opened from; Back and Forward intercept only from it.
+const FARM_INTERCEPT_FROM_KEY = "__farmInterceptFrom";
 const IDLE_NAVIGATION_STATE = {
   state: "idle",
   pending: false,
@@ -2933,13 +2935,17 @@ function scrollElementStorageKey(scrollKey, key) {
   return "farm-scroll-" + scrollKey + ":" + key;
 }
 
-function createHistoryState(path, pageState, currentState) {
+// An interceptFrom of null clears the entry's interception origin; undefined keeps it.
+function createHistoryState(path, pageState, currentState, interceptFrom) {
   const base = currentState && typeof currentState === "object" ? { ...currentState } : {};
-  return {
+  const nextState = {
     ...base,
     path,
     [FARM_PAGE_STATE_KEY]: pageState,
   };
+  if (interceptFrom === null) delete nextState[FARM_INTERCEPT_FROM_KEY];
+  else if (interceptFrom) nextState[FARM_INTERCEPT_FROM_KEY] = interceptFrom;
+  return nextState;
 }
 
 async function fetchFarmNavigationDocument(url, headers, recover = true, signal) {
@@ -3738,7 +3744,10 @@ ${
   initializeHistory: function() {
     const existingIndex = readHistoryIndex(window.history.state);
     const existingKey = readHistoryKey(window.history.state);
-    if (existingIndex != null && existingKey != null) {
+    // A document load renders the page, so a reloaded entry that was opened as an
+    // interception is a page now, and Back or Forward to it must not intercept.
+    const intercepted = window.history.state?.[FARM_INTERCEPT_FROM_KEY] !== undefined;
+    if (existingIndex != null && existingKey != null && !intercepted) {
       this.currentHistoryIndex = existingIndex;
       this.currentHistoryState = window.history.state;
       return;
@@ -3751,6 +3760,7 @@ ${
         [FARM_HISTORY_INDEX_KEY]: existingIndex != null ? existingIndex : 0,
         [FARM_HISTORY_KEY]: existingKey || createHistoryKey(),
       };
+      delete initialState[FARM_INTERCEPT_FROM_KEY];
       window.history.replaceState(initialState, "", window.location.href);
       this.currentHistoryIndex = initialState[FARM_HISTORY_INDEX_KEY];
       this.currentHistoryState = initialState;
@@ -4062,9 +4072,17 @@ ${
     this.currentPath = url.pathname + url.search;
   },
 
-  writeHistoryEntry: function(action, path, pageState, url, changeKind = "url-search", notify = true) {
+  writeHistoryEntry: function(
+    action,
+    path,
+    pageState,
+    url,
+    changeKind = "url-search",
+    notify = true,
+    interceptFrom,
+  ) {
     if (action === "pop") return;
-    const nextState = createHistoryState(path, pageState, window.history.state);
+    const nextState = createHistoryState(path, pageState, window.history.state, interceptFrom);
     const nextIndex = this.currentHistoryIndex == null
       ? null
       : action === "replace"
@@ -6399,9 +6417,18 @@ ${
         clearRouteInterception(to);
       }
 
-      const intercepted = options.refresh ? null : matchInterceptedRouteSlot(pathname, from);
+      // Back and Forward restore an interception only for an entry that was opened as one,
+      // from the page it was opened from, not from whatever page is on screen.
+      const interceptFrom = action !== "pop"
+        ? from
+        : typeof options.popState?.[FARM_INTERCEPT_FROM_KEY] === "string"
+          ? options.popState[FARM_INTERCEPT_FROM_KEY]
+          : null;
+      const intercepted = options.refresh || !interceptFrom
+        ? null
+        : matchInterceptedRouteSlot(pathname, interceptFrom);
       if (intercepted) {
-        const html = await this.fetchPage(to, from, false, true, navigation.controller.signal);
+        const html = await this.fetchPage(to, interceptFrom, false, true, navigation.controller.signal);
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         const doc = new DOMParser().parseFromString(html, "text/html");
         const slotPayload = (await readFarmDocumentPayload(doc)).slots;
@@ -6418,8 +6445,8 @@ ${
             params: intercepted.params,
           });
           if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
-          if (renderRouteInterception(selectedSlot, intercepted.slot, from, doc)) {
-            this.writeHistoryEntry(action, to, options.state, url);
+          if (renderRouteInterception(selectedSlot, intercepted.slot, interceptFrom, doc)) {
+            this.writeHistoryEntry(action, to, options.state, url, "url-search", true, interceptFrom);
             this.currentPath = to;
             await farmClientRuntime.resolveNavigation(clientNavigation);
             if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
@@ -6460,7 +6487,15 @@ ${
 
         await this.runViewTransition(options.viewTransition, async () => {
           if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
-          this.writeHistoryEntry(action, url.pathname + url.search, options.state, url);
+          this.writeHistoryEntry(
+            action,
+            url.pathname + url.search,
+            options.state,
+            url,
+            "url-search",
+            true,
+            null,
+          );
 
           const container = document.getElementById("root");
           if (container) {
@@ -6496,6 +6531,9 @@ ${
             historyUrl.pathname + historyUrl.search,
             options.state,
             historyUrl,
+            "url-search",
+            true,
+            null,
           );
           this.currentPath = historyUrl.pathname + historyUrl.search;
           let swappedHtml = html;

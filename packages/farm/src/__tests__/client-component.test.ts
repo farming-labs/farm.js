@@ -2136,7 +2136,9 @@ export function Chart() {}
     );
     expect(source).toContain("resetReactRoot();");
     expect(source.match(/reconcileFarmDocumentHead\(doc\);/g)).toHaveLength(2);
-    expect(source).toContain("renderRouteInterception(selectedSlot, intercepted.slot, from, doc)");
+    expect(source).toContain(
+      "renderRouteInterception(selectedSlot, intercepted.slot, interceptFrom, doc)",
+    );
     expect(source).toContain("reconcileFarmDocumentHead(nextDocument);");
     expect(source).not.toContain('const newMetas = doc.querySelectorAll("meta[name]")');
   });
@@ -2190,7 +2192,9 @@ export function Chart() {}
     expect(source).toMatch(
       /!options\.refresh && matched\?\.route\.navigation === "client-render" \? await loadFarmRoot\(\) : null;\s*if \(farmRoot && farmRoot\.farmTreeLayoutsReady\(/,
     );
-    expect(source).toContain("options.refresh ? null : matchInterceptedRouteSlot(pathname, from)");
+    expect(source).toMatch(
+      /options\.refresh \|\| !interceptFrom\s*\? null\s*: matchInterceptedRouteSlot\(pathname, interceptFrom\)/,
+    );
     expect(source).toContain("fetchPage: async function(url, interceptFrom, fresh = false");
     expect(source).toContain("if (fresh) this.clearPrefetchedPath(url)");
     expect(source).toContain("options.refresh === true,");

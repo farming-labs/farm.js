@@ -316,21 +316,21 @@ export class SPARouter {
       // popstate can report a real `from` and revert blocked traversals.
       this.currentHistoryPath = window.location.pathname + window.location.search;
       this.currentHistoryHash = window.location.hash;
-      this.currentInterceptFrom = window.history.state?.[FARM_INTERCEPT_FROM_KEY];
       const existingIndex = readHistoryIndex(window.history.state);
       const existingKey = readHistoryKey(window.history.state);
-      if (existingIndex == null || existingKey == null) {
+      // A document load renders the page, so a reloaded entry that was opened as an
+      // interception is a page now, and Back or Forward to it must not intercept.
+      const intercepted = window.history.state?.[FARM_INTERCEPT_FROM_KEY] !== undefined;
+      if (existingIndex == null || existingKey == null || intercepted) {
         const historyKey = existingKey ?? createHistoryKey();
         try {
-          window.history.replaceState(
-            {
-              ...((window.history.state as object | null) ?? {}),
-              [FARM_HISTORY_INDEX_KEY]: existingIndex ?? 0,
-              [FARM_HISTORY_KEY]: historyKey,
-            },
-            "",
-            window.location.href,
-          );
+          const initialState: Record<string, unknown> = {
+            ...((window.history.state as object | null) ?? {}),
+            [FARM_HISTORY_INDEX_KEY]: existingIndex ?? 0,
+            [FARM_HISTORY_KEY]: historyKey,
+          };
+          delete initialState[FARM_INTERCEPT_FROM_KEY];
+          window.history.replaceState(initialState, "", window.location.href);
           this.currentHistoryIndex = existingIndex ?? 0;
           this.currentHistoryKey = historyKey;
         } catch {
