@@ -163,4 +163,31 @@ describe("docs.prerender with a docs adapter", () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 180_000);
+
+  it("gives an undated page one build time in the prerendered page and the function", async () => {
+    const root = await createDocsApp();
+    try {
+      // Without Git history every page takes the build's time.
+      await fs.rm(path.join(root, ".git"), { recursive: true, force: true });
+      await buildDocsApp(root, "vercel");
+      const outputDir = path.join(root, ".vercel", "output");
+      const page = await fs.readFile(
+        path.join(outputDir, "static", "docs", "guide", "index.html"),
+        "utf8",
+      );
+      expect(lastModified(page)).not.toBe(FILE_TIME.getTime());
+
+      const { default: handler } = await import(
+        /* @vite-ignore */ pathToFileURL(
+          path.join(outputDir, "functions", "__nitro.func", "index.mjs"),
+        ).href
+      );
+      const live: Response = await handler.fetch(
+        new Request("https://docs.example.com/docs/guide"),
+      );
+      expect(lastModified(await live.text())).toBe(lastModified(page));
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
 });
