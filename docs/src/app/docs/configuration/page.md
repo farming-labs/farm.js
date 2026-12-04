@@ -74,8 +74,8 @@ same plugin runtime survives a restart; final `server.close()` owns cleanup.
 `farm dev` applies an edit to the app's or a layer's `farm.config.ts` by starting a new
 development server on the same port; open pages reload when they reconnect. If the edited
 config fails to load, the running server keeps the previous config and logs the error, and
-the next save tries again. Apps with `serverComponents`, and `farm dev --desktop` or
-`--mobile`, still log that a restart is needed: stop `farm dev` and start it again. A server
+the next save tries again. Apps with `serverComponents` restart the same way. `farm dev
+--desktop` and `--mobile` still log that a restart is needed: stop them and start them again. A server
 you start yourself restarts the same way with
 `startDevServer(config, port, { restartOnConfigChange: true, onRestart(server) {} })`; the
 restart closes the server `startDevServer` returned, and `onRestart` receives each new one.
