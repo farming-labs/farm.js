@@ -22,6 +22,7 @@ export function ProductName() {
 
 declare global {
   var __farmStorePlan: (name: string) => void;
+  var __farmEffectLog: (line: string) => void;
 }
 const roots: Array<Root | CompiledRoot> = [];
 beforeAll(() => {
@@ -137,6 +138,90 @@ describe("shared store field bindings", () => {
       await act(async () => local!.click());
       expect(host.textContent).toBe("Add (1)2");
     }
+  });
+
+  it("runs effects that read store fields and context like React", async () => {
+    const fixture =
+      source +
+      `
+      import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
+      export const Theme = createContext("light");
+      export function Counter() {
+        const count = stock.use("count");
+        const doubled = count * 2;
+        useEffect(() => {
+          globalThis.__farmEffectLog("count " + count + " doubled " + doubled);
+          return () => globalThis.__farmEffectLog("cleanup " + count);
+        }, [count]);
+        return <button onClick={() => stock.count.set((n) => n + 1)}>{count}</button>;
+      }
+      export function Label() {
+        const name = stock.use("name");
+        useLayoutEffect(() => {
+          globalThis.__farmEffectLog("name " + name);
+        }, [name]);
+        return <span>{name}</span>;
+      }
+      export function Themed() {
+        const theme = useContext(Theme);
+        const [clicks, setClicks] = useState(0);
+        useEffect(() => {
+          globalThis.__farmEffectLog("theme " + theme + " " + clicks);
+        }, [theme, clicks]);
+        return <i onClick={() => setClicks(clicks + 1)}>{theme}</i>;
+      }`;
+    const { compiled, original, names, reasons } = await loadCompiledAndOriginal(fixture);
+    expect(names, reasons.join("\n")).toEqual(
+      expect.arrayContaining(["Counter", "Label", "Themed"]),
+    );
+    const logs: string[][] = [];
+    for (const module of [original, compiled]) {
+      const log: string[] = [];
+      logs.push(log);
+      vi.stubGlobal("__farmEffectLog", (line: string) => log.push(line));
+      const store = module.stock as unknown as Store<{ count: number; name: string }>;
+      const host = document.createElement("div");
+      const root = createRoot(host);
+      roots.push(root);
+      await act(async () =>
+        root.render(
+          <module.Theme.Provider value="dark">
+            <module.Counter />
+            <module.Label />
+            <module.Themed />
+          </module.Theme.Provider>,
+        ),
+      );
+      await act(async () => host.querySelector("button")!.click());
+      await act(async () => {
+        store.name.set("Pears");
+      });
+      await act(async () => host.querySelector("i")!.click());
+      expect(host.textContent).toBe("1Pearsdark");
+      await act(async () => {
+        store.count.set(0);
+        store.name.set("Apples");
+      });
+    }
+    // Each component's effects run in React's order. The compiled runtime runs a component's
+    // passive effects at commit, so their order across sibling components can differ.
+    const byComponent = (log: string[]) => ({
+      counter: log.filter((line) => /^(count|cleanup) /.test(line)),
+      label: log.filter((line) => line.startsWith("name ")),
+      themed: log.filter((line) => line.startsWith("theme ")),
+    });
+    expect(byComponent(logs[0]!)).toEqual({
+      counter: [
+        "count 0 doubled 0",
+        "cleanup 0",
+        "count 1 doubled 2",
+        "cleanup 1",
+        "count 0 doubled 0",
+      ],
+      label: ["name Apples", "name Pears", "name Apples"],
+      themed: ["theme dark 0", "theme dark 1"],
+    });
+    expect(byComponent(logs[1]!)).toEqual(byComponent(logs[0]!));
   });
 
   it("renders object snapshots through React as their type changes", async () => {
