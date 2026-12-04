@@ -1,6 +1,10 @@
 "use client";
 
 import type { FarmClientPlugin, FarmClientPluginErrorEvent } from "@farm.js/core/plugin/client";
+import type { SentryBrowserClientPublic } from "./browser-config.js";
+
+export type { SentryBrowserClientPublic } from "./browser-config.js";
+export { resolveSentryBrowserPublicConfig } from "./browser-config.js";
 
 /** Minimal scope surface used by the client reporter, satisfied by `@sentry/browser`. */
 export interface SentryBrowserScopeLike {
@@ -17,7 +21,10 @@ export interface SentryBrowserSdkLike {
   init?(options: Record<string, unknown>): void;
   /** Returns the active client, or undefined before `init`. */
   getClient?(): unknown;
-  captureException(error: unknown, hint?: { captureContext?: unknown }): string;
+  captureException(
+    error: unknown,
+    hint?: { captureContext?: unknown; mechanism?: { type?: string; handled?: boolean } },
+  ): string;
   withScope?<T>(callback: (scope: SentryBrowserScopeLike) => T): T;
 }
 
@@ -34,7 +41,11 @@ export interface SentryBrowserClientOptions {
    * the application opts in.
    */
   sendDefaultPii?: boolean;
-  /** An SDK module to use instead of importing `@sentry/browser`. */
+  /**
+   * An SDK module to use instead of importing `@sentry/browser`. When the SDK
+   * is already initialized it reports without `browserDsn`; pass `browserDsn`
+   * as well only if the SDK still needs initializing.
+   */
   sdk?: SentryBrowserSdkLike;
   /** Set false to register the hooks but do no reporting. */
   enabled?: boolean;
@@ -46,52 +57,20 @@ export interface SentryBrowserClientOptions {
   sentryOptions?: Record<string, unknown>;
 }
 
-/**
- * JSON-safe public config embedded in the browser bundle by the server
- * plugin. It carries only the browser DSN and scalar options — never the
- * server DSN or any other server value.
- */
-export interface SentryBrowserClientPublic {
-  browserDsn?: string;
-  environment?: string;
-  release?: string;
-  sendDefaultPii?: boolean;
-}
-
 export interface SentryBrowserClientState {
   sdk?: SentryBrowserSdkLike;
   enabled: boolean;
+  /**
+   * Resolves once a background SDK load/init attempt finished; the state is
+   * updated in place. Present only when `setup` started an async load — an
+   * injected SDK needs none, so hydration never waits for a download.
+   */
+  ready?: Promise<void>;
 }
 
 const MISSING_BROWSER_SDK_MESSAGE =
   "@farm.js/sentry needs @sentry/browser for browser reporting. Install it with " +
   "`pnpm add @sentry/browser`, or pass an SDK through the `sdk` option.";
-
-/**
- * Build the public config the server plugin embeds in the browser bundle.
- * Undefined keys are dropped: the client-plugin build rejects `undefined`
- * values in public data, and a missing key must not clobber anything.
- */
-export function resolveSentryBrowserPublicConfig(
-  options: Pick<
-    SentryBrowserClientOptions,
-    "browserDsn" | "environment" | "release" | "sendDefaultPii"
-  >,
-): SentryBrowserClientPublic {
-  const config: SentryBrowserClientPublic = {
-    browserDsn: options.browserDsn,
-    environment: options.environment,
-    release: options.release,
-    sendDefaultPii: options.sendDefaultPii ?? false,
-  };
-
-  // Drop undefined so the config only carries what the application set.
-  for (const key of Object.keys(config) as (keyof SentryBrowserClientPublic)[]) {
-    if (config[key] === undefined) delete config[key];
-  }
-
-  return config;
-}
 
 export function buildSentryBrowserInitOptions(
   options: SentryBrowserClientOptions,
@@ -111,16 +90,20 @@ export function buildSentryBrowserInitOptions(
   return { ...options.sentryOptions, ...explicit };
 }
 
+/**
+ * Resolve the browser SDK. An injected SDK wins; otherwise the literal
+ * `@sentry/browser` import lives in `./browser-sdk`, a module only this
+ * path loads, so `sentryClient({ sdk })` never references the package and
+ * an application that passes its own SDK does not need it installed.
+ */
 export async function resolveSentryBrowserSdk(
   options: SentryBrowserClientOptions,
 ): Promise<SentryBrowserSdkLike | undefined> {
   if (options.sdk) return options.sdk;
 
   try {
-    // The specifier has to be a literal. A variable is invisible to bundlers,
-    // so the dependency is never traced into the browser output and the import
-    // fails at runtime.
-    return (await import("@sentry/browser")) as unknown as SentryBrowserSdkLike;
+    const loader = await import("./browser-sdk.js");
+    return await loader.loadSentryBrowserSdk();
   } catch {
     return undefined;
   }
@@ -152,53 +135,112 @@ export function initSentryBrowserOnce(
   sdk: SentryBrowserSdkLike,
   options: SentryBrowserClientOptions,
 ): boolean {
-  if (!options.browserDsn) return false;
   if (sdk.getClient?.()) return false;
+  if (!options.browserDsn) return false;
   sdk.init?.(buildSentryBrowserInitOptions(options));
   return true;
 }
 
 /**
+ * Start browser reporting without waiting for the SDK download. The returned
+ * state is updated in place once the background load/init attempt finishes;
+ * `ready` resolves then. The `error` hook awaits `ready`, so an error that
+ * happens while the SDK is still downloading is reported once the SDK is
+ * ready — but hydration never waits for the download.
+ *
+ * An injected SDK that is already initialized reports without `browserDsn`.
+ * An injected SDK that is not initialized yet is initialized from
+ * `browserDsn`; without one there is nothing to initialize it with, so
+ * reporting stays disabled.
+ */
+export function startSentryBrowserReporter(
+  options: SentryBrowserClientOptions = {},
+): SentryBrowserClientState {
+  const state: SentryBrowserClientState = { sdk: undefined, enabled: false };
+  if (options.enabled === false) return state;
+
+  if (options.sdk) {
+    if (options.sdk.getClient?.()) {
+      state.sdk = options.sdk;
+      state.enabled = true;
+      return state;
+    }
+    if (!options.browserDsn) return state;
+    try {
+      initSentryBrowserOnce(options.sdk, options);
+    } catch (error) {
+      // Browser startup must not fail because reporting could not start.
+      console.error(
+        "[farm:sentry] failed to initialize browser reporting, continuing without it:",
+        error,
+      );
+      return state;
+    }
+    state.sdk = options.sdk;
+    state.enabled = true;
+    return state;
+  }
+
+  if (!options.browserDsn) return state;
+
+  state.ready = (async () => {
+    try {
+      const sdk = await requireSentryBrowserSdk(options);
+      if (!sdk) return;
+      initSentryBrowserOnce(sdk, options);
+      state.sdk = sdk;
+      state.enabled = true;
+    } catch (error) {
+      // Browser startup must not fail because reporting could not start.
+      console.error(
+        "[farm:sentry] failed to initialize browser reporting, continuing without it:",
+        error,
+      );
+    }
+  })();
+  return state;
+}
+
+/**
  * Resolve the browser SDK and initialize it, unless browser reporting is
- * disabled or no browser DSN was provided. The SDK module is not imported at
- * all without a DSN, so `@sentry/browser` stays out of the browser bundle
- * unless the application opts in.
+ * disabled or no browser DSN was provided. Unlike
+ * `startSentryBrowserReporter`, this awaits the SDK load, so the returned
+ * state is settled. The SDK module is not imported at all without a DSN, so
+ * `@sentry/browser` stays out of the browser bundle unless the application
+ * opts in.
  */
 export async function createSentryBrowserReporter(
   options: SentryBrowserClientOptions = {},
 ): Promise<SentryBrowserClientState> {
-  const disabled: SentryBrowserClientState = { sdk: undefined, enabled: false };
-  if (options.enabled === false) return disabled;
-  if (!options.browserDsn) return disabled;
-
-  try {
-    const sdk = await requireSentryBrowserSdk(options);
-    if (!sdk) return disabled;
-
-    initSentryBrowserOnce(sdk, options);
-    return { sdk, enabled: true };
-  } catch (error) {
-    // Browser startup must not fail because reporting could not start.
-    console.error(
-      "[farm:sentry] failed to initialize browser reporting, continuing without it:",
-      error,
-    );
-    return disabled;
-  }
+  const state = startSentryBrowserReporter(options);
+  await state.ready;
+  return state;
 }
+
+/**
+ * Phases Sentry's own GlobalHandlers already capture. Reporting them here
+ * would either be dropped by Sentry — so `farm.phase` never attaches — or
+ * sent twice, as with non-Error rejections such as `Promise.reject("x")`.
+ * Farm leaves them to Sentry and reports only the errors it catches.
+ */
+const SENTRY_OWNED_PHASES = new Set(["window", "unhandled-rejection"]);
 
 /**
  * Forward one client error event to the browser SDK, tagged with the Farm
  * error phase and the page it happened on. The core client plugin manager
  * already reports each error object once, so no extra dedupe is needed here.
+ * Errors Farm catches are unhandled from the application's point of view,
+ * so they carry an unhandled mechanism.
  */
 export function reportSentryBrowserError(
   state: SentryBrowserClientState,
   event: Pick<FarmClientPluginErrorEvent, "error" | "phase" | "location" | "navigation">,
 ): void {
   if (!state.enabled || !state.sdk) return;
+  if (SENTRY_OWNED_PHASES.has(event.phase)) return;
 
-  const capture = () => state.sdk?.captureException(event.error);
+  const hint = { mechanism: { type: "generic", handled: false } };
+  const capture = () => state.sdk?.captureException(event.error, hint);
 
   if (state.sdk.withScope) {
     state.sdk.withScope((scope) => {
@@ -223,12 +265,10 @@ export function reportSentryBrowserError(
  *
  * ```ts
  * // src/client.ts
- * import { defineClient } from "@farm.js/core/client";
+ * import { defineClient } from "@farm.js/core/client/lifecycle";
  * import { sentryClient } from "@farm.js/sentry/client";
  *
- * export default defineClient(
- *   sentryClient({ browserDsn: import.meta.env.PUBLIC_SENTRY_DSN }),
- * );
+ * export default defineClient(sentryClient({ sdk: Sentry }));
  * ```
  *
  * Prefer the `sentryPlugin` server plugin when only the `browserDsn` option
@@ -239,10 +279,12 @@ export function sentryClient(
   options: SentryBrowserClientOptions = {},
 ): FarmClientPlugin<SentryBrowserClientState, SentryBrowserClientPublic> {
   return {
-    async setup() {
-      return createSentryBrowserReporter(options);
+    setup() {
+      // Start loading the SDK here; hydration must not wait for the download.
+      return startSentryBrowserReporter(options);
     },
-    error(event) {
+    async error(event) {
+      await event.state.ready;
       reportSentryBrowserError(event.state, event);
     },
   };
