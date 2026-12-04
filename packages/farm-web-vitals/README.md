@@ -19,26 +19,40 @@ import { defineConfig } from "@farm.js/core";
 import { webVitals } from "@farm.js/web-vitals";
 
 export default defineConfig({
-  plugins: [webVitals({ endpoint: "/__farm/vitals" })],
+  plugins: [webVitals({ endpoint: "/api/vitals" })],
 });
+```
+
+Receive the reports in an app route. `sendBeacon` posts the JSON body as
+`text/plain`, so read it with `request.text()`:
+
+```ts
+// src/app/api/vitals/route.ts
+export async function POST(request: Request) {
+  const report = JSON.parse(await request.text());
+  console.info("[web-vitals]", report);
+  return new Response(null, { status: 204 });
+}
 ```
 
 ## Options
 
-| Option     | Default | Description                                                                           |
-| ---------- | ------- | ------------------------------------------------------------------------------------- |
-| `endpoint` | —       | Reports are sent with `navigator.sendBeacon` to this URL. Omit it to collect nothing. |
+| Option     | Default | Description                                                                                                                                   |
+| ---------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `endpoint` | —       | Reports are sent with `navigator.sendBeacon` to this URL. Required: without it the plugin registers no client hooks and nothing is collected. |
 
-A batch holds one route's metrics and flushes when the route changes, when a
-navigation starts, and when the page closes. A metric is absent from a batch
-when no entry for it arrived before the flush. With no endpoint configured the
-batch is dropped silently — telemetry never breaks the app.
+A batch holds one route's metrics and flushes when a navigation leaves the
+route, when the page becomes hidden, and when the page closes. A
+`router.refresh()` does not split the page view. A metric is absent from a
+batch when no entry for it arrived before the flush.
 
-- **LCP** — the latest `largest-contentful-paint` `startTime`.
-- **CLS** — summed `layout-shift` values with `hadRecentInput === false`.
-- **INP** — the longest `event`-entry duration among entries with an
-  `interactionId` (the standard max-duration approximation).
-- **TTFB** — `responseStart - startTime` of the navigation entry.
+- **LCP** — the latest `largest-contentful-paint` `startTime` on the page the
+  user first loaded.
+- **CLS** — the largest 5-second session-window sum of `layout-shift` values
+  with `hadRecentInput === false`.
+- **INP** — the longest interaction latency (per interaction the longest
+  `event`-entry duration, then the longest across interactions).
+- **TTFB** — `responseStart - startTime` of the initial navigation entry.
 
 ## `onReport` callback
 
@@ -49,10 +63,12 @@ the app:
 
 ```ts
 // src/client.ts
-import { defineClient } from "@farm.js/core/client";
+import { defineClient } from "@farm.js/core/client/lifecycle";
 import { webVitalsClient } from "@farm.js/web-vitals/client";
 
 export default defineClient(webVitalsClient({ onReport: (report) => console.info(report) }));
 ```
 
 `onReport` takes precedence over the beacon endpoint when both are given.
+With neither an endpoint nor `onReport`, `webVitalsClient()` registers no
+hooks.
