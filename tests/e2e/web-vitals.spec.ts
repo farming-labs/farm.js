@@ -22,6 +22,11 @@ async function clickNav(page: Page, href: string, title: string) {
 test("reports web vitals per route to /api/vitals", async ({ page }) => {
   await page.goto("/");
   await expect.poll(() => page.evaluate(() => !!(window as any).__FARM_SPA_ROUTER__)).toBe(true);
+  // Wait for the first paint before polling the LCP timeline: the home
+  // heading is the largest content on the page, so once it is visible an
+  // LCP entry must exist. (Polling the timeline directly raced a slow
+  // first paint on a cold dev server in CI.)
+  await expect(page.getByRole("heading", { level: 1, name: /Welcome to Farm\.js/ })).toBeVisible();
   // Reports from earlier specs share the dev server's in-memory store.
   const baseline = (await getReports(page)).length;
   const mine = async () => (await getReports(page)).slice(baseline);
