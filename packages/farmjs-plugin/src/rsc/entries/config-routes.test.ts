@@ -4,6 +4,7 @@ import {
   createConfigHeadersMatcher,
   createConfigRedirectMatcher,
   createConfigRewriteMatcher,
+  createConfigRouteSourceMatcher,
   resolveFarmI18nConfig,
 } from "@farm.js/core/internal/production-runtime";
 import type { EntryContext } from "../types.js";
@@ -32,12 +33,33 @@ const configRoutes: NonNullable<EntryContext["configRoutes"]> = {
   headers: [{ source: "/static", headers: [{ key: "x-config", value: "on" }] }],
 };
 
+const conditionalConfigRoutes: NonNullable<EntryContext["configRoutes"]> = {
+  redirects: [
+    {
+      source: "/beta",
+      destination: "/beta-on",
+      has: [{ type: "cookie", key: "beta", value: "on" }],
+    },
+    { source: "/beta", destination: "/beta-off", missing: [{ type: "cookie", key: "beta" }] },
+    {
+      source: "/go",
+      destination: "/go-header",
+      has: [{ type: "header", key: "x-beta", value: "yes" }],
+    },
+    { source: "/go", destination: "/go-default" },
+  ],
+  rewrites: [
+    { source: "/docs", destination: "/api/v2", has: [{ type: "query", key: "v", value: "2" }] },
+  ],
+  headers: [{ source: "/static", headers: [{ key: "x-config", value: "on" }] }],
+};
+
 /**
  * The generated config-route runtime of an app with basePath "/console", run with core's
  * matchers, where `/console/about` is a page.
  */
-function configRouteRuntime() {
-  const source = generateConfigRoutesRuntime(baseContext, configRoutes, true).replace(
+function configRouteRuntime(routes: NonNullable<EntryContext["configRoutes"]> = configRoutes) {
+  const source = generateConfigRoutesRuntime(baseContext, routes, true).replace(
     /import \{[^}]*\} from '@farm\.js\/core\/internal\/production-runtime';/,
     "",
   );
@@ -47,6 +69,7 @@ function configRouteRuntime() {
     "createConfigRedirectMatcher",
     "createConfigRewriteMatcher",
     "createConfigHeadersMatcher",
+    "createConfigRouteSourceMatcher",
     "applyConfigResponseHeaders",
     "fetchFarmExternalRewrite",
     "farmRouteI18n",
@@ -64,6 +87,7 @@ function configRouteRuntime() {
     createConfigRedirectMatcher,
     createConfigRewriteMatcher,
     createConfigHeadersMatcher,
+    createConfigRouteSourceMatcher,
     applyConfigResponseHeaders,
     async (request: Request) => new Response(`proxied ${request.url}`),
     resolveFarmI18nConfig(false, { basePath: "/console" }),
@@ -152,6 +176,67 @@ describe("RSC config redirects, rewrites and headers", () => {
     expect(farmConfigRouteMayHandlePath("/console/static")).toBe(true);
     expect(farmConfigRouteMayHandlePath("/console/old")).toBe(true);
     expect(farmConfigRouteMayHandlePath("/console/alias")).toBe(true);
+    expect(farmConfigRouteMayHandlePath("/console/prerendered")).toBe(false);
+  });
+
+  it("apply has/missing conditions from the request headers", async () => {
+    const { resolveFarmConfigRoute } = configRouteRuntime(conditionalConfigRoutes);
+
+    // Without the cookie the conditional rule is skipped for the fallback.
+    const betaOff = (await resolveFarmConfigRoute(
+      new Request("https://farm.test/console/beta"),
+      false,
+    )) as Response;
+    expect(betaOff.status).toBe(307);
+    expect(betaOff.headers.get("location")).toBe("/console/beta-off");
+
+    const betaOn = (await resolveFarmConfigRoute(
+      new Request("https://farm.test/console/beta", { headers: { cookie: "beta=on" } }),
+      false,
+    )) as Response;
+    expect(betaOn.headers.get("location")).toBe("/console/beta-on");
+
+    // A cookie with another value matches neither rule.
+    expect(
+      await resolveFarmConfigRoute(
+        new Request("https://farm.test/console/beta", { headers: { cookie: "beta=off" } }),
+        false,
+      ),
+    ).toBeNull();
+
+    // A header-gated redirect falls through to the unconditional rule.
+    const goDefault = (await resolveFarmConfigRoute(
+      new Request("https://farm.test/console/go"),
+      false,
+    )) as Response;
+    expect(goDefault.headers.get("location")).toBe("/console/go-default");
+
+    const goHeader = (await resolveFarmConfigRoute(
+      new Request("https://farm.test/console/go", { headers: { "x-beta": "yes" } }),
+      false,
+    )) as Response;
+    expect(goHeader.headers.get("location")).toBe("/console/go-header");
+
+    // A query-gated rewrite applies only with ?v=2.
+    const docs = (await resolveFarmConfigRoute(
+      new Request("https://farm.test/console/docs?v=2"),
+      false,
+    )) as Request;
+    expect(docs).toBeInstanceOf(Request);
+    expect(docs.url).toBe("https://farm.test/api/v2?v=2");
+    expect(
+      await resolveFarmConfigRoute(new Request("https://farm.test/console/docs?v=1"), false),
+    ).toBeNull();
+  });
+
+  it("keep a page behind a conditional rule from prerendering", () => {
+    const { farmConfigRouteMayHandlePath } = configRouteRuntime(conditionalConfigRoutes);
+    // No request headers exist at prerender time, so a condition-evaluating
+    // check would say no rule may handle these paths. The source alone
+    // decides: the rule may apply to some requests.
+    expect(farmConfigRouteMayHandlePath("/console/beta")).toBe(true);
+    expect(farmConfigRouteMayHandlePath("/console/go")).toBe(true);
+    expect(farmConfigRouteMayHandlePath("/console/docs")).toBe(true);
     expect(farmConfigRouteMayHandlePath("/console/prerendered")).toBe(false);
   });
 });

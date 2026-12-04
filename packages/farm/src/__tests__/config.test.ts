@@ -1017,6 +1017,113 @@ describe("resolveConfig", () => {
     ]);
   });
 
+  it("rejects malformed has/missing conditions in redirects and rewrites", async () => {
+    await expect(
+      resolveConfig(
+        {
+          redirects: [
+            {
+              source: "/old",
+              destination: "/new",
+              has: [{ type: "cookie", key: "beta", value: "([" }],
+            },
+          ],
+        },
+        "production",
+      ),
+    ).rejects.toThrow('redirects[0].has[0].value "([" is not a valid regular expression');
+
+    await expect(
+      resolveConfig(
+        {
+          redirects: [{ source: "/old", destination: "/new", has: [{ type: "host" }] }],
+        },
+        "production",
+      ),
+    ).rejects.toThrow('redirects[0].has[0].value is required for a "host" condition');
+
+    await expect(
+      resolveConfig(
+        {
+          rewrites: [
+            {
+              source: "/old",
+              destination: "/new",
+              missing: [{ type: "header", key: "" }],
+            },
+          ],
+        },
+        "production",
+      ),
+    ).rejects.toThrow("rewrites[0].missing[0].key must be a non-empty string");
+
+    // Headers.get throws on an invalid name, so this would fail every request
+    // the rule's source matches instead of failing the build.
+    await expect(
+      resolveConfig(
+        {
+          rewrites: [
+            {
+              source: "/old",
+              destination: "/new",
+              has: [{ type: "header", key: "x bad" }],
+            },
+          ],
+        },
+        "production",
+      ),
+    ).rejects.toThrow('rewrites[0].has[0].key "x bad" is not a valid HTTP header name');
+
+    await expect(
+      resolveConfig(
+        {
+          redirects: [
+            {
+              source: "/old",
+              destination: "/new",
+              has: { type: "cookie", key: "beta" },
+            },
+          ],
+        },
+        "production",
+      ),
+    ).rejects.toThrow("redirects[0].has must be an array");
+
+    const config = await resolveConfig(
+      {
+        redirects: [
+          {
+            source: "/old",
+            destination: "/new",
+            has: [{ type: "cookie", key: "beta", value: "^on$" }],
+          },
+        ],
+        rewrites: [
+          {
+            source: "/docs",
+            destination: "/api/docs",
+            missing: [{ type: "query", key: "preview" }],
+          },
+        ],
+      },
+      "production",
+    );
+    expect(await config.redirects()).toEqual([
+      {
+        source: "/old",
+        destination: "/new",
+        has: [{ type: "cookie", key: "beta", value: "^on$" }],
+      },
+    ]);
+    expect(await config.rewrites()).toEqual([
+      {
+        source: "/docs",
+        destination: "/api/docs",
+        missing: [{ type: "query", key: "preview" }],
+      },
+    ]);
+  });
+
   it("applies security.csp after ordinary and route-rule headers", async () => {
     const config = await resolveConfig(
       {
