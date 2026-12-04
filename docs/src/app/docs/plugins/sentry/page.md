@@ -116,7 +116,7 @@ The `sdk` option accepts the module's structural API, not a separately construct
 | `sdk`              | `@sentry/node`       | Compatible SDK module to use instead of importing `@sentry/node`.             |
 | `flushOnResponse`  | `false`              | Flush after successful and failed requests for serverless deployments.        |
 | `flushTimeoutMs`   | `2000`               | Maximum time allowed for each flush.                                          |
-| `sourceMaps`       | `false`              | Generate production source maps. This does not upload them.                  |
+| `sourceMaps`       | `false`              | Generate production source maps. This does not upload them.                   |
 | `sentryOptions`    | `{}`                 | Extra `Sentry.init` options such as `beforeSend`, `ignoreErrors`, or `debug`. |
 
 `sendDefaultPii` remains disabled by default because error events can contain request headers and user information.
