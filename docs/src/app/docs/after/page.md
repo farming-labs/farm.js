@@ -71,13 +71,15 @@ The same API works in layouts, request middleware, server functions, and form ac
 
 - `after(callback)` returns `void`; Farm.js owns when the callback starts.
 - Callbacks start after the response finishes. For streaming responses, that means after the complete body is sent or the stream closes.
+- Callbacks also wait for the request's handlers to return or throw. If the client disconnects while a handler is still running, Farm.js keeps the queue open, so an `after()` call the handler makes after the disconnect is still queued and runs.
 - Callbacks run one at a time in registration order.
 - A callback may call `after()` again. The nested callback joins the end of the current queue.
+- Once the queue has finished, `after()` throws. Work that a callback starts without awaiting can outlive the queue, so it should not call `after()`.
 - A callback error is logged, does not change the response, and does not prevent later callbacks from running.
 - Request-local async context active at registration is preserved for the callback.
 - Calling `after()` outside an active server request throws a clear runtime error.
 
-On serverless adapters, Farm.js registers the queue with the provider's `waitUntil` lifecycle. On a Node server, Farm.js uses the response `finish` and `close` events. This keeps supported invocations alive without making the browser wait for the callback.
+On serverless adapters, Farm.js registers the queue with the provider's `waitUntil` lifecycle. On a Node server, Farm.js uses the response `finish` and `close` events, and a client disconnect counts as `close`. This keeps supported invocations alive without making the browser wait for the callback.
 If the Node response has already ended or been destroyed when Farm.js's middleware starts, Farm.js
 still completes the queue and removes its response listeners without waiting for another event.
 
