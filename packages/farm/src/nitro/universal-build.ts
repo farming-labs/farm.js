@@ -218,7 +218,7 @@ import {
   FARM_CLIENT_MODULE_PRELOADS_PLACEHOLDER,
   readFarmClientModulePreloads,
 } from "./client-module-preloads";
-import { createFarmRouter } from "../router";
+import { createFarmRouter, matchFarmRoute } from "../router";
 import {
   createFarmClientRouteTable,
   FARM_CLIENT_ROUTE_TABLE_MODULE,
@@ -15359,17 +15359,25 @@ async function buildNitroUniversal(
   // middleware included: the page asked for nothing, so the build doesn't guess.
   const staticPageCandidatePaths: string[] = [];
   const staticPageBypasses: Array<{ pathname: string; reason: string }> = [];
+  // A file can't open as an intercepting slot: the server answers X-Farm-Intercept-From.
+  const interceptionPatterns = Array.from(routeManager.getRouteSlots().values())
+    .filter((slot) => slot.interception)
+    .map((slot) => slot.pattern);
   for (const page of staticPageCandidates) {
     if (prerenderRoutes.includes(page.urlPath)) continue;
-    const reason = getPhysicalPrerenderBypassReason({
-      config,
-      middlewareRoutes: middlewareRoutesWithConfig,
-      routeRuntimeManifest,
-      redirectSources,
-      rewriteSources,
-      pathname: page.urlPath,
-      renderingDecidedByBuild: true,
-    });
+    const reason = interceptionPatterns.some(
+      (pattern) => matchFarmRoute(pattern, page.urlPath) !== null,
+    )
+      ? "an intercepting route opens it"
+      : getPhysicalPrerenderBypassReason({
+          config,
+          middlewareRoutes: middlewareRoutesWithConfig,
+          routeRuntimeManifest,
+          redirectSources,
+          rewriteSources,
+          pathname: page.urlPath,
+          renderingDecidedByBuild: true,
+        });
     if (reason) {
       staticPageBypasses.push({ pathname: page.urlPath, reason });
       continue;
