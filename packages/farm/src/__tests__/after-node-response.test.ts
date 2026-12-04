@@ -266,6 +266,8 @@ it("waits for a downstream Farm middleware that runs after the first one passed 
   });
   response.emit("close");
   await drainMicrotasks();
+  // The downstream handler still awaits confirmOrder, so no callback may have started.
+  expect(events).toEqual([]);
 
   confirmOrder.resolve();
   await downstreamHandled;
