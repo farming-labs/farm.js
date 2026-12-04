@@ -40,7 +40,7 @@
  * ```
  */
 
-export const version = "0.2.3";
+export const version = "0.2.4";
 
 // Note: Import plugins from their respective subpaths:
 // - @farm.js/plugin/rsc
