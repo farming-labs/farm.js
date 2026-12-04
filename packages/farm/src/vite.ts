@@ -2427,6 +2427,10 @@ export function farmPlugin(
       }
       const sourceRoots = getFarmSourceRoots(farmConfig);
       server.watcher.add(sourceRoots.map((source) => path.join(source.root, source.srcDir)));
+      // A layer's config sits at its root, beside the srcDir watched above. Watch the root, not
+      // the config path: chokidar skips a path that does not exist yet, and a layer that starts
+      // without a config can gain one. The app root's watch already covers a layer inside it.
+      server.watcher.add(farmConfig.layers.map((layer) => layer.root));
       if (farmConfig.i18n.enabled) {
         server.watcher.add(
           farmConfig.i18n.locales.map((locale) =>
