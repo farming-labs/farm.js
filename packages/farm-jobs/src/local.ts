@@ -405,7 +405,12 @@ function createLocalRuntime(
 
   type Claim =
     | { kind: "done"; attempt: RunAttempt }
-    | { kind: "claimed"; storage: JobsKeyValueStorage; record: LocalRunRecord };
+    | {
+        kind: "claimed";
+        storage: JobsKeyValueStorage;
+        record: LocalRunRecord;
+        previous: LocalRunRecord;
+      };
 
   /** Takes the lease on run `id` when it is due. Runs inside the run's lock. */
   async function claim(id: string, indexEntry: string | undefined): Promise<Claim> {
@@ -445,6 +450,8 @@ function createLocalRuntime(
       return { kind: "done", attempt: { started: false, outcome: "failed" } };
     }
 
+    // dispose() may have run while this claim awaited storage.
+    if (disposed) return skipped;
     const leaseId = randomHex();
     const leaseUntil = now + leaseMs;
     const leaseKey = indexKey("due", leaseUntil, id);
@@ -462,13 +469,26 @@ function createLocalRuntime(
     // Another instance may have claimed it between our read and write. The last
     // writer keeps the lease; this check makes the loser back off.
     if ((await readRun(storage, id))?.leaseId !== leaseId) return skipped;
-    return { kind: "claimed", storage, record: claimed };
+    return { kind: "claimed", storage, record: claimed, previous: record };
+  }
+
+  /** Hands a claimed run back as it was before the claim. Runs inside the run's lock. */
+  async function releaseClaim(claimed: Extract<Claim, { kind: "claimed" }>) {
+    const { storage, record, previous } = claimed;
+    if ((await readRun(storage, record.id))?.leaseId !== record.leaseId) return;
+    await writeRun(storage, previous);
+    await moveIndex(storage, record, previous.dueKey);
   }
 
   /** Claims run `id`, calls its task outside the lock so cancel stays prompt, and records the result. */
   async function claimAndRun(id: string, indexEntry?: string): Promise<RunAttempt> {
     const claimed = await withLock(`run:${id}`, () => claim(id, indexEntry));
     if (claimed.kind === "done") return claimed.attempt;
+    if (disposed) {
+      // dispose() ran during the claim's writes. Start nothing, and leave the run as it was.
+      await withLock(`run:${id}`, () => releaseClaim(claimed));
+      return { started: false, outcome: "skipped" };
+    }
     const { storage, record } = claimed;
 
     const controller = new AbortController();
