@@ -177,6 +177,7 @@ import type { ProgrammaticClientRoutes } from "../programmatic-routes-client";
 import {
   createFarmDocsLastModifiedManifest,
   FARM_DOCS_LAST_MODIFIED_MANIFEST,
+  type FarmDocsLastModifiedManifest,
 } from "../docs/last-modified";
 import {
   generateFarmDocsSearchClientRuntime,
@@ -16952,6 +16953,16 @@ async function postProcessVercelOutput(
  * Copies each docs root's content, with its "Last updated" manifest, beside a server entry.
  * `log: false` keeps a second copy in the same build from repeating its messages.
  */
+/**
+ * Each build's "Last updated" manifests, by content directory. The prerender server's copy and the
+ * function's take one: a page Git cannot date gets the same build time in both, and Git's history
+ * is read once.
+ */
+const farmDocsBuildLastModified = new WeakMap<
+  ResolvedFarmConfig,
+  Map<string, FarmDocsLastModifiedManifest>
+>();
+
 async function copyFarmDocsContentForVercel(
   config: ResolvedFarmConfig,
   root: string,
@@ -16962,6 +16973,9 @@ async function copyFarmDocsContentForVercel(
   if (!config.docs?.enabled) return;
   // Nitro v3 emits the SSR entry at the function root. Its docs lookup searches
   // beside the entry and its ancestors, not the old chunks/nitro directory.
+  let manifests = farmDocsBuildLastModified.get(config);
+  if (!manifests) farmDocsBuildLastModified.set(config, (manifests = new Map()));
+  const copyOptions = { ...options, manifests };
   const [mainRoot, ...extraRoots] = getFarmDocsRoots(config.docs);
   await copyFarmDocsRootContent(
     mainRoot!,
@@ -16969,7 +16983,7 @@ async function copyFarmDocsContentForVercel(
     config.srcDir,
     path.join(nitroFuncDir, "farm-docs-content"),
     fs,
-    options,
+    copyOptions,
   );
   const bundledRootPaths = getFarmDocsBundledRootPaths(config.docs, root, config.srcDir);
   for (const [index, docsRoot] of extraRoots.entries()) {
@@ -16981,7 +16995,7 @@ async function copyFarmDocsContentForVercel(
       config.srcDir,
       path.join(bundledRootDir, ...bundledRootPaths[index]!.split("/")),
       fs,
-      options,
+      copyOptions,
     );
   }
 }
@@ -16992,14 +17006,19 @@ async function copyFarmDocsRootContent(
   srcDir: string | undefined,
   bundledContentDir: string,
   fs: typeof import("fs/promises"),
-  { log = true }: { log?: boolean } = {},
+  {
+    log = true,
+    manifests,
+  }: { log?: boolean; manifests?: Map<string, FarmDocsLastModifiedManifest> } = {},
 ) {
   const docsContentDir = resolveBuildDocsContentDir(docs, root, srcDir);
   if (!docsContentDir) return;
 
-  const lastModifiedManifest = createFarmDocsLastModifiedManifest(docsContentDir, {
-    fallback: "now",
-  });
+  let lastModifiedManifest = manifests?.get(docsContentDir);
+  if (!lastModifiedManifest) {
+    lastModifiedManifest = createFarmDocsLastModifiedManifest(docsContentDir, { fallback: "now" });
+    manifests?.set(docsContentDir, lastModifiedManifest);
+  }
   const undatedPages = lastModifiedManifest.unknown?.length ?? 0;
   if (log && undatedPages > 0) {
     logger.warn(
