@@ -13,7 +13,8 @@ import {
   mergeScheduledTasks,
   prepareFarmCronForNitro,
 } from "../cron";
-import { routeRulesToNitroRouteRules } from "../route-rules";
+import { routeRulesToNitroRouteRules, varyFarmNitroCacheRules } from "../route-rules";
+import { collectFarmRouteConditionCacheKeys } from "../plugins/route-conditions";
 import { resolveFarmAPIServerBasePath } from "../api/server-path";
 
 /**
@@ -560,7 +561,13 @@ export default defineEventHandler(async (event: H3Event) => {
       "/**": {
         prerender: false,
       },
-      ...routeRulesToNitroRouteRules(config.routeRules),
+      // A cached path a conditional redirect or rewrite answers must vary on
+      // what the rule reads, or Nitro strips it before the handler runs and
+      // caches the wrong answer for everyone (see route-rules.ts).
+      ...varyFarmNitroCacheRules(
+        routeRulesToNitroRouteRules(config.routeRules),
+        collectFarmRouteConditionCacheKeys(await config.redirects(), await config.rewrites()),
+      ),
     },
 
     // // Exclude certain directories from scanning
