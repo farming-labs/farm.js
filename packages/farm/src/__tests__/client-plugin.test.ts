@@ -379,4 +379,29 @@ describe("client plugin lifecycle", () => {
     await manager.reportError(new Error("Closed runtime"), "window");
     expect(error).toHaveBeenCalledTimes(2);
   });
+
+  it("carries refresh and viewTransition from beginNavigation onto the session", async () => {
+    const manager = createManager([]);
+    await manager.start();
+
+    const refresh = await manager.beginNavigation({
+      to: "/products",
+      action: "replace",
+      refresh: true,
+    });
+    expect(refresh.refresh).toBe(true);
+    expect(refresh.viewTransition).toBeUndefined();
+
+    const viewTransition = await manager.beginNavigation({
+      to: "/gallery",
+      action: "push",
+      viewTransition: "auto",
+    });
+    expect(viewTransition.refresh).toBeUndefined();
+    expect(viewTransition.viewTransition).toBe("auto");
+    // The new navigation supersedes the refresh: its signal aborts.
+    expect(refresh.signal.aborted).toBe(true);
+
+    await manager.close("manual");
+  });
 });

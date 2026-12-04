@@ -1,5 +1,6 @@
-// Serves a copy of a renderer example with prefetch() and scrollRestoration() registered and two
-// pages to navigate between, for tests/e2e-renderer-plugins. Like the DevTools compatibility test,
+// Serves a copy of a renderer example with prefetch(), scrollRestoration() and
+// viewTransitions() registered and two pages to navigate between, for
+// tests/e2e-renderer-plugins. Like the DevTools compatibility test,
 // the copy reuses the example's installed dependencies and leaves the example untouched.
 //
 //   node tests/e2e-renderer-plugins/serve.mjs <leaf|preact|solid|vue|svelte> <dev|production> <port>
@@ -36,10 +37,15 @@ const example = path.join(workspace, "examples", EXAMPLES[renderer]);
 
 // A long page with an intent link below the fold and a viewport link further down, and a short
 // page to navigate to. Plain anchors: the plugins exist for links that are not core `Link`s.
+// The view-transition link carries core's per-navigation `viewTransition` option, so the test
+// can prove the plugin and core do not start two transitions for one navigation; the hash link
+// cancels an in-flight navigation.
 const LONG_PAGE = `<main>
   <h1 id="probe-title">Plugin probe</h1>
   <div style="height: 3000px"></div>
   <a id="probe-link" href="/plugin-probe/target">Go to target</a>
+  <a id="probe-vt-link" data-view-transition="true" href="/plugin-probe/target">Go with core view transition</a>
+  <a id="probe-hash-link" href="#probe-title">Same-page hash link</a>
   <div style="height: 1500px"></div>
   <a id="probe-viewport" data-farm-prefetch="viewport" href="/plugin-probe/target?via=viewport">Viewport link</a>
 </main>
@@ -89,7 +95,7 @@ async function createApp(root) {
     await mkdir(path.dirname(target), { recursive: true });
     await link(await realpath(path.join(example, "node_modules", name)), target);
   }
-  for (const name of ["prefetch", "scroll-restoration"]) {
+  for (const name of ["prefetch", "scroll-restoration", "view-transitions"]) {
     const target = path.join(root, "node_modules", "@farm.js", name);
     await mkdir(path.dirname(target), { recursive: true });
     await link(path.join(workspace, "packages", `farm-${name}`), target);
@@ -100,13 +106,14 @@ async function createApp(root) {
     path.join(root, "farm.config.ts"),
     `import { prefetch } from "@farm.js/prefetch";
 import { scrollRestoration } from "@farm.js/scroll-restoration";
+import { viewTransitions } from "@farm.js/view-transitions";
 import config from "./farm.example.config";
 
-// The example's config with both plugins. Its packages link into the workspace, which Vite only
+// The example's config with all three plugins. Its packages link into the workspace, which Vite only
 // serves from outside the copy when allowed.
 export default {
   ...config,
-  plugins: [...(config.plugins ?? []), prefetch(), scrollRestoration()],
+  plugins: [...(config.plugins ?? []), prefetch(), scrollRestoration(), viewTransitions()],
   vite: {
     ...config.vite,
     server: {

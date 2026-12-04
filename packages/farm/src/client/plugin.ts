@@ -79,6 +79,20 @@ export interface FarmClientNavigationSession {
     pattern?: string | null;
     params?: Record<string, string>;
   };
+  /**
+   * A refresh of the page on screen (`router.refresh()`, or the refresh
+   * after a server action): the URL does not change, only its data is
+   * re-fetched. Plugins that animate page changes (view transitions) skip
+   * these; the page animating into itself is never what the user asked for.
+   */
+  refresh?: boolean;
+  /**
+   * The per-navigation view-transition mode the navigation was started
+   * with (`Link` / `navigateTo` `viewTransition`): core already wraps the
+   * commit in `document.startViewTransition` for these, so a plugin must
+   * not start a second transition for the same navigation.
+   */
+  viewTransition?: boolean | "auto";
 }
 
 export interface FarmClientNavigationEvent<TState = unknown, TPublic = undefined>
@@ -314,6 +328,8 @@ export class FarmClientPluginManager {
     to: string | URL | FarmClientLocation;
     action: FarmClientNavigationAction;
     route?: FarmClientNavigationSession["route"];
+    refresh?: boolean;
+    viewTransition?: boolean | "auto";
   }): Promise<FarmClientNavigationSession> {
     await this.start();
     this.currentNavigation?.controller.abort("superseded");
@@ -330,6 +346,8 @@ export class FarmClientPluginManager {
       signal: controller.signal,
       startedAt: now(),
       route: input.route,
+      refresh: input.refresh,
+      viewTransition: input.viewTransition,
     };
 
     this.currentNavigation = { controller, session };

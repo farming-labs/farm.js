@@ -1,8 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// @farm.js/prefetch and @farm.js/scroll-restoration on each renderer example, in development and
-// as a production build. tests/e2e-renderer-plugins/serve.mjs serves a copy of the example with
-// both plugins registered.
+// @farm.js/prefetch, @farm.js/scroll-restoration and @farm.js/view-transitions on each
+// renderer example, in development and as a production build.
+// tests/e2e-renderer-plugins/serve.mjs serves a copy of the example with all three plugins
+// registered.
 const apps = (["leaf", "preact", "solid", "vue", "svelte"] as const).flatMap((renderer, index) =>
   (["dev", "production"] as const).map((server, offset) => ({
     renderer,
