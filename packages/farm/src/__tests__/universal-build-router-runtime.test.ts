@@ -10,14 +10,19 @@ import {
 import { createFarmRouter } from "../router";
 import {
   generateClientPageDirectorySource,
-  generateConfigRouteConditionsSource,
   generateConfiguredResponseHeadersRuntimeSource,
   generateRedirectInterpolationSource,
   generateRuntimePathMatcherSource,
   generateUniversalRouterStateRuntime,
   generateUniversalRouterStateProperties,
 } from "../nitro/universal-build";
-import { matchesFarmRouteConditions, type FarmRouteCondition } from "../plugins/route-conditions";
+import {
+  collectFarmRouteConditionCacheKeys,
+  compileFarmRouteConditions,
+  matchesFarmRouteConditions,
+  type FarmRouteCondition,
+} from "../plugins/route-conditions";
+import { varyFarmNitroCacheRules } from "../route-rules";
 import {
   compileConfigRoutePattern,
   interpolateConfigRouteDestination,
@@ -1079,21 +1084,11 @@ describe("generateRedirectInterpolationSource", () => {
   }
 });
 
-describe("generateConfigRouteConditionsSource", () => {
-  // The production condition evaluator must agree with the development path
-  // (plugins/route-conditions.ts) exactly: the same has/missing semantics run
-  // in the dev plugins and in the generated Nitro entry.
-  const prod = new Function(
-    `${generateConfigRouteConditionsSource()}; return { matchesFarmRouteConditions };`,
-  )() as {
-    matchesFarmRouteConditions: (
-      has: FarmRouteCondition[] | undefined,
-      missing: FarmRouteCondition[] | undefined,
-      url: URL,
-      headers?: Headers,
-    ) => boolean;
-  };
-
+describe("matchesFarmRouteConditions in the generated Nitro entry", () => {
+  // The generated entry no longer embeds a JS copy of the evaluator: it
+  // imports this same function from @farm.js/core/internal/production-runtime
+  // and compiles each value once at startup. These cases pin the semantics
+  // the entry relies on, including the anchored ^(?:value)$ matching.
   const cases: Array<{
     label: string;
     expected: boolean;
@@ -1122,6 +1117,13 @@ describe("generateConfigRouteConditionsSource", () => {
       has: [{ type: "cookie", key: "beta", value: "^on$" }],
       url: "https://farm.test/beta",
       headers: { cookie: "beta=on-2" },
+    },
+    {
+      label: "anchored value does not match a longer value",
+      expected: false,
+      has: [{ type: "cookie", key: "beta", value: "on" }],
+      url: "https://farm.test/beta",
+      headers: { cookie: "beta=none" },
     },
     {
       label: "percent-encoded cookie value",
@@ -1169,6 +1171,12 @@ describe("generateConfigRouteConditionsSource", () => {
       url: "https://EU.farm.test/home",
     },
     {
+      label: "host value matches case-insensitively without anchors",
+      expected: true,
+      has: [{ type: "host", value: "eu\\.farm\\.test" }],
+      url: "https://EU.farm.test/home",
+    },
+    {
       label: "missing cookie blocks the rule",
       expected: false,
       missing: [{ type: "cookie", key: "beta" }],
@@ -1197,14 +1205,97 @@ describe("generateConfigRouteConditionsSource", () => {
   ];
 
   for (const { label, expected, has, missing, url, headers } of cases) {
-    it(`evaluates ${label} in parity with development`, () => {
-      const requestUrl = new URL(url);
-      const requestHeaders = headers ? new Headers(headers) : undefined;
-      const production = prod.matchesFarmRouteConditions(has, missing, requestUrl, requestHeaders);
-      expect(production).toBe(expected);
-      expect(production).toBe(matchesFarmRouteConditions(has, missing, requestUrl, requestHeaders));
+    it(`evaluates ${label}`, () => {
+      expect(
+        matchesFarmRouteConditions(
+          compileFarmRouteConditions(has),
+          compileFarmRouteConditions(missing),
+          new URL(url),
+          new Headers(headers ?? {}),
+        ),
+      ).toBe(expected);
     });
   }
+
+  it("compiles each value once, as an anchored pattern", () => {
+    const compiled = compileFarmRouteConditions([
+      { type: "cookie", key: "beta", value: "on" },
+      { type: "host", value: "eu\\.farm\\.test" },
+      { type: "query", key: "v" },
+    ]);
+    expect(compiled[0].pattern?.source).toBe("^(?:on)$");
+    expect(compiled[0].pattern?.flags).toBe("");
+    expect(compiled[1].pattern?.source).toBe("^(?:eu\\.farm\\.test)$");
+    expect(compiled[1].pattern?.flags).toBe("i");
+    expect(compiled[2].pattern).toBeUndefined();
+  });
+});
+
+describe("conditional route rules and Nitro cache rules", () => {
+  it("collects the cache keys a conditional rule depends on", () => {
+    expect(
+      collectFarmRouteConditionCacheKeys(
+        [
+          {
+            source: "/beta",
+            destination: "/beta-on",
+            has: [
+              { type: "cookie", key: "beta", value: "on" },
+              { type: "header", key: "X-Beta" },
+            ],
+            missing: [{ type: "query", key: "preview" }],
+          },
+          { source: "/home", destination: "/home-eu", has: [{ type: "host", value: "eu" }] },
+        ],
+        [
+          {
+            source: "/docs",
+            destination: "/api/v2",
+            has: [{ type: "query", key: "v", value: "2" }],
+          },
+        ],
+      ),
+    ).toEqual({
+      varies: ["x-beta"],
+      allowCookies: ["beta"],
+      allowQuery: ["preview", "v"],
+    });
+    expect(collectFarmRouteConditionCacheKeys([], [])).toEqual({
+      varies: [],
+      allowCookies: [],
+      allowQuery: [],
+    });
+  });
+
+  it("varies a cached rule on the condition names, and leaves the rest alone", () => {
+    const rules = {
+      "/beta": { swr: 60 },
+      "/docs": { cache: { maxAge: 60, varies: ["accept"] } },
+      "/plain": { swr: 60, cache: false },
+      "/static": { headers: { "x-a": "b" } },
+    };
+    const varied = varyFarmNitroCacheRules(rules, {
+      varies: ["x-beta"],
+      allowCookies: ["beta"],
+      allowQuery: ["v"],
+    });
+    expect(varied["/beta"].cache).toEqual({
+      varies: ["x-beta"],
+      allowCookies: ["beta"],
+      allowQuery: ["v"],
+    });
+    expect(varied["/docs"].cache).toEqual({
+      maxAge: 60,
+      varies: ["accept", "x-beta"],
+      allowCookies: ["beta"],
+      allowQuery: ["v"],
+    });
+    // A rule with caching disabled, and one without caching, are untouched.
+    expect(varied["/plain"]).toEqual({ swr: 60, cache: false });
+    expect(varied["/static"]).toEqual({ headers: { "x-a": "b" } });
+    // Nothing to vary: the same rules object, unchanged.
+    expect(varyFarmNitroCacheRules(rules, {})).toBe(rules);
+  });
 });
 
 describe("toBakedMarkdownSourcePath", () => {
