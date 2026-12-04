@@ -14,6 +14,7 @@ import {
   releasePreviewPost,
   rendererPost,
   serverFnToolsPost,
+  whyFarmPost,
 } from "../../lib/blog";
 
 /**
@@ -30,6 +31,23 @@ export interface PostArt {
 }
 
 export const POST_ART: Record<string, PostArt> = {
+  [whyFarmPost.href]: {
+    heading: (
+      <>
+        Why build on Farm.js. <span>One app for people and their agents.</span>
+      </>
+    ),
+    header: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="one-app" />
+      </div>
+    ),
+    card: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="one-app" />
+      </div>
+    ),
+  },
   [compilersPost.href]: {
     heading: (
       <>

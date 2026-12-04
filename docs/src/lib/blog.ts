@@ -343,10 +343,35 @@ export const compilersSections = [
   ["try-it", "Try it"],
 ] as const satisfies BlogSections;
 
+export const whyFarmPost: BlogPost = {
+  href: "/blog/why-farmjs",
+  title: "Why build on Farm.js. One app for people and their agents.",
+  description:
+    "Your app has a new kind of user. Farm.js gives people, agents, and native screens the same routes, server functions, auth, and deploy, and it stays fast where you wait.",
+  ...AUTHOR,
+  date: "Dec 2026",
+  dateTime: "2026-12-03",
+  category: "Essay",
+};
+
+export const whyFarmSections = [
+  ["the-short-version", "The short version"],
+  ["your-agent-ships-with-your-app", "Your agent ships with your app"],
+  ["every-page-answers-agents", "Every page answers agents"],
+  ["fast-where-you-wait", "Fast where you wait"],
+  ["less-javascript-in-the-browser", "Less JavaScript"],
+  ["your-renderer-your-language", "Renderer and language"],
+  ["web-desktop-and-mobile", "Web, desktop, and mobile"],
+  ["deploy-where-you-already-are", "Deployment"],
+  ["built-carefully-shipped-fast", "Built carefully"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
 /** Every post. The index features the first and lists the rest. */
 // The index features the first entry, so the 0.2 release stays pinned above newer posts.
 export const posts: readonly { post: BlogPost; sections: BlogSections }[] = [
   { post: releasePreviewPost, sections: releasePreviewSections },
+  { post: whyFarmPost, sections: whyFarmSections },
   { post: compilersPost, sections: compilersSections },
   { post: agentWebsitePost, sections: agentWebsiteSections },
   { post: serverFnToolsPost, sections: serverFnToolsSections },

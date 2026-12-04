@@ -38,7 +38,8 @@ export type FigureKind =
   | "durable-refund"
   | "server-fn-tool"
   | "agent-website"
-  | "compiler-swap";
+  | "compiler-swap"
+  | "one-app";
 export type IconKey =
   | "stripe"
   | "cloudflare"
@@ -3648,6 +3649,113 @@ const compilerSwap: FigureSpec = {
   },
 };
 
+/* ---------- why-farmjs post: every caller, one app, any host ---------- */
+
+// The pitch as one picture. A person's Refund button, an agent's refund_order tool call, and a
+// phone's native screen each reach the same app: its routes, server functions, auth check, and
+// agents. That one build then deploys to the host the team already uses.
+const OA_CALLERS: [id: string, icon: IconKey, kicker: string, label: string][] = [
+  ["person", "browser", "Person", "Refund button"],
+  ["agent", "agent", "Agent", "refund_order"],
+  ["phone", "phone", "Phone", "Native screen"],
+];
+// The four first-class targets, then three of Nitro's presets.
+const OA_HOSTS: [host: string, kind: "target" | "preset"][] = [
+  ["Vercel", "target"],
+  ["Cloudflare", "target"],
+  ["Netlify", "target"],
+  ["Node", "target"],
+  ["Bun", "preset"],
+  ["Deno Deploy", "preset"],
+  ["AWS Lambda", "preset"],
+];
+const OA_STAGE = { w: 760, h: 272 };
+const OA_PILL = { w: 220, h: 56 };
+const OA_APP = { x: 260, w: 260 };
+const OA_DEPLOY = { x: 560, w: 200 };
+const oaRungY = (i: number) => 56 + i * 80;
+/** When caller i's call leaves, when the app answers, and when the answer lands. */
+const oaBeats = (i: number) => {
+  const out = 0.3 + i * 0.8;
+  const back = out + PULSE + 0.15;
+  return { out, arrive: out + PULSE, back, landed: back + PULSE };
+};
+const OA_BUILD = oaBeats(OA_CALLERS.length - 1).landed + 0.3;
+const OA_END = OA_BUILD + PULSE + 0.15 * OA_HOSTS.length;
+
+const oneApp: FigureSpec = {
+  duration: OA_END + 0.6,
+  stage: OA_STAGE,
+  label:
+    "A person clicks Refund in the browser, an agent calls the refund_order tool, and a phone opens a native screen. All three reach the same app: its routes in src/app, the refundOrder server function, the withCaller auth check, the MCP tools at /api/mcp, the agents in src/agents with their runs at /api/agent, web and native screens, and a Markdown version of every page. That one build then deploys to a first-class target, Vercel, Cloudflare, Netlify, or Node, or through a Nitro preset to Bun, Deno Deploy, or AWS Lambda",
+  panels: [
+    ...OA_CALLERS.map(([id, icon, kicker, label], i) => ({
+      id,
+      x: 0,
+      y: oaRungY(i) - OA_PILL.h / 2,
+      w: OA_PILL.w,
+      h: OA_PILL.h,
+      flow: true,
+      icon,
+      kicker,
+      label,
+    })),
+    { id: "app", x: OA_APP.x, y: 0, w: OA_APP.w, h: OA_STAGE.h, title: "Your app" },
+    { id: "deploy", x: OA_DEPLOY.x, y: 0, w: OA_DEPLOY.w, h: OA_STAGE.h, title: "Deploy" },
+  ],
+  wires: {
+    ...Object.fromEntries(
+      OA_CALLERS.map(([id], i): [string, [number, number][]] => [
+        id,
+        [
+          [OA_PILL.w, oaRungY(i)],
+          [OA_APP.x, oaRungY(i)],
+        ],
+      ]),
+    ),
+    build: [
+      [OA_APP.x + OA_APP.w, OA_STAGE.h / 2],
+      [OA_DEPLOY.x, OA_STAGE.h / 2],
+    ],
+  },
+  frame: (t) => {
+    const slots: Record<string, string> = {};
+    const wires: Record<string, WireFrame> = {};
+    const states: Record<string, PanelState | undefined> = {};
+    OA_CALLERS.forEach(([id], i) => {
+      const { out, back, landed } = oaBeats(i);
+      slots[id] = step(t, out, landed);
+      states[id] = t < out - 0.3 ? "dim" : busy(t, out, landed);
+      wires[id] = wire(t, Math.max(0.05, out - 0.3), [[out], [back, false]]);
+    });
+    const [person, agent, phone] = OA_CALLERS.map((_, i) => oaBeats(i).arrive);
+    slots.app =
+      pageRow("routes", "src/app", GREY, t, person) +
+      pageRow("functions", "refundOrder", GREEN, t, person + 0.15) +
+      pageRow("auth", "withCaller", GREEN, t, person + 0.3) +
+      pageRow("tools", "/api/mcp", GREEN, t, agent) +
+      pageRow("agents", "src/agents", GREEN, t, agent + 0.15) +
+      pageRow("agent runs", "/api/agent", GREEN, t, agent + 0.3) +
+      pageRow("screens", "web &middot; native", GREEN, t, phone) +
+      pageRow("markdown", "every page", GREEN, t, phone + 0.15);
+    slots["app:meta"] = fade("one codebase", t, person);
+    states.app = hotAfter(
+      t,
+      OA_CALLERS.map((_, i) => oaBeats(i).out),
+    )
+      ? "hot"
+      : undefined;
+    const built = OA_BUILD + PULSE;
+    slots.deploy = OA_HOSTS.map(([host, kind], i) =>
+      pageRow(host, kind, kind === "target" ? GREEN : GREY, t, built + i * 0.15),
+    ).join("");
+    slots["deploy:meta"] = fade("one build", t, built);
+    states.deploy = t < OA_BUILD - 0.3 ? "dim" : hotAfter(t, [OA_BUILD]) ? "hot" : undefined;
+    wires.build = wire(t, OA_BUILD - 0.3, [[OA_BUILD]]);
+    return { slots, wires, states };
+  },
+};
+
 export const FIGURES: Record<FigureKind, FigureSpec> = {
   integration,
   agents,
@@ -3683,6 +3791,7 @@ export const FIGURES: Record<FigureKind, FigureSpec> = {
   "server-fn-tool": serverFnTool,
   "agent-website": agentWebsite,
   "compiler-swap": compilerSwap,
+  "one-app": oneApp,
 };
 
 // Build above request, in the order they happen; the rail is the build mounting the Go handler.
