@@ -14512,6 +14512,7 @@ async function handleFarmFetch(request, context) {${
         return ${hasCompressionRuntime && !hasPluginRuntime ? "context?.routeRuleCache ? response : compressFarmResponse(request, response, getFarmOwnedBufferedHtml(response), farmLazyBufferedHtml.has(response), farmResponseShells.get(response))" : "response"};
       }),
     {
+      request,
       onResponseFinished: typeof context?.onResponseFinished === "function"
         ? context.onResponseFinished
         : undefined,
@@ -15623,7 +15624,9 @@ function createResponseFinishedHook(event) {
   if (!nodeResponse || typeof nodeResponse.once !== 'function') return undefined
 
   return (callback) => {
-    if (nodeResponse.writableEnded || nodeResponse.writableFinished) {
+    // Node emits neither event again for a response that already ended, or whose client
+    // disconnected (destroyed): its 'close' fired while the handler was still running.
+    if (nodeResponse.writableEnded || nodeResponse.writableFinished || nodeResponse.destroyed) {
       queueMicrotask(callback)
       return
     }

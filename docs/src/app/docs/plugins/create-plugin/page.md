@@ -622,7 +622,7 @@ Development hooks are not bundled into the production request lifecycle.
 
 ## Start and close resources
 
-Use `runtime.start` for runtime-only startup and `runtime.close` for plugin cleanup. Long-running Node output completes startup before listening and invokes close after active requests and streams drain.
+Use `runtime.start` for runtime-only startup and `runtime.close` for plugin cleanup. Long-running Node and Bun output completes startup before listening and invokes close after active requests and streams drain, including handlers whose client disconnected, or once `server.gracefulShutdownTimeout` elapses.
 
 ```ts
 export const queuePlugin = definePlugin({
