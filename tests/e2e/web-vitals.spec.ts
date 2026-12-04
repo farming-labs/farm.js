@@ -22,23 +22,28 @@ async function clickNav(page: Page, href: string, title: string) {
 test("reports web vitals per route to /api/vitals", async ({ page }) => {
   await page.goto("/");
   await expect.poll(() => page.evaluate(() => !!(window as any).__FARM_SPA_ROUTER__)).toBe(true);
-  // Wait for the first paint before polling the LCP timeline: the home
-  // heading is the largest content on the page, so once it is visible an
-  // LCP entry must exist. (Polling the timeline directly raced a slow
-  // first paint on a cold dev server in CI.)
+  // Wait for the first paint: the home heading is the largest content on
+  // the page, so once it is visible the first contentful paint has
+  // happened and the plugin's LCP observer has the entry.
   await expect(page.getByRole("heading", { level: 1, name: /Welcome to Farm\.js/ })).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        performance
+          .getEntriesByType("paint")
+          .some((entry) => entry.name === "first-contentful-paint"),
+      ),
+    )
+    .toBe(true);
   // Reports from earlier specs share the dev server's in-memory store.
   const baseline = (await getReports(page)).length;
   const mine = async () => (await getReports(page)).slice(baseline);
 
-  // Wait until the first paint produced an LCP entry.
-  await expect
-    .poll(() =>
-      page.evaluate(() => performance.getEntriesByType("largest-contentful-paint").length),
-    )
-    .toBeGreaterThan(0);
-
   // Hiding the page flushes the initial batch without any navigation.
+  // The batch is the assertion point for LCP: LCP entries are
+  // observer-only (a PerformanceObserver receives them, but
+  // performance.getEntriesByType("largest-contentful-paint") stays empty),
+  // so the flushed report — not the timeline — proves the plugin saw it.
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));
