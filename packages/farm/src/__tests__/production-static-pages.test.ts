@@ -41,6 +41,37 @@ export default async function Greeting() { return <main>locale {await locale()}<
 }`,
   "src/app/account/page.tsx": `import { session } from "../../lib/session";
 export default function Account() { return <main>account {session()}</main>; }`,
+  // A read inside a Suspense boundary, after an await: the shell alone reads nothing.
+  "src/components/late-visitor.tsx": `import { cookies } from "@farm.js/core/headers";
+export default async function LateVisitor() {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  return <p>visitor {(await cookies()).get("session")?.value ?? "guest"}</p>;
+}`,
+  "src/app/streamed-account/page.tsx": `import { Suspense } from "react";
+import LateVisitor from "../../components/late-visitor";
+export default function StreamedAccount() {
+  return <main><Suspense fallback={<p>loading</p>}><LateVisitor /></Suspense></main>;
+}`,
+  // A boundary that reads nothing: written with its content, not its fallback.
+  "src/components/late-total.tsx": `export default async function LateTotal() {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  return <p>total 42</p>;
+}`,
+  "src/app/streamed-report/page.tsx": `import { Suspense } from "react";
+import LateTotal from "../../components/late-total";
+export default function StreamedReport() {
+  return <main><Suspense fallback={<p>loading</p>}><LateTotal /></Suspense></main>;
+}`,
+  // A boundary that fails at build time would leave the file without its content.
+  "src/components/late-failure.tsx": `export default async function LateFailure() {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  throw new Error("report service unreachable");
+}`,
+  "src/app/streamed-broken/page.tsx": `import { Suspense } from "react";
+import LateFailure from "../../components/late-failure";
+export default function StreamedBroken() {
+  return <main><Suspense fallback={<p>loading</p>}><LateFailure /></Suspense></main>;
+}`,
   "src/app/broken/page.tsx": `export default function Broken() { throw new Error("database unreachable"); }`,
   // Middleware may answer for it, so the build never renders it.
   "src/app/dashboard/page.tsx":
@@ -100,8 +131,16 @@ async function buildApp(target: "node-server" | "vercel", staticPages: FarmStati
   };
 }
 
-const written = ["/", "/about", "/blog/a", "/blog/b", "/pinned"];
-const keptOnServer = ["/greeting", "/account", "/broken", "/dashboard", "/live"];
+const written = ["/", "/about", "/blog/a", "/blog/b", "/streamed-report", "/pinned"];
+const keptOnServer = [
+  "/greeting",
+  "/account",
+  "/streamed-account",
+  "/streamed-broken",
+  "/broken",
+  "/dashboard",
+  "/live",
+];
 
 describe("experimental.staticPages", () => {
   it("writes the pages whose render reads no request state, and serves the rest", async () => {
@@ -110,6 +149,9 @@ describe("experimental.staticPages", () => {
     for (const pathname of written) expect(await app.pageFile(pathname), pathname).not.toBeNull();
     for (const pathname of keptOnServer) expect(await app.pageFile(pathname), pathname).toBeNull();
     expect(await app.pageFile("/blog/a")).toContain("post <!-- -->a");
+    const report = await app.pageFile("/streamed-report");
+    expect(report).toContain("<p>total 42</p>");
+    expect(report).not.toContain("loading");
 
     expect(app.info).toContain(
       "↪ Keeping /greeting server-handled (the render read the request's headers or cookies)",
@@ -117,13 +159,18 @@ describe("experimental.staticPages", () => {
     expect(app.info).toContain(
       "↪ Keeping /account server-handled (the render read cookies through a helper, such as an auth or api client)",
     );
-    expect(app.info).toContain("↪ Keeping /dashboard server-handled (app middleware)");
-    expect(app.warn).toContainEqual(
-      expect.stringContaining(
-        "↪ Keeping /broken server-handled: its build-time render answered 500",
-      ),
+    expect(app.info).toContain(
+      "↪ Keeping /streamed-account server-handled (the render read the request's headers or cookies)",
     );
-    expect(app.info).toContainEqual(expect.stringContaining("📄 Prerendered 4 page(s)"));
+    expect(app.info).toContain("↪ Keeping /dashboard server-handled (app middleware)");
+    for (const pathname of ["/broken", "/streamed-broken"]) {
+      expect(app.warn).toContainEqual(
+        expect.stringContaining(
+          `↪ Keeping ${pathname} server-handled: its build-time render answered 500`,
+        ),
+      );
+    }
+    expect(app.info).toContainEqual(expect.stringContaining("📄 Prerendered 5 page(s)"));
 
     const server = await startProductionServer(path.join(app.outputDir, "server"));
     try {
@@ -144,6 +191,9 @@ describe("experimental.staticPages", () => {
       expect(await (await get("/account", { cookie: "session=1" })).text()).toContain(
         "account <!-- -->signed-in",
       );
+      const streamed = await get("/streamed-account", { cookie: "session=alice" });
+      expect(streamed.headers.get("cache-control")).toBe("private, no-store");
+      expect(await streamed.text()).toContain("alice");
       expect(await (await get("/greeting", { "accept-language": "fr" })).text()).toContain(
         "locale <!-- -->fr",
       );
@@ -165,16 +215,19 @@ describe("experimental.staticPages", () => {
     expect(report).toBe(
       [
         'experimental.staticPages ("analyze") wrote no files. With "enabled":',
-        "  4 page(s) would be written as files:",
+        "  5 page(s) would be written as files:",
         "    /",
         "    /about",
         "    /blog/a",
         "    /blog/b",
-        "  4 page(s) would stay server-handled:",
+        "    /streamed-report",
+        "  6 page(s) would stay server-handled:",
         "    /account (the render read cookies through a helper, such as an auth or api client)",
         "    /broken (its build-time render answered 500)",
         "    /dashboard (app middleware)",
         "    /greeting (the render read the request's headers or cookies)",
+        "    /streamed-account (the render read the request's headers or cookies)",
+        "    /streamed-broken (its build-time render answered 500)",
       ].join("\n"),
     );
   });

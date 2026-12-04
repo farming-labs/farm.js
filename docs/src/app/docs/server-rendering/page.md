@@ -120,9 +120,10 @@ The build-time render then decides:
 
 - A render that reads headers or cookies keeps the page on the server. That includes reads in an
   imported helper, an auth helper, the server `api` client and integration clients, which the source
-  check can't see.
-- So does a render that answers an error status, throws, or gets middleware data. A page that throws
-  logs a warning, and the build carries on.
+  check can't see. The build waits for every Suspense boundary, so a read after an `await` inside
+  one counts too.
+- So does a render that answers an error status, throws (in a Suspense boundary too), or gets
+  middleware data. A page that throws logs a warning, and the build carries on.
 - Every other candidate is written and served like a `force-static` page.
 
 ```txt
