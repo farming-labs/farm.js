@@ -285,6 +285,11 @@ export async function createServer(
      * server for such an edit; without it, the server logs that a restart is needed.
      */
     onConfigChange?: (file: string) => void;
+    /**
+     * @internal The config `startDevServer` already loaded and resolved to check a config edit,
+     * so its module and callbacks run once per edit.
+     */
+    preloadedConfig?: PreloadedFarmConfig;
   } = {},
 ) {
   let pluginManager: PluginManager | null = null;
@@ -296,7 +301,9 @@ export async function createServer(
 
     // Load farm.config.ts if it exists
     const mode = process.env.NODE_ENV === "production" ? "production" : "development";
-    const userConfig = await loadConfig(root, undefined, mode);
+    const userConfig = options.preloadedConfig
+      ? options.preloadedConfig.userConfig
+      : await loadConfig(root, undefined, mode);
     checkWebDesktopBlock(userConfig?.desktop);
     // serverComponents: the RSC pipeline serves the app instead of Farm's renderer.
     const rscConfig = userConfig ?? config;
@@ -313,9 +320,11 @@ export async function createServer(
       }
     }
 
-    const resolvedConfig = userConfig
-      ? await resolveConfig(userConfig, mode)
-      : await resolveInlineConfig(config, mode);
+    const resolvedConfig =
+      options.preloadedConfig?.resolvedConfig ??
+      (userConfig
+        ? await resolveConfig(userConfig, mode)
+        : await resolveInlineConfig(config, mode));
     const instrumentationRoot = resolvedConfig.root;
     const instrumentationFile = resolveFarmInstrumentationFile(
       instrumentationRoot,
@@ -618,9 +627,14 @@ export function noticeSchemaChangesInBackground(
   return true;
 }
 
+interface PreloadedFarmConfig {
+  userConfig: Awaited<ReturnType<typeof loadConfig>>;
+  resolvedConfig: Awaited<ReturnType<typeof resolveConfig>>;
+}
+
 type FarmDevServerCreateOptions = Omit<
   NonNullable<Parameters<typeof createServer>[1]>,
-  "port" | "deferSetup" | "onConfigChange"
+  "port" | "deferSetup" | "onConfigChange" | "preloadedConfig"
 >;
 
 /** Options of `startDevServer`. */
@@ -650,10 +664,13 @@ export async function startDevServer(
   if (!restartOnConfigChange) return startDevServerOnce(config, port, createOptions);
 
   const root = config.root || process.cwd();
+  const mode = process.env.NODE_ENV === "production" ? "production" : "development";
   let current: FarmDevServer;
+  // The port the server listens on, kept across a failed restart (an ephemeral `0` included).
+  let listenPort = port;
   let restarting: Promise<void> | null = null;
   let changedAgain: string | null = null;
-  // The text of each config file the last restart loaded. A save that keeps it (an editor that
+  // The text of each config file the running server loaded. A save that keeps it (an editor that
   // writes twice, a watcher that reports one write twice) changes nothing to restart for.
   const loadedSources = new Map<string, string | null>();
   const readSource = (file: string) =>
@@ -684,18 +701,48 @@ export async function startDevServer(
         restarting = null;
       });
   };
-  const start = (listenPort: number | undefined) =>
-    startDevServerOnce(config, listenPort, { ...createOptions, onConfigChange });
+  // What the server loaded, so a first save that changes nothing is recognized too.
+  const recordConfigSources = async (server: FarmDevServer) => {
+    const resolved = (server as { __farmResolvedConfig?: ResolvedFarmConfig }).__farmResolvedConfig;
+    const files = [
+      ...(await fs.promises.readdir(root).catch(() => [] as string[]))
+        .filter((name) => FARM_CONFIG_FILE_NAME.test(name))
+        .map((name) => path.join(root, name)),
+      ...(resolved?.layers ?? []).flatMap((layer) => (layer.configFile ? [layer.configFile] : [])),
+    ];
+    const rootSlug = toPosix(path.resolve(resolved?.root ?? root));
+    for (const file of files) {
+      const key = path.posix.relative(rootSlug, toPosix(path.resolve(file)));
+      loadedSources.set(key, await readSource(key));
+    }
+  };
+  const start = async (preloadedConfig?: PreloadedFarmConfig) => {
+    const server = await startDevServerOnce(config, listenPort, {
+      ...createOptions,
+      onConfigChange,
+      preloadedConfig,
+    });
+    const address = server.httpServer?.address();
+    if (typeof address === "object" && address) listenPort = address.port;
+    await recordConfigSources(server);
+    return server;
+  };
 
-  const restart = async (file: string) => {
-    const mode = process.env.NODE_ENV === "production" ? "production" : "development";
+  const restart = async (file: string): Promise<void> => {
     const source = await readSource(file);
     if (loadedSources.has(file) && loadedSources.get(file) === source) return;
     loadedSources.set(file, source);
+    let preloadedConfig: PreloadedFarmConfig;
     try {
-      // The running server stays up for a config that does not load, as Vite's does.
+      // The running server stays up for a config that does not load, as Vite's does. The new
+      // server takes what this loaded, so the config's module and callbacks run once.
       const userConfig = await loadConfig(root, undefined, mode);
-      if (userConfig) await resolveConfig(userConfig, mode);
+      preloadedConfig = {
+        userConfig,
+        resolvedConfig: userConfig
+          ? await resolveConfig(userConfig, mode)
+          : await resolveInlineConfig(config, mode),
+      };
     } catch (error) {
       logger.error(
         `Farm config changed (${file}) but failed to load, so the dev server keeps the previous config: ${formatRestartError(error)}`,
@@ -703,36 +750,43 @@ export async function startDevServer(
       return;
     }
     logger.info(`Farm config changed (${file}). Restarting the dev server...`);
-    const address = current.httpServer?.address();
-    const listenPort = typeof address === "object" && address ? address.port : port;
     (current as FarmDevServer & { __farmRestarting?: boolean }).__farmRestarting = true;
     await current.close();
     try {
-      current = await start(listenPort);
+      current = await start(preloadedConfig);
     } catch (error) {
       logger.error(
         `The dev server did not restart after a Farm config change: ${formatRestartError(error)}. Fix the error and save the config again.`,
       );
-      await waitForConfigEdit(root);
+      await waitForConfigEdit(path.resolve(root, file));
       loadedSources.delete(file);
       return restart(file);
     }
     onRestart?.(current);
   };
 
-  current = await start(port);
+  current = await start();
   return current;
+}
+
+const FARM_CONFIG_FILE_NAME = /^(?:farm\.)?config\.[cm]?[jt]sx?$/;
+
+function toPosix(file: string): string {
+  return file.replace(/\\/g, "/");
 }
 
 function formatRestartError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Resolves on the next change to a Farm config file in `root`, while no dev server watches it. */
-function waitForConfigEdit(root: string): Promise<void> {
+/**
+ * Resolves on the next change to a Farm config file in `file`'s directory, while no dev server
+ * watches it. The directory, not the file: an editor may replace the file.
+ */
+function waitForConfigEdit(file: string): Promise<void> {
   return new Promise((resolve) => {
-    const watcher = fs.watch(root, (_event, name) => {
-      if (!name || !/^(?:farm\.)?config\.[cm]?[jt]sx?$/.test(String(name))) return;
+    const watcher = fs.watch(path.dirname(file), (_event, name) => {
+      if (!name || !FARM_CONFIG_FILE_NAME.test(String(name))) return;
       watcher.close();
       resolve();
     });

@@ -178,8 +178,10 @@ program
         },
         options.port === undefined ? undefined : parsePortOption(options.port),
         options.host,
-        (next) => {
-          if (scheduler) stopSchedulerWith(next);
+        {
+          onRestart(next) {
+            if (scheduler) stopSchedulerWith(next);
+          },
         },
       );
       if (options.cron) {

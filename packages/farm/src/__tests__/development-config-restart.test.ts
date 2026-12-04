@@ -16,7 +16,10 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup().catch(() => {});
 });
 
-const config = (theme: string) => `export default {
+// Counts how often the config module is evaluated, per project.
+const config = (theme: string) => `const loads = Symbol.for("farm-config-loads:" + process.cwd());
+globalThis[loads] = (globalThis[loads] ?? 0) + 1;
+export default {
   images: { provider: "none" },
   theme: { default: ${JSON.stringify(theme)} },
 };
@@ -73,7 +76,37 @@ async function start(root: string) {
   return { server, port, restarts, theme, editConfig };
 }
 
+const configLoads = () =>
+  (globalThis as Record<symbol, number | undefined>)[
+    Symbol.for(`farm-config-loads:${process.cwd()}`)
+  ] ?? 0;
+
 describe("development server on a Farm config edit", () => {
+  it("ignores a save that leaves the config unchanged, from the first one on", async () => {
+    const root = await createProject();
+    const infos: string[] = [];
+    vi.spyOn(logger, "info").mockImplementation((...args: unknown[]) => {
+      infos.push(args.map(String).join(" "));
+    });
+    const { restarts, theme, editConfig } = await start(root);
+
+    await editConfig(config("dark"));
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(restarts).toHaveLength(0);
+    expect(infos.join("\n")).not.toContain("Restarting the dev server");
+    expect(await theme()).toBe("dark");
+  }, 90_000);
+
+  it("evaluates the edited config once per restart", async () => {
+    const root = await createProject();
+    const { restarts, editConfig } = await start(root);
+    const before = configLoads();
+
+    await editConfig(config("light"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(configLoads() - before).toBe(1);
+  }, 90_000);
+
   it("restarts on the same port and serves the edited config (#3324)", async () => {
     const root = await createProject();
     const { server, port, restarts, theme, editConfig } = await start(root);
