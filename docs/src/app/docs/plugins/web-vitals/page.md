@@ -41,7 +41,12 @@ Receive the reports in an app route. `sendBeacon` posts the JSON body as
 
 ```ts
 export async function POST(request: Request) {
-  const report = JSON.parse(await request.text());
+  let report;
+  try {
+    report = JSON.parse(await request.text());
+  } catch {
+    return new Response("Invalid JSON body", { status: 400 });
+  }
   console.info("[web-vitals]", report);
   return new Response(null, { status: 204 });
 }
@@ -49,7 +54,10 @@ export async function POST(request: Request) {
 
 A batch holds one route's metrics and flushes when a navigation leaves the
 route, when the page becomes hidden, and when the page closes. A
-`router.refresh()` does not split the page view.
+`router.refresh()` does not split the page view. Every report carries the
+`pageViewId` of the page view it belongs to, and values are cumulative for
+that view: a later report with the same id replaces the earlier one, so a
+backend keys on `pageViewId` and keeps the latest report.
 
 ## Options
 
@@ -78,7 +86,11 @@ webVitals({
 - **TTFB** — `responseStart - startTime` of the initial navigation entry.
 - Entries are attributed by when they happened (`startTime` against the
   navigation timeline), not by the URL when the observer callback runs, so a
-  late entry from the previous page still lands in that page's batch.
+  late entry from the previous page folds into that page view's cumulative
+  values instead of opening a second batch.
+- A flush never resets the values: a tab switch, a late entry, or the click
+  that starts a navigation only adds to the same page view. A backend
+  merges reports by `pageViewId` and keeps the latest.
 - A metric is absent from a batch when no entry for it arrived before the flush.
 - With no endpoint configured the plugin registers no client hooks — core
   installs no performance observers and nothing is collected.
