@@ -16,11 +16,12 @@
   },
   "dependencies": {
     "@farm.js/core": "workspace:*",
+    "@farm.js/web-vitals": "workspace:*",
     "@farming-labs/docs": "^0.2.143",
     "@vercel/og": "^1.0.1",
     "better-call": "^1.0.19",
-    "react": "19.2.8",
-    "react-dom": "19.2.8",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "sharp": "^0.35.5",
     "zod": "^4.6.7"
   },
