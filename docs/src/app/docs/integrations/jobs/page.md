@@ -164,7 +164,9 @@ returns what it did: `{ started, completed, failed, retried, expired, removed }`
 | `tickLimit`      | `25`                                   | Most runs one tick starts.                                                                   |
 
 If a claim or retry is interrupted between storage writes, a later tick can recover the schedule
-from the previous due entry. The existing lease and attempt limit still apply.
+from the previous due entry. The existing lease and attempt limit still apply. If a trigger's
+storage write fails, the trigger removes what it already wrote before it answers with the error,
+so retrying it does not run the task twice.
 
 ### What a task receives
 

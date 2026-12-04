@@ -238,6 +238,58 @@ describe("local() jobs runtime", () => {
     expect((await jobsHarness.tick()).body.started).toBe(2);
   });
 
+  it.each([
+    { idempotencyKey: undefined, failingWrite: 1 },
+    { idempotencyKey: undefined, failingWrite: 2 },
+    { idempotencyKey: "order_1", failingWrite: 1 },
+    { idempotencyKey: "order_1", failingWrite: 2 },
+    { idempotencyKey: "order_1", failingWrite: 3 },
+  ])(
+    "leaves nothing behind when write $failingWrite of a trigger fails (idempotencyKey: $idempotencyKey)",
+    async ({ idempotencyKey, failingWrite }) => {
+      const storage = memory();
+      const run = vi.fn(() => "charged");
+      const jobsHarness = harness(defineTasks({ charge: task({ run }) }), { storage });
+      const setItem = storage.setItem.bind(storage);
+      let writes = 0;
+      vi.spyOn(storage, "setItem").mockImplementation(async (key, value, opts) => {
+        writes += 1;
+        if (writes === failingWrite) throw new Error("storage write failed");
+        return setItem(key, value, opts);
+      });
+      const body = idempotencyKey ? { $options: { idempotencyKey } } : {};
+
+      expect((await jobsHarness.trigger("charge", body)).status).toBe(500);
+      expect(await storage.getKeys()).toEqual([]);
+
+      // The caller retries the failed trigger, and the task runs once.
+      expect((await jobsHarness.trigger("charge", body)).status).toBe(200);
+      expect((await jobsHarness.tick()).body).toMatchObject({ started: 1, completed: 1 });
+      expect(run).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("reports a removal that fails while cleaning up a failed trigger", async () => {
+    const storage = memory();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const jobsHarness = harness(defineTasks({ charge: task({ run: () => "charged" }) }), {
+      storage,
+    });
+    const setItem = storage.setItem.bind(storage);
+    vi.spyOn(storage, "setItem").mockImplementation(async (key, value, opts) => {
+      if (key.startsWith("due:")) throw new Error("storage write failed");
+      return setItem(key, value, opts);
+    });
+    vi.spyOn(storage, "removeItem").mockRejectedValue(new Error("storage remove failed"));
+
+    expect((await jobsHarness.trigger("charge", {})).status).toBe(500);
+    expect(consoleError).toHaveBeenCalledWith(
+      "[farm:jobs:local]",
+      expect.stringMatching(/could not be stored, and removing runs:run_[a-f0-9]{32} failed:$/),
+      "storage remove failed",
+    );
+  });
+
   it("cancels a running run, aborts its signal, and keeps it canceled", async () => {
     let release!: () => void;
     let signal: AbortSignal | undefined;

@@ -658,6 +658,38 @@ function createLocalRuntime(
     return { storage, record, dueKey, immediate: runAt <= now };
   }
 
+  /**
+   * Removes what a trigger wrote before one of its writes failed. A run left without its due
+   * entry is never started or collected, and one left startable would run alongside the run a
+   * retry of the failed trigger creates. Best effort: a removal that fails is reported, and the
+   * caller sees the trigger's own error.
+   */
+  async function discardTrigger(
+    storage: JobsKeyValueStorage,
+    record: LocalRunRecord,
+    pointer: string | undefined,
+  ) {
+    const discard = async (key: string, remove: () => Promise<unknown>) => {
+      try {
+        await remove();
+      } catch (error) {
+        context.logger.error(
+          `Run ${record.id} could not be stored, and removing ${key} failed:`,
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    };
+    const dueKey = record.dueKey;
+    if (dueKey) await discard(dueKey, async () => storage.removeItem(dueKey));
+    if (pointer) {
+      await discard(pointer, async () => {
+        // Another instance may have pointed the key at its own run since.
+        if ((await storage.getItem(pointer)) === record.id) await storage.removeItem(pointer);
+      });
+    }
+    await discard(`runs:${record.id}`, async () => storage.removeItem(`runs:${record.id}`));
+  }
+
   async function trigger(
     task: JobsRuntimeTask,
     input: unknown,
@@ -667,9 +699,10 @@ function createLocalRuntime(
     const create = async () => {
       const prepared = await launch(task, input, launchOptions);
       const { storage, record } = prepared;
+      let pointer: string | undefined;
       if (launchOptions.idempotencyKey) {
         const hashed = await sha256Hex(`${task.id}\n${launchOptions.idempotencyKey}`);
-        const pointer = `idem:${hashed}`;
+        pointer = `idem:${hashed}`;
         const existingId = await storage.getItem(pointer);
         if (typeof existingId === "string") {
           const existing = await readRun(storage, existingId);
@@ -678,12 +711,15 @@ function createLocalRuntime(
           }
         }
         record.idempotencyKey = hashed;
+      }
+      try {
         await writeRun(storage, record);
+        if (pointer) await storage.setItem(pointer, record.id);
+        // The due entry makes the run startable, so it is written last.
         await storage.setItem(prepared.dueKey, record.id);
-        await storage.setItem(pointer, record.id);
-      } else {
-        await writeRun(storage, record);
-        await storage.setItem(prepared.dueKey, record.id);
+      } catch (error) {
+        await discardTrigger(storage, record, pointer);
+        throw error;
       }
       return { handleId: record.id, queuedAt: record.queuedAt, immediate: prepared.immediate };
     };
