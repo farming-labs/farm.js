@@ -2096,10 +2096,20 @@ function hasFarmSourceAliasOverride(alias: AliasOptions | undefined): boolean {
   );
 }
 
+/** @internal What the Farm dev server's owner handles for Farm's Vite plugin. */
+export interface FarmDevServerHooks {
+  /**
+   * A Farm config file (`farm.config.*` or a layer's config) changed. Without it, Farm logs that
+   * the dev server needs a restart.
+   */
+  onConfigChange?: (file: string) => void;
+}
+
 export function farmPlugin(
   options: FarmVitePluginOptions = {},
   initialPluginManager?: PluginManager,
   deferredSetup?: FarmDeferredDevSetup,
+  devServer: FarmDevServerHooks = {},
 ): Plugin {
   const rendererDisabled = isFarmRendererDisabled(options.renderer);
   const imageImports = farmImageImportsPlugin();
@@ -2600,11 +2610,14 @@ export function farmPlugin(
             layerConfigFiles.has(normalizedFile) ||
             farmConfig.layers.some((layer) => isFarmConfigFile(file, layer.root));
           if (configChanged) {
-            // Farm resolves its config once when the dev server is created
-            // (#3324), so an edit cannot apply until the server restarts.
-            // Type artifacts still regenerate below; say so explicitly
-            // instead of letting the refresh log imply the change applied.
+            // Farm resolves its config once when the dev server is created (#3324), so an edit
+            // applies only to a new server. `startDevServer` creates one when it owns the
+            // restart; the new server regenerates the type artifacts as it starts.
             const displayPath = path.posix.relative(toPosixPath(farmConfig.root), normalizedFile);
+            if (devServer.onConfigChange) {
+              devServer.onConfigChange(displayPath);
+              return;
+            }
             logger.warn(
               `Farm config changed (${displayPath}). Restart the dev server to apply the change.`,
             );

@@ -280,6 +280,11 @@ export async function createServer(
      * listening; requests that arrive before then wait for it.
      */
     deferSetup?: boolean;
+    /**
+     * @internal A Farm config file changed. `startDevServer` passes it when it restarts the
+     * server for such an edit; without it, the server logs that a restart is needed.
+     */
+    onConfigChange?: (file: string) => void;
   } = {},
 ) {
   let pluginManager: PluginManager | null = null;
@@ -439,7 +444,9 @@ export async function createServer(
             }),
             farmNavigationPlugin(finalConfig.renderer),
             farmIslandContainersPlugin(finalConfig),
-            farmPlugin(finalConfig, pluginManager, deferredSetup),
+            farmPlugin(finalConfig, pluginManager, deferredSetup, {
+              onConfigChange: options.onConfigChange,
+            }),
             farmEnvironmentFunctionsPlugin(finalConfig),
             createBrandingPlugin(),
             createFarmDevLoopbackPlugin(),
@@ -611,14 +618,132 @@ export function noticeSchemaChangesInBackground(
   return true;
 }
 
+type FarmDevServerCreateOptions = Omit<
+  NonNullable<Parameters<typeof createServer>[1]>,
+  "port" | "deferSetup" | "onConfigChange"
+>;
+
+/** Options of `startDevServer`. */
+export interface FarmStartDevServerOptions extends FarmDevServerCreateOptions {
+  /**
+   * Start a new dev server, on the same port, when a Farm config file (`farm.config.*` or a
+   * layer's config) changes, so the edit applies. An edit whose config fails to load keeps the
+   * running server. The server `startDevServer` returned is closed by a restart: `onRestart`
+   * receives each new one.
+   */
+  restartOnConfigChange?: boolean;
+  /** With `restartOnConfigChange`, called with each server a config edit starts. */
+  onRestart?: (server: FarmDevServer) => void;
+}
+
+type FarmDevServer = Awaited<ReturnType<typeof createServer>>;
+
 /**
  * Start the development server
  */
 export async function startDevServer(
   config: FarmConfig | FarmUserConfig = {},
   port?: number,
+  options: FarmStartDevServerOptions = {},
+): Promise<FarmDevServer> {
+  const { restartOnConfigChange, onRestart, ...createOptions } = options;
+  if (!restartOnConfigChange) return startDevServerOnce(config, port, createOptions);
+
+  const root = config.root || process.cwd();
+  let current: FarmDevServer;
+  let restarting: Promise<void> | null = null;
+  let changedAgain: string | null = null;
+  // The text of each config file the last restart loaded. A save that keeps it (an editor that
+  // writes twice, a watcher that reports one write twice) changes nothing to restart for.
+  const loadedSources = new Map<string, string | null>();
+  const readSource = (file: string) =>
+    fs.promises.readFile(path.resolve(root, file), "utf8").catch(() => null);
+  // Edits made while a restart runs start one more restart once it finishes, which reads them.
+  const onConfigChange = (file: string) => {
+    if (restarting) {
+      changedAgain = file;
+      return;
+    }
+    // No server listens between closing one and starting the next: keep the process up meanwhile.
+    const keepAlive = setInterval(() => {}, 60_000);
+    restarting = (async () => {
+      let next: string | null = file;
+      while (next) {
+        changedAgain = null;
+        await restart(next);
+        next = changedAgain;
+      }
+    })()
+      .catch((error: unknown) => {
+        logger.error(
+          `The dev server did not restart after a Farm config change: ${formatRestartError(error)}`,
+        );
+      })
+      .finally(() => {
+        clearInterval(keepAlive);
+        restarting = null;
+      });
+  };
+  const start = (listenPort: number | undefined) =>
+    startDevServerOnce(config, listenPort, { ...createOptions, onConfigChange });
+
+  const restart = async (file: string) => {
+    const mode = process.env.NODE_ENV === "production" ? "production" : "development";
+    const source = await readSource(file);
+    if (loadedSources.has(file) && loadedSources.get(file) === source) return;
+    loadedSources.set(file, source);
+    try {
+      // The running server stays up for a config that does not load, as Vite's does.
+      const userConfig = await loadConfig(root, undefined, mode);
+      if (userConfig) await resolveConfig(userConfig, mode);
+    } catch (error) {
+      logger.error(
+        `Farm config changed (${file}) but failed to load, so the dev server keeps the previous config: ${formatRestartError(error)}`,
+      );
+      return;
+    }
+    logger.info(`Farm config changed (${file}). Restarting the dev server...`);
+    const address = current.httpServer?.address();
+    const listenPort = typeof address === "object" && address ? address.port : port;
+    (current as FarmDevServer & { __farmRestarting?: boolean }).__farmRestarting = true;
+    await current.close();
+    try {
+      current = await start(listenPort);
+    } catch (error) {
+      logger.error(
+        `The dev server did not restart after a Farm config change: ${formatRestartError(error)}. Fix the error and save the config again.`,
+      );
+      await waitForConfigEdit(root);
+      loadedSources.delete(file);
+      return restart(file);
+    }
+    onRestart?.(current);
+  };
+
+  current = await start(port);
+  return current;
+}
+
+function formatRestartError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Resolves on the next change to a Farm config file in `root`, while no dev server watches it. */
+function waitForConfigEdit(root: string): Promise<void> {
+  return new Promise((resolve) => {
+    const watcher = fs.watch(root, (_event, name) => {
+      if (!name || !/^(?:farm\.)?config\.[cm]?[jt]sx?$/.test(String(name))) return;
+      watcher.close();
+      resolve();
+    });
+  });
+}
+
+async function startDevServerOnce(
+  config: FarmConfig | FarmUserConfig,
+  port: number | undefined,
   options: Omit<Parameters<typeof createServer>[1], "port"> = {},
-) {
+): Promise<FarmDevServer> {
   // Open the port as soon as Vite exists. Farm finishes its setup meanwhile, and requests that
   // arrive first wait for it, so the browser, Vite's dependency optimizer, and the setup overlap.
   const server = await createServer(config, { ...options, port, deferSetup: true });

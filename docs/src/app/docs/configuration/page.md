@@ -71,9 +71,16 @@ generating its integration/layer plugins again. Runtime-form config fields remai
 supported. Config callbacks resolve during creation, not on each Vite restart. The
 same plugin runtime survives a restart; final `server.close()` owns cleanup.
 
-Editing the app's or a layer's `farm.config.ts` while `farm dev` runs does not apply the
-change, and `server.restart()` keeps the old config. Stop `farm dev` and start it again; with
-`createServer` or `startDevServer`, call `server.close()` and create a new server.
+`farm dev` applies an edit to the app's or a layer's `farm.config.ts` by starting a new
+development server on the same port; open pages reload when they reconnect. If the edited
+config fails to load, the running server keeps the previous config and logs the error, and
+the next save tries again. Apps with `serverComponents`, and `farm dev --desktop` or
+`--mobile`, still log that a restart is needed: stop `farm dev` and start it again. A server
+you start yourself restarts the same way with
+`startDevServer(config, port, { restartOnConfigChange: true, onRestart(server) {} })`; the
+restart closes the server `startDevServer` returned, and `onRestart` receives each new one.
+Without the option, `server.restart()` keeps the old config: call `server.close()` and
+create a new server.
 
 ## TypeScript
 

@@ -1,0 +1,110 @@
+// @vitest-environment node
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { startDevServer } from "../server/create-server";
+import { logger } from "../utils";
+import { getAvailablePort } from "./dev-server-port";
+
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const cleanups: Array<() => Promise<unknown>> = [];
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup().catch(() => {});
+});
+
+const config = (theme: string) => `export default {
+  images: { provider: "none" },
+  theme: { default: ${JSON.stringify(theme)} },
+};
+`;
+
+async function createProject() {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-config-restart-")));
+  cleanups.push(() =>
+    fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
+  );
+  await fs.mkdir(path.join(root, "node_modules"), { recursive: true });
+  for (const name of ["react", "react-dom"]) {
+    await fs.symlink(
+      await fs.realpath(path.join(packageRoot, "node_modules", name)),
+      path.join(root, "node_modules", name),
+      "junction",
+    );
+  }
+  await fs.writeFile(path.join(root, "package.json"), '{"private":true,"type":"module"}');
+  await fs.writeFile(path.join(root, "farm.config.ts"), config("dark"));
+  await fs.mkdir(path.join(root, "src", "app"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "src", "app", "layout.tsx"),
+    "export default function Layout({ children }) { return <>{children}</>; }",
+  );
+  await fs.writeFile(
+    path.join(root, "src", "app", "page.tsx"),
+    "export default function Page() { return <main>config restart</main>; }",
+  );
+  return root;
+}
+
+type DevServer = Awaited<ReturnType<typeof startDevServer>>;
+
+async function start(root: string) {
+  const port = await getAvailablePort();
+  const restarts: DevServer[] = [];
+  const server = await startDevServer({ root }, port, {
+    restartOnConfigChange: true,
+    onRestart: (next) => restarts.push(next),
+  });
+  cleanups.push(() => (restarts.at(-1) ?? server).close());
+  const theme = async () => {
+    const html = await (await fetch(`http://localhost:${port}/`)).text();
+    return /data-theme="([^"]+)"/.exec(html)?.[1];
+  };
+  // Chokidar drops a second write to one file within its throttle on some platforms, so the
+  // tests report each edit to the watcher themselves, as chokidar would.
+  const editConfig = async (source: string) => {
+    const file = path.join(root, "farm.config.ts");
+    await fs.writeFile(file, source);
+    (restarts.at(-1) ?? server).watcher.emit("change", file);
+  };
+  return { server, port, restarts, theme, editConfig };
+}
+
+describe("development server on a Farm config edit", () => {
+  it("restarts on the same port and serves the edited config (#3324)", async () => {
+    const root = await createProject();
+    const { server, port, restarts, theme, editConfig } = await start(root);
+    expect(await theme()).toBe("dark");
+
+    await editConfig(config("light"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+
+    const address = restarts[0]!.httpServer?.address();
+    expect(typeof address === "object" && address?.port).toBe(port);
+    expect(restarts[0]).not.toBe(server);
+    expect(await theme()).toBe("light");
+  }, 90_000);
+
+  it("keeps the running server for a config that fails to load, then applies the fix", async () => {
+    const root = await createProject();
+    const errors: string[] = [];
+    vi.spyOn(logger, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+    const { restarts, theme, editConfig } = await start(root);
+
+    await editConfig("export default {\n  theme: { default: 'light' \n");
+    await vi.waitFor(() => expect(errors.join("\n")).toContain("keeps the previous config"), {
+      timeout: 30_000,
+    });
+    expect(restarts).toHaveLength(0);
+    expect(await theme()).toBe("dark");
+
+    await editConfig(config("light"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("light");
+  }, 90_000);
+});

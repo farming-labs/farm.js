@@ -9,12 +9,18 @@ export async function startDevServer(
   config: FarmConfig = {},
   port?: number,
   host?: string | boolean,
+  onRestart?: (
+    server: Awaited<ReturnType<typeof import("@farm.js/core/server").startDevServer>>,
+  ) => void,
 ) {
   const { startDevServer: startFarmDevServer } = await importCoreServer(
     path.resolve(config.root ?? process.cwd()),
   );
   return startFarmDevServer(config, port, {
     host,
+    // An edit to farm.config.ts starts a new server on the same port, so the edit applies.
+    restartOnConfigChange: true,
+    onRestart,
     // Core calls this only for an app with `serverComponents`. Loading it lazily keeps
     // every other `farm dev` from loading the CLI's CommonJS copy of core beside the server's own.
     ensureServerComponentsPackages: async (userConfig: unknown, root: string) => {
