@@ -441,7 +441,7 @@ describe("Farm production lifecycle", () => {
       },
     });
     const leaving = new AbortController();
-    await lifecycle.runRequest(() => new Response(source), {
+    const tracked = await lifecycle.runRequest(() => new Response(source), {
       request: new Request("https://example.com/", { signal: leaving.signal }),
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -449,6 +449,22 @@ describe("Farm production lifecycle", () => {
     expect(lifecycle.activeRequests).toBe(0);
     await vi.waitFor(() => expect(sourceCancelled).toBe(true));
     await vi.waitFor(() => expect(source.locked).toBe(false));
+    // Reading the tracked body after the disconnect still ends cleanly: the buffered chunk,
+    // then done, never an error from the released source.
+    const trackedReader = tracked.body!.getReader();
+    expect((await trackedReader.read()).value).toEqual(new Uint8Array([1]));
+    expect((await trackedReader.read()).done).toBe(true);
+
+    // Cancelling a tracked body after the disconnect resolves too.
+    const leavingAgain = new AbortController();
+    const cancelled = await lifecycle.runRequest(
+      () => new Response(new ReadableStream({ start: (c) => c.enqueue(new Uint8Array([2])) })),
+      { request: new Request("https://example.com/", { signal: leavingAgain.signal }) },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    leavingAgain.abort();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await expect(cancelled.body!.cancel()).resolves.toBeUndefined();
 
     // A body read to its end leaves no abort listener on the request's signal.
     const listeners = new Set<unknown>();

@@ -316,6 +316,11 @@ function trackResponseCompletion(
   signal?.addEventListener("abort", onAbort, { once: true });
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
+      if (released) {
+        // The client disconnected and the source was cancelled: end the body cleanly.
+        controller.close();
+        return;
+      }
       try {
         const result = await reader.read();
         if (result.done) {
@@ -332,6 +337,8 @@ function trackResponseCompletion(
       }
     },
     cancel(reason) {
+      // A disconnect already cancelled and released the source.
+      if (released) return;
       try {
         // Cancellation closes the response now; producer cleanup may finish later.
         return reader.cancel(reason);
