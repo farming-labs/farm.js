@@ -76,6 +76,7 @@ describe("createWebVitalsCollector", () => {
     expect(onReport).toHaveBeenCalledOnce();
     expect(onReport).toHaveBeenCalledWith({
       route: "/",
+      pageViewId: expect.any(String),
       lcp: 1400,
       cls: 0.07,
       inp: 200,
@@ -171,6 +172,134 @@ describe("createWebVitalsCollector", () => {
     );
     // The /b batch holds no LCP: LCP is reported only for the first-loaded page.
     expect(onReport.mock.calls[2][0]).not.toHaveProperty("lcp");
+    // The two / reports are one page view: the second replaces the first
+    // with cumulative values, under the same id. /b is a new page view.
+    const firstViewId = (onReport.mock.calls[0][0] as { pageViewId: string }).pageViewId;
+    expect(onReport.mock.calls[1][0]).toHaveProperty("pageViewId", firstViewId);
+    expect(onReport.mock.calls[2][0]).not.toHaveProperty("pageViewId", firstViewId);
+  });
+
+  it("keeps one page-view id across hidden flushes and accumulates values", () => {
+    const documentTarget = fakeDocument();
+    const onReport = vi.fn();
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: documentTarget as never,
+    });
+    const home = { pathname: "/" };
+
+    collector.record(lcp(700), home);
+    documentTarget.visibilityState = "hidden";
+    documentTarget.dispatch("visibilitychange");
+    expect(onReport).toHaveBeenCalledOnce();
+
+    // The tab comes back and more shifts arrive: same page view, same id,
+    // values cumulative — the hidden flush did not split the view.
+    documentTarget.visibilityState = "visible";
+    collector.record(shift(0.05, 100), home);
+    collector.record(shift(0.02, 200), home);
+    collector.flush();
+
+    expect(onReport).toHaveBeenCalledTimes(2);
+    const firstViewId = (onReport.mock.calls[0][0] as { pageViewId: string }).pageViewId;
+    expect(onReport).toHaveBeenNthCalledWith(2, {
+      route: "/",
+      pageViewId: firstViewId,
+      lcp: 700,
+      cls: 0.07,
+      collectedAt: NOW,
+    });
+  });
+
+  it("does not open a second batch when the click's event entry lands after navigation.before", () => {
+    const onReport = vi.fn();
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: null,
+    });
+
+    collector.record(lcp(800), { pathname: "/" });
+    collector.record(interaction(80, 7, 100), { pathname: "/" });
+    // The click starts the navigation: navigation.before flushes / ...
+    collector.navigationBefore({
+      from: { pathname: "/" },
+      to: { pathname: "/b" },
+      startedAt: 1000,
+    });
+    // ... then the click's event entry arrives, timestamped before the
+    // navigation started, so it still belongs to /.
+    collector.record(interaction(120, 7, 900), { pathname: "/b" });
+    collector.record(shift(0.05, 1500), { pathname: "/b" });
+    collector.flush();
+
+    expect(onReport).toHaveBeenCalledTimes(3);
+    const firstViewId = (onReport.mock.calls[0][0] as { pageViewId: string }).pageViewId;
+    // One page view, two reports: the second replaces the first, with the
+    // click's interaction folded into the same cumulative values.
+    expect(onReport).toHaveBeenNthCalledWith(1, {
+      route: "/",
+      pageViewId: firstViewId,
+      lcp: 800,
+      inp: 80,
+      collectedAt: NOW,
+    });
+    expect(onReport).toHaveBeenNthCalledWith(2, {
+      route: "/",
+      pageViewId: firstViewId,
+      lcp: 800,
+      inp: 120,
+      collectedAt: NOW,
+    });
+    // The /b batch is a new page view with its own id.
+    expect(onReport).toHaveBeenNthCalledWith(3, {
+      route: "/b",
+      pageViewId: expect.any(String),
+      cls: 0.05,
+      collectedAt: NOW,
+    });
+    expect(onReport.mock.calls[2][0]).not.toHaveProperty("pageViewId", firstViewId);
+  });
+
+  it("does not let a late entry rewind LCP", () => {
+    const onReport = vi.fn();
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: null,
+    });
+
+    collector.record(lcp(900), { pathname: "/" });
+    collector.navigationBefore({
+      from: { pathname: "/" },
+      to: { pathname: "/b" },
+      startedAt: 1000,
+    });
+    // A late LCP entry for an earlier paint: the report already sent lcp
+    // 900, and a later report for the same view must not lose it.
+    collector.record(lcp(800), { pathname: "/b" });
+    collector.record(shift(0.03, 1500), { pathname: "/b" });
+    collector.flush();
+
+    expect(onReport).toHaveBeenCalledTimes(3);
+    expect(onReport).toHaveBeenNthCalledWith(2, expect.objectContaining({ route: "/", lcp: 900 }));
+  });
+
+  it("does not re-send a report with no new data", () => {
+    const onReport = vi.fn();
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: null,
+    });
+
+    collector.record(lcp(700), { pathname: "/" });
+    collector.flush();
+    collector.flush();
+    collector.close();
+
+    expect(onReport).toHaveBeenCalledOnce();
   });
 
   it("reports LCP and TTFB only for the first-loaded page", () => {
@@ -196,12 +325,14 @@ describe("createWebVitalsCollector", () => {
     expect(onReport).toHaveBeenCalledTimes(2);
     expect(onReport).toHaveBeenNthCalledWith(1, {
       route: "/",
+      pageViewId: expect.any(String),
       lcp: 900,
       ttfb: 120,
       collectedAt: NOW,
     });
     expect(onReport).toHaveBeenNthCalledWith(2, {
       route: "/b",
+      pageViewId: expect.any(String),
       cls: 0.04,
       collectedAt: NOW,
     });
@@ -224,6 +355,7 @@ describe("createWebVitalsCollector", () => {
     expect(onReport).toHaveBeenCalledOnce();
     expect(onReport).toHaveBeenCalledWith({
       route: "/",
+      pageViewId: expect.any(String),
       lcp: 900,
       collectedAt: NOW,
     });
@@ -249,11 +381,13 @@ describe("createWebVitalsCollector", () => {
     expect(onReport).toHaveBeenCalledTimes(2);
     expect(onReport).toHaveBeenNthCalledWith(1, {
       route: "/a",
+      pageViewId: expect.any(String),
       lcp: 800,
       collectedAt: NOW,
     });
     expect(onReport).toHaveBeenNthCalledWith(2, {
       route: "/b",
+      pageViewId: expect.any(String),
       cls: 0.05,
       collectedAt: NOW,
     });
@@ -326,10 +460,14 @@ describe("createWebVitalsCollector", () => {
     collector.flush();
 
     expect(beacon).toHaveBeenCalledOnce();
-    expect(beacon).toHaveBeenCalledWith(
-      "/api/vitals",
-      JSON.stringify({ route: "/pricing", lcp: 700, collectedAt: NOW }),
-    );
+    const [url, body] = beacon.mock.calls[0];
+    expect(url).toBe("/api/vitals");
+    expect(JSON.parse(body)).toEqual({
+      route: "/pricing",
+      pageViewId: expect.any(String),
+      lcp: 700,
+      collectedAt: NOW,
+    });
   });
 
   it("prefers onReport over the beacon endpoint", () => {
@@ -372,6 +510,7 @@ describe("createWebVitalsCollector", () => {
 
     expect(onReport).toHaveBeenCalledWith({
       route: "/",
+      pageViewId: expect.any(String),
       ttfb: 90,
       collectedAt: NOW,
     });
