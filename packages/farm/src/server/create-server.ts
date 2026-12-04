@@ -672,6 +672,8 @@ export async function startDevServer(
   // The layer config files the last resolved config named. With the app root's config files,
   // they are every file a config load reads that an edit can change.
   let layerConfigFiles: string[] = [];
+  // Every layer's root, where a layer that started without a config can gain one.
+  let layerRoots: string[] = [];
   // The config files' text, read before the running server's config was loaded from them.
   let loaded: ConfigSnapshot = new Map();
   // The text of an edit whose config failed to load while a server kept running.
@@ -684,13 +686,12 @@ export async function startDevServer(
   let wake: (() => void) | null = null;
 
   const snapshot = async (): Promise<ConfigSnapshot> => {
-    const names = await fs.promises.readdir(root).catch(() => [] as string[]);
-    const files = new Set([
-      ...names
-        .filter((name) => FARM_CONFIG_FILE_NAME.test(name))
-        .map((name) => path.join(root, name)),
-      ...layerConfigFiles,
-    ]);
+    const files = new Set(layerConfigFiles);
+    for (const directory of [root, ...layerRoots]) {
+      for (const name of await fs.promises.readdir(directory).catch(() => [] as string[])) {
+        if (FARM_CONFIG_FILE_NAME.test(name)) files.add(path.join(directory, name));
+      }
+    }
     const texts: ConfigSnapshot = new Map();
     for (const file of [...files].sort()) {
       texts.set(file, await fs.promises.readFile(file, "utf8").catch(() => null));
@@ -710,6 +711,7 @@ export async function startDevServer(
     layerConfigFiles = (resolved?.layers ?? []).flatMap((layer) =>
       layer.configFile ? [path.resolve(layer.configFile)] : [],
     );
+    layerRoots = (resolved?.layers ?? []).map((layer) => path.resolve(layer.root));
     return server;
   };
 
@@ -740,6 +742,7 @@ export async function startDevServer(
       wake = finish;
       for (const directory of new Set([
         root,
+        ...layerRoots,
         ...layerConfigFiles.map((file) => path.dirname(file)),
       ])) {
         try {
