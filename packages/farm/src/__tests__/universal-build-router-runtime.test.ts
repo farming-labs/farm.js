@@ -22,7 +22,7 @@ import {
   matchesFarmRouteConditions,
   type FarmRouteCondition,
 } from "../plugins/route-conditions";
-import { varyFarmNitroCacheRules } from "../route-rules";
+import { varyFarmNitroCacheRules } from "../nitro/cache-vary";
 import {
   compileConfigRoutePattern,
   interpolateConfigRouteDestination,
