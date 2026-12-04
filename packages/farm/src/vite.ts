@@ -2589,8 +2589,12 @@ export function farmPlugin(
             invalidateFailedFarmDevModules(server);
           }
           const normalizedFile = file.replace(/\\/g, "/");
+          // Match by name under every layer root too: a layer that had no
+          // config at startup has nothing in `layerConfigFiles` to match.
           const configChanged =
-            isFarmConfigFile(file, farmConfig.root) || layerConfigFiles.has(normalizedFile);
+            isFarmConfigFile(file, farmConfig.root) ||
+            layerConfigFiles.has(normalizedFile) ||
+            farmConfig.layers.some((layer) => isFarmConfigFile(file, layer.root));
           if (configChanged) {
             // Farm resolves its config once when the dev server is created
             // (#3324), so an edit cannot apply until the server restarts.
