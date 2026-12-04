@@ -485,4 +485,61 @@ describe("local() jobs runtime", () => {
     await integration.dispose({});
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it.each(["reads", "writes"] as const)(
+    "starts no attempt when dispose() runs while a claim %s storage",
+    async (phase) => {
+      const storage = memory();
+      const run = vi.fn(() => "ran");
+      const jobsHarness = harness(defineTasks({ once: task({ run }) }), { storage });
+      const { body } = await jobsHarness.trigger("once", {});
+      const runKey = `runs:${body.handleId}`;
+      const stored = async () => ({
+        record: await storage.getItem(runKey),
+        keys: (await storage.getKeys()).sort(),
+      });
+      const before = await stored();
+
+      // Holds the claim's first read or write of the run record until dispose() has run.
+      let paused = false;
+      let reached!: () => void;
+      const reachedStorage = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      let resume!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      const hold = async (key: string, method: "getItem" | "setItem") => {
+        if (paused || key !== runKey || method !== (phase === "reads" ? "getItem" : "setItem")) {
+          return;
+        }
+        paused = true;
+        reached();
+        await gate;
+      };
+      const getItem = storage.getItem.bind(storage);
+      vi.spyOn(storage, "getItem").mockImplementation(async (key, opts) => {
+        const value = await getItem(key, opts);
+        await hold(key, "getItem");
+        return value;
+      });
+      const setItem = storage.setItem.bind(storage);
+      vi.spyOn(storage, "setItem").mockImplementation(async (key, value, opts) => {
+        await hold(key, "setItem");
+        return setItem(key, value, opts);
+      });
+
+      const ticking = jobsHarness.tick();
+      await reachedStorage;
+      await (
+        jobsHarness.integration as unknown as { dispose(context: unknown): Promise<void> }
+      ).dispose({});
+      resume();
+
+      expect((await ticking).body).toMatchObject({ started: 0, completed: 0 });
+      expect(run).not.toHaveBeenCalled();
+      expect(await stored()).toEqual(before);
+    },
+  );
 });
