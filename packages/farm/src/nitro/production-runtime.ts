@@ -204,7 +204,15 @@ export {
   createConfigHeadersMatcher,
   createConfigRedirectMatcher,
   createConfigRewriteMatcher,
+  createConfigRouteSourceMatcher,
 } from "../plugins/config-routes";
+export {
+  collectFarmRouteConditionCacheKeys,
+  compileFarmRouteConditions,
+  matchesFarmRouteConditions,
+  type CompiledFarmRouteCondition,
+  type FarmRouteConditionCacheKeys,
+} from "../plugins/route-conditions";
 export { isDeferred, prepareDeferredData, snapshotDeferredData } from "../deferred";
 export {
   applyFarmCspNonceToResponse,
