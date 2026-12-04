@@ -47,8 +47,7 @@ export function parseRouteSlotFile(filePath: string): RouteSlotConvention | null
   let targetParts = contentParts;
 
   if (marker) {
-    targetBase =
-      marker.root === true ? [] : ownerParts.slice(0, Math.max(0, ownerParts.length - marker.up));
+    targetBase = marker.root === true ? [] : ownerPartsAbove(ownerParts, marker.up);
     targetParts = [...(marker.remainder ? [marker.remainder] : []), ...contentParts.slice(1)];
   }
 
@@ -66,6 +65,22 @@ export function parseRouteSlotFile(filePath: string): RouteSlotConvention | null
     interception: marker !== null,
     fallback: baseName === "default",
   };
+}
+
+/**
+ * The owner's folders `levels` route levels up. A `(..)` marker counts URL segments, so a route
+ * group such as `(tabs)` between them is no level: `feed/(tabs)` one level up is the root.
+ */
+function ownerPartsAbove(ownerParts: readonly string[], levels: number): string[] {
+  let end = ownerParts.length;
+  for (let remaining = levels; end > 0 && remaining > 0; end -= 1) {
+    if (!isRouteGroupSegment(ownerParts[end - 1]!)) remaining -= 1;
+  }
+  return ownerParts.slice(0, end);
+}
+
+function isRouteGroupSegment(segment: string): boolean {
+  return segment.startsWith("(") && segment.endsWith(")");
 }
 
 export function createRouteSlotContainerId(name: string, ownerPattern: string): string {

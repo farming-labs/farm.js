@@ -60,6 +60,17 @@ describe("route slot conventions", () => {
     expect(routeSegments("shop/cart/@modal/(...)help/page.tsx")).toEqual(["help"]);
   });
 
+  it("counts route levels, not route group folders, for (..)", () => {
+    // The owner is /feed: one level above it is the root.
+    expect(routeSegments("feed/(tabs)/@modal/(..)login/page.tsx")).toEqual(["login"]);
+    expect(routeSegments("(app)/feed/(tabs)/@modal/(..)login/page.tsx")).toEqual(["login"]);
+    // The owner is /a/b: two levels above it is the root.
+    expect(routeSegments("a/(g)/b/@modal/(..)(..)x/page.tsx")).toEqual(["x"]);
+    expect(routeSegments("shop/[id]/(tabs)/@modal/(..)cart/page.tsx")).toEqual(["shop", "cart"]);
+    // More levels than the owner has stop at the root.
+    expect(routeSegments("(g)/feed/@modal/(..)(..)login/page.tsx")).toEqual(["login"]);
+  });
+
   it("maps defaults to the owning layout and creates stable container ids", () => {
     const fallback = parseRouteSlotFile("dashboard/@activity/default.tsx");
 
