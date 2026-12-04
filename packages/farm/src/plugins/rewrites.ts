@@ -32,6 +32,11 @@ export function createRewritesPlugin(
   } = {},
 ): FarmPlugin {
   const matchRewrite = createConfigRewriteMatcher(rewrites, { i18n, basePath });
+  // Copying the request headers costs a Headers build per request; only a
+  // rule with conditions reads them, so skip the copy when none does.
+  const hasConditions = rewrites.some(
+    (rewrite) => (rewrite.has?.length ?? 0) > 0 || (rewrite.missing?.length ?? 0) > 0,
+  );
 
   return {
     name: FARM_CONFIG_REWRITES_PLUGIN_NAME,
@@ -42,7 +47,10 @@ export function createRewritesPlugin(
         await overrideBeforeRequest(req, res, context);
       }
       const url = resolveFarmRequestURL(req);
-      const destinationUrl = matchRewrite(url, toFarmRouteConditionHeaders(req.headers));
+      const destinationUrl = matchRewrite(
+        url,
+        hasConditions ? (toFarmRouteConditionHeaders(req.headers) ?? new Headers()) : new Headers(),
+      );
       if (destinationUrl) {
         req.url =
           destinationUrl.origin === url.origin
