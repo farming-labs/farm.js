@@ -16,11 +16,16 @@ export type {
 /**
  * Animate client navigations with the View Transitions API.
  *
- * Starts a transition on `navigation.before`, while the old page is
- * still on screen, and completes it on `navigation.resolved`, once the
- * new page is in place. Browsers without `document.startViewTransition`
- * navigate without animating, `prefers-reduced-motion` disables the
- * animation, and routes listed in `exclude` opt out per route.
+ * Starts a transition on `navigation.loaded`, once the route data is
+ * fetched but before the router commits, and waits there until the
+ * browser calls the transition's update callback — the old snapshot is
+ * taken first, so the page is frozen only during the commit. Completes
+ * it on `navigation.resolved`, once the new page is in place. Browsers
+ * without `document.startViewTransition` navigate without animating,
+ * `prefers-reduced-motion` disables the animation, and routes listed in
+ * `exclude` opt out per route. Refreshes never animate, and where core's
+ * per-navigation `viewTransition` option (`Link` / `navigateTo`) is on,
+ * core owns that navigation's transition and this plugin stands aside.
  */
 export function viewTransitions(options: ViewTransitionsOptions = {}) {
   const resolved = resolveViewTransitionsOptions(options);
@@ -56,11 +61,14 @@ export function viewTransitions(options: ViewTransitionsOptions = {}) {
         return runtime.startViewTransitionsRuntime(config, window);
       },
       navigation: {
-        before(event) {
-          event.state.beginForNavigation(event);
+        loaded(event) {
+          return event.state.beginForNavigation(event);
         },
         resolved(event) {
           event.state.finishForNavigation(event);
+        },
+        error(event) {
+          event.state.failForNavigation(event);
         },
       },
       close({ state }) {

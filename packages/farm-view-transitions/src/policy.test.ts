@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   isRouteExcluded,
   matchRoutePattern,
+  matchRoutePatternAgainstRoute,
   prefersReducedMotion,
   supportsViewTransitions,
 } from "./policy.js";
@@ -58,6 +59,51 @@ describe("matchRoutePattern", () => {
     expect(matchRoutePattern("/print/*", "/printing")).toBe(false);
     expect(matchRoutePattern("/*", "/anything/at/all")).toBe(true);
   });
+
+  it("matches Farm's [param] as exactly one segment", () => {
+    expect(matchRoutePattern("/users/[id]", "/users/123")).toBe(true);
+    expect(matchRoutePattern("/users/[id]", "/users")).toBe(false);
+    expect(matchRoutePattern("/users/[id]", "/users/123/settings")).toBe(false);
+    expect(matchRoutePattern("/users/[id]/settings", "/users/123/settings")).toBe(true);
+  });
+
+  it("matches Farm's [...rest] as the rest of the path", () => {
+    expect(matchRoutePattern("/docs/[...slug]", "/docs/a/b")).toBe(true);
+    expect(matchRoutePattern("/docs/[...slug]", "/docs/a")).toBe(true);
+    expect(matchRoutePattern("/docs/[...slug]", "/docs")).toBe(false);
+    expect(matchRoutePattern("/docs/[...slug]", "/other/a")).toBe(false);
+  });
+
+  it("matches Farm's [[...rest]] as an optional rest", () => {
+    expect(matchRoutePattern("/docs/[[...slug]]", "/docs")).toBe(true);
+    expect(matchRoutePattern("/docs/[[...slug]]", "/docs/a/b")).toBe(true);
+    expect(matchRoutePattern("/docs/[[...slug]]", "/other")).toBe(false);
+  });
+});
+
+describe("matchRoutePatternAgainstRoute", () => {
+  it("matches identical route patterns", () => {
+    expect(matchRoutePatternAgainstRoute("/users/[id]", "/users/[id]")).toBe(true);
+    expect(matchRoutePatternAgainstRoute("/docs/[...slug]", "/docs/[...slug]")).toBe(true);
+  });
+
+  it("matches a concrete pattern against a parameterised route", () => {
+    expect(matchRoutePatternAgainstRoute("/users/123", "/users/[id]")).toBe(true);
+    expect(matchRoutePatternAgainstRoute("/users/[id]", "/users/123")).toBe(true);
+    expect(matchRoutePatternAgainstRoute("/users/123", "/users/456")).toBe(false);
+  });
+
+  it("matches rest patterns against catch-all routes", () => {
+    expect(matchRoutePatternAgainstRoute("/blog/*", "/blog/[...slug]")).toBe(true);
+    expect(matchRoutePatternAgainstRoute("/docs/[...slug]", "/docs/*")).toBe(true);
+    expect(matchRoutePatternAgainstRoute("/docs/[...slug]", "/docs")).toBe(false);
+  });
+
+  it("matches an optional catch-all route against its base", () => {
+    expect(matchRoutePatternAgainstRoute("/docs", "/docs/[[...slug]]")).toBe(true);
+    expect(matchRoutePatternAgainstRoute("/docs/[[...slug]]", "/docs")).toBe(true);
+    expect(matchRoutePatternAgainstRoute("/other", "/docs/[[...slug]]")).toBe(false);
+  });
 });
 
 describe("isRouteExcluded", () => {
@@ -68,5 +114,25 @@ describe("isRouteExcluded", () => {
     expect(isRouteExcluded(patterns, "/print/invoice")).toBe(true);
     expect(isRouteExcluded(patterns, "/products")).toBe(false);
     expect(isRouteExcluded([], "/checkout")).toBe(false);
+  });
+
+  it("matches against the route pattern when one is supplied", () => {
+    const patterns = ["/users/[id]", "/docs/[...slug]"];
+    expect(isRouteExcluded(patterns, "/users/123", "/users/[id]")).toBe(true);
+    expect(isRouteExcluded(patterns, "/docs/a/b", "/docs/[...slug]")).toBe(true);
+    expect(isRouteExcluded(patterns, "/settings", "/settings")).toBe(false);
+    // The concrete pathname is not consulted once a route pattern is
+    // present: the match is app-relative, without base path or locale.
+    expect(isRouteExcluded(patterns, "/base/fr/users/123", "/users/[id]")).toBe(true);
+  });
+
+  it("matches against the pathname when no route pattern is supplied", () => {
+    const patterns = ["/users/[id]"];
+    expect(isRouteExcluded(patterns, "/users/123")).toBe(true);
+    expect(isRouteExcluded(patterns, "/users/123", null)).toBe(true);
+    // Without a route pattern the pathname is matched as shown in the
+    // address bar, base path and locale prefix included.
+    expect(isRouteExcluded(patterns, "/base/fr/users/123")).toBe(false);
+    expect(isRouteExcluded(["/base/fr/users/[id]"], "/base/fr/users/123")).toBe(true);
   });
 });

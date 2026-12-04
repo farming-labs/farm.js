@@ -24,6 +24,7 @@ describe("viewTransitions Farm plugin", () => {
     expect(typeof runtime.close).toBe("function");
     expect(typeof runtime.beginForNavigation).toBe("function");
     expect(typeof runtime.finishForNavigation).toBe("function");
+    expect(typeof runtime.failForNavigation).toBe("function");
 
     (plugin.client?.close as Function)?.({ state: runtime });
   });
@@ -42,6 +43,7 @@ describe("viewTransitions Farm plugin", () => {
     const state = {
       beginForNavigation: vi.fn(),
       finishForNavigation: vi.fn(),
+      failForNavigation: vi.fn(),
       close: vi.fn(),
     };
     const signal = new AbortController().signal;
@@ -54,10 +56,13 @@ describe("viewTransitions Farm plugin", () => {
       signal,
     };
 
-    (plugin.client?.navigation?.before as Function)?.(event);
+    (plugin.client?.navigation?.loaded as Function)?.(event);
     expect(state.beginForNavigation).toHaveBeenCalledWith(event);
 
     (plugin.client?.navigation?.resolved as Function)?.(event);
     expect(state.finishForNavigation).toHaveBeenCalledWith(event);
+
+    (plugin.client?.navigation?.error as Function)?.(event);
+    expect(state.failForNavigation).toHaveBeenCalledWith(event);
   });
 });
