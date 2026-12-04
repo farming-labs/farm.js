@@ -58,7 +58,7 @@ instrumentation will not attach.
 
 ## Browser errors
 
-Window errors, unhandled rejections, and hydration failures reach the client `error` hook, which
+Errors Farm.js catches on the client, such as hydration failures, reach the client `error` hook, which
 has no consumer until a browser DSN is configured:
 
 ```ts
@@ -73,22 +73,28 @@ browser DSN is public by design (it ships in the browser bundle); a server DSN i
 the browser DSN and scalar options cross into the browser bundle. Without `browserDsn` no browser
 code is registered and `@sentry/browser` stays out of the browser bundle.
 
-Browser errors are tagged with the Farm error phase (`farm.phase`) and the page they happened on,
-with the route pattern when the error happened during a navigation.
+Browser errors are tagged with the Farm.js error phase (`farm.phase`) and the page they happened on,
+with the route pattern when the error happened during a navigation. Window errors and unhandled
+rejections are left to Sentry's own handlers, so they are reported once, with Sentry's mechanism.
+
+Loading starts in the client `setup` hook and hydration does not wait for the SDK download — the
+`error` hook awaits the load instead. If a browser DSN is configured but `@sentry/browser` is not
+installed, Farm.js logs a clear error telling you to install it, and continues without reporting.
 
 To pass an SDK the application already initialized instead, register the reporter from the app
 client entry:
 
 ```ts
 // src/client.ts
-import { defineClient } from "@farm.js/core/client";
+import { defineClient } from "@farm.js/core/client/lifecycle";
 import { sentryClient } from "@farm.js/sentry/client";
 import * as Sentry from "@sentry/browser";
 
-export default defineClient(
-  sentryClient({ sdk: Sentry, browserDsn: import.meta.env.PUBLIC_SENTRY_DSN }),
-);
+export default defineClient(sentryClient({ sdk: Sentry }));
 ```
+
+An already-initialized SDK reports without `browserDsn`; pass `browserDsn` as well only if the SDK
+still needs initializing.
 
 ## What it does
 
