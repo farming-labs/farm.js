@@ -1,11 +1,12 @@
-import type { FarmRouteCondition } from "../config";
+import type { FarmRouteCondition, RedirectConfig, RewriteConfig } from "../config";
 
 /**
  * `has`/`missing` conditions on config `redirects()` and `rewrites()` entries.
  *
  * This is the single source of truth for condition semantics, shared by the dev
- * plugins (`plugins/config-routes.ts`) and mirrored in the generated Nitro
- * entry (`nitro/universal-build.ts`, `generateConfigRouteConditionsSource()`):
+ * plugins (`plugins/config-routes.ts`), the RSC pipeline (`@farm.js/plugin/rsc`),
+ * and the generated Nitro entry (`nitro/universal-build.ts`, which imports
+ * `matchesFarmRouteConditions` from `@farm.js/core/internal/production-runtime`):
  * a rule applies only when every `has` condition holds and no `missing`
  * condition holds. A path-matching rule whose conditions fail is skipped, so
  * the next rule for the same source is tried.
@@ -16,17 +17,42 @@ import type { FarmRouteCondition } from "../config";
  * - `host`: the request URL's hostname.
  *
  * Without `value` a condition is a presence check. With `value` it is an
- * unanchored regular-expression test against the looked-up value, as in
- * Next.js `has` conditions: `value: "^on$"` matches exactly `on`, while
- * `value: "beta"` also matches `beta-2`. Named capture groups in `value` are
- * not interpolated into the destination.
+ * anchored regular-expression test, `^(?:value)$` as in Next.js `has`
+ * conditions: `value: "on"` matches exactly `on`, not `none`. A `host` value
+ * matches case-insensitively, since hostnames are. Capture groups in `value`
+ * are not supported: a `value` is only tested, never interpolated into the
+ * destination.
+ *
+ * Each `value` is compiled once, when the matcher is created
+ * (`compileFarmRouteConditions`); matching reuses the compiled pattern.
  */
 
+export interface CompiledFarmRouteCondition extends FarmRouteCondition {
+  /**
+   * The `value` as an anchored `^(?:value)$` test (case-insensitive for
+   * `host`), or `undefined` for a presence check.
+   */
+  pattern: RegExp | undefined;
+}
+
+/** Compile each condition `value` once; presence checks have no pattern. */
+export function compileFarmRouteConditions(
+  conditions: readonly FarmRouteCondition[] | undefined,
+): readonly CompiledFarmRouteCondition[] {
+  return (conditions ?? []).map((condition) => ({
+    ...condition,
+    pattern:
+      condition.value === undefined
+        ? undefined
+        : new RegExp(`^(?:${condition.value})$`, condition.type === "host" ? "i" : undefined),
+  }));
+}
+
 export function matchesFarmRouteConditions(
-  has: readonly FarmRouteCondition[] | undefined,
-  missing: readonly FarmRouteCondition[] | undefined,
+  has: readonly CompiledFarmRouteCondition[] | undefined,
+  missing: readonly CompiledFarmRouteCondition[] | undefined,
   url: URL,
-  headers?: Headers,
+  headers: Headers,
 ): boolean {
   for (const condition of has ?? []) {
     if (!matchesFarmRouteCondition(condition, url, headers)) return false;
@@ -38,33 +64,32 @@ export function matchesFarmRouteConditions(
 }
 
 export function matchesFarmRouteCondition(
-  condition: FarmRouteCondition,
+  condition: CompiledFarmRouteCondition,
   url: URL,
-  headers?: Headers,
+  headers: Headers,
 ): boolean {
   if (condition.type === "query") {
     // A repeated parameter satisfies the condition when any value does.
     const values = url.searchParams.getAll(condition.key ?? "");
-    if (condition.value === undefined) return values.length > 0;
-    const pattern = new RegExp(condition.value);
-    return values.some((value) => pattern.test(value));
+    if (condition.pattern === undefined) return values.length > 0;
+    return values.some((value) => condition.pattern!.test(value));
   }
   const actual = readFarmRouteConditionValue(condition, url, headers);
   if (actual === undefined) return false;
-  if (condition.value === undefined) return true;
-  return new RegExp(condition.value).test(actual);
+  if (condition.pattern === undefined) return true;
+  return condition.pattern.test(actual);
 }
 
 function readFarmRouteConditionValue(
-  condition: FarmRouteCondition,
+  condition: CompiledFarmRouteCondition,
   url: URL,
-  headers?: Headers,
+  headers: Headers,
 ): string | undefined {
   switch (condition.type) {
     case "cookie":
-      return readFarmCookieValue(headers?.get("cookie") ?? null, condition.key ?? "");
+      return readFarmCookieValue(headers.get("cookie"), condition.key ?? "");
     case "header":
-      return headers?.get(condition.key ?? "") ?? undefined;
+      return headers.get(condition.key ?? "") ?? undefined;
     case "host":
       return url.hostname.toLowerCase();
     case "query":
@@ -101,6 +126,9 @@ export function validateFarmRouteConditions(
   conditions: readonly FarmRouteCondition[] | undefined,
   field: string,
 ): void {
+  if (conditions !== undefined && !Array.isArray(conditions)) {
+    throw new TypeError(`${field} must be an array`);
+  }
   for (const [index, condition] of (conditions ?? []).entries()) {
     const label = `${field}[${index}]`;
     if (!condition || typeof condition !== "object") {
@@ -138,6 +166,46 @@ export function validateFarmRouteConditions(
       }
     }
   }
+}
+
+/**
+ * The Nitro cache keys a conditional rule's conditions depend on. A `swr` or
+ * `cache` route rule strips everything the cache key does not cover before
+ * the handler runs, so a condition on a cached path would see none of it and
+ * the wrong result would be cached for everyone. Header conditions vary the
+ * cache on the header name, cookie conditions on the cookie name, and query
+ * conditions on the parameter name; a `host` condition needs nothing, since
+ * the cache key already covers the request origin.
+ */
+export interface FarmRouteConditionCacheKeys {
+  /** Request header names, for a Nitro cache rule's `varies`. */
+  varies: string[];
+  /** Cookie names, for a Nitro cache rule's `allowCookies`. */
+  allowCookies: string[];
+  /** Query parameter names, for a Nitro cache rule's `allowQuery`. */
+  allowQuery: string[];
+}
+
+export function collectFarmRouteConditionCacheKeys(
+  redirects: readonly RedirectConfig[] | undefined,
+  rewrites: readonly RewriteConfig[] | undefined,
+): FarmRouteConditionCacheKeys {
+  const varies = new Set<string>();
+  const allowCookies = new Set<string>();
+  const allowQuery = new Set<string>();
+  for (const rule of [...(redirects ?? []), ...(rewrites ?? [])]) {
+    for (const condition of [...(rule.has ?? []), ...(rule.missing ?? [])]) {
+      if (!condition || typeof condition !== "object") continue;
+      if (condition.type === "header" && condition.key) varies.add(condition.key.toLowerCase());
+      else if (condition.type === "cookie" && condition.key) allowCookies.add(condition.key);
+      else if (condition.type === "query" && condition.key) allowQuery.add(condition.key);
+    }
+  }
+  return {
+    varies: [...varies],
+    allowCookies: [...allowCookies],
+    allowQuery: [...allowQuery],
+  };
 }
 
 /**
