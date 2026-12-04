@@ -166,7 +166,8 @@ returns what it did: `{ started, completed, failed, retried, expired, removed }`
 If a claim or retry is interrupted between storage writes, a later tick can recover the schedule
 from the previous due entry. The existing lease and attempt limit still apply. If a trigger's
 storage write fails, the trigger removes what it already wrote before it answers with the error,
-so retrying it does not run the task twice.
+so retrying it does not run the task twice. Removal is best effort: if a removal fails too, the
+trigger logs it, and a retry may then run the task twice.
 
 ### What a task receives
 
