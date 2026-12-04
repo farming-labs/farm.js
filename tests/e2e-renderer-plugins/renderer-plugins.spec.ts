@@ -150,3 +150,193 @@ test("Back restores the scroll position after the page renders", async ({ page }
   ).toBe(entry);
   expect(errors).toEqual([]);
 });
+
+type TransitionWindow = Window & {
+  __probeTransitions: { callbackCalled: boolean }[];
+  __FARM_SPA_ROUTER__?: { refresh: () => Promise<void> };
+};
+
+/** Wrap document.startViewTransition to record every transition and whether the browser called its update callback. */
+async function recordViewTransitions(page: Page) {
+  await page.addInitScript(() => {
+    const probe = window as unknown as TransitionWindow;
+    probe.__probeTransitions = [];
+    const start = document.startViewTransition?.bind(document);
+    if (!start) return;
+    document.startViewTransition = (callback: () => Promise<void>) => {
+      const record = { callbackCalled: false };
+      probe.__probeTransitions.push(record);
+      return start(() => {
+        record.callbackCalled = true;
+        return callback();
+      });
+    };
+  });
+}
+
+function readTransitions(page: Page) {
+  return page.evaluate(() => (window as unknown as TransitionWindow).__probeTransitions ?? []);
+}
+
+async function clickProbeLink(page: Page, selector: string) {
+  await page.evaluate((id) => document.querySelector<HTMLAnchorElement>(id)!.click(), selector);
+}
+
+/** Match the target's fetch in either shape: the document itself (dev islands mode) or the page-data endpoint (production). */
+function isTargetFetch(url: URL) {
+  return (
+    url.pathname === "/plugin-probe/target" ||
+    (url.pathname === "/__farm/page-data" &&
+      url.searchParams.get("path") === "/plugin-probe/target")
+  );
+}
+
+/** Delay the target's fetch so the navigation spends time loading. */
+async function delayTargetFetch(page: Page, ms: number) {
+  await page.route(isTargetFetch, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    await route.continue();
+  });
+}
+
+test("a slow fetch does not start the transition until the data loads", async ({ page }) => {
+  const errors = collectErrors(page);
+  await recordViewTransitions(page);
+  await openProbe(page);
+
+  // Delay the target fetch: with the transition starting in navigation.loaded,
+  // no transition may start while the data is still in flight.
+  await delayTargetFetch(page, 1200);
+
+  await clickProbeLink(page, "#probe-link");
+  await page.waitForTimeout(500);
+  expect(await readTransitions(page)).toHaveLength(0);
+
+  await expect(page.locator("#probe-target")).toBeVisible();
+  await expect(page).toHaveURL(/\/plugin-probe\/target$/);
+  const transitions = await readTransitions(page);
+  expect(transitions).toHaveLength(1);
+  expect(transitions[0]!.callbackCalled).toBe(true);
+  expect(await readDocumentMark(page)).toBe("first");
+  expect(errors).toEqual([]);
+});
+
+test("a prefetched link animates exactly once on the click", async ({ page }) => {
+  const errors = collectErrors(page);
+  await recordRouterPrefetches(page);
+  await recordViewTransitions(page);
+  await openProbe(page);
+
+  await page.hover("#probe-link");
+  await expect.poll(() => readPrefetches(page)).toContain("/plugin-probe/target");
+
+  await page.click("#probe-link");
+  await expect(page.locator("#probe-target")).toBeVisible();
+  const transitions = await readTransitions(page);
+  expect(transitions).toHaveLength(1);
+  expect(transitions[0]!.callbackCalled).toBe(true);
+  expect(await readDocumentMark(page)).toBe("first");
+  expect(errors).toEqual([]);
+});
+
+test("Back with scroll restoration animates and restores the scroll position", async ({ page }) => {
+  const errors = collectErrors(page);
+  await recordViewTransitions(page);
+  await openProbe(page);
+
+  await page.evaluate(() => window.scrollTo(0, 1200));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(1200);
+  await clickProbeLink(page, "#probe-link");
+  await expect(page.locator("#probe-target")).toBeVisible();
+  expect(await readTransitions(page)).toHaveLength(1);
+
+  await page.goBack();
+  await expect(page.locator("#probe-title")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(1200);
+  const transitions = await readTransitions(page);
+  expect(transitions).toHaveLength(2);
+  expect(transitions[1]!.callbackCalled).toBe(true);
+  expect(await readDocumentMark(page)).toBe("first");
+  expect(errors).toEqual([]);
+});
+
+test("a hash link clicked mid-navigation cancels it without hanging the transition", async ({
+  page,
+}) => {
+  const errors = collectErrors(page);
+  await recordViewTransitions(page);
+  await openProbe(page);
+
+  await delayTargetFetch(page, 1200);
+
+  await clickProbeLink(page, "#probe-link");
+  await page.waitForTimeout(300);
+  // The fetch is still in flight, so no transition has started yet.
+  expect(await readTransitions(page)).toHaveLength(0);
+  await clickProbeLink(page, "#probe-hash-link");
+  await page.waitForTimeout(1500);
+  // The cancelled navigation never animated, and the page is still the probe page.
+  expect(await readTransitions(page)).toHaveLength(0);
+  await expect(page).toHaveURL(/\/plugin-probe#probe-title$/);
+
+  // The next navigation still animates: nothing was left pending.
+  await page.unroute(isTargetFetch);
+  await clickProbeLink(page, "#probe-link");
+  await expect(page.locator("#probe-target")).toBeVisible();
+  const transitions = await readTransitions(page);
+  expect(transitions).toHaveLength(1);
+  expect(transitions[0]!.callbackCalled).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("core's viewTransition option and the plugin start exactly one transition", async ({
+  page,
+}) => {
+  const errors = collectErrors(page);
+  await recordViewTransitions(page);
+  await openProbe(page);
+
+  await clickProbeLink(page, "#probe-vt-link");
+  await expect(page.locator("#probe-target")).toBeVisible();
+  await expect(page).toHaveURL(/\/plugin-probe\/target$/);
+  const transitions = await readTransitions(page);
+  expect(transitions).toHaveLength(1);
+  expect(transitions[0]!.callbackCalled).toBe(true);
+  expect(await readDocumentMark(page)).toBe("first");
+  expect(errors).toEqual([]);
+});
+
+test("a refresh does not animate", async ({ page }) => {
+  const errors = collectErrors(page);
+  await recordViewTransitions(page);
+  await openProbe(page);
+
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => typeof (window as unknown as TransitionWindow).__FARM_SPA_ROUTER__?.refresh,
+      ),
+    )
+    .toBe("function");
+  await page.evaluate(() => (window as unknown as TransitionWindow).__FARM_SPA_ROUTER__!.refresh());
+  // The refresh re-fetches and re-renders the same page; wait for it to settle.
+  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(500);
+  expect(await readTransitions(page)).toHaveLength(0);
+  await expect(page.locator("#probe-title")).toBeVisible();
+  expect(await readDocumentMark(page)).toBe("first");
+  expect(errors).toEqual([]);
+});
+
+test("reduced motion disables the transition", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await recordViewTransitions(page);
+  await openProbe(page);
+
+  await clickProbeLink(page, "#probe-link");
+  await expect(page.locator("#probe-target")).toBeVisible();
+  expect(await readTransitions(page)).toHaveLength(0);
+  expect(await readDocumentMark(page)).toBe("first");
+  expect(errors).toEqual([]);
+});
