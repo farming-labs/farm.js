@@ -339,7 +339,7 @@ Any platform that builds from a Git repository and runs a long-lived Node.js pro
 
 | Setting       | Value                                                                    |
 | ------------- | ------------------------------------------------------------------------ |
-| Node.js       | 22.13 or later                                                           |
+| Node.js       | 22.13 or later; 22.20 or 24.5 and later for post-quantum TLS             |
 | Build command | `npm run build` (runs `farm build`)                                      |
 | Start command | `npm start` (runs `node .farm/.output/server/index.mjs` in new starters) |
 | Port          | The server reads `PORT` (or `NITRO_PORT`) from the platform, else `3000` |
