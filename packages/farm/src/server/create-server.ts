@@ -919,7 +919,9 @@ function reportFarmConfigEdits(
   layers: ResolvedFarmConfig["layers"],
   onConfigChange: (file: string) => void,
 ): void {
-  const directories = new Set([root, ...layers.map((layer) => layer.root)].map((dir) => path.resolve(dir)));
+  const directories = new Set(
+    [root, ...layers.map((layer) => layer.root)].map((dir) => path.resolve(dir)),
+  );
   // Vite watches the app root; a layer outside it is watched for its config file only.
   const layerConfigFiles = layers.flatMap((layer) =>
     layer.configFile ? [path.resolve(layer.configFile)] : [],
