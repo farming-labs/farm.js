@@ -2591,6 +2591,16 @@ export function farmPlugin(
           const normalizedFile = file.replace(/\\/g, "/");
           const configChanged =
             isFarmConfigFile(file, farmConfig.root) || layerConfigFiles.has(normalizedFile);
+          if (configChanged) {
+            // Farm resolves its config once when the dev server is created
+            // (#3324), so an edit cannot apply until the server restarts.
+            // Type artifacts still regenerate below; say so explicitly
+            // instead of letting the refresh log imply the change applied.
+            const displayPath = path.posix.relative(toPosixPath(farmConfig.root), normalizedFile);
+            logger.warn(
+              `Farm config changed (${displayPath}). Restart the dev server to apply the change.`,
+            );
+          }
           const programmaticRouteChanged =
             isProgrammaticRouteFile(file) ||
             (isProgrammaticRouteSourceFile(file) &&
