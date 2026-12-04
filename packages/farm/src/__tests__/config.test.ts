@@ -1057,6 +1057,23 @@ describe("resolveConfig", () => {
       ),
     ).rejects.toThrow("rewrites[0].missing[0].key must be a non-empty string");
 
+    // Headers.get throws on an invalid name, so this would fail every request
+    // the rule's source matches instead of failing the build.
+    await expect(
+      resolveConfig(
+        {
+          rewrites: [
+            {
+              source: "/old",
+              destination: "/new",
+              has: [{ type: "header", key: "x bad" }],
+            },
+          ],
+        },
+        "production",
+      ),
+    ).rejects.toThrow('rewrites[0].has[0].key "x bad" is not a valid HTTP header name');
+
     await expect(
       resolveConfig(
         {

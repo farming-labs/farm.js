@@ -116,6 +116,9 @@ function readFarmCookieValue(cookieHeader: string | null, name: string): string 
   return undefined;
 }
 
+/** An RFC 9110 field name (token). */
+const HTTP_HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
 /**
  * Fail fast on a malformed condition list, so `farm dev` and `farm build`
  * reject it at config resolution instead of leaving the rule unmatched.
@@ -152,6 +155,12 @@ export function validateFarmRouteConditions(
       throw new TypeError(
         `${label}.key must be a non-empty string for a "${condition.type}" condition.`,
       );
+    } else if (condition.type === "header" && !HTTP_HEADER_NAME.test(condition.key)) {
+      // `Headers.get` throws on an invalid name, which would turn every
+      // request the rule's source matches into an error.
+      throw new TypeError(
+        `${label}.key ${JSON.stringify(condition.key)} is not a valid HTTP header name.`,
+      );
     }
     if (condition.value !== undefined) {
       if (typeof condition.value !== "string") {
@@ -175,7 +184,9 @@ export function validateFarmRouteConditions(
  * the wrong result would be cached for everyone. Header conditions vary the
  * cache on the header name, cookie conditions on the cookie name, and query
  * conditions on the parameter name; a `host` condition needs nothing, since
- * the cache key already covers the request origin.
+ * the cache key already covers the request origin. Nitro strips
+ * `authorization` and `proxy-authorization` regardless of `varies`, so a
+ * condition on either sets `allowAuthorization`.
  */
 export interface FarmRouteConditionCacheKeys {
   /** Request header names, for a Nitro cache rule's `varies`. */
@@ -184,6 +195,8 @@ export interface FarmRouteConditionCacheKeys {
   allowCookies: string[];
   /** Query parameter names, for a Nitro cache rule's `allowQuery`. */
   allowQuery: string[];
+  /** Whether a condition reads `authorization` or `proxy-authorization`. */
+  allowAuthorization: boolean;
 }
 
 export function collectFarmRouteConditionCacheKeys(
@@ -193,11 +206,15 @@ export function collectFarmRouteConditionCacheKeys(
   const varies = new Set<string>();
   const allowCookies = new Set<string>();
   const allowQuery = new Set<string>();
+  let allowAuthorization = false;
   for (const rule of [...(redirects ?? []), ...(rewrites ?? [])]) {
     for (const condition of [...(rule.has ?? []), ...(rule.missing ?? [])]) {
       if (!condition || typeof condition !== "object") continue;
-      if (condition.type === "header" && condition.key) varies.add(condition.key.toLowerCase());
-      else if (condition.type === "cookie" && condition.key) allowCookies.add(condition.key);
+      if (condition.type === "header" && condition.key) {
+        const name = condition.key.toLowerCase();
+        varies.add(name);
+        if (name === "authorization" || name === "proxy-authorization") allowAuthorization = true;
+      } else if (condition.type === "cookie" && condition.key) allowCookies.add(condition.key);
       else if (condition.type === "query" && condition.key) allowQuery.add(condition.key);
     }
   }
@@ -205,6 +222,7 @@ export function collectFarmRouteConditionCacheKeys(
     varies: [...varies],
     allowCookies: [...allowCookies],
     allowQuery: [...allowQuery],
+    allowAuthorization,
   };
 }
 

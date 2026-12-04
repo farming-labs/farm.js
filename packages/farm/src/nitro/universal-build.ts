@@ -15932,6 +15932,7 @@ function toFarmNodeResponse(request, response) {
       ],
       allowCookies: farmConfigRouteConditionCacheKeys.allowCookies,
       allowQuery: farmConfigRouteConditionCacheKeys.allowQuery,
+      allowAuthorization: farmConfigRouteConditionCacheKeys.allowAuthorization,
     }),
     config.basePath,
     resolveFarmAPIServerBasePath(config.api),

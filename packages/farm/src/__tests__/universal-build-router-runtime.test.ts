@@ -1259,11 +1259,38 @@ describe("conditional route rules and Nitro cache rules", () => {
       varies: ["x-beta"],
       allowCookies: ["beta"],
       allowQuery: ["preview", "v"],
+      allowAuthorization: false,
     });
     expect(collectFarmRouteConditionCacheKeys([], [])).toEqual({
       varies: [],
       allowCookies: [],
       allowQuery: [],
+      allowAuthorization: false,
+    });
+  });
+
+  it("lets an authorization condition on a cached path see the header", () => {
+    // Nitro strips authorization from a cached request even when varies names
+    // it, so a has rule on it would never apply and a missing rule always would.
+    const keys = collectFarmRouteConditionCacheKeys(
+      [
+        {
+          source: "/account",
+          destination: "/login",
+          missing: [{ type: "header", key: "Authorization" }],
+        },
+      ],
+      [],
+    );
+    expect(keys).toEqual({
+      varies: ["authorization"],
+      allowCookies: [],
+      allowQuery: [],
+      allowAuthorization: true,
+    });
+    expect(varyFarmNitroCacheRules({ "/account": { swr: 60 } }, keys)["/account"].cache).toEqual({
+      varies: ["authorization"],
+      allowAuthorization: true,
     });
   });
 

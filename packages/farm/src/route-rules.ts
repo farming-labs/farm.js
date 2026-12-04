@@ -307,6 +307,11 @@ export interface FarmNitroCacheVary {
   allowCookies?: readonly string[];
   /** Query parameter names, for a cache rule's `allowQuery`. */
   allowQuery?: readonly string[];
+  /**
+   * Let `authorization` and `proxy-authorization` reach the handler and key the cache. Nitro
+   * strips both from a cached request even when `varies` names them.
+   */
+  allowAuthorization?: boolean;
 }
 
 export function varyFarmNitroCacheRules(
@@ -316,7 +321,13 @@ export function varyFarmNitroCacheRules(
   const headerNames = vary.varies ?? [];
   const cookieNames = vary.allowCookies ?? [];
   const queryNames = vary.allowQuery ?? [];
-  if (headerNames.length === 0 && cookieNames.length === 0 && queryNames.length === 0) {
+  const allowAuthorization = vary.allowAuthorization === true;
+  if (
+    headerNames.length === 0 &&
+    cookieNames.length === 0 &&
+    queryNames.length === 0 &&
+    !allowAuthorization
+  ) {
     return rules;
   }
   return Object.fromEntries(
@@ -347,6 +358,7 @@ export function varyFarmNitroCacheRules(
             ...(varies.length > 0 ? { varies } : {}),
             ...(allowCookies.length > 0 ? { allowCookies } : {}),
             ...(allowQuery.length > 0 ? { allowQuery } : {}),
+            ...(allowAuthorization ? { allowAuthorization: true } : {}),
           },
         },
       ];
