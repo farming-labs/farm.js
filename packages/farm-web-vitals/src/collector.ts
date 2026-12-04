@@ -31,14 +31,73 @@ interface EventEntry extends PerformanceEntry {
   interactionId?: number;
 }
 
+/**
+ * A fresh id for a page view: unique across page loads, so a backend can
+ * replace an earlier report for the same view with a later one. Prefers
+ * `crypto.randomUUID()`; the fallback is only for runtimes without it.
+ */
+function newPageViewId(): string {
+  const cryptoObject =
+    typeof globalThis !== "undefined"
+      ? (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+      : undefined;
+  if (cryptoObject && typeof cryptoObject.randomUUID === "function") {
+    return cryptoObject.randomUUID();
+  }
+  return `pv-${Date.now().toString(36)}-${Math.floor(Math.random() * 2 ** 32).toString(36)}`;
+}
+
 /** One stretch of the page's life on a single route, keyed by the
  * `performance.now()` clock so entries are attributed by when they happened,
  * not by `location` when the observer callback runs. The first segment is the
- * page the user first loaded. */
+ * page the user first loaded.
+ *
+ * A segment IS a page view: it carries its own `pageViewId` and accumulates
+ * its metrics cumulatively. A flush reports the values so far without
+ * resetting them, so a later report for the same view replaces the earlier
+ * one — a late entry, a hidden-page flush, or the click that starts a
+ * navigation never splits the view into unrelated reports. */
 interface RouteSegment {
   pathname: string;
   /** `performance.now()` at which the navigation to this route started. */
   start: number;
+  /** Stable across every report for this page view; a new navigation to a
+   * route (including back/forward to a route seen before) starts a new id. */
+  pageViewId: string;
+  lcp: number | undefined;
+  cls: number | undefined;
+  inp: number | undefined;
+  ttfb: number | undefined;
+  /** A metric arrived since this view was last flushed. A flush only sends
+   * when there is something new, so closing after a hidden flush does not
+   * re-send the identical report. */
+  dirty: boolean;
+  // CLS session windows (web-vitals definition): shifts belong to one window
+  // while each gap is at most 1 s and the window spans at most 5 s. CLS is
+  // the largest window sum, not the sum of every shift on the page.
+  clsWindowStart: number;
+  clsWindowLast: number;
+  clsWindowSum: number;
+  // INP per interaction: the latency of one interaction is the longest of its
+  // `event` entries; INP is the longest interaction latency.
+  interactionLatencies: Map<number, number>;
+}
+
+function newSegment(pathname: string, start: number): RouteSegment {
+  return {
+    pathname,
+    start,
+    pageViewId: newPageViewId(),
+    lcp: undefined,
+    cls: undefined,
+    inp: undefined,
+    ttfb: undefined,
+    dirty: false,
+    clsWindowStart: Number.NEGATIVE_INFINITY,
+    clsWindowLast: Number.NEGATIVE_INFINITY,
+    clsWindowSum: 0,
+    interactionLatencies: new Map(),
+  };
 }
 
 /**
@@ -56,6 +115,12 @@ interface RouteSegment {
  * is `onReport` when given, else `navigator.sendBeacon` to `endpoint` when
  * both are set; with neither configured the batch is dropped silently —
  * telemetry must never break the app.
+ *
+ * Every report carries the `pageViewId` of the page view it belongs to, and
+ * values are cumulative for that view: a later report for the same id
+ * replaces the earlier one (a backend keys on `pageViewId` and keeps the
+ * latest). A flush never resets the values — a tab switch, a late entry, or
+ * the click that starts a navigation only adds to the same view.
  */
 export function createWebVitalsCollector(
   options: WebVitalsCollectorOptions = {},
@@ -75,47 +140,25 @@ export function createWebVitalsCollector(
       : options.visibilityTarget;
 
   const segments: RouteSegment[] = [];
-  let route: string | null = null;
-  let lcp: number | undefined;
-  let cls: number | undefined;
-  let inp: number | undefined;
-  let ttfb: number | undefined;
-  let hasData = false;
+  let current: RouteSegment | null = null;
 
-  // CLS session windows (web-vitals definition): shifts belong to one window
-  // while each gap is at most 1 s and the window spans at most 5 s. CLS is
-  // the largest window sum, not the sum of every shift on the page.
-  let clsWindowStart = Number.NEGATIVE_INFINITY;
-  let clsWindowLast = Number.NEGATIVE_INFINITY;
-  let clsWindowSum = 0;
-
-  // INP per interaction: the latency of one interaction is the longest of its
-  // `event` entries; INP is the longest interaction latency.
-  const interactionLatencies = new Map<number, number>();
-
-  function reset(): void {
-    lcp = undefined;
-    cls = undefined;
-    inp = undefined;
-    ttfb = undefined;
-    hasData = false;
-    clsWindowStart = Number.NEGATIVE_INFINITY;
-    clsWindowLast = Number.NEGATIVE_INFINITY;
-    clsWindowSum = 0;
-    interactionLatencies.clear();
-  }
-
+  /** Send the current page view's cumulative report, if it has new data. */
   function flush(): void {
-    if (!hasData || route === null) return;
+    if (!current || !current.dirty) return;
+    const segment = current;
     const report: WebVitalsReport = {
-      route,
-      ...(lcp !== undefined ? { lcp } : {}),
-      ...(cls !== undefined ? { cls } : {}),
-      ...(inp !== undefined ? { inp } : {}),
-      ...(ttfb !== undefined ? { ttfb } : {}),
+      route: segment.pathname,
+      pageViewId: segment.pageViewId,
+      ...(segment.lcp !== undefined ? { lcp: segment.lcp } : {}),
+      ...(segment.cls !== undefined ? { cls: segment.cls } : {}),
+      ...(segment.inp !== undefined ? { inp: segment.inp } : {}),
+      ...(segment.ttfb !== undefined ? { ttfb: segment.ttfb } : {}),
       collectedAt: now(),
     };
-    reset();
+    // Values stay: the next report for this view is cumulative and replaces
+    // this one. Only the dirty flag clears, so a flush with no new data
+    // sends nothing.
+    segment.dirty = false;
     if (onReport) {
       onReport(report);
       return;
@@ -132,7 +175,7 @@ export function createWebVitalsCollector(
   /** Seed the first-loaded page the first time a route is needed. */
   function ensureInitialSegment(fallbackPathname: string): void {
     if (segments.length === 0) {
-      segments.push({ pathname: fallbackPathname, start: Number.NEGATIVE_INFINITY });
+      segments.push(newSegment(fallbackPathname, Number.NEGATIVE_INFINITY));
     }
   }
 
@@ -149,18 +192,23 @@ export function createWebVitalsCollector(
 
   function record(entry: PerformanceEntry, location: { pathname: string }): void {
     const segment = entrySegment(entry, location);
-    if (route !== segment.pathname) {
+    if (segment !== current) {
+      // An entry for another view flushes the view being left — but only
+      // when it has new data, and its values survive for a late entry that
+      // returns to it later.
       flush();
-      route = segment.pathname;
+      current = segment;
     }
     const isFirstPage = segment === segments[0];
     switch (entry.entryType) {
       case "largest-contentful-paint": {
         // LCP is a property of the document's initial load; content painted
-        // after a client navigation is not the page's LCP.
+        // after a client navigation is not the page's LCP. The latest
+        // startTime wins, so a late entry for an earlier paint never rewinds
+        // the value a previous report already carried.
         if (isFirstPage) {
-          lcp = entry.startTime;
-          hasData = true;
+          segment.lcp = Math.max(segment.lcp ?? 0, entry.startTime);
+          segment.dirty = true;
         }
         break;
       }
@@ -168,14 +216,17 @@ export function createWebVitalsCollector(
         const shift = entry as LayoutShiftEntry;
         // Shifts right after user input are excluded from CLS by definition.
         if (!shift.hadRecentInput && shift.value > 0) {
-          if (entry.startTime - clsWindowLast > 1000 || entry.startTime - clsWindowStart > 5000) {
-            clsWindowStart = entry.startTime;
-            clsWindowSum = 0;
+          if (
+            entry.startTime - segment.clsWindowLast > 1000 ||
+            entry.startTime - segment.clsWindowStart > 5000
+          ) {
+            segment.clsWindowStart = entry.startTime;
+            segment.clsWindowSum = 0;
           }
-          clsWindowSum += shift.value;
-          clsWindowLast = entry.startTime;
-          cls = Math.max(cls ?? 0, clsWindowSum);
-          hasData = true;
+          segment.clsWindowSum += shift.value;
+          segment.clsWindowLast = entry.startTime;
+          segment.cls = Math.max(segment.cls ?? 0, segment.clsWindowSum);
+          segment.dirty = true;
         }
         break;
       }
@@ -183,12 +234,12 @@ export function createWebVitalsCollector(
         const event = entry as EventEntry;
         if (event.interactionId) {
           const latency = Math.max(
-            interactionLatencies.get(event.interactionId) ?? 0,
+            segment.interactionLatencies.get(event.interactionId) ?? 0,
             event.duration,
           );
-          interactionLatencies.set(event.interactionId, latency);
-          inp = Math.max(inp ?? 0, latency);
-          hasData = true;
+          segment.interactionLatencies.set(event.interactionId, latency);
+          segment.inp = Math.max(segment.inp ?? 0, latency);
+          segment.dirty = true;
         }
         break;
       }
@@ -197,8 +248,8 @@ export function createWebVitalsCollector(
         if (isFirstPage) {
           const navigation = entry as NavigationEntry;
           if (navigation.responseStart > 0) {
-            ttfb = navigation.responseStart - navigation.startTime;
-            hasData = true;
+            segment.ttfb = navigation.responseStart - navigation.startTime;
+            segment.dirty = true;
           }
         }
         break;
@@ -219,7 +270,7 @@ export function createWebVitalsCollector(
     // pathname, same page view, no split and no flush.
     if (event.to.pathname === last.pathname) return;
     if (event.startedAt <= last.start) return;
-    segments.push({ pathname: event.to.pathname, start: event.startedAt });
+    segments.push(newSegment(event.to.pathname, event.startedAt));
     flush();
   }
 
@@ -227,7 +278,8 @@ export function createWebVitalsCollector(
     // Core skips close() when the page enters the back/forward cache, so the
     // last batch would be lost if the flush waited for close(). A page that
     // becomes hidden is either being unloaded or entering the cache; either
-    // way the batch is due.
+    // way the batch is due. The values stay, so a tab switch no longer
+    // splits the page view: later entries keep accumulating into it.
     if (visibilityTarget && visibilityTarget.visibilityState === "hidden") {
       flush();
     }
