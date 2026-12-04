@@ -4,9 +4,9 @@
  * register the collector from the app client entry instead — see
  * `webVitalsClient()` in `@farm.js/web-vitals/client`. */
 export interface WebVitalsOptions {
-  /** Endpoint receiving batched reports via `navigator.sendBeacon`. Omit it
-   * (and `onReport`) to collect nothing — the plugin still subscribes to the
-   * hook but drops every batch. */
+  /** Endpoint receiving batched reports via `navigator.sendBeacon`. Required:
+   * with no endpoint `webVitals()` registers no client hooks, so core
+   * installs no performance observers and nothing is collected. */
   endpoint?: string;
 }
 
@@ -30,13 +30,18 @@ export interface ResolvedWebVitalsOptions {
 export interface WebVitalsReport {
   /** The route pathname the batch was collected for. */
   route: string;
-  /** Latest largest-contentful-paint `startTime`. */
+  /** Latest largest-contentful-paint `startTime` on the first-loaded page.
+   * Content painted after a client navigation is not the page's LCP. */
   lcp?: number;
-  /** Summed `layout-shift` values with `hadRecentInput === false`. */
+  /** Largest 5-second session-window sum of `layout-shift` values with
+   * `hadRecentInput === false` (shifts more than 1 s apart start a new
+   * window). */
   cls?: number;
-  /** Longest `event`-entry duration among entries with an `interactionId`. */
+  /** Longest interaction latency: per interaction the longest `event`-entry
+   * duration among entries with an `interactionId`, then the longest across
+   * interactions. */
   inp?: number;
-  /** `responseStart - startTime` of the navigation entry. */
+  /** `responseStart - startTime` of the initial navigation entry. */
   ttfb?: number;
   /** `Date.now()` at flush time. */
   collectedAt: number;
@@ -45,6 +50,18 @@ export interface WebVitalsReport {
 /** The browser runtime created by `createWebVitalsCollector`. */
 export interface WebVitalsCollector {
   record(entry: PerformanceEntry, location: { pathname: string }): void;
+  /**
+   * Called from the plugin's `navigation.before` hook. Starts a new route
+   * segment and flushes the batch for the route being left — unless the
+   * navigation stays on the same pathname (`router.refresh()`), which keeps
+   * the current page view.
+   */
+  navigationBefore(event: {
+    from?: { pathname: string } | null;
+    to: { pathname: string };
+    startedAt: number;
+  }): void;
   flush(): void;
+  /** Flushes the batch and detaches the `visibilitychange` listener. */
   close(): void;
 }

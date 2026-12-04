@@ -7,16 +7,17 @@ function lcp(startTime: number): PerformanceEntry {
   return { entryType: "largest-contentful-paint", startTime } as unknown as PerformanceEntry;
 }
 
-function shift(value: number, hadRecentInput = false): PerformanceEntry {
+function shift(value: number, startTime: number, hadRecentInput = false): PerformanceEntry {
   return {
     entryType: "layout-shift",
     value,
     hadRecentInput,
+    startTime,
   } as unknown as PerformanceEntry;
 }
 
-function interaction(duration: number, interactionId = 7): PerformanceEntry {
-  return { entryType: "event", duration, interactionId } as unknown as PerformanceEntry;
+function interaction(duration: number, interactionId = 7, startTime = 0): PerformanceEntry {
+  return { entryType: "event", duration, interactionId, startTime } as unknown as PerformanceEntry;
 }
 
 function navigation(responseStart: number, startTime = 0): PerformanceEntry {
@@ -31,18 +32,42 @@ function paint(): PerformanceEntry {
   return { entryType: "paint", startTime: 100 } as unknown as PerformanceEntry;
 }
 
+/** A fake document for the `visibilitychange` listener. */
+function fakeDocument() {
+  const listeners = new Map<string, Set<() => void>>();
+  return {
+    visibilityState: "visible",
+    listeners,
+    addEventListener(type: string, listener: () => void) {
+      const set = listeners.get(type) ?? new Set();
+      set.add(listener);
+      listeners.set(type, set);
+    },
+    removeEventListener(type: string, listener: () => void) {
+      listeners.get(type)?.delete(listener);
+    },
+    dispatch(type: string) {
+      for (const listener of listeners.get(type) ?? []) listener();
+    },
+  };
+}
+
 describe("createWebVitalsCollector", () => {
   it("batches lcp, cls, inp and ttfb per route through onReport", () => {
     const onReport = vi.fn();
-    const collector = createWebVitalsCollector({ onReport, now: () => NOW });
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: null,
+    });
     const home = { pathname: "/" };
 
     collector.record(navigation(120), home);
     collector.record(lcp(900), home);
     collector.record(lcp(1400), home);
-    collector.record(shift(0.05), home);
-    collector.record(shift(0.02), home);
-    collector.record(shift(0.5, true), home);
+    collector.record(shift(0.05, 100), home);
+    collector.record(shift(0.02, 200), home);
+    collector.record(shift(0.5, 300, true), home);
     collector.record(interaction(80), home);
     collector.record(interaction(200), home);
     collector.record(paint(), home);
@@ -59,12 +84,166 @@ describe("createWebVitalsCollector", () => {
     });
   });
 
-  it("flushes the previous route when the pathname changes", () => {
+  it("reports the largest 5-second session window for CLS, not the sum of all shifts", () => {
     const onReport = vi.fn();
-    const collector = createWebVitalsCollector({ onReport, now: () => NOW });
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: null,
+    });
+    const home = { pathname: "/" };
+
+    // The review's example: a feed shifting 0.02 every 10 s for 5 minutes
+    // used to report 0.6. Every shift starts a new window (gap > 1 s), so
+    // CLS is 0.02.
+    for (let i = 0; i < 30; i += 1) {
+      collector.record(shift(0.02, i * 10_000), home);
+    }
+    collector.flush();
+
+    expect(onReport).toHaveBeenCalledOnce();
+    expect(onReport).toHaveBeenCalledWith(expect.objectContaining({ route: "/", cls: 0.02 }));
+  });
+
+  it("keeps shifts in one window while the gap is under a second and the span under five", () => {
+    const onReport = vi.fn();
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: null,
+    });
+    const home = { pathname: "/" };
+
+    collector.record(shift(0.05, 100), home);
+    collector.record(shift(0.02, 500), home);
+    // 6.5 s after the previous shift: a new window, CLS stays 0.07.
+    collector.record(shift(0.03, 7000), home);
+    collector.record(shift(0.04, 7500), home);
+    collector.flush();
+
+    expect(onReport).toHaveBeenCalledWith(expect.objectContaining({ route: "/", cls: 0.07 }));
+  });
+
+  it("takes INP per interaction, not the longest single event entry", () => {
+    const onReport = vi.fn();
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: null,
+    });
+    const home = { pathname: "/" };
+
+    collector.record(interaction(80, 7, 100), home);
+    collector.record(interaction(50, 9, 200), home);
+    collector.record(interaction(120, 7, 300), home);
+    collector.record(interaction(500, 0, 400), home);
+    collector.flush();
+
+    expect(onReport).toHaveBeenCalledWith(expect.objectContaining({ route: "/", inp: 120 }));
+  });
+
+  it("attributes entries by when they happened, not by location at callback time", () => {
+    const onReport = vi.fn();
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: null,
+    });
+
+    collector.record(lcp(900), { pathname: "/" });
+    // The navigation to /b starts at t=1000. The callback still runs with
+    // the old location, but the late LCP entry (t=950) belongs to /.
+    collector.navigationBefore({
+      from: { pathname: "/" },
+      to: { pathname: "/b" },
+      startedAt: 1000,
+    });
+    collector.record(lcp(950), { pathname: "/b" });
+    collector.record(shift(0.03, 1500), { pathname: "/b" });
+    collector.flush();
+
+    expect(onReport).toHaveBeenCalledTimes(3);
+    expect(onReport).toHaveBeenNthCalledWith(1, expect.objectContaining({ route: "/", lcp: 900 }));
+    expect(onReport).toHaveBeenNthCalledWith(2, expect.objectContaining({ route: "/", lcp: 950 }));
+    expect(onReport).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ route: "/b", cls: 0.03 }),
+    );
+    // The /b batch holds no LCP: LCP is reported only for the first-loaded page.
+    expect(onReport.mock.calls[2][0]).not.toHaveProperty("lcp");
+  });
+
+  it("reports LCP and TTFB only for the first-loaded page", () => {
+    const onReport = vi.fn();
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: null,
+    });
+
+    collector.record(navigation(120), { pathname: "/" });
+    collector.record(lcp(900), { pathname: "/" });
+    collector.navigationBefore({
+      from: { pathname: "/" },
+      to: { pathname: "/b" },
+      startedAt: 1000,
+    });
+    collector.record(navigation(90, 1100), { pathname: "/b" });
+    collector.record(lcp(1300), { pathname: "/b" });
+    collector.record(shift(0.04, 1400), { pathname: "/b" });
+    collector.flush();
+
+    expect(onReport).toHaveBeenCalledTimes(2);
+    expect(onReport).toHaveBeenNthCalledWith(1, {
+      route: "/",
+      lcp: 900,
+      ttfb: 120,
+      collectedAt: NOW,
+    });
+    expect(onReport).toHaveBeenNthCalledWith(2, {
+      route: "/b",
+      cls: 0.04,
+      collectedAt: NOW,
+    });
+  });
+
+  it("does not split a page view on router.refresh()", () => {
+    const onReport = vi.fn();
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: null,
+    });
+
+    collector.record(lcp(800), { pathname: "/" });
+    // refresh() re-renders the same pathname: same page view.
+    collector.navigationBefore({ from: { pathname: "/" }, to: { pathname: "/" }, startedAt: 1000 });
+    collector.record(lcp(900), { pathname: "/" });
+    collector.flush();
+
+    expect(onReport).toHaveBeenCalledOnce();
+    expect(onReport).toHaveBeenCalledWith({
+      route: "/",
+      lcp: 900,
+      collectedAt: NOW,
+    });
+  });
+
+  it("flushes the previous route when a navigation leaves it", () => {
+    const onReport = vi.fn();
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: null,
+    });
 
     collector.record(lcp(800), { pathname: "/a" });
-    collector.record(lcp(500), { pathname: "/b" });
+    collector.navigationBefore({
+      from: { pathname: "/a" },
+      to: { pathname: "/b" },
+      startedAt: 900,
+    });
+    collector.record(shift(0.05, 1000), { pathname: "/b" });
     collector.flush();
 
     expect(onReport).toHaveBeenCalledTimes(2);
@@ -75,17 +254,21 @@ describe("createWebVitalsCollector", () => {
     });
     expect(onReport).toHaveBeenNthCalledWith(2, {
       route: "/b",
-      lcp: 500,
+      cls: 0.05,
       collectedAt: NOW,
     });
   });
 
   it("emits nothing when no metric arrived before the flush", () => {
     const onReport = vi.fn();
-    const collector = createWebVitalsCollector({ onReport, now: () => NOW });
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: null,
+    });
 
     collector.record(paint(), { pathname: "/" });
-    collector.record(shift(0.5, true), { pathname: "/" });
+    collector.record(shift(0.5, 100, true), { pathname: "/" });
     collector.record(interaction(50, 0), { pathname: "/" });
     collector.record(navigation(0), { pathname: "/" });
     collector.flush();
@@ -93,12 +276,50 @@ describe("createWebVitalsCollector", () => {
     expect(onReport).not.toHaveBeenCalled();
   });
 
+  it("flushes when the page becomes hidden", () => {
+    const documentTarget = fakeDocument();
+    const onReport = vi.fn();
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: documentTarget as never,
+    });
+
+    collector.record(lcp(700), { pathname: "/" });
+    documentTarget.dispatch("visibilitychange");
+    expect(onReport).not.toHaveBeenCalled();
+
+    documentTarget.visibilityState = "hidden";
+    documentTarget.dispatch("visibilitychange");
+    expect(onReport).toHaveBeenCalledOnce();
+    expect(onReport).toHaveBeenCalledWith(expect.objectContaining({ route: "/", lcp: 700 }));
+  });
+
+  it("detaches the visibility listener on close", () => {
+    const documentTarget = fakeDocument();
+    const onReport = vi.fn();
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: documentTarget as never,
+    });
+
+    collector.close();
+    collector.record(lcp(700), { pathname: "/" });
+    documentTarget.visibilityState = "hidden";
+    documentTarget.dispatch("visibilitychange");
+
+    expect(onReport).not.toHaveBeenCalled();
+    expect(documentTarget.listeners.get("visibilitychange")?.size).toBe(0);
+  });
+
   it("falls back to sendBeacon with the endpoint when no onReport is given", () => {
     const beacon = vi.fn().mockReturnValue(true);
     const collector = createWebVitalsCollector({
-      endpoint: "/__farm/vitals",
+      endpoint: "/api/vitals",
       beacon,
       now: () => NOW,
+      visibilityTarget: null,
     });
 
     collector.record(lcp(700), { pathname: "/pricing" });
@@ -106,7 +327,7 @@ describe("createWebVitalsCollector", () => {
 
     expect(beacon).toHaveBeenCalledOnce();
     expect(beacon).toHaveBeenCalledWith(
-      "/__farm/vitals",
+      "/api/vitals",
       JSON.stringify({ route: "/pricing", lcp: 700, collectedAt: NOW }),
     );
   });
@@ -115,10 +336,11 @@ describe("createWebVitalsCollector", () => {
     const onReport = vi.fn();
     const beacon = vi.fn().mockReturnValue(true);
     const collector = createWebVitalsCollector({
-      endpoint: "/__farm/vitals",
+      endpoint: "/api/vitals",
       onReport,
       beacon,
       now: () => NOW,
+      visibilityTarget: null,
     });
 
     collector.record(lcp(700), { pathname: "/" });
@@ -129,7 +351,7 @@ describe("createWebVitalsCollector", () => {
   });
 
   it("drops the batch silently with no sink configured", () => {
-    const collector = createWebVitalsCollector({ now: () => NOW });
+    const collector = createWebVitalsCollector({ now: () => NOW, visibilityTarget: null });
 
     expect(() => {
       collector.record(lcp(700), { pathname: "/" });
@@ -139,7 +361,11 @@ describe("createWebVitalsCollector", () => {
 
   it("flushes on close", () => {
     const onReport = vi.fn();
-    const collector = createWebVitalsCollector({ onReport, now: () => NOW });
+    const collector = createWebVitalsCollector({
+      onReport,
+      now: () => NOW,
+      visibilityTarget: null,
+    });
 
     collector.record(navigation(90), { pathname: "/" });
     collector.close();
@@ -156,9 +382,10 @@ describe("createWebVitalsCollector", () => {
       throw new Error("beacon down");
     });
     const collector = createWebVitalsCollector({
-      endpoint: "/__farm/vitals",
+      endpoint: "/api/vitals",
       beacon,
       now: () => NOW,
+      visibilityTarget: null,
     });
 
     expect(() => {
