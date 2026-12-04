@@ -296,7 +296,12 @@ import {
   generateFarmIntegrationProviderServerModules,
   isRendererCompiledComponent,
 } from "../integration-provider-build";
-import { hasPolyroutePlugin, isPolyrouteRouteFileName } from "../api/route-files";
+import {
+  hasPolyroutePlugin,
+  importsPolyrouteCoreModules,
+  isPolyrouteRouteFileName,
+  usePolyrouteCoreModuleImports,
+} from "../api/route-files";
 import { loadFarmProductionVite, type FarmProductionViteRuntime } from "../build/production-vite";
 import {
   includesTailwindVitePlugin,
@@ -1807,7 +1812,13 @@ export async function buildUniversal(
     }
 
     const { bundle: ssrBundle, entryFile: ssrEntryFile, configuredHeaderRoutes } = ssrResult;
-    assertServerReadSSRAssetsSupported(ssrBundle, preset, root);
+    // The Polyroute upgrade message applies only where Farm asked Polyroute to import its modules.
+    assertServerReadSSRAssetsSupported(
+      ssrBundle,
+      preset,
+      root,
+      ssrResult.polyroute && importsPolyrouteCoreModules(preset),
+    );
     await writeSSRAssetsToClient(ssrBundle, clientOutputDir, ssrResult.polyroute);
     if (!rendererDisabled) {
       await writeFarmVideoPlayerToClient(clientOutputDir);
@@ -7409,6 +7420,12 @@ async function buildSSRInMemory(
           name: "capture-ssr-bundle",
           configResolved(config) {
             polyroute = hasPolyroutePlugin(config.plugins);
+            // Cloudflare Workers can't read the core module files Polyroute writes beside the
+            // server bundle, and workerd refuses to compile WebAssembly from bytes. Nitro's
+            // Cloudflare presets load the `.wasm?module` imports Polyroute writes instead.
+            if (polyroute && importsPolyrouteCoreModules(preset)) {
+              usePolyrouteCoreModuleImports(config.plugins);
+            }
           },
           enforce: "post",
           generateBundle: {

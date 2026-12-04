@@ -4,6 +4,30 @@ export function hasPolyroutePlugin(plugins?: readonly { name: string }[]): boole
 }
 
 /**
+ * Whether a build for `preset` asks Polyroute to import its core modules: Cloudflare, whose Nitro
+ * presets load `.wasm?module` imports as Worker modules. Other edge runtimes still read files.
+ */
+export function importsPolyrouteCoreModules(preset: string): boolean {
+  return preset.startsWith("cloudflare");
+}
+
+/**
+ * Asks Polyroute to import each route's core modules (`.wasm?module`) instead of reading them from
+ * files beside the server bundle, for Cloudflare Workers, which can't read those files and refuse
+ * to compile WebAssembly from bytes. Returns false when no loaded Polyroute release has
+ * `api.setCoreModules`, so its routes still read files.
+ */
+export function usePolyrouteCoreModuleImports(plugins?: readonly { name: string }[]): boolean {
+  const plugin = plugins?.find((entry) => entry.name === "polyroute") as
+    | { api?: { setCoreModules?: unknown } }
+    | undefined;
+  const api = plugin?.api;
+  if (typeof api?.setCoreModules !== "function") return false;
+  (api.setCoreModules as (loading: "import") => void).call(api, "import");
+  return true;
+}
+
+/**
  * The same check on `vite.plugins` as farm.config writes it, before Vite resolves
  * it: entries can be nested arrays, promises, or falsy.
  */

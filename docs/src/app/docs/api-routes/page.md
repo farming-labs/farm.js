@@ -134,9 +134,22 @@ as `{ limit: number; primes: number }`. `farm dev` regenerates the client when t
 `farm generate` and `farm build` read it too. Nothing checks the declaration against the handler,
 so keep the two in step when you change either one.
 
-Run `farm build --preset node-server` on a machine with the toolchain for each route language.
-Deploy the entire Node output so the compiled Wasm files travel with the Fetch adapter. The running
-server needs only Node. Provider deployments are outside the verified Farm.js surface.
+Run `farm build` on a machine with the toolchain for each route language. The deployed server
+needs none of them. How a route loads its compiled WebAssembly depends on the target:
+
+- **Node server, Vercel, and Netlify** read it from files beside the server code, so deploy the
+  whole output. `farm build --preset node-server` writes the files next to the server bundle, and
+  the Vercel and Netlify builds put them inside the server function. Called locally, the built
+  Vercel and Netlify functions served Rust, Go, and Python routes; they haven't run on a deployment
+  yet.
+- **Cloudflare** can't read those files, and workerd refuses to compile WebAssembly from bytes.
+  From Farm.js `0.2.5` with Polyroute `0.1.0-beta.5` or newer, a Cloudflare build imports each
+  route's WebAssembly as a Worker module instead, which Cloudflare compiles when the Worker is
+  uploaded. With an older Polyroute, the build fails and names the upgrade. The Worker's size limit,
+  3 MB compressed on the Free plan and 10 MB on Paid, decides which routes fit. Compressed, the
+  Rust prime-counting route added about 120 KiB, the slug route about 415 KiB built with TinyGo and
+  1.9 MiB with Go, and the Python stats route about 6.1 MiB. The routes ran in workerd through
+  Miniflare, not yet on a deployed Worker.
 
 The Node server starts each route before it listens, so a route's first request doesn't wait for
 its WebAssembly to compile and its instance to start. This shipped in Farm.js `0.2.0-beta.2` and needs
