@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 
 interface SnapshotEntry {
   value: unknown;
@@ -15,13 +16,49 @@ type SnapshotEntries = Map<string, Map<string, SnapshotEntry>>;
  * tokenized, parsed and resolved each shared module once per route that reaches it.
  */
 let snapshot: SnapshotEntries | undefined;
+// What an earlier analysis learned, which the active snapshot reads but does not add to.
+let base: SnapshotEntries | undefined;
 // Entries of the active snapshot that only hold for the current plan (a file that was missing).
 let volatile: Array<[scope: string, key: string]> | undefined;
 
 // The source files read while `traceFarmSourceReads` runs, so a result can say what it depends on.
 let trace: Set<string> | undefined;
+// Lists of files noted whole while `traceFarmSourceReadGroups` runs (see `noteFarmSourceReads`).
+let traceGroups: Set<readonly string[]> | undefined;
 
-function stampOf(file: string): string {
+/**
+ * @internal A path as a snapshot key: one spelling per file. On Windows, Vite hands transforms ids
+ * with forward slashes while plans build paths with `path.join` (backslashes); both must find the
+ * entry the other wrote. `paths` is for tests.
+ */
+export function farmSourceSnapshotPathKey(
+  file: string,
+  paths: Pick<typeof path, "resolve"> = path,
+): string {
+  // Plans ask for the key of the same normalized paths many times over.
+  if (paths === path && path.sep === "/" && isNormalizedPosixPath(file)) return file;
+  return paths.resolve(file);
+}
+
+/**
+ * @internal Whether `path.posix.resolve(file)` is `file`: absolute, with no empty, `.` or `..`
+ * segment and no trailing slash.
+ */
+export function isNormalizedPosixPath(file: string): boolean {
+  if (file.charCodeAt(0) !== 47) return false;
+  if (file.length === 1) return true;
+  return (
+    !file.endsWith("/") &&
+    !file.endsWith("/.") &&
+    !file.endsWith("/..") &&
+    !file.includes("//") &&
+    !file.includes("/./") &&
+    !file.includes("/../")
+  );
+}
+
+/** @internal A file's size and mtime, or `"missing"`: what tells an edit apart between two reads. */
+export function getFarmSourceStamp(file: string): string {
   try {
     const stat = fs.statSync(file);
     return `${stat.mtimeMs}:${stat.size}`;
@@ -42,6 +79,12 @@ export class FarmSourceSnapshotStore {
   private readonly stamps = new Map<string, string>();
 
   /**
+   * `tracked: false` keeps entries for a process that edits no sources while it runs, a production
+   * build: nothing is stamped, so each plan does not stat every file the snapshot holds.
+   */
+  constructor(private readonly tracked = true) {}
+
+  /**
    * Drops the entries that read a file changed on disk since the last plan, or one of `edited`
    * (edits the watcher reported, which a coarse mtime can miss). Returns each such file with the
    * source text the snapshot held for it, if any.
@@ -50,7 +93,7 @@ export class FarmSourceSnapshotStore {
     const changed = new Map<string, string | undefined>();
     for (const file of edited) changed.set(file, undefined);
     for (const [file, stamp] of this.stamps) {
-      if (stampOf(file) !== stamp) changed.set(file, undefined);
+      if (getFarmSourceStamp(file) !== stamp) changed.set(file, undefined);
     }
     if (changed.size === 0) return changed;
     const replaced = new Set<string>();
@@ -78,10 +121,11 @@ export class FarmSourceSnapshotStore {
 
   /** Records the stamp of every file an entry read that has none yet. */
   stamp(): void {
+    if (!this.tracked) return;
     for (const entries of this.entries.values()) {
       for (const entry of entries.values()) {
         for (const file of entry.files) {
-          if (!this.stamps.has(file)) this.stamps.set(file, stampOf(file));
+          if (!this.stamps.has(file)) this.stamps.set(file, getFarmSourceStamp(file));
         }
       }
     }
@@ -115,6 +159,40 @@ export function withFarmSourceSnapshot<T>(operation: () => T, store?: FarmSource
 }
 
 /**
+ * @internal `withFarmSourceSnapshot` on top of what `store` holds: `operation` reuses its entries,
+ * and what it learns besides lasts only until it returns, so the store does not grow with each
+ * module a build transforms. For a process that edits no source after `store` was filled.
+ */
+export function withFarmSourceSnapshotOf<T>(store: FarmSourceSnapshotStore, operation: () => T): T {
+  if (snapshot) return operation();
+  base = store.entries;
+  try {
+    return withFarmSourceSnapshot(operation);
+  } finally {
+    base = undefined;
+  }
+}
+
+/**
+ * @internal Runs `operation` (synchronous) on what `store` holds, outside any active snapshot or
+ * trace: it reuses the store's entries and keeps nothing it learns besides. For a check of source
+ * text no plan reads again, such as an edited file's text before the edit, whose parses would
+ * otherwise stay in the store for good.
+ */
+export function withFarmSourceSnapshotAside<T>(
+  store: FarmSourceSnapshotStore | undefined,
+  operation: () => T,
+): T {
+  const saved = { snapshot, base, volatile, trace, traceGroups };
+  snapshot = base = volatile = trace = traceGroups = undefined;
+  try {
+    return store ? withFarmSourceSnapshotOf(store, operation) : withFarmSourceSnapshot(operation);
+  } finally {
+    ({ snapshot, base, volatile, trace, traceGroups } = saved);
+  }
+}
+
+/**
  * @internal `compute()`, memoized by `scope` and `key` while a snapshot is active, and computed
  * every time outside one. A memoized answer reports the files its computation read to the active
  * trace again, so a result traced inside a snapshot depends on the same files as outside one. An
@@ -130,7 +208,7 @@ export function memoizeInFarmSourceSnapshot<T>(
   if (!snapshot) return compute();
   let entries = snapshot.get(scope);
   if (!entries) snapshot.set(scope, (entries = new Map()));
-  const memoized = entries.get(key);
+  const memoized = entries.get(key) ?? base?.get(scope)?.get(key);
   if (memoized) {
     if (trace) for (const file of memoized.files) trace.add(file);
     return memoized.value as T;
@@ -141,9 +219,52 @@ export function memoizeInFarmSourceSnapshot<T>(
   return result;
 }
 
+/**
+ * @internal Whether `directory` has a `node_modules` entry, checked once per plan. A package lookup
+ * walks up from each importer's directory, and most directories on the way (every route's folder)
+ * have none, so one check answers every package and every importer below it.
+ */
+export function hasFarmNodeModulesDirectory(directory: string): boolean {
+  return memoizeInFarmSourceSnapshot(
+    "node-modules-directory",
+    farmSourceSnapshotPathKey(directory),
+    () => fs.existsSync(path.join(directory, "node_modules")),
+    () => false,
+  );
+}
+
+/**
+ * @internal A `package.json`, read and parsed once per plan however many importers resolve the
+ * package; null when it is missing or not JSON. Callers share the object and must not change it.
+ */
+export function readFarmPackageManifest(file: string): Record<string, any> | null {
+  return memoizeInFarmSourceSnapshot(
+    "package-manifest",
+    farmSourceSnapshotPathKey(file),
+    () => {
+      try {
+        return JSON.parse(fs.readFileSync(file, "utf8"));
+      } catch {
+        return null;
+      }
+    },
+    () => false,
+  );
+}
+
 /** @internal Reports a source file an analysis read to the active trace. */
 export function noteFarmSourceRead(file: string): void {
   trace?.add(file);
+}
+
+/**
+ * @internal Reports every file of `files`, a list nothing changes once it is noted, to the active
+ * trace. `traceFarmSourceReadGroups` keeps the list itself: every route module that imports a
+ * package notes the same list of the package's files, an icon barrel's thousands of them.
+ */
+export function noteFarmSourceReads(files: readonly string[]): void {
+  if (traceGroups) traceGroups.add(files);
+  else if (trace) for (const file of files) trace.add(file);
 }
 
 /**
@@ -151,13 +272,42 @@ export function noteFarmSourceRead(file: string): void {
  * it ran, nested traces included, so a caller can reuse the result while they are unchanged.
  */
 export function traceFarmSourceReads<T>(operation: () => T): { result: T; files: string[] } {
+  const { result, files } = traceReads(operation, false);
+  return { result, files: [...files] };
+}
+
+/**
+ * @internal `traceFarmSourceReads`, with the lists `noteFarmSourceReads` reported kept whole in
+ * `groups` instead of copied into `files`. The files `operation` read are `files` and every file
+ * of each group.
+ */
+export function traceFarmSourceReadGroups<T>(operation: () => T): {
+  result: T;
+  files: string[];
+  groups: Array<readonly string[]>;
+} {
+  const { result, files, groups } = traceReads(operation, true);
+  return { result, files: [...files], groups: [...groups!] };
+}
+
+function traceReads<T>(
+  operation: () => T,
+  grouped: boolean,
+): { result: T; files: Set<string>; groups: Set<readonly string[]> | undefined } {
   const outer = trace;
+  const outerGroups = traceGroups;
   const files = new Set<string>();
+  const groups = grouped ? new Set<readonly string[]>() : undefined;
   trace = files;
+  traceGroups = groups;
   try {
-    return { result: operation(), files: [...files] };
+    return { result: operation(), files, groups };
   } finally {
     trace = outer;
-    if (outer) for (const file of files) outer.add(file);
+    traceGroups = outerGroups;
+    if (outer) {
+      for (const file of files) outer.add(file);
+      if (groups) for (const group of groups) noteFarmSourceReads(group);
+    }
   }
 }

@@ -1,3 +1,4 @@
+export { markPagePosition, markLayoutPosition } from "../renderer/react/page-position";
 export { _runWithAfterRequest } from "../after";
 export { createFarmAppManifestResponse } from "../app-manifest";
 export {
@@ -8,7 +9,16 @@ export {
 } from "../middleware/may-handle";
 export { farmSecretsMatch } from "../secret-compare";
 export { createFarmLayoutSelector } from "../routing/layout-selector";
-export { isInRouteGroupScope as isInFarmRouteGroupScope } from "../routing/route-groups";
+export {
+  createFarmDocsLayoutTree,
+  createFarmLayoutBoundary,
+  farmDocsLayoutsWrapPage,
+  placeFarmDocsLayoutRoot,
+} from "../server/docs-layout-tree";
+export {
+  isInRouteGroupScope as isInFarmRouteGroupScope,
+  routeBoundaryCoversDirectory,
+} from "../routing/route-groups";
 export {
   mergeRouteRenderingDirectiveConfig,
   resolveRouteSharedCacheControl,
@@ -45,6 +55,7 @@ export {
   setFarmRouteLabel,
 } from "../route-label";
 export {
+  _getRequestCookieReadCount,
   _getRequestReadCount,
   _runWithCurrentRequest,
   _runWithFarmCspNonce,
@@ -53,6 +64,8 @@ export {
   resolveFarmWebRequestOrigin,
 } from "../server/request";
 export { _resolveCurrentCspNonce } from "../server/request-bridge";
+export { createPreHydrationClickQueueScript } from "../server/prehydration-hold-script";
+export { _setFarmSearchPreserveRoutes } from "../client/search-preserve-routes";
 export { createFarmNativeTreeResponse } from "../mobile/native-tree";
 export { fetchFarmExternalRewrite } from "../server/response";
 export { _runWithAPIRequestRuntime } from "../api/server-context";
@@ -163,6 +176,7 @@ export {
   resolveDefaultErrorStatus,
 } from "../components/error-page";
 export {
+  hasFarmHtmlPreloadToken,
   manageFarmDocumentPreloads,
   manageFarmHtmlPreloads,
   manageFarmLinkHeaderPreloads,

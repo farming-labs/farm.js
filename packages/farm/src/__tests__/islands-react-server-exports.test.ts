@@ -1,11 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ensureFarmInternalClientReference } from "../islands-package-references";
 import {
   findFarmClientOnlyImport,
   findFarmPackageManifest,
+  invalidateFarmClientOnlyScan,
   findFarmReactServerClientModules,
   isFarmClientExport,
   resolveFarmReactServerExport,
@@ -294,11 +295,168 @@ describe("react-server builds in islands mode", () => {
       }
     });
 
+    it("follows every statement that loads a module, in source order", () => {
+      const root = project({
+        ...packages,
+        // Each reaches entry-kit through a different statement form.
+        "node_modules/hidden-kit/package.json": '{"name":"hidden-kit","exports":"./index.js"}',
+        "node_modules/hidden-kit/index.js":
+          'import { a } from "./a.js";\nexport { a };\nexport {} from "./empty.js";\n',
+        "node_modules/hidden-kit/a.js": "export const a = 1;\n",
+        "node_modules/hidden-kit/empty.js": 'export * from "entry-kit";\n',
+        "node_modules/typed-kit/package.json": '{"name":"typed-kit","exports":"./index.ts"}',
+        "node_modules/typed-kit/index.ts":
+          'import type { Button } from "entry-kit";\nexport type * from "entry-kit";\nexport { type a } from "./a.ts";\n',
+        "node_modules/typed-kit/a.ts":
+          'import { type Button } from "entry-kit";\nexport type a = 1;\n',
+        "node_modules/prologue-kit/package.json": '{"name":"prologue-kit","exports":"./index.js"}',
+        "node_modules/prologue-kit/index.js":
+          '// not "use client": a comment\n"use strict";\nimport "entry-kit";\n',
+        "node_modules/directive-kit/package.json":
+          '{"name":"directive-kit","exports":"./index.js"}',
+        "node_modules/directive-kit/index.js":
+          '"use strict";\n/* note */ \'use client\';\nimport "entry-kit";\n',
+      });
+      const page = path.join(root, "src/page.tsx");
+      const kitFile = (file: string) => path.join(root, "node_modules", file);
+      expect(findFarmClientOnlyImport('import "hidden-kit";\n', page)).toEqual({
+        specifier: "hidden-kit",
+        chain: [
+          kitFile("hidden-kit/index.js"),
+          kitFile("hidden-kit/empty.js"),
+          kitFile("entry-kit/index.js"),
+        ],
+      });
+      // `import { type a }` still loads the module; `import type` and `export type` do not.
+      expect(findFarmClientOnlyImport('export * from "typed-kit";\n', page)).toEqual({
+        specifier: "typed-kit",
+        chain: [
+          kitFile("typed-kit/index.ts"),
+          kitFile("typed-kit/a.ts"),
+          kitFile("entry-kit/index.js"),
+        ],
+      });
+      expect(findFarmClientOnlyImport('import "prologue-kit";\n', page)).toEqual({
+        specifier: "prologue-kit",
+        chain: [kitFile("prologue-kit/index.js"), kitFile("entry-kit/index.js")],
+      });
+      expect(findFarmClientOnlyImport('import "directive-kit";\n', page)).toBeNull();
+      // The first statement that reaches it names it, whatever its form.
+      expect(
+        findFarmClientOnlyImport(
+          'import { b } from "boundary-kit";\nexport { Button } from "entry-kit";\nimport "deep-kit";\n',
+          page,
+        ),
+      ).toEqual({ specifier: "entry-kit", chain: [kitFile("entry-kit/index.js")] });
+      expect(
+        findFarmClientOnlyImport('import { Button as B } from "entry-kit";\nexport { B };\n', page),
+      ).toEqual({ specifier: "entry-kit", chain: [kitFile("entry-kit/index.js")] });
+      expect(findFarmClientOnlyImport('export {} from "entry-kit";\n', page)).toEqual({
+        specifier: "entry-kit",
+        chain: [kitFile("entry-kit/index.js")],
+      });
+      // A module that does not parse is not checked, as before.
+      expect(findFarmClientOnlyImport('import { from "entry-kit";\n', page)).toBeNull();
+    });
+
     it("finds a package again after an earlier import walked part of it clean", () => {
       const root = project(packages);
       const page = path.join(root, "src/page.tsx");
       expect(findFarmClientOnlyImport('import { b } from "boundary-kit";\n', page)).toBeNull();
       expect(findFarmClientOnlyImport('import { a } from "deep-kit";\n', page)).not.toBeNull();
+    });
+
+    describe("after a file changes", () => {
+      const clean = {
+        "node_modules/clean-kit/package.json": '{"name":"clean-kit","exports":"./index.js"}',
+        "node_modules/clean-kit/index.js": 'export { a } from "./a.js";\n',
+        "node_modules/clean-kit/a.js": "export const a = 1;\n",
+      };
+
+      // How many times a check reads `file` again (a walked file is read once per walk).
+      function readsDuring(file: string, check: () => unknown): number {
+        const stat = vi.spyOn(fs, "statSync");
+        try {
+          check();
+          return stat.mock.calls.filter(([target]) => String(target) === file).length;
+        } finally {
+          stat.mockRestore();
+        }
+      }
+
+      it("keeps the walked files when the change cannot alter what they reach", () => {
+        const root = project({
+          ...clean,
+          "src/page.tsx": "export default function Page() {}\n",
+          "src/styles.css": "body {}\n",
+          ".farm/client-references/x.tsx": '"use client";\n',
+        });
+        const leaf = path.join(root, "node_modules/clean-kit/a.js");
+        const check = () =>
+          findFarmClientOnlyImport(
+            'import { a } from "clean-kit";\n',
+            path.join(root, "src/page.tsx"),
+          );
+        expect(check()).toBeNull();
+        expect(readsDuring(leaf, check)).toBe(0);
+
+        // A page, a stylesheet and Farm's generated output are not files a walk reads.
+        for (const file of ["src/page.tsx", "src/styles.css", ".farm/client-references/x.tsx"]) {
+          invalidateFarmClientOnlyScan(path.join(root, file), "update");
+        }
+        expect(readsDuring(leaf, check)).toBe(0);
+
+        for (const [file, event] of [
+          ["node_modules/clean-kit/a.js", "update"],
+          ["node_modules/clean-kit/package.json", "update"],
+          ["src/new.tsx", "create"],
+          ["src/old.tsx", "delete"],
+        ] as const) {
+          invalidateFarmClientOnlyScan(path.join(root, file), event);
+          expect(readsDuring(leaf, check), `${event} ${file}`).toBeGreaterThan(0);
+        }
+        invalidateFarmClientOnlyScan();
+        expect(readsDuring(leaf, check)).toBeGreaterThan(0);
+      });
+
+      it("finds client-only once a walked file imports it", () => {
+        const root = project(clean);
+        const page = path.join(root, "src/page.tsx");
+        const leaf = path.join(root, "node_modules/clean-kit/a.js");
+        expect(findFarmClientOnlyImport('import { a } from "clean-kit";\n', page)).toBeNull();
+
+        fs.writeFileSync(leaf, 'import "client-only";\nexport const a = 1;\n');
+        invalidateFarmClientOnlyScan(leaf, "update");
+        expect(findFarmClientOnlyImport('import { a } from "clean-kit";\n', page)).toEqual({
+          specifier: "clean-kit",
+          chain: [path.join(root, "node_modules/clean-kit/index.js"), leaf],
+        });
+      });
+
+      it("knows a linked workspace package's file by either path", () => {
+        const root = project({
+          "packages/ui/package.json": '{"name":"ui","exports":"./index.js"}',
+          "packages/ui/index.js": 'export { a } from "./a.js";\n',
+          "packages/ui/a.js": "export const a = 1;\n",
+        });
+        fs.mkdirSync(path.join(root, "app/node_modules"), { recursive: true });
+        // Linked the way pnpm links a workspace package.
+        fs.symlinkSync(
+          path.join(root, "packages/ui"),
+          path.join(root, "app/node_modules/ui"),
+          "junction",
+        );
+        const leaf = path.join(root, "packages/ui/a.js");
+        const check = () =>
+          findFarmClientOnlyImport('import { a } from "ui";\n', path.join(root, "app/page.tsx"));
+        expect(check()).toBeNull();
+
+        for (const file of [leaf, path.join(root, "app/node_modules/ui/a.js")]) {
+          expect(readsDuring(leaf, check)).toBe(0);
+          invalidateFarmClientOnlyScan(file, "update");
+          expect(readsDuring(leaf, check), file).toBeGreaterThan(0);
+        }
+      });
     });
   });
 });

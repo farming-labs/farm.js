@@ -65,8 +65,8 @@ export default defineConfig({
     // CI points the APK at this app's own production server (the Mobile Android workflow).
     server: process.env.FARM_SERVER_COMPONENTS_MOBILE_SERVER ?? "https://server-components.farmjs.dev",
   },
+  serverComponents: { mode },
   experimental: {
-    serverComponents: { mode },
     serverActions: true,
   },
   plugins: clientPlugins ? [clientLifecycle] : [],

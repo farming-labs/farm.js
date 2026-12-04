@@ -1,8 +1,7 @@
 // @vitest-environment node
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import robots from "../app/robots";
 import { launchPost } from "./blog";
 import { SITE_URL } from "./site";
 import { createSiteSitemapResponse, getSiteSitemap } from "./site-sitemap";
@@ -44,7 +43,11 @@ describe("site sitemap", () => {
     }
   });
 
-  it("is listed in robots.txt next to the docs sitemap", () => {
-    expect(robots().sitemap).toEqual([`${SITE_URL}/sitemap.xml`, `${SITE_URL}/sitemap-site.xml`]);
+  it("is listed in the static robots.txt next to the docs sitemap", () => {
+    const robots = readFileSync(new URL("../../public/robots.txt", import.meta.url), "utf8");
+    expect(robots.split(/\r?\n/).filter((line) => line.startsWith("Sitemap:"))).toEqual([
+      `Sitemap: ${SITE_URL}/sitemap.xml`,
+      `Sitemap: ${SITE_URL}/sitemap-site.xml`,
+    ]);
   });
 });

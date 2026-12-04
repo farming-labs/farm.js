@@ -8,7 +8,7 @@ const configPath = path.join(repositoryRoot, "docs", "docs.config.ts");
 const packagesRoot = path.join(repositoryRoot, "packages");
 
 const pages = collectDocsPages(docsRoot);
-const navigation = readNavigationSlugs(configPath);
+const { slugs: navigation, sections: sectionLinks } = readNavigationSlugs(configPath);
 const visiblePages = new Set(pages.filter((page) => !page.hidden).map((page) => page.slug));
 const hiddenPages = new Set(pages.filter((page) => page.hidden).map((page) => page.slug));
 const officialPluginSlugs = collectOfficialPluginSlugs(packagesRoot);
@@ -21,12 +21,21 @@ const missingPluginPages = officialPluginSlugs.filter(
   (slug) => !visiblePages.has(slug) && !hiddenPages.has(slug),
 );
 const missingPluginNavigation = officialPluginSlugs.filter((slug) => !navigation.has(slug));
+// A section link (`slug: "cron#run-by-farmjs-infra"`) must name a visible page and a heading on it.
+const anchorsBySlug = new Map(pages.map((page) => [page.slug, page.anchors]));
+const brokenSections = sectionLinks
+  .filter(
+    ({ slug, fragment }) => !visiblePages.has(slug) || !anchorsBySlug.get(slug)?.has(fragment),
+  )
+  .map(({ slug, fragment }) => `${slug}#${fragment}`)
+  .sort();
 
 if (
   missing.length ||
   unknown.length ||
   missingPluginPages.length ||
-  missingPluginNavigation.length
+  missingPluginNavigation.length ||
+  brokenSections.length
 ) {
   const messages = ["Farm docs navigation coverage failed."];
   if (missing.length) {
@@ -57,11 +66,18 @@ if (
       ...missingPluginNavigation.map((slug) => `  - /docs/${slug}`),
     );
   }
+  if (brokenSections.length) {
+    messages.push(
+      "",
+      "Section links without a matching visible page and heading:",
+      ...brokenSections.map((link) => `  - /docs/${link}`),
+    );
+  }
   console.error(messages.join("\n"));
   process.exitCode = 1;
 } else {
   console.log(
-    `Docs navigation covers ${visiblePages.size} visible pages and ${officialPluginSlugs.length} official plugins (${hiddenPages.size} explicitly hidden).`,
+    `Docs navigation covers ${visiblePages.size} visible pages, ${sectionLinks.length} section links, and ${officialPluginSlugs.length} official plugins (${hiddenPages.size} explicitly hidden).`,
   );
 }
 
@@ -102,7 +118,7 @@ function collectDocsPages(directory) {
       const relativeDirectory = path.relative(directory, path.dirname(entryPath));
       const slug = relativeDirectory === "" ? "" : relativeDirectory.replaceAll(path.sep, "/");
       const source = readFileSync(entryPath, "utf8");
-      pages.push({ slug, hidden: readHiddenFrontmatter(source) });
+      pages.push({ slug, hidden: readHiddenFrontmatter(source), anchors: readAnchors(source) });
     }
   }
 
@@ -117,6 +133,23 @@ function readHiddenFrontmatter(source) {
   return (value?.[1] || value?.[2] || value?.[3] || "").toLowerCase() === "true";
 }
 
+// Heading ids as the docs engine writes them ("Run by Farm.js Infra" is #run-by-farmjs-infra),
+// plus explicit id attributes.
+function readAnchors(source) {
+  const anchors = new Set();
+  const body = source.replace(/^```[\s\S]*?^```/gm, "");
+  for (const [, heading] of body.matchAll(/^#{2,6}\s+(.+?)\s*$/gm)) {
+    anchors.add(
+      heading
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+        .replace(/\s/g, "-"),
+    );
+  }
+  for (const [, id] of body.matchAll(/\bid="([^"]+)"/g)) anchors.add(id);
+  return anchors;
+}
+
 function readNavigationSlugs(filePath) {
   const source = readFileSync(filePath, "utf8");
   const declaration = /\bconst\s+sidebar\s*=\s*\[/.exec(source);
@@ -129,11 +162,17 @@ function readNavigationSlugs(filePath) {
 
   const sidebarSource = source.slice(declaration.index, declaration.index + end.index);
   const slugs = new Set();
+  const sections = [];
   for (const match of sidebarSource.matchAll(/\bslug\s*:\s*["']([^"']*)["']/g)) {
+    const hash = match[1].indexOf("#");
+    if (hash !== -1) {
+      sections.push({ slug: match[1].slice(0, hash), fragment: match[1].slice(hash + 1) });
+      continue;
+    }
     if (slugs.has(match[1])) {
       throw new Error(`Duplicate docs navigation slug: ${match[1] || "<docs index>"}`);
     }
     slugs.add(match[1]);
   }
-  return slugs;
+  return { slugs, sections };
 }

@@ -40,6 +40,12 @@ export function createFarmDocsRuntimeHandler(config, options) {
     const { pathname } = new URL(request.url);
     if (pathname === "/docs-reads") return Response.json({ bodyReads, ownedHtml });
     if (!pathname.startsWith("/docs/")) return null;
+    // Like a docs engine, the page's URL answers Markdown for an Accept that asks for it.
+    if (request.headers.get("accept")?.includes("text/markdown")) {
+      return new Response("# Guide", {
+        headers: { "Content-Type": "text/markdown; charset=utf-8", Vary: "Accept" },
+      });
+    }
     const init = {
       status: 200,
       headers: { "Content-Type": "text/html; charset=utf-8", "X-Farm-Docs-Adapter": "fake" },
@@ -107,7 +113,7 @@ async function withProductionServer(
 }
 
 describe("docs adapter pages in production", () => {
-  it("serves a page the adapter built with createHtmlResponse without reading its body back", async () => {
+  it("serves a page the adapter built with createHtmlResponse without reading its body back, keyed on Accept", async () => {
     const root = await createFixture();
     try {
       const config = await resolveConfig(
@@ -139,6 +145,14 @@ describe("docs adapter pages in production", () => {
         expect(anonymousHtml.length).toBeGreaterThan(200_000);
         expect(anonymous.headers.get("x-farm-preload-buffered")).toBeNull();
         expect(anonymous.headers.get("cache-control") ?? "").not.toContain("private");
+        // The same URL answers Markdown, so a shared cache must key the page on Accept. The
+        // adapter's page does not say so itself, and no app route matches it.
+        expect(anonymous.headers.get("vary")).toMatch(/(^|,\s*)Accept(\s*,|$)/);
+        const markdown = await fetch(`${origin}/docs/guide`, {
+          headers: { accept: "text/markdown" },
+        });
+        expect(markdown.headers.get("content-type")).toContain("text/markdown");
+        expect(await markdown.text()).toBe("# Guide");
 
         // A visitor with a cookie gets the page marked private, from the same string.
         const visitor = await fetch(`${origin}/docs/guide`, { headers: { cookie: "session=1" } });

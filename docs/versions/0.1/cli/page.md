@@ -1,0 +1,337 @@
+---
+title: "CLI"
+description: "Use the Farm.js CLI to run, build, generate types, migrate apps, deploy output, and add integrations."
+section: "Reference"
+---
+
+# CLI
+
+Use the Farm.js CLI to run, build, generate types, migrate apps, deploy output, and add integrations.
+
+## Create an app
+
+```bash
+pnpm create @farm.js/app my-app --template basic --typescript
+pnpm create @farm.js/app my-preact-app --template basic --renderer preact --typescript
+pnpm create @farm.js/app my-solid-app --template basic --renderer solid --typescript
+pnpm create @farm.js/app my-vue-app --template basic --renderer vue --typescript
+pnpm create @farm.js/app my-svelte-app --template basic --renderer svelte --typescript
+pnpm create @farm.js/app stripe-app --template stripe --typescript
+pnpm create @farm.js/app --list-templates
+```
+
+The create-app CLI includes Basic, Farm.js Auth, Better Auth, and one ready-to-configure starter
+for every provider supported by `farm add integration --ui`. See [Getting Started](/docs/0.1/getting-started#choose-a-starter)
+for the complete template catalog.
+
+React is the default renderer. `--renderer preact`, `--renderer solid`, `--renderer vue`, and
+`--renderer svelte` are available with the Basic starter; integration starters currently target React. See
+[Renderers](/docs/0.1/renderers) for setup and feature compatibility.
+
+## Common commands
+
+| Command                               | Purpose                                                               |
+| ------------------------------------- | --------------------------------------------------------------------- |
+| farm dev                              | Start the dev server.                                                 |
+| farm build                            | Build the app for the configured target.                              |
+| farm start                            | Run the Node server produced by farm build.                           |
+| farm upgrade --latest                 | Upgrade installed Farm.js packages to the latest stable release.         |
+| farm upgrade --beta                   | Upgrade installed Farm.js packages to the latest beta release.           |
+| farm doctor                           | Inspect a running app, or fall back to project configuration checks.  |
+| farm doctor --offline                 | Check project files and config without probing a dev server.          |
+| farm doctor --registry                | Verify the public Farm.js beta tags against the npm registry.            |
+| farm doctor --fix                     | Apply safe, additive project corrections.                             |
+| farm explain /products/42             | Explain the files and runtime behavior for one URL.                   |
+| farm agent check                      | Check how AI agents can read and use the running app.                 |
+| farm preview                          | Create a public URL for a running local app.                          |
+| farm login                            | Sign in to Farm.js Preview without starting a preview.                   |
+| farm whoami                           | Show which credential farm preview would use.                         |
+| farm logout                           | Sign out of Farm.js Preview on this machine.                             |
+| farm generate                         | Generate route/API types and integration schema artifacts.            |
+| farm generate --check                 | Fail when committed generated types are stale.                        |
+| farm deploy --plan                    | Resolve the deployment plan without executing it.                     |
+| farm migrate inspect                  | Detect supported framework migration sources.                         |
+| farm migrate next --write             | Apply a deterministic Next.js App Router migration.                   |
+| farm migrate tanstack --write         | Apply a deterministic TanStack Router file-route migration.           |
+| farm migrate                          | Run one-shot schema or provider migration commands.                   |
+| farm schema check                     | Check every declared table and reference against the live database.   |
+| farm schema migrate --apply           | Create every plugin's tables, dependencies first.                     |
+| farm add integration stripe --ui      | Add integration wiring and optional UI.                               |
+| farm cron list                        | List configured UTC schedules and target routes.                      |
+| farm cron run dailyCleanup            | Invoke one cron route on a running app.                               |
+| farm dev --host                       | Listen on every interface, for a phone, emulator, or LAN device.      |
+| farm dev --cron                       | Start the dev server with the opt-in in-memory cron scheduler.        |
+| farm dev --desktop                    | Open the app in its desktop shell, guarded like the packaged app.     |
+| farm build --desktop                  | Build a packaged desktop app ([Desktop Apps](/docs/0.1/desktop)).         |
+| farm config inspect --desktop         | Print the resolved desktop block for an `--os` and `--profile`.       |
+| farm config inspect --mobile          | Print the mobile block and its `farm-routes.json` (preview).          |
+| farm config inspect --mobile --report | Report which routes could be native screens (preview).                |
+| farm dev --mobile                     | Open the app in its Android shell on an emulator or device (preview). |
+| farm build --mobile                   | Build the mobile client and the Android project; `--apk` for an APK.  |
+| farm dev --mobile --os ios            | Open the app in its iOS shell on a booted simulator (preview).        |
+| farm build --mobile --os ios          | Generate the Xcode project; builds the simulator app with Xcode.      |
+| farm telemetry status                 | Show the anonymous product-telemetry preference.                      |
+| farm telemetry enable                 | Enable anonymous Farm.js product telemetry.                           |
+| farm telemetry disable                | Opt out and delete the local anonymous installation ID.               |
+
+See [Anonymous telemetry](/docs/0.1/telemetry) for the exact event fields, environment overrides, and
+privacy guarantees. Telemetry is enabled by default for interactive local commands.
+
+## Upgrade Farm.js packages
+
+```bash
+farm upgrade --latest
+farm upgrade --beta
+farm upgrade --latest --dry-run
+```
+
+`--latest` selects the newest stable release published under npm's `latest` tag. `--beta` selects
+the newest prerelease published under the `beta` tag. Exactly one release channel is required.
+
+Farm.js reads the app's dependencies and upgrades every published `@farm.js/*` package together. It
+detects npm, pnpm, Yarn, or Bun from `packageManager` and lockfiles, preserves whether each package
+is a regular, development, optional, or peer dependency (including packages repeated across sections), and skips local `workspace:`, `file:`,
+`link:`, `portal:`, and `catalog:` references. Use `--dry-run` to inspect the commands without
+changing the project.
+
+## Provider names
+
+The integration generator supports ai, stripe, supabase, workos, auth0, clerk, better-auth, authjs, autumn, polar, resend, jobs-trigger, jobs-inngest, and unkey.
+
+## Add integrations
+
+```bash
+farm add integration stripe
+farm add integration stripe --ui
+farm add integration better-auth --ui
+farm add integration jobs-trigger
+```
+
+Without `--ui`, the CLI installs the selected first-party provider package and its integration
+wiring. With `--ui`, it also installs app-owned shadcn-style components for that provider. Farm.js
+package versions follow the app's installed `@farm.js/core` version, including beta releases.
+
+## Generate types
+
+```bash
+farm generate
+farm generate --check
+```
+
+`farm dev` listens on loopback only, on both `127.0.0.1` and `::1`, so an Android emulator
+(`10.0.2.2`) and `adb reverse` reach it without exposing it. `farm dev --host` listens on every
+interface and prints the LAN URLs; `--host <address>` binds one address. `vite.server.host` sets
+the same option in `farm.config.ts`, and the flag wins over it.
+
+`farm dev` opens its port as soon as Vite is ready, then finishes setting up the app: route
+discovery, the hydration plan, API routes, and middleware. A request that arrives first waits for
+that setup and then gets its normal response. If setup fails, the server reports the error once,
+closes, and exits, as before.
+
+`farm dev` refreshes generated route/API types automatically when page and API route files change. Use `farm generate` when you want to refresh the same files outside the dev server, such as in CI, before publishing a package, or after moving files while the dev server was stopped.
+
+When integration database schemas are configured, `farm generate` also writes schema artifacts if Farm.js can detect the data layer. Pass `--orm` and `--output` when you want explicit schema output for a migration step.
+
+`farm generate --check` computes the route, API, environment, and i18n declarations without writing to disk. It exits non-zero and lists every missing, stale, or obsolete generated file. Use it after a normal generation step when generated types are committed:
+
+```yaml
+- run: farm generate --check
+```
+
+Schema output flags such as `--orm` and `--output` cannot be combined with `--check`; database schema generation can depend on migrations and remains an explicit write operation.
+
+## Framework migrations
+
+```bash
+farm migrate inspect
+farm migrate next
+farm migrate next --write
+farm migrate tanstack --write
+```
+
+Framework migrations are deterministic codemods. They inspect the project, print a dry-run plan by default, and only write when `--write` is passed. Existing target files are skipped unless `--force` is passed.
+
+The Next.js migrator copies `app` or `src/app` into Farm.js's `src/app`, creates `farm.config.ts`, creates a minimal root layout when needed, rewrites supported imports from `next/link`, `next/navigation`, and `next/headers`, and updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`. It copies the `middleware.*` or Next 16 `proxy.*` file that sits next to the app directory (project root or `src/`) to `src/app/middleware.*`, exposes a `proxy` or default export as the named `middleware` export Farm.js calls, and warns when a `matcher` string uses regular-expression syntax that needs a `RegExp`.
+
+The TanStack migrator converts file routes from `src/routes` or `routes` into `src/app/**/page.tsx`, maps `$id` to `[id]`, maps `$` to `[...splat]`, adds a default export for simple `component: ComponentName` route files, and updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`. A pathless `_layout` (or `__root`) route whose `beforeLoad` guards child routes is flattened away, so the migrator warns that the check is not active until it moves into middleware.
+
+Both migrators leave source files in place and print manual review notes for framework-specific APIs.
+
+## Run command migrations
+
+```bash
+farm migrate
+farm migrate --dry-run
+farm migrate --command "pnpm prisma migrate deploy"
+```
+
+`farm migrate` runs one-shot commands from `migrations.commands` in `farm.config.ts`. Use it for app-owned database migrations, integration tables, provider setup commands, and CI steps that should happen before `farm build`.
+
+**farm.config.ts**
+
+```ts
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  migrations: {
+    commands: [
+      {
+        name: "prisma",
+        command: "pnpm prisma migrate deploy",
+      },
+      {
+        name: "integration schema",
+        command: "farm generate --orm postgres --output ./schema/farm.sql",
+      },
+    ],
+  },
+});
+```
+
+Commands run sequentially and stop on the first failure. `--dry-run` prints the commands without executing them.
+
+## Instant preview
+
+```bash
+farm preview
+farm preview --port 3000
+farm preview --name stripe-webhook
+farm preview --url http://localhost:4319
+farm preview --dry-run
+```
+
+`farm preview` exposes the app that is already running locally. It does not build or deploy the app. Use it when a teammate, webhook provider, OAuth provider, mobile device, or browser automation tool needs a public URL for the current `farm dev` session.
+
+Farm.js detects the running app on common local ports, or you can pass `--port` / `--url` when the app is running somewhere specific. By default `@farm.js/tunnel` tries to open one outbound WebSocket to the hosted Farm.js Preview relay and returns a URL such as `https://stripe-webhook.preview.farmjs.dev`. During the relay rollout, the CLI falls back to compatibility gateway polling if the native connection is unavailable.
+
+The preview terminal logs forwarded traffic:
+
+```txt
+GET /api/hello?name=something -> 200 621ms
+POST /api/auth/login -> 200 580ms
+```
+
+The local `farm dev` terminal logs the matched page, API route, and middleware work. Client components hydrate through the same public URL; early button clicks are queued and replayed after hydration so slow dev-mode module loading does not lose the click.
+
+`farm login`, `farm whoami` and `farm logout` manage the saved Farm.js Preview sign-in without starting a preview. The key `farm login` saves is for previews only; for [analytics](/docs/0.1/infra-analytics), create a Site analytics key on the [API keys page](https://app.farmjs.dev/dashboard/settings) and set it as `FARMJS_API_KEY`.
+
+See [Instant Preview](/docs/0.1/preview) for webhook setup, custom gateway configuration, troubleshooting, and security notes.
+
+## Diagnose the app
+
+```bash
+farm doctor
+farm doctor --port 4319
+farm doctor --url http://localhost:4319
+farm doctor --offline
+farm doctor --offline --registry
+farm doctor --fix
+farm doctor --json
+```
+
+`farm doctor` first probes the running app at `http://localhost:3000`. A live app provides the most accurate result because Farm.js can report its resolved routes, API methods, middleware, integrations, storage mounts, schedules, workflows, layers, and deployment runtime. When no app is running, the command falls back to config and filesystem checks.
+
+Pass `--port` or `--url` when the app runs somewhere else. An explicitly requested runtime that cannot be reached is reported as a warning before the project checks. Use `--offline` to skip the runtime probe. Add `--registry` to verify that the public `@farm.js/core` and `@farm.js/create-app` beta tags resolve and to warn when an exact Farm.js dependency is stale.
+
+Project checks cover Node and pnpm support, package-manager and workspace resolution, generated type freshness, selected renderer and integration entrypoints, routing, deployment, storage, and schedules. The command is read-only by default: it does not install dependencies, run package-manager scripts, update generated files, or contact providers. Registry access is opt-in.
+
+The command exits with a non-zero status only when a check fails. Warnings keep a zero exit status, so CI can distinguish broken configuration from production-readiness advice. `--json` prints the complete report without terminal formatting and preserves the same exit-code contract.
+
+`farm doctor --fix` applies only corrections Farm.js can make without replacing application code. Today that means creating a missing `src/app/layout.tsx`; an existing file is never overwritten. The command reruns diagnostics after each correction and reports exactly which files it created.
+
+See [Doctor](/docs/0.1/doctor) for diagnostics, the JSON contract, and CI examples, and [Built-in DevTools](/docs/0.1/devtools) for the browser dashboard.
+
+## Check agent readiness
+
+```bash
+farm agent check
+farm agent check https://acme.com
+farm agent check http://localhost:3000/docs --path /getting-started
+farm agent check --mcp /api/tools --json
+```
+
+`farm agent check` probes a running app over HTTP the way an AI agent meets it, so it works the
+same against `farm dev`, `farm start`, or a deployed site. It defaults to `http://localhost:3000`;
+a URL with a path is treated as the app's `basePath`, and `--path` picks the page to check.
+
+| Check                   | Passes when                                                                                                                 |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Page metadata           | The page has a title, description, canonical link, and `lang`; JSON-LD is reported separately.                              |
+| Readable HTML           | The server HTML carries at least 500 characters of text, so agents that skip JavaScript read the page.                      |
+| Headings and markup     | The page has an H1, heading levels don't skip, and text is at least 5% of the HTML.                                         |
+| Markdown mirror         | The page advertises its `.md` mirror, the mirror answers, and a missing `.md` answers a Markdown 404.                       |
+| Content negotiation     | `Accept: text/markdown` on the page URL returns Markdown. Prerendered pages report this as info.                            |
+| Partial reads           | The mirror serves `?outline`, `?section`, `?max_tokens`, and ETags.                                                         |
+| Missing pages           | An unknown page answers 404, and Markdown for `Accept: text/markdown`. A 200 fails.                                         |
+| llms.txt                | `/llms.txt` lists pages, and `/llms-full.txt` answers.                                                                      |
+| Crawlers                | `/robots.txt` exists and does not block every agent; the sitemap it names (or `/sitemap.xml`) lists pages with `<lastmod>`. |
+| Organization            | The JSON-LD Organization has a `contactPoint` and an `address`. Reported as info.                                           |
+| About, contact, privacy | Each has a page with at least 500 characters, or a link to one on another site. Reported as info.                           |
+| API catalog             | `/.well-known/api-catalog` is an RFC 9727 Linkset, and the OpenAPI spec it lists answers.                                   |
+| MCP                     | The MCP endpoint (from the catalog, `--mcp`, or `/api/mcp`) answers a 401 with `WWW-Authenticate`.                          |
+| MCP discovery           | `/.well-known/ai-catalog.json`, `<endpoint>/server-card`, or `llms.txt` points clients to the endpoint. Info.               |
+
+A surface that is off is reported as info or a warning with the config that turns it on, such as
+`agent: { llmsTxt: true }`. A surface that is advertised but broken, such as an OpenAPI spec listed in
+the catalog that does not answer, fails, and the command exits with code 1. `--json` prints the
+report for CI. The MCP check sends one unauthenticated `initialize` request; every other check is a
+`GET` or `HEAD`.
+
+## Explain a route
+
+```bash
+farm explain /products/42
+farm explain /products/42 --json
+```
+
+`farm explain` resolves a URL against the app router without starting the app. It reports:
+
+- the matching page file, route pattern, parameters, and source layer;
+- inherited layouts and file- or config-based middleware;
+- route-rule and module runtime controls, rendering mode, PPR, and cache settings;
+- static or generated metadata and the nearest Open Graph and Twitter images;
+- the deployment target, preset, runtime compatibility, and actionable warnings.
+
+Request paths are not required to contain valid percent escapes. `farm explain` keeps a malformed
+segment raw, matching the runtime router, instead of aborting the diagnostic with a URI error.
+
+Use the text output while debugging and `--json` for tooling. The command is read-only and fails when no page route matches the supplied URL.
+
+## Build
+
+```bash
+farm build
+```
+
+`farm build` respects `deploy.target`, `output`, and provider-specific output options from `farm.config.ts`.
+
+## Plan a deployment
+
+```bash
+farm deploy --plan
+farm deploy --vercel --prod --plan
+```
+
+`farm deploy --plan` resolves the target, Nitro preset, runtime, output directory, and exact build and provider commands. It does not build, inspect build output, check credentials, or call a deployment CLI. This makes it safe to use during review and in CI policy checks.
+
+## Cron commands
+
+```bash
+farm cron list
+farm cron list --json
+farm cron run dailyCleanup
+farm cron run dailyCleanup --url http://localhost:4319
+farm dev --cron
+```
+
+`farm cron run` reads the named schedule from `farm.config.ts`, sends GET to its configured route, and forwards `CRON_SECRET` as bearer authorization. `farm dev --cron` runs the same routes on their UTC schedules in memory, prevents overlap inside the local process, and stops with the dev server.
+
+See [Cron](/docs/0.1/cron) for configuration, production adapters, security, and reliability semantics.
+
+## Production notes
+
+- Run `farm generate` in CI if generated route/API types are not committed.
+- Run `farm migrate` before `farm build` when schema changes are deployed separately from app code.
+- Use `farm build` before deployment to catch docs, API, route, and integration wiring issues.
+- Prefer `farm add integration <name> --ui` only when you want generated UI files.
+- Review generated integration files before committing them.

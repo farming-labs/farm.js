@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/core",
-  "version": "0.1.73",
+  "version": "0.2.4",
   "description": "The core of Farm.js, the framework for the web and agents",
   "keywords": [
     "@farm.js/core",
@@ -169,6 +169,9 @@
       "image/sharp": [
         "./dist/image/sharp.d.ts"
       ],
+      "safe-fetch": [
+        "./dist/safe-fetch.d.ts"
+      ],
       "og": [
         "./dist/og.d.ts"
       ],
@@ -217,6 +220,9 @@
       "internal/build-runtime": [
         "./dist/internal/build-runtime.d.ts"
       ],
+      "internal/start-manifest": [
+        "./dist/internal/start-manifest.d.ts"
+      ],
       "internal/config-runtime": [
         "./dist/internal/config-runtime.d.ts"
       ],
@@ -224,7 +230,7 @@
         "./dist/internal/production-node-env.d.ts"
       ],
       "internal/cli-runtime": [
-        "./dist/index.d.ts"
+        "./dist/internal/cli-runtime.d.ts"
       ],
       "internal/request-cookies": [
         "./dist/internal/request-cookies.d.ts"
@@ -643,6 +649,11 @@
       "import": "./dist/image/sharp.mjs",
       "require": "./dist/image/sharp.cjs"
     },
+    "./safe-fetch": {
+      "types": "./dist/safe-fetch.d.ts",
+      "import": "./dist/safe-fetch.mjs",
+      "require": "./dist/safe-fetch.cjs"
+    },
     "./og": {
       "types": "./dist/og.d.ts",
       "import": "./dist/og.mjs",
@@ -708,6 +719,16 @@
       "import": "./dist/internal/client-runtime.mjs",
       "require": "./dist/internal/client-runtime.cjs"
     },
+    "./internal/spa-router": {
+      "types": "./dist/internal/spa-router.d.ts",
+      "import": "./dist/internal/spa-router.mjs",
+      "require": "./dist/internal/spa-router.cjs"
+    },
+    "./internal/navigation-neutral": {
+      "types": "./dist/internal/navigation-neutral.d.ts",
+      "import": "./dist/internal/navigation-neutral.mjs",
+      "require": "./dist/internal/navigation-neutral.cjs"
+    },
     "./internal/client-error-overlay": {
       "types": "./dist/internal/client-error-overlay.d.ts",
       "import": "./dist/internal/client-error-overlay.mjs",
@@ -738,6 +759,16 @@
       "import": "./dist/internal/islands-runtime.mjs",
       "require": "./dist/internal/islands-runtime.cjs"
     },
+    "./internal/islands-action-client": {
+      "types": "./dist/internal/islands-action-client.d.ts",
+      "import": "./dist/internal/islands-action-client.mjs",
+      "require": "./dist/internal/islands-action-client.cjs"
+    },
+    "./internal/islands-server-tree": {
+      "types": "./dist/internal/islands-server-tree.d.ts",
+      "import": "./dist/internal/islands-server-tree.mjs",
+      "require": "./dist/internal/islands-server-tree.cjs"
+    },
     "./internal/islands-boot": {
       "types": "./dist/internal/islands-boot.d.ts",
       "import": "./dist/internal/islands-boot.mjs",
@@ -747,6 +778,11 @@
       "types": "./dist/internal/islands-server.d.ts",
       "import": "./dist/internal/islands-server.mjs",
       "require": "./dist/internal/islands-server.cjs"
+    },
+    "./internal/renderer-islands": {
+      "types": "./dist/internal/renderer-islands.d.ts",
+      "import": "./dist/internal/renderer-islands.mjs",
+      "require": "./dist/internal/renderer-islands.cjs"
     },
     "./internal/islx-client": {
       "types": "./dist/internal/islx-client.d.ts",
@@ -767,6 +803,16 @@
       "types": "./dist/internal/islx-server.d.ts",
       "import": "./dist/internal/islx-server.mjs",
       "require": "./dist/internal/islx-server.cjs"
+    },
+    "./internal/islx-actions-client": {
+      "types": "./dist/internal/islx-actions-client.d.ts",
+      "import": "./dist/internal/islx-actions-client.mjs",
+      "require": "./dist/internal/islx-actions-client.cjs"
+    },
+    "./internal/islx-actions-server": {
+      "types": "./dist/internal/islx-actions-server.d.ts",
+      "import": "./dist/internal/islx-actions-server.mjs",
+      "require": "./dist/internal/islx-actions-server.cjs"
     },
     "./internal/islx-react": {
       "types": "./dist/internal/islx-react.d.ts",
@@ -793,6 +839,11 @@
       "import": "./dist/internal/build-runtime.mjs",
       "require": "./dist/internal/build-runtime.cjs"
     },
+    "./internal/start-manifest": {
+      "types": "./dist/internal/start-manifest.d.ts",
+      "import": "./dist/internal/start-manifest.mjs",
+      "require": "./dist/internal/start-manifest.cjs"
+    },
     "./internal/config-runtime": {
       "types": "./dist/internal/config-runtime.d.ts",
       "import": "./dist/internal/config-runtime.mjs",
@@ -804,7 +855,7 @@
       "require": "./dist/internal/production-node-env.cjs"
     },
     "./internal/cli-runtime": {
-      "types": "./dist/index.d.ts",
+      "types": "./dist/internal/cli-runtime.d.ts",
       "import": "./dist/internal/cli-runtime.mjs",
       "require": "./dist/internal/cli-runtime.cjs"
     },
@@ -826,16 +877,18 @@
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
     "format": "biome format --write .",
-    "type-check": "tsc --noEmit",
+    "type-check": "tsc -p tsconfig.check.json --noEmit",
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@farm.js/islx": "0.0.23",
+    "@farm.js/islx": "0.0.30",
     "@farming-labs/orm": "0.0.66",
     "@farming-labs/orm-runtime": "0.0.66",
+    "@farming-labs/orm-sql": "0.0.66",
     "@formatjs/icu-messageformat-parser": "3.5.15",
     "@jridgewell/trace-mapping": "0.3.31",
-    "@mdx-js/mdx": "^3.1.1",
+    "@libsql/core": "0.17.4",
+    "@libsql/hrana-client": "0.10.0",
     "@opentelemetry/api": "1.9.1",
     "@vitejs/plugin-react": "6.1.2",
     "better-call": "^1.0.19",
@@ -848,8 +901,8 @@
     "nitro": "3.0.260903-beta",
     "pg": "^8.20.0",
     "picocolors": "^1.0.0",
-    "remark-gfm": "^4.0.1",
-    "rolldown": "^1.2.7",
+    "promise-limit": "2.7.0",
+    "rolldown": "~1.2.12",
     "sugar-high": "^0.9.5",
     "supports-color": "^10.2.2",
     "tinyglobby": "^0.2.17",
@@ -861,6 +914,8 @@
     "@clerk/react": "^6.4.3",
     "@farm.js/renderer-tests": "workspace:*",
     "@farming-labs/docs": "^0.2.143",
+    "@libsql/client": "0.17.4",
+    "@mdx-js/mdx": "^3.1.1",
     "@nestjs/common": "11.2.8",
     "@nestjs/core": "11.2.8",
     "@nestjs/platform-express": "11.2.8",
@@ -877,12 +932,15 @@
     "esbuild": "^0.28.0",
     "express": "5.3.0",
     "fastify": "5.12.7",
+    "h3-nitro-floor": "npm:h3@2.0.1-rc.31",
     "hono": "4.13.14",
     "jsdom": "^25.0.0",
     "koa": "3.2.1",
-    "react": "19.2.8",
-    "react-dom": "19.2.8",
+    "mysql2": "3.24.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "reflect-metadata": "0.2.2",
+    "remark-gfm": "^4.0.1",
     "rxjs": "7.8.2",
     "sharp": "^0.35.5",
     "tailwindcss": "4.3.3",

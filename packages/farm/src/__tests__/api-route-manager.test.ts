@@ -19,6 +19,99 @@ afterEach(() => {
 });
 
 describe("APIRouteManager", () => {
+  it("discovers route.rs only when the Polyroute Vite plugin is active", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-polyroute-"));
+    tempDirs.push(root);
+    const dir = path.join(root, "api", "scores");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "route.rs"), "");
+    const plugins: { name: string }[] = [];
+    const manager = new APIRouteManager(root, {
+      config: { plugins },
+      environments: { ssr: { runner: { import: async () => ({ GET: () => new Response() }) } } },
+    } as any);
+    await manager.discoverRoutes();
+    expect(manager.getRoutes().size).toBe(0);
+    plugins.push({ name: "polyroute" });
+    await manager.discoverRoutes();
+    expect(manager.getRoutes().get("/api/scores")?.methods).toEqual(["GET"]);
+    fs.unlinkSync(path.join(dir, "route.rs"));
+    await manager.discoverRoutes();
+    expect(manager.getRoutes().size).toBe(0);
+  });
+
+  it("discovers route.go only when the Polyroute Vite plugin is active", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-polyroute-go-"));
+    tempDirs.push(root);
+    const dir = path.join(root, "api", "slug");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "route.go"), "package main\n");
+    // A Go route is its own module and may span several files; only route.go is the entry.
+    fs.writeFileSync(path.join(dir, "go.mod"), "module example.com/slug\n");
+    fs.writeFileSync(path.join(dir, "slugify.go"), "package main\n");
+    const imported: string[] = [];
+    const plugins: { name: string }[] = [];
+    const manager = new APIRouteManager(root, {
+      config: { plugins },
+      environments: {
+        ssr: {
+          runner: {
+            import: async (file: string) => {
+              imported.push(path.basename(file));
+              return { GET: () => new Response() };
+            },
+          },
+        },
+      },
+    } as any);
+    await manager.discoverRoutes();
+    expect(manager.getRoutes().size).toBe(0);
+    plugins.push({ name: "polyroute" });
+    await manager.discoverRoutes();
+    expect([...manager.getRoutes().keys()]).toEqual(["/api/slug"]);
+    expect(manager.getRoutes().get("/api/slug")?.methods).toEqual(["GET"]);
+    expect(imported).toEqual(["route.go"]);
+    fs.unlinkSync(path.join(dir, "route.go"));
+    await manager.discoverRoutes();
+    expect(manager.getRoutes().size).toBe(0);
+  });
+
+  it("discovers route.py only when the Polyroute Vite plugin is active", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-polyroute-python-"));
+    tempDirs.push(root);
+    const dir = path.join(root, "api", "stats");
+    fs.mkdirSync(path.join(dir, "__pycache__"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "route.py"), "def POST(request): ...\n");
+    // A Python route can import modules beside it; only route.py is the entry.
+    fs.writeFileSync(path.join(dir, "summary.py"), "def mean(numbers): ...\n");
+    fs.writeFileSync(path.join(dir, "__pycache__", "route.cpython-314.pyc"), "");
+    const imported: string[] = [];
+    const plugins: { name: string }[] = [];
+    const manager = new APIRouteManager(root, {
+      config: { plugins },
+      environments: {
+        ssr: {
+          runner: {
+            import: async (file: string) => {
+              imported.push(path.basename(file));
+              return { POST: () => new Response() };
+            },
+          },
+        },
+      },
+    } as any);
+    await manager.discoverRoutes();
+    expect(manager.getRoutes().size).toBe(0);
+    plugins.push({ name: "polyroute" });
+    await manager.discoverRoutes();
+    expect([...manager.getRoutes().keys()]).toEqual(["/api/stats"]);
+    expect(manager.getRoutes().get("/api/stats")?.methods).toEqual(["POST"]);
+    expect(imported).toEqual(["route.py"]);
+    fs.unlinkSync(path.join(dir, "route.py"));
+    await manager.discoverRoutes();
+    expect(manager.getRoutes().size).toBe(0);
+  });
+
   it("discovers JSX route files", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-api-route-"));
     tempDirs.push(root);
@@ -44,6 +137,58 @@ describe("APIRouteManager", () => {
     await manager.discoverRoutes();
 
     expect(manager.getRoutes().get("/api/jsx")?.methods).toEqual(["GET"]);
+  });
+
+  it("keeps a route file's openapi export with the methods that file defines", async () => {
+    const layer = fs.mkdtempSync(path.join(os.tmpdir(), "farm-api-route-layer-"));
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "farm-api-route-project-"));
+    tempDirs.push(layer, project);
+    for (const appDir of [layer, project]) {
+      fs.mkdirSync(path.join(appDir, "api", "admin"), { recursive: true });
+      fs.writeFileSync(path.join(appDir, "api", "admin", "route.ts"), "export {};\n");
+    }
+    const handler = async () => new Response();
+    const manager = new APIRouteManager([layer, project], {
+      environments: {
+        ssr: {
+          runner: {
+            import: async (filePath: string) =>
+              filePath.startsWith(layer)
+                ? { GET: handler, POST: handler, openapi: { hidden: true } }
+                : { POST: handler },
+          },
+        },
+      },
+    } as any);
+
+    await manager.discoverRoutes();
+
+    // The project's POST replaces the layer's, and its OpenAPI options with it.
+    expect(manager.getRoutes().get("/api/admin")?.openapi).toEqual({ GET: { hidden: true } });
+  });
+
+  it("rejects an openapi route export it does not understand", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-api-route-"));
+    tempDirs.push(root);
+    fs.mkdirSync(path.join(root, "api", "admin"), { recursive: true });
+    fs.writeFileSync(path.join(root, "api", "admin", "route.ts"), "export {};\n");
+    const manager = new APIRouteManager(
+      root,
+      {
+        environments: {
+          ssr: {
+            runner: {
+              import: async () => ({ GET: async () => new Response(), openapi: { hide: true } }),
+            },
+          },
+        },
+      } as any,
+      { throwOnLoadError: true },
+    );
+
+    await expect(manager.discoverRoutes()).rejects.toThrow(
+      'API route "/api/admin" exports "openapi" with an unknown option "hide"',
+    );
   });
 
   it("rejects dynamic API routes that match the same URL shape", async () => {

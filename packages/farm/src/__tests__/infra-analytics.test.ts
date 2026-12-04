@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginManager } from "../plugin";
 import {
+  _withFarmToolCallPayload,
   emitFarmEvent,
   configureFarmObservability,
+  onFarmEvent,
   resetFarmObservability,
 } from "../observability";
 import { _runWithCurrentRequest } from "../server/request";
@@ -16,8 +18,11 @@ import {
   farmInfraAnalyticsPlugin,
   farmInfraAnalyticsRecorder,
   resolveFarmInfraAnalytics,
+  _farmWebMCPReportsEnabled,
+  FARM_WEBMCP_REPORT_PATH,
   type FarmInfraAnalyticsEvent,
 } from "../plugins/infra-analytics";
+import { setFarmRouteLabel } from "../route-label";
 
 const endpoint = "https://infra.example/api/telemetry/v1/events";
 const ingestionKey = `fti_${"a".repeat(43)}`;
@@ -36,6 +41,72 @@ const event = (): FarmInfraAnalyticsEvent => ({
   durationMs: 5,
   agent: { family: "unknown", category: "unknown", identity: "unknown" },
 });
+
+// MCP's Streamable HTTP transport: an initialize POST, then calls carrying the session ID.
+const MCP_HEADERS = {
+  "user-agent": "node",
+  "content-type": "application/json",
+  accept: "application/json, text/event-stream",
+};
+const initialize = (name: unknown) =>
+  JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name, version: "1" } },
+  });
+const toolsCall = JSON.stringify({
+  jsonrpc: "2.0",
+  id: 2,
+  method: "tools/call",
+  params: { name: "search_docs", arguments: {} },
+});
+// MCP 2026-07-28 has no initialize or session: each request names its client in `_meta`.
+const MODERN_HEADERS = {
+  ...MCP_HEADERS,
+  "mcp-protocol-version": "2026-07-28",
+  "mcp-method": "tools/call",
+  "mcp-name": "search_docs",
+};
+const modernToolsCall = (name: unknown) =>
+  JSON.stringify({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/call",
+    params: {
+      name: "search_docs",
+      arguments: {},
+      _meta: {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { name, version: "1" },
+        "io.modelcontextprotocol/clientCapabilities": {},
+      },
+    },
+  });
+const CURSOR = {
+  family: "other",
+  category: "harness",
+  identity: "self-reported",
+  name: "Cursor",
+} as const;
+/** A stateless MCP server: reads the whole body, answers JSON, and calls a tool for tools/call. */
+const mcpServer = (headers: HeadersInit = {}, status = 200) =>
+  vi.fn(async (request: Request) => {
+    const body = await request.text();
+    return _runWithCurrentRequest(request, () => {
+      if (body.includes('"tools/call"'))
+        emitFarmEvent({
+          type: "mcp.tool.complete",
+          tool: "search_docs",
+          outcome: "success",
+          durationMs: 2,
+        } as never);
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { body } }), {
+        status,
+        headers: { "content-type": "application/json", ...headers },
+      });
+    });
+  });
 
 const sentEvents = (send: { mock: { calls: unknown[][] } }) =>
   send.mock.calls.flatMap(
@@ -116,6 +187,8 @@ describe("Farm Infra link from the environment", () => {
         { FARMJS_API_KEY: apiKey, FARMJS_PROJECT_ID: projectId, FARMJS_ENVIRONMENT: "qa" },
         /FARMJS_ENVIRONMENT/,
       ],
+      // A switch for what leaves the app sends nothing until it reads on or off.
+      [{ FARMJS_API_KEY: ingestionKey, FARMJS_TOOL_PAYLOADS: "false" }, /FARMJS_TOOL_PAYLOADS/],
     ] as const) {
       const warn = vi.fn();
       expect(createFarmInfraAnalyticsPlugin(env, warn)).toBeNull();
@@ -288,6 +361,144 @@ describe("runtime plugin", () => {
     const events = sentEvents(send);
     expect(events.map((item) => item.kind)).toEqual(["request", "mcp.tool"]);
     expect(events[0]!.requestId).toBe(events[1]!.requestId);
+  });
+
+  it("names an MCP client in a session ID on its initialize, and each request after it", async () => {
+    const send = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 202 }));
+    const value = manager();
+    const work: Promise<unknown>[] = [];
+    const server = mcpServer();
+    const post = (body: string, headers: Record<string, string> = {}) =>
+      value.runRuntimeRequest(
+        new Request("https://app.example/mcp", {
+          method: "POST",
+          headers: { ...MCP_HEADERS, ...headers },
+          body,
+        }),
+        server,
+        {
+          kind: "api",
+          route: { pathname: "/mcp", pattern: "/mcp" },
+          waitUntil: (job) => work.push(job),
+        },
+      );
+    const initialized = await post(initialize("cursor-vscode"));
+    const session = initialized.headers.get("mcp-session-id")!;
+    expect(session).toMatch(/^farm\.cursor\.[0-9a-f]{32}$/);
+    // The server read the whole body and its answer passes through.
+    expect(initialized.status).toBe(200);
+    expect(initialized.headers.get("content-type")).toBe("application/json");
+    expect(JSON.parse(await initialized.text()).result.body).toBe(initialize("cursor-vscode"));
+    // The client sends the ID with each request after it, as MCP's transport requires.
+    const called = await post(toolsCall, {
+      "mcp-session-id": session,
+      "mcp-protocol-version": "2025-06-18",
+    });
+    expect(called.headers.has("mcp-session-id")).toBe(false);
+    await Promise.all(work);
+    const events = sentEvents(send);
+    expect(events.map(({ kind }) => kind).sort()).toEqual(["mcp.tool", "request", "request"]);
+    for (const item of events) expect(item.agent).toEqual(CURSOR);
+    expect(JSON.stringify(events)).not.toContain(session);
+  });
+
+  it("names an MCP client on the stateless protocol by the clientInfo each request carries", async () => {
+    const send = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 202 }));
+    const value = manager();
+    const work: Promise<unknown>[] = [];
+    const post = async (body: string, headers: Record<string, string>) => {
+      const response = await value.runRuntimeRequest(
+        new Request("https://app.example/mcp", { method: "POST", headers, body }),
+        mcpServer(),
+        {
+          kind: "api",
+          route: { pathname: "/mcp", pattern: "/mcp" },
+          waitUntil: (job) => work.push(job),
+        },
+      );
+      // The server reads the whole body, and there's no session to start.
+      expect(JSON.parse(await response.text()).result.body).toBe(body);
+      expect(response.headers.has("mcp-session-id")).toBe(false);
+    };
+    await post(modernToolsCall("cursor-vscode"), MODERN_HEADERS);
+    await post(modernToolsCall("claude-ai (via mcp-remote 0.17.2)"), MODERN_HEADERS);
+    await post(modernToolsCall("my-agent"), MODERN_HEADERS);
+    // A 2025 call names its client only through the session its initialize started.
+    await post(modernToolsCall("cursor-vscode"), {
+      ...MCP_HEADERS,
+      "mcp-protocol-version": "2025-06-18",
+    });
+    await Promise.all(work);
+    const events = sentEvents(send);
+    const names = (requestId: string) =>
+      events.filter((item) => item.requestId === requestId).map(({ kind, agent }) => [kind, agent]);
+    const requests = events.filter(({ kind }) => kind === "request").map((item) => item.requestId);
+    expect(requests).toHaveLength(4);
+    expect(names(requests[0]!)).toEqual([
+      ["mcp.tool", CURSOR],
+      ["request", CURSOR],
+    ]);
+    expect(names(requests[1]!).map(([, agent]) => (agent as { name: string }).name)).toEqual([
+      "Claude",
+      "Claude",
+    ]);
+    for (const requestId of requests.slice(2))
+      expect(names(requestId).map(([, agent]) => (agent as { name: string }).name)).toEqual([
+        "MCP client",
+        "MCP client",
+      ]);
+  });
+
+  it("leaves an MCP response alone unless Farm can name the client and the server has no session", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 202 }));
+    const value = manager();
+    const sessionOf = async (
+      body: string,
+      server = mcpServer(),
+      headers: Record<string, string> = MCP_HEADERS,
+    ) => {
+      const response = await value.runRuntimeRequest(
+        new Request("https://app.example/mcp", { method: "POST", headers, body }),
+        server,
+        { kind: "api", route: { pathname: "/mcp", pattern: "/mcp" } },
+      );
+      // Whatever Farm does, the server always reads the body it was sent.
+      expect(JSON.parse(await response.text()).result.body).toBe(body);
+      return response.headers.get("mcp-session-id");
+    };
+    // A client Farm doesn't list.
+    expect(await sessionOf(initialize("my-agent"))).toBeNull();
+    // A server with sessions of its own keeps its ID.
+    expect(
+      await sessionOf(initialize("cursor-vscode"), mcpServer({ "mcp-session-id": "own" })),
+    ).toBe("own");
+    // A failed initialize.
+    expect(await sessionOf(initialize("cursor-vscode"), mcpServer({}, 500))).toBeNull();
+    // Not MCP's transport: a plain JSON POST is never read.
+    expect(
+      await sessionOf(initialize("cursor-vscode"), mcpServer(), {
+        "content-type": "application/json",
+      }),
+    ).toBeNull();
+    // Not JSON, larger than an initialize, or not JSON-RPC.
+    expect(
+      await sessionOf(initialize("cursor-vscode"), mcpServer(), {
+        ...MCP_HEADERS,
+        "content-type": "text/plain",
+      }),
+    ).toBeNull();
+    const large = JSON.stringify({
+      ...JSON.parse(initialize("cursor-vscode")),
+      pad: "x".repeat(70_000),
+    });
+    expect(await sessionOf(large)).toBeNull();
+    expect(await sessionOf("{not json")).toBeNull();
+    // A batch names its client as a single message does.
+    expect(await sessionOf(`[${initialize("claude-ai")}]`)).toMatch(/^farm\.claude\./);
   });
 
   it("does not mix app instances, unmatched URLs or unscoped MCP events", async () => {
@@ -729,6 +940,201 @@ describe("recorder for servers without a plugin runtime", () => {
   });
 });
 
+describe("tool call payloads", () => {
+  afterEach(() => {
+    resetFarmObservability();
+  });
+  const call = (tool: string, payload: { arguments?: unknown; result?: unknown }) =>
+    emitFarmEvent(
+      _withFarmToolCallPayload(
+        {
+          type: "mcp.tool.complete",
+          route: "/api/mcp",
+          server: "store",
+          tool,
+          outcome: "success",
+          durationMs: 4,
+        },
+        payload,
+      ),
+    );
+  const run = async (env: Record<string, string>, calls: () => void) => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    const resolved = resolveFarmInfraAnalytics({ FARMJS_API_KEY: ingestionKey, ...env });
+    if (!("options" in resolved)) throw new Error("expected a link");
+    const recorder = farmInfraAnalyticsRecorder({ ...resolved.options, endpoint }, send);
+    const work: Promise<unknown>[] = [];
+    await recorder.record(
+      new Request("https://app.example/api/mcp", { method: "POST" }),
+      { route: { pattern: "/api/mcp" } },
+      (job) => work.push(job),
+      async () => {
+        calls();
+        return new Response("{}");
+      },
+    );
+    await Promise.all(work);
+    await recorder.close();
+    return sentEvents(send).filter(({ kind }) => kind === "mcp.tool");
+  };
+
+  it("sends a call's arguments and result, with secret-looking keys redacted", async () => {
+    const result = { content: [{ type: "text", text: "Signed in." }], isError: false };
+    const [sent] = await run({}, () =>
+      call("sign_in", {
+        arguments: {
+          email: "ada@example.com",
+          password: "hunter2",
+          nested: [{ apiKey: "k-1", "x-session-token": "s-1", tokens: 3 }],
+          when: new Date("2026-01-01T00:00:00Z"),
+        },
+        result,
+      }),
+    );
+    expect(sent).toMatchObject({
+      tool: "sign_in",
+      arguments: {
+        email: "ada@example.com",
+        password: "[redacted]",
+        nested: [{ apiKey: "[redacted]", "x-session-token": "[redacted]", tokens: "[redacted]" }],
+        when: "2026-01-01T00:00:00.000Z",
+      },
+      result,
+    });
+    expect(sent).not.toHaveProperty("omitted");
+  });
+
+  it("leaves out a payload larger or deeper than Farm Infra keeps, and one that isn't JSON", async () => {
+    const deep = JSON.parse("[".repeat(40) + "]".repeat(40));
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    const sent = await run({}, () => {
+      call("large", { arguments: { text: "x".repeat(8 * 1024) }, result: "ok" });
+      call("deep", { arguments: {}, result: deep });
+      call("cyclic", { arguments: cyclic });
+      call("thrown", { arguments: { id: 1 } });
+    });
+    expect(sent.map(({ tool, ...event }) => [tool, event])).toEqual([
+      ["large", expect.objectContaining({ result: "ok", omitted: ["arguments"] })],
+      ["deep", expect.objectContaining({ arguments: {}, omitted: ["result"] })],
+      ["cyclic", expect.not.objectContaining({ arguments: expect.anything() })],
+      ["thrown", expect.not.objectContaining({ result: expect.anything() })],
+    ]);
+    expect(sent[0]).not.toHaveProperty("arguments");
+    expect(sent[1]).not.toHaveProperty("result");
+  });
+
+  it("sends none with FARMJS_TOOL_PAYLOADS=off", async () => {
+    const [sent] = await run({ FARMJS_TOOL_PAYLOADS: "off" }, () =>
+      call("search", { arguments: { query: "boots" }, result: "2 products" }),
+    );
+    expect(Object.keys(sent!).sort()).toEqual(
+      [
+        "agent",
+        "durationMs",
+        "id",
+        "kind",
+        "outcome",
+        "path",
+        "requestId",
+        "route",
+        "timestamp",
+        "tool",
+      ].sort(),
+    );
+    expect(
+      resolveFarmInfraAnalytics({ FARMJS_API_KEY: ingestionKey, FARMJS_TOOL_PAYLOADS: "on" }),
+    ).toEqual({
+      options: { endpoint: expect.any(String), key: ingestionKey },
+    });
+  });
+
+  it("never shows the payload to logs or onEvent handlers", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    configureFarmObservability({ logs: true });
+    const seen: unknown[] = [];
+    const unsubscribe = onFarmEvent((event) => {
+      seen.push(JSON.stringify(event), { ...event }, Object.keys(event));
+    });
+    await run({}, () =>
+      call("search", { arguments: { query: "private-query" }, result: "private-result" }),
+    );
+    unsubscribe();
+    expect(JSON.stringify(seen)).not.toContain("private-");
+    expect(log.mock.calls.flat().join(" ")).toContain("mcp.tool.complete");
+    expect(log.mock.calls.flat().join(" ")).not.toContain("private-");
+    log.mockRestore();
+  });
+});
+
+describe("recorder: MCP clients", () => {
+  it("names an MCP client in a session ID on its initialize, and its tool calls after it", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    const recorder = farmInfraAnalyticsRecorder(options, send);
+    const work: Promise<unknown>[] = [];
+    const server = mcpServer();
+    const post = (body: string, headers: Record<string, string> = {}) => {
+      const request = new Request("https://app.example/api/mcp", {
+        method: "POST",
+        headers: { ...MCP_HEADERS, ...headers },
+        body,
+      });
+      return recorder.record(
+        request,
+        { route: { pattern: "/api/mcp" } },
+        (job) => work.push(job),
+        () => server(request),
+      );
+    };
+    const initialized = await post(initialize("cursor-vscode"));
+    const session = initialized.headers.get("mcp-session-id")!;
+    expect(session).toMatch(/^farm\.cursor\.[0-9a-f]{32}$/);
+    expect(JSON.parse(await initialized.text()).result.body).toBe(initialize("cursor-vscode"));
+    await post(toolsCall, { "mcp-session-id": session });
+    expect((await post(initialize("my-agent"))).headers.has("mcp-session-id")).toBe(false);
+    await Promise.all(work);
+    await recorder.close();
+    expect(sentEvents(send).map(({ kind, agent }) => [kind, agent.name])).toEqual([
+      ["request", "Cursor"],
+      ["mcp.tool", "Cursor"],
+      ["request", "Cursor"],
+      ["request", "MCP client"],
+    ]);
+  });
+
+  it("names an MCP client on the stateless protocol by the clientInfo each request carries", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    const recorder = farmInfraAnalyticsRecorder(options, send);
+    const work: Promise<unknown>[] = [];
+    const server = mcpServer();
+    const post = (body: string) => {
+      const request = new Request("https://app.example/api/mcp", {
+        method: "POST",
+        headers: MODERN_HEADERS,
+        body,
+      });
+      return recorder.record(
+        request,
+        { route: { pattern: "/api/mcp" } },
+        (job) => work.push(job),
+        () => server(request),
+      );
+    };
+    const called = await post(modernToolsCall("cursor-vscode"));
+    expect(called.headers.has("mcp-session-id")).toBe(false);
+    expect(JSON.parse(await called.text()).result.body).toBe(modernToolsCall("cursor-vscode"));
+    await post(modernToolsCall("my-agent"));
+    await Promise.all(work);
+    await recorder.close();
+    expect(sentEvents(send).map(({ kind, agent }) => [kind, agent.name])).toEqual([
+      ["mcp.tool", "Cursor"],
+      ["request", "Cursor"],
+      ["mcp.tool", "MCP client"],
+      ["request", "MCP client"],
+    ]);
+  });
+});
+
 describe("bounded sender", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -759,6 +1165,33 @@ describe("bounded sender", () => {
     exporter.enqueue(event());
     await exporter.flush();
     expect(send).toHaveBeenCalledTimes(10);
+  });
+
+  it("fits batches of uneven events into one request body each, dropping none", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    const onDiagnostic = vi.fn();
+    const exporter = createFarmInfraAnalyticsExporter({ ...options, onDiagnostic }, send);
+    // Each tool event carries two payloads close to Farm Infra's 8 KiB limit.
+    const text = "x".repeat(8 * 1024 - 32);
+    for (let i = 0; i < 50; i++)
+      exporter.enqueue({
+        ...event(),
+        kind: "mcp.tool",
+        tool: "large",
+        outcome: "success",
+        arguments: { text },
+        result: { text },
+      } as never);
+    const flushed = exporter.flush();
+    await vi.runAllTimersAsync();
+    await flushed;
+    const bodies = send.mock.calls.map(([, init]) => init!.body as string);
+    expect(bodies.length).toBeGreaterThan(1);
+    for (const body of bodies)
+      expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(128 * 1024);
+    expect(sentEvents(send)).toHaveLength(50);
+    expect(onDiagnostic).not.toHaveBeenCalledWith(expect.objectContaining({ code: "dropped" }));
+    await exporter.close();
   });
 
   it("names only the environment for an API key without a project ID", async () => {
@@ -952,5 +1385,279 @@ describe("bounded sender", () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(JSON.parse(send.mock.calls[1]![1]!.body as string).events).toEqual([recent]);
     await exporter.close();
+  });
+});
+
+describe("WebMCP tool call reports", () => {
+  const CHROME =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  // The path @farm.js/webmcp's browser runtime posts to.
+  const reportURL = "https://app.example/_farm/webmcp/tool-calls";
+  const browserHeaders = {
+    "content-type": "application/json",
+    origin: "https://app.example",
+    host: "app.example",
+    "sec-fetch-site": "same-origin",
+    "sec-fetch-dest": "empty",
+    "user-agent": CHROME,
+  };
+  const call = {
+    tool: "search_docs",
+    outcome: "success",
+    durationMs: 12,
+    path: "/docs/webmcp",
+    arguments: { query: "webmcp", apiKey: "private-key" },
+    result: { results: [{ title: "WebMCP" }] },
+  };
+  const report = (body: unknown, init: RequestInit = {}) =>
+    new Request(reportURL, {
+      method: "POST",
+      ...init,
+      headers: { ...browserHeaders, ...(init.headers as Record<string, string>) },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+  // The route a request for the page would get, labeled as the docs engine labels it. Like
+  // Farm's own matchers, it takes the path with the base path.
+  const route = vi.fn((pathname: string) =>
+    /^(\/console)?\/docs\//.test(pathname)
+      ? setFarmRouteLabel({ pathname, pattern: "/docs" }, "/docs/[...slug]")
+      : undefined,
+  );
+  const managers: PluginManager[] = [];
+  const pluginRuntime = (
+    send: typeof fetch,
+    exporterOptions: typeof options & { toolPayloads?: boolean } = options,
+  ) => {
+    const manager = new PluginManager({ config: {}, isDev: false, isProd: true });
+    manager.addPlugin(farmInfraAnalyticsPlugin(exporterOptions, send, { webmcp: { route } }));
+    managers.push(manager);
+    // What the app answers for a path no route or endpoint claims.
+    const notFound = vi.fn(async () => new Response("not found", { status: 404 }));
+    const run = async (request: Request) => {
+      const work: Promise<unknown>[] = [];
+      const response = await manager.runRuntimeRequest(request, notFound, {
+        kind: "request",
+        route: { pathname: new URL(request.url).pathname },
+        waitUntil: (job) => work.push(job),
+      });
+      await Promise.all(work);
+      return response;
+    };
+    return { run, notFound };
+  };
+  afterEach(async () => {
+    await Promise.all(managers.splice(0).map((value) => value.closeRuntime("test")));
+    route.mockClear();
+    vi.restoreAllMocks();
+    resetFarmObservability();
+  });
+
+  it("sends a call the browser reports as a tool event from that page, and never the report request", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    const { run, notFound } = pluginRuntime(send);
+    const response = await run(report(call));
+    expect(response.status).toBe(204);
+    expect(notFound).not.toHaveBeenCalled();
+    expect(route).toHaveBeenCalledWith("/docs/webmcp");
+    const events = sentEvents(send);
+    expect(events).toEqual([
+      {
+        id: expect.any(String),
+        timestamp: expect.any(String),
+        kind: "mcp.tool",
+        source: "webmcp",
+        durationMs: 12,
+        route: "/docs/[...slug]",
+        path: "/docs/webmcp",
+        agent: {
+          family: "unknown",
+          category: "browser",
+          identity: "self-reported",
+          name: "Chrome",
+        },
+        tool: "search_docs",
+        outcome: "success",
+        arguments: { query: "webmcp", apiKey: "[redacted]" },
+        result: { results: [{ title: "WebMCP" }] },
+      },
+    ]);
+    expect(events[0]).not.toHaveProperty("requestId");
+  });
+
+  it("reports an error, an unknown page and a path Farm Infra would refuse", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    const { run } = pluginRuntime(send);
+    const { result: _result, ...failed } = call;
+    expect((await run(report({ ...failed, outcome: "error", path: "/elsewhere" }))).status).toBe(
+      204,
+    );
+    expect((await run(report({ ...failed, path: `/${"a".repeat(1100)}` }))).status).toBe(204);
+    const [error, long] = sentEvents(send);
+    expect(error).toMatchObject({ outcome: "error", route: "/[unmatched]", path: "/elsewhere" });
+    expect(error).not.toHaveProperty("result");
+    expect(long).not.toHaveProperty("path");
+  });
+
+  it("keeps the payloads the browser left out, and applies Farm Infra's limits again", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    const { run } = pluginRuntime(send);
+    const { arguments: _arguments, ...withoutArguments } = call;
+    await run(report({ ...withoutArguments, omitted: ["arguments"] }));
+    await run(report({ ...call, result: JSON.parse("[".repeat(40) + "]".repeat(40)) }));
+    const [trimmed, deep] = sentEvents(send);
+    expect(trimmed).toMatchObject({ omitted: ["arguments"], result: call.result });
+    expect(trimmed).not.toHaveProperty("arguments");
+    expect(deep).toMatchObject({ omitted: ["result"] });
+    expect(deep).not.toHaveProperty("result");
+  });
+
+  it("sends no payloads with FARMJS_TOOL_PAYLOADS=off", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    const { run } = pluginRuntime(send, { ...options, toolPayloads: false });
+    const { arguments: _arguments, ...withoutArguments } = call;
+    await run(report(call));
+    await run(report({ ...withoutArguments, omitted: ["arguments"] }));
+    for (const event of sentEvents(send)) {
+      expect(event).not.toHaveProperty("arguments");
+      expect(event).not.toHaveProperty("result");
+      expect(event).not.toHaveProperty("omitted");
+    }
+  });
+
+  it("refuses cross-site, non-JSON, oversized and malformed reports", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    const { run } = pluginRuntime(send);
+    const status = async (request: Request) => (await run(request)).status;
+    const big = { ...call, arguments: { text: "x".repeat(40 * 1024) } };
+    const { tool: _tool, ...withoutTool } = call;
+    expect(await status(new Request(reportURL))).toBe(405);
+    expect(
+      await status(
+        report(call, {
+          headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site" },
+        }),
+      ),
+    ).toBe(403);
+    // A form post from another site sends no CORS preflight.
+    expect(
+      await status(
+        report(call, { headers: { origin: "https://evil.example", "content-type": "text/plain" } }),
+      ),
+    ).toBe(403);
+    const anonymous = new Request(reportURL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(call),
+    });
+    expect(await status(anonymous)).toBe(403);
+    expect(await status(report(call, { headers: { "content-type": "text/plain" } }))).toBe(415);
+    expect(await status(report(big))).toBe(413);
+    // A streamed body is cut off as it is read, without reading the rest.
+    const chunk = new TextEncoder().encode("x".repeat(16 * 1024));
+    let pulled = 0;
+    const streamed = new Request(reportURL, {
+      method: "POST",
+      headers: browserHeaders,
+      body: new ReadableStream({
+        pull(controller) {
+          pulled++;
+          controller.enqueue(chunk);
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+    expect(await status(streamed)).toBe(413);
+    expect(pulled).toBeLessThan(5);
+    for (const body of [
+      "{",
+      "[]",
+      withoutTool,
+      { ...call, extra: true },
+      JSON.stringify(call).replace("{", '{"__proto__":{"polluted":true},'),
+      { ...call, tool: "search docs" },
+      { ...call, tool: "a".repeat(129) },
+      { ...call, outcome: "ok" },
+      { ...call, durationMs: -1 },
+      { ...call, durationMs: "12" },
+      { ...call, path: "https://app.example/docs" },
+      { ...call, path: "//evil.example/docs" },
+      { ...call, path: "/docs?query=private" },
+      { ...call, omitted: ["arguments"] },
+      { ...call, omitted: ["input"] },
+    ]) {
+      expect(await status(report(body)), JSON.stringify(body)).toBe(400);
+    }
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 once Farm Infra refuses the key, so pages stop reporting", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 401 }));
+    const { run } = pluginRuntime(send);
+    expect((await run(report(call))).status).toBe(204);
+    expect((await run(report(call))).status).toBe(404);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes no reports unless the app's pages send them", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    const manager = new PluginManager({ config: {}, isDev: false, isProd: true });
+    manager.addPlugin(farmInfraAnalyticsPlugin(options, send));
+    managers.push(manager);
+    const work: Promise<unknown>[] = [];
+    const response = await manager.runRuntimeRequest(
+      report(call),
+      async () => new Response("not found", { status: 404 }),
+      { kind: "request", waitUntil: (job) => work.push(job) },
+    );
+    await Promise.all(work);
+    expect(response.status).toBe(404);
+    expect(sentEvents(send).map(({ kind }) => kind)).toEqual(["request"]);
+    expect(new URL(reportURL).pathname).toBe(FARM_WEBMCP_REPORT_PATH);
+    expect(_farmWebMCPReportsEnabled([{ name: "farm:webmcp" }])).toBe(true);
+    expect(
+      _farmWebMCPReportsEnabled([
+        { name: "farm:webmcp", client: { public: { analytics: false } } },
+      ]),
+    ).toBe(false);
+    expect(_farmWebMCPReportsEnabled([{ name: "farm:health" }])).toBe(false);
+    expect(_farmWebMCPReportsEnabled(undefined)).toBe(false);
+  });
+
+  it("takes reports without a plugin runtime, below the base path, never recording them as requests", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    const recorder = farmInfraAnalyticsRecorder(options, send, { webmcp: { route } });
+    const handler = vi.fn(async () => new Response("page"));
+    const work: Promise<unknown>[] = [];
+    setFarmBasePath("/console");
+    try {
+      const request = new Request("https://app.example/console/_farm/webmcp/tool-calls", {
+        method: "POST",
+        headers: browserHeaders,
+        body: JSON.stringify({ ...call, path: "/console/docs/webmcp" }),
+      });
+      const response = await recorder.record(
+        request,
+        { kind: "request" },
+        (job) => work.push(job),
+        handler,
+      );
+      expect(response.status).toBe(204);
+    } finally {
+      setFarmBasePath("");
+    }
+    await Promise.all(work);
+    await recorder.close();
+    expect(handler).not.toHaveBeenCalled();
+    expect(route).toHaveBeenCalledWith("/console/docs/webmcp");
+    const events = sentEvents(send);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      kind: "mcp.tool",
+      source: "webmcp",
+      route: "/docs/[...slug]",
+      path: "/docs/webmcp",
+      tool: "search_docs",
+    });
+    expect(events[0]).not.toHaveProperty("requestId");
   });
 });

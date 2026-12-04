@@ -10,8 +10,10 @@ import {
   createFarmDocsAdapterHandler,
   hasFarmDocsRuntimeAdapter,
   listFarmDocsAdapterPages,
+  listFarmDocsAdapterRoutes,
   listFarmDocsPagePaths,
 } from "../docs/adapter";
+import { assertFarmDocsAdapterRenderer } from "../docs/adapter-descriptor";
 import type { FarmDocsResolvedConfig } from "../docs/types";
 
 const tempDirs: string[] = [];
@@ -35,6 +37,20 @@ function createAdapterDocs(): FarmDocsResolvedConfig {
   };
 }
 
+/** An adapter whose UI is written for a renderer other than React. */
+function createSvelteAdapterDocs(): FarmDocsResolvedConfig {
+  return {
+    ...createAdapterDocs(),
+    adapter: {
+      id: "docs-svelte",
+      protocol: 1,
+      server: "docs-svelte/server",
+      ui: "docs-svelte/ui",
+      renderer: "svelte",
+    },
+  };
+}
+
 function createMultiRootDocs(): FarmDocsResolvedConfig {
   return {
     ...createAdapterDocs(),
@@ -53,6 +69,25 @@ function createMultiRootDocs(): FarmDocsResolvedConfig {
       },
     ],
   };
+}
+
+/** An app with `fake-docs-adapter/server` in its node_modules, built from `serverSource`. */
+async function createFakeAdapter(serverSource: string): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "farm-docs-adapter-"));
+  tempDirs.push(root);
+  const adapterDir = path.join(root, "node_modules", "fake-docs-adapter");
+  await mkdir(adapterDir, { recursive: true });
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "app" }));
+  await writeFile(
+    path.join(adapterDir, "package.json"),
+    JSON.stringify({
+      name: "fake-docs-adapter",
+      type: "module",
+      exports: { "./server": "./server.js" },
+    }),
+  );
+  await writeFile(path.join(adapterDir, "server.js"), serverSource);
+  return root;
 }
 
 describe("Farm docs runtime adapters", () => {
@@ -88,6 +123,37 @@ describe("Farm docs runtime adapters", () => {
       "/pinboard/docs",
       "/pinboard/docs/guide",
     ]);
+  });
+
+  it("lists the paths every docs root answers, for a static 404 page", async () => {
+    const root = await createFakeAdapter(
+      `export function listFarmDocsRoutes(config) {
+  const base = "/" + String(config.entry).replace(/^\\/+/, "");
+  return { prefixes: [base, "/mcp"], paths: ["/llms.txt"] };
+}`,
+    );
+    const docs = createMultiRootDocs();
+    docs.adapter = { ...docs.adapter!, server: "fake-docs-adapter/server" };
+
+    expect(await listFarmDocsAdapterRoutes(docs, { root })).toEqual({
+      paths: ["/llms.txt"],
+      prefixes: ["/docs", "/mcp", "/statewire/docs", "/pinboard/docs"],
+    });
+  });
+
+  it("lists no paths for an adapter that does not list them, and refuses relative ones", async () => {
+    const docs = createAdapterDocs();
+    docs.adapter = { ...docs.adapter!, server: "fake-docs-adapter/server" };
+
+    const older = await createFakeAdapter(`export function listFarmDocsPages() { return []; }`);
+    expect(await listFarmDocsAdapterRoutes(docs, { root: older })).toBeNull();
+
+    const relative = await createFakeAdapter(
+      `export function listFarmDocsRoutes() { return { prefixes: ["docs"] }; }`,
+    );
+    await expect(listFarmDocsAdapterRoutes(docs, { root: relative })).rejects.toThrow(
+      /listed routes that are not absolute paths/,
+    );
   });
 
   it("lists the published pages from the renderer that serves them", async () => {
@@ -146,10 +212,11 @@ describe("Farm docs runtime adapters", () => {
     expect(await listFarmDocsPagePaths(docs, { root, adapter: true })).toEqual([]);
   });
 
-  it("recognizes only enabled adapters with server and React entrypoints", () => {
+  it("recognizes only enabled adapters with server and UI entrypoints", () => {
     const docs = createAdapterDocs();
 
     expect(hasFarmDocsRuntimeAdapter(docs)).toBe(true);
+    expect(hasFarmDocsRuntimeAdapter(createSvelteAdapterDocs())).toBe(true);
     expect(hasFarmDocsRuntimeAdapter({ ...docs, enabled: false })).toBe(false);
     expect(hasFarmDocsRuntimeAdapter({ ...docs, adapter: undefined })).toBe(false);
     expect(
@@ -198,8 +265,76 @@ describe("Farm docs runtime adapters", () => {
     // Development content changes while the server runs; the adapter must keep
     // reading it.
     expect(hostOptions).not.toHaveProperty("immutableContent");
+    await expect(hostOptions.loadUIModule()).resolves.toBe(reactModule);
     await expect(hostOptions.loadReactModule()).resolves.toBe(reactModule);
     await expect(handler(new Request("https://farm.test/docs"))).resolves.toBe(response);
+  });
+
+  it("loads the UI module of an adapter written for another renderer", async () => {
+    const docs = createSvelteAdapterDocs();
+    const createRuntimeHandler = vi.fn((_config: unknown, _options: any) => async () => null);
+    const uiModule = { hydrateFarmDocs: vi.fn() };
+    const loadModule = vi.fn(async (specifier: string) => {
+      if (specifier === "docs-svelte/server") {
+        return { createFarmDocsRuntimeHandler: createRuntimeHandler };
+      }
+      if (specifier === "docs-svelte/ui") return uiModule;
+      throw new Error(`Unexpected module: ${specifier}`);
+    });
+
+    await createFarmDocsAdapterHandler(docs, {
+      root: "/workspace/app",
+      clientEntry: "/@farm/client.js",
+      loadModule,
+    });
+
+    const [, hostOptions] = createRuntimeHandler.mock.calls[0]!;
+    await expect(hostOptions.loadUIModule()).resolves.toBe(uiModule);
+    // The React loader is for adapters written before loadUIModule, all of them React's.
+    expect(hostOptions).not.toHaveProperty("loadReactModule");
+  });
+
+  it("hands the adapter the app's renderer, loaded only when its UI asks", async () => {
+    const docs = createSvelteAdapterDocs();
+    const createRuntimeHandler = vi.fn((_config: unknown, _options: any) => async () => null);
+    const rendererModule = { name: "svelte", createElement: vi.fn(), renderToString: vi.fn() };
+    const loadModule = vi.fn(async (specifier: string) => {
+      if (specifier === "docs-svelte/server") {
+        return { createFarmDocsRuntimeHandler: createRuntimeHandler };
+      }
+      if (specifier === "@farm.js/svelte/server") return rendererModule;
+      throw new Error(`Unexpected module: ${specifier}`);
+    });
+
+    await createFarmDocsAdapterHandler(docs, {
+      root: "/workspace/app",
+      clientEntry: "/@farm/client.js",
+      rendererServer: "@farm.js/svelte/server",
+      loadModule,
+    });
+
+    const [, hostOptions] = createRuntimeHandler.mock.calls[0]!;
+    expect(loadModule).not.toHaveBeenCalledWith("@farm.js/svelte/server");
+    await expect(hostOptions.loadRenderer()).resolves.toBe(rendererModule);
+  });
+
+  it("runs an adapter only under the renderer its UI is written for", () => {
+    expect(() => assertFarmDocsAdapterRenderer(createAdapterDocs(), "react")).not.toThrow();
+    expect(() => assertFarmDocsAdapterRenderer(createSvelteAdapterDocs(), "svelte")).not.toThrow();
+    // A descriptor written before `renderer` existed has a React UI.
+    expect(() => assertFarmDocsAdapterRenderer(createAdapterDocs(), "svelte")).toThrow(
+      'The docs adapter "@farming-labs/farmjs" has a "react" UI, and this app\'s renderer is "svelte".',
+    );
+    expect(() => assertFarmDocsAdapterRenderer(createSvelteAdapterDocs(), "react")).toThrow(
+      'use an adapter release with a "react" UI',
+    );
+    // Without an adapter, Farm's built-in renderer serves the docs under any renderer.
+    expect(() =>
+      assertFarmDocsAdapterRenderer({ ...createAdapterDocs(), adapter: undefined }, "svelte"),
+    ).not.toThrow();
+    expect(() =>
+      assertFarmDocsAdapterRenderer({ ...createAdapterDocs(), enabled: false }, "svelte"),
+    ).not.toThrow();
   });
 
   it("tells the adapter a production build's content is immutable", async () => {
@@ -214,6 +349,9 @@ describe("Farm docs runtime adapters", () => {
     expect(options).toContain("rootDir: farmDocsRuntimeRoot,");
     expect(options).toContain("immutableContent: true,");
     expect(options).toContain("modulePreloads: farmDocsModulePreloadPaths,");
+    // A UI built with the app's renderer gets it: the renderer module the server entry imports.
+    expect(options).toContain("loadRenderer: async () => farmDocsAppRenderer,");
+    expect(source).toContain(': "__farmRendererServer"');
     // The page list is filled in after the client build; an unfilled one parses to nothing.
     expect(source).toContain('JSON.parse("${FARM_DOCS_MODULE_PRELOADS_PLACEHOLDER}")');
   });

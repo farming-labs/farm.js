@@ -59,6 +59,8 @@ import {
   SiteFooter as Footer,
 } from "../components/site-chrome";
 import { BenchmarkSection } from "../components/home/benchmark-section";
+import { RuntimeBenchmarkSection } from "../components/home/runtime-section";
+import { compilerSwapSpeedup } from "../lib/runtime-benchmarks";
 import { HeroTitle } from "../components/home/hero-title";
 import {
   HighlightedCode,
@@ -83,6 +85,8 @@ const homepageTitle = "Farm.js - The framework for the web and agents";
 const homepageDescription =
   "Farm.js is the full-stack framework for the web and agents: apps are agent-ready by default and run any agent runtime you bring. Built on Vite and Nitro.";
 
+export const dynamic = "force-static";
+
 export const metadata = {
   metadataBase: "https://farmjs.dev",
   title: homepageTitle,
@@ -98,16 +102,18 @@ export const metadata = {
       {
         url: "/videos/farmjs-link-preview.mp4",
         type: "video/mp4",
-        width: 2400,
-        height: 1260,
+        width: 1200,
+        height: 630,
       },
     ],
   },
+  // "player" overrides the layout's card, so X plays openGraph.videos in Farm's player page.
+  // No `images`: X then shows og:image, whose `?v=` changes when the image does.
   twitter: {
-    card: "summary_large_image",
+    card: "player",
+    site: "@farming_labs",
     title: homepageTitle,
     description: homepageDescription,
-    images: ["/opengraph-image"],
   },
 } satisfies Metadata;
 
@@ -131,7 +137,7 @@ const integrationDirectoryItems = [
   {
     row: 0,
     col: 0,
-    label: "Farm Auth",
+    label: "Farm.js Auth",
     href: "/docs/auth",
     icon: Lock,
   },
@@ -455,7 +461,7 @@ const reactCompilerConfigPrefix = `import { defineConfig } from "@farm.js/core";
 import { react } from "@farm.js/react";
 
 export default defineConfig({
-  renderer: react({ experimental: {`;
+  renderer: react({`;
 const reactCompilerConfigVariants = [
   {
     id: "automatic",
@@ -469,33 +475,8 @@ const reactCompilerConfigVariants = [
     },`,
   },
 ] as const satisfies readonly [HighlightedCodeValueVariant, ...HighlightedCodeValueVariant[]];
-const reactCompilerConfigSuffix = `  } }),
+const reactCompilerConfigSuffix = `  }),
 });`;
-// examples/react-compiler-js-framework-benchmark: the official js-framework-benchmark harness,
-// Farm hybrid against the harness's React Hooks and Solid entries. Each figure is the weakest of
-// the recorded runs (BENCHMARK_RESULTS*.md, FRAMEWORK_COMPARISON*.md), so the page never claims
-// more than the slowest measurement supports. Re-run them after a renderer release.
-const reactCompilerMetrics = [
-  {
-    description:
-      "Swapping two of 1,000 rows was 4.9× faster than the benchmark's React Hooks entry in the weakest recorded run.",
-    label: "Row swap vs React",
-    value: "4.9× faster",
-  },
-  {
-    description:
-      "The official-weighted CPU score across all nine operations was 1.29× faster than React Hooks in the weakest recorded run.",
-    label: "Overall vs React",
-    value: "1.29× faster",
-  },
-  {
-    description:
-      "The official-weighted CPU score was 1.081 for Farm and 1.072 for Solid in the same run (1.00 = fastest).",
-    label: "CPU vs Solid",
-    value: "Within 1%",
-  },
-] as const;
-
 const layersConfigTabs = [
   {
     id: "share",
@@ -713,7 +694,7 @@ function Hero() {
           tag="/agents"
           word="product-integrated"
         />
-        <p className="mt-5 max-w-[38rem] text-balance text-[12px] font-light leading-[1.65] text-white/56 sm:text-[13px]">
+        <p className="mt-5 max-w-[38rem] text-balance text-[14px] font-light leading-[1.65] text-white/56 sm:text-[15px]">
           Bring the stack you already use. Farm.js turns it into one product for people and agents
           <span className="hidden sm:inline">
             , with typed APIs, integrations, docs, and deploys built in
@@ -723,6 +704,9 @@ function Hero() {
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <ButtonLink href="/docs/getting-started" glyph=">_" size="compact">
             Get Started
+          </ButtonLink>
+          <ButtonLink href="/agents" glyph="#" size="compact" variant="secondary">
+            Agents
           </ButtonLink>
         </div>
         <div className="mt-6 w-[calc(100%-3rem)] max-w-[34rem] text-left">
@@ -1065,7 +1049,7 @@ function ReactCompilerVisual() {
       <div className="relative z-10 flex h-[290px] w-full min-w-0 flex-col">
         <HighlightedCodeValueCycle
           autoRotateMs={4200}
-          className="flex h-[248px] min-w-0 flex-col"
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
           compact
           copyable
           id="react-compiler-config"
@@ -1075,38 +1059,6 @@ function ReactCompilerVisual() {
           suffixCode={reactCompilerConfigSuffix}
           variants={reactCompilerConfigVariants}
         />
-        <div
-          aria-label="React compiler benchmark results"
-          className="grid h-[42px] shrink-0 grid-cols-[repeat(3,minmax(0,1fr))_2.625rem] border-x border-white/10 bg-black"
-          role="group"
-        >
-          {reactCompilerMetrics.map((metric) => (
-            <div
-              key={metric.label}
-              className="flex min-w-0 flex-col justify-center border-r border-white/8 px-2 sm:px-3"
-              title={metric.description}
-            >
-              <span className="truncate font-mono text-[8.5px] font-bold tabular-nums tracking-normal text-white sm:text-[10px]">
-                {metric.value}
-              </span>
-              <span className="truncate font-mono text-[6.5px] uppercase tracking-normal text-white/38 sm:text-[7.5px]">
-                {metric.label}
-              </span>
-            </div>
-          ))}
-          <a
-            aria-label="See how the React compiler works"
-            className="group grid place-items-center text-white/48 transition-[background-color,color] duration-150 hover:bg-white/[0.04] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
-            href="/docs/renderers/react#experimental-aot-compiler"
-            title="How it works"
-          >
-            <ArrowUpRight
-              aria-hidden
-              className="size-3.5 transition-transform duration-150 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
-              strokeWidth={1.5}
-            />
-          </a>
-        </div>
       </div>
     </div>
   );
@@ -1206,10 +1158,10 @@ function DeveloperExperienceGrid() {
       <FeatureCell
         body={
           <>
-            Farm prepares safe state updates at build time. On js-framework-benchmark it was{" "}
-            <span className="font-mono font-bold text-white">1.29× faster</span> than React Hooks
-            overall and <span className="font-mono font-bold text-white">within 1%</span> of Solid
-            on CPU. React handles anything the compiler cannot safely optimize.
+            Farm.js prepares safe state updates at build time and updates the DOM directly, so a row
+            swap runs{" "}
+            <span className="font-mono font-bold text-white">{compilerSwapSpeedup}× faster</span>{" "}
+            than plain React. React handles anything the compiler cannot safely optimize.
           </>
         }
         className="border-t border-white/12 lg:border-l"
@@ -1302,14 +1254,14 @@ function FileTreeVisual() {
       meta: "root",
       defaultOpen: true,
       children: [
-        { name: "layout.tsx", type: "file", extension: "tsx", meta: "shell" },
-        { name: "page.tsx", type: "file", extension: "tsx", meta: "/" },
+        { name: "layout.tsx", type: "file", meta: "shell" },
+        { name: "page.tsx", type: "file", meta: "/" },
         {
           name: "dashboard",
           type: "folder",
           meta: "/dashboard",
           defaultOpen: true,
-          children: [{ name: "page.tsx", type: "file", extension: "tsx", meta: "route" }],
+          children: [{ name: "page.tsx", type: "file", meta: "route" }],
         },
         {
           name: "api",
@@ -1321,14 +1273,7 @@ function FileTreeVisual() {
               name: "users",
               type: "folder",
               defaultOpen: true,
-              children: [
-                {
-                  name: "route.ts",
-                  type: "file",
-                  extension: "route",
-                  meta: "GET",
-                },
-              ],
+              children: [{ name: "route.ts", type: "file", meta: "GET" }],
             },
           ],
         },
@@ -1424,7 +1369,7 @@ function LayersVisual() {
     <FoundationCodeTabsVisual
       id="farm-layers-code"
       tabs={layersConfigTabs}
-      tabsLabel="Farm Layers examples"
+      tabsLabel="Farm.js Layers examples"
     />
   );
 }
@@ -1434,7 +1379,7 @@ function StorageVisual() {
     <FoundationCodeTabsVisual
       id="farm-storage-code"
       tabs={storageCodeTabs}
-      tabsLabel="Farm KV storage examples"
+      tabsLabel="Farm.js KV storage examples"
     />
   );
 }
@@ -1445,7 +1390,7 @@ function AdvancedRoutesVisual() {
       compact
       id="farm-advanced-routes-code"
       tabs={routeCodeTabs}
-      tabsLabel="Farm advanced route examples"
+      tabsLabel="Farm.js advanced route examples"
     />
   );
 }
@@ -1506,7 +1451,7 @@ function AgentClientVisual() {
       compact
       id="farm-agent-client-code"
       tabs={agentClientCodeTabs}
-      tabsLabel="Farm agent client examples"
+      tabsLabel="Farm.js agent client examples"
     />
   );
 }
@@ -1576,7 +1521,7 @@ function FoundationGrid() {
       <FeatureCell
         body={
           <>
-            Farm detects large, host-only Server Component regions and renders eligible trees
+            Farm.js detects large, host-only Server Component regions and renders eligible trees
             through{" "}
             <a
               className="font-medium text-white underline decoration-white/45 underline-offset-4 transition-[text-decoration-color] duration-150 hover:decoration-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
@@ -1661,8 +1606,8 @@ function AgentSectionIntro() {
               Bring the agent runtime you already use
             </h2>
             <p className="mt-5 text-sm text-white/48 sm:text-base">
-              Run Eve on Vercel or Cloudflare Agents on Workers. Farm joins each runtime to your app
-              in development and production while its native SDK stays intact.
+              Run Eve on Vercel or Cloudflare Agents on Workers. Farm.js joins each runtime to your
+              app in development and production while its native SDK stays intact.
             </p>
             <div className="mt-8 flex items-center">
               <ButtonLink href="/docs/integrations#agent-runtimes" glyph="#">
@@ -1684,7 +1629,7 @@ function AgentFeatureGrid() {
   return (
     <section data-agent-grid className="farm-full-rule grid w-full lg:grid-cols-2">
       <FeatureCell
-        body="Choose Eve or Cloudflare Agents. Farm starts the runtime in development, owns its same-origin routes, and composes supported production output."
+        body="Choose Eve or Cloudflare Agents. Farm.js starts the runtime in development, owns its same-origin routes, and composes supported production output."
         icon={Bot}
         index="03.1"
         label="Agent runtimes"
@@ -1693,7 +1638,7 @@ function AgentFeatureGrid() {
         <AgentRuntimeVisual />
       </FeatureCell>
       <FeatureCell
-        body="Use useEveAgent for durable conversations or useAgent for typed WebSocket state and RPC. Farm does not add a duplicate client layer."
+        body="Use useEveAgent for durable conversations or useAgent for typed WebSocket state and RPC. Farm.js does not add a duplicate client layer."
         className="border-t border-white/12 lg:border-l lg:border-t-0"
         icon={Network}
         index="03.2"
@@ -1782,7 +1727,7 @@ function IntegrationsSection() {
               Bring the tools you already use
             </h2>
             <p className="mt-5 text-sm text-white/48 sm:text-base">
-              Start with built-in Farm Auth, keep full control with Better Auth, then add
+              Start with built-in Farm.js Auth, keep full control with Better Auth, then add
               integrations for billing, email, jobs, KV storage, agents, API keys, and UI—or connect
               your own.
             </p>
@@ -1883,6 +1828,7 @@ export default function HomePage(_props: PageProps) {
             <EcosystemStrip />
             <DeveloperExperienceGrid />
             <BenchmarkSection />
+            <RuntimeBenchmarkSection />
             <IntegrationsSection />
             <FoundationGrid />
             <AgentSectionIntro />

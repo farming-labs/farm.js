@@ -20,7 +20,7 @@ export const { api, apiClient } = createApiClients<APIRouter>({ routes: apiRoute
 ```
 
 `@farm.js/core/api/client` is the renderer-neutral entry for typed API callers. The existing
-`@farm.js/core/client` export remains supported for React apps that also use Farm's client hooks.
+`@farm.js/core/client` export remains supported for React apps that also use Farm.js's client hooks.
 
 Define each endpoint once in a file route or plugin. This shared module imports only generated
 paths/methods and types, never server handlers or credentials. Import `api` in server code and
@@ -48,7 +48,7 @@ export default defineConfig({
 
 `https://api.example.com` becomes `https://api.example.com/api`. A URL that already has a path,
 such as `https://api.example.com/v1`, uses that path directly. `baseURL` and `basePath` may be sync
-or async resolver functions; Farm evaluates them during config resolution and embeds only the
+or async resolver functions; Farm.js evaluates them during config resolution and embeds only the
 resulting public URL.
 
 For a cross-origin API that uses cookies or HTTP authentication, pass the browser fetch credential
@@ -61,13 +61,13 @@ export const { api, apiClient } = createApiClients<APIRouter>({
 });
 ```
 
-Farm forwards `credentials` to every route request from that client. The API must also allow the
+Farm.js forwards `credentials` to every route request from that client. The API must also allow the
 calling origin and credentialed requests through its CORS policy.
 
 ## Header defaults
 
 Instance `headers` accepts a string-valued object or a function returning one. The function can
-be synchronous or asynchronous; Farm calls it when an operation is called, not when the client
+be synchronous or asynchronous; Farm.js calls it when an operation is called, not when the client
 is created.
 
 ```ts
@@ -95,7 +95,7 @@ then instance defaults, then per-call headers. Thus the example explicitly choos
 the server; omit its `Accept-Language` default when you want `api` to preserve the incoming
 request's language. The existing server forwarding allowlist is unchanged.
 
-Farm snapshots the resolved defaults once per operation call, before cache lookup or dispatch.
+Farm.js snapshots the resolved defaults once per operation call, before cache lookup or dispatch.
 Cache hits still resolve headers; changed effective headers isolate the route client's cache
 and in-flight deduplication. Retries reuse the same snapshot. A thrown error, rejected promise,
 or invalid header produces the normal error result without fetching or returning cached data.
@@ -124,7 +124,7 @@ const controller = new AbortController();
 const pending = apiClient.hello.get({}, { signal: controller.signal, timeoutMs: 2_000 });
 controller.abort();
 const result = await pending;
-// result.error.code is "aborted" (or "timeout" when Farm's deadline expires).
+// result.error.code is "aborted" (or "timeout" when Farm.js's deadline expires).
 ```
 
 The budget starts at call time and includes asynchronous header resolution, transport,
@@ -141,7 +141,7 @@ to the caller: the deadline ends at that handoff, not at the end of stream consu
 caller's signal still reaches the underlying HTTP request.
 
 Local `api` dispatch combines the call signal with the incoming request signal. Handlers can
-pass `request.signal` to cancellable work. Farm stops waiting when cancelled, but a handler or
+pass `request.signal` to cancellable work. Farm.js stops waiting when cancelled, but a handler or
 custom transport that ignores the signal may continue running. Cancellation cannot undo
 completed writes or external side effects.
 
@@ -162,10 +162,10 @@ export const { api, apiClient } = createApiClients<APIRouter>({
 });
 ```
 
-The function has the same type as `globalThis.fetch` and receives Farm's resolved URL and
+The function has the same type as `globalThis.fetch` and receives Farm.js's resolved URL and
 `RequestInit`, including headers, credentials, body, and cancellation signal. Return a normal
-`Response` and forward the signal in wrappers. Farm still handles decoding, errors, retries,
-and deadlines. Without this option, Farm uses global fetch as before. Supply a bound function
+`Response` and forward the signal in wrappers. Farm.js still handles decoding, errors, retries,
+and deadlines. Without this option, Farm.js uses global fetch as before. Supply a bound function
 if your implementation requires a particular `this` value.
 
 This replaces HTTP only: `apiClient` uses it, but server `api` still dispatches app routes
@@ -174,9 +174,9 @@ locally. Integration HTTP calls (including server HTTP fallback) inherit it;
 do not use HTTP and are unchanged.
 
 App-route caches stay private to instances with a custom transport, even with
-`cache.scope: "shared"` or `credentials: "omit"`: wrappers can add identity that Farm cannot
+`cache.scope: "shared"` or `credentials: "omit"`: wrappers can add identity that Farm.js cannot
 see. If a wrapper changes users internally, also reflect that identity in the caller's
-header resolver or create a new instance; Farm cannot detect hidden identity changes.
+header resolver or create a new instance; Farm.js cannot detect hidden identity changes.
 
 ## Shared lifecycle hooks
 
@@ -266,7 +266,10 @@ await apiClient.posts.get({ query: { tag: ["react", "vite"] } });
 // GET /api/posts?tag=react&tag=vite
 ```
 
-This is the same array representation that API route query schemas receive.
+This is the same array representation that API route query schemas receive. A one-element array
+is sent as a single parameter (`?tag=react`), and a field the route's query schema declares as an
+array (`z.array(...)`, optional or with a default) receives it as `["react"]`. An empty array sends
+no parameter, so give such a field `.default([])` or `.optional()`.
 Query values must be strings, numbers, booleans, bigints, or arrays of those scalar values;
 `null` and `undefined` entries are omitted. Nested objects are rejected instead of being silently
 encoded as `[object Object]`. Untyped callers may also pass `URLSearchParams` directly when they
@@ -333,7 +336,7 @@ Plugin paths containing HTTP method names use a literal alias such as
 `apiClient["/projects/get"].get()`. `$params` is reserved for the scope helper.
 
 Both callers returned by `createApiClients()` support these scopes. Use `api` for local calls
-during a Farm server request and `apiClient` for HTTP calls. For standalone HTTP calls from server
+during a Farm.js server request and `apiClient` for HTTP calls. For standalone HTTP calls from server
 code, give `apiClient` a trusted absolute `baseURL` and explicitly forward only the credentials
 the target needs. See [Server callers](#server-callers) for local-dispatch boundaries.
 
@@ -364,13 +367,13 @@ if (!result.error) {
 }
 ```
 
-TypeScript reports an error if `body` is missing or a filter has the wrong shape. Farm sends the
+TypeScript reports an error if `body` is missing or a filter has the wrong shape. Farm.js sends the
 body as JSON and uses the `QUERY` method on the wire. Opt-in cache keys include the API origin,
 path, URL query parameters, request body, `Content-Type`, and `Content-Encoding`. Multipart QUERY
 requests need an explicit cache key because a generated multipart boundary cannot be represented
 reliably before `fetch` sends the request.
 
-Farm adds `Content-Type: application/json` when it serializes a JSON request body. Bodyless
+Farm.js adds `Content-Type: application/json` when it serializes a JSON request body. Bodyless
 requests do not receive that header, and an explicitly configured content type takes precedence
 regardless of header casing.
 
@@ -405,7 +408,7 @@ for await (const event of result.data) {
 }
 ```
 
-Farm passes the `FormData` object directly to `fetch`, allowing the runtime to generate the required
+Farm.js passes the `FormData` object directly to `fetch`, allowing the runtime to generate the required
 multipart boundary. Do not set `Content-Type` manually. Stream items are decoded only as the
 consumer advances the iterator, and `result.data.cancel()` aborts the response reader when the UI
 no longer needs progress.
@@ -417,7 +420,7 @@ keeps its original error even if cleanup also fails.
 
 ## Track mutations in React
 
-`useMutation` gives generated API methods and Farm server functions the same pending, result, and
+`useMutation` gives generated API methods and Farm.js server functions the same pending, result, and
 error lifecycle. API methods keep using the typed HTTP client underneath; they are not converted
 into React Server Actions.
 
@@ -538,7 +541,7 @@ completion callbacks. If you submit again, `pending` counts only calls started a
 ## Submit without navigation
 
 Use `useFetcher` when a button or form should run an operation without changing the current route.
-It accepts generated API methods, Farm server functions, and ordinary async functions:
+It accepts generated API methods, Farm.js server functions, and ordinary async functions:
 
 ```tsx
 "use client";
@@ -627,9 +630,9 @@ callbacks under `request` still receive only API-client errors, not local mappin
 - optimistic: update cached query data before the server response returns.
 - onRequest, onResponse, onSuccess, onError, onSettled, and onStatus: observe the full client lifecycle.
 
-Lifecycle callbacks are non-awaited observers. Farm reports synchronous throws and rejected promises without changing the request result, retry decision, optimistic update, or settlement.
+Lifecycle callbacks are non-awaited observers. Farm.js reports synchronous throws and rejected promises without changing the request result, retry decision, optimistic update, or settlement.
 
-`onResponse` is a transport observer. If it throws or returns a rejected promise, Farm reports that
+`onResponse` is a transport observer. If it throws or returns a rejected promise, Farm.js reports that
 failure through the platform `reportError` hook (or the console fallback) without retrying or
 changing the completed API result.
 
@@ -651,7 +654,7 @@ const product = await publicApi.products.get(
 );
 ```
 
-Structured keys use Farm's route-data key contract. Default API cache keys include the API origin.
+Structured keys use Farm.js's route-data key contract. Default API cache keys include the API origin.
 Same-origin and otherwise credentialed requests keep their cache private to the created client, and
 changing explicit headers or credentials clears that private cache. This prevents a new client from
 reusing a response produced under an earlier cookie identity without placing credential values in a
@@ -707,8 +710,8 @@ request-local server caches. Failed mutations leave those reads unchanged.
 
 ## Optimistic cache updates
 
-Farm's cache lifecycle is intentionally familiar to React Query and TanStack Query users, but it is
-implemented by Farm's own typed API client and shared cache. A mutation can update an existing
+Farm.js's cache lifecycle is intentionally familiar to React Query and TanStack Query users, but it is
+implemented by Farm.js's own typed API client and shared cache. A mutation can update an existing
 query result immediately, roll it back after an error, and invalidate it after the server responds.
 
 ```ts
@@ -754,14 +757,14 @@ The updater runs synchronously before the POST finishes. `products.key` preserve
 response type, so `current` is inferred from `apiClient.products.get`. You can also target a generated
 route directly with `[apiClient.products.get, { query: { category } }, updater]`.
 
-With `rollbackOnError: true`, Farm restores the exact previous cache entry when the mutation fails.
+With `rollbackOnError: true`, Farm.js restores the exact previous cache entry when the mutation fails.
 After a successful mutation, invalidation marks the key stale so mounted consumers or the next read
 can load the canonical server result. Failed mutations do not invalidate known-good cached reads;
 when rollback is disabled, only cache entries changed optimistically are marked stale so the next
 read loads canonical data.
 
 Use `invalidate: { targets: [[apiClient.products.get, input]], refetch: true }` to
-refresh a previously cached API read in the background after a successful mutation. Farm reuses
+refresh a previously cached API read in the background after a successful mutation. Farm.js reuses
 that read's resolved route, input, key, cache policy settings, retry settings, and deadline, forcing
 a fresh read instead of replaying the mutation. Duplicate targets refresh once. Explicit cache
 keys work too; expired/missing entries or keys populated outside the API client are only invalidated
@@ -795,7 +798,7 @@ never cached data or responses, which leaves private and credentialed cache scop
 Each tab refetches through its own credentials.
 
 The call is idempotent, safe during server rendering, and a no-op in environments without
-`BroadcastChannel`. Pass `channelName` to isolate multiple Farm apps served from one origin;
+`BroadcastChannel`. Pass `channelName` to isolate multiple Farm.js apps served from one origin;
 enabling two different channel names in the same tab is an error.
 
 ## Live invalidation across clients
@@ -831,14 +834,14 @@ const dispose = enableLiveCacheInvalidation({
 });
 ```
 
-Farm batches invalidations emitted in the same microtask, sends only encoded cache keys, and applies
+Farm.js batches invalidations emitted in the same microtask, sends only encoded cache keys, and applies
 them through the ordinary client invalidation path. Mounted stale queries therefore refetch using
 their existing inputs, cache policy, and current browser credentials. Native `EventSource`
-reconnection handles transient disconnects; Farm's existing focus and reconnect revalidation covers
+reconnection handles transient disconnects; Farm.js's existing focus and reconnect revalidation covers
 events missed while the browser was offline.
 
 The stream is best-effort, not a durable event log: reconnects do not replay missed keys.
-To bound memory for slow clients, Farm limits queued encoded output to 64 KiB and each pending
+To bound memory for slow clients, Farm.js limits queued encoded output to 64 KiB and each pending
 microtask batch to 1,024 distinct keys / 64 KiB of UTF-16 key data. Overflow (including an oversized
 key or encoded batch) errors the stream and releases its listener and heartbeat; EventSource can
 reconnect normally. Heartbeats are skipped while output is queued. Apps requiring guaranteed
@@ -903,11 +906,11 @@ export default defineClientCacheAdapter({
 });
 ```
 
-Farm owns every policy decision — what may be stored, when writes flush, how entries load — and
+Farm.js owns every policy decision — what may be stored, when writes flush, how entries load — and
 the adapter is plain keyed storage. `set` is an upsert; there is no separate create. An adapter
 over IndexedDB, OPFS, or a native bridge has the same shape, and the optional `setMany`/`getMany`
 batch methods let it use one transaction per flush. `storageClientCacheAdapter` wraps any
-Farm/unstorage-style key-value client into this contract, mirroring the server's
+Farm.js/unstorage-style key-value client into this contract, mirroring the server's
 `storageCacheAdapter`, so one KV implementation can serve both caches — against two physically
 separate stores.
 
@@ -989,7 +992,7 @@ console.log(result.data.message);
 ```
 
 This makes client components easier to write because failed responses do not need to be caught with `try/catch` unless you want that behavior.
-For app routes, if an HTTP error body is malformed, Farm still returns an `http_error` with the real status and
+For app routes, if an HTTP error body is malformed, Farm.js still returns an `http_error` with the real status and
 `Response`; the decoding failure is available as `error.cause`.
 
 ## Server callers
@@ -1007,10 +1010,10 @@ export default async function Page() {
 }
 ```
 
-`api` resolves the current request and that app's registered routes at call time. It works in Farm
+`api` resolves the current request and that app's registered routes at call time. It works in Farm.js
 server pages, queries, actions, and API handlers in development and the default universal
 production runtime. Constructing the pair at module scope is safe. Calling `api` in the browser
-or outside an active Farm request throws an actionable error; it never silently falls back to HTTP.
+or outside an active Farm.js request throws an actionable error; it never silently falls back to HTTP.
 
 The local caller uses the app's server API mount, including custom base paths. A public
 `baseURL` pointing at another origin affects `apiClient`, not local dispatch. The current
@@ -1081,7 +1084,7 @@ export const { api, apiClient } = createApiClients<APIRouter, AppIntegrations>({
 Export `AppIntegrations = typeof appIntegrations` from the server-only module containing the
 registry passed to `farm.config.ts`'s `integrations` field. Import only its type here, not the
 registry value or provider SDKs. The type describes existing integrations; it does not register
-them. Farm supplies their caller metadata at runtime.
+them. Farm.js supplies their caller metadata at runtime.
 
 File and plugin routes keep their generated paths, such as `apiClient.hello.post(...)`.
 Integrations live under the reserved `.integrations` namespace on both callers. For example, with
@@ -1106,7 +1109,7 @@ not need the reserved namespace.
 The shared factory does not change integration execution semantics. Integration calls return
 `{ data, error }`, not the app-route `{ data, error, key }` cache contract. Server integration
 calls dispatch to a registered handler when possible and can fall back to HTTP when local
-dispatch is unavailable. App-route `api` calls instead require an active Farm server request and
+dispatch is unavailable. App-route `api` calls instead require an active Farm.js server request and
 never fall back to HTTP. Operations marked `isServer: true` remain available only through
 `api.integrations`, not `apiClient.integrations`.
 
@@ -1213,7 +1216,7 @@ do not rely on TypeScript alone to prevent an extra database field from being re
 
 ### Which exports become actions
 
-In the RSC renderer, Farm adds the React server boundary for exported `createServerFn` and
+In the RSC renderer, Farm.js adds the React server boundary for exported `createServerFn` and
 `createServerQuery` functions, and only those become callable actions. Other exports of the same
 module, such as a plain `async function loadAccount(userId)` helper, stay ordinary server code: the
 browser cannot call them, so they cannot skip the server function's middleware. Client components
@@ -1324,7 +1327,7 @@ cancel execution of an already-started submission.
 
 When the function is called from the browser, `request` is the underlying Web `Request` and `signal` aborts with that request. A direct call made while rendering can inherit the current render request; a background or direct call outside request scope has no `request` and receives a stable, non-aborted signal. The same values are available to middleware. Pass `signal` to database or network clients that support cancellation.
 
-Farm validates action origin metadata, accepted form/RSC content types, action ID shape, and request size before decoding an action. Browser calls use same-origin credentials and refuse redirects. Unexpected thrown values are logged on the server but become a generic `ServerActionError` in the browser, so secrets and stack traces are not serialized.
+Farm.js validates action origin metadata, accepted form/RSC content types, action ID shape, and request size before decoding an action. Browser calls use same-origin credentials and refuse redirects. Unexpected thrown values are logged on the server but become a generic `ServerActionError` in the browser, so secrets and stack traces are not serialized.
 
 ### Typed server function errors
 

@@ -61,6 +61,47 @@ describe("build project module runner", () => {
     await expect(loaded).resolves.toMatchObject({ value: 42 });
   });
 
+  it("maps stack traces through the runner instead of Node's process-wide source maps", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-project-runner-"));
+    roots.push(root);
+    // TypeScript types and blank lines shift the compiled code, so only a mapped stack names line 9.
+    fs.writeFileSync(
+      path.join(root, "stack.ts"),
+      `interface Probe {
+  label: string;
+}
+
+type Probes = Probe[];
+
+export function stack(): string | undefined {
+  const probes: Probes = [{ label: "stack" }];
+  return new Error(probes[0]!.label).stack;
+}
+`,
+    );
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      appType: "custom",
+      server: { middlewareMode: true, hmr: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+      environments: { ssr: await createFarmProjectModuleSsrEnvironment() },
+    });
+    servers.push(server);
+    const runner = (
+      server.environments.ssr as {
+        runner: { import(id: string): Promise<any>; options: { sourcemapInterceptor: unknown } };
+      }
+    ).runner;
+
+    const { stack } = await runner.import("/stack.ts");
+
+    expect(stack()).toMatch(/stack\.ts:9:\d+/);
+    // Vite's default server module runner uses "node".
+    expect(runner.options.sourcemapInterceptor).toBe("prepareStackTrace");
+  });
+
   it("is what Vite's default runner fails on", async () => {
     const { runner, release } = await slowModuleServer(false);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

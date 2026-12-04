@@ -14,12 +14,12 @@
 @source "../**/*.{js,ts,jsx,tsx}";
 
 @theme {
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: var(--font-graft-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
 }
 
 /* Reads the Geist Pixel variable the font package sets, so it can't be a theme variable. */
 @utility font-geist-pixel {
-  font-family: var(--font-geist-pixel), var(--font-geist-mono), monospace;
+  font-family: var(--font-geist-pixel), var(--font-graft-mono), monospace;
 }
 
 /* On Tailwind v3 the theme's layered base rules came after its unlayered ones, so code text kept
@@ -47,7 +47,7 @@ samp {
   --farm-line-soft: rgb(255 255 255 / 0.055);
   --farm-rule: rgb(255 255 255 / 0.09);
   /* Keep theme utilities on the compiled layout font instead of ui-monospace. */
-  --font-geist-mono: "Geist Mono", ui-monospace, monospace !important;
+  --font-graft-mono: "Graft Mono", ui-monospace, monospace !important;
 }
 
 html {
@@ -56,7 +56,7 @@ html {
 
 body {
   font-family:
-    "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Graft Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
     "Courier New", monospace;
   margin: 0;
   background: var(--farm-bg);
@@ -69,7 +69,7 @@ body {
 }
 
 .farm-home .font-mono {
-  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace !important;
+  font-family: var(--font-graft-mono), ui-monospace, SFMono-Regular, Menlo, monospace !important;
   letter-spacing: 0;
 }
 
@@ -258,7 +258,7 @@ svg.lucide:not([stroke]) {
   border: 1px solid rgb(255 255 255 / 0.34);
   color: rgb(255 255 255 / 0.5);
   font:
-    400 10px/1 var(--font-geist-mono),
+    400 10px/1 var(--font-graft-mono),
     ui-monospace,
     monospace;
   letter-spacing: 0.04em;
@@ -774,7 +774,7 @@ svg.lucide:not([stroke]) {
 }
 
 .farm-footer-link {
-  @apply flex min-h-7 items-center justify-between gap-2 text-[9px] font-normal uppercase !tracking-[0.04em] text-white/48 transition-colors duration-150 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white;
+  @apply flex min-h-8 items-center justify-between gap-2 text-[10px] font-normal uppercase !tracking-[0.04em] text-white/48 transition-colors duration-150 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white;
 }
 
 .farm-nav-link {
@@ -782,15 +782,11 @@ svg.lucide:not([stroke]) {
 }
 
 .farm-footer-row {
-  @apply flex h-12 items-center justify-between border-b border-white/12 px-4 text-[9px] font-normal uppercase !tracking-[0.04em] text-white/58 transition-[background-color,color] duration-150 hover:bg-white/[0.035] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white;
+  @apply flex h-12 items-center justify-between border-b border-white/12 px-4 text-[10px] font-normal uppercase !tracking-[0.04em] text-white/58 transition-[background-color,color] duration-150 hover:bg-white/[0.035] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white;
 }
 
 .farm-menu-link {
   @apply flex h-12 items-center border-b border-white/10 px-4 uppercase tracking-normal text-white/58 last:border-b-0 hover:bg-white/[0.04] hover:text-white;
-}
-
-.farm-file-tree-item {
-  @apply relative flex h-7 w-full min-w-0 items-center gap-1.5 rounded-[3px] px-2 text-left text-[9px] font-normal tracking-normal transition-[background-color,color] duration-150 focus-visible:z-10 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-[-1px] focus-visible:outline-white/60 sm:text-[10px];
 }
 
 .farm-install-tab {
@@ -1039,7 +1035,7 @@ svg.lucide:not([stroke]) {
 
 .farm-route-text {
   fill: rgb(255 255 255 / 0.46);
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-family: var(--font-graft-mono), ui-monospace, monospace;
   font-size: 7px;
   white-space: pre;
 }
@@ -1185,7 +1181,7 @@ svg.lucide:not([stroke]) {
 
 .benchmark-hairline .iso-callout text {
   fill: rgb(255 255 255 / 0.5);
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-family: var(--font-graft-mono), ui-monospace, monospace;
   font-size: calc(var(--iso-text) * 1.55px);
   white-space: pre;
 }
@@ -1413,6 +1409,26 @@ html[data-farm-docs-runtime="true"] figure.shiki code span {
   display: block !important;
 }
 
+/* Pixel Border 0.2.99 draws the line under a sidebar section title only while
+   the title has `aria-controls`, which Radix drops when the section collapses.
+   The line you then saw was the next section's top border, 3px lower (the 2px
+   gap between sections plus that border), so it jumped on every toggle. Keep
+   the title's line in both states, and while a section is collapsed, pull the
+   next section up so its top border lands on that line instead of doubling it. */
+#nd-docs-layout aside .overscroll-contain > div > div > button[aria-expanded] {
+  border-bottom: 1px solid var(--color-fd-border);
+}
+
+#nd-docs-layout aside .overscroll-contain > div > div[data-state="closed"] + * {
+  margin-top: -3px;
+}
+
+/* The last section draws its own bottom border, which would sit right under
+   the title's line once it collapses. */
+#nd-docs-layout aside .overscroll-contain > div > div[data-state="closed"]:last-child {
+  border-bottom: 0;
+}
+
 /* Pixel Border draws the sidebar's left edge itself and leaves the right edge
    to Fumadocs' `border-e` utility. That utility lives in a cascade layer, and
    this app's unlayered Tailwind base resets every border, so it never shows.
@@ -1502,7 +1518,7 @@ html[data-farm-docs-runtime="true"] .fd-page-action-menu-item,
 #nd-docs-layout[data-fd-framework] .fd-page-footer a,
 #nd-docs-layout[data-fd-framework] .fd-last-updated-footer,
 #nd-docs-layout[data-fd-framework] .fd-page-nav-card {
-  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace !important;
+  font-family: var(--font-graft-mono), ui-monospace, SFMono-Regular, Menlo, monospace !important;
 }
 
 #nd-docs-layout[data-fd-framework] .fd-page-action-btn,

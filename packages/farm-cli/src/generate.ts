@@ -8,6 +8,7 @@ import {
   generateFarmTypeArtifacts,
   getFarmDocsRouteTypeEntries,
   getIntegrationSchemas,
+  hasPolyroutePluginOption,
   isNullableField,
   loadConfig,
   logger,
@@ -181,11 +182,14 @@ export async function generateFarmArtifacts(options: GenerateFarmOptions = {}) {
     srcDir: resolvedConfig.srcDir,
     configPath: options.configPath,
     layers: resolvedConfig.layers,
+    storage: resolvedConfig.storage,
     plugins: resolvedConfig.plugins,
     extraRoutes,
     suppressLintOnLink: resolvedConfig.suppressLintOnLink,
     componentExtensions: resolvedConfig.renderer.componentExtensions,
+    renderer: resolvedConfig.renderer,
     i18nConfig: resolvedConfig.i18n,
+    polyroute: await hasPolyroutePluginOption(resolvedConfig.vite.plugins),
     check: options.check,
   });
 

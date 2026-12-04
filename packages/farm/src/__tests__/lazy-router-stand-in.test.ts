@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { splitFarmClientRouter } from "../nitro/universal-build";
+import { splitFarmClientEntry } from "../nitro/universal-build";
 
 type Observer = { callback: IntersectionObserverCallback; observed: Element[] };
 
@@ -37,17 +37,20 @@ function createStandIn() {
     (window as any).__FARM_SPA_ROUTER__ = realRouter;
     return { spaRouter: realRouter };
   });
-  const { entry } = splitFarmClientRouter("/*farm-router-stub*/\n");
+  const { entry } = splitFarmClientEntry("/*farm-router-stub*/\n");
   const code = entry
     .replace('import("./farm-client-router")', "__load()")
     .replace(/\nexport \{[^}]*\};\n$/, "\n");
+  // The entry's route table loader (generateFarmClientRouteTableRuntime).
+  const prefetchRouteTable = vi.fn();
   const standIn = new Function(
     "__load",
     "IDLE_NAVIGATION_STATE",
     "hasAbsoluteNavigationHref",
+    "prefetchFarmClientRouteTable",
     `${code}\nreturn spaRouter;`,
-  )(load, {}, () => false);
-  return { standIn, realRouter, load, observers };
+  )(load, {}, () => false, prefetchRouteTable);
+  return { standIn, realRouter, load, observers, prefetchRouteTable };
 }
 
 afterEach(() => {
@@ -56,6 +59,14 @@ afterEach(() => {
 });
 
 describe("the lazy router stand-in", () => {
+  it("fetches the client route table with the router, once", async () => {
+    const { standIn, load, prefetchRouteTable } = createStandIn();
+    expect(prefetchRouteTable).not.toHaveBeenCalled();
+    await Promise.all([standIn.prefetch("/a"), standIn.prefetch("/b")]);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(prefetchRouteTable).toHaveBeenCalledTimes(1);
+  });
+
   it("stays the global router after the router loads, keeping wrapped methods", async () => {
     const { standIn, realRouter } = createStandIn();
     expect((window as any).__FARM_SPA_ROUTER__).toBe(standIn);
@@ -102,6 +113,38 @@ describe("the lazy router stand-in", () => {
     observer.callback([{ isIntersecting: true, target: link }] as any, {} as any);
     await vi.waitFor(() => expect(realRouter.observeForPrefetch).toHaveBeenCalledWith(link));
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads the router at once when the link that loaded the entry is still focused", async () => {
+    // The boot script loads the entry on that focus, before the entry listens for it.
+    const link = document.createElement("a");
+    link.href = "/next";
+    document.body.append(link);
+    link.focus();
+    try {
+      const { standIn, load, prefetchRouteTable } = createStandIn();
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(prefetchRouteTable).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(standIn.currentPath).toBe("/loaded"));
+    } finally {
+      link.remove();
+    }
+  });
+
+  it("leaves the router unloaded when no link is focused or under the pointer", () => {
+    const button = document.createElement("button");
+    const hashLink = document.createElement("a");
+    hashLink.setAttribute("href", "#section");
+    document.body.append(button, hashLink);
+    try {
+      button.focus();
+      expect(createStandIn().load).not.toHaveBeenCalled();
+      hashLink.focus();
+      expect(createStandIn().load).not.toHaveBeenCalled();
+    } finally {
+      button.remove();
+      hashLink.remove();
+    }
   });
 
   it("stops watching a link that is unobserved before the router loads", () => {

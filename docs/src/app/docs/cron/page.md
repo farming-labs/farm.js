@@ -1,12 +1,12 @@
 ---
 title: "Cron"
-description: "Map portable UTC schedules to ordinary Farm API routes, run them locally, and compile them to deployment-native cron triggers."
+description: "Map portable UTC schedules to ordinary Farm.js API routes, run them locally, and compile them to deployment-native cron triggers."
 section: "Runtime"
 ---
 
 # Cron
 
-Farm Cron maps a schedule to an ordinary GET API route. The route owns the application logic; Farm owns validation, local tooling, deployment metadata, and scheduler adapters.
+Farm.js Cron maps a schedule to an ordinary GET API route. The route owns the application logic; Farm.js owns validation, local tooling, deployment metadata, and scheduler adapters.
 
 ```txt
 UTC schedule -> named cron entry -> GET API route -> application code
@@ -43,7 +43,7 @@ Each entry has one job:
 | `description` | no       | Human-readable purpose shown by CLI output and the build manifest.   |
 | `enabled`     | no       | Set to `false` to keep an entry in config without scheduling it.     |
 
-`path` must be a root-relative application pathname. Farm rejects hosts, query strings, hashes,
+`path` must be a root-relative application pathname. Farm.js rejects hosts, query strings, hashes,
 dot segments, backslashes, control characters, and encoded path separators so local invocations
 and deployment schedulers call the same route.
 
@@ -173,7 +173,9 @@ applies.
 `cronRoute()` verifies `Authorization: Bearer <CRON_SECRET>` whenever `CRON_SECRET` exists.
 The standard authentication scheme is case-insensitive, so schedulers may send either `Bearer` or
 `bearer`. Outside development and test it fails closed when the secret is missing, so a forgotten
-environment variable does not silently expose a mutating route.
+environment variable does not silently expose a mutating route. Development without a secret stays
+open only on your own machine: a request through a [`farm preview`](/docs/preview) URL still needs
+the secret or Farm.js Infra's signature.
 
 Set the same value in the application and scheduler environment:
 
@@ -181,7 +183,7 @@ Set the same value in the application and scheduler environment:
 CRON_SECRET="use-a-long-random-value"
 ```
 
-Vercel automatically sends its project `CRON_SECRET` as a bearer token. Farm's Cloudflare and in-process adapters read the same variable and forward it to the API route. External schedulers should add the header themselves.
+Vercel automatically sends its project `CRON_SECRET` as a bearer token. Farm.js's Cloudflare and in-process adapters read the same variable and forward it to the API route. External schedulers should add the header themselves.
 
 ## Run It Locally
 
@@ -220,7 +222,7 @@ The development scheduler uses UTC, prints each next run, and skips a run when a
 
 ## Schedule Syntax
 
-Farm accepts the portable numeric five-field subset shared by its first-class deployment adapters.
+Farm.js accepts the portable numeric five-field subset shared by its first-class deployment adapters.
 
 ```txt
 ┌──────── minute (0-59)
@@ -249,13 +251,13 @@ Month and weekday names, six-field expressions, and provider-only extensions are
 `farm build` validates the config, generates adapter tasks, and writes `.farm/cron-manifest.json`.
 With the default `cron.provider: "host"`, the platform you deploy to runs the schedules:
 
-| Target            | Production behavior                                                                                                                |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Vercel            | Farm writes each configured path and schedule to Build Output API `crons`. Vercel sends an HTTP GET to the route.                  |
-| Cloudflare Worker | With `deploy.preset: "cloudflare-module"`, Farm writes Wrangler Cron Triggers and dispatches the matching route inside the Worker. |
-| Cloudflare Pages  | Pages output does not install Cron Triggers. Use `cloudflare-module` or call the route from an external scheduler.                 |
-| Node, Bun, Deno   | Nitro runs schedules in the long-lived server process and internally calls the route.                                              |
-| Other targets     | Use the generated manifest to configure the provider's scheduler to call the route with GET and bearer auth.                       |
+| Target            | Production behavior                                                                                                                                                                                                                                                                                                              |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vercel            | Farm.js writes each configured path and schedule to Build Output API `crons`. Vercel sends an HTTP GET to the route.                                                                                                                                                                                                             |
+| Cloudflare Worker | With `deploy.preset: "cloudflare-module"`, Farm.js writes Wrangler Cron Triggers and dispatches the matching route inside the Worker. Cloudflare numbers the days of the week 1-7 from Sunday, so Farm.js writes each trigger in that numbering (`30 8 * * 1-5` becomes `30 8 * * 2-6`); the schedule still means the same days. |
+| Cloudflare Pages  | Pages output does not install Cron Triggers. Use `cloudflare-module` or call the route from an external scheduler.                                                                                                                                                                                                               |
+| Node, Bun, Deno   | Nitro runs schedules in the long-lived server process and internally calls the route.                                                                                                                                                                                                                                            |
+| Other targets     | Use the generated manifest to configure the provider's scheduler to call the route with GET and bearer auth.                                                                                                                                                                                                                     |
 
 With `cron.provider: "farmjs"`, none of these outputs are written and
 [Farm.js Infra runs the jobs](#run-by-farmjs-infra) on any target.
@@ -325,7 +327,7 @@ them: a `FARMJS_API_KEY` in the environment never switches an app to Infra.
 
 ### Run by Farm.js Infra
 
-`farm build` writes `.farm/cron-manifest.json`. With `provider: "farmjs"`, it emits no Farm cron
+`farm build` writes `.farm/cron-manifest.json`. With `provider: "farmjs"`, it emits no Farm.js cron
 entries for the host scheduler. Builds do not contact Infra or need an API key.
 
 Deploy the application, then synchronize the manifest from that exact build:
@@ -437,7 +439,7 @@ Make handlers safe to repeat:
 - return a non-2xx response when the work fails so platform logs are useful
 - keep work within the deployment provider's request duration limit
 
-Farm's local `--cron` runner prevents overlap inside one development process. That protection is not a distributed production lock.
+Farm.js's local `--cron` runner prevents overlap inside one development process. That protection is not a distributed production lock.
 
 ## Cron, Jobs, and Post-response Work
 
@@ -455,7 +457,7 @@ should use `cron` config plus an ordinary API route so local, deployment, securi
 behavior share one model. Its generated production route also fails closed when no workflow secret
 is configured or available; legacy applications that intentionally expose the route may set
 `workflows.allowUnsecured: true`. On Vercel, scheduled workflow modules run only through that
-route: Farm writes one Build Output API cron per schedule pointing at it and does not mount Nitro's
+route: Farm.js writes one Build Output API cron per schedule pointing at it and does not mount Nitro's
 `/_vercel/cron` handler. Existing workflow-module applications may configure
 `workflows.dir` or `workflows.dirs` with project-relative or absolute directories; absolute
 directories remain rooted outside the project instead of being remounted below it. Production

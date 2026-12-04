@@ -27,7 +27,19 @@ export type FigureKind =
   | "agent-layers"
   | "agent-authorize"
   | "ast-native"
-  | "mobile-arch";
+  | "mobile-arch"
+  | "agent-scan"
+  | "renderer-seams"
+  | "checkout-order"
+  | "polyroute"
+  | "polyroute-languages"
+  | "islands-flight"
+  | "compiler-click"
+  | "durable-refund"
+  | "server-fn-tool"
+  | "agent-website"
+  | "compiler-swap"
+  | "one-app";
 export type IconKey =
   | "stripe"
   | "cloudflare"
@@ -42,7 +54,8 @@ export type IconKey =
   | "page"
   | "globe"
   | "react"
-  | "sheet";
+  | "sheet"
+  | "key";
 
 export interface WireFrame {
   /** 0..1 how much of the connector is drawn. */
@@ -913,7 +926,7 @@ const runtimes: FigureSpec = {
   duration: 4.4,
   stage: { w: 448, h: 280 },
   label:
-    "Farm connects the app's origin to Eve on Vercel at /eve and to Cloudflare Agents on Workers at /agents",
+    "Farm.js connects the app's origin to Eve on Vercel at /eve and to Cloudflare Agents on Workers at /agents",
   panels: [
     { id: "app", x: 0, y: 95, w: 132, h: 90, icon: "farm", label: "Your app", sub: "same origin" },
     { id: "eve", x: 288, y: 18, w: 160, h: 96, icon: "eve", label: "Eve", sub: "Vercel" },
@@ -1126,6 +1139,24 @@ const G = {
   search: glyph("M11 3a8 8 0 1 0 0 16a8 8 0 1 0 0-16z", "m21 21-4.3-4.3"),
   model: glyph("M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"),
   swap: glyph("m16 3 4 4-4 4", "M20 7H4", "m8 21-4-4 4-4", "M4 17h16"),
+  cloud: glyph("M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"),
+  card: glyph(
+    "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z",
+    "M2 10h20",
+  ),
+  database: glyph(
+    "M3 5a9 3 0 1 0 18 0a9 3 0 1 0-18 0",
+    "M3 5v14a9 3 0 0 0 18 0V5",
+    "M3 12a9 3 0 0 0 18 0",
+  ),
+  layers: glyph(
+    "m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z",
+    "m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65",
+    "m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65",
+  ),
+  wrench: glyph(
+    "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z",
+  ),
 };
 type GlyphKey = keyof typeof G;
 
@@ -1644,7 +1675,7 @@ const landingStrata: FigureSpec = {
   duration: 0.4 + BOUNDARY_CHECKS.length * BEAT + HOLD,
   stage: { w: 440, h: 300 },
   label:
-    "Farm scans a large Server Component region; once every check passes, it renders the region with Strata's Rust-native renderer",
+    "Farm.js scans a large Server Component region; once every check passes, it renders the region with Strata's Rust-native renderer",
   panels: [{ id: "scan", x: 0, y: 0, w: 440, h: 300, title: "Boundary scan · <article>" }],
   wires: {},
   frame(t) {
@@ -1666,6 +1697,50 @@ const landingStrata: FigureSpec = {
     }).join("");
     return {
       slots: { scan: rows, "scan:meta": `${done} / ${BOUNDARY_CHECKS.length}` },
+      wires: {},
+      states: {},
+    };
+  },
+};
+
+/* ---------- blog: what 105 developer sites send an agent that asks for Markdown ---------- */
+
+// The measured share per category from the November 16, 2026 scans, in the post's order. These are
+// the published numbers; change them only with a rerun of benchmarks/agent-readiness.
+const SCAN_ROWS: [GlyphKey, string, string, string][] = [
+  ["model", "AI companies", "9 of 11 docs pages", "82%"],
+  ["cloud", "Hosting", "6 of 8 docs pages", "75%"],
+  ["database", "Databases and backends", "12 of 17 docs pages", "71%"],
+  ["card", "Auth, payments, SaaS", "14 of 20 docs pages", "70%"],
+  ["layers", "Frameworks and UI", "10 of 26 docs pages", "38%"],
+  ["wrench", "Build tools and runtimes", "5 of 23 docs pages", "22%"],
+];
+const agentScan: FigureSpec = {
+  duration: 0.4 + SCAN_ROWS.length * BEAT + HOLD,
+  // Six rows need the extra height on phones, where type stops shrinking with the stage.
+  stage: { w: 440, h: 370 },
+  label:
+    "Share of docs pages that answer Accept: text/markdown with Markdown, by category: AI companies 82%, hosting 75%, databases 71%, SaaS 70%, frameworks 38%, build tools 22%",
+  panels: [{ id: "scan", x: 0, y: 0, w: 440, h: 370, title: "Accept: text/markdown · 105 sites" }],
+  wires: {},
+  frame(t) {
+    let done = 0;
+    const rows = SCAN_ROWS.map(([icon, name, sub, share], i) => {
+      const start = 0.4 + i * BEAT;
+      const end = start + BEAT * 0.75;
+      const finished = t >= end;
+      if (finished) done++;
+      return row(
+        icon,
+        name,
+        esc(sub),
+        finished ? share : "",
+        step(t, start, end),
+        t >= start && !finished ? "bf-von" : t < start ? "bf-item--wait" : "",
+      );
+    }).join("");
+    return {
+      slots: { scan: rows, "scan:meta": `${done} / ${SCAN_ROWS.length}` },
       wires: {},
       states: {},
     };
@@ -1720,7 +1795,7 @@ const landingBackends: FigureSpec = {
     BACKEND_START + (BACKEND_REQUESTS.length - 1) * BACKEND_GAP + PULSE + BACKEND_RUN + HOLD,
   stage: { w: 440, h: 336 },
   label:
-    "Requests to one Farm API route reach the app mounted behind it: any app with a fetch handler, such as Hono or Elysia, through mountFetchHandler, and any Node.js app, such as Express, Fastify, or NestJS, through mountNodeHandler",
+    "Requests to one Farm.js API route reach the app mounted behind it: any app with a fetch handler, such as Hono or Elysia, through mountFetchHandler, and any Node.js app, such as Express, Fastify, or NestJS, through mountNodeHandler",
   panels: [
     {
       id: "route",
@@ -1899,7 +1974,7 @@ const landingMobile: FigureSpec = {
   duration: MOBILE_START + (MOBILE_SCREENS.length - 1) * MOBILE_STEP + PULSE + 0.9 + HOLD,
   stage: { w: 440, h: MOBILE_H },
   label:
-    "Four routes of one Farm app open on a phone inside a native frame with tabs: a web screen, a natively drawn screen, a React Native screen, and a modal sheet",
+    "Four routes of one Farm.js app open on a phone inside a native frame with tabs: a web screen, a natively drawn screen, a React Native screen, and a modal sheet",
   panels: [
     ...MOBILE_SCREENS.map((screen, i) => ({
       id: screen.id,
@@ -2548,6 +2623,1139 @@ const mobileArch: FigureSpec = {
   },
 };
 
+// What a renderer gives Farm: three modules, each read for its named exports. Core sends one route
+// tree through each in turn: the Vite module compiles it, the server module renders it to HTML, and
+// the client module hydrates that HTML in the browser.
+const RS = { fork: 0.6, build: 1.3, server: 2, html: 2.7, client: 3.4, dom: 4.1 };
+
+const rendererSeams: FigureSpec = {
+  duration: 5.2,
+  label:
+    "A renderer is three modules: Farm.js compiles routes with the renderer's Vite module, renders them to HTML with its server module, and hydrates that HTML in the browser with its client module",
+  panels: [
+    { id: "farm", x: 16, y: 140, w: 200, h: 120, title: "@farm.js/core" },
+    { id: "vite", x: 262, y: 16, w: 228, h: 112, title: "leaf/vite" },
+    { id: "server", x: 262, y: 144, w: 228, h: 112, title: "leaf/server" },
+    { id: "client", x: 262, y: 272, w: 228, h: 112, title: "leaf/client" },
+    { id: "bundle", x: 536, y: 16, w: 208, h: 112, title: "Build" },
+    { id: "html", x: 536, y: 144, w: 208, h: 112, title: "Response" },
+    { id: "dom", x: 536, y: 272, w: 208, h: 112, title: "Browser" },
+  ],
+  wires: {
+    fv: [
+      [216, 200],
+      [239, 200],
+      [239, 72],
+      [262, 72],
+    ],
+    fs: [
+      [216, 200],
+      [262, 200],
+    ],
+    fc: [
+      [216, 200],
+      [239, 200],
+      [239, 328],
+      [262, 328],
+    ],
+    vb: [
+      [490, 72],
+      [536, 72],
+    ],
+    sh: [
+      [490, 200],
+      [536, 200],
+    ],
+    cd: [
+      [490, 328],
+      [536, 328],
+    ],
+  },
+  frame: (t) => {
+    const hot = (a: number, b: number): PanelState | undefined =>
+      t >= a && t < b ? "hot" : undefined;
+    return {
+      slots: {
+        farm:
+          maSub("file routes &rarr; one tree", t, 0) +
+          maSub("build · SSR · routing", t, 0.15, "#7a7a7a"),
+        vite:
+          maSub("createFarmRendererPlugin", t, RS.fork) +
+          maSub("JSX &rarr; leaf runtime", t, RS.fork + 0.15, "#7a7a7a"),
+        server:
+          maSub("createElement · Fragment", t, RS.server) +
+          maSub("renderToString", t, RS.server + 0.15, "#7a7a7a"),
+        client:
+          maSub("createRoot · hydrateRoot", t, RS.client) +
+          maSub("no default export", t, RS.client + 0.15, "#7a7a7a"),
+        bundle:
+          maSub("client + SSR graphs", t, RS.build) +
+          maSub("compiled against leaf", t, RS.build + 0.15, "#8fb8a0"),
+        html:
+          maSub("one HTML response", t, RS.html) +
+          maSub("rendered by leaf", t, RS.html + 0.15, "#8fb8a0"),
+        dom:
+          maSub("hydrated in place", t, RS.dom) +
+          maSub("no React installed", t, RS.dom + 0.15, "#8fb8a0"),
+      },
+      wires: {
+        fv: wire(t, RS.fork - 0.3, [[RS.fork]]),
+        fs: wire(t, RS.fork - 0.3, [[RS.server - PULSE]]),
+        fc: wire(t, RS.fork - 0.3, [[RS.client - PULSE]]),
+        vb: wire(t, RS.build - 0.3, [[RS.build]]),
+        sh: wire(t, RS.html - 0.3, [[RS.html]]),
+        cd: wire(t, RS.dom - 0.3, [[RS.dom]]),
+      },
+      states: {
+        farm: hot(0, RS.fork + PULSE),
+        vite: hot(RS.fork + PULSE, RS.build + PULSE),
+        bundle: hot(RS.build + PULSE, RS.build + PULSE + 0.45),
+        server: hot(RS.server, RS.html + PULSE),
+        html: hot(RS.html + PULSE, RS.html + PULSE + 0.45),
+        client: hot(RS.client, RS.dom + PULSE),
+        dom: hot(RS.dom + PULSE, RS.dom + PULSE + 0.45),
+      },
+    };
+  },
+};
+
+/* ---------- 0.2 release: the post's running example and what is new around it ---------- */
+
+const GREEN = "#8fb8a0";
+const GREY = "#7a7a7a";
+const AMBER = "#c9a77a";
+const during = (t: number, a: number, b: number): PanelState | undefined =>
+  t >= a && t < b ? "hot" : undefined;
+/** A status line that reads one way until `at`, then fades in its settled wording. */
+const until = (t: number, shownAt: number, at: number, before: string, after: string) =>
+  t < at ? maSub(before, t, shownAt, AMBER) : maSub(after, t, at, GREEN);
+
+// One order for three canvas bags. TypeScript prices it, Rust packs it, the checkout run waits for
+// the payment event that names this order, and the refund run waits for a person.
+const CO = { quote: 0.4, pack: 1.3, wait: 2.2, pay: 3.2, paid: 3.9, refund: 4.9, ask: 5.6 };
+const CO_ANSWER = 6.5;
+
+const checkoutOrder: FigureSpec = {
+  duration: 7.6,
+  label:
+    "One order for three canvas bags: a TypeScript route prices it at $36.00, a Rust route packs it into one box, the checkout run waits until the payment event for this order arrives, and the refund run pauses until a person approves it",
+  panels: [
+    { id: "order", x: 16, y: 144, w: 200, h: 112, title: "bag-order-123" },
+    { id: "quote", x: 262, y: 16, w: 228, h: 112, title: "quote · route.ts" },
+    { id: "payment", x: 262, y: 144, w: 228, h: 112, title: "payment.succeeded" },
+    { id: "person", x: 262, y: 272, w: 228, h: 112, title: "A person" },
+    { id: "packing", x: 536, y: 16, w: 208, h: 112, title: "packing · route.rs" },
+    { id: "checkout", x: 536, y: 144, w: 208, h: 112, title: "checkout run" },
+    { id: "refund", x: 536, y: 272, w: 208, h: 112, title: "refund run" },
+  ],
+  wires: {
+    oq: [
+      [216, 200],
+      [239, 200],
+      [239, 72],
+      [262, 72],
+    ],
+    op: [
+      [216, 200],
+      [262, 200],
+    ],
+    qp: [
+      [490, 72],
+      [536, 72],
+    ],
+    pc: [
+      [640, 128],
+      [640, 144],
+    ],
+    ec: [
+      [490, 200],
+      [536, 200],
+    ],
+    cr: [
+      [640, 256],
+      [640, 272],
+    ],
+    ar: [
+      [490, 328],
+      [536, 328],
+    ],
+  },
+  frame: (t) => {
+    const at = (beat: number) => beat + PULSE;
+    return {
+      slots: {
+        order: maSub("3 canvas bags", t, 0) + maSub("$12 each", t, 0.15, GREY),
+        quote:
+          maSub("TypeScript · zod", t, at(CO.quote)) +
+          maSub("3 &times; $12 = $36.00", t, at(CO.quote) + 0.3, GREEN),
+        packing:
+          maSub("Rust · WebAssembly", t, at(CO.pack)) +
+          maSub("4 per box &rarr; 1 box", t, at(CO.pack) + 0.3, GREEN),
+        checkout:
+          maSub("waits for its payment", t, at(CO.wait)) +
+          until(t, at(CO.wait) + 0.3, at(CO.paid), "waiting · up to 1h", "resumed · paid 3600"),
+        payment:
+          maSub("orderId bag-order-123", t, at(CO.pay)) +
+          maSub("amount 3600", t, at(CO.pay) + 0.15, GREY),
+        refund:
+          maSub("asks approve-refund", t, at(CO.refund)) +
+          until(
+            t,
+            at(CO.refund) + 0.3,
+            at(CO_ANSWER),
+            "waiting for a person",
+            "refunded bag-order-123",
+          ),
+        person: maSub("approve-refund?", t, at(CO.ask)) + maSub("approved", t, CO_ANSWER, GREEN),
+      },
+      wires: {
+        oq: wire(t, CO.quote - 0.3, [[CO.quote]]),
+        qp: wire(t, CO.pack - 0.3, [[CO.pack]]),
+        pc: wire(t, CO.wait - 0.3, [[CO.wait]]),
+        op: wire(t, CO.pay - 0.3, [[CO.pay]]),
+        ec: wire(t, CO.paid - 0.3, [[CO.paid]]),
+        cr: wire(t, CO.refund - 0.3, [[CO.refund]]),
+        ar: wire(t, CO.ask - 0.3, [[CO.ask, false], [CO_ANSWER]]),
+      },
+      states: {
+        order: during(t, 0, at(CO.quote)) ?? during(t, CO.pay - 0.1, at(CO.pay)),
+        quote: during(t, at(CO.quote), at(CO.pack)),
+        packing: during(t, at(CO.pack), at(CO.wait)),
+        payment: during(t, at(CO.pay), at(CO.paid)),
+        checkout: during(t, at(CO.paid), at(CO.paid) + 0.45),
+        person: during(t, at(CO.ask), at(CO_ANSWER)),
+        refund: during(t, at(CO_ANSWER), at(CO_ANSWER) + 0.45),
+      },
+    };
+  },
+};
+
+// The Rust route in two passes. At build time Polyroute compiles route.rs to WebAssembly and hands
+// Farm a Fetch handler beside the TypeScript route. At request time Farm matches the URL and runs
+// its middleware before the Rust handler answers.
+const PR = { compile: 0.3, adapt: 1.1, mount: 1.9, req: 2.8, run: 3.6, back: 4.5 };
+
+const polyroute: FigureSpec = {
+  duration: 6.2,
+  stage: { w: 760, h: 288 },
+  label:
+    "At build time Polyroute compiles route.rs to WebAssembly and gives Farm.js a Fetch handler beside the TypeScript route; at request time Farm.js matches the URL and runs its middleware, then the Rust handler answers with one box for three bags",
+  panels: [
+    { id: "files", x: 16, y: 16, w: 200, h: 112, title: "src/app/api/examples" },
+    { id: "compile", x: 262, y: 16, w: 228, h: 112, title: "polyroute() · build" },
+    { id: "adapter", x: 536, y: 16, w: 208, h: 112, title: "Fetch handler" },
+    { id: "request", x: 16, y: 160, w: 200, h: 112, title: "Request" },
+    { id: "server", x: 262, y: 160, w: 228, h: 112, title: "Farm.js server" },
+    { id: "handler", x: 536, y: 160, w: 208, h: 112, title: "route.rs on V8" },
+  ],
+  wires: {
+    fc: [
+      [216, 72],
+      [262, 72],
+    ],
+    ca: [
+      [490, 72],
+      [536, 72],
+    ],
+    ah: [
+      [640, 128],
+      [640, 160],
+    ],
+    rs: [
+      [216, 216],
+      [262, 216],
+    ],
+    sh: [
+      [490, 216],
+      [536, 216],
+    ],
+  },
+  frame: (t) => {
+    const at = (beat: number) => beat + PULSE;
+    return {
+      slots: {
+        files: maSub("quote/route.ts", t, 0) + maSub("packing/route.rs", t, 0.15, AMBER),
+        compile:
+          maSub("route.rs &rarr; WebAssembly", t, at(PR.compile)) +
+          maSub("wasm32-wasip2", t, at(PR.compile) + 0.15, GREY),
+        adapter:
+          maSub("mounted beside route.ts", t, at(PR.adapt)) +
+          maSub("same URL rules", t, at(PR.adapt) + 0.15, GREY),
+        request:
+          maSub("GET &hellip;/packing", t, PR.req - 0.3) +
+          until(t, PR.req - 0.15, at(PR.back), "?quantity=3", "200 &middot; boxes: 1"),
+        server:
+          maSub("matches the file route", t, at(PR.req)) +
+          maSub("runs your middleware", t, at(PR.req) + 0.15, GREY),
+        handler:
+          maSub("Node &middot; V8 WebAssembly", t, at(PR.mount)) +
+          maSub("3 bags &rarr; 1 box", t, at(PR.run), GREEN),
+      },
+      wires: {
+        fc: wire(t, PR.compile - 0.2, [[PR.compile]]),
+        ca: wire(t, PR.adapt - 0.3, [[PR.adapt]]),
+        ah: wire(t, PR.mount - 0.3, [[PR.mount]]),
+        rs: wire(t, PR.req - 0.3, [[PR.req], [PR.back + 0.5, false]]),
+        sh: wire(t, PR.run - 0.3, [[PR.run], [PR.back, false]]),
+      },
+      states: {
+        files: during(t, 0, at(PR.compile)),
+        compile: during(t, at(PR.compile), at(PR.adapt)),
+        adapter: during(t, at(PR.adapt), at(PR.mount)),
+        server: during(t, at(PR.req), at(PR.run)) ?? during(t, at(PR.back), PR.back + 0.5),
+        handler: during(t, at(PR.run), at(PR.back)),
+        request: during(t, PR.back + 0.5 + PULSE, PR.back + 0.5 + PULSE + 0.45),
+      },
+    };
+  },
+};
+
+// Rust and Go beside TypeScript: one compile step, one router, and a Go handler answering.
+const polyrouteLanguages: FigureSpec = {
+  duration: 6.2,
+  stage: { w: 760, h: 288 },
+  label:
+    "At build time Polyroute compiles route.rs with cargo and route.go with componentize-go into WebAssembly binaries, which ship in the server output with a JavaScript Fetch handler beside the TypeScript route; at request time Farm.js matches the URL and runs its middleware, then V8 runs the Go route's WebAssembly in the same Node process and it answers with the slug",
+  panels: [
+    { id: "files", x: 16, y: 16, w: 200, h: 112, title: "src/app/api" },
+    { id: "compile", x: 262, y: 16, w: 228, h: 112, title: "polyroute() · build" },
+    { id: "adapter", x: 536, y: 16, w: 208, h: 112, title: "Server output" },
+    { id: "request", x: 16, y: 160, w: 200, h: 112, title: "Request" },
+    { id: "server", x: 262, y: 160, w: 228, h: 112, title: "Farm.js server" },
+    { id: "handler", x: 536, y: 160, w: 208, h: 112, title: "route.go on V8" },
+  ],
+  wires: {
+    fc: [
+      [216, 72],
+      [262, 72],
+    ],
+    ca: [
+      [490, 72],
+      [536, 72],
+    ],
+    ah: [
+      [640, 128],
+      [640, 160],
+    ],
+    rs: [
+      [216, 216],
+      [262, 216],
+    ],
+    sh: [
+      [490, 216],
+      [536, 216],
+    ],
+  },
+  frame: (t) => {
+    const at = (beat: number) => beat + PULSE;
+    return {
+      slots: {
+        files:
+          maSub("hello/route.ts", t, 0) +
+          maSub("primes/route.rs", t, 0.15, AMBER) +
+          maSub("slug/route.go", t, 0.3, AMBER),
+        compile:
+          maSub("cargo &rarr; .wasm", t, at(PR.compile)) +
+          maSub("componentize-go &rarr; .wasm", t, at(PR.compile) + 0.15),
+        adapter:
+          maSub("polyroute/&lt;hash&gt;/*.wasm", t, at(PR.adapt), AMBER) +
+          maSub("JS Fetch handler", t, at(PR.adapt) + 0.15, GREY),
+        request:
+          maSub("GET /api/slug", t, PR.req - 0.3) +
+          until(t, PR.req - 0.15, at(PR.back), "?text=Hello Farm", "200 &middot; hello-farm"),
+        server:
+          maSub("matches the file route", t, at(PR.req)) +
+          maSub("runs your middleware", t, at(PR.req) + 0.15, GREY),
+        handler:
+          maSub("V8 runs the .wasm", t, at(PR.mount)) +
+          maSub("&rarr; hello-farm", t, at(PR.run), GREEN),
+      },
+      wires: {
+        fc: wire(t, PR.compile - 0.2, [[PR.compile]]),
+        ca: wire(t, PR.adapt - 0.3, [[PR.adapt]]),
+        ah: wire(t, PR.mount - 0.3, [[PR.mount]]),
+        rs: wire(t, PR.req - 0.3, [[PR.req], [PR.back + 0.5, false]]),
+        sh: wire(t, PR.run - 0.3, [[PR.run], [PR.back, false]]),
+      },
+      states: {
+        files: during(t, 0, at(PR.compile)),
+        compile: during(t, at(PR.compile), at(PR.adapt)),
+        adapter: during(t, at(PR.adapt), at(PR.mount)),
+        server: during(t, at(PR.req), at(PR.run)) ?? during(t, at(PR.back), PR.back + 0.5),
+        handler: during(t, at(PR.run), at(PR.back)),
+        request: during(t, PR.back + 0.5 + PULSE, PR.back + 0.5 + PULSE + 0.45),
+      },
+    };
+  },
+};
+
+// The same page under each server-components engine. Both send the crop list as HTML and hydrate
+// the counter. Islands then sends the counter's code; Flight sends the whole list again inside its
+// payload, in the same document, so the list's data crosses twice.
+const CROPS = ["Tomatoes", "Basil", "Kale"];
+const ISL = { html: 0.5, code: 1.9, hydrate: 2.6 };
+const FLT = { html: 0.7, payload: 2.1, hydrate: 3.0 };
+
+/** A page row: its text on the left, what carried it on the right. */
+const pageRow = (name: string, tag: string, tagColor: string, t: number, at: number) =>
+  t < at
+    ? ""
+    : `<span style="display:flex;justify-content:space-between;gap:1em;opacity:${ease(
+        prog(t, at, 0.3),
+      ).toFixed(2)}"><span>${name}</span><span style="color:${tagColor}">${tag}</span></span>`;
+
+const islandsFlight: FigureSpec = {
+  duration: 4.4,
+  stage: { w: 760, h: 232 },
+  label:
+    "The same page under each engine: islands sends the crop list once, as HTML, then the counter's code; React Flight sends the same HTML, then the list again inside a Flight payload in the same document, so its data crosses twice",
+  panels: [
+    {
+      id: "server",
+      x: 280,
+      y: 0,
+      w: 200,
+      h: 48,
+      flow: true,
+      icon: "page",
+      kicker: "Server page",
+      label: "/crops",
+    },
+    { id: "islands", x: 0, y: 96, w: 360, h: 136, title: "Islands" },
+    { id: "flight", x: 400, y: 96, w: 360, h: 136, title: "React Flight" },
+  ],
+  wires: {
+    isl: [
+      [340, 48],
+      [340, 72],
+      [180, 72],
+      [180, 96],
+    ],
+    flt: [
+      [420, 48],
+      [420, 72],
+      [580, 72],
+      [580, 96],
+    ],
+  },
+  frame: (t) => {
+    const at = (beat: number) => beat + PULSE;
+    const lane = (
+      html: number,
+      after: number,
+      crop: string,
+      cropColor: string,
+      counter: string,
+      hydrate: number,
+    ) =>
+      CROPS.map((name, i) =>
+        pageRow(name, t < after ? "HTML" : crop, t < after ? GREY : cropColor, t, html + i * 0.12),
+      ).join("") +
+      pageRow(
+        "Count: 4",
+        t < hydrate ? "HTML" : counter,
+        t < hydrate ? GREY : GREEN,
+        t,
+        html + CROPS.length * 0.12,
+      );
+    return {
+      slots: {
+        server: step(t, 0.2, at(FLT.payload)),
+        islands: lane(at(ISL.html), at(ISL.code), "HTML", GREY, "hydrated", at(ISL.hydrate)),
+        "islands:meta": t < at(ISL.code) ? "" : "+ Counter code · list sent once",
+        flight: lane(
+          at(FLT.html),
+          at(FLT.payload),
+          "HTML + payload",
+          AMBER,
+          "hydrated",
+          at(FLT.hydrate),
+        ),
+        "flight:meta": t < at(FLT.payload) ? "" : "+ Flight payload · list sent twice",
+      },
+      wires: {
+        isl: wire(t, 0.1, [[ISL.html], [ISL.code]]),
+        flt: wire(t, 0.2, [[FLT.html], [FLT.payload]]),
+      },
+      states: {
+        server: during(t, 0.2, at(FLT.html)),
+        islands: during(t, at(ISL.code), at(ISL.hydrate) + 0.45),
+        flight: during(t, at(FLT.payload), at(FLT.hydrate) + 0.45),
+      },
+    };
+  },
+};
+
+// One click on a compiled counter. The build proves which text node shows `count`; the click still
+// goes through React, and the update patches that node. Code the compiler cannot prove keeps
+// ordinary React reconciliation.
+const CC = { prove: 0.3, report: 1.0, click: 2.0, run: 2.7, patch: 3.4, fallback: 4.4 };
+
+const compilerClick: FigureSpec = {
+  duration: 5.6,
+  label:
+    "At build time the compiler proves which text node shows count and records the component in its report; on a click React runs the handler and the update patches that one text node, while code it cannot prove keeps ordinary React reconciliation",
+  panels: [
+    { id: "counter", x: 16, y: 144, w: 200, h: 112, title: "Counter" },
+    { id: "build", x: 262, y: 16, w: 228, h: 112, title: "At build time" },
+    { id: "click", x: 262, y: 144, w: 228, h: 112, title: "On a click" },
+    { id: "unproven", x: 262, y: 272, w: 228, h: 112, title: "Anything unproven" },
+    { id: "report", x: 536, y: 16, w: 208, h: 112, title: "react-compiler.json" },
+    { id: "patch", x: 536, y: 144, w: 208, h: 112, title: "The update" },
+    { id: "react", x: 536, y: 272, w: 208, h: 112, title: "React" },
+  ],
+  wires: {
+    cc: [
+      [216, 200],
+      [262, 200],
+    ],
+    bc: [
+      [376, 128],
+      [376, 144],
+    ],
+    br: [
+      [490, 72],
+      [536, 72],
+    ],
+    cp: [
+      [490, 200],
+      [536, 200],
+    ],
+    cu: [
+      [376, 256],
+      [376, 272],
+    ],
+    ur: [
+      [490, 328],
+      [536, 328],
+    ],
+  },
+  frame: (t) => {
+    const at = (beat: number) => beat + PULSE;
+    const patched = at(CC.patch);
+    return {
+      slots: {
+        counter:
+          (t < patched
+            ? maSub("Count: 4", t, 0)
+            : maSub(`Count: <span style="color:${GREEN}">5</span>`, t, patched)) +
+          maSub("one click", t, CC.click - 0.3, GREY),
+        build:
+          maSub("count &rarr; one text node", t, CC.prove) +
+          maSub("binding proven", t, CC.prove + 0.3, GREEN),
+        report:
+          maSub("Counter · compiled", t, at(CC.report)) +
+          maSub("production build", t, at(CC.report) + 0.15, GREY),
+        click:
+          maSub("React runs the handler", t, at(CC.click)) +
+          maSub("count 4 &rarr; 5", t, at(CC.click) + 0.3, GREY),
+        patch:
+          maSub("patches the binding", t, patched) +
+          maSub("one text node changes", t, patched + 0.15, GREEN),
+        unproven:
+          maSub("behavior it can't prove", t, at(CC.fallback)) +
+          maSub("falls back safely", t, at(CC.fallback) + 0.15, GREY),
+        react:
+          maSub("ordinary reconciliation", t, at(CC.fallback) + 0.5) +
+          maSub("handles the update", t, at(CC.fallback) + 0.65, GREY),
+      },
+      wires: {
+        br: wire(t, CC.report - 0.3, [[CC.report]]),
+        bc: wire(t, CC.prove + 0.4, [[CC.run]]),
+        cc: wire(t, CC.click - 0.3, [[CC.click]]),
+        cp: wire(t, CC.patch - 0.3, [[CC.patch]]),
+        cu: wire(t, CC.fallback - 0.3, [[CC.fallback]], true),
+        ur: wire(t, CC.fallback + 0.2, [[CC.fallback + 0.5]], true),
+      },
+      states: {
+        build: during(t, CC.prove, at(CC.report)) ?? during(t, CC.run, at(CC.run)),
+        report: during(t, at(CC.report), at(CC.report) + 0.45),
+        counter: during(t, CC.click - 0.3, at(CC.click)) ?? during(t, patched, patched + 0.45),
+        click: during(t, at(CC.click), at(CC.patch)),
+        patch: during(t, patched, patched + 0.45),
+        unproven: t >= at(CC.fallback) ? "dim" : undefined,
+        react: t >= at(CC.fallback) + 0.5 ? "dim" : undefined,
+      },
+    };
+  },
+};
+
+/* ---------- durable agents post: a refund run that outlives its deploy ---------- */
+
+// The post's opening story. A refund run on v12 saves its order lookup and pauses for approval. A
+// deploy replaces v12 before the reviewer answers the next day, and the answer resumes the run on
+// v13, which replays the saved lookup instead of loading the order again and finishes the refund.
+const DA = {
+  start: 0.2,
+  loaded: 0.8,
+  ask: 1.3,
+  surface: 2.0,
+  deploy: 2.7,
+  live: 3.4,
+  answer: 4.3,
+  resume: 5.0,
+  replay: 5.5,
+  done: 6.9,
+};
+const tone = (text: string, color: string) => `<span style="color:${color}">${text}</span>`;
+
+const durableRefund: FigureSpec = {
+  duration: DA.done + PULSE + 0.5,
+  stage: { w: 760, h: 288 },
+  label:
+    "A refund run on app v12 saves its order lookup to run storage and pauses, and the request waits in Approvals. A deploy replaces v12 with v13. The next day a reviewer approves, Infra sends a signed callback, and v13 resumes the run: it replays the saved lookup and refunds the order",
+  panels: [
+    { id: "v12", x: 16, y: 16, w: 212, h: 112, title: "App v12" },
+    { id: "store", x: 268, y: 16, w: 220, h: 112, title: "Run storage" },
+    { id: "approvals", x: 528, y: 16, w: 216, h: 112, title: "Approvals" },
+    { id: "deploy", x: 16, y: 160, w: 212, h: 112, title: "Deploy" },
+    { id: "v13", x: 268, y: 160, w: 220, h: 112, title: "App v13" },
+    { id: "callback", x: 528, y: 160, w: 216, h: 112, title: "Infra callback" },
+  ],
+  wires: {
+    save: [
+      [228, 72],
+      [268, 72],
+    ],
+    ask: [
+      [488, 72],
+      [528, 72],
+    ],
+    stop: [
+      [122, 160],
+      [122, 128],
+    ],
+    ship: [
+      [228, 216],
+      [268, 216],
+    ],
+    answer: [
+      [636, 128],
+      [636, 160],
+    ],
+    resume: [
+      [528, 216],
+      [488, 216],
+    ],
+    replay: [
+      [378, 128],
+      [378, 160],
+    ],
+  },
+  frame: (t) => {
+    const at = (beat: number) => beat + PULSE;
+    const live = at(DA.live);
+    const answered = at(DA.resume);
+    const stored = hotAfter(t, [DA.loaded, DA.ask, DA.done]);
+    return {
+      slots: {
+        v12:
+          pageRow(
+            "load-order",
+            t < DA.loaded ? spinner(t) : "$36.00",
+            t < DA.loaded ? GREY : GREEN,
+            t,
+            DA.start,
+          ) +
+          pageRow("approve-refund", "waiting", AMBER, t, DA.ask) +
+          maSub("process exited", t, live, GREY),
+        "v12:meta":
+          t < DA.start
+            ? ""
+            : t < DA.ask
+              ? "running"
+              : t < live
+                ? tone("interrupted", AMBER)
+                : tone("exited", GREY),
+        store:
+          pageRow("load-order", "saved", GREEN, t, at(DA.loaded)) +
+          pageRow(
+            "approve-refund",
+            t < answered ? "pending" : "answered",
+            t < answered ? AMBER : GREEN,
+            t,
+            at(DA.ask),
+          ) +
+          pageRow("refund-order", "saved", GREEN, t, at(DA.done)),
+        "store:meta": t < at(DA.loaded) ? "" : "run_7f3",
+        approvals:
+          maSub("Refund $36.00", t, at(DA.surface), "#ededed") +
+          maSub("bag-order-123", t, at(DA.surface) + 0.15, GREY) +
+          until(t, at(DA.surface) + 0.3, DA.answer, "waiting", "approved &middot; Maya"),
+        "approvals:meta": t < at(DA.surface) ? "" : t < DA.answer ? "Thu 16:40" : "Fri 09:12",
+        deploy:
+          maSub("git push", t, DA.deploy, GREY) +
+          until(t, DA.deploy + 0.15, DA.live, `building ${spinner(t)}`, "v13 is live") +
+          maSub("replaces v12", t, DA.live + 0.15, GREY),
+        "deploy:meta": "",
+        v13:
+          pageRow("load-order", "replayed", GREY, t, at(DA.replay)) +
+          pageRow("approve-refund", "approved", GREEN, t, at(DA.replay) + 0.2) +
+          pageRow(
+            "refund-order",
+            t < DA.done ? spinner(t) : "refunded",
+            t < DA.done ? GREY : GREEN,
+            t,
+            at(DA.replay) + 0.45,
+          ),
+        "v13:meta":
+          t < live
+            ? ""
+            : t < answered
+              ? "ready"
+              : t < at(DA.done)
+                ? "resumed"
+                : tone("completed", GREEN),
+        callback:
+          maSub("resume run_7f3", t, at(DA.answer)) +
+          maSub('{"approved": true}', t, at(DA.answer) + 0.15, GREY) +
+          maSub("signature verified", t, at(DA.answer) + 0.3, GREEN),
+        "callback:meta": t < at(DA.answer) ? "" : "signed",
+      },
+      wires: {
+        save: wire(t, 0.4, [[DA.loaded], [DA.ask]]),
+        ask: wire(t, DA.surface - 0.4, [[DA.surface]]),
+        stop: wire(t, DA.live - 0.4, [[DA.live]]),
+        ship: wire(t, DA.live - 0.35, [[DA.live]]),
+        answer: wire(t, DA.answer - 0.4, [[DA.answer]]),
+        resume: wire(t, DA.resume - 0.4, [[DA.resume]]),
+        replay: wire(t, DA.replay - 0.4, [[DA.replay], [DA.done, false]]),
+      },
+      states: {
+        v12: t >= live ? "dim" : during(t, DA.start, at(DA.ask)),
+        store: stored ? "hot" : during(t, DA.replay, at(DA.replay)),
+        approvals:
+          during(t, at(DA.surface), at(DA.surface) + 0.6) ??
+          during(t, DA.answer - 0.2, DA.answer + 0.4),
+        deploy: during(t, DA.deploy, live),
+        callback: during(t, at(DA.answer), answered),
+        v13: t < live ? "dim" : during(t, answered, at(DA.done)),
+      },
+    };
+  },
+};
+
+// One server function, two callers. The ticket form calls openTicket through the action transport
+// and an MCP client calls it as open_ticket. Both runs pass the same schema, middleware and handler,
+// and only the agent's call shows up in Farm Infra as a tool call.
+const SF = { form: 0.2, submit: 0.9, saved: 1.6, agent: 2.3, call: 2.9, done: 3.6 };
+
+const serverFnTool: FigureSpec = {
+  duration: SF.done + PULSE + 0.6,
+  stage: { w: 760, h: 288 },
+  label:
+    "A ticket form and an MCP client both call the openTicket server function. Each call passes the same input schema, the withAccount middleware, which reads the form's cookie or the agent's token, and the handler. The form's call opens T-101, the agent's call opens T-102, and Farm.js Infra records the agent's call as an open_ticket tool call",
+  panels: [
+    { id: "form", x: 16, y: 16, w: 212, h: 112, title: "Ticket form" },
+    { id: "agent", x: 16, y: 160, w: 212, h: 112, title: "MCP client" },
+    { id: "fn", x: 268, y: 16, w: 220, h: 256, title: "openTicket" },
+    { id: "tickets", x: 528, y: 16, w: 216, h: 112, title: "Tickets" },
+    { id: "infra", x: 528, y: 160, w: 216, h: 112, title: "Farm.js Infra" },
+  ],
+  wires: {
+    submit: [
+      [228, 72],
+      [268, 72],
+    ],
+    call: [
+      [228, 216],
+      [268, 216],
+    ],
+    save: [
+      [488, 72],
+      [528, 72],
+    ],
+    report: [
+      [488, 216],
+      [528, 216],
+    ],
+  },
+  frame: (t) => {
+    const at = (beat: number) => beat + PULSE;
+    const agentRun = t >= at(SF.call);
+    const handled = agentRun ? t >= SF.done : t >= SF.saved;
+    return {
+      slots: {
+        form:
+          maSub("ada@example.com", t, SF.form) +
+          maSub("Refund for order 123", t, SF.form + 0.15, GREY) +
+          until(t, SF.submit, at(SF.saved), "sending", "T-101 opened"),
+        "form:meta": t < SF.form ? "" : "browser",
+        agent:
+          maSub("tools/call open_ticket", t, SF.agent) +
+          maSub("grace@example.com", t, SF.agent + 0.15, GREY) +
+          until(t, SF.call, at(SF.done), "sending", "T-102 opened"),
+        "agent:meta": t < SF.agent ? "" : "bearer token",
+        fn:
+          pageRow("caller", agentRun ? "MCP" : "form", GREY, t, at(SF.submit)) +
+          pageRow("input schema", "valid", GREEN, t, at(SF.submit) + 0.15) +
+          pageRow("withAccount", agentRun ? "token" : "cookie", GREEN, t, at(SF.submit) + 0.3) +
+          pageRow(
+            "handler",
+            handled ? (agentRun ? "T-102" : "T-101") : spinner(t),
+            handled ? GREEN : GREY,
+            t,
+            at(SF.submit) + 0.45,
+          ) +
+          maSub("one pipeline for both", t, at(SF.done), GREY),
+        "fn:meta": t < at(SF.submit) ? "" : "server function",
+        tickets:
+          pageRow("T-101", "form", GREY, t, at(SF.saved)) +
+          pageRow("T-102", "MCP", GREY, t, at(SF.done)),
+        "tickets:meta": "",
+        infra:
+          maSub("open_ticket", t, at(SF.done)) +
+          maSub("success", t, at(SF.done) + 0.15, GREEN) +
+          maSub("arguments &middot; result", t, at(SF.done) + 0.3, GREY),
+        "infra:meta": t < at(SF.done) ? "" : "tool call",
+      },
+      wires: {
+        submit: wire(t, 0.4, [[SF.submit], [SF.saved, false]]),
+        call: wire(t, SF.call - 0.4, [[SF.call], [SF.done, false]]),
+        save: wire(t, SF.saved - 0.4, [[SF.saved], [SF.done]]),
+        report: wire(t, SF.done - 0.4, [[SF.done]]),
+      },
+      states: {
+        form: during(t, SF.submit, at(SF.saved)),
+        agent: t < SF.agent ? "dim" : during(t, SF.call, at(SF.done)),
+        fn: hotAfter(t, [SF.submit, SF.call]) ? "hot" : undefined,
+        tickets: hotAfter(t, [SF.saved, SF.done]) ? "hot" : undefined,
+        infra: t < at(SF.done) ? "dim" : hotAfter(t, [SF.done]) ? "hot" : undefined,
+      },
+    };
+  },
+};
+
+// The post's title as a ladder: the agent on the left and the website on the right are wired into
+// the same three rungs. Maya's approval resumes the refund run, whose refund step calls refundOrder
+// as maya through the build's /api/agent. Her later click on the order page reaches the same
+// function as maya through the same build at /, and the function's own check refuses a second refund.
+const AW_RUNGS: [string, IconKey, string, string][] = [
+  ["fn", "tool", "Same function", "refundOrder"],
+  ["auth", "key", "Same auth", "withCaller"],
+  ["deploy", "farm", "One deploy", ".farm/.output"],
+];
+const AW_SIDES = {
+  agent: {
+    start: 0.3,
+    rows: [
+      ["refund step", "refunded", GREEN],
+      ["caller", "maya", GREEN],
+      ["served at", "/api/agent", "#c6c6c6"],
+    ],
+  },
+  page: {
+    start: 2.9,
+    rows: [
+      ["Refund button", "already refunded", AMBER],
+      ["caller", "maya", GREEN],
+      ["served at", "/", "#c6c6c6"],
+    ],
+  },
+} as const;
+type AwSide = keyof typeof AW_SIDES;
+const AW_STAGE = { w: 760, h: 272 };
+const AW_SIDE_W = 196;
+const AW_PILL = { x: 246, w: 268, h: 56 };
+const awRungY = (i: number) => 72 + i * 80;
+/** When a caller's call leaves for rung i, when the rung answers, and when the answer lands. */
+const awBeats = (side: AwSide, i: number) => {
+  const out = AW_SIDES[side].start + 0.4 + i * 0.3;
+  const back = out + PULSE + 0.15;
+  return { out, back, landed: back + PULSE };
+};
+const AW_END = awBeats("page", AW_RUNGS.length - 1).landed;
+
+/** A label over a value, pinned to its rung's height and set against the side facing the rungs. */
+const awRow = (side: AwSide, i: number, t: number) => {
+  const [name, value, color] = AW_SIDES[side].rows[i];
+  const { out, landed } = awBeats(side, i);
+  const answer =
+    t >= landed
+      ? fade(value, t, landed)
+      : t >= out
+        ? `<span style="color:${GREY}">${spinner(t)}</span>`
+        : "";
+  return `<span style="position:absolute;left:1.2em;right:1.2em;top:${((awRungY(i) / AW_STAGE.h) * 100).toFixed(2)}%;transform:translateY(-50%);display:flex;flex-direction:column;gap:0.2em;align-items:${side === "agent" ? "flex-end" : "flex-start"};white-space:nowrap"><span style="color:#6e6e6e;font-size:0.68em;letter-spacing:0.08em;text-transform:uppercase">${name}</span><span style="color:${color};min-height:1.6em">${answer}</span></span>`;
+};
+
+const agentWebsite: FigureSpec = {
+  duration: AW_END + 0.6,
+  stage: AW_STAGE,
+  label:
+    "An agent and a website wired into the same three things in one app. Maya approves the refund run, its refund step calls the refundOrder server function, withCaller reads maya, and the build serves the call at /api/agent, so the order is refunded. When Maya then clicks Refund on the order page, the same refundOrder answers already refunded, withCaller again reads maya, and the same build serves the page at /",
+  panels: [
+    { id: "agent", x: 0, y: 0, w: AW_SIDE_W, h: AW_STAGE.h, title: "Agent" },
+    ...AW_RUNGS.map(([id, icon, kicker, label], i) => ({
+      id,
+      x: AW_PILL.x,
+      y: awRungY(i) - AW_PILL.h / 2,
+      w: AW_PILL.w,
+      h: AW_PILL.h,
+      flow: true,
+      icon,
+      kicker,
+      label,
+    })),
+    { id: "page", x: AW_STAGE.w - AW_SIDE_W, y: 0, w: AW_SIDE_W, h: AW_STAGE.h, title: "Website" },
+  ],
+  wires: Object.fromEntries(
+    AW_RUNGS.flatMap(([id], i): [string, [number, number][]][] => [
+      [
+        `agent-${id}`,
+        [
+          [AW_SIDE_W, awRungY(i)],
+          [AW_PILL.x, awRungY(i)],
+        ],
+      ],
+      [
+        `page-${id}`,
+        [
+          [AW_STAGE.w - AW_SIDE_W, awRungY(i)],
+          [AW_PILL.x + AW_PILL.w, awRungY(i)],
+        ],
+      ],
+    ]),
+  ),
+  frame: (t) => {
+    const slots: Record<string, string> = {
+      agent: AW_RUNGS.map((_, i) => awRow("agent", i, t)).join(""),
+      "agent:meta": fade("refund run", t, AW_SIDES.agent.start),
+      page: AW_RUNGS.map((_, i) => awRow("page", i, t)).join(""),
+      "page:meta": fade("order page", t, AW_SIDES.page.start),
+    };
+    const wires: Record<string, WireFrame> = {};
+    const states: Record<string, PanelState | undefined> = {
+      agent: busy(t, AW_SIDES.agent.start, awBeats("agent", AW_RUNGS.length - 1).landed),
+      page:
+        t < AW_SIDES.page.start - 0.3
+          ? "dim"
+          : busy(t, AW_SIDES.page.start, awBeats("page", AW_RUNGS.length - 1).landed),
+    };
+    AW_RUNGS.forEach(([id], i) => {
+      const agent = awBeats("agent", i);
+      const page = awBeats("page", i);
+      const reached = [agent.out + PULSE, page.out + PULSE];
+      slots[id] =
+        `<span style="color:#8a8a8a;font-size:0.72em;white-space:nowrap">${fade("agent", t, reached[0])}${fade(" &middot; website", t, reached[1])}</span>`;
+      states[id] = hotAfter(t, [agent.out, page.out]) ? "hot" : undefined;
+      wires[`agent-${id}`] = wire(t, 0.1 + i * 0.08, [[agent.out], [agent.back, false]]);
+      wires[`page-${id}`] = wire(t, AW_SIDES.page.start - 0.3 + i * 0.08, [
+        [page.out],
+        [page.back, false],
+      ]);
+    });
+    return { slots, wires, states };
+  },
+};
+
+/* ---------- compilers post: one swap, four builds ---------- */
+
+// The post's swap row as a race: one click swaps rows 2 and 999 in four builds of the same table,
+// and each bar grows at the same rate until that build's main thread is done. The numbers are the
+// post's medians (benchmarks/react-optimizer, results/latest.json); the moved rows are the row nodes
+// each build reinserted.
+const CS_BUILDS: [
+  id: string,
+  icon: IconKey,
+  kicker: string,
+  label: string,
+  ms: number,
+  moved: number,
+][] = [
+  ["react", "react", "No compiler", "React", 86.8, 997],
+  ["rc", "react", "Memoizes renders", "React Compiler", 86.5, 997],
+  ["million", "tool", "Compiles blocks", "Million.js auto", 86.2, 997],
+  ["farm", "farm", "Owns the rows", "Farm.js compiler", 11.4, 2],
+];
+const CS_STAGE = { w: 760, h: 272 };
+const CS_LIST_W = 196;
+const CS_PILL = { x: 246, w: 514, h: 52 };
+const csRungY = (i: number) => 40 + i * 64;
+const CS_CLICK = 0.5;
+const CS_START = CS_CLICK + PULSE;
+/** Seconds of animation per millisecond of main-thread time, so the slowest bar fills in 2.6 s. */
+const CS_RATE = 2.6 / Math.max(...CS_BUILDS.map(([, , , , ms]) => ms));
+const csDone = (ms: number) => CS_START + ms * CS_RATE;
+const CS_END = csDone(Math.max(...CS_BUILDS.map(([, , , , ms]) => ms)));
+
+const csRow = (label: string, color: string) =>
+  `<span style="display:flex;justify-content:space-between;color:${color}"><span>${label}</span></span>`;
+
+const compilerSwap: FigureSpec = {
+  duration: CS_END + 0.9,
+  stage: CS_STAGE,
+  label: `One click swaps rows 2 and 999 of a 1,000-row keyed table, built four ways from the same source. Main-thread time from the click to the painted frame, median: ${CS_BUILDS.map(([, , , label, ms, moved]) => `${label} ${ms} ms with ${moved} rows reinserted`).join("; ")}`,
+  panels: [
+    { id: "list", x: 0, y: 0, w: CS_LIST_W, h: CS_STAGE.h, title: "Swap rows" },
+    ...CS_BUILDS.map(([id, icon, kicker, label], i) => ({
+      id,
+      x: CS_PILL.x,
+      y: csRungY(i) - CS_PILL.h / 2,
+      w: CS_PILL.w,
+      h: CS_PILL.h,
+      flow: true,
+      icon,
+      kicker,
+      label,
+    })),
+  ],
+  wires: Object.fromEntries(
+    CS_BUILDS.map(([id], i): [string, [number, number][]] => [
+      id,
+      [
+        [CS_LIST_W, CS_STAGE.h / 2],
+        [CS_LIST_W + 24, CS_STAGE.h / 2],
+        [CS_LIST_W + 24, csRungY(i)],
+        [CS_PILL.x, csRungY(i)],
+      ],
+    ]),
+  ),
+  frame: (t) => {
+    const swapped = t >= CS_START;
+    const rows = [
+      ["row 1", "#929292"],
+      [swapped ? "row 999" : "row 2", swapped ? GREEN : "#c6c6c6"],
+      ["&#8942;", "#6e6e6e"],
+      ["row 998", "#929292"],
+      [swapped ? "row 2" : "row 999", swapped ? GREEN : "#c6c6c6"],
+    ];
+    const slots: Record<string, string> = {
+      list: `<span style="display:flex;flex-direction:column;gap:0.55em;padding-top:0.4em">${rows
+        .map(([label, color]) => csRow(label, color))
+        .join("")}</span>`,
+      "list:meta": fade("1,000 rows", t, 0.1),
+    };
+    const wires: Record<string, WireFrame> = {};
+    const states: Record<string, PanelState | undefined> = {
+      list: during(t, CS_CLICK - 0.2, CS_START),
+    };
+    for (const [id, , , , ms, moved] of CS_BUILDS) {
+      const done = csDone(ms);
+      const fill = t < CS_START ? 0 : Math.min(1, (t - CS_START) / (done - CS_START));
+      const value =
+        t >= done
+          ? fade(`${ms} ms &middot; ${moved} moved`, t, done)
+          : t >= CS_START
+            ? `<span style="color:${GREY}">${spinner(t)}</span>`
+            : "";
+      const bar = id === "farm" ? GREEN : "#8a8a8a";
+      slots[id] =
+        `<span style="display:flex;align-items:center;gap:0.8em;font-size:0.78em;white-space:nowrap"><span style="position:relative;display:inline-block;width:5.5em;height:0.42em;background:rgba(255,255,255,0.08)"><span style="position:absolute;left:0;top:0;bottom:0;width:${(fill * (ms / Math.max(...CS_BUILDS.map(([, , , , v]) => v))) * 100).toFixed(2)}%;background:${bar}"></span></span><span style="display:inline-block;width:10.5em;color:${id === "farm" && t >= done ? GREEN : "#c6c6c6"}">${value}</span></span>`;
+      states[id] = busy(t, CS_START, done);
+      wires[id] = wire(t, 0.1, [[CS_CLICK]]);
+    }
+    return { slots, wires, states };
+  },
+};
+
+/* ---------- why-farmjs post: every caller, one app, any host ---------- */
+
+// The pitch as one picture. A person's Refund button, an agent's refund_order tool call, and a
+// phone's native screen each reach the same app: its routes, server functions, auth check, and
+// agents. That one build then deploys to the host the team already uses.
+const OA_CALLERS: [id: string, icon: IconKey, kicker: string, label: string][] = [
+  ["person", "browser", "Person", "Refund button"],
+  ["agent", "agent", "Agent", "refund_order"],
+  ["phone", "phone", "Phone", "Native screen"],
+];
+// The four first-class targets, then three of Nitro's presets.
+const OA_HOSTS: [host: string, kind: "target" | "preset"][] = [
+  ["Vercel", "target"],
+  ["Cloudflare", "target"],
+  ["Netlify", "target"],
+  ["Node", "target"],
+  ["Bun", "preset"],
+  ["Deno Deploy", "preset"],
+  ["AWS Lambda", "preset"],
+];
+const OA_STAGE = { w: 760, h: 272 };
+const OA_PILL = { w: 220, h: 56 };
+const OA_APP = { x: 260, w: 260 };
+const OA_DEPLOY = { x: 560, w: 200 };
+const oaRungY = (i: number) => 56 + i * 80;
+/** When caller i's call leaves, when the app answers, and when the answer lands. */
+const oaBeats = (i: number) => {
+  const out = 0.3 + i * 0.8;
+  const back = out + PULSE + 0.15;
+  return { out, arrive: out + PULSE, back, landed: back + PULSE };
+};
+const OA_BUILD = oaBeats(OA_CALLERS.length - 1).landed + 0.3;
+const OA_END = OA_BUILD + PULSE + 0.15 * OA_HOSTS.length;
+
+const oneApp: FigureSpec = {
+  duration: OA_END + 0.6,
+  stage: OA_STAGE,
+  label:
+    "A person clicks Refund in the browser, an agent calls the refund_order tool, and a phone opens a native screen. All three reach the same app: its routes in src/app, the refundOrder server function, the withCaller auth check, the MCP tools at /api/mcp, the agents in src/agents with their runs at /api/agent, web and native screens, and a Markdown version of every page. That one build then deploys to a first-class target, Vercel, Cloudflare, Netlify, or Node, or through a Nitro preset to Bun, Deno Deploy, or AWS Lambda",
+  panels: [
+    ...OA_CALLERS.map(([id, icon, kicker, label], i) => ({
+      id,
+      x: 0,
+      y: oaRungY(i) - OA_PILL.h / 2,
+      w: OA_PILL.w,
+      h: OA_PILL.h,
+      flow: true,
+      icon,
+      kicker,
+      label,
+    })),
+    { id: "app", x: OA_APP.x, y: 0, w: OA_APP.w, h: OA_STAGE.h, title: "Your app" },
+    { id: "deploy", x: OA_DEPLOY.x, y: 0, w: OA_DEPLOY.w, h: OA_STAGE.h, title: "Deploy" },
+  ],
+  wires: {
+    ...Object.fromEntries(
+      OA_CALLERS.map(([id], i): [string, [number, number][]] => [
+        id,
+        [
+          [OA_PILL.w, oaRungY(i)],
+          [OA_APP.x, oaRungY(i)],
+        ],
+      ]),
+    ),
+    build: [
+      [OA_APP.x + OA_APP.w, OA_STAGE.h / 2],
+      [OA_DEPLOY.x, OA_STAGE.h / 2],
+    ],
+  },
+  frame: (t) => {
+    const slots: Record<string, string> = {};
+    const wires: Record<string, WireFrame> = {};
+    const states: Record<string, PanelState | undefined> = {};
+    OA_CALLERS.forEach(([id], i) => {
+      const { out, back, landed } = oaBeats(i);
+      slots[id] = step(t, out, landed);
+      states[id] = t < out - 0.3 ? "dim" : busy(t, out, landed);
+      wires[id] = wire(t, Math.max(0.05, out - 0.3), [[out], [back, false]]);
+    });
+    const [person, agent, phone] = OA_CALLERS.map((_, i) => oaBeats(i).arrive);
+    slots.app =
+      pageRow("routes", "src/app", GREY, t, person) +
+      pageRow("functions", "refundOrder", GREEN, t, person + 0.15) +
+      pageRow("auth", "withCaller", GREEN, t, person + 0.3) +
+      pageRow("tools", "/api/mcp", GREEN, t, agent) +
+      pageRow("agents", "src/agents", GREEN, t, agent + 0.15) +
+      pageRow("agent runs", "/api/agent", GREEN, t, agent + 0.3) +
+      pageRow("screens", "web &middot; native", GREEN, t, phone) +
+      pageRow("markdown", "every page", GREEN, t, phone + 0.15);
+    slots["app:meta"] = fade("one codebase", t, person);
+    states.app = hotAfter(
+      t,
+      OA_CALLERS.map((_, i) => oaBeats(i).out),
+    )
+      ? "hot"
+      : undefined;
+    const built = OA_BUILD + PULSE;
+    slots.deploy = OA_HOSTS.map(([host, kind], i) =>
+      pageRow(host, kind, kind === "target" ? GREEN : GREY, t, built + i * 0.15),
+    ).join("");
+    slots["deploy:meta"] = fade("one build", t, built);
+    states.deploy = t < OA_BUILD - 0.3 ? "dim" : hotAfter(t, [OA_BUILD]) ? "hot" : undefined;
+    wires.build = wire(t, OA_BUILD - 0.3, [[OA_BUILD]]);
+    return { slots, wires, states };
+  },
+};
+
 export const FIGURES: Record<FigureKind, FigureSpec> = {
   integration,
   agents,
@@ -2572,6 +3780,55 @@ export const FIGURES: Record<FigureKind, FigureSpec> = {
   "agent-authorize": agentAuthorize,
   "ast-native": astNative,
   "mobile-arch": mobileArch,
+  "agent-scan": agentScan,
+  "renderer-seams": rendererSeams,
+  "checkout-order": checkoutOrder,
+  polyroute,
+  "polyroute-languages": polyrouteLanguages,
+  "islands-flight": islandsFlight,
+  "compiler-click": compilerClick,
+  "durable-refund": durableRefund,
+  "server-fn-tool": serverFnTool,
+  "agent-website": agentWebsite,
+  "compiler-swap": compilerSwap,
+  "one-app": oneApp,
+};
+
+// Build above request, in the order they happen; the rail is the build mounting the Go handler.
+polyrouteLanguages.narrow = {
+  stage: { w: 360, h: 696 },
+  panels: [
+    { id: "files", x: 0, y: 0, w: 340, h: 104, title: "src/app/api" },
+    { id: "compile", x: 0, y: 132, w: 340, h: 88, title: "polyroute() · build" },
+    { id: "adapter", x: 0, y: 248, w: 340, h: 88, title: "Server output" },
+    { id: "request", x: 0, y: 376, w: 340, h: 88, title: "Request" },
+    { id: "server", x: 0, y: 492, w: 340, h: 88, title: "Farm.js server" },
+    { id: "handler", x: 0, y: 608, w: 340, h: 88, title: "route.go on V8" },
+  ],
+  wires: {
+    fc: [
+      [170, 104],
+      [170, 132],
+    ],
+    ca: [
+      [170, 220],
+      [170, 248],
+    ],
+    ah: [
+      [340, 292],
+      [352, 292],
+      [352, 652],
+      [340, 652],
+    ],
+    rs: [
+      [170, 464],
+      [170, 492],
+    ],
+    sh: [
+      [170, 580],
+      [170, 608],
+    ],
+  },
 };
 
 // The two callers stack, so a phone reads the refused run above the one that completes.

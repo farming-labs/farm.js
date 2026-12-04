@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/vue",
-  "version": "0.1.0-beta.34",
+  "version": "0.1.0-beta.38",
   "description": "Vue renderer for FARMJS applications",
   "keywords": [
     "farmjs",
@@ -54,7 +54,7 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "type-check": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run && vitest run --config vitest.production.config.ts",
     "clean": "rm -rf dist"
   },
   "dependencies": {
@@ -73,7 +73,7 @@
     "vue": "3.5.44"
   },
   "peerDependencies": {
-    "@farm.js/core": ">=0.1.0 <0.2.0",
+    "@farm.js/core": ">=0.1.0 <0.4.0 || >=0.2.0-beta.0 <0.2.0",
     "vue": "^3.5.44"
   },
   "engines": {

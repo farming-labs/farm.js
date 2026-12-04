@@ -649,9 +649,31 @@ export default function Layout({ children }) { return <><One /><Two /><Three />{
 
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining(
-          'integration provider "acme" does not declare supportsIsolatedHydration: true',
+          'not as islands, because integration provider "acme" doesn\'t declare `islands: true`',
         ),
       );
+
+      // A provider that declares islands, under either name, keeps them.
+      for (const flag of [{ islands: true }, { supportsIsolatedHydration: true }]) {
+        vi.mocked(logger.warn).mockClear();
+        mockConfig.integrations = {
+          acme: defineIntegration({
+            category: "custom",
+            type: "acme",
+            instance: {},
+            providers: [
+              {
+                name: "acme",
+                type: "client",
+                component: { module: "@/components/acme-provider" },
+                ...flag,
+              },
+            ],
+          }),
+        };
+        new RouteManager(mockConfig).generateClientManifest(mockConfig.root);
+        expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("not as islands"));
+      }
     });
 
     it("should discover page/layout/loading/error files", async () => {
@@ -1053,6 +1075,45 @@ export default function Layout({ children }) { return <><One /><Two /><Three />{
         params: { id: "42" },
       });
     });
+  });
+
+  describe("interceptions that target a URL outside their owner", () => {
+    beforeEach(async () => {
+      const { globFiles } = await import("../utils");
+      vi.mocked(globFiles).mockImplementation(async (pattern: string) => {
+        if (pattern.includes("page")) {
+          return [
+            "feed/page.tsx",
+            "login/page.tsx",
+            "help/page.tsx",
+            "feed/@modal/(..)login/page.tsx",
+            "feed/@modal/(...)help/page.tsx",
+          ];
+        }
+        if (pattern.includes("default")) return ["feed/@modal/default.tsx"];
+        if (pattern.includes("layout")) return ["layout.tsx", "feed/layout.tsx"];
+        return [];
+      });
+
+      await routeManager.discoverRoutes();
+    });
+
+    it.each(["/login", "/help"])(
+      "select %s in the owner's slot when navigation starts under the owner",
+      (pathname) => {
+        // The feed layout, and with it the modal slot, stays on screen from /feed.
+        expect(routeManager.matchRoute(pathname, { interceptFrom: "/feed" }).slots).toEqual([
+          expect.objectContaining({
+            name: "modal",
+            ownerPattern: "/feed",
+            interception: true,
+            fallback: false,
+          }),
+        ]);
+        expect(routeManager.matchRoute(pathname).slots).toEqual([]);
+        expect(routeManager.matchRoute(pathname, { interceptFrom: "/outside" }).slots).toEqual([]);
+      },
+    );
   });
 
   describe("route-level boundaries", () => {

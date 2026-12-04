@@ -15,7 +15,7 @@ Part of [Mobile Apps](/docs/mobile). A route can be more than a WebView in two w
 
 Either way the route keeps its `page.tsx`, and the app shows that web page whenever a native screen
 cannot draw. How this works inside, including the three layers of fallback, is in
-[How Farm draws a page natively](/blog/native-internals).
+[How Farm.js draws a page natively](/blog/native-internals).
 
 ## Pages drawn natively
 
@@ -162,7 +162,7 @@ route        screen  tier     reason
 | --------------- | ------------------------------------------------------------------------------------- |
 | `auto`          | `"report"` (default) prints the report in builds; `"on"` applies it; `"off"` skips it |
 | `routes`        | Per route: `screen` (`web`, `native`), `android`, `ios`, `presentation`               |
-| `engine`        | `"react-native"` (default) or `"platform"` for `page.kt` / `page.swift` (RFC 0006)    |
+| `engine`        | `"react-native"` (default) or `"platform"` for `page.kt` / `page.swift` (RFC 0008)    |
 | `prefetch`      | Reserved: recorded in the route manifest, but nothing prefetches yet                  |
 
 `islands`, `budgets`, and `layout.native.tsx` files are reserved too: the build accepts them and

@@ -1,12 +1,15 @@
 {
   "name": "@farm.js/strapi",
-  "version": "0.1.73",
+  "version": "0.2.4",
   "description": "Strapi CMS integration for Farm.js",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/farming-labs/farm.js",
     "directory": "packages/farm-strapi"
+  },
+  "bin": {
+    "farm-strapi": "./dist/cli.js"
   },
   "files": [
     "dist"
@@ -19,6 +22,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./schema": {
+      "types": "./dist/schema.d.ts",
+      "import": "./dist/schema.js"
     }
   },
   "publishConfig": {
@@ -31,16 +38,17 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@farm.js/core": "workspace:*",
     "@farm.js/integration-utils": "workspace:*"
   },
   "devDependencies": {
+    "@farm.js/core": "workspace:*",
     "@strapi/client": "^1.6.2",
     "typescript": "^5.3.3",
     "vite": "8.3.4",
     "vitest": "5.0.5"
   },
   "peerDependencies": {
+    "@farm.js/core": ">=0.1.78 <0.4.0 || >=0.2.0-beta.0 <0.2.0",
     "@strapi/client": "^1.6.2"
   }
 }

@@ -57,6 +57,44 @@ export default defineAgent(async (input: { orderId: string }, run) => {
 run until an answer arrives. Agents written with the AI SDK, Mastra, LangGraph, or the OpenAI
 Agents SDK work as a default export too; the framework is detected from `package.json`.
 
+## Wait for an external event
+
+With agent-unit 0.6.0, a run can wait for a webhook or another system:
+
+```ts
+// src/agents/checkout.ts
+import { defineAgent } from "agent-unit";
+
+export default defineAgent(async (input: { orderId: string }, run) => {
+  const payment = await run.waitFor<{ orderId: string; amount: number }>("payment.succeeded", {
+    match: { orderId: input.orderId },
+    timeout: "1h",
+  });
+  return { orderId: input.orderId, paid: payment.amount };
+});
+```
+
+After verifying the webhook provider's signature, send its event to the app's guarded
+`POST /api/agent/events` endpoint:
+
+```json
+{
+  "name": "payment.succeeded",
+  "data": { "orderId": "o_1", "amount": 42 },
+  "id": "provider-event-1"
+}
+```
+
+Matching runs resume with the event data. Reuse the provider event ID on retries to avoid
+redelivery. Events are retained for 24 hours by default, so one sent after the run starts but
+before it waits can still be consumed. A parked run has status `waiting` and emits `RUN_WAITING`.
+A timeout throws `EventTimeoutError` from `agent-unit/runtime`.
+
+Protect event sends with the same middleware and guards as the rest of the agent API. The
+`authorize` callback receives `action: "send"` and the event name. Farm.js Infra's existing store
+and clock support these waits; event sends go to the app, and event waits do not create human
+approval requests in Infra.
+
 ## Call the agents
 
 The API is mounted at `basePath`, `/api/agent` by default, as ordinary API routes, so the app's
@@ -70,6 +108,8 @@ middleware and integration guards run first in development and in every deploy t
 | `POST /api/agent/runs/:id/resume`        | Answers the interrupt with `{ answer }`.                               |
 | `GET /api/agent/runs?status=interrupted` | Lists runs, for an approvals inbox.                                    |
 | `GET /api/agent/manifest.json`           | Lists the agents.                                                      |
+| `POST /api/agent/events`                 | Sends an event to matching waiting runs.                               |
+| `GET /api/agent/runs?status=waiting`     | Lists runs waiting for an event.                                       |
 | `POST /api/agent/mcp`                    | The agents as MCP tools.                                               |
 
 ```ts
@@ -101,7 +141,27 @@ agent({
 Set `authorize`, or a middleware guard on `basePath`, before anyone else can reach the app. Without
 one, any caller can list, read, answer, and start runs. A guard should let agent-unit's internal
 continue and sweep requests through; they carry `AGENT_UNIT_SECRET` as a bearer token, which
-agent-unit checks itself.
+agent-unit checks itself. The same goes for Farm.js Infra's wake, answer, and cancel calls, signed
+with `FARMJS_API_KEY` in a `farmjs-signature` header.
+
+## Run an agent on a schedule
+
+A task with `agent` starts a run of that agent once per scheduled time, on the target's scheduler.
+A retried cron call gets the run the first call started:
+
+```ts
+agent({
+  tasks: {
+    "morning-digest": { schedule: "0 8 * * *", agent: "digest", input: { team: "support" } },
+  },
+});
+```
+
+## Approve runs in Farm.js Infra
+
+With `FARMJS_API_KEY` set where the server runs, the interrupts runs wait on show up under Agents >
+Approvals in Farm.js Infra, where an organization owner or admin approves, rejects, or cancels the
+run.
 
 ## Options
 
@@ -115,7 +175,7 @@ agent-unit checks itself.
 | `presets`   |                      | Settings per deploy target, over the top-level ones.         |
 | `authorize` |                      | Decides every request.                                       |
 | `name`      | package name         | The name in the manifest, MCP, and A2A card.                 |
-| `tasks`     |                      | Scheduled tasks run by the target's scheduler.               |
+| `tasks`     |                      | Scheduled tasks: an `agent` to run or a `handler` module.    |
 | `budget`    | per target           | How long a run works before it yields and continues.         |
 | `retention` | kept                 | How long finished runs are kept.                             |
 | `sweep`     | every minute         | The sweep's cron schedule, or `false`.                       |

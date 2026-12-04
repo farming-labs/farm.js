@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { toBakedMarkdownSourcePath } from "../markdown-source-path";
+import type { FarmSearchPreserveRoute } from "../client/search-preserve-routes";
 import { FARM_NATIVE_TREE_CONTENT_TYPE } from "../mobile/native-tree-type";
 
 /** Replaced with the client CSS by href, for the native tier's tree (apps with a mobile block). */
@@ -21,9 +23,14 @@ async function readFarmNativeStylesheets(
   }
 }
 import { resolveServerActionsConfig } from "../server-action-security";
-import { resolveFarmServerComponentsMode } from "../server-components-mode";
+import {
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+} from "../server-components-mode";
+import { resolveFarmIslxActionsMode } from "../server-actions-mode";
 import { createBundledEnv } from "../env";
 import { generateNativeMCPPluginSource } from "./native-mcp-source";
+import { createNitroStaticRangePlugin } from "./static-range";
 import { FARM_MOBILE_SESSION_PLUGIN } from "../mobile/session";
 import { FARM_NATIVE_SERVER_FN_PLUGIN } from "../mobile/native-server-fn-names";
 import { collectFarmNativeServerFns, findFarmNativeScreenFiles } from "../mobile/native-server-fns";
@@ -43,14 +50,17 @@ import {
   FARM_DEFAULT_MCP_PATH,
 } from "../agent-mcp";
 import { FARM_VERSION } from "../version";
+import { canFarmSkipKeptLayoutRender } from "../islands-kept-layouts";
 import type { RedirectConfig, ResolvedFarmConfig, RewriteConfig } from "../config";
 import { hasCustomFarmRouteContext, resolveDeployOutputPath } from "../config";
 import {
   FARM_CLIENT_BOOT_SRC_PLACEHOLDER,
   FARM_CLIENT_CSS_HREF_PLACEHOLDER,
   FARM_CLIENT_JS_SRC_PLACEHOLDER,
+  FARM_CLIENT_STYLESHEET_PLACEHOLDER,
   findFingerprintedClientEntry,
   resolveClientBootSrc,
+  resolveClientStylesheetLinkHref,
   resolveHashedClientCssHref,
   resolveHashedClientJsSrc,
 } from "./client-css-href";
@@ -100,13 +110,17 @@ import type { Rollup, UserConfig as ViteUserConfig } from "vite";
 import os from "os";
 import path from "path";
 import { constants as fsConstants, existsSync, readFileSync, realpathSync, statSync } from "fs";
-import { readRouteRenderingDirectiveFromFile } from "../ssg";
+import { initSync as initModuleLexer, parse as lexModule } from "es-module-lexer";
+import { readRouteRenderingDirectiveFromFile, resolveRouteRenderingConfig } from "../ssg";
 import {
   FARM_LAYOUT_ELEMENT_CLIENT_SOURCE,
   FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE,
 } from "../document-layout-client";
 import { FARM_NAVIGATION_SCRIPT_SOURCE } from "../client/navigation-scripts";
-import { FARM_NAVIGATION_STREAM_READER_SOURCE } from "../client/navigation-stream-client";
+import {
+  FARM_EARLY_NAVIGATION_SOURCE,
+  FARM_NAVIGATION_STREAM_READER_SOURCE,
+} from "../client/navigation-stream-client";
 import { FARM_REFRESH_FIELDS_SOURCE } from "../client/refresh-fields";
 import { fileURLToPath } from "url";
 import { builtinModules, createRequire } from "module";
@@ -118,6 +132,7 @@ import {
   describeSuppressedAsyncHydration,
   enforceFarmIsolatedHydrationRouteBudget,
   getClientModuleHydrationPlan,
+  getClientModuleHydrationPlanKey,
   getClientModuleMetadata,
   getFarmClientHydrationPlanOptions,
   createMarkdownPageHydrationPlanner,
@@ -128,8 +143,14 @@ import {
   type FarmClientHydrationPlanOptions,
   type IsolatedClientBoundaryReference,
 } from "../utils/client-component";
-import type { FarmIsolatedClientHydrationMode } from "../types";
-import { isFarmMarkdownPageFile } from "../app-markdown";
+import type { FarmIsolatedClientHydrationMode, RouteModule } from "../types";
+import { type FarmSourceSnapshotStore, withFarmSourceSnapshotOf } from "../utils/source-snapshot";
+import {
+  FARM_MARKDOWN_PRECOMPILED_PAGES,
+  isFarmMarkdownPageFile,
+  parseMarkdownFrontmatter,
+  readFarmMarkdownRouteConfig,
+} from "../app-markdown";
 import { resolveFarmMdxComponentsModulePath, resolveMdxConfig } from "../app-markdown-config";
 import type { ProgrammaticRedirectRoute } from "../routes";
 import type { NitroConfig } from "nitro/types";
@@ -143,6 +164,7 @@ import {
 import {
   applyFarmCronVercelCrons,
   createFarmCronCloudflareConfig,
+  toFarmCronCloudflareScheduledTasks,
   type FarmCronJob,
   mergeScheduledTasks,
   prepareFarmCronForNitro,
@@ -165,8 +187,11 @@ import {
   generateFarmDocsAdapterClientRuntime,
   getFarmDocsAdapterConfigModule,
 } from "../docs/adapter-client";
+import { getFarmDocsAdapterRenderer, getFarmDocsAdapterUIModule } from "../docs/adapter-descriptor";
 import { farmDocsClientConfigPlugin } from "../docs/client-config";
 import { resolveFarmDocsFontAssets, toFarmDocsPublicFontAssets } from "../docs/fonts";
+import { FARM_VIDEO_PLAYER_PATH } from "../metadata";
+import { FARM_VIDEO_PLAYER_HTML } from "../video-player";
 import { compileFarmDocsManifest } from "../docs/compiler";
 import {
   discoverFarmDocsPages,
@@ -181,14 +206,26 @@ import {
   farmDocsAdapterServesGuardedPages,
   hasFarmDocsRuntimeAdapter,
   listFarmDocsAdapterPages,
+  listFarmDocsAdapterRoutes,
   listFarmDocsPagePaths,
 } from "../docs/adapter";
 import {
   createFarmClientModulePreloadPlugin,
+  encodeFarmBuildJSONPlaceholder,
   encodeFarmClientModulePreloads,
   FARM_CLIENT_MODULE_PRELOADS_PLACEHOLDER,
   readFarmClientModulePreloads,
 } from "./client-module-preloads";
+import { createFarmRouter } from "../router";
+import {
+  createFarmClientRouteTable,
+  FARM_CLIENT_ROUTE_TABLE_MODULE,
+  FARM_CLIENT_ROUTE_TABLE_PLACEHOLDER,
+  generateFarmClientRouteTableModule,
+  readFarmClientRouteTable,
+  resolveFarmDocsClientRoutes,
+  writeFarmClientRouteTable,
+} from "./client-route-table";
 import {
   createFarmDocsModulePreloadPlugin,
   encodeFarmDocsModulePreloads,
@@ -204,7 +241,25 @@ import {
 } from "../route-runtime-manifest";
 import type { FarmRouteRuntimeManifest, FarmRouteRuntimeManifestEntry } from "../route-runtime";
 import { createFarmVercelRouteRuntimeFunctions } from "./vercel-route-runtime";
-import { buildFarmVercelRoutes, createFarmVercelCanonicalSlashRoutes } from "./vercel-assets";
+import {
+  createFarmVercelStaticNotFoundRoutes,
+  FARM_STATIC_NOT_FOUND_PATH,
+  FARM_STATIC_NOT_FOUND_REFUSAL_TYPE,
+  getFarmMatcherSourceAlternative,
+  getFarmStaticNotFoundHandlerSources,
+  type FarmVercelStaticNotFoundInput,
+} from "./vercel-not-found";
+import {
+  FARM_STATIC_PAGE_REFUSAL_TYPE,
+  getFarmStaticPageRefusal,
+  resolveFarmStaticPagesMode,
+} from "./static-pages";
+import {
+  buildFarmVercelRoutes,
+  createFarmVercelCanonicalSlashRoutes,
+  createFarmVercelMarkdownRoutes,
+  type FarmVercelRoute,
+} from "./vercel-assets";
 import { listFarmClientOutputFiles, planFarmImmutableAssets } from "./immutable-assets";
 import {
   assertServerReadSSRAssetsSupported,
@@ -234,13 +289,29 @@ import {
   FARM_INTEGRATION_API_BASE_PATH_KEY,
   getFarmIntegrationPluginServerRuntime,
   getIntegrationProviders,
+  providerSupportsIslands,
 } from "../integrations";
 import {
   generateFarmIntegrationProviderClientCode,
   generateFarmIntegrationProviderServerModules,
+  isRendererCompiledComponent,
 } from "../integration-provider-build";
+import {
+  hasPolyroutePlugin,
+  importsPolyrouteCoreModules,
+  isPolyrouteRouteFileName,
+  usePolyrouteCoreModuleImports,
+} from "../api/route-files";
 import { loadFarmProductionVite, type FarmProductionViteRuntime } from "../build/production-vite";
-import { loadTailwindVitePlugin } from "../build/tailwind";
+import {
+  includesTailwindVitePlugin,
+  loadTailwindVitePlugin,
+  TAILWIND_CSS_BROWSER_TARGET,
+} from "../build/tailwind";
+import {
+  precompileFarmMarkdownPages,
+  type FarmMarkdownPrecompile,
+} from "../build/markdown-precompile";
 import { resolveFarmImageServerRuntime, SHARP_INSTALL_HINT } from "../image-runtime";
 import { VERCEL_OG_INSTALL_HINT } from "../optional-peer";
 import { mergeFarmFontCss } from "../font-vite";
@@ -253,11 +324,13 @@ import {
   FARM_CLIENT_SOURCEMAPS_DIR,
   resolveFarmClientSourcemap,
 } from "./client-sourcemaps";
+import { writeFarmClientBrotliAssets } from "./client-brotli-assets";
+import { createFarmClientChunksPlugin } from "./client-chunks";
 import { resolveFarmInstrumentationFile } from "../instrumentation";
 import { getFarmPresetRuntime, resolveCloudflareProcessEnvFlags } from "../deployment";
 import { isFarmPreviewDeploymentEnvironment } from "../deployment-environment";
 import { resolveFarmInstrumentationRuntime } from "../instrumentation-runtime";
-import { FARM_PRERENDER_ENV } from "../plugins/infra-analytics";
+import { _farmWebMCPReportsEnabled, FARM_PRERENDER_ENV } from "../plugins/infra-analytics";
 import { listFarmBuiltInRoutePaths } from "../route-label";
 import {
   getFarmRendererCapabilities,
@@ -289,7 +362,12 @@ import {
   type MiddlewareRouteLocation,
 } from "../middleware/path";
 import type { FarmRenderer } from "../renderer";
-import { farmPluginMayAffectRuntimePath } from "../plugin-runtime-endpoint";
+import { usesFarmRendererIslands } from "../renderer-islands";
+import {
+  farmPluginMayAffectRuntimePath,
+  normalizeFarmPluginRuntimeEndpointPath,
+} from "../plugin-runtime-endpoint";
+import { isFarmIntegration } from "../integration-middleware-matcher";
 
 export { appMiddlewareMayHandlePath, configMiddlewareMayHandlePath };
 
@@ -313,6 +391,8 @@ type UniversalPageRoute = {
   modulePath: string;
   source?: string;
   markdownSourcePath?: string;
+  /** The page's `search.preserve`, which Farm links honor (see `getSearchPreserveRoutes`). */
+  searchPreserve?: FarmSearchPreserveRoute;
 };
 type UniversalBoundaryRoute = {
   pattern: string;
@@ -512,6 +592,10 @@ const NITRO_EXTERNAL_MODULES = new Set([
 const NITRO_REACT_RUNTIME_MODULES = new Set(["react", "react-dom", "react-dom/server"]);
 const FARM_SSR_PACKAGE_IMPORT = "#farm-ssr-entry";
 const FARM_SSR_OUTPUT_DIR = "farm-ssr";
+// Presets whose server is a Node directory that ships as built, so it can import Farm's prebuilt
+// SSR bundle through `#farm-ssr-entry` instead of Nitro bundling the SSR graph a second time.
+// Vercel deploys its Node function folder as-is, like a node-server output.
+const PREBUILT_SSR_PRESETS = new Set(["node-server", "vercel"]);
 const FARM_CLIENT_BUILD_TARGET = ["es2020", "edge88", "firefox78", "chrome87", "safari14"];
 
 function resolveNitroRuntimeDependency(root: string, specifier: string): string {
@@ -538,6 +622,24 @@ function resolveNitroInternalRuntimeAliases(root: string): Record<string, string
         nitroRequire.resolve(specifier).split(path.sep).join("/"),
       ]),
     ),
+  };
+}
+
+/**
+ * Gives the temporary prerender server the Markdown pages the build compiled, so its renders run
+ * them instead of compiling each page. The deployed server is not built with it.
+ */
+function createPrerenderMarkdownPagesPlugin(pages: Promise<Map<string, string>>): Rollup.Plugin {
+  return {
+    name: "farm-prerender-markdown-pages",
+    async banner(chunk) {
+      if (!chunk.isEntry) return "";
+      const compiled = await pages;
+      if (compiled.size === 0) return "";
+      return `globalThis[Symbol.for(${JSON.stringify(
+        FARM_MARKDOWN_PRECOMPILED_PAGES.description,
+      )})] = new Map(${JSON.stringify([...compiled])});`;
+    },
   };
 }
 
@@ -1131,6 +1233,23 @@ export async function minifyFarmServerChunk(
   return restoreLiteralModuleSpecifiers(result.code, fileName, rolldownUtils);
 }
 
+let moduleLexerReady = false;
+
+/** The source ranges of a module's import() arguments, or null when es-module-lexer cannot read it. */
+function lexDynamicImportArguments(code: string): Array<{ start: number; end: number }> | null {
+  if (!moduleLexerReady) {
+    initModuleLexer();
+    moduleLexerReady = true;
+  }
+  try {
+    return lexModule(code)[0]
+      .filter((entry) => entry.d > -1)
+      .map((entry) => ({ start: entry.s, end: entry.e }));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Oxc prints whichever quote is shortest, so `import("./chunk.mjs")` comes out
  * as import(`./chunk.mjs`). The value is the same, but Miniflare/workerd and
@@ -1147,43 +1266,34 @@ export function restoreLiteralModuleSpecifiers(
   const hasRequireTemplate = code.includes("require(`");
   if (!hasImportTemplate && !hasRequireTemplate) return code;
 
-  const parsed = parseSync(fileName, code, { lang: "js", sourceType: "module" });
-  if (parsed.errors.length > 0) {
-    throw new Error(`Failed to minify ${fileName}: ${parsed.errors[0].message}`);
-  }
   const replacements: Array<{ start: number; end: number; text: string }> = [];
 
-  // Fast path: the module record lists every import() argument without
-  // materializing the AST in JavaScript, which is most of the cost on a large
-  // server chunk. A template with no escapes, line breaks or substitutions is
-  // its own value. Anything else, and require() calls, which the module record
-  // does not list, take the AST path. Rolldown's CommonJS interop helper prints
-  // as `__require(`, which the AST path leaves alone, so only a `require(` that
-  // no identifier character precedes needs it.
+  // Fast path: es-module-lexer lists every import() argument without parsing
+  // the chunk, which is most of the cost on a large server chunk. A template
+  // with no escapes, line breaks or substitutions is its own value. Anything
+  // else, code the lexer cannot read, and require() calls, which it does not
+  // list, take the AST path. Rolldown's CommonJS interop helper prints as
+  // `__require(`, which the AST path leaves alone, so only a `require(` that no
+  // identifier character precedes needs it.
   let needsAst = hasRequireTemplate && /(?<![\w$])require\(`/.test(code);
-  if (!needsAst) {
-    // Oxc can list one import() twice: a parenthesized destructuring such as
-    // `({ a } = await import(...))` is parsed as a cover grammar first.
-    const seenStarts = new Set<number>();
-    for (const { moduleRequest } of parsed.module.dynamicImports) {
-      if (seenStarts.has(moduleRequest.start)) continue;
-      seenStarts.add(moduleRequest.start);
-      const source = code.slice(moduleRequest.start, moduleRequest.end);
-      if (!source.startsWith("`")) continue;
-      const value = source.slice(1, -1);
-      if (source.length < 2 || !source.endsWith("`") || /[\\\r\n`]|\$\{/.test(value)) {
-        needsAst = true;
-        break;
-      }
-      replacements.push({
-        start: moduleRequest.start,
-        end: moduleRequest.end,
-        text: toAsciiStringLiteral(value),
-      });
+  const dynamicImports = needsAst ? null : lexDynamicImportArguments(code);
+  if (!dynamicImports) needsAst = true;
+  for (const { start, end } of dynamicImports ?? []) {
+    const source = code.slice(start, end);
+    if (!source.startsWith("`")) continue;
+    const value = source.slice(1, -1);
+    if (source.length < 2 || !source.endsWith("`") || /[\\\r\n`]|\$\{/.test(value)) {
+      needsAst = true;
+      break;
     }
+    replacements.push({ start, end, text: toAsciiStringLiteral(value) });
   }
   if (needsAst) {
     replacements.length = 0;
+    const parsed = parseSync(fileName, code, { lang: "js", sourceType: "module" });
+    if (parsed.errors.length > 0) {
+      throw new Error(`Failed to minify ${fileName}: ${parsed.errors[0].message}`);
+    }
     const restore = (node: { type: string; start: number; end: number } | undefined) => {
       if (node?.type !== "TemplateLiteral") return;
       const template = node as import("rolldown/utils").ESTree.TemplateLiteral;
@@ -1264,6 +1374,29 @@ function resolveBuildDocsContentDir(
 
   const rootDocsDir = path.join(root, entryDir);
   return existsSync(rootDocsDir) ? rootDocsDir : null;
+}
+
+/**
+ * Where each extra docs root's content sits inside its farm-docs-roots/<index> directory: its
+ * path from the app root, so the adapter derives the same page source paths that the compiled
+ * page modules are keyed by. Content outside the app root sits at the top of the directory.
+ */
+export function getFarmDocsBundledRootPaths(
+  docs: FarmDocsResolvedConfig,
+  root: string,
+  srcDir: string | undefined,
+): string[] {
+  return getFarmDocsRoots(docs)
+    .slice(1)
+    .map((docsRoot) => {
+      const contentDir = resolveBuildDocsContentDir(docsRoot, root, srcDir);
+      const relativePath = contentDir ? path.relative(root, contentDir) : "";
+      return relativePath === ".." ||
+        relativePath.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relativePath)
+        ? ""
+        : relativePath.split(path.sep).join("/");
+    });
 }
 
 function hasProjectPostcssConfig(root: string): boolean {
@@ -1463,6 +1596,7 @@ export async function buildUniversal(
   // so discovery can share exact compiler results with both bundle graphs.
   const rendererBuild = options.rendererBuildLifetime ? undefined : new AbortController();
   const rendererBuildLifetime = options.rendererBuildLifetime ?? rendererBuild!.signal;
+  let markdownPrecompile: FarmMarkdownPrecompile | undefined;
 
   try {
     const routeRuntimeManifestPromise = options.routeRuntimeManifest
@@ -1477,14 +1611,19 @@ export async function buildUniversal(
 
     // Get page routes first (needed for both client and SSR builds)
     const pageRoutes: UniversalPageRoute[] = [];
+    const searchPreserveRoutes = new Map(
+      routeManager.getSearchPreserveRoutes().map((route) => [route.pattern, route]),
+    );
     for (const [pattern, entry] of routeManager.getRoutes()) {
       const markdownSourcePath =
         entry.markdownSourcePath ||
         (isFarmMarkdownPageFile(entry.modulePath) ? entry.modulePath : undefined);
+      const searchPreserve = searchPreserveRoutes.get(entry.pattern);
       pageRoutes.push({
         pattern,
         ...(entry.directory ? { directory: entry.directory } : {}),
         modulePath: entry.modulePath,
+        ...(searchPreserve ? { searchPreserve } : {}),
         ...(markdownSourcePath
           ? {
               source: readFileSync(markdownSourcePath, "utf8"),
@@ -1493,6 +1632,10 @@ export async function buildUniversal(
           : {}),
       });
     }
+    markdownPrecompile = precompileFarmMarkdownPages(
+      collectFarmPrerenderedMarkdownBodies(pageRoutes),
+      farmCoreRoot,
+    );
     const routeSlots: UniversalRouteSlot[] = Array.from(
       routeManager.getRouteSlots().values(),
       (entry) => ({
@@ -1508,41 +1651,11 @@ export async function buildUniversal(
     );
     logger.info(`📋 Found ${pageRoutes.length} page routes`);
 
-    // Discover layout files early (needed for client CSS scanning)
     const fs = await import("fs/promises");
-    const layoutRoutes: Array<{ pattern: string; modulePath: string }> = [];
-    const appDir = path.join(root, srcDir, "app");
-
-    async function findLayoutsForClient(dir: string, routePrefix: string = "/"): Promise<void> {
-      try {
-        const entries = await fs.readdir(dir, { withFileTypes: true });
-        for (const entry of entries) {
-          if (entry.isFile() && entry.name.match(/^layout\.(tsx?|jsx?|vue|svelte)$/)) {
-            layoutRoutes.push({
-              pattern: routePrefix,
-              modulePath: path.join(dir, entry.name),
-            });
-          } else if (
-            entry.isDirectory() &&
-            !entry.name.startsWith(".") &&
-            !entry.name.startsWith("_")
-          ) {
-            const childPrefix =
-              routePrefix === "/" ? `/${entry.name}` : `${routePrefix}/${entry.name}`;
-            await findLayoutsForClient(path.join(dir, entry.name), childPrefix);
-          }
-        }
-      } catch {
-        // Directory doesn't exist or can't be read
-      }
-    }
-    await findLayoutsForClient(appDir);
-    const seenLayoutPatterns = new Set(layoutRoutes.map((layout) => layout.pattern));
-    for (const [pattern, entry] of routeManager.getLayouts()) {
-      if (seenLayoutPatterns.has(pattern)) continue;
-      seenLayoutPatterns.add(pattern);
-      layoutRoutes.push({ pattern, modulePath: entry.modulePath });
-    }
+    const layoutRoutes = Array.from(routeManager.getLayouts(), ([pattern, { modulePath }]) => ({
+      pattern,
+      modulePath,
+    }));
     logger.info(`📋 Found ${pageRoutes.length} page routes and ${layoutRoutes.length} layouts`);
 
     const isolatedClientBoundaryModules = routeManager.getIsolatedClientBoundaryModules(root);
@@ -1553,7 +1666,11 @@ export async function buildUniversal(
         `[Farm.js] islands mode cannot hydrate these pages without shipping their server code to the browser:\n${islandsErrors.map((error) => `  - ${error}`).join("\n")}`,
       );
     }
-    const hydrationPlanCache = new Map<string, ClientModuleHydrationPlan>();
+    // The route manager planned every page and layout as the app initialized, with the same
+    // config; the client and SSR route tables start from those plans instead of planning again.
+    const hydrationPlanCache = routeManager.getRouteModuleHydrationPlans();
+    // What that plan read, parsed and resolved, for the client plans and the bundles' transforms.
+    const sourceSnapshot = routeManager.takeBuildSourceSnapshot();
 
     const clientOutputDir = path.join(root, distDir, "client");
     const [productionViteResult] = await productionViteResultPromise;
@@ -1592,6 +1709,7 @@ export async function buildUniversal(
         rendererBuildLifetime,
         routeManager.getProgrammaticClientRoutes(),
         mobileClient,
+        sourceSnapshot,
       );
     };
     const buildSSRBundle = () =>
@@ -1609,6 +1727,7 @@ export async function buildUniversal(
         isolatedClientBoundaryModules,
         hydrationPlanCache,
         rendererBuildLifetime,
+        sourceSnapshot,
       );
 
     // Route metadata and the client/SSR graphs read independent inputs. Drain
@@ -1667,6 +1786,7 @@ export async function buildUniversal(
           rendererBuildLifetime,
           routeManager.getProgrammaticClientRoutes(),
           mobileClient,
+          sourceSnapshot,
         );
       } catch (retryError) {
         if (!(retryError instanceof IncompleteClientBuildOutputError)) throw retryError;
@@ -1681,6 +1801,8 @@ export async function buildUniversal(
       }
     }
 
+    // Only the bundles' transforms read it.
+    sourceSnapshot?.clear();
     const ssrResult = ssrBuildResult.value;
     const routeRuntimeManifest = routeRuntimeManifestResult.value;
 
@@ -1690,8 +1812,17 @@ export async function buildUniversal(
     }
 
     const { bundle: ssrBundle, entryFile: ssrEntryFile, configuredHeaderRoutes } = ssrResult;
-    assertServerReadSSRAssetsSupported(ssrBundle, preset, root);
-    await writeSSRAssetsToClient(ssrBundle, clientOutputDir);
+    // The Polyroute upgrade message applies only where Farm asked Polyroute to import its modules.
+    assertServerReadSSRAssetsSupported(
+      ssrBundle,
+      preset,
+      root,
+      ssrResult.polyroute && importsPolyrouteCoreModules(preset),
+    );
+    await writeSSRAssetsToClient(ssrBundle, clientOutputDir, ssrResult.polyroute);
+    if (!rendererDisabled) {
+      await writeFarmVideoPlayerToClient(clientOutputDir);
+    }
     if (config.docs.enabled) {
       await copyFarmDocsFontAssetsToClient(root, clientOutputDir);
     }
@@ -1713,6 +1844,7 @@ export async function buildUniversal(
       configuredHeaderRoutes,
       nitroBuilderResultPromise,
       lifecyclePluginManager,
+      markdownPrecompile?.pages,
     );
 
     const runtimeManifestPath = await writeFarmRouteRuntimeManifest(
@@ -1736,7 +1868,27 @@ export async function buildUniversal(
     throw error;
   } finally {
     rendererBuild?.abort();
+    markdownPrecompile?.dispose();
   }
+}
+
+/**
+ * The bodies of the Markdown pages this build will likely prerender: those whose literal route
+ * config makes them static without revalidation, as collectSSGPages reads it. A page this misses
+ * still prerenders, compiling when it renders.
+ */
+function collectFarmPrerenderedMarkdownBodies(pageRoutes: UniversalPageRoute[]): string[] {
+  const bodies: string[] = [];
+  for (const route of pageRoutes) {
+    if (route.source === undefined || !isFarmMarkdownPageFile(route.modulePath)) continue;
+    const { body } = parseMarkdownFrontmatter(route.source);
+    const rendering = resolveRouteRenderingConfig(
+      readFarmMarkdownRouteConfig(body) as RouteModule,
+      route.source,
+    );
+    if (rendering.ssg && rendering.revalidate === undefined) bodies.push(body);
+  }
+  return bodies;
 }
 
 /**
@@ -1781,9 +1933,13 @@ function varyFarmNitroCacheRules(
  * Publish the SSR assets a rendered page can point the browser at. Assets that only server code
  * reads from its own output directory stay with the server bundle and out of the public output.
  */
-async function writeSSRAssetsToClient(bundle: OutputBundle, outputDir: string): Promise<void> {
+async function writeSSRAssetsToClient(
+  bundle: OutputBundle,
+  outputDir: string,
+  polyroute: boolean,
+): Promise<void> {
   const fs = await import("fs/promises");
-  const serverOnlyAssets = collectServerOnlySSRAssets(bundle);
+  const serverOnlyAssets = collectServerOnlySSRAssets(bundle, polyroute);
   for (const [fileName, output] of Object.entries(bundle)) {
     if (output.type !== "asset" || serverOnlyAssets.has(fileName)) continue;
     if (fileName === "farm-fonts.css") {
@@ -1792,7 +1948,29 @@ async function writeSSRAssetsToClient(bundle: OutputBundle, outputDir: string): 
     }
     const filePath = path.join(outputDir, fileName);
     await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, output.source);
+    // The client build's file wins. The SSR build emits its own `farm-client-manifest.json`, and
+    // its own `.vite/manifest.json` when the app sets `build.manifest`, both naming server chunks;
+    // an asset with a content hash in its name holds the same bytes in both builds.
+    try {
+      await fs.writeFile(filePath, output.source, { flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+}
+
+/**
+ * The page X frames for a page's `openGraph.videos` (see `FARM_VIDEO_PLAYER_HTML`). An app's own
+ * public file at the same path wins, as it does in development.
+ */
+async function writeFarmVideoPlayerToClient(outputDir: string): Promise<void> {
+  const fs = await import("fs/promises");
+  const filePath = path.join(outputDir, FARM_VIDEO_PLAYER_PATH.slice(1));
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  try {
+    await fs.writeFile(filePath, FARM_VIDEO_PLAYER_HTML, { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
 }
 
@@ -1919,7 +2097,7 @@ function getCachedClientModuleHydrationPlan(
   cache: Map<string, ClientModuleHydrationPlan>,
   options: FarmClientHydrationPlanOptions = {},
 ): ClientModuleHydrationPlan {
-  const key = `${path.resolve(root)}\0${mode}\0${options.asyncOwnerIslands === true}\0${options.serverOwners === true}\0${options.serverTreeLayouts === true}\0${path.resolve(modulePath)}`;
+  const key = getClientModuleHydrationPlanKey(modulePath, root, mode, options);
   let plan = cache.get(key);
   if (!plan) {
     plan = getClientModuleHydrationPlan(modulePath, root, mode, options);
@@ -1946,12 +2124,18 @@ async function buildClient(
    * block, and its documents use the mobile client when a shell asks for them.
    */
   mobile = false,
+  /** What the route manager's plan read, parsed and resolved (RouteManager.keepBuildSourceSnapshot). */
+  sourceSnapshot?: FarmSourceSnapshotStore,
 ) {
   // A mobile client from an earlier build must not outlive the `mobile` block.
   if (!mobile) await removeFarmMobileClientManifest(path.dirname(outputDir));
   const viteBuild = productionVite.build;
-  const { farmIslandContainersPlugin, farmPlugin, farmServerOnlyEntriesPlugin } =
-    await import("../vite");
+  const {
+    farmIslandContainersPlugin,
+    farmNavigationPlugin,
+    farmPlugin,
+    farmServerOnlyEntriesPlugin,
+  } = await import("../vite");
   const { PluginManager } = await import("../plugin");
   const fs = await import("fs/promises");
 
@@ -1981,22 +2165,22 @@ async function buildClient(
     (provider) => provider.component || provider.type === "clerk",
   );
   const unsupportedIntegrationProvider = integrationProviders.find(
-    (provider) => provider.supportsIsolatedHydration !== true,
+    (provider) => !providerSupportsIslands(provider),
   );
   if (
     config.experimental?.isolatedClientHydration === "enabled" &&
-    resolveFarmServerComponentsMode(config.experimental?.serverComponents) !== "rsc" &&
+    resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) !== "rsc" &&
     unsupportedIntegrationProvider
   ) {
     logger.warn(
-      `[Farm.js] isolated hydration kept route-wide because integration provider "${unsupportedIntegrationProvider.name}" does not declare supportsIsolatedHydration: true.`,
+      `[Farm.js] Client components hydrate with their route, not as islands, because integration provider "${unsupportedIntegrationProvider.name}" doesn't declare \`islands: true\`.`,
     );
   }
   const isolatedMode = resolveFarmIsolatedClientHydrationMode(
     config.experimental?.isolatedClientHydration,
     {
       serverComponents:
-        resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "rsc",
+        resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "rsc",
       hasUnsupportedIntegrationProvider: Boolean(unsupportedIntegrationProvider),
     },
   );
@@ -2007,7 +2191,7 @@ async function buildClient(
   const pagePlanOptions = {
     ...planOptions,
     serverOwners:
-      resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands",
+      resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands",
   };
   const layoutPlanOptions = {
     ...planOptions,
@@ -2020,14 +2204,9 @@ async function buildClient(
   const routeDirectory = (route: { pattern: string; directory?: string }) =>
     route.directory ?? route.pattern;
   const islandsMode =
-    resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands";
+    resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands";
 
-  const adapterOwnsDocsRuntime = Boolean(
-    isReactRenderer(config.renderer) &&
-    config.docs?.enabled &&
-    config.docs.adapter?.server &&
-    config.docs.adapter.react,
-  );
+  const adapterOwnsDocsRuntime = hasFarmDocsRuntimeAdapter(config.docs);
   const docsEntries = config.docs?.enabled
     ? getFarmDocsRoots(config.docs).map(
         (docsRoot) => `/${docsRoot.entry || "docs"}`.replace(/\/+/g, "/").replace(/\/$/, "") || "/",
@@ -2051,7 +2230,12 @@ async function buildClient(
   // One source snapshot for every plan: routes share most of their import graphs (the layouts, a
   // component library and its barrels, the packages they import), which each route otherwise
   // read, parsed and resolved again. Planning is synchronous, so no file changes while it runs.
-  const { clientLayouts, clientRouteSlots } = withFarmSourceSnapshot(() => {
+  // It starts from what the route manager's plan learned, when the build kept that.
+  const plan = <T>(operation: () => T) =>
+    sourceSnapshot
+      ? withFarmSourceSnapshotOf(sourceSnapshot, operation)
+      : withFarmSourceSnapshot(operation);
+  const { clientLayouts, clientRouteSlots } = plan(() => {
     const clientLayouts = layoutRoutes.map((layout) => {
       try {
         const metadata = getCachedClientModuleHydrationPlan(
@@ -2304,9 +2488,37 @@ async function buildClient(
     return { clientLayouts, clientRouteSlots };
   });
 
+  // The docs runtime answers its own pages before the app's page routes, so the client table
+  // keeps one route per URL, the one the server renders (`src/app/docs/page.md` is docs content).
+  const docsEntryOwns = (pattern: string) =>
+    syntheticDocsEntry === "/" ||
+    pattern === syntheticDocsEntry ||
+    pattern.startsWith(`${syntheticDocsEntry}/`);
+  if (syntheticDocsEntry && clientPages.some((page) => !page.docs && docsEntryOwns(page.pattern))) {
+    const docsPagePaths = new Set(
+      discoverFarmDocsPages(
+        resolveFarmDocsContentDir(config.docs!, { root: config.root, srcDir: config.srcDir }),
+        config.docs!,
+      ).map((page) => page.href),
+    );
+    const resolved = resolveFarmDocsClientRoutes(clientPages, docsPagePaths);
+    for (const page of resolved.shadowed) {
+      logger.warn(
+        `⚠️  ${page.pattern} has the URL shape of the docs route ${syntheticDocsPatterns[1]}, whose pages answer first: the page renders only at paths without a docs page, and does not hydrate as a page there.`,
+      );
+    }
+    clientPages.splice(0, clientPages.length, ...resolved.pages);
+  }
+
   logger.info(
     `📱 Total hydratable routes detected: ${clientPages.length} pages, ${clientLayouts.filter((layout) => layout.shouldHydrate || layout.hasIsolatedClientBoundaries).length} layouts, and ${clientRouteSlots.length} slots`,
   );
+  // One table for the client's lazy chunk and the server, which names each document's entries.
+  const clientRouteTable = createFarmClientRouteTable(clientPages);
+  // The client and the server match with this table; an ambiguous one would leave every page
+  // without its client routes, so it fails the build here instead.
+  createFarmRouter(clientRouteTable.map((route) => ({ path: route.pattern, meta: route })));
+  await writeFarmClientRouteTable(path.dirname(outputDir), clientRouteTable);
 
   // The web client, then (for an app with a `mobile` block) the mobile client: the same entry
   // and graph with `platform()` as "mobile" and the shell's navigation delegate, written next to
@@ -2330,7 +2542,7 @@ async function buildClient(
       config.docs?.enabled
         ? getFarmDocsRoots(config.docs).map((docsRoot) => docsRoot.entry)
         : undefined,
-      adapterOwnsDocsRuntime ? config.docs.adapter?.react : undefined,
+      adapterOwnsDocsRuntime ? getFarmDocsAdapterUIModule(config.docs.adapter) : undefined,
       config.i18n,
       config.plugins,
       config.renderer,
@@ -2340,7 +2552,7 @@ async function buildClient(
       config.basePath,
       generateClientCachePersistenceCode(resolveFarmClientCacheAdapterEntry(root, config.cache)),
       adapterOwnsDocsRuntime ? getFarmDocsAdapterConfigModule(config.docs) : undefined,
-      resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands",
+      resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands",
       platform,
       islandsMode
         ? collectFarmServerStylesheets(
@@ -2359,11 +2571,21 @@ async function buildClient(
     // Write the client entry to a temporary file
     const clientEntry =
       islandsMode && platform === "web" && clientHydrationCode.includes("/*farm-router-stub*/")
-        ? splitFarmClientRouter(clientHydrationCode)
-        : { entry: clientHydrationCode, router: undefined };
+        ? splitFarmClientEntry(clientHydrationCode)
+        : { entry: clientHydrationCode, router: undefined, root: undefined };
     await fs.writeFile(clientEntryPath, clientEntry.entry);
+    // The route table the entry imports on its first navigation (client-route-table.ts).
+    await fs.writeFile(
+      path.join(clientEntryDir, `${FARM_CLIENT_ROUTE_TABLE_MODULE}.tsx`),
+      generateFarmClientRouteTableModule(clientRouteTable, {
+        matcher: islandsMode && platform !== "mobile",
+      }),
+    );
     if (clientEntry.router !== undefined) {
       await fs.writeFile(path.join(clientEntryDir, "farm-client-router.tsx"), clientEntry.router);
+    }
+    if (clientEntry.root !== undefined) {
+      await fs.writeFile(path.join(clientEntryDir, "farm-client-root.tsx"), clientEntry.root);
     }
     // Islands mode's boot entry. It shares no module with the client entry and runs it from its
     // URL, so the client entry and its chunks come out as they would without it.
@@ -2414,6 +2636,14 @@ async function buildClient(
           // Preserve Farm's Vite 5 browser baseline when the production builder
           // uses Vite 8, whose default target only covers newer browsers.
           target: FARM_CLIENT_BUILD_TARGET,
+          // Tailwind CSS 4 already requires newer browsers than that baseline. An app's own
+          // `build.target` or `build.cssTarget` still decides, as Vite derives one from the other.
+          ...(config.vite?.build?.target === undefined &&
+          config.vite?.build?.cssTarget === undefined &&
+          (includesTailwindVitePlugin(tailwindVitePlugin) ||
+            includesTailwindVitePlugin(config.vite?.plugins))
+            ? { cssTarget: TAILWIND_CSS_BROWSER_TARGET }
+            : {}),
           outDir: outputDir,
           emptyOutDir: platform === "web",
           // Never public: see resolveFarmClientSourcemap.
@@ -2465,6 +2695,27 @@ async function buildClient(
                 root,
                 buildDir: path.dirname(outputDir),
                 entryName: "farm-client",
+                routerModules: [
+                  path.join(clientEntryDir, "farm-client-router.tsx"),
+                  path.join(clientEntryDir, `${FARM_CLIENT_ROUTE_TABLE_MODULE}.tsx`),
+                ],
+                rootModules: [path.join(clientEntryDir, "farm-client-root.tsx")],
+                // What the islands entry loads with its first render or hydration (RFC 0010).
+                ...(islandsMode && isReactRenderer(config.renderer)
+                  ? {
+                      rendererImports: [
+                        "react",
+                        "react-dom/client",
+                        "@farm.js/core/internal/islands-runtime",
+                      ],
+                      // What a call's result is handled with, imported on the first (RFC 0013).
+                      actionImports: ["@farm.js/core/internal/islands-action-client"],
+                      // What a root rebuilds a server tree with, imported with the first (RFC
+                      // 0013). A build without server trees has no chunk for it.
+                      serverTreeImports: ["@farm.js/core/internal/islands-server-tree"],
+                      rendererImporter: clientEntryPath,
+                    }
+                  : {}),
               }),
           ...(adapterOwnsDocsRuntime && platform === "web"
             ? [
@@ -2474,7 +2725,7 @@ async function buildClient(
                   importer: clientEntryPath,
                   entryName: "farm-client",
                   modules: [
-                    config.docs.adapter!.react!,
+                    getFarmDocsAdapterUIModule(config.docs.adapter),
                     getFarmDocsAdapterConfigModule(config.docs),
                   ].filter((specifier): specifier is string => Boolean(specifier)),
                 }),
@@ -2483,7 +2734,18 @@ async function buildClient(
           ...(tailwindVitePlugin ? [tailwindVitePlugin] : []),
           ...(rendererVitePlugins as any[]),
           ...(config.vite.plugins || []),
-          farmServerOnlyEntriesPlugin({ platform }),
+          // Small shared chunks copied into their readers, and React in one chunk in islands mode,
+          // unless the app's config or one of its plugins splits chunks.
+          createFarmClientChunksPlugin({
+            inlineCommonChunks: platform === "web",
+            islandsReact: islandsMode && isReactRenderer(config.renderer),
+          }),
+          farmServerOnlyEntriesPlugin({
+            // A desktop app's client is the web target, and its `platform()` says "desktop".
+            platform: platform === "web" && config.desktop ? "desktop" : platform,
+            distDir: config.distDir || ".farm",
+          }),
+          farmNavigationPlugin(config.renderer),
           farmDocsClientConfigPlugin(
             adapterOwnsDocsRuntime ? getFarmDocsAdapterConfigModule(config.docs) : undefined,
           ),
@@ -2580,7 +2842,7 @@ async function buildClient(
           },
           farmIslandContainersPlugin(config),
           farmPlugin(
-            { ...config, isolatedClientBoundaryModules, programmaticClientRoutes },
+            { ...config, isolatedClientBoundaryModules, programmaticClientRoutes, sourceSnapshot },
             pluginManager,
           ),
           farmEnvironmentFunctionsPlugin(config),
@@ -2639,21 +2901,7 @@ async function buildClient(
 /**
  * Generate client hydration entry that imports and hydrates client components
  */
-/**
- * The X-Farm-Markdown-Source header is a diagnostic, not a filesystem
- * disclosure: production output must never bake the build machine's absolute
- * paths into every markdown response. Bake the project-relative path with
- * POSIX separators; a path outside the root falls back to its basename.
- */
-export function toBakedMarkdownSourcePath(root: string, filePath: string | undefined): string {
-  if (!filePath) return "";
-  if (!path.isAbsolute(filePath)) return filePath.split(path.sep).join("/");
-  const relative = path.relative(root, filePath);
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
-    return path.basename(filePath);
-  }
-  return relative.split(path.sep).join("/");
-}
+export { toBakedMarkdownSourcePath };
 
 export function generateUniversalRouterStateRuntime(streamNavigations = false): string {
   return `
@@ -2694,11 +2942,14 @@ function createHistoryState(path, pageState, currentState) {
 
 async function fetchFarmNavigationDocument(url, headers, recover = true, signal) {
   const deploymentId = window.__FARM_DEPLOYMENT_ID__;
-  const response = await fetch(url, {
-    headers: createFarmDeploymentRequestHeaders(deploymentId, headers),
+  const requestHeaders = createFarmDeploymentRequestHeaders(deploymentId, headers);
+  const response = await (${
+    streamNavigations ? "(recover && takeFarmEarlyNavigation(url, requestHeaders, signal)) || " : ""
+  }fetch(url, {
+    headers: requestHeaders,
     signal,
     redirect: "manual",
-  });
+  }));
   // Let a document navigation follow redirects, including cross-origin chains
   // and fragment inheritance. Never cache/swap their HTML under the source URL.
   if (response.type === "opaqueredirect" || response.redirected) {
@@ -2725,7 +2976,13 @@ async function fetchFarmNavigationDocument(url, headers, recover = true, signal)
   return response;
 }
 
-${streamNavigations ? FARM_NAVIGATION_STREAM_READER_SOURCE : ""}
+${
+  streamNavigations
+    ? `${FARM_NAVIGATION_STREAM_READER_SOURCE}
+
+${FARM_EARLY_NAVIGATION_SOURCE}`
+    : ""
+}
 
 function clearFarmPrefetchCacheOnDeploymentMismatch(router, error) {
   if (error?.name === "FarmDeploymentMismatchError") {
@@ -2756,6 +3013,35 @@ function historyScrollKey(state, path) {
   return readHistoryKey(state) || path;
 }
 
+// The URL a navigated page names as canonical (search.stripDefaults, search.temporary). A loaded
+// document applies it from its bootstrap script, which a navigation never runs, so a navigation
+// reads it from the same props and writes that URL to history. The fragment stays the link's.
+function resolveFarmCanonicalNavigationURL(html, url) {
+  const prefix = "window.__FARM_PROPS__=";
+  const separator = ";window.__FARM_INTEGRATION_API_MANIFEST__=";
+  const start = typeof html === "string" ? html.indexOf(prefix) : -1;
+  if (start === -1 || html.indexOf('"__farmCanonicalPath":', start) === -1) return url;
+  for (
+    let end = html.indexOf(separator, start + prefix.length);
+    end !== -1;
+    end = html.indexOf(separator, end + 1)
+  ) {
+    let canonicalPath;
+    try {
+      canonicalPath = JSON.parse(html.slice(start + prefix.length, end)).__farmCanonicalPath;
+    } catch {
+      // The separator was inside a string value; try the next one.
+      continue;
+    }
+    if (typeof canonicalPath !== "string" || !canonicalPath.startsWith("/")) return url;
+    const canonical = new URL(canonicalPath, url);
+    if (canonical.origin !== url.origin) return url;
+    canonical.hash = url.hash;
+    return canonical;
+  }
+  return url;
+}
+
 /*farm-router-end*/
 function hasAbsoluteNavigationHref(href) {
   return /^[a-zA-Z][a-zA-Z\\d+.-]*:/.test(href) || href.startsWith("//");
@@ -2764,14 +3050,351 @@ function hasAbsoluteNavigationHref(href) {
 }
 
 /**
+ * The production client's route table (client-route-table.ts). It loads as its own chunk on the
+ * first navigation or prefetch, so the entry every page boots with does not grow with the routes
+ * (it keeps a loader per page that hydrates as a whole). A document names the entries its page
+ * boots with
+ * (`window.__FARM_CLIENT_ROUTES__`), which the server finds for its URL with the same matcher;
+ * without them, or for another URL (a rewrite), hydration waits for the table.
+ *
+ * `table: false` (no client routes) keeps an empty table and never loads one. `streamNavigations`
+ * (islands mode) loads the table with the lazy router instead of beside a navigation's page.
+ */
+export function generateFarmClientRouteTableRuntime(options: {
+  table: boolean;
+  docs: boolean;
+  streamNavigations?: boolean;
+  /**
+   * Islands mode's web client: the matcher loads with the table (generateFarmClientRouteTableModule)
+   * instead of with the entry. Until then the entry matches only the document's own path, whose
+   * route, params and layouts the document names (getFarmClientBootRoutes).
+   */
+  lazyMatcher?: boolean;
+}): string {
+  // A navigation that waits for the table fetches its page meanwhile, as a prefetch it then
+  // reads. A navigation that streams would lose its stream to a prefetch, which reads the whole
+  // page; islands mode, where navigations stream, loads the table with the router instead.
+  const prefetch = `const farmPrefetchWhileRouteTableLoads = ${!options.streamNavigations};`;
+  if (!options.table) {
+    return `${prefetch}
+const clientRoutes = [];
+const clientRouteMatcher = createFarmRouter([]);
+const clientPageRouteMatcher = clientRouteMatcher;
+function loadFarmClientRouteTable() { return null; }
+function prefetchFarmClientRouteTable() {}
+const farmClientRoutesBoot = null;`;
+  }
+  const lazy = options.lazyMatcher === true;
+  const toClientRoute = `function(route) {
+    const load = typeof route.loader === "number" ? farmClientRouteLoaders[route.loader] : undefined;
+    return { ...route, navigation: "html-fragment", load: load || null };
+  }`;
+  return `${prefetch}
+let clientRoutes = [];
+${
+  lazy
+    ? `// The matcher, which loads with the table. Until then the entry matches only the document's own
+// path (readFarmClientBootRoute).
+let createFarmRouter = null;
+let isFarmRouteActive = null;
+let matchFarmRoute = null;
+let clientRouteMatcher = null;
+let clientPageRouteMatcher = null;
+let farmClientBootRoute = null;`
+    : `let clientRouteMatcher = createFarmRouter([]);
+let clientPageRouteMatcher = clientRouteMatcher;`
+}
+let farmClientRouteTableLoad = null;
+let farmClientRouteTableLoaded = false;
+
+function setFarmClientRoutes(routes) {
+  clientRoutes = routes.map(${lazy ? "toFarmClientRoute" : toClientRoute});
+  clientRouteMatcher = createFarmRouter(clientRoutes.map(function(route) {
+    return { path: route.pattern, meta: route };
+  }));
+  clientPageRouteMatcher = ${
+    options.docs
+      ? `createFarmRouter(clientRoutes.filter(function(route) {
+    return !route.docs;
+  }).map(function(route) {
+    return { path: route.pattern, meta: route };
+  }))`
+      : "clientRouteMatcher"
+  };
+}
+${
+  lazy
+    ? `
+function toFarmClientRoute(route) {
+  const load = typeof route.loader === "number" ? farmClientRouteLoaders[route.loader] : undefined;
+  return { ...route, navigation: "html-fragment", load: load || null };
+}
+
+// The document's own route, which it names with its params and layouts, until the table loads. A
+// match for another path waits for the table: the router loads it before it matches.
+function readFarmClientBootRoute(path) {
+  if (farmClientBootRoute && farmClientBootRoute.path === path) return farmClientBootRoute;
+  throw new Error("[Farm.js] " + path + " cannot be matched before the client route table loads.");
+}
+`
+    : ""
+}
+// Null once the whole table is in place, else a promise that settles when it is.
+function loadFarmClientRouteTable() {
+  if (farmClientRouteTableLoaded) return null;
+  return farmClientRouteTableLoad || (farmClientRouteTableLoad = import("./${FARM_CLIENT_ROUTE_TABLE_MODULE}").then(function(module) {
+${
+  lazy
+    ? `    createFarmRouter = module.createFarmRouter;
+    isFarmRouteActive = module.isFarmRouteActive;
+    matchFarmRoute = module.matchFarmRoute;
+`
+    : ""
+}    setFarmClientRoutes(module.default);
+    farmClientRouteTableLoaded = true;
+  }, function(error) {
+    farmClientRouteTableLoad = null;
+    throw error;
+  }));
+}
+
+// A navigation to come (a prefetch, the lazy router) warms the table; that navigation handles a failure.
+function prefetchFarmClientRouteTable() {
+  const table = loadFarmClientRouteTable();
+  if (table) table.catch(function() {});
+}
+
+const farmClientRoutesBoot = (function() {
+  const boot = window.__FARM_CLIENT_ROUTES__;
+  if (boot && Array.isArray(boot.routes) && boot.path === getFarmRoutePathname(window.location.pathname)${
+    lazy ? " &&\n      boot.params && Array.isArray(boot.layouts)" : ""
+  }) {
+${
+  lazy
+    ? `    clientRoutes = boot.routes.map(toFarmClientRoute);
+    farmClientBootRoute = boot;`
+    : "    setFarmClientRoutes(boot.routes);"
+}
+    return null;
+  }
+  return loadFarmClientRouteTable().catch(function(error) {
+    console.warn("[Farm.js] Could not load the client route table; the page was left as the server rendered it.", error);
+  });
+})();
+
+// A plain <a> has no prefetch, unlike Link: a pointer or focus reaching one warms the table its
+// navigation will read.
+const FARM_ROUTE_TABLE_INTENT_EVENTS = ["pointerover", "pointerdown", "focusin", "touchstart"];
+function warmFarmClientRouteTable(event) {
+  const target = event.target;
+  if (!target || !target.closest || !target.closest("a[href]")) return;
+  for (const type of FARM_ROUTE_TABLE_INTENT_EVENTS) {
+    document.removeEventListener(type, warmFarmClientRouteTable, true);
+  }
+  prefetchFarmClientRouteTable();
+}
+for (const type of FARM_ROUTE_TABLE_INTENT_EVENTS) {
+  document.addEventListener(type, warmFarmClientRouteTable, { capture: true, passive: true });
+}`;
+}
+
+/** The fields of a client layout (`layoutRoutes`) that selectFarmClientLayouts reads. */
+export interface FarmClientLayoutMatch {
+  pattern: string;
+  /** A route group's layout: its URL without the groups, and the group directory it covers. */
+  urlPattern?: string;
+  groupScope?: string;
+}
+
+export function getFarmClientLayoutMatch(pattern: string): FarmClientLayoutMatch {
+  const groupScope = getRouteGroupScope(pattern);
+  return groupScope ? { pattern, urlPattern: stripRouteGroups(pattern), groupScope } : { pattern };
+}
+
+/**
+ * Which of the client's layouts apply at a route path, in table order: each whose URL pattern
+ * covers the path, and a route group's layout only for the pages inside its group directory
+ * (`readDirectory`, read once and only for such a layout). The client entry selects with it, and
+ * in islands mode the server too, for the layouts a document names (getFarmClientBootRoutes).
+ */
+export function generateFarmClientLayoutSelectionSource(): string {
+  return `function selectFarmClientLayouts(layouts, routePathname, readDirectory) {
+  const normalizedPath = routePathname.replace(/\\/$/, '') || '/';
+  let directory;
+  return layouts.filter(function(layout) {
+    // Route groups add no URL segment: match the layout's URL, then keep a
+    // grouped layout to the pages inside its group directory.
+    const urlPattern = layout.urlPattern || layout.pattern;
+    if (urlPattern !== '/' && !isFarmRouteActive(urlPattern, normalizedPath, { exact: false })) return false;
+    if (!layout.groupScope) return true;
+    if (directory === undefined) directory = readDirectory();
+    return typeof directory === 'string' &&
+      (directory === layout.groupScope || directory.startsWith(layout.groupScope + '/'));
+  });
+}`;
+}
+
+/**
+ * The client entry's route matching: `matchRoute`, and the layouts (`layoutRoutes`) that apply at
+ * a path. With `lazyMatcher` (generateFarmClientRouteTableRuntime), both answer for the document's
+ * own path from what it names until the table and its matcher load.
+ */
+export function generateFarmClientRouteMatchSource(
+  options: { lazyMatcher?: boolean } = {},
+): string {
+  const select =
+    "selectFarmClientLayouts(layoutRoutes, path, function() { return getFarmPageDirectory(pathname); })";
+  return `${generateFarmClientLayoutSelectionSource()}
+${
+  options.lazyMatcher
+    ? `
+// The document's own layouts, which it names, until the table loads (readFarmClientBootRoute).
+function readFarmClientBootLayouts(path) {
+  const names = readFarmClientBootRoute(path).layouts;
+  return layoutRoutes.filter(function(layout) { return names.includes(layout.pattern); });
+}
+`
+    : ""
+}
+// Get applicable layouts for a pathname (sorted by depth, root first)
+function getApplicableLayouts(pathname) {
+  const path = getFarmRoutePathname(pathname);
+  const applicable = ${
+    options.lazyMatcher
+      ? `clientRouteMatcher
+    ? ${select}
+    : readFarmClientBootLayouts(path)`
+      : select
+  };
+
+  // Sort by depth (root first)
+  applicable.sort(function(a, b) {
+    const depthA = a.pattern.split('/').filter(Boolean).length;
+    const depthB = b.pattern.split('/').filter(Boolean).length;
+    return depthA - depthB;
+  });
+
+  return applicable;
+}
+
+function hasHydratableLayout(pathname) {
+  return getApplicableLayouts(pathname).some(function(layout) {
+    return layout.shouldHydrate === true;
+  });
+}
+
+// Match pathname to client route
+function matchRoute(pathname) {
+  const path = getFarmRoutePathname(pathname);
+${
+  options.lazyMatcher
+    ? `  if (!clientRouteMatcher) {
+    // Without the document's route either (the table did not load), nothing matches, as with no table.
+    if (!farmClientBootRoute) return null;
+    const boot = readFarmClientBootRoute(path);
+    return clientRoutes.length > 0 ? { route: clientRoutes[0], params: boot.params } : null;
+  }
+`
+    : ""
+}  const matched = clientRouteMatcher.match(path);
+  return matched
+    ? { route: matched.route.meta, params: matched.params }
+    : null;
+}`;
+}
+
+/**
+ * The server half of the client route table runtime: `getFarmClientBootRoutes(routePathname)`
+ * names the entries a document's page boots with, those the client's `matchRoute` and
+ * `getFarmPageDirectory` read for that path, found with the same matcher over the same table.
+ * `tableSource` is a JavaScript string expression holding the table as JSON. With the client's
+ * `layouts` (islands mode), it names the route's params and the layouts that apply too, selected as
+ * the client selects them, so the client entry boots without the matcher (`lazyMatcher`).
+ * `getFarmClientStatusBootRoutes(routePathname)` names none for a status document.
+ */
+export function generateFarmClientBootRoutesServerSource(
+  tableSource: string,
+  layouts?: readonly FarmClientLayoutMatch[],
+): string {
+  return `// The client route table (client-route-table.ts), filled in from the client build. The client
+// loads it on its first navigation; a document names the entries its page boots with, found
+// with the client's own matcher, so its page hydrates without the table.
+const farmClientRouteTable = (() => {
+  try {
+    const table = JSON.parse(${tableSource});
+    if (!Array.isArray(table) || table.length === 0) return null;
+    const toRoute = function(route) { return { path: route.pattern, meta: route }; };
+    const routes = createFarmRouter(table.map(toRoute));
+    return {
+      routes: routes,
+      pages: table.some(function(route) { return route.docs; })
+        ? createFarmRouter(table.filter(function(route) { return !route.docs; }).map(toRoute))
+        : routes,
+    };
+  } catch {
+    return null;
+  }
+})();
+${
+  layouts
+    ? `
+// The client's layouts (layoutRoutes in the client entry), of which a document names those that
+// apply at its path.
+const farmClientLayoutTable = ${JSON.stringify(layouts)};
+${generateFarmClientLayoutSelectionSource()}
+
+// The layouts that apply at a route path, with the page directory the client's
+// getFarmPageDirectory reads from the route matched there.
+function getFarmClientBootLayouts(routePathname, matched, page) {
+  const directory = !matched
+    ? null
+    : matched.route.meta.docs && !matched.route.meta.directory
+      ? page ? page.route.meta.directory || page.route.meta.pattern : null
+      : matched.route.meta.directory || matched.route.meta.pattern;
+  return selectFarmClientLayouts(farmClientLayoutTable, routePathname, function() { return directory; })
+    .map(function(layout) { return layout.pattern; });
+}
+`
+    : ""
+}
+// The entries the client's matchRoute and getFarmPageDirectory read for this route path.
+function getFarmClientBootRoutes(routePathname) {
+  if (!farmClientRouteTable || typeof routePathname !== "string") return undefined;
+  const routes = [];
+  const matched = farmClientRouteTable.routes.match(routePathname);
+  const page = matched && matched.route.meta.docs ? farmClientRouteTable.pages.match(routePathname) : null;
+  if (matched) {
+    routes.push(matched.route.meta);
+    if (page) routes.push(page.route.meta);
+  }
+  return { path: routePathname, routes: routes${
+    layouts
+      ? ", params: matched ? matched.params : {}, layouts: getFarmClientBootLayouts(routePathname, matched, page)"
+      : ""
+  } };
+}
+
+// A status document's: no route matches at its path.
+function getFarmClientStatusBootRoutes(routePathname) {
+  return { path: routePathname, routes: []${
+    layouts ? ", params: {}, layouts: getFarmClientBootLayouts(routePathname, null, null)" : ""
+  } };
+}`;
+}
+
+/**
  * The production client's page directory, which decides route-group layouts. A docs route takes
- * the directory of the app page at its path, as the server's layouts do.
+ * the directory of the app page at its path, as the server's layouts do: the page whose place it
+ * took (resolveFarmDocsClientRoutes), else a less specific one.
  */
 export function generateClientPageDirectorySource(): string {
   return `function getFarmPageDirectory(pathname) {
   const path = getFarmRoutePathname(pathname);
   let matched = clientRouteMatcher.match(path);
-  if (matched && matched.route.meta.docs) matched = clientPageRouteMatcher.match(path);
+  if (matched && matched.route.meta.docs) {
+    if (matched.route.meta.directory) return matched.route.meta.directory;
+    matched = clientPageRouteMatcher.match(path);
+  }
   return matched ? matched.route.meta.directory || matched.route.meta.pattern : null;
 }`;
 }
@@ -3228,6 +3851,20 @@ ${
       !clientNavigation?.signal.aborted;
   },
 
+  // A prefetch made while a navigation swaps the page (an intent timer after the click, the
+  // incoming page's links) would ask for it as the outgoing page shows it: its layouts, its React
+  // root. It waits for the navigation to settle, and then skips the page it landed on.
+  whenNavigationSettles: function() {
+    return new Promise((resolve) => {
+      const listener = (state) => {
+        if (state.state !== "idle") return;
+        this.navigationListeners.delete(listener);
+        resolve();
+      };
+      this.navigationListeners.add(listener);
+    });
+  },
+
   finishNavigation: function(navigation) {
     if (this.activeNavigation?.id !== navigation.id) return;
     this.activeNavigation = null;
@@ -3325,9 +3962,9 @@ ${
       const response = await fetchFarmNavigationDocument(url, {
         "Accept": "text/html",
         ...(interceptFrom ? { "X-Farm-Intercept-From": interceptFrom } : {}),
-        // Islands mode: the server leaves out island values this browser holds, and the
-        // layouts it shows.
-        ...getFarmIslandValueHeaders(),
+        // Islands mode: the server leaves out island values this browser holds (the swap keeps
+        // the ones only the page holds, keepFarmIslandValues), and the layouts it shows.
+        ...getFarmIslandValueHeaders(${streamNavigations ? 'document.getElementById("root") || document.body' : ""}),
         ...partialHeaders,
         ...(streamShell ? { "F-Stream": "flush" } : {}),
       }, recover, signal);
@@ -3532,6 +4169,8 @@ const farmRouterReady = [];
 const farmRouterObserved = new Set();
 
 function loadFarmRouter() {
+  // The router's first navigation needs the route table: fetch both at once.
+  if (!farmRouterLoading) prefetchFarmClientRouteTable();
   return farmRouterLoading || (farmRouterLoading = import("./farm-client-router").then(function(module) {
     farmLoadedRouter = module.spaRouter;
     // The router module installs itself as the global; this object stays it, so a reference taken
@@ -3645,6 +4284,10 @@ function farmRouterIntent(event) {
   void loadFarmRouter().catch(function() {});
 }
 for (const type of farmRouterIntentEvents) document.addEventListener(type, farmRouterIntent, true);
+// In islands mode the boot script loads this entry on a hover or focus over a link, and that
+// event fired before these listeners existed: a link still under the pointer or focused is it.
+const farmIntendedLink = document.querySelector("a[href]:hover, a[href]:focus");
+if (farmIntendedLink) farmRouterIntent({ target: farmIntendedLink });
 `;
 
 function bindingPattern(name: string): RegExp {
@@ -3682,46 +4325,107 @@ function readFarmEntryImports(
   return bindings;
 }
 
-/**
- * Islands mode: moves the navigation code of a generated client entry into its own module, loaded
- * when something first needs it, and leaves a stand-in router in the entry.
- * @internal Exported for tests.
- */
-export function splitFarmClientRouter(code: string): { entry: string; router: string } {
+// Loads the code that renders a page or layout root when one first hydrates or a navigation
+// renders one (RFC 0013). A page of islands only never loads it.
+const FARM_LAZY_ROOT_STUB = `let farmRootLoading = null;
+function loadFarmRoot() {
+  return farmRootLoading || (farmRootLoading = import("./farm-client-root").catch(function(error) {
+    farmRootLoading = null;
+    throw error;
+  }));
+}
+`;
+
+// What the entry and the router call on the root module they load (loadFarmRoot).
+const FARM_ROOT_MODULE_EXPORTS = [
+  "createMatchedHydrationRoute",
+  "hydrateFarmRoute",
+  "renderFarmRoute",
+  "farmTreeLayoutsReady",
+  "loadRouteComponent",
+  "createLayoutPageBoundary",
+  "createFarmRouteState",
+];
+
+function takeFarmEntryRegions(code: string, kind: string): { rest: string; body: string } {
   const regions: string[] = [];
-  const eager = code.replace(
-    /\/\*farm-router-start\*\/([\s\S]*?)\/\*farm-router-end\*\/\n?/g,
-    (_, body) => {
+  const rest = code.replace(
+    new RegExp(`/\\*farm-${kind}-start\\*/([\\s\\S]*?)/\\*farm-${kind}-end\\*/\\n?`, "g"),
+    (_, body: string) => {
       regions.push(body);
       return "";
     },
   );
-  const body = regions.join("\n");
-  const moved = readFarmEntryDeclarations(body);
-  const usedByRouter = (name: string) => !moved.has(name) && bindingPattern(name).test(body);
-  // An import the entry uses too reaches the router through the entry, so its module stays there.
+  return { rest, body: regions.join("\n") };
+}
+
+/**
+ * Islands mode: moves code of a generated client entry into modules it loads when something first
+ * needs them. Navigation (`farm-router` regions) goes to the router, with a stand-in router left in
+ * the entry; what renders a page or layout root (`farm-root` regions) goes to the root module,
+ * which the entry and the router load through `loadFarmRoot`.
+ * @internal Exported for tests.
+ */
+export function splitFarmClientEntry(code: string): {
+  entry: string;
+  router: string;
+  root: string | undefined;
+} {
+  const router = takeFarmEntryRegions(code, "router");
+  const root = takeFarmEntryRegions(router.rest, "root");
+  const splitsRoot = root.body !== "";
+  const eager = splitsRoot
+    ? root.rest.replace(
+        /\/\*farm-root-stub-start\*\/[\s\S]*?\/\*farm-root-stub-end\*\/\n?/,
+        () => FARM_LAZY_ROOT_STUB,
+      )
+    : root.rest;
+  const declared = {
+    router: readFarmEntryDeclarations(router.body),
+    root: readFarmEntryDeclarations(root.body),
+    entry: readFarmEntryDeclarations(eager),
+  };
+  // An import the entry uses too reaches a module through the entry, so its module stays there.
   const eagerCode = eager.replace(/^import\s[^;]*;/gm, "");
   const usedByEntry = (name: string) => bindingPattern(name).test(eagerCode);
-  const bindings = readFarmEntryImports(eager).filter((binding) => usedByRouter(binding.local));
-  const imports = bindings.filter((binding) => !usedByEntry(binding.local));
-  const reexported = bindings
-    .filter((binding) => usedByEntry(binding.local))
-    .map((binding) => binding.local);
-  const shared = [
-    ...new Set([
-      ...reexported,
-      ...[...readFarmEntryDeclarations(eager)].filter((name) => usedByRouter(name)),
-    ]),
-  ];
+  const eagerImports = readFarmEntryImports(eager);
+  const fromEntry = new Set<string>();
+  const link = (body: string, own: Set<string>) => {
+    const uses = (name: string) => !own.has(name) && bindingPattern(name).test(body);
+    const lines: string[] = [];
+    const shared: string[] = [];
+    for (const binding of eagerImports.filter((candidate) => uses(candidate.local))) {
+      if (usedByEntry(binding.local)) shared.push(binding.local);
+      else lines.push(`import ${binding.clause} from ${binding.from};`);
+    }
+    for (const name of declared.entry) if (uses(name)) shared.push(name);
+    const names = [...new Set(shared)];
+    for (const name of names) fromEntry.add(name);
+    if (names.length > 0) lines.push(`import { ${names.join(", ")} } from "./farm-client-entry";`);
+    return lines;
+  };
+  const routerImports = link(router.body, declared.router);
+  const rootImports = splitsRoot ? link(root.body, declared.root) : [];
+  // The router and the root module each load on their own: a name one uses from the other's code
+  // would load both together. The router reaches the root module through \`loadFarmRoot\`.
+  const crossing = (body: string, names: Set<string>) =>
+    [...names].filter((name) => !declared.entry.has(name) && bindingPattern(name).test(body));
+  const crossed = splitsRoot
+    ? [...crossing(root.body, declared.router), ...crossing(router.body, declared.root)]
+    : [];
+  if (crossed.length > 0) {
+    throw new Error(
+      `The client entry's router and root code use ${crossed.join(", ")} from each other. Keep what both use outside the \`farm-router\` and \`farm-root\` regions.`,
+    );
+  }
   return {
-    entry: `${eager.replace("/*farm-router-stub*/", FARM_LAZY_ROUTER_STUB)}\nexport { ${shared.join(", ")} };\n`,
-    router: [
-      ...imports.map((binding) => `import ${binding.clause} from ${binding.from};`),
-      `import { ${shared.join(", ")} } from "./farm-client-entry";`,
-      body,
-      "export { spaRouter };",
-      "",
-    ].join("\n"),
+    entry: `${eager.replace("/*farm-router-stub*/", FARM_LAZY_ROUTER_STUB)}\nexport { ${[...fromEntry].join(", ")} };\n`,
+    router: [...routerImports, router.body, "export { spaRouter };", ""].join("\n"),
+    root: splitsRoot
+      ? [...rootImports, root.body, `export { ${FARM_ROOT_MODULE_EXPORTS.join(", ")} };`, ""].join(
+          "\n",
+        )
+      : undefined,
   };
 }
 
@@ -3787,7 +4491,7 @@ export function generateClientHydrationEntry(
   docsSearchEnabled: boolean,
   docsSearchModuleId: string | undefined,
   docsEntryPath: string | readonly string[] | undefined,
-  docsAdapterReact: string | undefined,
+  docsAdapterUI: string | undefined,
   i18nConfig: ResolvedFarmConfig["i18n"] = {
     enabled: false,
     basePath: "/",
@@ -3830,11 +4534,34 @@ export function generateClientHydrationEntry(
     platform,
   );
   const appSetupPath = resolveFarmRendererAppSetup(root, renderer);
-  const rendererClientImports = isReactRenderer(renderer)
-    ? `import React from "react";\nimport { createRoot, hydrateRoot } from "react-dom/client";`
-    : appSetupPath
-      ? `import React, { createRoot, hydrateRoot, configureApp as __farmConfigureApp } from ${JSON.stringify(renderer.client)};\nimport __farmAppSetup from ${JSON.stringify(toPosixPath(appSetupPath))};\n__farmConfigureApp(__farmAppSetup);`
-      : `import React, { createRoot, hydrateRoot } from ${JSON.stringify(renderer.client)};`;
+  // Islands mode's web client loads React, React DOM and islx with its first render or hydration
+  // (RFC 0010). Its router imports this entry, so a navigation that swaps HTML in does it while they
+  // download. Client route slots render with React DOM wherever a navigation shows them, so an app
+  // with them keeps it in the entry.
+  const lazyRenderer =
+    islandValues &&
+    platform !== "mobile" &&
+    isReactRenderer(renderer) &&
+    clientRouteSlots.length === 0;
+  // Islands mode's web client keeps what renders a page or layout root out of the entry (RFC 0013):
+  // `farm-root` regions, which load through `loadFarmRoot` when such a root first hydrates or a
+  // navigation renders one. Client layouts' modules move into them too.
+  const lazyRoot = islandValues && platform !== "mobile";
+  // With it, the route matcher loads with the route table, not the entry: a document names its own
+  // route, params and layouts (generateFarmClientRouteTableRuntime).
+  const lazyMatcher = lazyRoot && clientPages.length > 0;
+  const rendererClientImports = lazyRenderer
+    ? `import { holdFarmIslandInteractions, restorePagePosition, watchFarmIslandTriggers } from "@farm.js/core/internal/client-runtime";`
+    : isReactRenderer(renderer)
+      ? `import React from "react";\nimport { createRoot, hydrateRoot } from "react-dom/client";\nimport { restorePagePosition } from "@farm.js/core/internal/client-runtime";`
+      : // Named exports only, as the server entry and the development client read them. A copy
+        // of the namespace, so feature checks of optional exports don't make Rolldown warn.
+        appSetupPath
+        ? `import * as __farmRendererClient from ${JSON.stringify(renderer.client)};\nimport { createRoot, hydrateRoot, configureApp as __farmConfigureApp } from ${JSON.stringify(renderer.client)};\nimport __farmAppSetup from ${JSON.stringify(toPosixPath(appSetupPath))};\nconst React = { ...__farmRendererClient };\n__farmConfigureApp(__farmAppSetup);`
+        : `import * as __farmRendererClient from ${JSON.stringify(renderer.client)};\nimport { createRoot, hydrateRoot } from ${JSON.stringify(renderer.client)};\nconst React = { ...__farmRendererClient };`;
+  const hydrateFarmRouteCall = isReactRenderer(renderer)
+    ? "return hydrateRoot(container, route.element);"
+    : "return route.layouts.length > 0 ? hydrateRoot(container, route.element, route) : hydrateRoot(container, route.element);";
   const providerClientCode = generateFarmIntegrationProviderClientCode(
     integrationProviders,
     root,
@@ -3872,6 +4599,7 @@ export function generateClientHydrationEntry(
   // Import layouts for wrapping client components
   const layoutImportStatements: string[] = [];
   const layoutRegistrations: string[] = [];
+  const layoutComponents: string[] = [];
 
   // The client renders layouts only on pages where a layout hydrates, and then
   // renders that page's whole layout chain. Any other layout is server-only: its
@@ -3896,16 +4624,35 @@ export function generateClientHydrationEntry(
     if (rendersOnClient && !treeLayout) {
       layoutImportStatements.push(`import Layout${index} from "${relativePath}";`);
     }
-    const groupScope = getRouteGroupScope(layout.pattern);
+    const { urlPattern, groupScope } = getFarmClientLayoutMatch(layout.pattern);
     const groupFields = groupScope
-      ? `, urlPattern: ${JSON.stringify(stripRouteGroups(layout.pattern))}, groupScope: ${JSON.stringify(groupScope)}`
+      ? `, urlPattern: ${JSON.stringify(urlPattern)}, groupScope: ${JSON.stringify(groupScope)}`
       : "";
+    const component = rendersOnClient
+      ? treeLayout
+        ? `getFarmTreeLayoutComponent(${JSON.stringify(layout.pattern)})`
+        : `Layout${index}`
+      : "null";
+    layoutComponents.push(component);
     layoutRegistrations.push(
-      `  { pattern: ${JSON.stringify(layout.pattern)}${groupFields}, Component: ${rendersOnClient ? (treeLayout ? `getFarmTreeLayoutComponent(${JSON.stringify(layout.pattern)})` : `Layout${index}`) : "null"}, shouldHydrate: ${JSON.stringify(layout.shouldHydrate)}, islandStrategy: ${JSON.stringify(layout.islandStrategy)}${treeLayout ? ", serverTree: true" : ""} }`,
+      `  { pattern: ${JSON.stringify(layout.pattern)}${groupFields}, Component: ${lazyRoot ? "null" : component}, shouldHydrate: ${JSON.stringify(layout.shouldHydrate)}, islandStrategy: ${JSON.stringify(layout.islandStrategy)}${treeLayout ? ", serverTree: true" : ""} }`,
     );
   });
 
   const layoutImports = layoutImportStatements.join("\n");
+  // Only rendering a root reads a layout's component, so with a lazy root the root's code imports
+  // and sets them: an import left in the entry would load the layout's module with it.
+  const layoutComponentsRuntime =
+    lazyRoot && layoutComponents.some((component) => component !== "null")
+      ? `/*farm-root-start*/
+${layoutImports}
+// The layouts' components, which only a page or layout root renders.
+[${layoutComponents.join(", ")}].forEach(function(Component, index) {
+  layoutRoutes[index].Component = Component;
+});
+/*farm-root-end*/
+`
+      : "";
   const hasServerTreeLayouts = treeLayoutPatterns.size > 0;
   const i18nRoutingConfig = {
     locales: i18nConfig.locales,
@@ -3970,8 +4717,10 @@ function isFarmDocsPath() {
 }
 `;
   const docsAdapterRuntime = generateFarmDocsAdapterClientRuntime(
-    docsAdapterReact,
+    docsAdapterUI,
     docsConfigModule,
+    // Config resolution keeps an adapter to its UI's renderer, so this is the UI's renderer too.
+    isReactRenderer(renderer) ? undefined : renderer.client,
   );
 
   if (
@@ -3984,7 +4733,7 @@ function isFarmDocsPath() {
 // Farm.js Client Runtime (no client components)
 ${cssImport}
 ${layoutImports}
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, isFarmBlockedNavigationURL, isFarmExternalNavigationURL, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, installFarmLinkPrefetch, isFarmBlockedNavigationURL, isFarmExternalNavigationURL, isFarmSameDocumentFragment, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
@@ -4092,8 +4841,14 @@ ${generateUniversalRouterStateProperties()}
         if (!this.swapContent(html)) {
           throw new Error("Farm could not swap the target document");
         }
-        this.writeHistoryEntry(action, url.pathname + url.search, options.state, url);
-        this.currentPath = to;
+        const historyUrl = resolveFarmCanonicalNavigationURL(html, url);
+        this.writeHistoryEntry(
+          action,
+          historyUrl.pathname + historyUrl.search,
+          options.state,
+          historyUrl,
+        );
+        this.currentPath = historyUrl.pathname + historyUrl.search;
         if (options.scroll !== false) {
           if (url.hash) getHashTargetElement(url.hash)?.scrollIntoView();
           else window.scrollTo(0, 0);
@@ -4148,11 +4903,12 @@ ${generateUniversalRouterStateProperties()}
     
     reconcileFarmDocumentHead(doc);
     
-    // Swap root content
+    // Swap root content: the parsed nodes themselves, not markup the page parses again.
     const newRoot = doc.getElementById("root");
     const currentRoot = document.getElementById("root");
     if (!newRoot || !currentRoot) return this.swapDocument(doc);
-    currentRoot.innerHTML = newRoot.innerHTML;
+    adoptFarmParsedNodes(newRoot);
+    currentRoot.replaceChildren(...newRoot.childNodes);
     return true;
   },
 
@@ -4169,7 +4925,8 @@ ${generateUniversalRouterStateProperties()}
     });
 
     document.head.innerHTML = doc.head ? doc.head.innerHTML : "";
-    document.body.innerHTML = doc.body.innerHTML;
+    adoptFarmParsedNodes(doc.body);
+    document.body.replaceChildren(...doc.body.childNodes);
     delete window.__farmDocsRuntime;
     delete window.__farmDocsPageActionsRuntime;
 
@@ -4185,6 +4942,14 @@ ${generateUniversalRouterStateProperties()}
     const url = new URL(href, window.location.href);
     if (isFarmExternalNavigationURL(url, window.location.origin)) return;
     if (isFarmDocsPath(url.pathname)) return;
+    if (this.activeNavigation) {
+      return this.whenNavigationSettles().then(() => {
+        if (url.pathname + url.search !== window.location.pathname + window.location.search) {
+          return this.prefetch(href);
+        }
+      });
+    }
+    if (isFarmSameDocumentFragment(url.href, window.location.href)) return;
     
     const pathname = url.pathname + url.search;
     if (this.readFreshPrefetch(pathname) !== undefined) return;
@@ -4260,21 +5025,28 @@ document.addEventListener("click", function(e) {
   if (anchor.hasAttribute("download")) return;
   if (hasAbsoluteNavigationHref(href)) return;
   if (href.startsWith("#")) return;
-  if (anchor.target && anchor.target !== "_self") return;
+  if (!targetsCurrentContext(anchor)) return;
   if (document.documentElement.dataset.farmDocsRuntime === "true") return;
   if (e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
   if (e.button !== 0) return;
   if (e.defaultPrevented) return;
   
   e.preventDefault();
-  spaRouter.navigate(href);
+  rememberFarmLinkLocale(anchor);
+  spaRouter.navigate(href, readFarmLinkNavigateOptions(anchor));
 });
+
+// Link anchors on a page that does not hydrate prefetch through the router as Link would.
+installFarmLinkPrefetch();
 `.trim();
   }
 
   // Generate imports for client components
   const imports: string[] = [];
-  const routeEntries: string[] = [];
+  // The route table itself is its own module (generateFarmClientRouteTableModule); the entry
+  // keeps the page modules a route loads, which only the bundler can name, in the order of the
+  // table's `loader` indexes (createFarmClientRouteTable).
+  const routeLoaders: string[] = [];
   const routeSlotEntries: string[] = [];
   const isolatedBoundaryModules = new Map<string, string>();
 
@@ -4285,27 +5057,84 @@ document.addEventListener("click", function(e) {
         toImportPath(boundary.modulePath),
       );
     }
-    const load = page.pageShouldHydrate
-      ? `() => import(${JSON.stringify(toImportPath(page.modulePath))}).then((module) => module.default)`
-      : "null";
-    routeEntries.push(`  {
-    pattern: ${JSON.stringify(page.pattern)},${
-      page.directory ? `\n    directory: ${JSON.stringify(page.directory)},` : ""
+    if (page.pageShouldHydrate) {
+      routeLoaders.push(
+        `  () => import(${JSON.stringify(toImportPath(page.modulePath))}).then((module) => module.default),`,
+      );
     }
-    pageShouldHydrate: ${JSON.stringify(page.pageShouldHydrate)},${page.docs ? "\n    docs: true," : ""}
-    ${page.hasIsolatedClientBoundaries ? "hasIsolatedClientBoundaries: true," : ""}
-    islandStrategy: ${JSON.stringify(page.islandStrategy)},
-    navigation: "html-fragment",
-    load: ${load},
-  }`);
   });
   const isolatedHydrationEnabled = isolatedBoundaryModules.size > 0;
+  // A renderer that declares `islands` (RFC 0012) starts its islands with islx's runtime through its
+  // own client module, under the same names as React's runtime.
+  const rendererIslands =
+    isolatedHydrationEnabled &&
+    !islandValues &&
+    !isReactRenderer(renderer) &&
+    getFarmRendererCapabilities(renderer).islands;
   // Only an app with a server-tree page ships the code that rebuilds one.
   const serverTreeEnabled = isolatedHydrationEnabled && clientPages.some((page) => page.serverTree);
   // Islands mode runs on islx (internal/islands-runtime), under the same names.
-  const isolatedHydrationImport = isolatedHydrationEnabled
-    ? `${islandValues ? `import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph, createFarmServerTreeElement${hasServerTreeLayouts ? ", createFarmServerTreeLayout" : ""} } from "@farm.js/core/internal/islands-runtime";` : 'import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph } from "@farm.js/core/internal/isolated-boundary";'}${serverTreeEnabled && !islandValues ? '\nimport { createFarmServerTreeElement } from "@farm.js/core/internal/server-tree";' : ""}`
+  // The lazy renderer's loader (RFC 0010). It comes before the islands runtime, which waits on it.
+  const islandsRuntimeExports = [
+    "createFarmIsolatedHydrationRuntime",
+    "createFarmServerPageBoundary",
+    "wrapFarmIsolatedClientGraph",
+    ...(serverTreeEnabled ? ["createFarmServerTreeElement"] : []),
+    ...(hasServerTreeLayouts ? ["createFarmServerTreeLayout"] : []),
+  ].join(", ");
+  const lazyRendererRuntime = lazyRenderer
+    ? `// React, React DOM${isolatedHydrationEnabled ? " and islx" : ""} load with the first render or hydration (RFC 0010).
+let React;
+let createRoot;
+let hydrateRoot;
+let farmRendererLoading = null;
+let farmRendererLoaded = false;${
+        isolatedHydrationEnabled
+          ? `
+// The boot stops holding interactions once this entry runs. Until islx loads, islands that have not
+// hydrated hold them here, for their schedulers to replay, and a server component's form waits for
+// islx to post it without a page load.
+const releaseFarmIslandInteractions = holdFarmIslandInteractions("f-island", loadFarmRenderer);`
+          : ""
+      }
+function loadFarmRenderer() {
+  return farmRendererLoading || (farmRendererLoading = Promise.all([
+    import("react"),
+    import("react-dom/client"),${
+      isolatedHydrationEnabled
+        ? `
+    // Named here, so the build keeps only these of islx's exports.
+    import("@farm.js/core/internal/islands-runtime").then(function({ ${islandsRuntimeExports} }) {
+      return { ${islandsRuntimeExports} };
+    }),`
+        : ""
+    }
+  ]).then(function(modules) {
+    React = modules[0].default;
+    createRoot = modules[1].createRoot;
+    hydrateRoot = modules[1].hydrateRoot;${isolatedHydrationEnabled ? "\n    startFarmIslandsRuntime(modules[2]);\n    releaseFarmIslandInteractions();\n    runFarmIslandsWaiting();" : ""}
+    farmRendererLoaded = true;
+  }, function(error) {${
+    isolatedHydrationEnabled
+      ? `
+    // Without islx a held click would never replay: the page acts natively again.
+    releaseFarmIslandInteractions();`
+      : ""
+  }
+    // A chunk that failed to load can load on a later call.
+    farmRendererLoading = null;
+    throw error;
+  }));
+}
+`
     : "";
+  const isolatedHydrationImport = lazyRenderer
+    ? ""
+    : rendererIslands
+      ? 'import { createFarmRendererIslandRuntime } from "@farm.js/core/internal/renderer-islands";'
+      : isolatedHydrationEnabled
+        ? `${islandValues ? `import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph, createFarmServerTreeElement${hasServerTreeLayouts ? ", createFarmServerTreeLayout" : ""} } from "@farm.js/core/internal/islands-runtime";` : 'import { createFarmIsolatedHydrationRuntime, createFarmServerPageBoundary, wrapFarmIsolatedClientGraph } from "@farm.js/core/internal/isolated-boundary";'}${serverTreeEnabled && !islandValues ? '\nimport { createFarmServerTreeElement } from "@farm.js/core/internal/server-tree";' : ""}`
+        : "";
   const isolatedHydrationRuntime = isolatedHydrationEnabled
     ? `const farmIsolatedBoundaryLoaders = {
 ${Array.from(isolatedBoundaryModules.entries())
@@ -4320,7 +5149,85 @@ async function loadFarmIsolatedBoundary(reference) {
   if (!loader) throw new Error("isolated client boundary loader was not found: " + reference);
   return loader();
 }
-const farmIsolatedHydrationRuntime = createFarmIsolatedHydrationRuntime({
+${
+  lazyRenderer
+    ? `let farmIslandsRuntime = null;
+let FarmServerPage;
+let wrapFarmIsolatedClientGraph;${serverTreeEnabled ? "\nlet createFarmServerTreeElement;" : ""}${hasServerTreeLayouts ? "\nlet createFarmServerTreeLayout;" : ""}
+function startFarmIslandsRuntime(islands) {
+  wrapFarmIsolatedClientGraph = islands.wrapFarmIsolatedClientGraph;${serverTreeEnabled ? "\n  createFarmServerTreeElement = islands.createFarmServerTreeElement;" : ""}${hasServerTreeLayouts ? "\n  createFarmServerTreeLayout = islands.createFarmServerTreeLayout;" : ""}
+  farmIslandsRuntime = islands.createFarmIsolatedHydrationRuntime({
+    ReactRuntime: React,
+    hydrateRoot,
+    load: loadFarmIsolatedBoundary,
+    schedule: scheduleFarmIslandHydration,
+    wrap: wrapWithIntegrationProviders,
+  });
+  // A hydrating layout keeps a non-hydrating page as server HTML; this wrapper runs its islands.
+  FarmServerPage = islands.createFarmServerPageBoundary(React, farmIslandsRuntime);
+}
+// islx loads with the first island that is due, as the boot decides on a first load: at once for
+// one that hydrates at load, else on its trigger. A page or navigation of islands that wait loads
+// none of it. Until it loads, calls wait here in the order they were made and run with it.
+const farmIslandsWaiting = [];
+function runFarmIslandsWaiting() {
+  for (const entry of farmIslandsWaiting.splice(0)) {
+    if (entry.stop) entry.stop();
+    entry.run(farmIslandsRuntime);
+  }
+}
+// Behind a load under way, calls wait for it; one that fails reports itself to whoever awaited it.
+function whenFarmIslandsRuntime(scope, call) {
+  if (farmIslandsRuntime) call(farmIslandsRuntime);
+  else if (farmRendererLoading) farmRendererLoading.then(function() { call(farmIslandsRuntime); }, function() {});
+  else farmIslandsWaiting.push({ scope: scope, run: call });
+}
+const farmIsolatedHydrationRuntime = {
+  hydrate: function(scope, signal) {
+    if (farmIslandsRuntime) return farmIslandsRuntime.hydrate(scope, signal);
+    const stop = farmRendererLoading
+      ? null
+      : watchFarmIslandTriggers(scope, "f-island", function() { void loadFarmRenderer(); });
+    if (!stop) return loadFarmRenderer().then(function() { return farmIslandsRuntime.hydrate(scope, signal); });
+    farmIslandsWaiting.push({
+      scope: scope,
+      stop: stop,
+      run: function(runtime) {
+        if (!signal || !signal.aborted) void runtime.hydrate(scope, signal);
+      },
+    });
+    return Promise.resolve();
+  },
+  dispose: function(scope) {
+    if (farmIslandsRuntime) return farmIslandsRuntime.dispose(scope);
+    // Nothing has hydrated yet: what removed DOM waits for goes with it.
+    for (let index = farmIslandsWaiting.length - 1; index >= 0; index--) {
+      const entry = farmIslandsWaiting[index];
+      if (!scope.contains(entry.scope)) continue;
+      farmIslandsWaiting.splice(index, 1);
+      if (entry.stop) entry.stop();
+    }
+    if (farmRendererLoading) farmRendererLoading.then(function() { farmIslandsRuntime.dispose(scope); }, function() {});
+  },
+  // Only a hydrated island has state to carry over.
+  carryOver: function(from, to) {
+    if (farmIslandsRuntime) farmIslandsRuntime.carryOver(from, to);
+  },
+  endStream: function(root) {
+    whenFarmIslandsRuntime(root, function(runtime) { runtime.endStream(root); });
+  },
+};`
+    : rendererIslands
+      ? `const farmIsolatedHydrationRuntime = createFarmRendererIslandRuntime({
+  renderer: React,
+  load: loadFarmIsolatedBoundary,
+  schedule: scheduleFarmIslandHydration,
+});
+
+// A hydrating layout keeps a page that doesn't hydrate as server HTML in a plain element. The
+// renderer's root never renders the page's islands, so the runtime starts them after each render.
+const FarmServerPage = "div";`
+      : `const farmIsolatedHydrationRuntime = createFarmIsolatedHydrationRuntime({
   ReactRuntime: React,
   hydrateRoot,
   load: loadFarmIsolatedBoundary,
@@ -4329,7 +5236,8 @@ const farmIsolatedHydrationRuntime = createFarmIsolatedHydrationRuntime({
 });
 
 // A hydrating layout keeps a non-hydrating page as server HTML; this wrapper runs its islands.
-const FarmServerPage = createFarmServerPageBoundary(React, farmIsolatedHydrationRuntime);
+const FarmServerPage = createFarmServerPageBoundary(React, farmIsolatedHydrationRuntime);`
+}
 
 function disposeFarmIsolatedClientBoundaries(scope) {
   farmIsolatedHydrationRuntime.dispose(scope);
@@ -4339,8 +5247,20 @@ async function hydrateFarmIsolatedClientBoundaries(scope = document, signal) {
   await farmIsolatedHydrationRuntime.hydrate(scope, signal);
 }
 ${
-  serverTreeEnabled
+  rendererIslands
     ? `
+// After a hydrating layout renders another page: release the islands whose markup it replaced,
+// and start the new page's.
+async function hydrateFarmLayoutPageIslands(container) {
+  farmIsolatedHydrationRuntime.prune();
+  await hydrateFarmIsolatedClientBoundaries(container);
+}
+`
+    : ""
+}${
+        serverTreeEnabled
+          ? `
+/*farm-root-start*/
 // A server-tree page (an async page below a hydrating layout) rebuilds in the layout's root.
 async function createFarmServerTreePageElement(source, pathname) {
   try {
@@ -4354,15 +5274,19 @@ async function createFarmServerTreePageElement(source, pathname) {
     console.warn("[Farm.js] Could not rebuild the server tree of " + pathname + "; its server HTML was kept.", error);
     return null;
   }
-}`
-    : "async function createFarmServerTreePageElement() { return null; }"
-}`
-    : `async function createFarmServerTreePageElement() { return null; }`;
-  const routeClientGraphRuntime = isolatedHydrationEnabled
-    ? `function wrapFarmRouteClientGraph(element) {
+}
+/*farm-root-end*/`
+          : "\n/*farm-root-start*/\nasync function createFarmServerTreePageElement() { return null; }\n/*farm-root-end*/"
+      }`
+    : `/*farm-root-start*/
+async function createFarmServerTreePageElement() { return null; }
+/*farm-root-end*/`;
+  const routeClientGraphRuntime =
+    isolatedHydrationEnabled && !rendererIslands
+      ? `function wrapFarmRouteClientGraph(element) {
   return wrapFarmIsolatedClientGraph(React, element);
 }`
-    : `function wrapFarmRouteClientGraph(element) { return element; }`;
+      : `function wrapFarmRouteClientGraph(element) { return element; }`;
   clientRouteSlots.forEach((slot, index) => {
     const importPath = toImportPath(slot.modulePath);
     imports.push(`import RouteSlot${index} from "${importPath}";`);
@@ -4381,13 +5305,13 @@ async function createFarmServerTreePageElement(source, pathname) {
   return `
 // Farm.js Client Runtime - SPA with Hydration
 ${cssImport}
-${layoutImports}
+${lazyRoot ? "" : layoutImports}
 ${rendererClientImports}
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, isFarmBlockedNavigationURL, isFarmExternalNavigationURL, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, isFarmBlockedNavigationURL, isFarmExternalNavigationURL, isFarmSameDocumentFragment, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, reconcileFarmDocumentHead, replayFarmQueuedInteraction, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
-import { createFarmRouter, isFarmRouteActive, matchFarmRoute } from "@farm.js/core/router";
+${lazyMatcher ? "" : 'import { createFarmRouter, isFarmRouteActive, matchFarmRoute } from "@farm.js/core/router";'}
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
 ${i18nClientRuntime}
@@ -4395,7 +5319,7 @@ ${docsNavigationRuntime}
 ${docsAdapterRuntime}
 
 ${imports.join("\n")}
-${generateFarmDocsSearchClientRuntime(docsSearchEnabled, docsSearchModuleId)}
+${generateFarmDocsSearchClientRuntime(docsSearchEnabled, docsSearchModuleId, undefined, lazyRenderer ? "loadFarmRenderer" : undefined)}
 
 ${providerClientCode.runtime}
 
@@ -4404,25 +5328,19 @@ setFarmTrailingSlashPreference(${JSON.stringify(trailingSlash)});
 installChunkErrorRecovery();
 ${clientCachePersistence.init}
 
-// Client component routes
-const clientRoutes = [
-${routeEntries.join(",\n")}
+// The page modules that hydrate, by their route's \`loader\` index
+const farmClientRouteLoaders = [
+${routeLoaders.join("\n")}
 ];
-const clientRouteMatcher = createFarmRouter(clientRoutes.map(function(route) {
-  return { path: route.pattern, meta: route };
-}));
-${
-  clientPages.some((page) => page.docs)
-    ? `const clientPageRouteMatcher = createFarmRouter(clientRoutes.filter(function(route) {
-  return !route.docs;
-}).map(function(route) {
-  return { path: route.pattern, meta: route };
-}));`
-    : "const clientPageRouteMatcher = clientRouteMatcher;"
-}
+${generateFarmClientRouteTableRuntime({
+  table: clientPages.length > 0,
+  docs: clientPages.some((page) => page.docs),
+  streamNavigations: islandValues,
+  lazyMatcher,
+})}
 ${generateClientPageDirectorySource()}
 
-${isolatedHydrationRuntime}
+${lazyRendererRuntime}${isolatedHydrationRuntime}
 ${routeClientGraphRuntime}
 
 const clientRouteSlots = [
@@ -4434,43 +5352,9 @@ const layoutRoutes = [
 ${layoutRegistrations.join(",\n")}
 ];
 
-// Get applicable layouts for a pathname (sorted by depth, root first)
-function getApplicableLayouts(pathname) {
-  const applicable = [];
-  const normalizedPath = getFarmRoutePathname(pathname).replace(/\\/$/, '') || '/';
-  let directory;
-  
-  for (const layout of layoutRoutes) {
-    // Route groups add no URL segment: match the layout's URL, then keep a
-    // grouped layout to the pages inside its group directory.
-    const urlPattern = layout.urlPattern || layout.pattern;
-    if (urlPattern !== '/' && !isFarmRouteActive(urlPattern, normalizedPath, { exact: false })) continue;
-    if (layout.groupScope) {
-      if (directory === undefined) directory = getFarmPageDirectory(pathname);
-      if (
-        typeof directory !== 'string' ||
-        (directory !== layout.groupScope && !directory.startsWith(layout.groupScope + '/'))
-      ) continue;
-    }
-    applicable.push(layout);
-  }
-  
-  // Sort by depth (root first)
-  applicable.sort(function(a, b) {
-    const depthA = a.pattern.split('/').filter(Boolean).length;
-    const depthB = b.pattern.split('/').filter(Boolean).length;
-    return depthA - depthB;
-  });
-  
-  return applicable;
-}
+${generateFarmClientRouteMatchSource({ lazyMatcher })}
 
-function hasHydratableLayout(pathname) {
-  return getApplicableLayouts(pathname).some(function(layout) {
-    return layout.shouldHydrate === true;
-  });
-}
-
+${layoutComponentsRuntime}/*farm-root-start*/
 ${FARM_LAYOUT_ELEMENT_CLIENT_SOURCE}
 // Wrap a page element with applicable layouts
 function wrapWithLayouts(pageElement, pathname, params) {
@@ -4540,20 +5424,23 @@ function prepareFarmTreeLayouts(pathname, params, source) {
     : `function farmTreeLayoutsReady() { return true; }
 async function prepareFarmTreeLayouts() { return true; }`
 }
+/*farm-root-end*/
 
-// Match pathname to client route
-function matchRoute(pathname) {
-  const matched = clientRouteMatcher.match(getFarmRoutePathname(pathname));
-  return matched
-    ? { route: matched.route.meta, params: matched.params }
-    : null;
-}
-
+/*farm-root-start*/
 async function loadRouteComponent(route) {
-  if (!route.load) return null;
+  if (!route.load) return null;${
+    lazyRenderer
+      ? `
+  // A page component renders with React DOM, which loads beside it (RFC 0010).
+  const renderer = loadFarmRenderer();
+  if (!route.Component) route.Component = await route.load();
+  await renderer;
+  return route.Component;`
+      : `
   if (route.Component) return route.Component;
   route.Component = await route.load();
-  return route.Component;
+  return route.Component;`
+  }
 }
 
 // The props the server rendered this document with, as the page receives them:
@@ -4566,10 +5453,16 @@ function reviveServerPageProps(serverProps) {
     : serverProps;
 }
 
-async function createMatchedHydrationRoute(matched, pathname, searchParams, serverHtml, serverProps, layoutSource) {
+async function createMatchedHydrationRoute(matched, pathname, searchParams, navigationPage, serverProps, layoutSource, hydrationContainer) {
   const hydrateLayouts = hasHydratableLayout(pathname);
   const params = matched.params;
-  let pageElement = null;
+  let pageElement = null;${
+    lazyRenderer
+      ? `
+  // Only a route that renders a page or its layouts needs React DOM; one of islands hydrates them.
+  if (hydrateLayouts || matched.route.pageShouldHydrate) await loadFarmRenderer();`
+      : ""
+  }
   // Layouts rendered as server trees rebuild from the HTML that carries them.
   if (hydrateLayouts && !(await prepareFarmTreeLayouts(pathname, params, layoutSource))) return null;
 
@@ -4603,24 +5496,30 @@ async function createMatchedHydrationRoute(matched, pathname, searchParams, serv
       pageElement = React.createElement(Component, props);
     }
   } else if (hydrateLayouts) {
+    // A navigation passes the page element of the document it fetched, read as it is rather
+    // than serialized and parsed again; hydration reads the page in this document.
     const serverPage = document.getElementById("__farm_page__");
-    const pageSource = typeof serverHtml === "string" ? serverHtml : serverPage;
+    const pageSource = navigationPage === undefined ? serverPage : navigationPage;
     const serverTree = pageSource ? await createFarmServerTreePageElement(pageSource, pathname) : null;
     // A payload-only page (islands mode) has no HTML to fall back to: fetch the whole document.
-    if (!serverTree && typeof serverHtml === "string" && serverHtml.includes('<script type="f/tree" partial')) {
+    if (
+      !serverTree &&
+      pageSource &&
+      pageSource !== serverPage &&
+      pageSource.querySelector('script[type="f/tree"][partial]')
+    ) {
       return null;
     }
     pageElement = serverTree
       ? createLayoutPageBoundary(matched.route, serverTree)
-      : createLayoutPageBoundary(
-          matched.route,
-          null,
-          typeof serverHtml === "string" ? serverHtml : serverPage ? serverPage.innerHTML : "",
-        );
+      : createLayoutPageBoundary(matched.route, null, pageSource ? pageSource.innerHTML : "");
   }
 
   if (!pageElement) return null;
-  if (!hydrateLayouts) return createFarmRouteState(pageElement, pathname, params, false);
+  if (!hydrateLayouts) {
+    ${isReactRenderer(renderer) ? "if (hydrationContainer) pageElement = restorePagePosition(React, hydrationContainer, pageElement);" : ""}
+    return createFarmRouteState(pageElement, pathname, params, false);
+  }
   if (matched.route.pageShouldHydrate) {
     pageElement = createLayoutPageBoundary(matched.route, pageElement);
   }
@@ -4648,9 +5547,18 @@ function createFarmRouteState(page, pathname, params, includeLayouts) {
 function hydrateFarmRoute(container, route) {
   farmLastRouteState = route;
   ${
-    isReactRenderer(renderer)
-      ? "return hydrateRoot(container, route.element);"
-      : "return route.layouts.length > 0 ? hydrateRoot(container, route.element, route) : hydrateRoot(container, route.element);"
+    getFarmRendererCapabilities(renderer).hydrationFallback
+      ? `try {
+    ${hydrateFarmRouteCall}
+  } catch (error) {
+    // The renderer opted in with capabilities.hydrationFallback, as development always does. The
+    // page still works, but the server's DOM, focus, and typed input are gone, so say so.
+    console.error("[Farm.js] Hydration error; rendering the page on the client instead:", error);
+    const root = createRoot(container);
+    renderFarmRoute(root, route);
+    return root;
+  }`
+      : hydrateFarmRouteCall
   }
 }
 
@@ -4659,6 +5567,7 @@ function renderFarmRoute(root, route) {
   if (route.layouts.length > 0 && typeof root.renderRoute === "function") root.renderRoute(route);
   else root.render(route.element);
 }
+/*farm-root-end*/
 
 /*farm-router-start*/
 function matchesRoutePrefix(pathname, pattern) {
@@ -4809,6 +5718,26 @@ function renderClientRouteSlot(slot, registration, mode) {
   return true;
 }
 
+// The document's pre-hydration hold keeps clicks and submits until what they target hydrates, as in
+// development. A hydrated route slot stops holding its own and replays what it held, as the page's
+// scheduler does for the page.
+function replayPreHydrationClicks(container) {
+  container.dataset.farmIslandHydrated = "true";
+  const queue = Array.isArray(window.__FARM_PREHYDRATION_CLICK_QUEUE__)
+    ? window.__FARM_PREHYDRATION_CLICK_QUEUE__
+    : [];
+  const held = queue.filter(function(item) {
+    return item && item.target instanceof Element && container.contains(item.target);
+  });
+  if (held.length === 0) return;
+  queue.splice(0, queue.length, ...queue.filter(function(item) { return held.indexOf(item) === -1; }));
+  for (const item of held) {
+    setTimeout(function() {
+      if (item.target.isConnected) replayFarmQueuedInteraction(item.target, item.kind);
+    }, 0);
+  }
+}
+
 function hydrateInitialRouteSlots() {
   const slots = Array.isArray(window.__FARM_ROUTE_SLOTS__)
     ? window.__FARM_ROUTE_SLOTS__
@@ -4817,7 +5746,9 @@ function hydrateInitialRouteSlots() {
     const registration = findClientRouteSlot(slot);
     if (!registration) continue;
     try {
-      renderClientRouteSlot(slot, registration, "hydrate");
+      if (renderClientRouteSlot(slot, registration, "hydrate")) {
+        replayPreHydrationClicks(document.getElementById(slot.containerId));
+      }
     } catch (error) {
       console.warn("[Farm.js] Could not hydrate route slot:", slot.name, error);
     }
@@ -4886,6 +5817,15 @@ function setFarmHydrated() {
   isHydrated = true;
 }
 
+// The document's head script holds clicks and submits until the page hydrates. Once the first
+// hydration settles it holds nothing more, as in development: each root that hydrated replayed
+// what it held, and a navigation's page renders in a React root that takes its own clicks.
+function markFarmHydrated() {
+  if (window.__FARM_HYDRATED__ !== false) return;
+  window.__FARM_HYDRATED__ = true;
+  document.documentElement.dataset.farmHydrated = "true";
+}
+
 ${generateUniversalRouterStateRuntime(islandValues)}
 
 function cancelPendingPageHydration() {
@@ -4920,6 +5860,8 @@ async function hydrate() {
   window.__FARM_PPR_HYDRATING__ = true;
   await farmClientRuntime.start();
 
+  // The route table, when the document named no entries for this URL.
+  await farmClientRoutesBoot;
   const pathname = window.location.pathname;
   const matched = matchRoute(pathname);
   ${
@@ -4943,7 +5885,13 @@ async function hydrate() {
   );
   window.__FARM_PROPS__ = initialPayload.page;
   window.__FARM_ROUTE_SLOTS__ = initialPayload.slots;
-
+${
+  lazyRenderer
+    ? `  // React DOM and islx load with what first renders or hydrates, not here (RFC 0010): a root
+  // that waits for its trigger, or a navigation that swaps its page in, does not wait for them.
+`
+    : ""
+}
   if (await hydrateFarmDocsAdapterRuntime()) {
     return;
   }
@@ -4984,79 +5932,97 @@ async function hydrate() {
     return;
   }
   
+  const pageHydration = scheduleFarmRouteHydration(matched, pathname, container, window.__FARM_PROPS__);
+  ${
+    isolatedHydrationEnabled
+      ? `// Not cancelled with the page: a navigation disposes the islands it removes, and one in a
+  // layout it keeps still waits for its trigger, as on a page of islands only.
+  const isolatedHydration =
+    ${rendererIslands ? "" : "!hasHydratableLayout(pathname) &&\n    "}document.querySelector('f-island[src]')
+      ? hydrateFarmIsolatedClientBoundaries(document)
+      : Promise.resolve();
+  await Promise.all([pageHydration, isolatedHydration]);`
+      : "await pageHydration;"
+  }
+}
+
+// Hydrates the route's page or layout root in \`container\` when its strategy is due: at once, or
+// on its idle, visible or interaction trigger (RFC 0003, section 11). The first load schedules it,
+// and so does a navigation that swaps a page into a root that never hydrated (RFC 0011): nothing
+// in that root ran, so it waits for the next page's trigger as a first load of that page would.
+function scheduleFarmRouteHydration(matched, pathname, container, serverProps) {
   container.dataset.farmIsland = "page";
   container.dataset.farmIslandStrategy = matched.route.islandStrategy || "load";
 
   const hydrationController = new AbortController();
   pendingPageHydrationController = hydrationController;
-  try {
-    const pageHydration = scheduleFarmIslandHydration({
-      container,
-      strategy: matched.route.islandStrategy,
-      signal: hydrationController.signal,
-      hydrate: async function() {
-        if (
-          hydrationController.signal.aborted ||
-          !container.isConnected ||
-          window.location.pathname !== pathname
-        ) {
-          return;
-        }
-        const searchParams = searchParamsToObject(new URLSearchParams(window.location.search));
-        const routeState = await createMatchedHydrationRoute(
-          matched,
-          pathname,
-          searchParams,
-          undefined,
-          window.__FARM_PROPS__,
-        );
-        if (!routeState) return;
-        const shouldHydrate = !isHydrated && Boolean(container.innerHTML.trim());
-        const hydrationSession = await farmClientRuntime.beginHydration({
-          container,
-          mode: shouldHydrate ? "hydrate" : "render",
-        });
+  return scheduleFarmIslandHydration({
+    container,
+    strategy: matched.route.islandStrategy,
+    signal: hydrationController.signal,
+    hydrate: async function() {
+      if (
+        hydrationController.signal.aborted ||
+        !container.isConnected ||
+        window.location.pathname !== pathname
+      ) {
+        return;
+      }
+      const searchParams = searchParamsToObject(new URLSearchParams(window.location.search));
+      const shouldHydrate = !isHydrated && Boolean(container.innerHTML.trim());
+      // The code that renders the root loads when its strategy is due (RFC 0013).
+      const farmRoot = await loadFarmRoot();
+      if (hydrationController.signal.aborted || !container.isConnected) return;
+      const routeState = await farmRoot.createMatchedHydrationRoute(
+        matched,
+        pathname,
+        searchParams,
+        undefined,
+        serverProps,
+        undefined,
+        shouldHydrate ? container : undefined,
+      );
+      if (!routeState) return;
+      const hydrationSession = await farmClientRuntime.beginHydration({
+        container,
+        mode: shouldHydrate ? "hydrate" : "render",
+      });
 
-        try {
-          // A navigation replaced this route before it hydrated. Like a superseded
-          // navigation, that is not a failure, so error hooks never see it.
-          if (hydrationController.signal.aborted || !container.isConnected) return;
-          if (shouldHydrate) {
-            reactRoot = hydrateFarmRoute(container, routeState);
+      try {
+        // A navigation replaced this route before it hydrated. Like a superseded
+        // navigation, that is not a failure, so error hooks never see it.
+        if (hydrationController.signal.aborted || !container.isConnected) return;
+        if (shouldHydrate) {
+          reactRoot = farmRoot.hydrateFarmRoute(container, routeState);
+          reactRootContainer = container;
+          isHydrated = true;
+        } else {
+          if (!reactRoot) {
+            reactRoot = createRoot(container);
             reactRootContainer = container;
-            isHydrated = true;
-          } else {
-            if (!reactRoot) {
-              reactRoot = createRoot(container);
-              reactRootContainer = container;
-            }
-            renderFarmRoute(reactRoot, routeState);
           }
-          await farmClientRuntime.completeHydration(hydrationSession);
-        } catch (error) {
-          await farmClientRuntime.failHydration(hydrationSession, error);
-          console.error("[Farm.js] Hydration error:", error);
+          farmRoot.renderFarmRoute(reactRoot, routeState);
         }
-      },
-    });
-    ${
-      isolatedHydrationEnabled
-        ? `// Not cancelled with the page: a navigation disposes the islands it removes, and one in a
-    // layout it keeps still waits for its trigger, as on a page of islands only.
-    const isolatedHydration =
-      !hasHydratableLayout(pathname) &&
-      document.querySelector('f-island[src]')
-        ? hydrateFarmIsolatedClientBoundaries(document)
-        : Promise.resolve();
-    await Promise.all([pageHydration, isolatedHydration]);`
-        : "await pageHydration;"
-    }
-  } finally {
+        await farmClientRuntime.completeHydration(hydrationSession);
+      } catch (error) {
+        await farmClientRuntime.failHydration(hydrationSession, error);
+        console.error("[Farm.js] Hydration error:", error);
+      }
+    },
+  }).finally(function() {
     if (pendingPageHydrationController === hydrationController) {
       pendingPageHydrationController = null;
     }
-  }
+  });
 }
+
+// The code that renders a page or layout root, which islands mode's web build loads on demand
+// (RFC 0013) and every other client has here.
+/*farm-root-stub-start*/
+function loadFarmRoot() {
+  return Promise.resolve({ ${FARM_ROOT_MODULE_EXPORTS.join(", ")} });
+}
+/*farm-root-stub-end*/
 
 /*farm-router-start*/
 // A layout boundary is the same layout when its key matches: islands mode keys it by pattern and
@@ -5141,9 +6107,12 @@ async function streamFarmNavigation(stream, root, isCurrent) {
     for (let flush = await stream.next(); flush !== null; flush = await stream.next()) {
       if (!isCurrent()) return stream.cancel();
       html += flush;
-      const parsed = new DOMParser().parseFromString('<div id="root">' + flush, "text/html");
+      const parsed = new DOMParser()
+        .parseFromString('<div id="root">' + flush, "text/html")
+        .getElementById("root");
+      adoptFarmParsedNodes(parsed);
       const fragment = document.createDocumentFragment();
-      for (const node of Array.from(parsed.getElementById("root").childNodes)) fragment.appendChild(node);
+      for (const node of Array.from(parsed.childNodes)) fragment.appendChild(node);
       activateNavigationScripts(fragment);
       root.appendChild(fragment);
     }
@@ -5253,6 +6222,8 @@ ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}function replaceSharedLayoutBou
         }disposeFarmIsolatedClientBoundaries(currentTarget);`
       : ""
   }
+  // After the comparison: a noscript turned to text serializes escaped in the parsed document.
+  adoptFarmParsedNodes(nextRoot);
   currentTarget.replaceWith(nextTarget);${islandValues ? "\n  if (fields) restoreFarmServerFields(fields, nextTarget);" : ""}
   activateNavigationScripts(nextTarget);
   if (nextTreeRoot && nextTreeRoot !== nextTarget) nextTreeRoot.remove();
@@ -5290,9 +6261,12 @@ ${
   partialNavigationHeaders: function() {
     const root = document.getElementById("root") || document.body;
     const layouts = getLayoutPatterns(root);
+    // Only a root React owns rebuilds the next page from its tree. One that has not hydrated
+    // swaps the next page's HTML in and keeps waiting (swapContent), without React DOM.
+    const rendersTree = Boolean(reactRoot) && reactRootContainer === root;
     return {
       ...(layouts.length ? { "F-Layouts": JSON.stringify(layouts) } : {}),
-      ...(reactRoot && reactRootContainer === root ? { "F-Render": "tree" } : {}),
+      ...(rendersTree ? { "F-Render": "tree" } : {}),
     };
   },
 `
@@ -5336,8 +6310,31 @@ ${
       return;
     }
     
+    // The first navigation that matches a route waits for the client route table; a prefetch
+    // usually loaded it already (generateFarmClientRouteTableRuntime). Without it (a deployment
+    // that removed it, a network error), a document navigation is the safe fallback.
+    const routeTable = loadFarmClientRouteTable();
+    if (routeTable) {
+      if (farmPrefetchWhileRouteTableLoads && !options.refresh) this.prefetch(url.href);
+      try {
+        await routeTable;
+      } catch (error) {
+        console.warn("[Farm.js] Could not load the client route table; navigating to " + href + " in full.", error);
+        if (action === "push") window.location.assign(url.href);
+        else window.location.replace(url.href);
+        return;
+      }
+    }
     const pathname = url.pathname;
     const matched = matchRoute(pathname);
+    // A root that hydrates on load renders with code that loads beside its page (RFC 0013).
+    if (
+      matched &&
+      (matched.route.pageShouldHydrate || hasHydratableLayout(pathname)) &&
+      (matched.route.islandStrategy || "load") === "load"
+    ) {
+      void loadFarmRoot().catch(function() {});
+    }
     const from = this.currentPath;
     if (await this.shouldBlockNavigation({ from, to, action })) {
       if (action === "pop") this.revertBlockedPopState(from);
@@ -5427,23 +6424,22 @@ ${
         }
       }
 
-      if (
-        !options.refresh &&
-        matched?.route.navigation === "client-render" &&
-        farmTreeLayoutsReady(pathname, matched.params)
-      ) {
+      // The code that renders a page loads with the navigation to one (RFC 0013).
+      const farmRoot =
+        !options.refresh && matched?.route.navigation === "client-render" ? await loadFarmRoot() : null;
+      if (farmRoot && farmRoot.farmTreeLayoutsReady(pathname, matched.params)) {
         // Navigation itself signals intent, so destination routes load eagerly even
         // when their initial document hydration strategy is deferred.
-        const Component = await loadRouteComponent(matched.route);
+        const Component = await farmRoot.loadRouteComponent(matched.route);
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         const params = matched.params;
         const searchParams = searchParamsToObject(url.searchParams);
         const props = { params: params, searchParams: createFarmSearchParams(searchParams) };
         let pageElement = React.createElement(Component, props);
         if (hasHydratableLayout(pathname)) {
-          pageElement = createLayoutPageBoundary(matched.route, pageElement);
+          pageElement = farmRoot.createLayoutPageBoundary(matched.route, pageElement);
         }
-        const routeState = createFarmRouteState(
+        const routeState = farmRoot.createFarmRouteState(
           pageElement,
           pathname,
           params,
@@ -5466,7 +6462,7 @@ ${
             if (!reactRoot) {
               setFarmReactRoot(createRoot(container), container);
             }
-            renderFarmRoute(reactRoot, routeState);
+            farmRoot.renderFarmRoute(reactRoot, routeState);
           }
           this.currentPath = to;
         });
@@ -5488,8 +6484,14 @@ ${
           // The history entry comes first, as on the client-render path: swapContent shows the
           // page and its title, then waits for its islands, and a Back pressed meanwhile must
           // leave the page on screen, not the one before it. Its islands also hydrate at their URL.
-          this.writeHistoryEntry(action, url.pathname + url.search, options.state, url);
-          this.currentPath = to;
+          const historyUrl = resolveFarmCanonicalNavigationURL(html, url);
+          this.writeHistoryEntry(
+            action,
+            historyUrl.pathname + historyUrl.search,
+            options.state,
+            historyUrl,
+          );
+          this.currentPath = historyUrl.pathname + historyUrl.search;
           let swappedHtml = html;
           let swapped = await this.swapContent(
             html,
@@ -5612,24 +6614,34 @@ ${
     const matched = matchRoute(newPathname);
     const hydrateLayouts = hasHydratableLayout(newPathname);
     const nextPage = newRoot.querySelector("#__farm_page__");
+    // A root that hydrates on load, or one React already renders, renders with code that loads
+    // with the navigation to it (RFC 0013). One that waits for its trigger loads it then.
+    const farmRoot =
+      matched &&
+      (hydrateLayouts || matched.route.pageShouldHydrate) &&
+      ((matched.route.islandStrategy || "load") === "load" ||
+        (hydrateLayouts && reactRoot && reactRootContainer === currentRoot))
+        ? await loadFarmRoot()
+        : null;
+    if (!isNavigationCurrent()) return false;
 
     // If React already owns the shared layout, update that root. React keeps
     // matching layout component instances and their state mounted.
-    if (matched && hydrateLayouts && reactRoot && reactRootContainer === currentRoot) {
+    if (matched && hydrateLayouts && reactRoot && reactRootContainer === currentRoot && farmRoot) {
       const searchParams = searchParamsToObject(targetUrl.searchParams);
-      const routeState = await createMatchedHydrationRoute(
+      const routeState = await farmRoot.createMatchedHydrationRoute(
         matched,
         newPathname,
         searchParams,
-        nextPage ? nextPage.innerHTML : "",
+        nextPage,
         nextPageProps,
         newRoot,
       );
       if (!isNavigationCurrent()) return false;
       if (routeState) {
-        renderFarmRoute(reactRoot, routeState);
+        farmRoot.renderFarmRoute(reactRoot, routeState);
         window.__FARM_ROUTE_SLOTS__ = nextRouteSlots;
-        setFarmHydrated();
+        setFarmHydrated();${rendererIslands ? "\n        await hydrateFarmLayoutPageIslands(currentRoot);" : ""}
         return true;
       }
     }
@@ -5640,6 +6652,7 @@ ${
     if (nextPage?.querySelector('script[type="f/tree"][partial]')) return "segment-mismatch";`
         : ""
     }
+    ${islandValues ? "const keepValues = keepFarmIslandValues(currentRoot);" : ""}
     const rootWasReactOwned = reactRootContainer === currentRoot;
     resetReactRoot();
     resetRouteSlotRoots();
@@ -5652,33 +6665,68 @@ ${
     ${islandValues ? 'if (!replacedSharedBoundary && isSegment) return "segment-mismatch";' : ""}
     if (!replacedSharedBoundary) {
       ${isolatedHydrationEnabled ? "disposeFarmIsolatedClientBoundaries(currentRoot);" : ""}
-      currentRoot.innerHTML = newRoot.innerHTML;
+      // The parsed nodes themselves, not markup the page parses again.
+      adoptFarmParsedNodes(newRoot);
+      currentRoot.replaceChildren(...newRoot.childNodes);
       activateNavigationScripts(currentRoot);
       isolatedHydrationScope = currentRoot;
     }
+    ${islandValues ? "keepValues();" : ""}
     window.__FARM_ROUTE_SLOTS__ = nextRouteSlots;
     hydrateInitialRouteSlots();
 
     // Check if the new HTML contains an interactive route boundary.
     if (matched) {
-      const searchParams = searchParamsToObject(targetUrl.searchParams);
       const pageContainer =
         hydrateLayouts ? currentRoot : document.getElementById("__farm_page__") || currentRoot;
-      const routeState = await createMatchedHydrationRoute(
-        matched,
-        newPathname,
-        searchParams,
-        undefined,
-        nextPageProps,
-      );
-      if (!isNavigationCurrent()) return false;
-      if (routeState) {
-        setFarmReactRoot(hydrateFarmRoute(pageContainer, routeState), pageContainer);
-        setFarmHydrated();
+      if (
+        (hydrateLayouts || matched.route.pageShouldHydrate) &&
+        (matched.route.islandStrategy || "load") !== "load"
+      ) {
+        // A root that waits for its trigger waits after a navigation too, as on a first load:
+        // the page is server HTML and its tree until then, and React DOM loads when it hydrates.
+        scheduleFarmRouteHydration(matched, newPathname, pageContainer, nextPageProps).catch(
+          function(error) {
+            console.error("[Farm.js] Hydration error:", error);
+          },
+        );
+      } else {
+        const searchParams = searchParamsToObject(targetUrl.searchParams);
+        // Without a page or layout root to hydrate, there is no route state.
+        const routeState = farmRoot && await farmRoot.createMatchedHydrationRoute(
+          matched,
+          newPathname,
+          searchParams,
+          undefined,
+          nextPageProps,
+          undefined,
+          pageContainer,
+        );
+        if (!isNavigationCurrent()) return false;
+        if (routeState) {
+          setFarmReactRoot(farmRoot.hydrateFarmRoute(pageContainer, routeState), pageContainer);
+          setFarmHydrated();
+        }
       }
       ${
         isolatedHydrationEnabled
-          ? `if (matched.route.hasIsolatedClientBoundaries && !hydrateLayouts) {
+          ? lazyRenderer
+            ? `if (matched.route.hasIsolatedClientBoundaries && !hydrateLayouts) {
+        if (farmRendererLoaded) {
+          await hydrateFarmIsolatedClientBoundaries(
+            isolatedHydrationScope,
+            navigation.controller.signal,
+          );
+          if (!isNavigationCurrent()) return false;
+        } else {
+          // React DOM and islx are still on their way (RFC 0010): the page shows now, and its
+          // islands hydrate once they arrive. A navigation that removes them first disposes them.
+          hydrateFarmIsolatedClientBoundaries(isolatedHydrationScope).catch(function(error) {
+            console.error("[Farm.js] Hydrating the page's islands failed:", error);
+          });
+        }
+      }`
+            : `if (matched.route.hasIsolatedClientBoundaries${rendererIslands ? "" : " && !hydrateLayouts"}) {
         await hydrateFarmIsolatedClientBoundaries(
           isolatedHydrationScope,
           navigation.controller.signal,
@@ -5708,7 +6756,8 @@ ${
     });
 
     document.head.innerHTML = doc.head ? doc.head.innerHTML : "";
-    document.body.innerHTML = doc.body.innerHTML;
+    adoptFarmParsedNodes(doc.body);
+    document.body.replaceChildren(...doc.body.childNodes);
     delete window.__farmDocsRuntime;
     delete window.__farmDocsPageActionsRuntime;
 
@@ -5724,6 +6773,15 @@ ${
     const url = new URL(href, window.location.href);
     if (isFarmExternalNavigationURL(url, window.location.origin)) return;
     if (isFarmDocsPath(url.pathname)) return;
+    if (this.activeNavigation) {
+      return this.whenNavigationSettles().then(() => {
+        if (url.pathname + url.search !== window.location.pathname + window.location.search) {
+          return this.prefetch(href);
+        }
+      });
+    }
+    if (isFarmSameDocumentFragment(url.href, window.location.href)) return;
+    prefetchFarmClientRouteTable();
     
     // A prefetch warms an ordinary future navigation, which reads the bare
     // URL key. Carrying the intercept identity here both missed every real
@@ -5779,6 +6837,9 @@ void farmClientRuntime.start();
 /*farm-router-start*/
 spaRouter.initializeHistory();
 window.__FARM_SPA_ROUTER__ = spaRouter;
+// Link anchors on a page that does not hydrate prefetch through the router as Link would. In
+// islands mode this runs once the router loads, so a page still loads it only when it needs it.
+installFarmLinkPrefetch();
 /*farm-router-end*/
 
 window.addEventListener("beforeunload", function(event) {
@@ -5805,21 +6866,22 @@ document.addEventListener("click", function(e) {
   if (anchor.hasAttribute("download")) return;
   if (hasAbsoluteNavigationHref(href)) return;
   if (href.startsWith("#")) return;
-  if (anchor.target && anchor.target !== "_self") return;
+  if (!targetsCurrentContext(anchor)) return;
   if (document.documentElement.dataset.farmDocsRuntime === "true") return;
   if (e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
   if (e.button !== 0) return;
   if (e.defaultPrevented) return;
   
   e.preventDefault();
-  spaRouter.navigate(href);
+  rememberFarmLinkLocale(anchor);
+  spaRouter.navigate(href, readFarmLinkNavigateOptions(anchor));
 });
 
 // Initial hydration
 if (isFarmDocsSearchPage()) {
   mountFarmDocsSearch();
 }
-void hydrate();
+void hydrate().finally(markFarmHydrated);
 `.trim();
 }
 
@@ -5842,14 +6904,20 @@ async function buildSSRInMemory(
   isolatedClientBoundaryModules: ReadonlySet<string>,
   hydrationPlanCache: Map<string, ClientModuleHydrationPlan>,
   rendererBuildLifetime: AbortSignal,
+  sourceSnapshot?: FarmSourceSnapshotStore,
 ): Promise<{
   bundle: OutputBundle;
   entryFile: string;
+  polyroute: boolean;
   configuredHeaderRoutes: UniversalConfiguredHeaderRoute[];
 }> {
   const viteBuild = productionVite.build;
-  const { farmIslandContainersPlugin, farmPlugin, farmServerOnlyEntriesPlugin } =
-    await import("../vite");
+  const {
+    farmIslandContainersPlugin,
+    farmNavigationPlugin,
+    farmPlugin,
+    farmServerOnlyEntriesPlugin,
+  } = await import("../vite");
   const { PluginManager } = await import("../plugin");
   const fs = await import("fs/promises");
 
@@ -5878,6 +6946,7 @@ async function buildSSRInMemory(
     });
   }
 
+  let polyroute = false;
   let ssrBundle: OutputBundle;
   let ssrEntryFile: string;
 
@@ -5984,6 +7053,7 @@ async function buildSSRInMemory(
     const openAPIManager = new OpenAPIManager(appDirs, config.openapi, {
       mode: "production",
       apiBaseURL: config.api.baseURL,
+      routes: () => apiRouteManager.getRoutes().values(),
       loadModule: (filePath) => apiRouteManager.loadModule(filePath),
     });
     const spec = await openAPIManager.generateSpec();
@@ -6010,7 +7080,11 @@ async function buildSSRInMemory(
   const instrumentationPath = resolveFarmInstrumentationFile(root, config.srcDir || "src");
 
   // Check for custom not-found page
-  const notFoundPath = resolveFarmNotFoundComponentPath(config, appDirs);
+  const notFoundPath = resolveFarmNotFoundComponentPath(
+    config,
+    appDirs,
+    routeManager.getRendererNotFoundPath(),
+  );
   if (notFoundPath) logger.info(`📋 Found custom 404 page: ${notFoundPath}`);
 
   // Sort layouts by depth (root first)
@@ -6299,9 +7373,17 @@ async function buildSSRInMemory(
             ]
           : []),
         { ...createReactProductionModePlugin(), enforce: "pre" as const },
-        farmServerOnlyEntriesPlugin(),
+        farmServerOnlyEntriesPlugin({ distDir: config.distDir || ".farm" }),
+        farmNavigationPlugin(config.renderer),
         farmIslandContainersPlugin(config),
-        farmPlugin({ ...config, isolatedClientBoundaryModules }, pluginManager),
+        farmPlugin(
+          {
+            ...config,
+            isolatedClientBoundaryModules,
+            sourceSnapshot,
+          },
+          pluginManager,
+        ),
         farmEnvironmentFunctionsPlugin(config),
         ...(hasRuntimeConfigModule
           ? [
@@ -6336,20 +7418,34 @@ async function buildSSRInMemory(
         },
         {
           name: "capture-ssr-bundle",
-          generateBundle(_options, bundle) {
-            ssrBundle = bundle;
+          configResolved(config) {
+            polyroute = hasPolyroutePlugin(config.plugins);
+            // Cloudflare Workers can't read the core module files Polyroute writes beside the
+            // server bundle, and workerd refuses to compile WebAssembly from bytes. Nitro's
+            // Cloudflare presets load the `.wasm?module` imports Polyroute writes instead.
+            if (polyroute && importsPolyrouteCoreModules(preset)) {
+              usePolyrouteCoreModuleImports(config.plugins);
+            }
+          },
+          enforce: "post",
+          generateBundle: {
+            // Retain assets emitted by user plugins, including post-generateBundle hooks.
+            order: "post",
+            handler(_options, bundle) {
+              ssrBundle = bundle;
 
-            // Find entry file
-            for (const [fileName, file] of Object.entries(bundle)) {
-              if (file.type === "chunk" && file.isEntry) {
-                ssrEntryFile = fileName;
-                break;
+              // Find entry file
+              for (const [fileName, file] of Object.entries(bundle)) {
+                if (file.type === "chunk" && file.isEntry) {
+                  ssrEntryFile = fileName;
+                  break;
+                }
               }
-            }
 
-            if (!ssrEntryFile) {
-              throw new Error("No entry point found in SSR bundle");
-            }
+              if (!ssrEntryFile) {
+                throw new Error("No entry point found in SSR bundle");
+              }
+            },
           },
         },
       ],
@@ -6384,6 +7480,7 @@ async function buildSSRInMemory(
   }
 
   return {
+    polyroute,
     bundle: ssrBundle!,
     entryFile: ssrEntryFile!,
     configuredHeaderRoutes,
@@ -6494,9 +7591,15 @@ export function generateFarmDocsAdapterHandlerArguments(
   contentDir: ${root}.contentDir || ${root}.config?.contentDir,
 }`;
   if (docs?.roots?.length) {
+    // The adapter takes a page's source path relative to its root's rootDir and looks its
+    // compiled module up by it. A bundled extra root carries its own rootDir, so the handler
+    // options leave rootDir out; the adapter would prefer theirs over every config's.
     return {
       factory: "createFarmDocsAdapterMultiRuntimeHandler",
-      config: `[farmDocsResolvedConfig, ...farmDocsResolvedConfig.roots].map((farmDocsRoot) => (${runtimeConfig("farmDocsRoot")}))`,
+      config: `[farmDocsResolvedConfig, ...farmDocsResolvedConfig.roots].map((farmDocsRoot) => ({
+  ...${runtimeConfig("farmDocsRoot")},
+  rootDir: farmDocsRoot.rootDir || farmDocsRuntimeRoot,
+}))`,
     };
   }
   return {
@@ -6512,6 +7615,7 @@ export function generateFarmDocsAdapterHandlerArguments(
 export function generateFarmDocsRuntimeConfigExpression(
   docs: ResolvedFarmConfig["docs"],
   precompiled = false,
+  bundledRootPaths: readonly string[] = [],
 ): string {
   if (!docs.enabled) return "null";
 
@@ -6556,18 +7660,20 @@ export function generateFarmDocsRuntimeConfigExpression(
   if (!docs.roots?.length) return expression;
 
   // Each extra root's content is bundled under farm-docs-roots/<index>, beside the main
-  // root's, when the deployment carries the content with it.
-  return `((farmDocs) => ({
+  // root's, when the deployment carries the content with it. It keeps its path from the app
+  // root there (see getFarmDocsBundledRootPaths), and that directory is the root's rootDir.
+  return `((farmDocs, farmDocsBundledRootPaths) => ({
   ...farmDocs,
   roots: farmDocs.roots.map((farmDocsRoot, index) => {
-    const contentDir = farmDocsBundledRootsDir
+    const rootDir = farmDocsBundledRootsDir
       ? farmDocsJoin(farmDocsBundledRootsDir, String(index))
       : null;
+    const contentDir = rootDir && farmDocsJoin(rootDir, farmDocsBundledRootPaths[index] || "");
     return contentDir && farmDocsExistsSync(contentDir)
-      ? { ...farmDocsRoot, contentDir, config: { ...farmDocsRoot.config, contentDir } }
+      ? { ...farmDocsRoot, rootDir, contentDir, config: { ...farmDocsRoot.config, contentDir } }
       : farmDocsRoot;
   }),
-}))(${expression})`;
+}))(${expression}, ${JSON.stringify(bundledRootPaths)})`;
 }
 
 /**
@@ -6785,6 +7891,10 @@ function useFarmNodePageResponse(ResponseClass) {
 // Web body the way reading response.body would.
 const farmLazyBufferedHtml = new WeakMap();
 
+// Only the response built from a stored shell can reuse its preload scan and
+// compressed bytes. Replacing the body creates a new response.
+const farmResponseShells = new WeakMap();
+
 function hasFarmContentType(headers) {
   if (!headers) return false;
   if (typeof headers.has === "function") return headers.has("content-type");
@@ -6850,7 +7960,7 @@ function getFarmBufferedPreloadMarker(html) {
   // Prove eligibility while Farm still owns the complete document string.
   // Candidate-bearing or unknown bodies must retain the full parser path.
   // Response.text() strips a leading UTF-8 BOM; retain that legacy behavior.
-  return typeof html === "string" && html.charCodeAt(0) !== 0xfeff && !/\\bpreload\\b/i.test(html) ? "none" : "1";
+  return typeof html === "string" && html.charCodeAt(0) !== 0xfeff && !hasFarmHtmlPreloadToken(html) ? "none" : "1";
 }
 
 async function applyFarmPreloadBudget(response, pathname, request) {
@@ -6892,7 +8002,8 @@ async function applyFarmPreloadBudget(response, pathname, request) {
   // formatting), but do not consume and re-encode a proven preload-free body.
   const ownedHtml = hasNoHtmlPreloads ? undefined : getFarmOwnedBufferedHtml(response);
   const html = hasNoHtmlPreloads ? "" : (ownedHtml ?? await response.text());
-  const managed = manageFarmDocumentPreloads(html, linkHeader, farmPreloadConfig);
+  const managed = manageFarmDocumentPreloads(html, linkHeader, farmPreloadConfig,
+    ownedHtml === undefined ? undefined : farmResponseShells.get(response));
   // A remembered document the budget left unchanged keeps its unread body.
   const reusesBody = hasNoHtmlPreloads || (ownedHtml !== undefined && managed.html === html);
   if (ownedHtml !== undefined && !reusesBody && !isLazyPage) {
@@ -6964,15 +8075,31 @@ function generateVirtualEntryCode(
 ): string {
   // `renderer: false`: no pages, so every miss answers JSON rather than a rendered page.
   const farmRendererDisabled = isFarmRendererDisabled(config.renderer);
+  // experimental.staticNotFound: the build renders the not-found page once for Vercel to serve.
+  const farmStaticNotFoundBuild =
+    preset === "vercel" && config.experimental?.staticNotFound === true && !farmRendererDisabled;
+  // experimental.staticPages: the build prerenders pages that set no rendering mode, and the
+  // server tells it which renders read request state. Off, the server carries none of it.
+  const farmStaticPagesBuild =
+    resolveFarmStaticPagesMode(config.experimental?.staticPages) !== "off" && !farmRendererDisabled;
+  // Pages whose search.preserve Farm links honor; none leaves the runtime and documents unchanged.
+  const searchPreserveRoutes = pageRoutes.flatMap((route) =>
+    route.searchPreserve ? [route.searchPreserve] : [],
+  );
+  const searchPreserveRoutesSource =
+    searchPreserveRoutes.length > 0 ? JSON.stringify(searchPreserveRoutes) : "";
   // Islands mode runs `"use server"` actions posted to a page (RFC 0003).
   const farmIslandsMode =
-    resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands";
+    resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands";
+  // A renderer other than React with server actions on runs them the same way, without islands.
+  const farmRendererActions = resolveFarmIslxActionsMode(config) === "renderer";
   const farmClientBoot = canBootFarmIslandsClient(config);
   const farmMobileClient = shouldBuildFarmMobileClient(config);
   // farm build --mobile with mobile.shells: this server renders page shells for its token.
   const farmMobileShells = farmMobileClient && config.mobileShells ? config.mobileShells : null;
+  // Node and Bun both implement node:zlib's streaming compressors; edge runtimes have no zlib.
   const hasCompressionRuntime =
-    config.compress && resolveFarmInstrumentationRuntime(preset) === "nodejs";
+    config.compress && resolveFarmInstrumentationRuntime(preset) !== "edge";
   // agent.crawlers serves /robots.txt unless a root robots.ts owns it.
   const servesAgentRobotsTxt =
     Boolean(config.agent?.crawlers?.enabled) &&
@@ -7000,17 +8127,14 @@ function generateVirtualEntryCode(
   // Decided when the server starts, from its environment; see createFarmInfraAnalyticsPlugin.
   const hasInfraAnalyticsRuntime =
     config.analytics !== false && resolveFarmInstrumentationRuntime(preset) === "nodejs";
+  // The app's pages report the WebMCP tool calls they run; see FARM_WEBMCP_REPORT_PATH.
+  const reportsWebMCPCalls = hasInfraAnalyticsRuntime && _farmWebMCPReportsEnabled(config.plugins);
   const hasPrecompiledDocs = Boolean(farmDocsPrecompiledManifest);
-  const adapterOwnsDocsRuntime = Boolean(
-    isReactRenderer(config.renderer) &&
-    config.docs?.enabled &&
-    config.docs.adapter?.server &&
-    config.docs.adapter.react,
-  );
+  const adapterOwnsDocsRuntime = hasFarmDocsRuntimeAdapter(config.docs);
   if (config.docs?.enabled && config.docs.roots?.length && !adapterOwnsDocsRuntime) {
     throw new Error(
-      "Several docs roots need the docs adapter, which serves the React renderer only; Farm's " +
-        "built-in docs renderer serves a single docs root.",
+      "Several docs roots need a docs adapter; Farm's built-in docs renderer serves a single " +
+        "docs root.",
     );
   }
   // The adapter renders icons, MDX components, and callbacks from the docs config, which
@@ -7025,6 +8149,9 @@ function generateVirtualEntryCode(
   const adapterHandler = generateFarmDocsAdapterHandlerArguments(config.docs, docsConfigModulePath);
   const hasIsolatedClientGraphRuntime =
     isReactRenderer(config.renderer) && isolatedClientBoundaryModules.size > 0;
+  // A renderer that declares `islands` marks client trees with its own hooks, as in development.
+  const hasRendererIslandsGraph =
+    isolatedClientBoundaryModules.size > 0 && usesFarmRendererIslands(config);
   const rendererStreamingCapabilities = getFarmRendererStreamingCapabilitiesForRuntime(
     config.renderer,
     getFarmPresetRuntime(preset),
@@ -7033,14 +8160,18 @@ function generateVirtualEntryCode(
   // renderToString; see renderFarmElementSync.
   const hasReactSyncRender = isReactRenderer(config.renderer);
   const rendererServerImports = isReactRenderer(config.renderer)
-    ? `import * as React from "react";\nimport * as ReactDOMServer from "react-dom/server";${
+    ? `import * as React from "react";\nimport * as ReactDOMServer from "react-dom/server";\nimport { markPagePosition, markLayoutPosition } from "@farm.js/core/internal/production-runtime";${
         hasIsolatedClientGraphRuntime
           ? farmIslandsMode
             ? '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph, renderFarmServerTreePage, renderFarmServerTreeLayout, withFarmIslandsRender } from "@farm.js/core/internal/islands-runtime";'
             : '\nimport { isolateFarmServerPageGraph, wrapFarmIsolatedClientGraph } from "@farm.js/core/internal/isolated-boundary";\nimport { renderFarmServerTreePage } from "@farm.js/core/internal/server-tree";'
           : ""
       }`
-    : `import React, * as ReactDOMServer from ${JSON.stringify(config.renderer.server)};${generateFarmRendererAppSetupServerCode(config)}`;
+    : // The renderer contract is the server module's named exports, which the development
+      // server reads too; a renderer needs no default export. The entry feature-checks optional
+      // exports (streaming, `capabilities`, `generateHydrationScript`) on a copy of the
+      // namespace, because Rolldown warns about each such read off the namespace itself.
+      `import * as __farmRendererServer from ${JSON.stringify(config.renderer.server)};\nconst ReactDOMServer = { ...__farmRendererServer };\nconst React = ReactDOMServer;${generateFarmRendererAppSetupServerCode(config)}`;
   const routeClientGraphServerRuntime = hasIsolatedClientGraphRuntime
     ? `function wrapFarmRouteClientGraph(element) {
   return wrapFarmIsolatedClientGraph(React, element);
@@ -7069,7 +8200,21 @@ function renderFarmRouteServerTree(element, extra) {
     ...extra,
   });
 }`
-    : `function wrapFarmRouteClientGraph(element) { return element; }
+    : hasRendererIslandsGraph
+      ? `function wrapFarmRouteClientGraph(element) {
+  return typeof ReactDOMServer.wrapClientGraph === "function" ? ReactDOMServer.wrapClientGraph(element) : element;
+}
+
+function isolateFarmRouteServerPage(element) {
+  return typeof ReactDOMServer.isolateServerPageGraph === "function" ? ReactDOMServer.isolateServerPageGraph(element) : element;
+}
+
+function renderFarmRouteServerTree(element, extra) { return element; }
+
+function renderFarmServerTreeLayout(Layout, props, outlets) {
+  return React.createElement(Layout, { ...props, ...outlets });
+}`
+      : `function wrapFarmRouteClientGraph(element) { return element; }
 
 function isolateFarmRouteServerPage(element) { return element; }
 
@@ -7120,13 +8265,13 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
     }),
   );
   const unsupportedIntegrationProvider = renderedIntegrationProviders.find(
-    (provider) => provider.supportsIsolatedHydration !== true,
+    (provider) => !providerSupportsIslands(provider),
   );
   const isolatedHydrationMode = resolveFarmIsolatedClientHydrationMode(
     config.experimental?.isolatedClientHydration,
     {
       serverComponents:
-        resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "rsc",
+        resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "rsc",
       hasUnsupportedIntegrationProvider: Boolean(unsupportedIntegrationProvider),
     },
   );
@@ -7137,7 +8282,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   const pageHydrationPlanOptions = {
     ...hydrationPlanOptions,
     serverOwners:
-      resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands",
+      resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands",
   };
   // One source snapshot for every plan, as in buildClient. These plans fill the cache the client
   // build shares when the SSR build plans first or alone (`renderer: false` has no client build).
@@ -7202,6 +8347,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   // Generate imports for all API routes
   const apiImports: string[] = [];
   const apiRegistrations: string[] = [];
+  const nativeAPIRoutes: string[] = [];
 
   apiRoutes.forEach((route, index) => {
     if (!route.filePath) return;
@@ -7209,6 +8355,9 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
     apiImports.push(
       `import * as ${varName} from ${toVirtualEntryImportSpecifier(route.filePath)};`,
     );
+    if (isPolyrouteRouteFileName(path.basename(route.filePath))) {
+      nativeAPIRoutes.push(`[${JSON.stringify(route.path)}, ${varName}]`);
+    }
     apiRegistrations.push(`
   {
     path: ${JSON.stringify(route.path)},
@@ -7258,7 +8407,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
       source: ${JSON.stringify(route.source ?? "")},
       filePath: ${JSON.stringify(toBakedMarkdownSourcePath(config.root, route.modulePath))},
       components: farmMdxComponents,
-      config: farmMdxConfig,
+      config: farmMdxConfig,${isReactRenderer(config.renderer) ? "" : "\n      renderer: React,"}
     }),
     markdownSource: {
       source: ${JSON.stringify(route.source ?? "")},
@@ -7339,6 +8488,14 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
     shouldHydrate: ${JSON.stringify(clientMetadata.shouldHydrate)},
     islandStrategy: ${JSON.stringify(clientMetadata.islandStrategy)},${
       treeLayoutPatterns.has(layout.pattern) ? "\n    serverTree: true," : ""
+    }${
+      farmIslandsMode && canFarmSkipKeptLayoutRender(layout.modulePath, config.root)
+        ? "\n    skipKeptRender: true,"
+        : ""
+    }${
+      // A layout whose client components hydrate as islands of their own (islands mode,
+      // isolatedClientHydration, or an async layout): it wraps a docs page as an app page.
+      clientMetadata.hasIsolatedClientBoundaries ? "\n    islands: true," : ""
     }
   }`);
   });
@@ -7431,12 +8588,16 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
       metadataImageImports.push(
         `import * as ${varName} from ${toVirtualEntryImportSpecifier(image.modulePath)};`,
       );
+      // An `opengraph-image.vue` default-exports a component, not a function to call.
+      const component =
+        !isReactRenderer(config.renderer) &&
+        isRendererCompiledComponent(image.modulePath, config.renderer?.componentExtensions ?? []);
       metadataImageRegistrations.push(`
   {
     pattern: ${JSON.stringify(image.pattern)},
     kind: ${JSON.stringify(image.kind)},
     fileName: ${JSON.stringify(image.fileName)},
-    sourceType: "module",
+    sourceType: "module",${component ? "\n    component: true," : ""}
     module: ${varName},
   }`);
       return;
@@ -7487,6 +8648,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
       ? `import { mergePluginAPIRoutes, getAllowedAPIRouteMethods, invokeAPIRouteEndpoint, createStaticAPIRouteMatcherAtBasePath, resolveAPIRouteEndpoint } from "@farm.js/core/api/runtime";`
       : "";
   const productionRuntimeImport = `import {
+  _getRequestCookieReadCount,
   _getRequestReadCount,
   _runWithAfterRequest,
   _resolveCurrentCspNonce,
@@ -7502,6 +8664,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   applyFarmBasePath,
   applyFarmCspNonceToResponse,
   createFarmCspNonce,
+  createPreHydrationClickQueueScript,
   stampFarmCspNonce,
   isDeferred,
   prepareDeferredData,
@@ -7516,7 +8679,13 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   createDefaultErrorMarkup,
   createFarmInstrumentationLifecycle,
   createFarmLayoutSelector,
+  createFarmLayoutBoundary,${
+    config.docs?.enabled
+      ? "\n  createFarmDocsLayoutTree,\n  farmDocsLayoutsWrapPage,\n  placeFarmDocsLayoutRoot,"
+      : ""
+  }
   isInFarmRouteGroupScope,
+  routeBoundaryCoversDirectory,
   createFarmCacheKey,
   createFarmMetadataRouteResponse,
   createFarmAgentRobots,
@@ -7559,6 +8728,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   isFarmNotFoundError,
   isFarmRedirectError,
   localizeFarmHref,
+  hasFarmHtmlPreloadToken,
   manageFarmDocumentPreloads,
   mergeRouteRenderingDirectiveConfig,
   resolveRouteSharedCacheControl,
@@ -7609,7 +8779,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
     hasFarmServerStorageConfig(config.storage)
       ? "\n  _registerFarmStorageModules,\n  disposeFarmStorage,\n  initFarmStorage,"
       : ""
-  }
+  }${searchPreserveRoutesSource ? "\n  _setFarmSearchPreserveRoutes," : ""}
 } from "@farm.js/core/internal/production-runtime";${
     farmMobileClient
       ? `\nimport { _applyFarmMobileShellClient } from "@farm.js/core/internal/production-runtime";\n// The mobile client documents load when a mobile shell asks for them (RFC 0004, 7.2), filled in\n// once the client build has finished (see buildNitroUniversal). A shell's document stays out of\n// shared caches, which the adapter learns as it does for a guarded response.\nconst farmMobileShellClient = JSON.parse("${FARM_MOBILE_SHELL_CLIENT_PLACEHOLDER}");\nfunction applyFarmMobileShellResponse(request, response, context) {\n  return _applyFarmMobileShellClient(request, response, farmMobileShellClient, () =>\n    context?.onGuardedResponse?.()\n  );\n}`
@@ -7658,14 +8828,18 @@ function resolveFarmMobileShellRender(request, route, routePathname) {
       : ""
   }${
     farmIslandsMode
-      ? `\nimport { getFarmFormState as farmFormState, getSharedLayoutPrefixLength, handleFarmFormActionRequest, ignoreFarmHeldValues, installFarmIslandValues, parseFarmLayoutChainHeader, renderFarmFormStateScript as farmFormStateScript } from "@farm.js/core/internal/production-runtime";\nimport { installFarmIslandsServer } from "@farm.js/core/internal/islands-server";\ninstallFarmIslandsServer();\nconst farmFormActionsConfig = ${JSON.stringify(resolveServerActionsConfig(config.serverActions))};\ninstallFarmIslandValues();\n${islandsActionKeyCode()}\n${FARM_SEGMENT_NAVIGATION_SERVER_RUNTIME}`
-      : `\nfunction farmFormState() { return undefined; }\nfunction farmFormStateScript() { return ""; }`
+      ? `\nimport { getFarmFormState as farmFormState, getSharedLayoutPrefixLength, handleFarmFormActionRequest, ignoreFarmHeldValues, installFarmIslandValues, parseFarmLayoutChainHeader, renderFarmFormStateScript as farmFormStateScript } from "@farm.js/core/internal/production-runtime";\nimport { installFarmIslandsServer } from "@farm.js/core/internal/islands-server";\ninstallFarmIslandsServer();\nconst farmFormActionsConfig = ${JSON.stringify(resolveServerActionsConfig(config.serverActions))};\ninstallFarmIslandValues();\n${islandsActionKeyCode("@farm.js/core/internal/islx-server")}\n${FARM_SEGMENT_NAVIGATION_SERVER_RUNTIME}`
+      : `${
+          farmRendererActions
+            ? `\nimport { handleFarmFormActionRequest } from "@farm.js/core/internal/production-runtime";\nconst farmFormActionsConfig = ${JSON.stringify(resolveServerActionsConfig(config.serverActions))};\n${islandsActionKeyCode("@farm.js/core/internal/islx-actions-server")}`
+            : ""
+        }\nfunction farmFormState() { return undefined; }\nfunction farmFormStateScript() { return ""; }`
   }`;
   const productionSiteTelemetryImport = config.telemetry
     ? `import { createFarmProductionSiteReporter } from "@farm.js/core/internal/product-telemetry-runtime";`
     : "";
   const metadataImageRuntimeImport = hasGeneratedMetadataImages
-    ? `import { createFarmMetadataImageResponse } from "@farm.js/core/internal/metadata-image-runtime";`
+    ? `import { createFarmMetadataImageResponse, resolveFarmMetadataImageValue } from "@farm.js/core/internal/metadata-image-runtime";`
     : "";
   const pluginRuntimeImport = hasPluginRuntime
     ? `import { PluginManager } from "@farm.js/core/plugin";`
@@ -7698,7 +8872,7 @@ import { ${
               ? "createFarmDocsMultiRuntimeHandler as createFarmDocsAdapterMultiRuntimeHandler"
               : "createFarmDocsRuntimeHandler as createFarmDocsAdapterRuntimeHandler"
           } } from ${JSON.stringify(config.docs.adapter!.server)};
-import * as FarmDocsAdapterReact from ${JSON.stringify(config.docs.adapter!.react)};${
+import * as FarmDocsAdapterUI from ${JSON.stringify(getFarmDocsAdapterUIModule(config.docs.adapter))};${
             docsConfigModulePath
               ? `\nimport * as farmDocsConfigModule from ${toVirtualEntryImportSpecifier(docsConfigModulePath)};`
               : ""
@@ -7937,7 +9111,7 @@ ${instrumentationImport}
 ${imageRuntimeImport}
 ${imageNodeRuntimeImport}
 import { farmFontPreloadHeader } from "virtual:farm-font-runtime";
-import { isFarmRouteActive } from "@farm.js/core/router";
+import { createFarmRouter, isFarmRouteActive } from "@farm.js/core/router";
 ${rendererServerImports}
 
 ${routeClientGraphServerRuntime}
@@ -7994,7 +9168,7 @@ const farmUserConfig = ${
 const farmRuntimeConfigs = [${[...layerConfigValues, "farmUserConfig"].join(", ")}].filter(Boolean);
 const farmResolvedRuntimeConfig = Object.assign({}, ...farmRuntimeConfigs);
 
-function FarmDefault404Page() {
+function renderFarmDefault404Page() {
   return React.createElement(React.Fragment, null,
     React.createElement("style", null, ${JSON.stringify(DEFAULT_NOT_FOUND_STYLES)}),
     React.createElement("main", {
@@ -8020,11 +9194,47 @@ function FarmDefault404Page() {
   );
 }
 
+// Renderers that compile their own components (Vue, Svelte) render a plain function as a
+// component only once it is marked; unmarked, Vue printed this page as "[object Object]".
+const FarmDefault404Page = typeof React.markFunctionComponent === "function"
+  ? React.markFunctionComponent(renderFarmDefault404Page)
+  : renderFarmDefault404Page;
+
 /** The app's not-found page, or Farm's, without layouts. */
 function createFarmNotFoundElement(pathname) {
   const NotFoundPage = hasCustomNotFound && CustomNotFoundComponent ? CustomNotFoundComponent : FarmDefault404Page;
   return React.createElement(NotFoundPage, { pathname: pathname });
+}${
+    farmStaticNotFoundBuild
+      ? `
+
+// The build's own request for the not-found page it writes for Vercel. Nitro's prerender worker
+// sets the variable, so no visitor's request is mistaken for it.
+function isFarmStaticNotFoundPrerender(pathname) {
+  return (
+    typeof process !== "undefined" &&
+    process.env?.${FARM_PRERENDER_ENV} === "1" &&
+    pathname === ${JSON.stringify(applyFarmBasePath(FARM_STATIC_NOT_FOUND_PATH, config.basePath))}
+  );
 }
+
+function createFarmStaticNotFoundRefusal(reason) {
+  return new Response(reason, {
+    status: 404,
+    headers: { "Content-Type": ${JSON.stringify(FARM_STATIC_NOT_FOUND_REFUSAL_TYPE)} },
+  });
+}`
+      : ""
+  }${
+    farmStaticPagesBuild
+      ? `
+
+// experimental.staticPages: set while the build prerenders, never for a visitor. Read once: Nitro's
+// prerender worker sets the variable before it loads the server.
+const farmStaticPagesPrerendering =
+  typeof process !== "undefined" && process.env?.${FARM_PRERENDER_ENV} === "1";`
+      : ""
+  }
 ${nativeMCP.registerSource}
 // Config middleware from layers is appended in layer order ahead of the
 // project's, the same merge development applies (mergeFarmLayerConfig).
@@ -8082,6 +9292,12 @@ function wrapWithFarmIntegrationProviders(element) {
   }
   return wrapped;
 }
+// The browser hydrates a page island or a route slot as its own root, inside the integration
+// providers, so the server renders them inside it too. React lines an island up with its tree
+// position instead, and its providers render no markup.
+function wrapFarmIslandIntegrationProviders(element) {
+  return ${isReactRenderer(config.renderer) ? "element" : "wrapWithFarmIntegrationProviders(element)"};
+}
 const serverRuntimeIntegrations = Object.fromEntries(
   Object.entries(configuredIntegrations).filter(([, integration]) =>
     integration && typeof integration === "object" && integration.serverRuntime !== false
@@ -8093,11 +9309,22 @@ const integrationRuntimeConfig = Object.assign({}, ...farmRuntimeConfigs, {
 });
 const farmInfraAnalytics = ${
     hasInfraAnalyticsRuntime
-      ? hasPluginRuntime
-        ? "createFarmInfraAnalyticsPlugin()"
-        : "createFarmInfraAnalyticsRecorder()"
+      ? `${hasPluginRuntime ? "createFarmInfraAnalyticsPlugin" : "createFarmInfraAnalyticsRecorder"}(${
+          reportsWebMCPCalls ? "{ webmcp: { route: farmWebMCPCallRoute } }" : ""
+        })`
       : "null"
-  };
+  };${
+    reportsWebMCPCalls
+      ? `
+// A WebMCP tool call a page reports goes under that page's route, matched and labeled as a
+// request for the page is.
+function farmWebMCPCallRoute(pathname) {
+  return labelFarmRequestOptions(
+    getFarmPluginRequestOptions(new Request(new URL(pathname, "http://farm.invalid"))),
+  ).route;
+}`
+      : ""
+  }
 const configuredPlugins = [
   ${hasCompressionRuntime && hasPluginRuntime ? "createCompressionPlugin()," : ""}
   ${hasRuntimeIntegrationConfig ? "...resolveIntegrationPlugins(serverRuntimeIntegrations)," : ""}
@@ -8290,7 +9517,13 @@ const farmDocsBundledRootsDir = (() => {
 })();`
       : ""
   }
-const farmDocsResolvedConfig = ${generateFarmDocsRuntimeConfigExpression(config.docs, hasPrecompiledDocs)};
+const farmDocsResolvedConfig = ${generateFarmDocsRuntimeConfigExpression(
+    config.docs,
+    hasPrecompiledDocs,
+    config.docs?.enabled && config.docs.roots?.length
+      ? getFarmDocsBundledRootPaths(config.docs, config.root, config.srcDir)
+      : [],
+  )};
 const farmDocsRuntimeRoot = ${hasPrecompiledDocs ? '"."' : `farmDocsBundledContentDir || ${JSON.stringify(config.root)}`};
 // Docs pages a path-specific guard covers, decided at build time. The docs API and the
 // root llms/sitemap files answer anyone, so they leave these pages out.
@@ -8332,13 +9565,27 @@ const farmDocsModulePreloadPaths = farmDocsModulePreloads
       ),
     }
   : undefined;
-const farmDocsHandler = ${
+${
+  adapterOwnsDocsRuntime && !hasPrecompiledDocs
+    ? `// The renderer contract's server exports, for a docs UI that builds its pages with them.
+const farmDocsAppRenderer = ${
+        isReactRenderer(config.renderer)
+          ? '{ name: "react", createElement: React.createElement, Fragment: React.Fragment, renderToString: ReactDOMServer.renderToString }'
+          : "__farmRendererServer"
+      };
+`
+    : ""
+}const farmDocsHandler = ${
     config.docs?.enabled
       ? hasPrecompiledDocs
         ? "farmDocsPrecompiledRuntime.handleDocsRequest"
         : adapterOwnsDocsRuntime
-          ? `${adapterHandler.factory}(${adapterHandler.config}, {
-  rootDir: farmDocsRuntimeRoot,
+          ? `${adapterHandler.factory}(${adapterHandler.config}, {${
+              config.docs.roots?.length
+                ? ""
+                : `
+  rootDir: farmDocsRuntimeRoot,`
+            }
   // A production build's content cannot change, so the adapter reads its
   // navigation once instead of scanning the content directory per request.
   immutableContent: true,
@@ -8353,7 +9600,14 @@ const farmDocsHandler = ${
     resolveFarmLayoutFonts(
       getApplicableLayouts(getFarmRoutePathname(pathname)).map((layout) => layout.module),
     ),
-  loadReactModule: async () => FarmDocsAdapterReact,
+  loadUIModule: async () => FarmDocsAdapterUI,
+  // The app's renderer, for a UI that builds its pages with it.
+  loadRenderer: async () => farmDocsAppRenderer,${
+    getFarmDocsAdapterRenderer(config.docs.adapter!) === "react"
+      ? `
+  loadReactModule: async () => FarmDocsAdapterUI,`
+      : ""
+  }
   // Lists the docs MCP endpoint in /.well-known/ai-catalog.json for the server's lifetime.
   registerMCPServer: registerFarmMCPServer,
   // A page built with this keeps its HTML string, so the preload budget and the response
@@ -8401,6 +9655,26 @@ const farmDocsAPIHandler = ${
       : "null"
   };
 
+// A long-running server calls this before it listens, so a Polyroute route's first request
+// doesn't wait for its WebAssembly to compile and its instance to start. Polyroute releases
+// without \`prepare()\` skip it. Polyroute doesn't keep a failed start, so a route that
+// fails here tries again on its first request, as it did before this step existed.
+export async function farmPrepareNativeRoutes() {${
+    nativeAPIRoutes.length > 0
+      ? `
+  await Promise.all(
+    [${nativeAPIRoutes.join(", ")}].map(async ([routePath, routeModule]) => {
+      try {
+        await routeModule.default?.prepare?.();
+      } catch (error) {
+        console.error(\`[Farm] Couldn't prepare route \${routePath} before listening; its first request will try again:\`, error);
+      }
+    }),
+  );
+`
+      : ""
+  }}
+
 // API routes bundled at build time
 const apiRoutes = ${apiRoutes.length > 0 ? "mergePluginAPIRoutes(" : ""}[${apiRegistrations.join(",")}
 ]${
@@ -8429,7 +9703,14 @@ function fetchFarmInnerRequest(request, context) {
 const farmLocalAPIBasePath = ${JSON.stringify(resolveFarmAPIServerBasePath(config.api))};
 // Deployment skew protection (see the deployment docs): documents embed this ID, page responses
 // name it, and a page request from a browser holding another deployment's page is refused.
-const farmDeploymentId = ${JSON.stringify(config.deploymentId)};
+const farmDeploymentId = ${JSON.stringify(config.deploymentId)};${
+    searchPreserveRoutesSource
+      ? `
+// Pages with search.preserve: Farm links render the same href here and in the browser.
+const farmSearchPreserveRoutes = ${searchPreserveRoutesSource};
+_setFarmSearchPreserveRoutes(farmSearchPreserveRoutes);`
+      : ""
+  }
 const farmDeploymentCookiePath = ${JSON.stringify(config.basePath || "/")};
 // Reports a failure Farm answers itself (an API or integration route's 500) to the plugin
 // runtime request.
@@ -8557,7 +9838,10 @@ function serializeFarmInlineValue(value) {
     .replace(/\\u2029/g, "\\\\u2029");
 }
 
-function renderFarmClientBootstrapScript(canonicalPath, selectedRouteSlots, pageProps) {
+// \`statusDocument\`: the not-found or error page, which renders without the route's layout
+// boundaries and page segment. It names no route for its URL, so the client hydrates none over it
+// (development writes no hydration flags for it either); its links still navigate.
+function renderFarmClientBootstrapScript(canonicalPath, selectedRouteSlots, pageProps, routePathname, statusDocument) {
   const integrationManifest = ${
     hasRuntimeIntegrationConfig ? "getRegisteredIntegrationAPIManifest()" : "{}"
   };
@@ -8567,7 +9851,21 @@ function renderFarmClientBootstrapScript(canonicalPath, selectedRouteSlots, page
     ';window.__FARM_INTEGRATION_API_MANIFEST__=' +
     serializeFarmInlineValue(integrationManifest) +
     ';window.__FARM_ROUTE_SLOTS__=' + serializedRouteSlots +
-    ';window.__FARM_DEPLOYMENT_ID__=' + serializeFarmInlineValue(farmDeploymentId) + ';';
+    ';window.__FARM_DEPLOYMENT_ID__=' + serializeFarmInlineValue(farmDeploymentId) + ';'${
+      searchPreserveRoutesSource
+        ? ` +
+    'window[Symbol.for("farm.searchPreserveRoutes")]=' + serializeFarmInlineValue(farmSearchPreserveRoutes) + ';'`
+        : ""
+    };
+  // The client boots at the canonical path when the script below moves it there.
+  const bootRoutes = statusDocument
+    ? typeof routePathname === "string" ? getFarmClientStatusBootRoutes(routePathname) : undefined
+    : getFarmClientBootRoutes(
+        typeof canonicalPath === "string" && canonicalPath.startsWith("/")
+          ? getFarmRoutePathname(canonicalPath.split(/[?#]/)[0])
+          : routePathname
+      );
+  if (bootRoutes) source += 'window.__FARM_CLIENT_ROUTES__=' + serializeFarmInlineValue(bootRoutes) + ';';
   if (typeof canonicalPath === "string" && canonicalPath.startsWith("/")) {
     const serializedPath = serializeFarmInlineValue(canonicalPath);
     source += 'if(location.pathname+location.search!==' + serializedPath + '){' +
@@ -8619,12 +9917,14 @@ function farmDocumentBootsClient(markup, hydratesAtLoad, routeSlots) {
   return true;
 }
 
-// The boot entry runs the client entry from the URL on its script. A root that waits (the element
-// a hydrating layout or client page hydrates) is named with its strategy, for the boot to watch.
-function renderFarmClientBootScript(root, rootStrategy) {
+// The boot entry runs the client entry from the URL on its script, with the files listed for what
+// started it. A root that waits (the element a hydrating layout or client page hydrates) is named
+// with its strategy, for the boot to watch.
+function renderFarmClientBootScript(root, rootStrategy, markup, pageModule, navigation) {
   return stampFarmCspNonce('<script type="module" src="${
     farmClientBoot ? FARM_CLIENT_BOOT_SRC_PLACEHOLDER : ""
   }" data-farm-runtime="/__farm_client_js_src__"' +
+    renderFarmClientBootPreloads(markup, pageModule, root, rootStrategy, navigation) +
     (root ? ' data-farm-root="' + root + '" data-farm-root-strategy="' + rootStrategy + '"' : '') +
     '></script>');
 }
@@ -8654,15 +9954,25 @@ function createFarmFlushToken() {
 }
 
 async function farmKeptLayoutsRender(ReactDOMServer, layouts, keptCount, params) {
+  // RFC 0007: the build proved these layouts cannot throw or read the request, so rendering them
+  // again would only produce markup the browser already shows.
+  let skip = true;
+  for (let index = 0; index < keptCount; index++) {
+    if (layouts[index].skipKeptRender !== true) skip = false;
+  }
+  if (skip) return true;
   let element = null;
   for (let index = keptCount - 1; index >= 0; index--) {
     const Layout = layouts[index].module.default;
     if (Layout) element = React.createElement(Layout, { children: element, params });
   }
   try {
+    // The markup is thrown away, so client components render as plain components, as in a root
+    // that hydrates whole: their props are not encoded for a browser that never receives them.
+    // Server components, guards included, run as usual.
     const rendered = await renderFarmElement(
       ReactDOMServer,
-      wrapWithFarmIntegrationProviders(element),
+      wrapWithFarmIntegrationProviders(wrapFarmRouteClientGraph(element)),
     );
     if (rendered.stream) {
       const reader = rendered.stream.getReader();
@@ -9344,7 +10654,7 @@ function addFarmFallbackIcon(markup, hasFavicon) {
   return markup.replace(/<\\/head>/i, function() { return '  <link rel="icon" href="data:,">\\n</head>'; });
 }
 
-function createFarmErrorDocument(html, title) {
+function createFarmErrorDocument(html, title, routePathname) {
   const escapedTitle = escapeFarmHtmlAttribute(title || "Application Error");
   const fullDocument = extractFarmFullDocument(html);
   const hasFullDocument = fullDocument !== null;
@@ -9355,18 +10665,18 @@ function createFarmErrorDocument(html, title) {
       '  <meta name="viewport" content="width=device-width, initial-scale=1">\\n' +
       '  <link rel="icon" href="data:,">\\n' +
       '  <title>' + escapedTitle + '</title>\\n' +
-      '  <link rel="stylesheet" href="/__farm_client_css_href__">' + renderFarmClientModulePreloads(html) + '\\n' +
+      '  ' + renderFarmClientStylesheet() + renderFarmClientModulePreloads(html) + '\\n' +
       renderFarmRendererHydrationScript() + '\\n' +
       '</head>\\n<body>\\n' +
       '  <div id="root">' + html + '</div>\\n' +
-      '  ' + renderFarmClientBootstrapScript() + '\\n' +
+      '  ' + renderFarmClientBootstrapScript(undefined, undefined, undefined, routePathname, true) + '\\n' +
       '  ' + renderFarmClientEntryScript() + '\\n' +
       '</body>\\n</html>';
   }
 
   let fullHtml = ensureFarmDocumentRoot(ensureFarmDocumentHead(fullDocument));
   fullHtml = fullHtml
-    .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  <link rel="stylesheet" href="/__farm_client_css_href__">' + renderFarmClientModulePreloads(fullDocument); })
+    .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet() + renderFarmClientModulePreloads(fullDocument); })
     // Function replacements: dynamic markup may contain $-sequences ($&, $', $$)
     // that a string replacement would expand, corrupting the document.
     .replace(/<\\/head>/i, function() { return renderFarmRendererHydrationScript() + '\\n</head>'; })
@@ -9378,7 +10688,7 @@ function createFarmErrorDocument(html, title) {
     .replace(
       /<\\/body>/i,
       function() {
-        return '  ' + renderFarmClientBootstrapScript() + '\\n' +
+        return '  ' + renderFarmClientBootstrapScript(undefined, undefined, undefined, routePathname, true) + '\\n' +
           '  ' + renderFarmClientEntryScript() + '\\n</body>';
       },
     );
@@ -9390,6 +10700,23 @@ function createFarmErrorDocument(html, title) {
     : "<!DOCTYPE html>\\n" + fullHtml;
 }
 
+// The client stylesheet a document links, filled in from the client build once it has finished
+// (see buildNitroUniversal): null for an app without CSS, whose empty stylesheet would still hold
+// the first paint for a round trip. Parsed at runtime, so the bundler cannot fold the stand-in.
+const farmClientStylesheetHref = (() => {
+  try {
+    return JSON.parse("${FARM_CLIENT_STYLESHEET_PLACEHOLDER}");
+  } catch {
+    return "${FARM_CLIENT_CSS_HREF_PLACEHOLDER}";
+  }
+})();
+
+function renderFarmClientStylesheet() {
+  return farmClientStylesheetHref
+    ? '<link rel="stylesheet" href="' + farmClientStylesheetHref + '">'
+    : "";
+}
+
 // The client modules a page needs before it hydrates, filled in from the client
 // build once it has finished (see buildNitroUniversal).
 const farmClientModulePreloads = (() => {
@@ -9399,36 +10726,57 @@ const farmClientModulePreloads = (() => {
     return null;
   }
 })();
+${generateFarmClientBootRoutesServerSource(
+  `"${FARM_CLIENT_ROUTE_TABLE_PLACEHOLDER}"`,
+  farmIslandsMode
+    ? layoutRoutes.map((layout) => getFarmClientLayoutMatch(layout.pattern))
+    : undefined,
+)}
+
 const farmClientEntryPreloadTags = farmClientModulePreloads
   ? farmClientModulePreloads.entry.map(renderFarmClientModulePreload).join("")
+  : "";
+// A document that runs the entry at once (no boot) hydrates with the renderer it imports lazily
+// (RFC 0010). A client navigation's response runs neither, so it leaves them out.
+const farmClientRendererPreloadTags = farmClientModulePreloads
+  ? (farmClientModulePreloads.renderer || []).map(renderFarmClientModulePreload).join("")
+  : "";
+// Islands mode's entry imports the code that renders a page or layout root when one hydrates (RFC
+// 0013), so a document that has one lists that code.
+const farmClientRootPreloadTags = farmClientModulePreloads
+  ? (farmClientModulePreloads.root || []).map(renderFarmClientModulePreload).join("")
   : "";
 // The client modules a document's markup loads: its islands' boundaries and the
 // client references of its server tree. An island with a deferred strategy loads its
 // module on its own trigger, so it is not preloaded.
 const FARM_CLIENT_MODULE_REFERENCE_PATTERN = /<f-island src="([^"]+)"([^>]*)>|"r":"(\\/[^"]+)"/g;
+// A server action reference in a document's markup: an action in an island's or a client
+// component's props (islx's \`{"$":"a",...}\`), or a server form posting one (its \`$F_REF_\` field).
+const FARM_ACTION_REFERENCE_PATTERN = /"\\$":"a"|name="\\$F_REF_/;
+// A server tree in a document's markup: the payload a page or layout root rebuilds from.
+const FARM_SERVER_TREE_PATTERN = /<script type="f\\/tree"/;
 
+// What the entry runs before its own code (Rolldown's runtime, and the chunk holding the entry's
+// code when the entry chunk is a stub) loads at the entry script's priority. The other preloads
+// are low, so they don't hold back the first paint's CSS and fonts.
 function renderFarmClientModulePreload(index) {
+  const entryCode = farmClientModulePreloads.entryCode;
   return '\\n  <link rel="modulepreload" href="/' +
     escapeFarmHtmlAttribute(farmClientModulePreloads.files[index]) +
-    '" fetchpriority="low">';
+    (entryCode && entryCode.includes(index) ? '">' : '" fetchpriority="low">');
 }
 
-// The modulepreload links for a document: the entry's static imports, then the
-// modules its hydrating page and its markup load.
-function renderFarmClientModulePreloads(markup, pageModule) {
-  // A nonce policy blocks parser-inserted links without the nonce, and the
-  // response filter manages nonces on script elements only, so CSP nonce mode
-  // keeps the documents it had.
-  if (!farmClientModulePreloads || (farmSecurityConfig.csp && farmSecurityConfig.csp.nonce)) return "";
+// The manifest indexes of the modules a document's hydrating page and its markup
+// load, leaving out those already listed.
+function collectFarmClientDocumentModules(markup, pageModule, listed) {
   const modules = farmClientModulePreloads.modules;
-  const listed = new Set();
-  let tags = farmClientEntryPreloadTags;
+  const indexes = [];
   const add = (moduleId) => {
     if (!moduleId || !Object.prototype.hasOwnProperty.call(modules, moduleId)) return;
     for (const index of modules[moduleId]) {
       if (listed.has(index)) continue;
       listed.add(index);
-      tags += renderFarmClientModulePreload(index);
+      indexes.push(index);
     }
   };
   add(pageModule);
@@ -9438,7 +10786,85 @@ function renderFarmClientModulePreloads(markup, pageModule) {
       add(match[1] || match[3]);
     }
   }
-  return tags;
+  return indexes;
+}
+
+// The manifest indexes of islands mode's action client, which handles a call's result (RFC 0013),
+// for a document whose markup holds an action reference, leaving out those already listed. Its
+// islands import it on their first call otherwise.
+function collectFarmClientActionModules(markup, listed) {
+  const actions = farmClientModulePreloads.actions;
+  if (!actions || typeof markup !== "string" || !FARM_ACTION_REFERENCE_PATTERN.test(markup)) return [];
+  return actions.filter((index) => !listed.has(index) && listed.add(index));
+}
+
+// The manifest indexes of islands mode's server trees (RFC 0013), for a document whose markup holds
+// one, leaving out those already listed. The islands runtime imports them with the first otherwise.
+function collectFarmClientServerTreeModules(markup, listed) {
+  const trees = farmClientModulePreloads.serverTrees;
+  if (!trees || typeof markup !== "string" || !FARM_SERVER_TREE_PATTERN.test(markup)) return [];
+  return trees.filter((index) => !listed.has(index) && listed.add(index));
+}
+
+// The modulepreload links for a document: the entry's static imports and, unless it answers a
+// client navigation, the renderer and, when a page or layout root hydrates in it (\`hydratesRoot\`),
+// the code that renders it; then the modules its hydrating page and its markup load.
+function renderFarmClientModulePreloads(markup, pageModule, navigation, hydratesRoot) {
+  // A nonce policy blocks parser-inserted links without the nonce, and the
+  // response filter manages nonces on script elements only, so CSP nonce mode
+  // keeps the documents it had.
+  if (!farmClientModulePreloads || (farmSecurityConfig.csp && farmSecurityConfig.csp.nonce)) return "";
+  const listed = new Set();
+  return farmClientEntryPreloadTags + (navigation ? "" : farmClientRendererPreloadTags) +
+    (hydratesRoot && !navigation ? farmClientRootPreloadTags : "") +
+    collectFarmClientDocumentModules(markup, pageModule, listed)
+      .concat(collectFarmClientActionModules(markup, listed))
+      .concat(collectFarmClientServerTreeModules(markup, listed))
+      .map(renderFarmClientModulePreload)
+      .join("");
+}
+
+// What a boot document's runtime fetches as it starts, for the boot to request with it rather
+// than each a round trip after the file that imports it: the entry's static imports, the router
+// and route table a link's intent loads, the renderer the entry renders and hydrates with (RFC
+// 0010), and the modules the root hydrates with. A root that
+// waits for its time hydrates once the runtime runs, so its modules come with the entry's; one
+// that waits for a click hydrates on an interaction in it, and the boot fetches them then. The
+// boot adds the links itself with the script's nonce, so CSP nonce mode keeps them.
+function renderFarmClientBootPreloads(markup, pageModule, root, rootStrategy, navigation) {
+  if (!farmClientModulePreloads) return "";
+  const files = farmClientModulePreloads.files;
+  const attribute = function(name, indexes) {
+    if (indexes.length === 0) return "";
+    return " " + name + '="' + escapeFarmHtmlAttribute(
+      indexes.map(function(index) { return files[index]; }).join(" ")
+    ) + '"';
+  };
+  const entry = farmClientModulePreloads.entry;
+  // The root hydrates with the code that hydrates roots (RFC 0013) and its page's modules.
+  const rootModules = root
+    ? (farmClientModulePreloads.root || []).concat(
+        collectFarmClientDocumentModules(
+          markup,
+          pageModule,
+          new Set(entry.concat(farmClientModulePreloads.root || [])),
+        ),
+      )
+    : [];
+  const waitsForClick = rootStrategy === "interaction";
+  // A call needs a hydrated island, so the action client comes with the renderer, as do the server
+  // trees a root rebuilds.
+  const listed = new Set(entry.concat(rootModules));
+  const renderer = navigation
+    ? []
+    : (farmClientModulePreloads.renderer || []).concat(
+        collectFarmClientActionModules(markup, listed),
+        collectFarmClientServerTreeModules(markup, listed),
+      );
+  return attribute("data-farm-preload", waitsForClick ? entry : entry.concat(rootModules)) +
+    attribute("data-farm-preload-router", farmClientModulePreloads.router || []) +
+    attribute("data-farm-preload-renderer", renderer) +
+    (waitsForClick ? attribute("data-farm-preload-root", rootModules) : "");
 }
 
 // The origin hreflang alternates resolve against when the route sets no
@@ -9457,6 +10883,7 @@ function renderFarmI18nAlternateLinks(requestPath, snapshot, request, metadata) 
   return renderFarmLocaleAlternateLinks(routePathname, snapshot, {
     metadataBase: metadata ? metadata.metadataBase : undefined,
     origin: request ? resolveFarmI18nAlternateOrigin(request) : undefined,
+    languages: metadata && metadata.alternates ? metadata.alternates.languages : undefined,
   });
 }
 
@@ -9688,13 +11115,15 @@ async function handleMetadataImageRequest(request, routePathname) {
       searchParams: createFarmSearchParams(searchParams),
       path: match.pagePath,
     };
-    const value = typeof imageModule.default === "function"
-      ? await imageModule.default(props)
-      : imageModule.default;
 
     ${
       hasGeneratedMetadataImages
-        ? `return createFarmMetadataImageResponse(value, imageModule, {
+        ? `const value = await resolveFarmMetadataImageValue(imageModule, props${
+            isReactRenderer(config.renderer)
+              ? ""
+              : ", {\n      renderer: ReactDOMServer,\n      component: image.component === true,\n    }"
+          });
+    return createFarmMetadataImageResponse(value, imageModule, {
       method,
       ifNoneMatch: request.headers.get("if-none-match"),${
         isReactRenderer(config.renderer) ? "" : "\n      renderer: ReactDOMServer,"
@@ -10129,18 +11558,23 @@ function matchRouteSlots(pathname, interceptFrom) {
   }`
       : ""
   }
+  const normalizedFrom =
+    typeof interceptFrom === "string" && interceptFrom.startsWith("/")
+      ? new URL(interceptFrom, "http://farm.local").pathname
+      : null;
   for (const slot of routeSlots) {
-    if (!${sharedSlotOwners.size > 0 ? "matchesSlotOwner(slot.ownerPattern)" : "matchesRoutePrefix(pathname, slot.ownerPattern)"}) continue;
+    if (
+      !${sharedSlotOwners.size > 0 ? "matchesSlotOwner(slot.ownerPattern)" : "matchesRoutePrefix(pathname, slot.ownerPattern)"} &&
+      !(slot.interception && normalizedFrom && matchesRoutePrefix(normalizedFrom, slot.ownerPattern))
+    ) {
+      continue;
+    }
     const key = slot.ownerPattern + ":" + slot.name;
     const entries = groups.get(key) || [];
     entries.push(slot);
     groups.set(key, entries);
   }
 
-  const normalizedFrom =
-    typeof interceptFrom === "string" && interceptFrom.startsWith("/")
-      ? new URL(interceptFrom, "http://farm.local").pathname
-      : null;
   const matches = [];
   // Leave empty, fallback-only and ineligible requests unparsed.
   let pathnameSegments;
@@ -10428,9 +11862,10 @@ ${
 
   const pathname = getFarmRoutePathname(new URL(request.url).pathname);
   const applicableLayouts = getApplicableLayouts(pathname);
-  if (!applicableLayouts.some((layout) => layout.shouldHydrate === true)) {
-    return response;
-  }
+  // Layouts with client components wrap the docs page: one that hydrates, or one whose client
+  // components are islands of their own, as on an app page.
+  if (!farmDocsLayoutsWrapPage(applicableLayouts)) return response;
+  const shouldHydrateLayout = applicableLayouts.some((layout) => layout.shouldHydrate === true);
 
   const source = await response.text();
   const bodyMatch = source.match(/<body([^>]*)>([\\s\\S]*?)<\\/body>/i);
@@ -10444,39 +11879,38 @@ ${
 
   const matchedRoute = matchPageRoute(pathname);
   const params = matchedRoute?.params || {};
-  const hydrationStrategies = applicableLayouts.flatMap((layout) =>
-    layout.shouldHydrate && layout.islandStrategy ? [layout.islandStrategy] : [],
-  );
-  const islandStrategy = hydrationStrategies.every(
-    (strategy) => strategy === hydrationStrategies[0],
-  )
-    ? (hydrationStrategies[0] || "load")
-    : "load";
-  let wrappedElement = React.createElement("div", {
-    id: "__farm_page__",
-    "data-farm-client": "false",
-    "data-farm-layout-client": "true",
-    "data-farm-island": "page",
-    "data-farm-island-strategy": islandStrategy,
-    dangerouslySetInnerHTML: { __html: bodyMatch[2] },
+  // The docs page takes the place of an app page: the same page and layout boundaries, which the
+  // browser draws around the docs HTML (createLayoutPageBoundary). Islands mode: a layout around a
+  // client provider renders as a server tree, which the browser rebuilds with the docs page at its
+  // outlet. The development server renders the same tree (docs-layout-tree.ts).
+  const wrappedElement = await createFarmDocsLayoutTree(React, {
+    pageHtml: bodyMatch[2],
+    layouts: applicableLayouts.map((layout) => ({
+      pattern: layout.pattern,
+      Component: layout.module.default,
+      shouldHydrate: layout.shouldHydrate,
+      islandStrategy: layout.islandStrategy,
+      serverTree: layout.serverTree,
+    })),
+    params,
+    // Islands mode only: no other build marks a server-tree layout or imports this renderer.
+    renderServerTreeLayout: ${farmIslandsMode ? "renderFarmServerTreeLayout" : "undefined"},
+    layoutKey: ${
+      farmIslandsMode
+        ? "function(pattern) { return getFarmLayoutKey(pattern, params); }"
+        : "undefined"
+    },
   });
 
-  for (let index = applicableLayouts.length - 1; index >= 0; index--) {
-    const LayoutComponent = applicableLayouts[index].module.default;
-    if (LayoutComponent) {
-      wrappedElement = React.createElement(LayoutComponent, {
-        children: wrappedElement,
-        params,
-      });
-    }
-  }
-
+  // Only a layout that hydrates renders as one client root; otherwise its client components
+  // render as islands, as on an app page.
+  const rootElement = wrapWithFarmIntegrationProviders(wrappedElement);
   const renderedRoot = await renderFarmElement(
     ReactDOMServer,
     React.createElement(
       "div",
       { id: "root" },
-      wrapFarmRouteClientGraph(wrapWithFarmIntegrationProviders(wrappedElement)),
+      shouldHydrateLayout ? wrapFarmRouteClientGraph(rootElement) : rootElement,
     ),
   );
   let rootMarkup = renderedRoot.html;
@@ -10484,6 +11918,8 @@ ${
     rootMarkup = await new Response(renderedRoot.stream).text();
     if (renderedRoot.streamErrors.length > 0) throw renderedRoot.streamErrors[0];
   }
+  // A root layout that renders the document gives #root its body; the docs runtime keeps its own.
+  rootMarkup = placeFarmDocsLayoutRoot(rootMarkup);
   let html = source.replace(
     bodyMatch[0],
     // Function replacement: rendered markup may contain $-sequences ($&, $', $$).
@@ -10498,8 +11934,8 @@ ${
     }
     html = html.replace(/<[/]head>/i, function() { return renderedRoot.head + "\\n</head>"; });
   }
-  if (!html.includes('href="/__farm_client_css_href__"')) {
-    const clientStylesheet = '  <link rel="stylesheet" href="/__farm_client_css_href__">\\n';
+  if (farmClientStylesheetHref && !html.includes('href="' + farmClientStylesheetHref + '"')) {
+    const clientStylesheet = '  ' + renderFarmClientStylesheet() + '\\n';
     const firstStyleIndex = html.search(/<style(?:\\s|>)/i);
     html =
       firstStyleIndex >= 0
@@ -10507,7 +11943,7 @@ ${
         : html.replace(/<[/]head>/i, clientStylesheet + "</head>");
   }
   if (!html.includes('id="__farm_route_slots_data__"')) {
-    html = html.replace(/<[/]body>/i, function() { return renderFarmClientBootstrapScript() + "\\n</body>"; });
+    html = html.replace(/<[/]body>/i, function() { return renderFarmClientBootstrapScript(undefined, undefined, undefined, pathname) + "\\n</body>"; });
   }
   if (!html.includes('src="/__farm_client_js_src__"')) {
     html = html.replace(
@@ -10557,7 +11993,6 @@ function getPPRShellBypassReason(request, middlewareData, middlewareContext) {
   if (farmSecurityConfig.csp && farmSecurityConfig.csp.nonce) return "csp-nonce";
   const method = request.method.toUpperCase();
   if (method !== "GET" && method !== "HEAD") return "method";
-  if (withoutFarmDeploymentCookie(request.headers.get("cookie"))) return "cookie";
   if (request.headers.get("authorization")) return "authorization";
   if (request.headers.get("x-farm-intercept-from")) return "route-interception";
   if (request.headers.get("x-farm-ppr-refresh")) return "refresh";
@@ -10589,13 +12024,9 @@ function getPPRHeaders(status, config) {
 
   if (status === "bypass") {
     headers["Cache-Control"] = "private, no-store";
-    return headers;
   }
-
-  if (typeof config.revalidate === "number" && config.revalidate > 0) {
-    headers["Cache-Control"] = \`s-maxage=\${config.revalidate}, stale-while-revalidate\`;
-  }
-
+  // A shareable shell answers with the route's shared policy (getRouteSharedCacheControl), the
+  // documented "public, s-maxage=<revalidate>, stale-while-revalidate=300", on a miss and a hit.
   return headers;
 }
 
@@ -10616,13 +12047,10 @@ function getRouteSharedCacheControl(route, pprCanCache) {
   return resolveRouteSharedCacheControl(resolveRouteRenderingView(route), pprCanCache);
 }
 
+// { html, cookieIndependent }: cookieIndependent marks a shell whose render read no cookies.
 async function getCachedPPRShell(cacheKey) {
   const entry = await pprShellCache.getEntryAsync(cacheKey);
-  if (!entry) {
-    return null;
-  }
-
-  return entry.value.html;
+  return entry ? entry.value : null;
 }
 
 /**
@@ -11035,6 +12463,10 @@ ${
       // In place for a page the adapter built with createHtmlResponse, so its HTML string stays.
       const bufferedDocsResponse = farmPreloadHeadersResponse(wrappedDocsResponse, (headers) => {
         headers.set("x-farm-preload-buffered", "1");
+        // The docs engine answers this URL with Markdown for an Accept that asks for it, so a
+        // shared cache keys the page on Accept. An adapter's page does not always say so, and
+        // only a page that is also an app route gets it from Markdown negotiation.
+        appendFarmVary(headers, "Accept");
       });
       return applyProductionMiddlewareHeaders(bufferedDocsResponse, middlewareHeaders);
     }
@@ -11356,8 +12788,8 @@ ${
     farmCacheGuard.deploymentPage = true;
   }
   ${
-    farmIslandsMode
-      ? `// Islands mode: a form or client component posting a server action to this page.
+    farmIslandsMode || farmRendererActions
+      ? `// A form or client component posting a server action to this page.
   if (matchedRoute && request.method === "POST") {
     const actionResponse = await _runWithMiddlewareData(middlewareData || {}, () =>
       _runWithMiddlewareContext(middlewareContext || {}, () =>
@@ -11410,7 +12842,10 @@ ${
         : "matchedRoute"
     };
     emitFarmEvent({ type: "route.matched", pathname, route: route.pattern, params });
-    
+    // A shell started before the page reads its data: revalidatePath() during the render
+    // leaves the stored shell stale (see FarmDataCache.startWriteAsync).
+    let pprShellWrite = null;
+
     try {
       ${
         farmIslandsMode
@@ -11440,7 +12875,7 @@ ${
         ? getPPRShellBypassReason(request, middlewareData, middlewareContext)
         : undefined;
       let pprCanCache = pprConfig.enabled && !pprBypassReason;
-      const pprCacheKey = pprCanCache
+      let pprCacheKey = pprCanCache
         ? getPPRShellCacheKey(
             url,
             farmLocaleResolution?.locale,
@@ -11456,8 +12891,18 @@ ${
           emitFarmEvent({ type: "ppr.refresh.start", route: pathname });
         }
       }
+      const cachedPPRShellEntry = pprCacheKey ? await getCachedPPRShell(pprCacheKey) : null;
+      const pprVisitorCookies = Boolean(withoutFarmDeploymentCookie(request.headers.get("cookie")));
+      if (cachedPPRShellEntry && pprVisitorCookies && !cachedPPRShellEntry.cookieIndependent) {
+        // The shell's render read cookies (the theme, an auth helper), so it is what a visitor
+        // without them sees: this visitor's page renders on its own and is not stored.
+        pprCanCache = false;
+        pprCacheKey = null;
+        emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "cookie" });
+        emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "cookie" });
+      }
       if (pprCacheKey) {
-        const cachedPPRShell = await getCachedPPRShell(pprCacheKey);
+        const cachedPPRShell = cachedPPRShellEntry?.html;
         if (cachedPPRShell) {
           emitFarmEvent({ type: "ppr.shell.hit", route: pathname, key: pprCacheKey });
           emitFarmEvent({
@@ -11467,25 +12912,46 @@ ${
             status: 200,
             durationMs: Date.now() - requestStartTime,
           });
-          return rememberFarmBufferedHtml(applyProductionMiddlewareHeaders(farmOwnedHtmlResponse(cachedPPRShell, {
+          const response = rememberFarmBufferedHtml(applyProductionMiddlewareHeaders(farmOwnedHtmlResponse(cachedPPRShell, {
             status: 200,
             headers: {
               "Content-Type": "text/html; charset=utf-8",
-              "x-farm-preload-buffered": getFarmBufferedPreloadMarker(cachedPPRShell),
+              "x-farm-preload-buffered": "1",
               ...(farmFontPreloadHeader ? { "Link": farmFontPreloadHeader } : {}),
               ...getPPRHeaders("hit", pprConfig),
+              // The policy the miss that stored this shell was sent with.
+              ...(getRouteSharedCacheControl(route, true)
+                ? { "Cache-Control": getRouteSharedCacheControl(route, true) }
+                : {}),
+              // A stored shell read no request state, so a visitor's cookies cannot change it, but
+              // the response to a request with credentials stays out of shared caches.
+              ...(hasPrivateFarmRequestHeaders(request, farmLocaleResolution)
+                ? { "Cache-Control": "private, no-store" }
+                : {}),
               // A segment is one navigation's answer, never a CDN entry: some CDNs ignore Vary.
               ...(farmKeptLayouts
                 ? { "Cache-Control": "private, no-store", "Vary": "F-Layouts" }
                 : {}),
             },
           }), middlewareHeaders), cachedPPRShell);
+          farmResponseShells.set(response, cachedPPRShellEntry);
+          return response;
         }
         emitFarmEvent({ type: "ppr.shell.miss", route: pathname, key: pprCacheKey });
+        if (request.method.toUpperCase() !== "HEAD") {
+          pprShellWrite = await pprShellCache.startWriteAsync({
+            // revalidatePath() takes the route path ("/pricing"), as the docs show, while the
+            // shell answers the public one ("/console/fr/pricing"): either clears it.
+            paths: [...new Set([pathname, getFarmRoutePathname(pathname)])],
+            tags: ["ppr"],
+            revalidate: pprConfig.revalidate ?? false,
+          });
+        }
       }
 
       // Reads from here on belong to the page render, not to middleware.
       const requestReadsBeforeRender = _getRequestReadCount();
+      const requestCookieReadsBeforeRender = _getRequestCookieReadCount();
       // A swr or cache route rule stores this page by URL for every visitor. Nitro hands Farm the
       // request without its cookies, Authorization, or any header the rule does not key on, so a
       // render that reads nothing of the request is that shared page, whatever its route config.
@@ -11775,18 +13241,18 @@ ${
             // outer request handler exactly like sync render errors.
             if (typeof PageComponent === "function" && PageComponent.constructor.name === "AsyncFunction") {
               const result = await PageComponent(pageProps);
-              if (React.isValidElement(result)) {
-                pageElement = result;
-              } else {
-                pageElement = React.createElement("div", null, String(result));
-              }
+              // Anything else (text, a number, null) renders as the renderer renders a child,
+              // as in development.
+              pageElement = React.isValidElement(result)
+                ? result
+                : React.createElement(React.Fragment, null, result);
             } else {
               // Sync component - create element directly
               pageElement = React.createElement(PageComponent, pageProps);
             }
 
             if (route.shouldHydrate && !shouldHydrateLayout) {
-              pageElement = wrapFarmRouteClientGraph(pageElement);
+              pageElement = wrapFarmRouteClientGraph(wrapFarmIslandIntegrationProviders(pageElement));
             } else if (shouldHydrateLayout && !route.shouldHydrate) {
               pageElement = route.serverTree
                 ? await renderFarmRouteServerTree(
@@ -11811,6 +13277,7 @@ ${
               pageElement,
             );
 
+            ${isReactRenderer(config.renderer) ? "if (route.shouldHydrate && !shouldHydrateLayout) pageElement = markPagePosition(React, pageElement);" : ""}
             // Wrap with layouts (from innermost to outermost)
             // Layouts are sorted by depth (root first), so we process in reverse
             let wrappedElement = pageElement;
@@ -11846,7 +13313,9 @@ ${
                     },
                     slot.hydrates
                       ? wrapFarmRouteClientGraph(
-                          React.createElement(slot.module.default, slot.props),
+                          wrapFarmIslandIntegrationProviders(
+                            React.createElement(slot.module.default, slot.props),
+                          ),
                         )
                       : React.createElement(slot.module.default, slot.props),
                   );
@@ -11866,19 +13335,13 @@ ${
                       params,
                       ...slotProps,
                     });
-                wrappedElement = React.createElement(
-                  "div",
-                  {
-                    "data-farm-layout-boundary": "true",
-                    "data-farm-layout-pattern": layout.pattern,
-                    // A layout chain that hydrates is drawn by React in the browser
-                    // (document-layout-client.ts), without a key; it renders whole anyway.
-                    "data-farm-layout-key":
-                      farmLayoutKeyOf && !shouldHydrateLayout
-                        ? farmLayoutKeyOf(layout.pattern, params)
-                        : undefined,
-                    style: { display: "contents" },
-                  },
+                // A layout chain that hydrates renders whole anyway: it has no key.
+                wrappedElement = createFarmLayoutBoundary(
+                  React,
+                  layout.pattern,
+                  farmLayoutKeyOf && !shouldHydrateLayout
+                    ? farmLayoutKeyOf(layout.pattern, params)
+                    : undefined,
                   wrappedElement,
                 );
               }
@@ -11888,6 +13351,7 @@ ${
             wrappedElement = wrapFarmRouteClientGraph(wrappedElement);
           }
 
+          ${isReactRenderer(config.renderer) ? "if (route.shouldHydrate && !shouldHydrateLayout) wrappedElement = markLayoutPosition(React, wrappedElement);" : ""}
           wrappedElement = wrapWithFarmIntegrationProviders(wrappedElement);
           return renderFarmElement(ReactDOMServer, wrappedElement, route.pattern, farmFlushToken);
         };
@@ -11984,6 +13448,16 @@ ${
           emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "request-read" });
           emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "request-read" });
         }
+        // An auth helper or integration client read this visitor's cookies: the shell a later
+        // visitor gets must come from one without them.
+        const renderReadCookies = () =>
+          _getRequestCookieReadCount() !== requestCookieReadsBeforeRender;
+        if (shouldCachePPRShell && pprVisitorCookies && renderReadCookies()) {
+          shouldCachePPRShell = false;
+          pprCanCache = false;
+          emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "cookie" });
+          emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "cookie" });
+        }
 
         const renderedMetadata = renderMetadataHead(mergedMetadata, { pathname, jsonLd: ${JSON.stringify(config.agent?.jsonLd ?? false)} });
         const title = renderedMetadata.title;
@@ -12003,7 +13477,32 @@ ${
           hasConfiguredRouteContext ||
           middlewareData?.size ||
           middlewareContext?.size
-        );
+        );${
+          farmStaticPagesBuild
+            ? `
+        // experimental.staticPages: the build prerenders a page that sets no rendering mode (any
+        // prerendered page without static config is one) and writes it only if this render read
+        // nothing of the request. Otherwise it answers why, in a type only the build reads.
+        if (farmStaticPagesPrerendering && !resolveRouteRenderingView(route).ssg) {
+          const farmStaticPageRefusal = pageStatus >= 400
+            ? "it answered " + pageStatus
+            : renderReadRequest
+              ? "the render read the request's headers or cookies"
+              : renderReadCookies()
+                ? "the render read cookies through a helper, such as an auth or api client"
+                : middlewareData?.size || middlewareContext?.size
+                  ? "middleware passed it data"
+                  : hasConfiguredRouteContext
+                    ? "the app defines a route context"
+                    : "";
+          if (farmStaticPageRefusal) {
+            return new Response(farmStaticPageRefusal, {
+              headers: { "Content-Type": ${JSON.stringify(FARM_STATIC_PAGE_REFUSAL_TYPE)} },
+            });
+          }
+        }`
+            : ""
+        }
         if (farmRouteRuleCached && (renderedPage.stream || hasRequestScopedRender)) {
           // The route rule's cache refuses a private page: say why it renders on every request.
           emitFarmEvent({
@@ -12067,6 +13566,25 @@ ${
         // Set once the whole document is rendered: whether it starts with the boot entry, which
         // preloads nothing.
         let farmBootsClient = false;
+        // A document something hydrates over holds the clicks and submits made before it hydrates,
+        // for the client entry to replay, as development does. One that starts with the boot entry
+        // holds its own.
+        const farmHydratesRoot = route.shouldHydrate || shouldHydrateLayout;
+        const farmHoldsInteractions =
+          farmHydratesRoot || renderedRouteSlots.some(function(slot) { return slot.hydrates; });
+        const renderFarmPreHydrationHoldScript = function() {
+          return farmHoldsInteractions && !farmBootsClient
+            ? stampFarmCspNonce(createPreHydrationClickQueueScript()) + '\\n'
+            : '';
+        };
+        // A client navigation swaps this document in without running its scripts. A route a
+        // shared cache stores renders the same for every request.
+        const farmNavigationRequest = ${
+          farmIslandsMode
+            ? `!farmSharedCacheableRoute &&
+          (request.headers.has("f-stream") || request.headers.has("f-render"))`
+            : "false"
+        };
         // A layout's own <html> document with Farm's head assets merged in and the #root the client
         // hydrates opening its body: the whole document, or a streamed one's opening.
         const composeFarmFullDocument = function(markup) {
@@ -12076,8 +13594,8 @@ ${
           );
           composed = composed
             // Inject CSS link after opening head tag or first meta tag
-            .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  <link rel="stylesheet" href="/__farm_client_css_href__">' + (farmBootsClient ? "" : renderFarmClientModulePreloads(composed, route.clientModule)); })
-            .replace(/<\\/head>/i, () => renderFarmRendererHydrationScript() + '\\n</head>')
+            .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet() + (farmBootsClient ? "" : renderFarmClientModulePreloads(composed, route.clientModule, farmNavigationRequest, farmHydratesRoot)); })
+            .replace(/<\\/head>/i, () => renderFarmRendererHydrationScript() + '\\n' + renderFarmPreHydrationHoldScript() + '</head>')
             // Explicit metadata wins over renderer and layout titles. Without
             // explicit metadata, a renderer title wins over the layout title.
             .replace(/<head([^>]*)>([\\s\\S]*?)<\\/head>/i, (match, attrs, headContent) => {
@@ -12131,7 +13649,8 @@ ${
             return '  ' + renderFarmClientBootstrapScript(
               pageProps.__farmCanonicalPath,
               farmDeferredData.data.slots,
-              farmDeferredData.data.page
+              farmDeferredData.data.page,
+              routePathname
             ) + '\\n' +
               '  ' + renderFarmClientEntryScript(early) + '\\n';
           };
@@ -12148,9 +13667,10 @@ ${
             (hasFavicon ? '' : '  <link rel="icon" href="data:,">\\n') +
             (suppressDefaultTitle ? '' : '  <title>' + title + '</title>') + metaTags +
             (rendererHead ? '\\n  ' + rendererHead : '') + '\\n' +
-            '  <link rel="stylesheet" href="/__farm_client_css_href__">\\n' +
-            '  <link rel="modulepreload" href="/__farm_client_js_src__">' + renderFarmClientModulePreloads(null, route.clientModule) + '\\n' +
+            '  ' + renderFarmClientStylesheet() + '\\n' +
+            '  <link rel="modulepreload" href="/__farm_client_js_src__">' + renderFarmClientModulePreloads(null, route.clientModule, false, farmHydratesRoot) + '\\n' +
             renderFarmRendererHydrationScript() + '\\n' +
+            renderFarmPreHydrationHoldScript() +
             '</head>\\n<body>\\n' + farmEarlyClientScripts + '  <div id="root">';
           const streamClientScripts = farmEarlyClientScripts ? '' : farmClientScripts();
           const streamSuffix = function() {
@@ -12262,7 +13782,6 @@ ${
           }
         }
         // A route that hydrates as one root starts with the boot entry only when that root waits.
-        const farmHydratesRoot = route.shouldHydrate || shouldHydrateLayout;
         farmBootsClient = farmDocumentBootsClient(
           html,
           (farmHydratesRoot && !route.rootStrategy) || Boolean(pprCacheKey),
@@ -12271,7 +13790,10 @@ ${
         const farmEntryScript = farmBootsClient
           ? renderFarmClientBootScript(
               farmHydratesRoot ? (shouldHydrateLayout ? "root" : "__farm_page__") : "",
-              route.rootStrategy
+              route.rootStrategy,
+              html,
+              route.clientModule,
+              farmNavigationRequest
             )
           : renderFarmClientEntryScript();
 
@@ -12288,7 +13810,8 @@ ${
               () => '  ' + renderFarmClientBootstrapScript(
                 pageProps.__farmCanonicalPath,
                 farmDeferredData.data.slots,
-                farmDeferredData.data.page
+                farmDeferredData.data.page,
+                routePathname
               ) + renderFarmDeferredDataScript(farmDeferredData.records) + '\\n' +
                 '  ' + farmEntryScript + '\\n</body>',
             );
@@ -12301,12 +13824,12 @@ ${
   \${viewportTags}
   \${hasFavicon ? "" : '<link rel="icon" href="data:,">'}
   \${suppressDefaultTitle ? "" : "<title>" + title + "</title>"}\${metaTags}\${rendererHead ? "\\n  " + rendererHead : ""}
-  <link rel="stylesheet" href="/__farm_client_css_href__">\${farmBootsClient ? "" : renderFarmClientModulePreloads(html, route.clientModule)}
+  \${renderFarmClientStylesheet()}\${farmBootsClient ? "" : renderFarmClientModulePreloads(html, route.clientModule, farmNavigationRequest, farmHydratesRoot)}
   \${renderFarmRendererHydrationScript()}
-</head>
+\${renderFarmPreHydrationHoldScript()}</head>
 <body>
   <div id="root">\${html}</div>
-  \${renderFarmClientBootstrapScript(pageProps.__farmCanonicalPath, farmDeferredData.data.slots, farmDeferredData.data.page)}\${renderFarmDeferredDataScript(farmDeferredData.records)}
+  \${renderFarmClientBootstrapScript(pageProps.__farmCanonicalPath, farmDeferredData.data.slots, farmDeferredData.data.page, routePathname)}\${renderFarmDeferredDataScript(farmDeferredData.records)}
   \${farmEntryScript}
 </body>
 </html>\`;
@@ -12331,23 +13854,24 @@ ${
           pprCacheKey &&
           request.method.toUpperCase() !== "HEAD"
         ) {
-          await pprShellCache.setAsync(
-            pprCacheKey,
-            { html: fullHtml },
-            {
-              // revalidatePath() takes the route path ("/pricing"), as the docs show, while the
-              // shell answers the public one ("/console/fr/pricing"): either clears it.
-              paths: [...new Set([pathname, getFarmRoutePathname(pathname)])],
-              tags: ["ppr"],
-              revalidate: pprConfig.revalidate ?? false,
-            }
-          );
-          emitFarmEvent({
-            type: "ppr.shell.cached",
-            route: pathname,
-            key: pprCacheKey,
-            revalidate: pprConfig.revalidate,
-          });
+          // The theme document above reads the theme cookie too. A render that read cookies
+          // stores what a visitor without them sees, and only from such a visitor.
+          const shellReadCookies = renderReadCookies();
+          if (shellReadCookies && pprVisitorCookies) {
+            emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "cookie" });
+            emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "cookie" });
+          } else {
+            await pprShellWrite?.commit(pprCacheKey, {
+              html: fullHtml,
+              ...(shellReadCookies ? {} : { cookieIndependent: true }),
+            });
+            emitFarmEvent({
+              type: "ppr.shell.cached",
+              route: pathname,
+              key: pprCacheKey,
+              revalidate: pprConfig.revalidate,
+            });
+          }
         }
 
         if (pprBypassReason === "refresh") {
@@ -12375,6 +13899,19 @@ ${
         ), middlewareHeaders), fullHtml);
       }
     } catch (error) {
+      // A Response the page, a layout, or generateMetadata throws answers the request as it is
+      // (a 3xx redirect, a 401 with its WWW-Authenticate), as development sends it.
+      if (error instanceof Response) {
+        emitFarmEvent({
+          type: "render.complete",
+          route: pathname,
+          pathname,
+          status: error.status,
+          durationMs: Date.now() - requestStartTime,
+        });
+        return applyProductionMiddlewareHeaders(error, middlewareHeaders);
+      }
+
       if (isFarmRedirectError(error)) {
         const redirect = getFarmRedirectError(error);
         const redirectUrl =
@@ -12415,6 +13952,8 @@ ${
       emitFarmEvent({ type: "render.error", route: pathname, error });
       console.error("SSR Error:", error);
       return renderFarmErrorResponse(error, routePathname, params);
+    } finally {
+      pprShellWrite?.release();
     }
   }
 
@@ -12458,7 +13997,13 @@ ${
           ...(middlewareData?.size ? { middleware: { data: middlewareData } } : {}),
         });
 
-        const applicableLayouts = getApplicableLayouts(errorRoutePathname, errorDirectory);
+        // The boundary renders inside its own segment's layouts and those above it, never inside a
+        // deeper layout: a layout below the boundary that throws would throw again inside it.
+        const applicableLayouts = getApplicableLayouts(errorRoutePathname, errorDirectory).filter(
+          function(layout) {
+            return routeBoundaryCoversDirectory(layout.pattern, errorBoundaryMatch.route.pattern);
+          }
+        );
         for (let i = applicableLayouts.length - 1; i >= 0; i--) {
           const LayoutComponent = applicableLayouts[i].module.default;
           if (LayoutComponent) {
@@ -12487,7 +14032,7 @@ ${
         };
         const errorDocument = applyFarmThemeDocument(
           applyFarmI18nDocument(
-            createFarmErrorDocument(errorHtml, "Application Error"),
+            createFarmErrorDocument(errorHtml, "Application Error", routePathname),
             pathname,
             getFarmI18nSnapshot(),
             request
@@ -12528,7 +14073,8 @@ ${
       applyFarmI18nDocument(
         createFarmErrorDocument(
           fallbackHtml,
-          errorStatus + " - " + errorStatusText
+          errorStatus + " - " + errorStatusText,
+          routePathname
         ),
         pathname,
         getFarmI18nSnapshot(),
@@ -12614,7 +14160,12 @@ ${
     ), middlewareHeaders);
   }
 
-  try {
+  try {${
+    farmStaticNotFoundBuild
+      ? `
+    const farmNotFoundRequestReads = _getRequestReadCount() + _getRequestCookieReadCount();`
+      : ""
+  }
     // Wrap 404 page with root layout if available
     let notFoundElement = createFarmNotFoundElement(pathname);
     // No page matched, so a layout inside a route group cannot apply.
@@ -12638,8 +14189,20 @@ ${
         hasCustomNotFound ? CustomNotFoundModule : null,
       ),
       { pathname },
-    );
-    
+    );${
+      farmStaticNotFoundBuild
+        ? `
+    // experimental.staticNotFound: Vercel serves this render to every missing URL. A render that
+    // read cookies or headers, here or through an auth helper, belongs to one visitor.
+    if (
+      isFarmStaticNotFoundPrerender(pathname) &&
+      _getRequestReadCount() + _getRequestCookieReadCount() !== farmNotFoundRequestReads
+    ) {
+      return createFarmStaticNotFoundRefusal("the not-found page reads cookies or headers");
+    }`
+        : ""
+    }
+
     // Check if layout provides full HTML document
     const fullDocument = extractFarmFullDocument(html);
     const hasFullDocument = fullDocument !== null;
@@ -12655,11 +14218,11 @@ ${
           "<head" + attrs + ">" +
           headContent.replace(/<title\\b[^>]*>[\\s\\S]*?<\\/title>\\s*/gi, "") +
           "\\n  <title>" + notFoundMetadata.title + "</title>" + notFoundMetadata.tags + "\\n</head>")
-        .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  <link rel="stylesheet" href="/__farm_client_css_href__">' + renderFarmClientModulePreloads(fullDocument); })
+        .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet() + renderFarmClientModulePreloads(fullDocument); })
         .replace(/<\\/head>/i, () => renderFarmRendererHydrationScript() + '\\n</head>')
         .replace(
           /<\\/body>/i,
-          () => '  ' + renderFarmClientBootstrapScript() + '\\n' +
+          () => '  ' + renderFarmClientBootstrapScript(undefined, undefined, undefined, routePathname, true) + '\\n' +
             '  ' + renderFarmClientEntryScript() + '\\n</body>',
         );
       fullHtml = ensureFarmDocumentMeta(fullHtml, notFoundMetadata.viewport);
@@ -12673,13 +14236,13 @@ ${
   <meta charset="UTF-8">
   \${notFoundMetadata.viewport}
   \${notFoundMetadata.hasFavicon ? "" : '<link rel="icon" href="data:,">'}
-  <link rel="stylesheet" href="/__farm_client_css_href__">\${renderFarmClientModulePreloads(html)}
+  \${renderFarmClientStylesheet()}\${renderFarmClientModulePreloads(html)}
   <title>\${notFoundMetadata.title}</title>\${notFoundMetadata.tags}
   \${renderFarmRendererHydrationScript()}
 </head>
 <body>
   <div id="root">\${html}</div>
-  \${renderFarmClientBootstrapScript()}
+  \${renderFarmClientBootstrapScript(undefined, undefined, undefined, routePathname, true)}
   \${renderFarmClientEntryScript()}
 </body>
 </html>\`;
@@ -12708,7 +14271,15 @@ ${
       }
     }), middlewareHeaders), fullHtml);
   } catch (error) {
-    console.error("404 render error:", error);
+    console.error("404 render error:", error);${
+      farmStaticNotFoundBuild
+        ? `
+    // The fallback names this request's path, which a file served at every URL can't.
+    if (isFarmStaticNotFoundPrerender(pathname)) {
+      return createFarmStaticNotFoundRefusal("the not-found page failed to render");
+    }`
+        : ""
+    }
     const fallbackDocument = applyFarmThemeDocument(
       \`<!DOCTYPE html><html><head><title>404</title></head><body><h1>404 - Page Not Found</h1><p>The page \${pathname} doesn't exist.</p><a href="\${escapeFarmHtmlAttribute(applyFarmBasePath("/", farmResolvedRuntimeConfig.basePath))}">Go Home</a></body></html>\`,
       farmThemeConfig,
@@ -12955,9 +14526,10 @@ async function handleFarmFetch(request, context) {${
         );
         // A Nitro cache rule stores the response and strips its Content-Encoding, so a
         // response it caches is sent as it is, with no Vary on an encoding it never saw.
-        return ${hasCompressionRuntime && !hasPluginRuntime ? "context?.routeRuleCache ? response : compressFarmResponse(request, response, getFarmOwnedBufferedHtml(response), farmLazyBufferedHtml.has(response))" : "response"};
+        return ${hasCompressionRuntime && !hasPluginRuntime ? "context?.routeRuleCache ? response : compressFarmResponse(request, response, getFarmOwnedBufferedHtml(response), farmLazyBufferedHtml.has(response), farmResponseShells.get(response))" : "response"};
       }),
     {
+      request,
       onResponseFinished: typeof context?.onResponseFinished === "function"
         ? context.onResponseFinished
         : undefined,
@@ -13152,6 +14724,46 @@ function prerenderWouldChangePageUrl(pathname: string): boolean {
   }
 }
 
+// Code-point order, so the build log reads the same whatever the machine's locale.
+const comparePathnames = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * experimental.staticPages: what the build did with the pages that set no rendering mode.
+ * "enabled" logged each page it kept on the server as it went; "analyze" lists every verdict here.
+ */
+function reportFarmStaticPages(
+  mode: "analyze" | "enabled",
+  candidates: readonly string[],
+  verdicts: ReadonlyMap<string, string | null>,
+  bypasses: ReadonlyArray<{ pathname: string; reason: string }>,
+): void {
+  const written = candidates.filter((pathname) => verdicts.get(pathname) === null);
+  if (mode === "enabled") {
+    if (written.length > 0) {
+      logger.info(
+        `📄 Prerendered ${written.length} page(s) that read no request state (experimental.staticPages)`,
+      );
+    }
+    return;
+  }
+  const kept = [
+    ...bypasses,
+    ...candidates.flatMap((pathname) => {
+      const reason = verdicts.get(pathname);
+      return reason ? [{ pathname, reason }] : [];
+    }),
+  ].sort((a, b) => comparePathnames(a.pathname, b.pathname));
+  written.sort(comparePathnames);
+  const lines = [
+    `experimental.staticPages ("analyze") wrote no files. With "enabled":`,
+    `  ${written.length} page(s) would be written as files${written.length ? ":" : ""}`,
+    ...written.map((pathname) => `    ${pathname}`),
+    `  ${kept.length} page(s) would stay server-handled${kept.length ? ":" : ""}`,
+    ...kept.map(({ pathname, reason }) => `    ${pathname} (${reason})`),
+  ];
+  logger.info(lines.join("\n"));
+}
+
 function getPhysicalPrerenderBypassReason(options: {
   config: ResolvedFarmConfig;
   middlewareRoutes: readonly UniversalMiddlewareRoute[];
@@ -13159,6 +14771,11 @@ function getPhysicalPrerenderBypassReason(options: {
   redirectSources: readonly string[];
   rewriteSources: readonly string[];
   pathname: string;
+  /**
+   * experimental.staticPages: the page sets no rendering mode, which the runtime manifest records
+   * as dynamic, and its build-time render decides instead.
+   */
+  renderingDecidedByBuild?: boolean;
 }): string | undefined {
   const {
     config,
@@ -13167,6 +14784,7 @@ function getPhysicalPrerenderBypassReason(options: {
     redirectSources,
     rewriteSources,
     pathname,
+    renderingDecidedByBuild,
   } = options;
   if (prerenderWouldChangePageUrl(pathname)) return "an escaped character in its URL";
   if (config.i18n.enabled) return "request-sensitive i18n";
@@ -13182,7 +14800,9 @@ function getPhysicalPrerenderBypassReason(options: {
   if (farmServerRuntimePluginsMayHandlePath(config, pathname)) return "server runtime plugin";
 
   const manifestEntry = getManifestPageEntry(routeRuntimeManifest, pathname);
-  if (manifestEntry?.rendering === "dynamic") return "dynamic runtime manifest";
+  if (manifestEntry?.rendering === "dynamic" && !renderingDecidedByBuild) {
+    return "dynamic runtime manifest";
+  }
   if (
     manifestEntry &&
     (manifestEntry.runtime !== "auto" ||
@@ -13204,6 +14824,235 @@ function getPhysicalPrerenderBypassReason(options: {
   }
 
   return undefined;
+}
+
+type FarmStaticNotFoundPlan = { input: FarmVercelStaticNotFoundInput } | { reason: string };
+
+function normalizeStaticNotFoundPath(pathname: string): string {
+  const normalized = pathname.startsWith("/") ? pathname : `/${pathname}`;
+  return normalized.replace(/\/+$/, "") || "/";
+}
+
+// A path no app route uses: anything that meets it may answer any path.
+const FARM_STATIC_NOT_FOUND_PROBE = "/__farm-static-not-found-probe__/0";
+
+/**
+ * experimental.staticNotFound: every path Farm's server could answer on Vercel, so the route
+ * table sends those to it and serves the built not-found page to the rest, or why the build
+ * can't list them. Each check errs toward the server: a path left off the list would turn a
+ * working URL into a 404, where an extra one only costs a function invocation. Paths a Nitro
+ * module or plugin adds as handlers are checked after Nitro is set up
+ * (`getFarmStaticNotFoundHandlerSources`).
+ */
+async function resolveFarmStaticNotFoundPlan(options: {
+  config: ResolvedFarmConfig;
+  root: string;
+  preset: string;
+  routeManager: RouteManager;
+  /** The paths of the API routes the server matches, file and `routes.ts` ones alike. */
+  apiRoutePaths: Iterable<string>;
+  routeRuntimeManifest: FarmRouteRuntimeManifest;
+  middlewareRoutes: readonly UniversalMiddlewareRoute[];
+  redirectSources: readonly string[];
+  rewriteSources: readonly string[];
+}): Promise<FarmStaticNotFoundPlan | null> {
+  const { config, routeManager } = options;
+  if (config.experimental?.staticNotFound !== true) return null;
+  if (options.preset !== "vercel") {
+    return { reason: `it applies to the vercel target, not "${options.preset}"` };
+  }
+  if (isFarmRendererDisabled(config.renderer)) {
+    return { reason: "the app sets `renderer: false`, so a missing URL gets a JSON 404" };
+  }
+  if (config.i18n.enabled) return { reason: "i18n may redirect any path to a locale" };
+
+  const routePatterns = new Set<string>();
+  // Farm's own endpoints, the default MCP server, AI catalog and agent files, the docs API
+  // (always below /api), and API routes in both their spellings.
+  const prefixPatterns = new Set<string>([
+    "/api",
+    resolveFarmAPIServerBasePath(config.api),
+    "/_farm",
+    "/__farm",
+    "/.well-known",
+    "/mcp",
+  ]);
+  const paths = new Set<string>([
+    "/robots.txt",
+    "/sitemap.xml",
+    "/llms.txt",
+    "/llms-full.txt",
+    config.images.path,
+  ]);
+  const matcherSources = new Set<string>();
+  const addMatcherSource = (source: string, owner: string): string | null => {
+    if (getFarmMatcherSourceAlternative(source) === null) {
+      return `${owner} \`${source}\` may match any path`;
+    }
+    matcherSources.add(source);
+    return null;
+  };
+  const addMatchers = (matcher: unknown, owner: string): string | null => {
+    const matchers = matcher === undefined ? [] : Array.isArray(matcher) ? matcher : [matcher];
+    if (matchers.length === 0) return `${owner} has no \`matcher\`, so it runs for every path`;
+    for (const entry of matchers) {
+      if (typeof entry !== "string") {
+        return `${owner} has a function or regular-expression \`matcher\``;
+      }
+      const refusal = addMatcherSource(entry, `${owner}'s matcher`);
+      if (refusal) return refusal;
+    }
+    return null;
+  };
+
+  for (const entry of options.routeRuntimeManifest.routes) {
+    // API routes are below the API prefixes; a route rule answers no path of its own.
+    if (entry.kind !== "page" && entry.kind !== "metadata") continue;
+    if (/^\/\[\[?\.\.\./.test(entry.pattern)) {
+      return { reason: `the page \`${entry.pattern}\` answers every path` };
+    }
+    routePatterns.add(entry.pattern);
+  }
+  for (const image of routeManager.getMetadataImages().values()) {
+    routePatterns.add(`${image.pattern === "/" ? "" : image.pattern}/${image.fileName}`);
+  }
+  // File API routes are below the API prefixes, but routes.ts may give one any path.
+  const apiPrefixes = [...prefixPatterns].map(normalizeStaticNotFoundPath);
+  for (const routePath of options.apiRoutePaths) {
+    const pathname = normalizeStaticNotFoundPath(routePath);
+    if (apiPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
+      continue;
+    }
+    if (/^\/\[\[?\.\.\./.test(pathname)) {
+      return { reason: `the API route \`${routePath}\` answers every path` };
+    }
+    routePatterns.add(pathname);
+  }
+
+  for (const plugin of config.plugins || []) {
+    if (getFarmIntegrationPluginServerRuntime(plugin) === false) continue;
+    // Its endpoints live under /__farm/.
+    if (plugin.name === FARM_MOBILE_SESSION_PLUGIN) continue;
+    if (farmPluginMayAffectRuntimePath(plugin, FARM_STATIC_NOT_FOUND_PROBE)) {
+      return { reason: `the server plugin "${plugin.name}" may answer any path` };
+    }
+    for (const endpoint of plugin.runtime?.endpoints ?? []) {
+      paths.add(
+        normalizeFarmPluginRuntimeEndpointPath(
+          endpoint.path,
+          `Farm plugin "${plugin.name}" runtime endpoint`,
+        ),
+      );
+    }
+  }
+
+  if (hasFarmMiddlewareConfig(config.middleware)) {
+    const entries = (
+      Array.isArray(config.middleware) ? config.middleware : [config.middleware]
+    ) as Array<{ matcher?: unknown }>;
+    for (const entry of entries) {
+      const refusal = addMatchers(entry.matcher, "middleware in the config");
+      if (refusal) return { reason: refusal };
+    }
+  }
+  for (const route of options.middlewareRoutes) {
+    if (normalizeStaticNotFoundPath(route.path) !== "/") {
+      prefixPatterns.add(route.path);
+      continue;
+    }
+    const fileConfig = route.config ?? (await readMiddlewareFileConfig(route.filePath));
+    if (!fileConfig || fileConfig === "unknown") {
+      return {
+        reason:
+          "middleware.ts at the app root has no literal `config.matcher`, so it runs for every path",
+      };
+    }
+    const refusal = addMatchers(fileConfig.matcher, "middleware.ts at the app root");
+    if (refusal) return { reason: refusal };
+  }
+
+  for (const [key, integration] of Object.entries(config.integrations || {})) {
+    if (!isFarmIntegration(integration)) continue;
+    for (const entry of integration.middleware ?? []) {
+      const refusal = addMatchers(entry.matcher, `the "${key}" integration's middleware`);
+      if (refusal) return { reason: refusal };
+    }
+    for (const route of integration.routes ?? []) {
+      const refusal = addMatcherSource(route.path, `the "${key}" integration's route`);
+      if (refusal) return { reason: refusal };
+    }
+  }
+
+  for (const source of options.redirectSources) {
+    const refusal = addMatcherSource(source, "the redirect source");
+    if (refusal) return { reason: refusal };
+  }
+  for (const source of options.rewriteSources) {
+    const refusal = addMatcherSource(source, "the rewrite source");
+    if (refusal) return { reason: refusal };
+  }
+
+  if (config.docs?.enabled) {
+    for (const docsRoot of getFarmDocsRoots(config.docs)) {
+      const entry = normalizeStaticNotFoundPath(docsRoot.entry);
+      if (entry === "/") return { reason: "the docs entry is `/`, so docs answer every path" };
+      prefixPatterns.add(entry);
+    }
+    // Farm's own docs runtime answers only below its entry, below /api/docs, and the agent
+    // files already listed. An adapter's runtime lists what it answers.
+    if (hasFarmDocsRuntimeAdapter(config.docs)) {
+      const adapterRoutes = await listFarmDocsAdapterRoutes(config.docs, {
+        root: options.root,
+        srcDir: config.srcDir,
+      });
+      if (!adapterRoutes) {
+        return {
+          reason: `the docs adapter ${JSON.stringify(config.docs.adapter.id)} does not list the paths it answers; upgrade it`,
+        };
+      }
+      for (const pathname of adapterRoutes.paths) paths.add(pathname);
+      for (const prefix of adapterRoutes.prefixes) {
+        if (normalizeStaticNotFoundPath(prefix) === "/") {
+          return {
+            reason: `the docs adapter ${JSON.stringify(config.docs.adapter.id)} answers every path`,
+          };
+        }
+        prefixPatterns.add(prefix);
+      }
+    }
+  }
+
+  if (config.server.health.enabled) {
+    paths.add(config.server.health.livenessPath);
+    paths.add(config.server.health.readinessPath);
+  }
+  if (config.openapi.enabled) {
+    if (config.openapi.route) paths.add(config.openapi.route);
+    if (config.openapi.specRoute) paths.add(config.openapi.specRoute);
+  }
+  if (config.workflows.route) prefixPatterns.add(config.workflows.route);
+
+  // A single file can't give each URL its own path.
+  const notFoundPath = resolveFarmNotFoundComponentPath(
+    config,
+    getFarmAppDirectories(config),
+    routeManager.getRendererNotFoundPath(),
+  );
+  if (notFoundPath && /\bpathname\b/.test(readFileSync(notFoundPath, "utf8"))) {
+    return {
+      reason: `the not-found page (${path.relative(options.root, notFoundPath)}) reads \`pathname\`, which a file served at every URL cannot give each one`,
+    };
+  }
+
+  return {
+    input: {
+      basePath: config.basePath,
+      routePatterns: [...routePatterns],
+      prefixPatterns: [...prefixPatterns],
+      paths: [...paths],
+      matcherSources: [...matcherSources],
+    },
+  };
 }
 
 /**
@@ -13235,12 +15084,6 @@ async function getFarmDocsPrerenderPages(
       );
     }
     return pages;
-  }
-  if (!isReactRenderer(config.renderer)) {
-    logger.warn(
-      `The docs adapter ${JSON.stringify(config.docs.adapter.id)} renders with React; docs.prerender keeps its pages rendering on request with the "${config.renderer.name}" renderer.`,
-    );
-    return [];
   }
   const pages = await listFarmDocsAdapterPages(config.docs, { root, srcDir: config.srcDir });
   if (!pages) {
@@ -13274,7 +15117,7 @@ async function listFarmDocsAnalyticsPages(
     return await listFarmDocsPagePaths(config.docs, {
       root,
       srcDir: config.srcDir,
-      adapter: isReactRenderer(config.renderer) && hasFarmDocsRuntimeAdapter(config.docs),
+      adapter: hasFarmDocsRuntimeAdapter(config.docs),
     });
   } catch (error) {
     logger.warn(
@@ -13301,6 +15144,17 @@ function hasFarmNitroCacheRouteRule(routeRules: ResolvedFarmConfig["routeRules"]
   });
 }
 
+/** The lowercased header names any of the app's routeRules sets, which keep applying over Farm's. */
+function getFarmRouteRuleHeaderNames(routeRules: ResolvedFarmConfig["routeRules"]): string[] {
+  const names = new Set<string>();
+  for (const rule of Object.values(routeRules || {})) {
+    const headers = (rule as { headers?: unknown } | undefined)?.headers;
+    if (!headers || typeof headers !== "object") continue;
+    for (const name of Object.keys(headers)) names.add(name.toLowerCase());
+  }
+  return [...names].sort();
+}
+
 async function buildNitroUniversal(
   config: ResolvedFarmConfig,
   routeManager: RouteManager,
@@ -13316,6 +15170,7 @@ async function buildNitroUniversal(
   configuredHeaderRoutes: UniversalConfiguredHeaderRoute[],
   nitroBuilderResultPromise: Promise<PromiseSettledResult<FarmNitroBuilder>>,
   pluginManager?: PluginManager,
+  markdownPrecompiledPages?: Promise<Map<string, string>>,
 ) {
   // Nitro is only needed while producing the deployment artifact. Keeping the
   // import lazy prevents this build-only dependency from leaking into an
@@ -13356,13 +15211,18 @@ async function buildNitroUniversal(
   const ssrExternalsArePackaged = [...ssrExternalPackages].every((packageName) =>
     copiedRuntimePackages.has(packageName),
   );
-  const isPrebuiltSSRCandidate = preset === "node-server" && ssrExternalsArePackaged;
+  const isPrebuiltSSRCandidate = PREBUILT_SSR_PRESETS.has(preset) && ssrExternalsArePackaged;
 
   logger.info(`📦 Nitro output directory: ${outputDir}`);
   logger.info(`📦 SSR entry file: ${ssrEntryFile}`);
   logger.info(`📦 Preset: ${preset}`);
 
-  const ssgCollectionPromise = routeManager.collectSSGPages();
+  const staticPagesMode = isFarmRendererDisabled(config.renderer)
+    ? "off"
+    : resolveFarmStaticPagesMode(config.experimental?.staticPages);
+  const ssgCollectionPromise = routeManager.collectSSGPages(
+    staticPagesMode === "off" ? {} : { staticCandidates: true },
+  );
   const middlewareRoutesPromise = discoverMiddlewareRoutes(getFarmAppDirectories(config));
   // Resolved config callbacks close over already-loaded arrays, so this does
   // not re-run user discovery or fetch mutable external configuration.
@@ -13371,7 +15231,7 @@ async function buildNitroUniversal(
   const farmWorkflows = await prepareFarmWorkflowsForNitro(config);
   const farmCron = await prepareFarmCronForNitro(config);
   const [
-    { ssg: ssgPages },
+    { ssg: ssgPages, staticCandidates: staticPageCandidates = [] },
     middlewareRoutes,
     [configuredRedirects, configuredRewrites],
     docsPrerenderPages,
@@ -13391,7 +15251,7 @@ async function buildNitroUniversal(
   // Each middleware file's own literal `config.matcher`: a page none of them can match still
   // prerenders.
   const middlewareRoutesWithConfig =
-    ssgPages.length > 0 || docsPrerenderPages.length > 0
+    ssgPages.length > 0 || docsPrerenderPages.length > 0 || staticPageCandidates.length > 0
       ? await Promise.all(
           middlewareRoutes.map(async (route) => ({
             ...route,
@@ -13463,6 +15323,56 @@ async function buildNitroUniversal(
   for (const skipped of skippedPrerenderRoutes) {
     logger.info(`↪ Keeping SSG route ${skipped.pathname} server-handled (${skipped.reason})`);
   }
+  // experimental.staticPages: pages that set no rendering mode join the prerender list when no
+  // middleware, redirect, rewrite or runtime control applies to their path. Their build-time
+  // render then decides (see the prerender:generate hook). Any middleware counts, edge
+  // middleware included: the page asked for nothing, so the build doesn't guess.
+  const staticPageCandidatePaths: string[] = [];
+  const staticPageBypasses: Array<{ pathname: string; reason: string }> = [];
+  for (const page of staticPageCandidates) {
+    if (prerenderRoutes.includes(page.urlPath)) continue;
+    const reason = getPhysicalPrerenderBypassReason({
+      config,
+      middlewareRoutes: middlewareRoutesWithConfig,
+      routeRuntimeManifest,
+      redirectSources,
+      rewriteSources,
+      pathname: page.urlPath,
+      renderingDecidedByBuild: true,
+    });
+    if (reason) {
+      staticPageBypasses.push({ pathname: page.urlPath, reason });
+      continue;
+    }
+    addPrerenderRoute(page.urlPath);
+    staticPageCandidatePaths.push(page.urlPath);
+  }
+  if (staticPagesMode === "enabled") {
+    for (const bypass of staticPageBypasses) {
+      logger.info(`↪ Keeping ${bypass.pathname} server-handled (${bypass.reason})`);
+    }
+  }
+  const staticNotFoundPlan = await resolveFarmStaticNotFoundPlan({
+    config,
+    root,
+    preset,
+    routeManager,
+    apiRoutePaths: apiRouteManager.getRoutes().keys(),
+    routeRuntimeManifest,
+    middlewareRoutes,
+    redirectSources,
+    rewriteSources,
+  });
+  if (staticNotFoundPlan && "reason" in staticNotFoundPlan) {
+    logger.info(
+      `↪ Keeping missing URLs server-handled: experimental.staticNotFound is off because ${staticNotFoundPlan.reason}`,
+    );
+  }
+  // The build's request for the not-found page Vercel serves to missing URLs.
+  const staticNotFoundPrerenderPath =
+    staticNotFoundPlan && "input" in staticNotFoundPlan
+      ? applyFarmBasePath(FARM_STATIC_NOT_FOUND_PATH, config.basePath)
+      : null;
   if (farmWorkflows.workflows.length > 0) {
     logger.info(`⏱️  Found ${farmWorkflows.workflows.length} Farm workflow task(s)`);
   }
@@ -13479,7 +15389,15 @@ async function buildNitroUniversal(
     );
   }
 
-  const scheduledTasks = mergeScheduledTasks(farmWorkflows.scheduledTasks, farmCron.scheduledTasks);
+  const portableScheduledTasks = mergeScheduledTasks(
+    farmWorkflows.scheduledTasks,
+    farmCron.scheduledTasks,
+  );
+  // Cloudflare sends the trigger's own schedule as controller.cron, written in its day-of-week
+  // numbering (see toFarmCronCloudflareSchedule), so the tasks are keyed the same way.
+  const scheduledTasks = preset.startsWith("cloudflare")
+    ? toFarmCronCloudflareScheduledTasks(portableScheduledTasks)
+    : portableScheduledTasks;
   const cloudflareCronConfig =
     farmCron.provider === "host" ? createFarmCronCloudflareConfig(farmCron.jobs) : undefined;
 
@@ -13488,17 +15406,28 @@ async function buildNitroUniversal(
   // content hash of the bytes browsers will actually receive. Substituting in
   // memory, before any consumer, covers the disk write below as well as the
   // prebuilt-SSR copies and prerendering that reuse this bundle directly.
-  const [clientCssHref, clientJsSrc, clientBootSrc, docsModulePreloads, clientModulePreloads] =
-    await Promise.all([
-      resolveHashedClientCssHref(clientOutputDir),
-      resolveHashedClientJsSrc(clientOutputDir),
-      resolveClientBootSrc(clientOutputDir),
-      readFarmDocsModulePreloads(path.join(root, distDir)),
-      readFarmClientModulePreloads(path.join(root, distDir)),
-    ]);
+  const [
+    clientCssHref,
+    clientJsSrc,
+    clientBootSrc,
+    docsModulePreloads,
+    clientModulePreloads,
+    clientRouteTable,
+  ] = await Promise.all([
+    resolveHashedClientCssHref(clientOutputDir),
+    resolveHashedClientJsSrc(clientOutputDir),
+    resolveClientBootSrc(clientOutputDir),
+    readFarmDocsModulePreloads(path.join(root, distDir)),
+    readFarmClientModulePreloads(path.join(root, distDir)),
+    readFarmClientRouteTable(path.join(root, distDir)),
+  ]);
   let nativeStylesheets: Record<string, string> | undefined;
   const encodedDocsModulePreloads = encodeFarmDocsModulePreloads(docsModulePreloads);
   const encodedClientModulePreloads = encodeFarmClientModulePreloads(clientModulePreloads);
+  const encodedClientRouteTable = encodeFarmBuildJSONPlaceholder(clientRouteTable);
+  const encodedClientStylesheet = encodeFarmBuildJSONPlaceholder(
+    await resolveClientStylesheetLinkHref(clientOutputDir, clientCssHref),
+  );
   const encodedMobileShellClient = shouldBuildFarmMobileClient(config)
     ? encodeFarmMobileShellClient(
         await finalizeFarmMobileClient({
@@ -13528,8 +15457,18 @@ async function buildNitroUniversal(
         .split(FARM_CLIENT_MODULE_PRELOADS_PLACEHOLDER)
         .join(encodedClientModulePreloads);
     }
+    if (output.code.includes(FARM_CLIENT_ROUTE_TABLE_PLACEHOLDER)) {
+      output.code = output.code
+        .split(FARM_CLIENT_ROUTE_TABLE_PLACEHOLDER)
+        .join(encodedClientRouteTable);
+    }
     // split/join rather than replaceAll: the package's lib target predates
     // ES2021, and a fixed token needs no regex escaping either way.
+    if (output.code.includes(FARM_CLIENT_STYLESHEET_PLACEHOLDER)) {
+      output.code = output.code
+        .split(FARM_CLIENT_STYLESHEET_PLACEHOLDER)
+        .join(encodedClientStylesheet);
+    }
     if (output.code.includes(FARM_CLIENT_CSS_HREF_PLACEHOLDER)) {
       output.code = output.code.split(FARM_CLIENT_CSS_HREF_PLACEHOLDER).join(clientCssHref);
     }
@@ -13575,13 +15514,15 @@ async function buildNitroUniversal(
   const nodeAdapterModule =
     preset === "node-server" ? resolveNitroRuntimeDependency(root, "srvx/node") : null;
   const hasNitroCacheRouteRules = hasFarmNitroCacheRouteRule(config.routeRules);
+  const hasPrerenderedPages = prerenderRoutes.length > 0;
+  const usesNitroResponseHook = hasNitroCacheRouteRules || hasPrerenderedPages;
 
   const nitroEntryCode = `
 // Farm.js Nitro Entry
 // This file adapts Farm's Web fetch handler to Nitro's event handler contract.
 
 import { useNitroHooks } from '#nitro/runtime/app'
-import handler, { farmProductionLifecycle, createFarmNodeRequestAbortSignal${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
+import handler, { farmPrepareNativeRoutes, farmProductionLifecycle, createFarmNodeRequestAbortSignal${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
     nodeAdapterModule
       ? `
 import { FastResponse } from ${JSON.stringify(nodeAdapterModule)}
@@ -13590,7 +15531,7 @@ useFarmNodePageResponse(FastResponse)`
       : ""
   }
 
-export { farmProductionLifecycle }
+export { farmPrepareNativeRoutes, farmProductionLifecycle }
 
 let farmCloseHookRegistered = false
 function registerFarmCloseHook() {
@@ -13601,13 +15542,59 @@ function registerFarmCloseHook() {
   )
 }
 ${
-  hasNitroCacheRouteRules
+  usesNitroResponseHook
     ? `
+const FARM_PRIVATE_CACHE_DIRECTIVE = /(?:^|,)\\s*(?:private|no-store)\\s*(?:[,=]|$)/i
+`
+    : ""
+}${
+    hasPrerenderedPages
+      ? `
+// A prerendered page's route rule holds its static file's headers, and H3 sets them on
+// whatever the server answers at that URL after Farm answered: a Markdown request by
+// Accept, or the URL's other trailing-slash spelling. Farm's answer keeps its own headers,
+// so a CDN caches its Markdown as it does for a page that renders on request. Headers an
+// app's routeRules set still apply, and so does the file's private policy.
+const FARM_ROUTE_RULE_HEADERS = new Set(${JSON.stringify(getFarmRouteRuleHeaderNames(config.routeRules))})
+const farmPrerenderedPageHeadersKey = Symbol.for('farm.prerenderedPageHeaders')
+let farmPrerenderedPageHookRegistered = false
+function keepFarmPrerenderedPageHeaders(event, response) {
+  const ruleHeaders = event.context?.routeRules?.headers
+  if (!ruleHeaders || !event.context) return
+  const own = []
+  for (const name of Object.keys(ruleHeaders)) {
+    const key = name.toLowerCase()
+    if (FARM_ROUTE_RULE_HEADERS.has(key)) continue
+    if (key === 'cache-control' && FARM_PRIVATE_CACHE_DIRECTIVE.test(String(ruleHeaders[name]))) continue
+    own.push([key, response.headers.get(key)])
+  }
+  if (own.length === 0) return
+  if (!farmPrerenderedPageHookRegistered) {
+    farmPrerenderedPageHookRegistered = true
+    useNitroHooks().hook('response', (response, responseEvent) => {
+      const headers = responseEvent.context?.[farmPrerenderedPageHeadersKey]
+      if (!headers) return
+      try {
+        for (const [key, value] of headers) {
+          if (value === null) response.headers.delete(key)
+          else if (response.headers.get(key) !== value) response.headers.set(key, value)
+        }
+      } catch {
+        // Immutable headers belong to a response Nitro passed through untouched.
+      }
+    })
+  }
+  event.context[farmPrerenderedPageHeadersKey] = own
+}
+`
+      : ""
+  }${
+    hasNitroCacheRouteRules
+      ? `
 // A swr route rule caches through Nitro, which writes its own public Cache-Control on
 // the event after Farm answered, and a headers route rule sets its headers there too. H3
 // lets those replace the response's. A response middleware let through keeps Farm's
 // private policy and no CDN cache header, so no CDN serves it to others.
-const FARM_PRIVATE_CACHE_DIRECTIVE = /(?:^|,)\\s*(?:private|no-store)\\s*(?:[,=]|$)/i
 const FARM_CDN_CACHE_CONTROL_HEADERS = [
   'cdn-cache-control',
   'vercel-cdn-cache-control',
@@ -13635,8 +15622,8 @@ function keepFarmPrivateCacheControl(event, cacheControl) {
   if (event.context) event.context[farmPrivateCacheControlKey] = cacheControl
 }
 `
-    : ""
-}
+      : ""
+  }
 function mergeVaryHeaders(target, source) {
   const values = new Set(
     [target.get('Vary'), source]
@@ -13654,7 +15641,9 @@ function createResponseFinishedHook(event) {
   if (!nodeResponse || typeof nodeResponse.once !== 'function') return undefined
 
   return (callback) => {
-    if (nodeResponse.writableEnded || nodeResponse.writableFinished) {
+    // Node emits neither event again for a response that already ended, or whose client
+    // disconnected (destroyed): its 'close' fired while the handler was still running.
+    if (nodeResponse.writableEnded || nodeResponse.writableFinished || nodeResponse.destroyed) {
       queueMicrotask(callback)
       return
     }
@@ -13760,6 +15749,11 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
   if (farmVary) {
     const nitroHeaders = event.res.headers
     if (nitroHeaders.has('Vary')) mergeVaryHeaders(nitroHeaders, farmVary)
+  }${
+    hasPrerenderedPages
+      ? `
+  if (event.context?.routeRules?.prerender) keepFarmPrerenderedPageHeaders(event, response)`
+      : ""
   }${
     hasNitroCacheRouteRules
       ? `
@@ -13887,7 +15881,7 @@ function toFarmNodeResponse(request, response) {
     varyFarmNitroCacheRules(routeRulesToNitroRouteRules(config.routeRules), [
       ...(config.md.enabled ? ["accept"] : []),
       ...(shouldBuildFarmMobileClient(config) ? ["x-farm-shell"] : []),
-      ...(resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands"
+      ...(resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands"
         ? ["f-layouts"]
         : []),
     ]),
@@ -13924,6 +15918,12 @@ function toFarmNodeResponse(request, response) {
     }),
   );
 
+  // The client output is final here: the hashed stylesheet copy and the farm-client.js shim are
+  // its last writes, so each brotli copy is of the bytes the server sends.
+  if (preset === "node-server" || preset === "bun") {
+    await writeFarmClientBrotliAssets(clientOutputDir);
+  }
+
   // Content-hashed client files never change, so they are cached for a year. Vercel gets the same
   // policy from the immutable route postProcessVercelOutput writes, which replaces Nitro's routes.
   const immutableAssets = isVercel
@@ -13946,8 +15946,8 @@ function toFarmNodeResponse(request, response) {
     ...(farmNodeServerEntryPath ? { entry: farmNodeServerEntryPath } : {}),
     ...(farmBunServerEntryPath ? { entry: farmBunServerEntryPath } : {}),
     ...(farmNetlifyEntryPath ? { entry: farmNetlifyEntryPath } : {}),
-    // The response hook that keeps a private Cache-Control under a swr or headers rule (nitro-entry).
-    ...(hasNitroCacheRouteRules ? { features: { runtimeHooks: true } } : {}),
+    // The response hooks that keep Farm's headers under a route rule's (nitro-entry).
+    ...(usesNitroResponseHook ? { features: { runtimeHooks: true } } : {}),
     rootDir: root,
     // Farm registers every handler, task, and plugin explicitly. Scanning the
     // project root would bundle an app's own `middleware/`, `api/`, `routes/`,
@@ -13962,18 +15962,21 @@ function toFarmNodeResponse(request, response) {
     // Nitro gives the root directory no Cache-Control on any preset (it falls through to the
     // app), so public files keep revalidating; the hashed directories carry their own maxAge.
     publicAssets: [{ dir: clientOutputDir, baseURL: "/" }, ...immutableAssets.publicAssets],
-    // A self-hosted Node server sends static files itself, so precompress them
-    // with gzip and let Nitro serve that by Accept-Encoding. Brotli at Nitro's
-    // fixed top quality cost a docs app ~20 s of build CPU for a small further
-    // saving. Serverless and edge targets sit behind a CDN that compresses.
-    ...(preset === "node-server" ? { compressPublicAssets: { gzip: true } } : {}),
+    // A self-hosted Node or Bun server sends static files itself, so precompress
+    // them with gzip and let Nitro serve that by Accept-Encoding. Brotli at Nitro's
+    // fixed top quality on every file cost a docs app ~20 s of build CPU, so only
+    // client scripts and stylesheets get a brotli copy (writeFarmClientBrotliAssets).
+    // Serverless and edge targets sit behind a CDN that compresses.
+    ...(preset === "node-server" || preset === "bun"
+      ? { compressPublicAssets: { gzip: true } }
+      : {}),
     // Nitro gzips every server output file at level 9, node_modules included, to
     // print sizes after the build. A self-hosted server is never shipped compressed,
     // so list plain sizes; zipped serverless and edge bundles keep the gzip column.
     ...(preset === "node-server" || preset === "bun"
       ? { logging: { compressedSizes: false } }
       : {}),
-    ...(prerenderRoutes.length > 0
+    ...(prerenderRoutes.length > 0 || staticNotFoundPrerenderPath
       ? {
           prerender: {
             crawlLinks: false,
@@ -13982,7 +15985,20 @@ function toFarmNodeResponse(request, response) {
             // answered independently, as by the production server, so keeping several
             // in flight overlaps the worker's rendering with this thread's per-route work.
             concurrency: Math.min(os.availableParallelism(), 8),
-            routes: prerenderRoutes.map(toPrerenderPublicPath),
+            workers: resolveFarmPrerenderWorkers(
+              prerenderRoutes.length + (staticNotFoundPrerenderPath ? 1 : 0),
+            ),
+            routes: [
+              ...prerenderRoutes.map(toPrerenderPublicPath),
+              ...(staticNotFoundPrerenderPath ? [staticNotFoundPrerenderPath] : []),
+            ],
+            // Cloudflare's asset server answers a directory index (about/index.html) at the
+            // trailing-slash URL and redirects the other spelling to it, so a page is written as
+            // about.html unless trailingSlash asks for the slash, as Nitro's Netlify and Vercel
+            // presets already write it.
+            ...(preset.startsWith("cloudflare")
+              ? { autoSubfolderIndex: config.trailingSlash === true }
+              : {}),
           },
         }
       : {}),
@@ -14030,6 +16046,9 @@ function toFarmNodeResponse(request, response) {
       // Exact user rules must retain their runtime settings without replacing
       // the headers and prerender marker generated for a safe physical page.
       ...prerenderNitroRouteRules,
+      ...(staticNotFoundPrerenderPath
+        ? { [staticNotFoundPrerenderPath]: { prerender: true } }
+        : {}),
     },
     rollupConfig: {
       external: nitroRollupExternal,
@@ -14059,7 +16078,7 @@ function toFarmNodeResponse(request, response) {
     nitroConfig = await pluginManager.runHookSerial("beforeNitroBuild", nitroConfig);
   }
 
-  const expectedServerDir = path.join(outputDir, "server");
+  const expectedServerDir = runtimeServerOutputDir;
   const customRollupKeys = Object.keys(nitroConfig.rollupConfig || {}).filter(
     (key) => key !== "external" && key !== "plugins",
   );
@@ -14092,13 +16111,15 @@ function toFarmNodeResponse(request, response) {
     );
   const canReusePrebuiltSSR =
     isPrebuiltSSRCandidate &&
-    nitroConfig.preset === "node-server" &&
+    PREBUILT_SSR_PRESETS.has(nitroConfig.preset ?? "") &&
     nitroBuildIsFarms &&
     path.resolve(nitroConfig.output?.serverDir || "") === path.resolve(expectedServerDir);
   // The prerenderer's temporary server always runs in Node, here, whatever the deploy target, so
   // it can import the prebuilt SSR bundle instead of Nitro bundling the SSR graph again for it.
   const prerenderReusesPrebuiltSSR =
-    prerenderRoutes.length > 0 && ssrExternalsArePackaged && nitroBuildIsFarms;
+    (prerenderRoutes.length > 0 || staticNotFoundPrerenderPath !== null) &&
+    ssrExternalsArePackaged &&
+    nitroBuildIsFarms;
   const selectRolldownBuilder =
     canReusePrebuiltSSR && requestedBuilder === undefined && (await canUseRolldownBuilder());
   if (selectRolldownBuilder) nitroConfig.builder = "rolldown";
@@ -14123,20 +16144,29 @@ function toFarmNodeResponse(request, response) {
   const ssrRollupPlugin = canReusePrebuiltSSR
     ? prebuiltSSRPlugin
     : createServerReadSSRAssetsPlugin(ssrBundle, ssrOutputDir);
-  if (ssrRollupPlugin) {
-    const configuredRollupPlugins = nitroConfig.rollupConfig?.plugins;
-    nitroConfig.rollupConfig = {
-      ...nitroConfig.rollupConfig,
-      plugins: [
-        ...(Array.isArray(configuredRollupPlugins)
-          ? configuredRollupPlugins
-          : configuredRollupPlugins
-            ? [configuredRollupPlugins]
-            : []),
-        ssrRollupPlugin,
-      ],
-    };
-  }
+  const configuredRollupPlugins = nitroConfig.rollupConfig?.plugins;
+  nitroConfig.rollupConfig = {
+    ...nitroConfig.rollupConfig,
+    plugins: [
+      ...(Array.isArray(configuredRollupPlugins)
+        ? configuredRollupPlugins
+        : configuredRollupPlugins
+          ? [configuredRollupPlugins]
+          : []),
+      ...(ssrRollupPlugin ? [ssrRollupPlugin] : []),
+      // Added after the checks above: it changes no SSR output, only how public files answer
+      // `Range` and how a prerendered page's other slash spelling redirects. Nitro's static
+      // handler answers both spellings, and a route rule cannot redirect one of them: Nitro's
+      // router matches the rule at the canonical URL too, which loops on h3 before 2.0.8.
+      // Platform presets serve their own static files and redirects.
+      createNitroStaticRangePlugin(
+        resolveNitroPackageEntry(root),
+        isVercel || preset.startsWith("cloudflare") || preset.startsWith("netlify")
+          ? []
+          : prerenderRoutes.map(toPrerenderPublicPath),
+      ),
+    ],
+  };
 
   nitroConfig.minify = useFarmServerMinifier ? false : shouldMinify;
 
@@ -14167,14 +16197,44 @@ function toFarmNodeResponse(request, response) {
   // other server-handled page has, so each request gets the page's own response.
   const prerenderPagePaths = new Set(prerenderRoutes.map(toPrerenderPublicPath));
   let skippedNonHtmlPrerenderRoute = false;
-  nitroInstance.hooks.hook("prerender:generate", (route) => {
-    if (route.error || !prerenderPagePaths.has(route.route)) return;
-    if (route.contentType?.toLowerCase().includes("html")) return;
+  const keepPrerenderRouteServerHandled = (route: { route: string; skip?: boolean }) => {
     route.skip = true;
     skippedNonHtmlPrerenderRoute = true;
     const configuredRule = configuredNitroRouteRules[route.route];
     if (configuredRule) nitroInstance.options.routeRules[route.route] = configuredRule;
     else delete nitroInstance.options.routeRules[route.route];
+  };
+  // experimental.staticPages: a candidate is written only if its render read no request state.
+  // Any other answer, a failed render included, keeps it server-handled without failing the
+  // build: the page asked for nothing. "analyze" keeps every candidate on the server and reports.
+  const staticPageCandidatePublicPaths = new Map(
+    staticPageCandidatePaths.map((pathname) => [toPrerenderPublicPath(pathname), pathname]),
+  );
+  const staticPageVerdicts = new Map<string, string | null>();
+  if (staticPageCandidatePublicPaths.size > 0) {
+    nitroInstance.hooks.hook("prerender:generate", (route) => {
+      const pathname = staticPageCandidatePublicPaths.get(route.route);
+      if (pathname === undefined) return;
+      const refusal = getFarmStaticPageRefusal(route);
+      staticPageVerdicts.set(pathname, refusal);
+      if (route.error) {
+        route.error = undefined;
+        if (staticPagesMode === "enabled") {
+          logger.warn(
+            `↪ Keeping ${pathname} server-handled: ${refusal}. Fix the page, or export ` +
+              `\`dynamic = "force-dynamic"\` to render it on each request.`,
+          );
+        }
+      } else if (refusal && staticPagesMode === "enabled") {
+        logger.info(`↪ Keeping ${pathname} server-handled (${refusal})`);
+      }
+      if (refusal || staticPagesMode === "analyze") keepPrerenderRouteServerHandled(route);
+    });
+  }
+  nitroInstance.hooks.hook("prerender:generate", (route) => {
+    if (route.error || route.skip || !prerenderPagePaths.has(route.route)) return;
+    if (route.contentType?.toLowerCase().includes("html")) return;
+    keepPrerenderRouteServerHandled(route);
     logger.info(`↪ Keeping SSG route ${route.route} server-handled (it does not render HTML)`);
   });
   nitroInstance.hooks.hook("prerender:done", () => {
@@ -14229,6 +16289,27 @@ function toFarmNodeResponse(request, response) {
       nitroInstance.routing.sync();
     });
   }
+  // experimental.staticNotFound: the not-found page must answer its own URL with status 404 and
+  // HTML, rendered as for any visitor. Registered after the Markdown and CSP hooks, so the file
+  // already carries its CSP hashes. Any other answer keeps missing URLs on the server.
+  let staticNotFoundWritten = false;
+  let staticNotFoundRefusal: string | null = null;
+  if (staticNotFoundPrerenderPath) {
+    nitroInstance.hooks.hook("prerender:generate", (route) => {
+      if (route.route !== staticNotFoundPrerenderPath) return;
+      const status = route.error?.status ?? 200;
+      const contentType = route.contentType?.toLowerCase() ?? "";
+      route.error = undefined;
+      if (status === 404 && contentType.includes("text/html")) {
+        staticNotFoundWritten = true;
+        return;
+      }
+      route.skip = true;
+      staticNotFoundRefusal = contentType.includes(FARM_STATIC_NOT_FOUND_REFUSAL_TYPE)
+        ? route.contents || "the not-found page can't be served as a file"
+        : `the build's request for the not-found page answered ${status} instead of 404`;
+    });
+  }
   if (farmNodeServerEntryPath || farmBunServerEntryPath || farmNetlifyEntryPath) {
     // The custom entry is only for the final Node or Bun server or Netlify function.
     // Nitro derives its prerenderer config from this config, so remove the
@@ -14256,15 +16337,18 @@ function toFarmNodeResponse(request, response) {
             ? [configuredPlugins]
             : []),
         createPrerenderRuntimeResolverPlugin(config.root),
+        ...(markdownPrecompiledPages
+          ? [createPrerenderMarkdownPagesPlugin(markdownPrecompiledPages)]
+          : []),
       ];
     });
   });
   await nitroBuilder.prepare(nitroInstance);
   await nitroBuilder.copyPublicAssets(nitroInstance);
-  if (prerenderReusesPrebuiltSSR && !canReusePrebuiltSSR) {
-    // The final build bundles the SSR graph for its target; only the temporary server imports
-    // the prebuilt bundle. Build that server in Nitro's own prerender directory rather than the
-    // target's server directory, which the final build does not empty, so none of it ships.
+  if (prerenderReusesPrebuiltSSR && (!canReusePrebuiltSSR || preset !== "node-server")) {
+    // Build the temporary server in Nitro's own prerender directory rather than the target's
+    // server directory, which the final build does not empty, so none of it ships in a Vercel
+    // function. A node-server output that reuses the bundle keeps its existing path.
     nitroInstance.hooks.hook("prerender:config", (prerendererConfig) => {
       const configuredPlugins = prerendererConfig.rollupConfig?.plugins;
       const plugins = Array.isArray(configuredPlugins)
@@ -14312,6 +16396,18 @@ function toFarmNodeResponse(request, response) {
       });
     });
   }
+  if (isVercel && docsPrerenderPages.some((pathname) => prerenderRoutes.includes(pathname))) {
+    // The deployed function reads docs content, and its pages' "Last updated" dates, from the
+    // copy bundled beside it. Give the temporary server the same copy, so a prerendered page
+    // shows the date the function would, not the time the build checked the file out.
+    nitroInstance.hooks.hook("prerender:init", (prerenderer) => {
+      prerenderer.hooks.hook("compiled", async () => {
+        await copyFarmDocsContentForVercel(config, root, prerenderer.options.output.serverDir, fs, {
+          log: false,
+        });
+      });
+    });
+  }
   nitroInstance.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
     nameCodeSplittingGroups(rollupConfig);
   });
@@ -14343,8 +16439,17 @@ function toFarmNodeResponse(request, response) {
       }
     });
   }
-  if (prerenderRoutes.length > 0) {
-    logger.info(`📄 Pre-rendering ${prerenderRoutes.length} SSG page(s)`);
+  if (prerenderRoutes.length > 0 || staticNotFoundPrerenderPath) {
+    const ssgPageCount = prerenderRoutes.length - staticPageCandidatePaths.length;
+    if (ssgPageCount > 0) {
+      logger.info(`📄 Pre-rendering ${ssgPageCount} SSG page(s)`);
+    }
+    if (staticPageCandidatePaths.length > 0) {
+      logger.info(
+        `📄 Rendering ${staticPageCandidatePaths.length} page(s) that set no rendering mode ` +
+          `(experimental.staticPages: "${staticPagesMode}")`,
+      );
+    }
     // Nitro's prerender worker copies this environment, so built-in analytics
     // doesn't report the build's own page requests as traffic.
     const previousPrerender = process.env[FARM_PRERENDER_ENV];
@@ -14355,6 +16460,14 @@ function toFarmNodeResponse(request, response) {
       if (previousPrerender === undefined) delete process.env[FARM_PRERENDER_ENV];
       else process.env[FARM_PRERENDER_ENV] = previousPrerender;
     }
+  }
+  if (staticPagesMode !== "off") {
+    reportFarmStaticPages(
+      staticPagesMode,
+      staticPageCandidatePaths,
+      staticPageVerdicts,
+      staticPageBypasses,
+    );
   }
   const sharpRuntimeStagePromise =
     imageRuntime === "node"
@@ -14407,7 +16520,7 @@ function toFarmNodeResponse(request, response) {
     prebuiltSSRFilesResult.value
       ? writeSSRBundleFiles(
           prebuiltSSRFilesResult.value,
-          path.join(outputDir, "server", FARM_SSR_OUTPUT_DIR),
+          path.join(expectedServerDir, FARM_SSR_OUTPUT_DIR),
           fs,
         )
       : Promise.resolve(),
@@ -14419,7 +16532,7 @@ function toFarmNodeResponse(request, response) {
   if (failedCopy) throw failedCopy.reason;
 
   if (canReusePrebuiltSSR) {
-    await registerPrebuiltSSRPackageImport(path.join(outputDir, "server"), ssrEntryFile, fs);
+    await registerPrebuiltSSRPackageImport(expectedServerDir, ssrEntryFile, fs);
     logger.info("⚡ Reused Farm's prebuilt SSR bundle for the Node output");
   }
   if (useRolldownBuilder) {
@@ -14445,7 +16558,50 @@ function toFarmNodeResponse(request, response) {
       preset,
       distDir,
       outputDir,
+      serverDir: path.resolve(nitroInstance.options.output.serverDir),
     });
+  }
+
+  let staticNotFoundRoutes: FarmVercelRoute[] | undefined;
+  if (staticNotFoundPlan && "input" in staticNotFoundPlan && staticNotFoundPrerenderPath) {
+    const toHandlerKey = (handler: string) => toPosixPath(path.resolve(root, handler));
+    const handlerSources = getFarmStaticNotFoundHandlerSources(
+      nitroInstance.options.handlers.map((handler) => ({
+        route: handler.route,
+        handler: toHandlerKey(handler.handler),
+      })),
+      new Set(
+        [nitroEntryPath, farmWorkflows.handlerPath]
+          .filter((handler): handler is string => Boolean(handler))
+          .map(toHandlerKey),
+      ),
+    );
+    if (!handlerSources) {
+      staticNotFoundRefusal = "a Nitro handler that a plugin or module adds may answer any path";
+    } else if (staticNotFoundWritten) {
+      staticNotFoundRoutes = createFarmVercelStaticNotFoundRoutes({
+        ...staticNotFoundPlan.input,
+        matcherSources: [...staticNotFoundPlan.input.matcherSources, ...handlerSources],
+      });
+      // The file's CSP hashes, which a route rule keyed to its own URL would not send at the
+      // missing URLs it is served to.
+      const fileHeaders = nitroInstance.options.routeRules[staticNotFoundPrerenderPath]?.headers;
+      const cspHeaders = Object.fromEntries(
+        Object.entries(fileHeaders || {}).filter(([name]) =>
+          name.toLowerCase().startsWith("content-security-policy"),
+        ),
+      );
+      const notFoundRoute = staticNotFoundRoutes[staticNotFoundRoutes.length - 1];
+      if (notFoundRoute && Object.keys(cspHeaders).length > 0) notFoundRoute.headers = cspHeaders;
+      logger.info("📄 Serving the not-found page as a file to missing URLs");
+    }
+    if (!staticNotFoundRoutes) {
+      logger.info(
+        `↪ Keeping missing URLs server-handled: experimental.staticNotFound is off because ${
+          staticNotFoundRefusal ?? "the build did not write the not-found page"
+        }`,
+      );
+    }
   }
 
   // Post-process for Vercel Build Output API v3
@@ -14464,11 +16620,32 @@ function toFarmNodeResponse(request, response) {
         middlewareRoutes: edgeMiddlewareRoutes,
         guardedPages: edgeGuardedPrerenderRoutes,
       },
-      prerenderRoutes.map(toPrerenderPublicPath),
+      // A candidate page the build kept on the server has no file to redirect to or negotiate.
+      prerenderRoutes
+        .filter(
+          (pathname) =>
+            !staticPageVerdicts.has(pathname) ||
+            (staticPagesMode === "enabled" && staticPageVerdicts.get(pathname) === null),
+        )
+        .map(toPrerenderPublicPath),
+      staticNotFoundRoutes,
     );
   }
 
   logger.success(`✅ Nitro build completed with preset: ${preset}`);
+}
+
+/**
+ * Worker threads Nitro renders `routeCount` prerendered routes in. With one, a large site
+ * renders on a single core while this thread mostly waits. A page renders from its request
+ * alone, as on the production server, so routes can be split across workers. Each worker loads
+ * the server bundle before its first route and keeps its own copy in memory, so a worker is
+ * added only per 50 routes, one core stays free for this thread, which writes every page, and
+ * the count stops at four. Nitro reads `prerender.workers` through this repository's patch
+ * until it ships upstream; a Nitro without it ignores the key.
+ */
+export function resolveFarmPrerenderWorkers(routeCount: number): number {
+  return Math.max(1, Math.min(4, os.availableParallelism() - 1, Math.ceil(routeCount / 50)));
 }
 
 /**
@@ -14598,7 +16775,13 @@ export async function installFarmCompileCacheLauncher(
   return true;
 }
 
-async function registerPrebuiltSSRPackageImport(
+/**
+ * Point `#farm-ssr-entry` at the prebuilt SSR entry in the server's package.json. Its chunks are
+ * ES modules in `.js` files, so a package.json without a `type` (Nitro writes one for traced
+ * dependencies) is marked `module`: otherwise Node parses the entry as CommonJS first, fails,
+ * parses it again as an ES module, and warns on every start.
+ */
+export async function registerPrebuiltSSRPackageImport(
   serverDir: string,
   ssrEntryFile: string,
   fs: typeof import("fs/promises"),
@@ -14615,6 +16798,7 @@ async function registerPrebuiltSSRPackageImport(
     packageJSON.imports && typeof packageJSON.imports === "object" ? packageJSON.imports : {};
   const outputEntry = `${FARM_SSR_OUTPUT_DIR}/${ssrEntryFile}`.replace(/\\/g, "/");
 
+  packageJSON.type ??= "module";
   packageJSON.imports = {
     ...existingImports,
     [FARM_SSR_PACKAGE_IMPORT]: `./${outputEntry}`,
@@ -14627,7 +16811,9 @@ async function registerPrebuiltSSRPackageImport(
  * Move a file or directory, falling back to copy-and-remove when rename is
  * not permitted. On Windows, fs.rename fails with EPERM/EACCES when another
  * process (antivirus, indexing, a running dev server) holds a handle on the
- * directory, and with EXDEV across drives; a copy is slower but succeeds.
+ * directory, and with EXDEV across drives; a copy is slower but succeeds. A
+ * non-empty destination directory fails with ENOTEMPTY or, on Linux, EEXIST,
+ * and the copy merges into it.
  */
 export async function moveVercelOutputPath(
   src: string,
@@ -14639,7 +16825,13 @@ export async function moveVercelOutputPath(
     return;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code;
-    if (code !== "EPERM" && code !== "EACCES" && code !== "EXDEV" && code !== "ENOTEMPTY") {
+    if (
+      code !== "EPERM" &&
+      code !== "EACCES" &&
+      code !== "EXDEV" &&
+      code !== "ENOTEMPTY" &&
+      code !== "EEXIST"
+    ) {
       throw error;
     }
   }
@@ -14668,6 +16860,8 @@ async function postProcessVercelOutput(
   },
   /** The URLs pages were prerendered at, in the configured trailing-slash spelling. */
   prerenderedPages: readonly string[],
+  /** experimental.staticNotFound: replaces the route that sends every other URL to the server. */
+  notFoundRoutes?: FarmVercelRoute[],
 ) {
   const serverDir = path.join(outputDir, "server");
   const functionsDir = path.join(outputDir, "functions");
@@ -14739,6 +16933,8 @@ async function postProcessVercelOutput(
         ? createFarmVercelEdgeMiddlewareRoutes(edgeMiddleware.guardedPages, config.basePath)
         : [],
     canonicalSlashRoutes: createFarmVercelCanonicalSlashRoutes(prerenderedPages),
+    markdownRoutes: createFarmVercelMarkdownRoutes(prerenderedPages),
+    notFoundRoutes,
   });
 
   const vercelConfigWithWorkflowCrons = applyFarmWorkflowVercelCrons(
@@ -14752,11 +16948,16 @@ async function postProcessVercelOutput(
   logger.info("✅ Post-processed Vercel output for Build Output API v3");
 }
 
+/**
+ * Copies each docs root's content, with its "Last updated" manifest, beside a server entry.
+ * `log: false` keeps a second copy in the same build from repeating its messages.
+ */
 async function copyFarmDocsContentForVercel(
   config: ResolvedFarmConfig,
   root: string,
   nitroFuncDir: string,
   fs: typeof import("fs/promises"),
+  options: { log?: boolean } = {},
 ) {
   if (!config.docs?.enabled) return;
   // Nitro v3 emits the SSR entry at the function root. Its docs lookup searches
@@ -14768,14 +16969,19 @@ async function copyFarmDocsContentForVercel(
     config.srcDir,
     path.join(nitroFuncDir, "farm-docs-content"),
     fs,
+    options,
   );
+  const bundledRootPaths = getFarmDocsBundledRootPaths(config.docs, root, config.srcDir);
   for (const [index, docsRoot] of extraRoots.entries()) {
+    const bundledRootDir = path.join(nitroFuncDir, "farm-docs-roots", String(index));
+    await fs.rm(bundledRootDir, { recursive: true, force: true });
     await copyFarmDocsRootContent(
       docsRoot,
       root,
       config.srcDir,
-      path.join(nitroFuncDir, "farm-docs-roots", String(index)),
+      path.join(bundledRootDir, ...bundledRootPaths[index]!.split("/")),
       fs,
+      options,
     );
   }
 }
@@ -14786,6 +16992,7 @@ async function copyFarmDocsRootContent(
   srcDir: string | undefined,
   bundledContentDir: string,
   fs: typeof import("fs/promises"),
+  { log = true }: { log?: boolean } = {},
 ) {
   const docsContentDir = resolveBuildDocsContentDir(docs, root, srcDir);
   if (!docsContentDir) return;
@@ -14794,7 +17001,7 @@ async function copyFarmDocsRootContent(
     fallback: "now",
   });
   const undatedPages = lastModifiedManifest.unknown?.length ?? 0;
-  if (undatedPages > 0) {
+  if (log && undatedPages > 0) {
     logger.warn(
       `${undatedPages} docs page(s) were last changed before this shallow clone's Git history, so they show no "Last updated" date. Build from a full clone (git fetch --unshallow) or set lastModified in the page's frontmatter.`,
     );
@@ -14812,7 +17019,9 @@ async function copyFarmDocsRootContent(
     `${JSON.stringify(lastModifiedManifest, null, 2)}\n`,
   );
 
-  logger.info(`📚 Bundled docs content for Vercel: ${path.relative(root, docsContentDir)}`);
+  if (log) {
+    logger.info(`📚 Bundled docs content for Vercel: ${path.relative(root, docsContentDir)}`);
+  }
 }
 
 interface StagedSharpRuntime {
@@ -15184,6 +17393,13 @@ async function resolveProjectInstalledPackageDir(
 }
 
 /**
+ * Files in `@prisma/client/runtime` that nothing loads at run time. The query engine and compiler
+ * bundles for every database are read only by `prisma generate`, which copies the one a client
+ * needs into the generated client. Source maps and type declarations aren't loaded either.
+ */
+const PRISMA_RUNTIME_GENERATE_ONLY_FILE = /^query_(?:engine|compiler)_bg\.|\.map$|\.d\.m?ts$/;
+
+/**
  * Copy the app's own Prisma client, and the client `prisma generate` wrote beside it, into the
  * Vercel function, where Nitro leaves `@prisma/client` external.
  *
@@ -15209,11 +17425,15 @@ export async function copyPrismaClientForVercel(
   const targetPrismaScopeDir = path.join(targetNodeModules, "@prisma");
   const targetGeneratedDir = path.join(targetNodeModules, ".prisma", "client");
   const targetClientDir = path.join(targetPrismaScopeDir, "client");
+  const runtimeDir = path.join(prismaClientDir, "runtime");
 
   await fs.mkdir(targetPrismaScopeDir, { recursive: true });
   await fs.cp(prismaClientDir, targetClientDir, {
     recursive: true,
     force: true,
+    filter: (source) =>
+      path.dirname(source) !== runtimeDir ||
+      !PRISMA_RUNTIME_GENERATE_ONLY_FILE.test(path.basename(source)),
   });
   await fs.cp(generatedClientDir, targetGeneratedDir, {
     recursive: true,
@@ -15241,7 +17461,8 @@ export { generateNativeMCPPluginSource } from "./native-mcp-source";
  * shares (islx reads `ISLX_ACTIONS_KEY` first, so an app can keep it across deploys). Without it,
  * each serverless instance would make its own key and reject forms another one rendered.
  */
-function islandsActionKeyCode(): string {
+/** The build's key for sealing actions' bound values, set through `runtimeModule`'s islx server. */
+function islandsActionKeyCode(runtimeModule: string): string {
   const key = randomBytes(32).toString("base64url");
-  return `import { setBuildDefaults as __farmIslxBuildDefaults } from "@farm.js/core/internal/islx-server";\n__farmIslxBuildDefaults({ key: ${JSON.stringify(key)} });`;
+  return `import { setBuildDefaults as __farmIslxBuildDefaults } from ${JSON.stringify(runtimeModule)};\n__farmIslxBuildDefaults({ key: ${JSON.stringify(key)} });`;
 }

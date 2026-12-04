@@ -14,7 +14,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseAst } from "rolldown/parseAst";
-import { memoizeInFarmSourceSnapshot, noteFarmSourceRead } from "./utils/source-snapshot";
+import { parseSync } from "rolldown/utils";
+import { FARM_VERSION } from "./version";
+import {
+  farmSourceSnapshotPathKey,
+  hasFarmNodeModulesDirectory,
+  memoizeInFarmSourceSnapshot,
+  noteFarmSourceRead,
+  readFarmPackageManifest,
+} from "./utils/source-snapshot";
 
 type AstNode = Record<string, any>;
 
@@ -51,11 +59,26 @@ function packageNameOf(specifier: string): { name: string; subpath: string } | n
 }
 
 function findPackageDirectory(importer: string, name: string): string | null {
-  for (let current = path.dirname(importer); ; current = path.dirname(current)) {
-    const directory = path.join(current, "node_modules", name);
-    if (fs.existsSync(path.join(directory, "package.json"))) return fs.realpathSync(directory);
-    if (path.dirname(current) === current) return null;
-  }
+  const start = path.dirname(importer);
+  // Every route module that reaches a module asks again for the packages it imports. A package
+  // installed later can fill a miss, so a miss holds for this plan only.
+  return memoizeInFarmSourceSnapshot(
+    "package-directory",
+    `${farmSourceSnapshotPathKey(start)}\0${name}`,
+    () => {
+      for (let current = start; ; current = path.dirname(current)) {
+        const directory = path.join(current, "node_modules", name);
+        if (
+          hasFarmNodeModulesDirectory(current) &&
+          fs.existsSync(path.join(directory, "package.json"))
+        ) {
+          return fs.realpathSync(directory);
+        }
+        if (path.dirname(current) === current) return null;
+      }
+    },
+    (directory) => directory !== null,
+  );
 }
 
 /** Node's conditional export resolution: the first key, in object order, that matches. */
@@ -142,6 +165,12 @@ export function resolveFarmReactServerExport(importer: string, specifier: string
   return resolved;
 }
 
+/** The language Farm's analyses parse `file` as: TypeScript, with JSX outside `.ts` files. */
+function parseLang(file: string): "ts" | "tsx" {
+  const extension = path.extname(file).slice(1);
+  return extension === "ts" || extension === "mts" || extension === "cts" ? "ts" : "tsx";
+}
+
 const parsedModules = new Map<string, { size: number; mtimeMs: number; program: AstNode | null }>();
 
 /** `file` parsed, once per version of it: tracing reads the same package files for every import. */
@@ -158,9 +187,7 @@ function readModule(file: string): AstNode | null {
   let program: AstNode | null = null;
   try {
     const code = fs.readFileSync(file, "utf8");
-    const extension = path.extname(file).slice(1);
-    const lang = extension === "ts" || extension === "mts" || extension === "cts" ? "ts" : "tsx";
-    program = parseAst(code, { lang: lang as "tsx" }) as unknown as AstNode;
+    program = parseAst(code, { lang: parseLang(file) }) as unknown as AstNode;
   } catch {
     program = null;
   }
@@ -204,7 +231,8 @@ export function resolveFarmPackageDefaultEntry(
   const directory = findPackageDirectory(importer, parsed.name);
   if (!directory) return null;
   try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
+    const manifest = readFarmPackageManifest(path.join(directory, "package.json"));
+    if (manifest === null) return null;
     const target =
       pickTarget(exportEntry(manifest.exports, parsed.subpath), conditions) ??
       (!parsed.subpath ? (manifest.module ?? manifest.main ?? "index.js") : parsed.subpath);
@@ -307,7 +335,13 @@ function traceExport(file: string, name: string, depth: number): TracedExport | 
  * packages.
  */
 export function traceFarmExport(file: string, name: string): "client" | "server" | undefined {
-  return traceExport(file, name, 0)?.kind;
+  // Every route that imports a name from a package traces it from the same entry, through an icon
+  // barrel's thousands of export statements.
+  return memoizeInFarmSourceSnapshot(
+    "export-kind",
+    `${farmSourceSnapshotPathKey(file)}\0${name}`,
+    () => traceExport(file, name, 0)?.kind,
+  );
 }
 
 /**
@@ -332,7 +366,7 @@ export function isFarmPackageClientExport(
   // depends on the importer only through the directory it resolves the package from.
   return memoizeInFarmSourceSnapshot(
     "package-client-export",
-    `${path.dirname(importer)}\0${specifier}\0${name}`,
+    `${farmSourceSnapshotPathKey(path.dirname(importer))}\0${specifier}\0${name}`,
     () => {
       const entry = resolveFarmPackageDefaultEntry(importer, specifier);
       return !entry || traceFarmExport(entry, name) !== "server";
@@ -352,13 +386,16 @@ interface PackageImport {
 }
 
 function parseCode(code: string, file: string): AstNode | null {
-  const extension = path.extname(file).slice(1);
-  const lang = extension === "ts" || extension === "mts" || extension === "cts" ? "ts" : "tsx";
-  try {
-    return parseAst(code, { lang: lang as "tsx" }) as unknown as AstNode;
-  } catch {
-    return null;
-  }
+  const lang = parseLang(file);
+  // The scope islands-package-references.ts parses in: a build's transform of a server module
+  // parses it once for both rewrites.
+  return memoizeInFarmSourceSnapshot(`ast:${lang}`, code, () => {
+    try {
+      return parseAst(code, { lang }) as unknown as AstNode;
+    } catch {
+      return null;
+    }
+  });
 }
 
 function namespaceMembers(program: AstNode, local: string): string[] | null {
@@ -626,12 +663,138 @@ function staticImportSources(program: AstNode): string[] {
   return sources;
 }
 
+interface StaticImports {
+  /** What `staticImportSources` returns for the module's program. */
+  sources: string[];
+  /** Whether the module starts with `"use client"` (`isClientModule`). */
+  client: boolean;
+}
+
+// `export {} from "mod"` loads "mod", but the module record has no entry for it. Whitespace and
+// comments may separate the tokens; matching more than that only costs a program.
+const GAP = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n\r\u2028\u2029]*)*`;
+const EMPTY_EXPORT_LIST = new RegExp(String.raw`\bexport${GAP}\{${GAP}\}`);
+
+/**
+ * A module's static imports and its `"use client"` directive, or null when it does not parse, as
+ * `staticImportSources` and `isClientModule` read them from its program. The parser's module record
+ * lists them without building that program, the bulk of a parse; a module whose record cannot
+ * tell (a type-only import or export, an empty export list, a prologue that mentions
+ * "use client") reads them from the program.
+ */
+function scanFarmStaticImports(code: string, lang: "ts" | "tsx"): StaticImports | null {
+  let result: ReturnType<typeof parseSync>;
+  try {
+    // The options `parseAst` passes, so a module parses (or fails to) as it does there.
+    result = parseSync("file.js", code, { lang, preserveParens: false });
+  } catch {
+    return null;
+  }
+  if (result.errors.length > 0) return null;
+  const fromProgram = (): StaticImports => {
+    const program = result.program as unknown as AstNode;
+    return { sources: staticImportSources(program), client: isClientModule(program) };
+  };
+  const statements: Array<{ start: number; source: string }> = [];
+  for (const entry of result.module.staticImports) {
+    // `import type { a }` loads nothing and `import { type a }` loads the module; both are types.
+    if (entry.entries.some((binding) => binding.isType)) return fromProgram();
+    statements.push({ start: entry.start, source: entry.moduleRequest.value });
+  }
+  const imported = new Set(statements.map((statement) => statement.start));
+  for (const entry of result.module.staticExports) {
+    if (entry.entries.some((binding) => binding.isType)) return fromProgram();
+    // `import { a } from "mod"; export { a }` records an export of "mod" at the import statement:
+    // only a request inside an export statement of its own is that statement's `from`.
+    const request = entry.entries[0]?.moduleRequest;
+    if (
+      request &&
+      !imported.has(entry.start) &&
+      request.start >= entry.start &&
+      request.end <= entry.end
+    ) {
+      statements.push({ start: entry.start, source: request.value });
+    }
+  }
+  if (EMPTY_EXPORT_LIST.test(code)) return fromProgram();
+  statements.sort((left, right) => left.start - right.start);
+  // Directives come before every statement: without "use client" before the first import, the
+  // module has none.
+  const prologueEnd = statements[0]?.start ?? code.length;
+  if (code.slice(0, prologueEnd).includes("use client")) return fromProgram();
+  return { sources: statements.map((statement) => statement.source), client: false };
+}
+
+const scannedModules = new Map<
+  string,
+  { size: number; mtimeMs: number; imports: StaticImports | null }
+>();
+
+/** `scanFarmStaticImports` of `file`, once per version of it. */
+function readModuleImports(file: string): StaticImports | null {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    return null;
+  }
+  noteFarmSourceRead(file);
+  const cached = scannedModules.get(file);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.imports;
+  const parsed = parsedModules.get(file);
+  let imports: StaticImports | null;
+  if (parsed && parsed.size === stat.size && parsed.mtimeMs === stat.mtimeMs) {
+    // Another analysis has the program already.
+    imports = parsed.program
+      ? { sources: staticImportSources(parsed.program), client: isClientModule(parsed.program) }
+      : null;
+  } else {
+    let code: string | undefined;
+    try {
+      code = fs.readFileSync(file, "utf8");
+    } catch {
+      code = undefined;
+    }
+    imports = code === undefined ? null : scanFarmStaticImports(code, parseLang(file));
+  }
+  scannedModules.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, imports });
+  return imports;
+}
+
 /** Files already walked without reaching `client-only`. */
 const clientOnlyFreeFiles = new Set<string>();
 
-/** Forgets the walked files (a file changed in development). */
-export function invalidateFarmClientOnlyScan(): void {
+/**
+ * Forgets the walked files (a file changed in development) when the change can alter what one of
+ * them reaches: an edit to a walked file or a package manifest, or a file added or removed, which
+ * an import may resolve to now. A walk keeps every file it reads, so an edit to any other file (a
+ * page, a stylesheet, generated output) leaves their answers as they are. Without a file, forgets
+ * them all.
+ */
+export function invalidateFarmClientOnlyScan(
+  file?: string,
+  event?: "create" | "update" | "delete",
+): void {
+  if (
+    file &&
+    event === "update" &&
+    path.basename(file) !== "package.json" &&
+    !isClientOnlyScanned(file)
+  ) {
+    return;
+  }
   clientOnlyFreeFiles.clear();
+}
+
+function isClientOnlyScanned(file: string): boolean {
+  const resolved = path.resolve(file);
+  if (clientOnlyFreeFiles.has(resolved)) return true;
+  // Walks name packages' files by their real path; the watcher may name one through a link.
+  try {
+    return clientOnlyFreeFiles.has(fs.realpathSync(resolved));
+  } catch {
+    return true;
+  }
 }
 
 /** The build of `specifier` a server module loads. */
@@ -646,18 +809,31 @@ function resolveServerEntry(importer: string, specifier: string): string | null 
   );
 }
 
-function walkToClientOnly(file: string, seen: Set<string>): string[] | null {
+/**
+ * `resolved` holds the files the imports seen so far resolve to, by importing directory and source:
+ * an icon library's every icon module imports the same factory.
+ */
+function walkToClientOnly(
+  file: string,
+  seen: Set<string>,
+  resolved: Map<string, string | null>,
+): string[] | null {
   if (seen.has(file) || clientOnlyFreeFiles.has(file)) return null;
   seen.add(file);
-  const program = readModule(file);
+  const imports = readModuleImports(file);
   // `"use client"` is the boundary: what it imports is client code.
-  if (!program || isClientModule(program)) return null;
-  for (const source of staticImportSources(program)) {
+  if (!imports || imports.client) return null;
+  for (const source of imports.sources) {
     if (source === CLIENT_ONLY_PACKAGE) return [file];
-    const child = source.startsWith(".")
-      ? resolveRelative(file, source)
-      : resolveServerEntry(file, source);
-    const chain = child && walkToClientOnly(child, seen);
+    const key = `${path.dirname(file)}\0${source}`;
+    let child = resolved.get(key);
+    if (child === undefined) {
+      child = source.startsWith(".")
+        ? resolveRelative(file, source)
+        : resolveServerEntry(file, source);
+      resolved.set(key, child);
+    }
+    const chain = child && walkToClientOnly(child, seen, resolved);
     if (chain) return [file, ...chain];
   }
   return null;
@@ -673,13 +849,15 @@ export function findFarmClientOnlyImport(
   file: string,
 ): { specifier: string; chain: string[] } | null {
   if (!code.includes("import") && !code.includes("export")) return null;
-  const program = parseCode(code, file);
-  if (!program) return null;
-  for (const specifier of staticImportSources(program)) {
+  const imports = scanFarmStaticImports(code, parseLang(file));
+  if (!imports) return null;
+  // Within one check, each import resolves once from each directory.
+  const resolved = new Map<string, string | null>();
+  for (const specifier of imports.sources) {
     const entry = resolveServerEntry(file, specifier);
     if (!entry) continue;
     const seen = new Set<string>();
-    const chain = walkToClientOnly(entry, seen);
+    const chain = walkToClientOnly(entry, seen, resolved);
     if (chain) return { specifier, chain };
     for (const walked of seen) clientOnlyFreeFiles.add(walked);
   }
@@ -751,6 +929,7 @@ const IMPORT_SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"'./][^"']*)["']
 const STYLESHEET_IMPORT =
   /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'][^"']+\.(?:css|scss|sass|less|styl)["']/;
 const MAX_SCANNED_FILES = 2000;
+const FARM_FONT_MODULE = "@farm.js/core/font";
 
 interface PackageScan {
   /** The bare specifiers its script files import. */
@@ -761,16 +940,138 @@ interface PackageScan {
 
 const packageScans = new Map<string, PackageScan>();
 
+/** A path a scan read, relative to the package directory, with its size, mtimeMs and ctimeMs. */
+type PackageScanStamp = [path: string, size: number, mtimeMs: number, ctimeMs: number];
+
+interface StoredPackageScan {
+  imports: string[];
+  stylesheets: boolean;
+  /** Every directory the scan listed and file it read. */
+  paths: PackageScanStamp[];
+}
+
+/** Bump when the scan's semantics or the stored shape change. */
+const PACKAGE_SCAN_CACHE_SCHEMA = 1;
+const packageScanStamps = new Map<string, PackageScanStamp[]>();
+let packageScanCache:
+  | { file: string; stored: Map<string, StoredPackageScan>; dirty: boolean }
+  | undefined;
+
+function stampScannedPath(directory: string, target: string): PackageScanStamp | undefined {
+  try {
+    const stat = fs.statSync(target, { throwIfNoEntry: false });
+    if (!stat) return undefined;
+    return [path.relative(directory, target), stat.size, stat.mtimeMs, stat.ctimeMs];
+  } catch {
+    return undefined;
+  }
+}
+
+function isUnchangedScanStamp(directory: string, stamp: PackageScanStamp): boolean {
+  const current = stampScannedPath(directory, path.join(directory, stamp[0]));
+  return (
+    current !== undefined &&
+    current[1] === stamp[1] &&
+    current[2] === stamp[2] &&
+    current[3] === stamp[3]
+  );
+}
+
+/**
+ * @internal Reuse the package scans saved in `file`, and save new ones there with
+ * `persistPackageScanCache`. A saved scan applies again only while every directory it listed and
+ * file it read keeps its size, mtime and ctime, so a package installed or patched since is read
+ * again.
+ */
+export function usePackageScanCacheFile(file: string): void {
+  if (packageScanCache?.file === file) return;
+  const stored = new Map<string, StoredPackageScan>();
+  try {
+    const value = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (
+      value?.schema === PACKAGE_SCAN_CACHE_SCHEMA &&
+      value.farm === FARM_VERSION &&
+      value.scans &&
+      typeof value.scans === "object"
+    ) {
+      for (const [directory, scan] of Object.entries(value.scans)) {
+        if (isStoredPackageScan(scan)) stored.set(directory, scan);
+      }
+    }
+  } catch {
+    // No saved scans yet, or a file this version cannot read: every package is scanned.
+  }
+  packageScanCache = { file, stored, dirty: false };
+}
+
+function isStoredPackageScan(value: unknown): value is StoredPackageScan {
+  const scan = value as StoredPackageScan | null;
+  return (
+    !!scan &&
+    Array.isArray(scan.imports) &&
+    scan.imports.every((item) => typeof item === "string") &&
+    typeof scan.stylesheets === "boolean" &&
+    Array.isArray(scan.paths) &&
+    scan.paths.every(
+      (stamp) =>
+        Array.isArray(stamp) &&
+        stamp.length === 4 &&
+        typeof stamp[0] === "string" &&
+        stamp.slice(1).every((part) => typeof part === "number"),
+    )
+  );
+}
+
+/** @internal Write the scans this process made to the file `usePackageScanCacheFile` named. */
+export function persistPackageScanCache(): void {
+  const cache = packageScanCache;
+  if (!cache?.dirty) return;
+  // Only the packages this process reached, so the file follows the app's current dependencies.
+  const scans: Record<string, StoredPackageScan> = {};
+  for (const [directory, paths] of packageScanStamps) {
+    const scan = packageScans.get(directory);
+    if (scan)
+      scans[directory] = { imports: [...scan.imports], stylesheets: scan.stylesheets, paths };
+  }
+  const temporary = `${cache.file}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(cache.file), { recursive: true });
+    fs.writeFileSync(
+      temporary,
+      JSON.stringify({ schema: PACKAGE_SCAN_CACHE_SCHEMA, farm: FARM_VERSION, scans }),
+    );
+    fs.renameSync(temporary, cache.file);
+    cache.dirty = false;
+  } catch {
+    // The cache only saves work; a run that cannot write it is still correct.
+    try {
+      fs.rmSync(temporary, { force: true });
+    } catch {
+      // Nothing to clean up.
+    }
+  }
+}
+
 /** The script files under `directory`, read once, skipping nested packages. */
 function scanPackage(directory: string): PackageScan {
   const cached = packageScans.get(directory);
   if (cached) return cached;
+  const stored = packageScanCache?.stored.get(directory);
+  if (stored && stored.paths.every((stamp) => isUnchangedScanStamp(directory, stamp))) {
+    const scan: PackageScan = { imports: new Set(stored.imports), stylesheets: stored.stylesheets };
+    packageScans.set(directory, scan);
+    packageScanStamps.set(directory, stored.paths);
+    return scan;
+  }
   const scan: PackageScan = { imports: new Set(), stylesheets: false };
+  // Each path is stamped before it is read, so a write racing the read invalidates the scan.
+  const stamps: Array<PackageScanStamp | undefined> = [];
   const pending = [directory];
   let scanned = 0;
   while (pending.length > 0 && scanned < MAX_SCANNED_FILES) {
     const current = pending.pop()!;
     let entries: fs.Dirent[];
+    stamps.push(stampScannedPath(directory, current));
     try {
       entries = fs.readdirSync(current, { withFileTypes: true });
     } catch {
@@ -782,6 +1083,7 @@ function scanPackage(directory: string): PackageScan {
       if (entry.isDirectory()) pending.push(file);
       else if (/\.(?:[cm]?js|jsx)$/.test(entry.name) && scanned++ < MAX_SCANNED_FILES) {
         let code: string;
+        stamps.push(stampScannedPath(directory, file));
         try {
           code = fs.readFileSync(file, "utf8");
         } catch {
@@ -793,6 +1095,10 @@ function scanPackage(directory: string): PackageScan {
     }
   }
   packageScans.set(directory, scan);
+  if (stamps.every((stamp) => stamp !== undefined)) {
+    packageScanStamps.set(directory, stamps as PackageScanStamp[]);
+    if (packageScanCache) packageScanCache.dirty = true;
+  }
   return scan;
 }
 
@@ -802,6 +1108,8 @@ function scanPackage(directory: string): PackageScan {
  * null. That is a package whose own script files import stylesheets (react-tweet's CSS modules),
  * or one that ships an ES module build only through `module` beside a CommonJS `main`
  * (react-wrap-balancer), whose default export Node would read as the whole CommonJS exports object.
+ * A package that defines fonts with `@farm.js/core/font` is bundled too, because its `localFont`
+ * calls only work once Farm's font compiler has transformed them.
  */
 export function findFarmServerBundledPackage(
   importer: string,
@@ -829,7 +1137,10 @@ export function findFarmServerBundledPackage(
   } catch {
     return null;
   }
-  return scanPackage(directory).stylesheets ? { name: parsed.name, prebundle: false } : null;
+  const scan = scanPackage(directory);
+  if (scan.imports.has(FARM_FONT_MODULE))
+    return { name: parsed.name, prebundle: false, fonts: true };
+  return scan.stylesheets ? { name: parsed.name, prebundle: false } : null;
 }
 
 /**
@@ -863,6 +1174,11 @@ export interface FarmServerBundledPackage {
    * package bundled for its stylesheet imports is never pre-bundled.
    */
   prebundle: boolean;
+  /**
+   * It defines fonts with `@farm.js/core/font`. No dependency optimizer may bundle it, for the
+   * browser either, because only Farm's font compiler can turn its `localFont` calls into fonts.
+   */
+  fonts?: true;
 }
 
 /**

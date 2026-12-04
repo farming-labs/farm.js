@@ -6,9 +6,9 @@ import fs from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
-import { chromium } from "@playwright/test";
+import { chromium, type Page } from "@playwright/test";
 import { imageSize } from "image-size";
 import { describe, expect, it, vi } from "vitest";
 import { build } from "../build";
@@ -224,11 +224,32 @@ async function linkReact18(root: string): Promise<void> {
   await fs.symlink(reactDOMPath, path.join(root, "node_modules", "react-dom"), "junction");
 }
 
+/** The client entry and the chunks it imports statically, which run before it. */
 async function readClientBundle(root: string): Promise<string> {
   const clientDir = path.join(root, ".farm", "client");
   const entries = await fs.readdir(clientDir);
   const fingerprinted = entries.find((name) => /^farm-client-h[0-9a-f]+\.js$/.test(name));
-  return fs.readFile(path.join(clientDir, fingerprinted ?? "farm-client.js"), "utf8");
+  const manifest = JSON.parse(
+    await fs.readFile(path.join(root, ".farm", "client-module-preloads.json"), "utf8"),
+  ) as { files: string[]; entry: number[] } | null;
+  const files = [
+    fingerprinted ?? "farm-client.js",
+    ...(manifest?.entry ?? []).map((index) => manifest!.files[index]!),
+  ];
+  const contents = await Promise.all(
+    files.map((file) => fs.readFile(path.join(clientDir, file), "utf8")),
+  );
+  return contents.join("\n");
+}
+
+/** The client route table chunk, which the entry imports on the first navigation. */
+async function readClientRouteTableChunk(root: string): Promise<string> {
+  const chunksDir = path.join(root, ".farm", "client", "chunks");
+  const table = (await fs.readdir(chunksDir)).find((name) =>
+    /^farm-client-routes-h[0-9a-f]+\.js$/.test(name),
+  );
+  if (!table) throw new Error("the client build wrote no route table chunk");
+  return fs.readFile(path.join(chunksDir, table), "utf8");
 }
 
 async function readAllClientJavaScript(root: string): Promise<string> {
@@ -268,6 +289,22 @@ async function resolveInstalledChromiumExecutable(): Promise<string | null> {
     }
     return null;
   }
+}
+
+/**
+ * The hydration mismatches React reports on a page: in production, minified errors #418 to #425,
+ * after which React throws the server's HTML away and renders the tree on the client.
+ */
+function collectHydrationErrors(page: Page): string[] {
+  const errors: string[] = [];
+  const record = (message: string) => {
+    if (/hydrat|react error #4(1[89]|2[0-5])\b/i.test(message)) errors.push(message);
+  };
+  page.on("pageerror", (error) => record(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") record(message.text());
+  });
+  return errors;
 }
 
 /** The header Farm Infra signed manifest requests with, which once unlocked a full view. */
@@ -415,6 +452,11 @@ export default { plugins: [
           `export default function Layout({ children }) { return <section data-layout-order="${name}">{children}</section>; }`,
         );
       }
+      // Layout discovery uses this app's renderer extensions in both bundle graphs.
+      await fs.writeFile(
+        path.join(root, "src/app/reports/layout.vue"),
+        "<template><slot /></template>",
+      );
       const leaf = path.join(root, "src", "app", "reports", "[id]", "activity");
       await fs.mkdir(leaf, { recursive: true });
       await fs.writeFile(
@@ -854,8 +896,20 @@ export default function Page() {
       const entryCode = await fs.readFile(path.join(publicDir, entry!), "utf8");
       const manifest = JSON.parse(
         await fs.readFile(path.join(root, ".farm", "client-module-preloads.json"), "utf8"),
-      ) as { files: string[]; entry: number[]; modules: Record<string, number[]> };
+      ) as {
+        files: string[];
+        entry: number[];
+        entryCode?: number[];
+        modules: Record<string, number[]>;
+      };
       const entryImports = manifest.entry.map((index) => manifest.files[index]!);
+      // The app's own chunk groups keep the entry chunk holding its code, so the only preload at
+      // the entry's priority is Rolldown's runtime, which the entry imports
+      // (production-client-chunks covers a stub entry).
+      expect((manifest.entryCode ?? []).map((index) => manifest.files[index])).toEqual([
+        expect.stringMatching(/^chunks\/rolldown-runtime-h[0-9a-f]+\.js$/),
+      ]);
+      const runtime = manifest.files[manifest.entryCode![0]!]!;
       const moduleChunk = (moduleId: string) => manifest.files[manifest.modules[moduleId]![0]!]!;
       expect(entryImports.length).toBeGreaterThan(0);
       // Every file the manifest can list was written, including after Vite removed the
@@ -871,9 +925,12 @@ export default function Page() {
 
       const preloadsIn = async (html: string) => {
         const head = html.slice(0, html.indexOf("</head>"));
-        const files = [
-          ...head.matchAll(/<link rel="modulepreload" href="\/([^"]+)" fetchpriority="low">/g),
-        ].map(([, file]) => file!);
+        const links = [
+          ...head.matchAll(/<link rel="modulepreload" href="\/([^"]+)"( fetchpriority="low")?>/g),
+        ];
+        expect(head.match(/<link rel="modulepreload"/g) ?? []).toHaveLength(links.length);
+        const files = links.map(([, file]) => file!);
+        for (const [, file, low] of links) if (!low) expect(file).toBe(runtime);
         expect(new Set(files).size).toBe(files.length);
         expect(files).not.toContain(entry);
         await Promise.all(files.map((file) => fs.access(path.join(publicDir, file))));
@@ -1139,10 +1196,12 @@ export default async function Page({ searchParams }) {
         path.join(root, "src", "components", "counter.tsx"),
         `
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 export default function Counter() {
   const [count, setCount] = useState(0);
-  return <button data-counter onClick={() => setCount((value) => value + 1)}>count:{count}</button>;
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  return <button data-counter data-hydrated={hydrated ? "true" : "false"} onClick={() => setCount((value) => value + 1)}>count:{count}</button>;
 }`,
       );
       await fs.writeFile(
@@ -1209,14 +1268,23 @@ export default async function Page({ searchParams }) {
             page.on("console", (message) => {
               if (/Content Security Policy/.test(message.text())) violations.push(message.text());
             });
+            // The server HTML shows the counter and the streamed content before React hydrates
+            // the page, and a click before then is lost. Click once the counter has mounted.
+            const counter = page.locator("[data-counter]");
+            const clickCounter = async () => {
+              await expect
+                .poll(() => counter.getAttribute("data-hydrated"), { timeout: 15_000 })
+                .toBe("true");
+              await counter.click();
+              await expect.poll(() => counter.textContent()).toBe("count:1");
+            };
             const bio = encodeURIComponent(
               '<script>window.pwned="script"</script>' +
                 '<script nonce="guess">window.pwned="guessed"</script>',
             );
             await page.goto(new URL(`/?bio=${bio}`, response.url).toString());
             await page.locator("#nonce-reveal").waitFor({ state: "visible" });
-            await page.locator("[data-counter]").click();
-            await expect.poll(() => page.locator("[data-counter]").textContent()).toBe("count:1");
+            await clickCounter();
             expect(await page.evaluate(() => (window as any).appReady)).toBe(true);
             expect(await page.evaluate(() => (window as any).pwned)).toBeUndefined();
             expect(violations.length).toBeGreaterThanOrEqual(2);
@@ -1241,8 +1309,7 @@ export default async function Page({ searchParams }) {
               }
               expect(tags.length).toBeGreaterThanOrEqual(2);
               expect(isrHtml).toContain('<script>window.pwned="isr"</script>');
-              await page.locator("[data-counter]").click();
-              await expect.poll(() => page.locator("[data-counter]").textContent()).toBe("count:1");
+              await clickCounter();
               expect(await page.evaluate(() => (window as any).pwned)).toBeUndefined();
             }
             expect(isrNonces[1]).not.toBe(isrNonces[0]);
@@ -1343,6 +1410,118 @@ export default function Page() {
     },
     120_000,
   );
+
+  it("holds a submit made before a production page hydrates and stops holding once it has", async () => {
+    const root = await createProductionFixture();
+    try {
+      await fs.mkdir(path.join(root, "src", "app", "hold"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "hold", "page.tsx"),
+        `
+"use client";
+import { useState } from "react";
+export default function HoldPage() {
+  const [submitted, setSubmitted] = useState("");
+  return (
+    <main>
+      <form
+        id="hold-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSubmitted(String(new FormData(event.currentTarget).get("name")));
+        }}
+      >
+        <input name="name" defaultValue="wheat" />
+        <button id="hold-submit" type="submit">Save</button>
+      </form>
+      <p id="hold-result">{submitted}</p>
+      <a id="hold-next-link" href="/hold-next">Next</a>
+    </main>
+  );
+}`,
+      );
+      await fs.mkdir(path.join(root, "src", "app", "hold-next"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "hold-next", "page.tsx"),
+        `
+"use client";
+import { useState } from "react";
+export default function HoldNextPage() {
+  const [count, setCount] = useState(0);
+  return <button id="hold-next-count" onClick={() => setCount(count + 1)}>{count}</button>;
+}`,
+      );
+      await fs.mkdir(path.join(root, "src", "app", "static-form"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "static-form", "page.tsx"),
+        `export default function Page() { return <form><input name="q" /></form>; }`,
+      );
+      const config = await resolveConfig(
+        { root, srcDir: "src", images: { provider: "none" }, telemetry: false },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        // The hold runs from the head, before the page's markup can be clicked. A page nothing
+        // hydrates over has nothing to replay a held submit, so it holds none.
+        const hydrating = await (await fetch(`${production.origin}/hold`)).text();
+        const head = hydrating.slice(0, hydrating.indexOf("</head>"));
+        expect(head).toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
+        const serverOnly = await (await fetch(`${production.origin}/static-form`)).text();
+        expect(serverOnly).not.toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
+
+        const executablePath = await resolveInstalledChromiumExecutable();
+        if (!executablePath) return;
+        const browser = await chromium.launch({ headless: true, executablePath });
+        try {
+          const page = await browser.newPage();
+          const navigations: string[] = [];
+          page.on("request", (request) => {
+            if (request.isNavigationRequest()) navigations.push(request.url());
+          });
+          // Keep every script waiting until the submit is made, so the page cannot hydrate first.
+          let releaseScripts!: () => void;
+          const scriptsReleased = new Promise<void>((resolve) => {
+            releaseScripts = resolve;
+          });
+          await page.route("**/*", async (route) => {
+            if (route.request().resourceType() === "script") await scriptsReleased;
+            await route.continue();
+          });
+          await page.goto(`${production.origin}/hold`, { waitUntil: "commit" });
+          await page.locator("#hold-submit").click({ noWaitAfter: true });
+          releaseScripts();
+
+          await expect
+            .poll(() => page.locator("#hold-result").textContent(), { timeout: 15_000 })
+            .toBe("wheat");
+          expect(navigations).toEqual([`${production.origin}/hold`]);
+          expect(page.url()).toBe(`${production.origin}/hold`);
+          expect(await page.evaluate(() => document.documentElement.dataset.farmHydrated)).toBe(
+            "true",
+          );
+
+          // The page a client navigation renders is live at once: none of its clicks are held.
+          await page.locator("#hold-next-link").click();
+          await page.locator("#hold-next-count").waitFor();
+          await page.locator("#hold-next-count").click();
+          await expect
+            .poll(() => page.locator("#hold-next-count").textContent(), { timeout: 5_000 })
+            .toBe("1");
+          expect(navigations).toEqual([`${production.origin}/hold`]);
+        } finally {
+          await browser.close();
+        }
+      } catch (error) {
+        throw new Error(`${String(error)}\nProduction output:\n${production.output()}`);
+      } finally {
+        await production.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it("hashes only Farm's and opted-in inline scripts in prerendered production HTML", async () => {
     const root = await createProductionFixture();
@@ -1529,6 +1708,44 @@ export default function Page() {
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 120_000);
+
+  it("keeps a Tailwind CSS 4 app's stylesheet at Tailwind's browser floor unless the app sets a target", async () => {
+    const roots: string[] = [];
+    const buildStylesheet = async (vite?: Record<string, unknown>) => {
+      const root = await createProductionFixture();
+      roots.push(root);
+      await fs.writeFile(
+        path.join(root, "src", "app", "globals.css"),
+        ".card :is(.title, .label) { color: rgb(1, 2, 3); }\n",
+      );
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          images: { provider: "none" },
+          telemetry: false,
+          generateBuildId: () => "production-tailwind-css-target-test",
+          ...(vite ? { vite } : {}),
+        },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+      return fs.readFile(path.join(root, ".farm", "client", "farm-client.css"), "utf8");
+    };
+
+    try {
+      // The fixture has no PostCSS config, so Farm enables the installed @tailwindcss/vite.
+      const tailwindFloor = await buildStylesheet();
+      expect(tailwindFloor).toContain(":is(.title,.label)");
+      expect(tailwindFloor).not.toContain("-webkit-any");
+
+      for (const legacy of [{ cssTarget: ["chrome87"] }, { target: ["es2020", "chrome87"] }]) {
+        expect(await buildStylesheet({ build: legacy })).toContain("-webkit-any");
+      }
+    } finally {
+      await Promise.all(roots.map((root) => fs.rm(root, { recursive: true, force: true })));
+    }
+  }, 180_000);
 
   it("serves OpenAPI routes and Markdown alternates beneath the configured basePath", async () => {
     const root = await createProductionFixture();
@@ -3405,8 +3622,9 @@ export default function Page() {
     }
   }, 120_000);
 
-  it("prerenders a serverless target from the prebuilt SSR bundle, outside its function", async () => {
+  it("builds a Vercel function from the prebuilt SSR bundle and prerenders outside it", async () => {
     const root = await createProductionFixture();
+    const isolatedRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-vercel-prebuilt-ssr-"));
 
     try {
       await fs.writeFile(
@@ -3414,6 +3632,13 @@ export default function Page() {
         `export const ssg = true;
 export default function Page() {
   return <main data-prerendered="vercel">static</main>;
+}`,
+      );
+      await fs.mkdir(path.join(root, "src", "app", "live"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "live", "page.tsx"),
+        `export default function Page() {
+  return <main data-function="vercel">rendered by the function</main>;
 }`,
       );
       const config = await resolveConfig(
@@ -3441,15 +3666,50 @@ export default function Page() {
       );
       expect(prerenderPackage.imports?.["#farm-ssr-entry"]).toMatch(/^\.\/farm-ssr\//);
       await expect(fs.stat(path.join(prerenderServer, "farm-ssr"))).resolves.toBeTruthy();
-      // The function the deploy ships bundles the SSR graph as before and holds none of that.
+      // The function imports the same bundle rather than a second Nitro bundle of the SSR graph.
       const functionDir = path.join(output, "functions", "__nitro.func");
-      await expect(fs.stat(path.join(functionDir, "farm-ssr"))).rejects.toThrow();
-      const functionPackage = await fs
-        .readFile(path.join(functionDir, "package.json"), "utf8")
-        .catch(() => "{}");
-      expect(functionPackage).not.toContain("#farm-ssr-entry");
+      const functionPackage = JSON.parse(
+        await fs.readFile(path.join(functionDir, "package.json"), "utf8"),
+      );
+      expect(functionPackage.imports?.["#farm-ssr-entry"]).toMatch(/^\.\/farm-ssr\//);
+      await expect(fs.stat(path.join(functionDir, "farm-ssr"))).resolves.toBeTruthy();
+      await expect(
+        fs.stat(path.join(functionDir, "_virtual_farm-ssr-entry.mjs")),
+      ).rejects.toThrow();
+
+      // Run the function from outside the checkout, in its own process with its folder as the
+      // working directory and no NODE_PATH, as Vercel does, so a module it fails to ship cannot
+      // resolve from the workspace's node_modules.
+      const isolatedFunction = path.join(isolatedRoot, "function");
+      await fs.cp(functionDir, isolatedFunction, { recursive: true, dereference: true });
+      const vcConfig = JSON.parse(
+        await fs.readFile(path.join(isolatedFunction, ".vc-config.json"), "utf8"),
+      );
+      const handlerUrl = pathToFileURL(path.join(isolatedFunction, vcConfig.handler)).href;
+      const run = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "--eval",
+          `const { default: handler } = await import(${JSON.stringify(handlerUrl)});
+const response = await handler.fetch(new Request("https://farm.test/live"));
+const result = JSON.stringify({ status: response.status, body: await response.text() });
+process.stdout.write(result, () => process.exit(0));`,
+        ],
+        {
+          cwd: isolatedFunction,
+          env: { ...process.env, NODE_ENV: "production", NODE_PATH: "" },
+          encoding: "utf8",
+          timeout: 60_000,
+        },
+      );
+      expect(run.status, run.stderr).toBe(0);
+      const response = JSON.parse(run.stdout) as { status: number; body: string };
+      expect(response.status).toBe(200);
+      expect(response.body).toContain('data-function="vercel"');
     } finally {
       await fs.rm(root, { recursive: true, force: true });
+      await fs.rm(isolatedRoot, { recursive: true, force: true });
     }
   }, 120_000);
 
@@ -4283,9 +4543,11 @@ await server.listen(Number(process.env.PORT));
                 observer.callback([{ isIntersecting: true, target: observer.target }], observer);
               }
             });
+            // The server HTML already reads "visible:0". Wait for the island to mount, or idle
+            // fires while its module is still loading and can mount first.
             await expect
-              .poll(() => page.locator('[data-strategy="visible"]').textContent())
-              .toBe("visible:0");
+              .poll(() => page.evaluate(() => (globalThis as any).__farmStrategyLifecycle.mounts))
+              .toEqual(["load", "interaction", "visible"]);
             expect(await boundary("idle").getAttribute("data-farm-hydrated")).toBeNull();
 
             await page.evaluate(() => {
@@ -5018,7 +5280,9 @@ export default function RootLayout({ children }) {
 
       const clientBundle = await readClientBundle(root);
       expect(clientBundle).toContain("layout-effect-fired");
-      expect(clientBundle).toContain("/docs/[...slug]");
+      // The docs routes are in the route table, which the entry leaves to its own chunk.
+      expect(await readClientRouteTableChunk(root)).toContain("/docs/[...slug]");
+      expect(clientBundle).not.toContain("/docs/[...slug]");
 
       await runProductionRequest(
         path.join(root, ".farm", ".output", "server"),
@@ -5058,6 +5322,739 @@ export default function RootLayout({ children }) {
         },
         "/docs",
       );
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("gives the docs runtime's pages in src/app/docs one client route, and hydrates the app", async () => {
+    const root = await createProductionFixture();
+
+    try {
+      const appDir = path.join(root, "src", "app");
+      await fs.mkdir(path.join(appDir, "about"), { recursive: true });
+      await fs.mkdir(path.join(appDir, "docs", "guide"), { recursive: true });
+      await fs.writeFile(
+        path.join(appDir, "counter.tsx"),
+        `
+"use client";
+
+import { useEffect, useState } from "react";
+
+export function Counter() {
+  const [count, setCount] = useState(0);
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  return (
+    <button data-counter data-hydrated={hydrated ? "true" : "false"} onClick={() => setCount(count + 1)}>
+      count:{count}
+    </button>
+  );
+}
+`.trim(),
+      );
+      await fs.writeFile(
+        path.join(appDir, "layout.tsx"),
+        `
+import { Counter } from "./counter";
+
+export default function RootLayout({ children }) {
+  return (
+    <div data-layout="root">
+      <nav>
+        <a href="/" data-nav="home">Home</a>
+        <a href="/about" data-nav="about">About</a>
+        <a href="/docs" data-nav="docs">Docs</a>
+      </nav>
+      <Counter />
+      {children}
+    </div>
+  );
+}
+`.trim(),
+      );
+      await fs.writeFile(
+        path.join(appDir, "page.tsx"),
+        `export default function Page() { return <main>home page</main>; }`,
+      );
+      await fs.writeFile(
+        path.join(appDir, "about", "page.tsx"),
+        `export default function Page() { return <main>about page</main>; }`,
+      );
+      // The docs runtime's content, as the docs show it: src/app/docs is also the app's route tree.
+      await fs.writeFile(path.join(appDir, "docs", "page.md"), `# Docs index\n\nThe docs index.`);
+      await fs.writeFile(
+        path.join(appDir, "docs", "guide", "page.md"),
+        `# Docs guide\n\nA nested docs page.`,
+      );
+
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          docs: { entry: "/docs", search: false },
+          images: { provider: "none" },
+          generateBuildId: () => "docs-client-route-owner-test",
+        },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+
+      // One route a URL: the docs runtime's, which answers its pages before any page route.
+      const clientRouteTable = JSON.parse(
+        await fs.readFile(path.join(root, ".farm", "client-route-table.json"), "utf8"),
+      ) as Array<{ pattern: string; docs?: true }>;
+      expect(clientRouteTable.map((route) => route.pattern).sort()).toEqual([
+        "/",
+        "/about",
+        "/docs",
+        "/docs/[...slug]",
+      ]);
+      expect(clientRouteTable.filter((route) => route.pattern.startsWith("/docs"))).toEqual([
+        expect.objectContaining({ pattern: "/docs", docs: true }),
+        expect.objectContaining({ pattern: "/docs/[...slug]", docs: true }),
+      ]);
+
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        const readBootRoutes = async (pathname: string) => {
+          const html = await (await fetch(`${production.origin}${pathname}`)).text();
+          const boot = html.match(/window\.__FARM_CLIENT_ROUTES__=([^;]*);/)?.[1];
+          return { html, boot: boot ? JSON.parse(boot) : undefined };
+        };
+        // The server renders the docs runtime's page at these paths, and names its docs route.
+        for (const [pathname, title, pattern] of [
+          ["/docs", "Docs index", "/docs"],
+          ["/docs/guide", "Docs guide", "/docs/[...slug]"],
+        ]) {
+          const { html, boot } = await readBootRoutes(pathname);
+          expect(html).toContain(title);
+          expect(html).toContain('id="nd-docs-layout"');
+          expect(boot).toEqual({
+            path: pathname,
+            routes: [expect.objectContaining({ pattern, docs: true })],
+          });
+        }
+        expect((await readBootRoutes("/about")).boot).toEqual({
+          path: "/about",
+          routes: [expect.objectContaining({ pattern: "/about" })],
+        });
+
+        const executablePath = await resolveInstalledChromiumExecutable();
+        if (!executablePath) return;
+        const browser = await chromium.launch({ headless: true, executablePath });
+        try {
+          const page = await browser.newPage();
+          const routeTableErrors: string[] = [];
+          const documentRequests: string[] = [];
+          const hydrationErrors = collectHydrationErrors(page);
+          page.on("console", (message) => {
+            if (/route table|Ambiguous/i.test(message.text())) {
+              routeTableErrors.push(message.text());
+            }
+          });
+          page.on("pageerror", (error) => {
+            if (/Ambiguous/i.test(error.message)) routeTableErrors.push(error.message);
+          });
+          page.on("request", (request) => {
+            if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+              documentRequests.push(new URL(request.url()).pathname);
+            }
+          });
+          const counter = page.locator("[data-counter]");
+          const expectHydrated = async () => {
+            await expect
+              .poll(() => counter.getAttribute("data-hydrated"), { timeout: 15_000 })
+              .toBe("true");
+            await counter.click();
+            await expect.poll(() => counter.textContent()).toBe("count:1");
+          };
+          const markDocument = () =>
+            page.evaluate(() => {
+              (window as typeof window & { __farmDocument?: string }).__farmDocument = "kept";
+            });
+          const documentMark = () =>
+            page.evaluate(
+              () => (window as typeof window & { __farmDocument?: string }).__farmDocument,
+            );
+
+          try {
+            // The docs page hydrates the root layout around the docs runtime's page.
+            await page.goto(`${production.origin}/docs`);
+            await expect
+              .poll(() => page.locator("#nd-page").textContent())
+              .toContain("The docs index.");
+            await expectHydrated();
+            // React keeps the server's HTML: it draws the same tree around the docs page.
+            expect(hydrationErrors).toEqual([]);
+
+            // The docs runtime owns its document's links: another page loads as a document.
+            await page.locator('[data-nav="about"]').click();
+            await page.waitForURL(`${production.origin}/about`);
+            await expect.poll(() => page.locator("main").textContent()).toBe("about page");
+            await expectHydrated();
+
+            // Between app pages, Farm's client navigates in the same document.
+            await markDocument();
+            documentRequests.length = 0;
+            await page.locator('[data-nav="home"]').click();
+            await page.waitForURL(`${production.origin}/`);
+            await expect.poll(() => page.locator("main").textContent()).toBe("home page");
+            await page.goBack();
+            await page.waitForURL(`${production.origin}/about`);
+            await expect.poll(() => page.locator("main").textContent()).toBe("about page");
+            expect(await documentMark()).toBe("kept");
+            expect(documentRequests).toEqual([]);
+
+            // Back to a docs path, which the docs runtime renders as a document.
+            await page.goBack();
+            await page.waitForURL(`${production.origin}/docs`);
+            await expect
+              .poll(() => page.locator("#nd-page").textContent())
+              .toContain("The docs index.");
+            expect(documentRequests).toEqual(["/docs"]);
+            await expectHydrated();
+            expect(routeTableErrors).toEqual([]);
+            expect(hydrationErrors).toEqual([]);
+          } catch (error) {
+            throw new Error(
+              `${String(error)}\nRoute table errors:\n${routeTableErrors.join("\n")}\nHydration errors:\n${hydrationErrors.join("\n")}\nDocument requests: ${documentRequests.join(", ")}\nServer output:\n${production.output()}`,
+            );
+          }
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await production.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("hydrates a docs page in a root layout that renders the document, under a base path", async () => {
+    const root = await createProductionFixture();
+
+    try {
+      const appDir = path.join(root, "src", "app");
+      const contentDir = path.join(root, "content", "docs");
+      await fs.mkdir(path.join(contentDir, "guide"), { recursive: true });
+      await fs.writeFile(
+        path.join(appDir, "counter.tsx"),
+        `
+"use client";
+
+import { useEffect, useState } from "react";
+
+export function Counter() {
+  const [count, setCount] = useState(0);
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  return (
+    <button data-counter data-hydrated={hydrated ? "true" : "false"} onClick={() => setCount(count + 1)}>
+      count:{count}
+    </button>
+  );
+}
+`.trim(),
+      );
+      await fs.writeFile(
+        path.join(appDir, "layout.tsx"),
+        `
+import { Counter } from "./counter";
+
+export default function RootLayout({ children }) {
+  return (
+    <html lang="en">
+      <body>
+        <div data-layout="root">
+          <Counter />
+          {children}
+        </div>
+      </body>
+    </html>
+  );
+}
+`.trim(),
+      );
+      // Docs content outside the app's route tree: no app page shares its paths.
+      await fs.writeFile(path.join(contentDir, "page.md"), `# Docs index\n\nThe docs index.`);
+      await fs.writeFile(
+        path.join(contentDir, "guide", "page.md"),
+        `# Docs guide\n\nA nested docs page.`,
+      );
+
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          basePath: "/workspace",
+          docs: { entry: "/docs", contentDir: "content/docs", search: false },
+          images: { provider: "none" },
+          generateBuildId: () => "docs-document-layout-hydration-test",
+        },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        // The layout's body opens #root, as on an app page; the docs runtime keeps its document.
+        const html = await (await fetch(`${production.origin}/workspace/docs/guide`)).text();
+        expect(html).toContain('<div id="root"><div data-layout="root">');
+        expect(html.match(/<html[\s>]/gi)).toHaveLength(1);
+        expect(html).toContain(
+          '<div id="__farm_page__" data-farm-segment="page" data-farm-client="false"',
+        );
+
+        const executablePath = await resolveInstalledChromiumExecutable();
+        if (!executablePath) return;
+        const browser = await chromium.launch({ headless: true, executablePath });
+        try {
+          const page = await browser.newPage();
+          const hydrationErrors = collectHydrationErrors(page);
+          const counter = page.locator("[data-counter]");
+          for (const pathname of ["/workspace/docs", "/workspace/docs/guide"]) {
+            await page.goto(`${production.origin}${pathname}`);
+            await expect
+              .poll(() => counter.getAttribute("data-hydrated"), { timeout: 15_000 })
+              .toBe("true");
+            await counter.click();
+            await expect.poll(() => counter.textContent()).toBe("count:1");
+            expect(await page.locator("#nd-page").count()).toBe(1);
+          }
+          expect(hydrationErrors).toEqual([]);
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await production.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  /**
+   * An islands-mode app (`serverComponents: { mode: "islands" }`, unless `experimental` says
+   * otherwise) whose root server layout wraps the built-in docs runtime's pages, with links to two
+   * app pages and to /docs.
+   */
+  async function buildIslandsDocsFixture(
+    name: string,
+    files: Record<string, string>,
+    experimental: Record<string, unknown> = { serverComponents: { mode: "islands" } },
+  ): Promise<string> {
+    const root = await createProductionFixture(name);
+    const appDir = path.join(root, "src", "app");
+    await fs.mkdir(path.join(appDir, "about"), { recursive: true });
+    await fs.mkdir(path.join(appDir, "docs", "guide"), { recursive: true });
+    await fs.writeFile(
+      path.join(appDir, "page.tsx"),
+      `export default function Page() { return <main>home page</main>; }`,
+    );
+    await fs.writeFile(
+      path.join(appDir, "about", "page.tsx"),
+      `export default function Page() { return <main>about page</main>; }`,
+    );
+    await fs.writeFile(path.join(appDir, "docs", "page.md"), `# Docs index\n\nThe docs index.`);
+    await fs.writeFile(
+      path.join(appDir, "docs", "guide", "page.md"),
+      `# Docs guide\n\nA nested docs page.`,
+    );
+    for (const [file, source] of Object.entries(files)) {
+      await fs.writeFile(path.join(appDir, file), source.trim());
+    }
+    const config = await resolveConfig(
+      {
+        root,
+        srcDir: "src",
+        docs: { entry: "/docs", search: false },
+        images: { provider: "none" },
+        telemetry: false,
+        generateBuildId: () => `${name}-test`,
+        experimental,
+      },
+      "production",
+    );
+    await build(config, { root, preset: "node-server" });
+    return root;
+  }
+
+  const islandsDocsNav = `
+<nav>
+  <a href="/" data-nav="home">Home</a>
+  <a href="/about" data-nav="about">About</a>
+  <a href="/docs" data-nav="docs">Docs</a>
+</nav>`;
+
+  /**
+   * Opens docs pages and app pages of an islands docs fixture in Chromium. `expectWorks` waits for
+   * the layout's client component to hydrate and changes its state; after a client navigation
+   * between app pages, `expectKept` checks that state is still there.
+   */
+  async function expectIslandsDocsLayoutInBrowser(
+    production: Awaited<ReturnType<typeof startProductionServer>>,
+    options: {
+      expectWorks(page: Page): Promise<void>;
+      expectKept(page: Page): Promise<void>;
+    },
+  ): Promise<void> {
+    const executablePath = await resolveInstalledChromiumExecutable();
+    if (!executablePath) return;
+    const browser = await chromium.launch({ headless: true, executablePath });
+    try {
+      const page = await browser.newPage();
+      const hydrationErrors = collectHydrationErrors(page);
+      const documentRequests: string[] = [];
+      page.on("request", (request) => {
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+          documentRequests.push(new URL(request.url()).pathname);
+        }
+      });
+      try {
+        for (const pathname of ["/docs", "/docs/guide"]) {
+          await page.goto(`${production.origin}${pathname}`);
+          await options.expectWorks(page);
+          expect(await page.locator("#nd-page").count()).toBe(1);
+        }
+        expect(hydrationErrors).toEqual([]);
+
+        // The docs runtime owns its document's links: an app page loads as a document.
+        await page.locator('[data-nav="about"]').click();
+        await page.waitForURL(`${production.origin}/about`);
+        await expect.poll(() => page.locator("main").textContent()).toBe("about page");
+        await options.expectWorks(page);
+        // Between app pages, the layout and its state stay in one document.
+        documentRequests.length = 0;
+        await page.locator('[data-nav="home"]').click();
+        await page.waitForURL(`${production.origin}/`);
+        await expect.poll(() => page.locator("main").textContent()).toBe("home page");
+        await options.expectKept(page);
+        expect(documentRequests).toEqual([]);
+        expect(hydrationErrors).toEqual([]);
+      } catch (error) {
+        throw new Error(
+          `${String(error)}\nHydration errors:\n${hydrationErrors.join("\n")}\nDocument requests: ${documentRequests.join(", ")}\nServer output:\n${production.output()}`,
+        );
+      }
+    } finally {
+      await browser.close();
+    }
+  }
+
+  it("hydrates a docs page inside an islands server layout's provider tree", async () => {
+    const root = await buildIslandsDocsFixture("islands-docs-provider-layout", {
+      "theme.tsx": `
+"use client";
+
+import { createContext, useContext, useEffect, useState } from "react";
+
+const ThemeContext = createContext(null);
+
+export function ThemeProvider({ children }) {
+  const [theme, setTheme] = useState("light");
+  return <ThemeContext.Provider value={{ theme, setTheme }}>{children}</ThemeContext.Provider>;
+}
+
+export function ThemeToggle() {
+  const context = useContext(ThemeContext);
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  if (!context) return <button data-theme-toggle data-hydrated="false">no provider</button>;
+  return (
+    <button
+      data-theme-toggle
+      data-hydrated={hydrated ? "true" : "false"}
+      onClick={() => context.setTheme(context.theme === "light" ? "dark" : "light")}
+    >
+      theme:{context.theme}
+    </button>
+  );
+}
+`,
+      // A server layout around a client provider, which hydrates as one server tree.
+      "layout.tsx": `
+import { ThemeProvider, ThemeToggle } from "./theme";
+
+export default function RootLayout({ children }) {
+  return (
+    <ThemeProvider>
+      <div data-layout="root">
+        ${islandsDocsNav}
+        <ThemeToggle />
+        {children}
+      </div>
+    </ThemeProvider>
+  );
+}
+`,
+    });
+
+    try {
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        // The docs page renders inside the layout's server tree, which the browser rebuilds.
+        const html = await (await fetch(`${production.origin}/docs/guide`)).text();
+        expect(html).toContain('data-layout="root"');
+        expect(html).toContain('<script type="f/tree"');
+        expect(html.indexOf('data-layout="root"')).toBeLessThan(html.indexOf('id="nd-page"'));
+        expect(html.match(/<html[\s>]/gi)).toHaveLength(1);
+
+        const toggle = (page: Page) => page.locator("[data-theme-toggle]");
+        await expectIslandsDocsLayoutInBrowser(production, {
+          // The provider's consumer works.
+          async expectWorks(page) {
+            await expect
+              .poll(() => toggle(page).getAttribute("data-hydrated"), { timeout: 15_000 })
+              .toBe("true");
+            await expect.poll(() => toggle(page).textContent()).toBe("theme:light");
+            await toggle(page).click();
+            await expect.poll(() => toggle(page).textContent()).toBe("theme:dark");
+          },
+          async expectKept(page) {
+            expect(await toggle(page).textContent()).toBe("theme:dark");
+          },
+        });
+      } finally {
+        await production.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("wraps docs pages in an islands server layout with a leaf island, and hydrates it", async () => {
+    const root = await buildIslandsDocsFixture("islands-docs-leaf-layout", {
+      "counter.tsx": `
+"use client";
+
+import { useEffect, useState } from "react";
+
+export function Counter() {
+  const [count, setCount] = useState(0);
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  return (
+    <button data-counter data-hydrated={hydrated ? "true" : "false"} onClick={() => setCount(count + 1)}>
+      count:{count}
+    </button>
+  );
+}
+`,
+      // A server layout whose only client component is a leaf island: it does not hydrate whole.
+      "layout.tsx": `
+import { Counter } from "./counter";
+
+export default function RootLayout({ children }) {
+  return (
+    <div data-layout="root">
+      ${islandsDocsNav}
+      <Counter />
+      {children}
+    </div>
+  );
+}
+`,
+    });
+
+    try {
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        // The layout's chrome wraps the docs runtime's page, which keeps its own document.
+        const html = await (await fetch(`${production.origin}/docs/guide`)).text();
+        expect(html).toContain('<div data-layout="root">');
+        expect(html).toContain("data-counter");
+        expect(html.indexOf('data-layout="root"')).toBeLessThan(html.indexOf('id="nd-page"'));
+        expect(html.match(/<html[\s>]/gi)).toHaveLength(1);
+
+        const counter = (page: Page) => page.locator("[data-counter]");
+        await expectIslandsDocsLayoutInBrowser(production, {
+          // The island renders and hydrates.
+          async expectWorks(page) {
+            await expect
+              .poll(() => counter(page).getAttribute("data-hydrated"), { timeout: 15_000 })
+              .toBe("true");
+            await counter(page).click();
+            await expect.poll(() => counter(page).textContent()).toBe("count:1");
+          },
+          async expectKept(page) {
+            expect(await counter(page).textContent()).toBe("count:1");
+          },
+        });
+      } finally {
+        await production.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  const docsLeafIslandCounter = `
+"use client";
+
+import { useEffect, useState } from "react";
+
+export function Counter() {
+  const [count, setCount] = useState(0);
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  return (
+    <button data-counter data-hydrated={hydrated ? "true" : "false"} onClick={() => setCount(count + 1)}>
+      count:{count}
+    </button>
+  );
+}
+`;
+
+  /** The #root markup before the page's own content: the layouts and the page boundary. */
+  function rootMarkupAroundPage(html: string): string {
+    const start = html.indexOf('<div id="root">');
+    const pageStart = html.indexOf('<div id="__farm_page__"', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(pageStart).toBeGreaterThan(start);
+    return html.slice(start, html.indexOf(">", pageStart) + 1);
+  }
+
+  /**
+   * Outside islands mode, a layout's leaf client components are islands of their own when
+   * `isolatedClientHydration` plans them so, or when the layout is async (it never hydrates whole).
+   * The layout wraps docs pages there too, in the markup an app page has.
+   */
+  it.each([
+    {
+      name: "isolated-hydration-docs-leaf-layout",
+      layout: "export default function RootLayout",
+      experimental: { isolatedClientHydration: "enabled" },
+    },
+    {
+      name: "async-docs-leaf-layout",
+      layout: "export default async function RootLayout",
+      experimental: {},
+    },
+  ])(
+    "wraps docs pages in a leaf-island layout without server components ($name)",
+    async ({ name, layout, experimental }) => {
+      const root = await buildIslandsDocsFixture(
+        name,
+        {
+          "counter.tsx": docsLeafIslandCounter,
+          // A server layout whose only client component is a leaf island: it does not hydrate whole.
+          "layout.tsx": `
+import { Counter } from "./counter";
+
+${layout}({ children }) {
+  return (
+    <div data-layout="root">
+      ${islandsDocsNav}
+      <Counter />
+      {children}
+    </div>
+  );
+}
+`,
+        },
+        experimental,
+      );
+
+      try {
+        const production = await startProductionServer(
+          path.join(root, ".farm", ".output", "server"),
+        );
+        try {
+          // The docs page has the layout, its island, and the page boundary an app page has.
+          const docsHtml = await (await fetch(`${production.origin}/docs/guide`)).text();
+          const appHtml = await (await fetch(`${production.origin}/about`)).text();
+          expect(docsHtml).toContain("<f-island ");
+          expect(docsHtml.match(/<html[\s>]/gi)).toHaveLength(1);
+          expect(rootMarkupAroundPage(docsHtml)).toBe(rootMarkupAroundPage(appHtml));
+
+          const counter = (page: Page) => page.locator("[data-counter]");
+          await expectIslandsDocsLayoutInBrowser(production, {
+            // The island renders and hydrates.
+            async expectWorks(page) {
+              await expect
+                .poll(() => counter(page).getAttribute("data-hydrated"), { timeout: 15_000 })
+                .toBe("true");
+              await counter(page).click();
+              await expect.poll(() => counter(page).textContent()).toBe("count:1");
+            },
+            async expectKept(page) {
+              expect(await counter(page).textContent()).toBe("count:1");
+            },
+          });
+        } finally {
+          await production.stop();
+        }
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
+
+  it("serves docs pages under a hydrating layout when a page has isolated islands", async () => {
+    // A page island loads the isolated graph runtime, which has no server-tree layout renderer:
+    // the docs wrapper referenced one anyway and answered 500.
+    const root = await buildIslandsDocsFixture(
+      "isolated-hydration-docs-hydrating-layout",
+      {
+        "counter.tsx": docsLeafIslandCounter,
+        "layout.tsx": `
+"use client";
+
+import { Counter } from "./counter";
+
+export default function RootLayout({ children }) {
+  return (
+    <div data-layout="root">
+      ${islandsDocsNav}
+      <Counter />
+      {children}
+    </div>
+  );
+}
+`,
+        "about/page.tsx": `
+import { Counter } from "../counter";
+
+export default function Page() {
+  return <main>about page<Counter /></main>;
+}
+`,
+      },
+      { isolatedClientHydration: "enabled" },
+    );
+
+    try {
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        const response = await fetch(`${production.origin}/docs/guide`);
+        expect(response.status).toBe(200);
+        expect(await response.text()).toContain(
+          '<div id="__farm_page__" data-farm-segment="page" data-farm-client="false" data-farm-layout-client="true"',
+        );
+
+        const executablePath = await resolveInstalledChromiumExecutable();
+        if (!executablePath) return;
+        const browser = await chromium.launch({ headless: true, executablePath });
+        try {
+          const page = await browser.newPage();
+          const hydrationErrors = collectHydrationErrors(page);
+          const counter = page.locator('[data-layout="root"] > [data-counter]');
+          await page.goto(`${production.origin}/docs/guide`);
+          await expect
+            .poll(() => counter.getAttribute("data-hydrated"), { timeout: 15_000 })
+            .toBe("true");
+          await counter.click();
+          await expect.poll(() => counter.textContent()).toBe("count:1");
+          expect(hydrationErrors).toEqual([]);
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await production.stop();
+      }
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

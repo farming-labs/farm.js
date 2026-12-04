@@ -40,6 +40,12 @@ export interface FarmCacheOptions {
   revalidate?: number | false;
 }
 
+/** An entry started with `startWriteAsync`, stored by `commit` or abandoned by `release`. */
+export interface FarmCacheWrite {
+  commit<T>(key: string, value: T): Promise<FarmCacheEntry<T> | undefined>;
+  release(): void;
+}
+
 export interface FarmCacheSetOptions extends FarmCacheOptions {
   createdAt?: number;
 }
@@ -188,6 +194,8 @@ export interface FarmCacheStorage {
   /** `options.ttl` is in seconds, matching unstorage drivers that support expiry. */
   setItem<T = unknown>(key: string, value: T, options?: { ttl?: number }): Promise<unknown>;
   removeItem(key: string): Promise<unknown>;
+  /** Keys under `base`, as unstorage lists them; `clear` removes them one by one. */
+  getKeys?(base?: string): Promise<string[]>;
   clear?(base?: string): Promise<unknown>;
 }
 
@@ -228,11 +236,19 @@ export function storageCacheAdapter(
     delete: async (key: string) => {
       await storage.removeItem(await entryKey(key));
     },
-    clear: storage.clear
+    // unstorage's clear(base) only empties drivers mounted below `base`, so on a store whose
+    // driver is mounted at the root it removed nothing. Remove the listed keys instead, as
+    // Farm's namespaced stores do.
+    clear: storage.getKeys
       ? async () => {
-          await storage.clear!(base);
+          const keys = await storage.getKeys!(base);
+          await Promise.all(keys.map((key) => storage.removeItem(key)));
         }
-      : undefined,
+      : storage.clear
+        ? async () => {
+            await storage.clear!(base);
+          }
+        : undefined,
     getTagVersions: async (tags) => {
       const versions = await Promise.all(
         tags.map(async (tag) => {
@@ -336,10 +352,8 @@ interface FarmCacheStaleEntry {
 
 export class FarmDataCache {
   private entries = new Map<string, InternalFarmCacheEntry>();
-  private inflight = new Map<
-    string,
-    { promise: Promise<unknown>; tags: readonly string[]; startVersion: number }
-  >();
+  /** Fills new readers may join; invalidating one of a fill's tags removes it. */
+  private inflight = new Map<string, { promise: Promise<unknown>; tags: readonly string[] }>();
   /** Local entries by tag, so tag counts and pruning never scan unrelated entries. */
   private entriesByTag = new Map<string, Set<InternalFarmCacheEntry>>();
   private invalidatedTagVersions = new Map<string, number>();
@@ -568,6 +582,51 @@ export class FarmDataCache {
     return this.writeAsync(key, value, options, tagVersions);
   }
 
+  /**
+   * Start an entry whose value is produced outside the cache, such as a rendered PPR shell.
+   * As for a `getOrSet` producer, an invalidation of its tags or paths between now and `commit`
+   * leaves the stored entry stale, so the next read regenerates it instead of serving a value
+   * read before the change. Call `release()` on every path that does not commit (it is safe to
+   * call after `commit`).
+   */
+  async startWriteAsync(options: FarmCacheSetOptions = {}): Promise<FarmCacheWrite> {
+    const tags = Array.from(normalizeCacheOptionsTags(options));
+    const generation = this.generation;
+    const activeGeneration = { tags: new Set(tags), createdVersion: this.version };
+    this.activeGenerations.add(activeGeneration);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.activeGenerations.delete(activeGeneration);
+      this.pruneInvalidatedTagVersions(activeGeneration.tags);
+    };
+    let tagVersions: Readonly<Record<string, number>> | undefined;
+    try {
+      tagVersions = await this.getAdapterTagVersions(tags);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    return {
+      commit: async <T>(key: string, value: T) => {
+        try {
+          if (released || generation !== this.generation) return undefined;
+          return await this.writeAsync(
+            key,
+            value,
+            options,
+            tagVersions,
+            activeGeneration.createdVersion,
+          );
+        } finally {
+          release();
+        }
+      },
+      release,
+    };
+  }
+
   private async writeAsync<T>(
     key: string,
     value: T,
@@ -700,7 +759,7 @@ export class FarmDataCache {
   ): Promise<number> {
     const normalized = normalizeCacheTag(tag);
     const count = this.invalidateTag(normalized) + (this.shells?.invalidateTag(normalized) ?? 0);
-    await this.adapter?.invalidateTags?.([this.createAdapterTag(normalized)]);
+    await this.invalidateAdapterTags([this.createAdapterTag(normalized)]);
     emitFarmEvent(
       options.source === "updateTag"
         ? { type: "cache.updateTag", tag: normalized, count }
@@ -737,7 +796,7 @@ export class FarmDataCache {
       this.countEntriesForTags([pathTag, "ppr"]) +
       (this.shells?.countEntriesForTags([pathTag, "ppr"]) ?? 0);
     const count = this.invalidateTag(pathTag) + (this.shells?.invalidateTag(pathTag) ?? 0);
-    await this.adapter?.invalidateTags?.([this.createAdapterTag(pathTag)]);
+    await this.invalidateAdapterTags([this.createAdapterTag(pathTag)]);
     emitFarmEvent({ type: "cache.revalidatePath", path: normalizedPath, count });
 
     if (pprCount > 0) {
@@ -764,14 +823,13 @@ export class FarmDataCache {
     }
 
     const inflight = this.inflight.get(key);
-    if (inflight && !this.wasInvalidatedSince(inflight.tags, inflight.startVersion)) {
+    if (inflight) {
       emitFarmEvent({ type: "cache.dedupe", key });
       return inflight.promise as Promise<T>;
     }
 
     const tags = Array.from(normalizeCacheOptionsTags(options));
     const generation = this.generation;
-    const startVersion = this.version;
     const promise = this.fillCacheEntry(key, producer, options, tags, generation)
       .catch((error) => {
         emitFarmEvent({ type: "cache.error", key, operation: "set", error });
@@ -783,17 +841,8 @@ export class FarmDataCache {
         }
       });
 
-    this.inflight.set(key, { promise, tags, startVersion });
+    this.inflight.set(key, { promise, tags });
     return promise;
-  }
-
-  /** A fill that started before one of its tags was invalidated cannot satisfy later readers. */
-  private wasInvalidatedSince(tags: readonly string[], version: number): boolean {
-    for (const tag of tags) {
-      const invalidatedVersion = this.invalidatedTagVersions.get(tag);
-      if (invalidatedVersion !== undefined && invalidatedVersion > version) return true;
-    }
-    return false;
   }
 
   private async fillCacheEntry<T>(
@@ -913,6 +962,11 @@ export class FarmDataCache {
     this.invalidatedTagVersions.delete(normalizedTag);
     this.invalidatedTagVersions.set(normalizedTag, ++this.version);
     this.pruneInvalidatedTagVersions([normalizedTag]);
+    // A running fill may have read the old data, so no later reader may join it. Remove it now:
+    // the version set above can be pruned while the fill still awaits its lease release.
+    for (const [key, fill] of this.inflight) {
+      if (fill.tags.includes(normalizedTag)) this.inflight.delete(key);
+    }
     return count;
   }
 
@@ -1013,16 +1067,51 @@ export class FarmDataCache {
     return `${this.namespace}:tag:${tag}`;
   }
 
+  /**
+   * Bump the shared versions of these tags, so an entry captured with an older version is stale
+   * on every server. An adapter without `invalidateTags` keeps each tag's version as an entry of
+   * its own, through `get` and `set`.
+   */
+  private async invalidateAdapterTags(physicalTags: readonly string[]): Promise<void> {
+    const adapter = this.adapter;
+    if (!adapter) return;
+    if (adapter.invalidateTags) {
+      await adapter.invalidateTags(physicalTags);
+      return;
+    }
+    await Promise.all(
+      physicalTags.map(async (tag) => {
+        const current = normalizeAdapterVersion((await adapter.get<number>(tag))?.value);
+        const createdAt = Date.now();
+        await adapter.set<number>(tag, {
+          key: tag,
+          value: Math.max(createdAt, current + 1),
+          tags: [],
+          createdAt,
+          revalidate: false,
+        });
+      }),
+    );
+  }
+
   private async getAdapterTagVersions(
     tags: readonly string[],
     adapter = this.adapter,
     namespace = this.namespace,
   ): Promise<Readonly<Record<string, number>>> {
-    if (!adapter?.getTagVersions || tags.length === 0) return {};
+    if (!adapter || tags.length === 0) return {};
 
     const normalized = tags.map(normalizeCacheTag);
     const physicalTags = normalized.map((tag) => `${namespace}:tag:${tag}`);
-    const versions = await adapter.getTagVersions(physicalTags);
+    const versions: Readonly<Record<string, unknown>> = adapter.getTagVersions
+      ? await adapter.getTagVersions(physicalTags)
+      : Object.fromEntries(
+          await Promise.all(
+            physicalTags.map(
+              async (tag) => [tag, (await adapter.get<number>(tag))?.value] as const,
+            ),
+          ),
+        );
     return Object.fromEntries(
       normalized.map((tag, index) => [
         tag,

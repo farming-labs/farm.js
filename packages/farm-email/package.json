@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/email",
-  "version": "0.1.73",
+  "version": "0.2.4",
   "description": "Email and Resend integration for Farm.js",
   "license": "MIT",
   "repository": {
@@ -27,6 +27,10 @@
     "./schedule": {
       "types": "./dist/schedule.d.ts",
       "import": "./dist/schedule.js"
+    },
+    "./smtp": {
+      "types": "./dist/smtp.d.ts",
+      "import": "./dist/smtp.js"
     }
   },
   "publishConfig": {
@@ -39,15 +43,20 @@
     "test": "pnpm run build && node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@farm.js/core": "workspace:*",
     "@farm.js/integration-utils": "workspace:*",
     "@react-email/render": "2.0.6",
+    "nodemailer": "10.6.0",
     "resend": "6.10.0"
   },
   "devDependencies": {
-    "@types/react": "19.2.13"
+    "@farm.js/core": "workspace:*",
+    "@types/react": "19.2.13",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "smtp-server": "3.21.5"
   },
   "peerDependencies": {
+    "@farm.js/core": ">=0.1.78 <0.4.0 || >=0.2.0-beta.0 <0.2.0",
     "react": "^18.2.0 || ^19.0.0"
   }
 }

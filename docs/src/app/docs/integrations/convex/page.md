@@ -1,15 +1,15 @@
 ---
 title: "Convex Integration"
-description: "Use Convex for live data in a Farm app: a browser provider, server-rendered queries, the convex dev runner, Better Auth on Convex, and Convex-backed rate limits and KV storage."
+description: "Use Convex for live data in a Farm.js app: a browser provider, server-rendered queries, the convex dev runner, Better Auth on Convex, and Convex-backed rate limits and KV storage."
 section: "Integrations"
 ---
 
 # Convex Integration
 
 [Convex](https://convex.dev) is a backend where queries are live: when data changes, every open
-page that reads it updates. `@farm.js/convex` connects a Farm app to a Convex deployment. It wraps
+page that reads it updates. `@farm.js/convex` connects a Farm.js app to a Convex deployment. It wraps
 the app in a Convex provider, gives server-rendered pages a Convex client for the current visitor,
-starts `convex dev` with `farm dev`, and plugs Convex into Farm's auth, rate-limit, and KV storage
+starts `convex dev` with `farm dev`, and plugs Convex into Farm.js's auth, rate-limit, and KV storage
 slots.
 
 > **Experimental**
@@ -24,10 +24,10 @@ slots.
 pnpm add @farm.js/convex convex
 ```
 
-Register the integration (below) and run `farm dev`. On a new app with no deployment yet, Farm
-starts `convex dev`, which creates one and writes `CONVEX_URL` to `.env.local`; Farm then asks you
+Register the integration (below) and run `farm dev`. On a new app with no deployment yet, Farm.js
+starts `convex dev`, which creates one and writes `CONVEX_URL` to `.env.local`; Farm.js then asks you
 to restart `farm dev` to connect. In a project that depends on Vite, Convex writes
-`VITE_CONVEX_URL` instead; Farm reads either name. For a free local deployment with no Convex
+`VITE_CONVEX_URL` instead; Farm.js reads either name. For a free local deployment with no Convex
 account, set `CONVEX_AGENT_MODE=anonymous`.
 
 ## Register it
@@ -49,14 +49,14 @@ export default defineConfig({
 
 - Checks `CONVEX_URL` and `CONVEX_SITE_URL` at startup. In `farm build` and production, a missing
   URL, or a `.convex.site` URL where the `.convex.cloud` one belongs, fails with an error that
-  names the fix. When `CONVEX_SITE_URL` is not set, Farm works it out from `CONVEX_URL`.
+  names the fix. When `CONVEX_SITE_URL` is not set, Farm.js works it out from `CONVEX_URL`.
 - Wraps every route in a Convex provider, so `useQuery`, `useMutation`, and `useAction` from
   `convex/react` work in client components. Only the public deployment URL reaches the browser.
-- Starts `convex dev` when `farm dev` starts, and stops it when Farm stops. It never runs during
+- Starts `convex dev` when `farm dev` starts, and stops it when Farm.js stops. It never runs during
   `farm build` or in production.
 - Reads `convex/convex.config.ts` and turns on the helper for each component it knows, such as
   Better Auth or Stripe. See [Services that live in Convex](#services-that-live-in-convex).
-- Checks that auth and billing are not set up twice, once in Convex and once in Farm. See
+- Checks that auth and billing are not set up twice, once in Convex and once in Farm.js. See
   [Choose where a service lives](#choose-where-a-service-lives).
 
 ## Load data on the server
@@ -109,14 +109,14 @@ Each call makes its own client, so two visitors rendering at the same time never
 
 ### Caching
 
-A page that calls `preloadQuery` reads the current request, so Farm treats its HTML as
+A page that calls `preloadQuery` reads the current request, so Farm.js treats its HTML as
 per-visitor: it is sent with `Cache-Control: private, no-store` and is never written to the shared
 page cache. This keeps live data from being served stale. Data that is the same for everyone and
 can be stale for a while belongs in a [cached query](/docs/cache-ppr) instead.
 
 ## Choose client ownership
 
-By default Farm creates one `ConvexReactClient` per deployment URL in the browser. To wrap the app
+By default Farm.js creates one `ConvexReactClient` per deployment URL in the browser. To wrap the app
 in your own provider, pass a component reference:
 
 **farm.config.ts**
@@ -135,7 +135,7 @@ The component receives the deployment URL as `url`. Use `readConvexReactClient(u
 
 Convex apps often run auth, billing, and email inside Convex as components. `convex()` reads the
 components installed in `convex/convex.config.ts` and wires the ones it knows, so nothing else is
-registered in Farm. With `@convex-dev/better-auth` installed, this is the whole config:
+registered in Farm.js. With `@convex-dev/better-auth` installed, this is the whole config:
 
 **farm.config.ts**
 
@@ -152,7 +152,7 @@ export default defineConfig({
 
 `@farm.js/convex` knows these components as data, with no code or dependencies from them:
 
-| Convex component             | What Farm adds                                                                     |
+| Convex component             | What Farm.js adds                                                                  |
 | ---------------------------- | ---------------------------------------------------------------------------------- |
 | `@convex-dev/better-auth`    | `/api/auth/*` on your domain, the visitor's token on the server and in the browser |
 | `@convex-dev/polar`          | Billing; webhooks on your domain with `webhooks: true` (to `/polar/events`)        |
@@ -161,7 +161,7 @@ export default defineConfig({
 | `@convex-dev/resend`         | Webhooks on your domain with `webhooks: true` (to `/resend-webhook`)               |
 | `@convex-dev/workos-authkit` | Webhooks on your domain with `webhooks: true` (to `/workos/webhook`)               |
 
-To change what Farm does for a component, list it with `component()` in `use`. An entry replaces
+To change what Farm.js does for a component, list it with `component()` in `use`. An entry replaces
 the detected one for the same component, `detect: false` turns detection off, and a service whose
 `home` is `"farm"` is never detected:
 
@@ -174,9 +174,9 @@ convex({ detect: false, use: [component("@convex-dev/better-auth")] }); // only 
 
 ### Auth with Better Auth running in Convex
 
-When `@convex-dev/better-auth` is in `convex.config.ts`, Farm forwards `/api/auth/*` to the
+When `@convex-dev/better-auth` is in `convex.config.ts`, Farm.js forwards `/api/auth/*` to the
 component on your Convex site URL. Sign-in happens on your own domain, so session cookies are
-first-party and server-rendered pages know who is signed in. On the server, Farm exchanges the
+first-party and server-rendered pages know who is signed in. On the server, Farm.js exchanges the
 visitor's session cookie for a Convex token, so `preloadQuery` and the other server helpers run as
 the signed-in user; visitors without a session cookie cost no network call. In the browser, the
 live Convex connection fetches the same token from `/api/auth/convex/token`.
@@ -297,8 +297,8 @@ custom path, pass it as `convexPath`. Without `webhooks`, point Polar at
 
 ### Add any other Convex component
 
-Install and use any component in `convex/` as its docs describe; Farm needs nothing for most of
-them. List a component with `component()` only when Farm should do something for it, usually to
+Install and use any component in `convex/` as its docs describe; Farm.js needs nothing for most of
+them. List a component with `component()` only when Farm.js should do something for it, usually to
 receive its webhooks on your domain:
 
 ```ts
@@ -324,10 +324,10 @@ convex({
 
 A `token`, `tokenPath`, or `provider` passed to `convex()` directly wins over a component's.
 
-## Auth that lives in Farm
+## Auth that lives in Farm.js
 
-Auth can stay in Farm while Convex holds app data. Convex then trusts tokens signed by your app.
-With Better Auth in Farm, add its JWT plugin:
+Auth can stay in Farm.js while Convex holds app data. Convex then trusts tokens signed by your app.
+With Better Auth in Farm.js, add its JWT plugin:
 
 **src/lib/auth.ts**
 
@@ -420,21 +420,21 @@ export default defineConfig({
 
 ## Choose where a service lives
 
-Running a service both in Convex and in Farm gives you two sources of truth. Besides the extensions
-in `use`, Farm reads the component imports in `convex/convex.config.ts` and compares them with your
-Farm integrations at startup. When a service is set up on both sides, `farm dev` and `farm build`
+Running a service both in Convex and in Farm.js gives you two sources of truth. Besides the extensions
+in `use`, Farm.js reads the component imports in `convex/convex.config.ts` and compares them with your
+Farm.js integrations at startup. When a service is set up on both sides, `farm dev` and `farm build`
 stop with an error that names the `home` option.
 
-| In Convex                                                      | In Farm                                     | Result   |
+| In Convex                                                      | In Farm.js                                  | Result   |
 | -------------------------------------------------------------- | ------------------------------------------- | -------- |
 | `@convex-dev/workos-authkit`                                   | `workos()`                                  | Together |
 | `@convex-dev/better-auth`                                      | Any auth integration, or `auth: true`       | Conflict |
 | `@convex-dev/workos-authkit`                                   | Any other auth integration, or `auth: true` | Conflict |
 | `@convex-dev/polar`, `@convex-dev/stripe`, `@useautumn/convex` | `polar()`, `stripe()`, or `autumn()`        | Conflict |
 
-WorkOS is designed to run on both sides: it signs users in through Farm while the AuthKit
+WorkOS is designed to run on both sides: it signs users in through Farm.js while the AuthKit
 component keeps them in sync in Convex. A service that lives on one side only, such as Polar as a
-Convex component with no Farm Polar integration, needs nothing.
+Convex component with no Farm.js Polar integration, needs nothing.
 
 To keep both on purpose, for example while migrating, say which side owns the service:
 
@@ -459,12 +459,12 @@ off when you already run `npx convex dev` in another terminal.
 
 ## Rate limits and KV storage in Convex
 
-`convexRateLimitStorage()` plugs Convex into Farm's [rate limiter](/docs/storage#atomic-rate-limit-storage),
+`convexRateLimitStorage()` plugs Convex into Farm.js's [rate limiter](/docs/storage#atomic-rate-limit-storage),
 and `convexStorage()` into [KV storage mounts](/docs/storage). Both are backed by a small Convex
 component that ships in the package. Convex mutations are atomic, which is what the rate limiter's
 `increment` contract needs.
 
-Install the component and expose its functions to Farm:
+Install the component and expose its functions to Farm.js:
 
 **convex/convex.config.ts**
 
@@ -496,7 +496,7 @@ export const {
 ```
 
 These functions refuse calls that do not carry `FARM_CONVEX_SECRET`. Set the same value in your
-Farm server environment and on the deployment:
+Farm.js server environment and on the deployment:
 
 ```bash
 npx convex env set FARM_CONVEX_SECRET "$(openssl rand -hex 32)"
@@ -541,12 +541,12 @@ export default defineConfig({
 
 ## Environment variables
 
-| Variable             | Where                        | Purpose                                                                              |
-| -------------------- | ---------------------------- | ------------------------------------------------------------------------------------ |
-| `CONVEX_URL`         | Farm (written by Convex CLI) | Deployment URL, ending in `.convex.cloud`. `VITE_CONVEX_URL` also works.             |
-| `CONVEX_SITE_URL`    | Farm, optional               | HTTP actions URL, ending in `.convex.site`. Worked out from `CONVEX_URL` when unset. |
-| `SITE_URL`           | Convex                       | Your app's URL, for Better Auth's `baseURL`.                                         |
-| `FARM_CONVEX_SECRET` | Farm and Convex              | Shared secret for the rate-limit and KV functions.                                   |
+| Variable             | Where                           | Purpose                                                                              |
+| -------------------- | ------------------------------- | ------------------------------------------------------------------------------------ |
+| `CONVEX_URL`         | Farm.js (written by Convex CLI) | Deployment URL, ending in `.convex.cloud`. `VITE_CONVEX_URL` also works.             |
+| `CONVEX_SITE_URL`    | Farm.js, optional               | HTTP actions URL, ending in `.convex.site`. Worked out from `CONVEX_URL` when unset. |
+| `SITE_URL`           | Convex                          | Your app's URL, for Better Auth's `baseURL`.                                         |
+| `FARM_CONVEX_SECRET` | Farm.js and Convex              | Shared secret for the rate-limit and KV functions.                                   |
 
 ## Deploy
 
@@ -561,15 +561,15 @@ It pushes your functions, then builds the app against the same deployment, so th
 pointing at an older backend. It needs `CONVEX_DEPLOY_KEY` in the build environment. On Vercel, set
 this as the project's build command.
 
-`convex deploy` sets `CONVEX_URL` only while the build runs. The Farm server reads it again when it
+`convex deploy` sets `CONVEX_URL` only while the build runs. The Farm.js server reads it again when it
 starts, so also set `CONVEX_URL` in your host's runtime environment.
 
 ## Limits
 
-- Farm features that need a SQL database do not work in an app whose only database is Convex. That
+- Farm.js features that need a SQL database do not work in an app whose only database is Convex. That
   includes plugin [schema tables](/docs/plugins/schema-tables), the [Sync plugin](/docs/plugins/sync),
-  and Farm's built-in `auth: true`.
+  and Farm.js's built-in `auth: true`.
 - Server-rendered pages cannot read a [Convex Auth](https://labs.convex.dev/auth) session yet.
   Convex Auth still works in client components.
-- A Convex-backed cache adapter (`cache.adapter`) is not part of this package. Farm's page and data
+- A Convex-backed cache adapter (`cache.adapter`) is not part of this package. Farm.js's page and data
   cache are a better fit for Redis or your platform's cache.

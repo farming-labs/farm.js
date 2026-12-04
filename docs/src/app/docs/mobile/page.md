@@ -1,23 +1,23 @@
 ---
 title: "Mobile Apps"
-description: "Ship the same Farm source as a native mobile app with farm dev --mobile and farm build --mobile."
+description: "Ship the same Farm.js source as a native mobile app with farm dev --mobile and farm build --mobile."
 section: "Runtime"
 ---
 
 # Mobile Apps
 
-Farm turns the app you already built for the web into a native mobile app. Your pages become the
-screens, and Farm puts a native frame around them: tabs, a stack per tab, modal sheets, and the
+Farm.js turns the app you already built for the web into a native mobile app. Your pages become the
+screens, and Farm.js puts a native frame around them: tabs, a stack per tab, modal sheets, and the
 system back gesture. You do not rewrite anything in another UI toolkit.
 
 Every screen starts as your page in a WebView. Pages that need no JavaScript on the device can be
 drawn with real native views instead, from the same `page.tsx`. For the few screens that need more,
 you can add a React Native screen next to the page, one route at a time.
 
-> **Preview.** The Android shell shipped in Farm 0.1.50 with `@farm.js/mobile`. The iOS shell,
-> native screens, and React Native screens shipped in Farm 0.1.65 (`@farm.js/mobile`
+> **Preview.** The Android shell shipped in Farm.js 0.1.50 with `@farm.js/mobile`. The iOS shell,
+> native screens, and React Native screens shipped in Farm.js 0.1.65 (`@farm.js/mobile`
 > 0.1.0-beta.10). All of it runs on emulators and simulators in CI, not yet on physical devices. The design is [RFC 0004](https://github.com/farming-labs/farm.js/pull/2352),
-> and how it works inside is in [How Farm draws a page natively](/blog/native-internals).
+> and how it works inside is in [How Farm.js draws a page natively](/blog/native-internals).
 
 ## Quick start
 
@@ -81,8 +81,8 @@ cannot show: a native screen that cannot draw some content, or a React Native sc
 shows the web page instead. Native screens are covered in [Native Screens](/docs/mobile/native-screens),
 and the WebView side in [The Web Shell](/docs/mobile/shell).
 
-`page.kt` and `page.swift` (fully platform screens, no JavaScript) are planned and show a
-placeholder for now.
+`page.kt` and `page.swift` (fully platform screens, no JavaScript) are not being built. Their
+design is under discussion in [RFC 0008](https://github.com/farming-labs/farm.js/blob/main/rfcs/0008-platform-screens.md); a route set to them shows a placeholder.
 
 ## Status
 
@@ -98,7 +98,7 @@ placeholder for now.
 | `@farm.js/ui` on React Native screens      | Shipped, 0.1.65 | unit tests only                            |
 | Signed-in native screens                   | Shipped, 0.1.65 | Android emulator under `farm dev --mobile` |
 | Page shells (`mobile.shells`)              | Shipped, 0.1.65 | unit and generator tests only              |
-| Platform screens (`page.kt`, `page.swift`) | Planned         |                                            |
+| Platform screens (`page.kt`, `page.swift`) | RFC 0008, draft |                                            |
 
 Sign-in from the app is covered in [Authentication](/docs/auth#mobile-apps), and calling server
 functions and API routes from React Native screens in
@@ -140,7 +140,7 @@ farm build --mobile --os ios       # production Xcode project
 
 `farm dev --mobile --os ios` points the app at `http://localhost:<port>` (the simulator shares the
 Mac's network), writes the Xcode project into `.farm/output/mobile/ios`, and builds, installs and
-opens it on a booted simulator. Farm builds simulator apps only: for an iPhone, open
+opens it on a booted simulator. Farm.js builds simulator apps only: for an iPhone, open
 `App.xcodeproj` in Xcode, set a signing team, and run it from there. The same signing team archives
 for the App Store.
 

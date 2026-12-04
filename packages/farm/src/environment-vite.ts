@@ -1,16 +1,21 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import type { Plugin } from "vite";
+import { createFarmDiagnostic, createFarmSourceLocator, formatFarmDiagnostic } from "./diagnostics";
 import type { FarmEnvironment } from "./environment";
 import { findFarmClientOnlyImport } from "./islands-react-server-exports";
 import { getFarmSourceRoots, type ResolvedFarmLayer } from "./layers";
+import { getFarmRendererComponentExtensions, type FarmRenderer } from "./renderer";
 import {
   findClientNodeBuiltinChain,
   isProgrammaticRouteActionProxy,
   type FarmProgrammaticRoutesPluginApi,
 } from "./programmatic-routes-client";
 import { PROGRAMMATIC_ROUTE_FILE_NAMES, parseProgrammaticRouteModuleId } from "./routes-shared";
-import { resolveFarmServerComponentsMode } from "./server-components-mode";
+import {
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+} from "./server-components-mode";
 import { getFarmClientReachableModules, hasUseClientDirective } from "./utils/client-component";
 
 type EnvironmentFunctionKind = "createServerOnlyFn" | "createClientOnlyFn" | "createIsomorphicFn";
@@ -38,6 +43,11 @@ export interface TransformEnvironmentFunctionsOptions {
   id: string;
   environment: FarmEnvironment;
   parse: (code: string) => AstNode;
+  /**
+   * The renderer's component extensions, such as `.svelte` or `.vue`. Its Vite plugin has
+   * compiled these files to JavaScript by the time this transform runs.
+   */
+  componentExtensions?: ReadonlySet<string>;
 }
 
 export interface TransformEnvironmentFunctionsResult {
@@ -59,7 +69,10 @@ const MODULE_EXTENSION_RE = /\.[cm]?[jt]sx?$/;
 export function transformEnvironmentFunctions(
   options: TransformEnvironmentFunctionsOptions,
 ): TransformEnvironmentFunctionsResult | null {
-  if (!isTransformableModule(options.id) || !containsEnvironmentFunction(options.code)) {
+  if (
+    !isTransformableModule(options.id, options.componentExtensions) ||
+    !containsEnvironmentFunction(options.code)
+  ) {
     return null;
   }
 
@@ -107,7 +120,10 @@ export interface FarmEnvironmentFunctionsPluginOptions {
   root?: string;
   srcDir?: string;
   layers?: readonly ResolvedFarmLayer[];
+  serverComponents?: unknown;
   experimental?: { serverComponents?: unknown };
+  /** The app's renderer: modules with its component extensions get the same transform. */
+  renderer?: Pick<FarmRenderer, "componentExtensions"> | false;
 }
 
 export function farmEnvironmentFunctionsPlugin(
@@ -117,6 +133,9 @@ export function farmEnvironmentFunctionsPlugin(
   // whatever they import. The browser copy of a route imports only its component module, so
   // none of them, nor the modules that export route definitions, may reach the client.
   let routesFiles = new Set<string>();
+  const componentExtensions = new Set(
+    getFarmRendererComponentExtensions(options.renderer || undefined),
+  );
   let farmApi: FarmProgrammaticRoutesPluginApi | undefined;
   let isBuild = false;
   let projectRoot = process.cwd();
@@ -134,12 +153,21 @@ export function farmEnvironmentFunctionsPlugin(
     }
     return sources.files;
   };
+  // Only a path is relative to the root; a chain can end in a builtin id such as `node:fs`.
+  const relativeFile = (file: string) =>
+    path.isAbsolute(file) ? path.relative(projectRoot, file).replace(/\\/g, "/") || file : file;
   const routeSourceError = (file: string, importers: readonly string[] = []) =>
-    `[Farm.js] ${file} defines programmatic routes, but the browser bundle imports it` +
-    (importers.length > 0 ? ` (from ${importers.join(", ")})` : "") +
-    ". Routes files and the modules that define routes carry server-only guards, " +
-    "data hooks, and API handlers, so they never reach the browser. Import the component, " +
-    "server function, or helper from its own module instead.";
+    formatFarmDiagnostic(
+      createFarmDiagnostic(
+        "CLIENT_ROUTES_FILE",
+        file,
+        "This module defines programmatic routes, but the browser bundle imports it" +
+          (importers.length > 0 ? ` (from ${importers.map(relativeFile).join(", ")})` : "") +
+          ". Routes files and the modules that define routes carry server-only guards, " +
+          "data hooks, and API handlers, so they never reach the browser.",
+      ),
+      projectRoot,
+    );
 
   return {
     name: "farm:environment-functions",
@@ -167,7 +195,13 @@ export function farmEnvironmentFunctionsPlugin(
         transformOptions?.ssr,
       );
       const parse = (source: string) => this.parse(source) as unknown as AstNode;
-      const result = transformEnvironmentFunctions({ code, id, environment, parse });
+      const result = transformEnvironmentFunctions({
+        code,
+        id,
+        environment,
+        parse,
+        componentExtensions,
+      });
       // Development serves modules one by one, so check each as the browser asks for it.
       // A build checks the finished bundle instead, where only shipped modules count.
       if (
@@ -181,7 +215,7 @@ export function farmEnvironmentFunctionsPlugin(
       }
       if (
         environment === "server" &&
-        resolveFarmServerComponentsMode(options.experimental?.serverComponents) === "islands" &&
+        resolveFarmServerComponentsMode(readFarmServerComponentsConfig(options)) === "islands" &&
         isApplicationScript(id)
       ) {
         const file = id.split("?", 1)[0]!;
@@ -194,9 +228,29 @@ export function farmEnvironmentFunctionsPlugin(
           (existsSync(file) && hasUseClientDirective(readFileSync(file, "utf8")));
         const reached = clientCode ? null : findFarmClientOnlyImport(code, file);
         if (reached) {
-          const chain = reached.chain.map((step) => path.relative(root, step)).join(" -> ");
+          const chain = reached.chain
+            .map((step) => path.relative(root, step).replace(/\\/g, "/"))
+            .join(" -> ");
+          // The position of the specifier string in the import that reaches the package.
+          const importMatch = new RegExp(
+            String.raw`\b(?:from|import)\s*["']` +
+              reached.specifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") +
+              `["']`,
+          ).exec(code);
+          const importAt = importMatch
+            ? importMatch.index + importMatch[0].search(/["']/)
+            : undefined;
+          const locate = createFarmSourceLocator(code, () => this.getCombinedSourcemap());
           this.error(
-            `[Farm.js] ${path.relative(root, file)} is server code, but its import of "${reached.specifier}" reaches "client-only" (${chain}), so that package can only run in the browser. Add "use client" to this module, or import the package from a "use client" module.`,
+            formatFarmDiagnostic(
+              createFarmDiagnostic(
+                "SERVER_CLIENT_ONLY_IMPORT",
+                file,
+                `This module is server code, but its import of "${reached.specifier}" reaches "client-only" (${chain}), so that package can only run in the browser.`,
+                importAt === undefined ? undefined : locate(importAt),
+              ),
+              root,
+            ),
           );
         }
       }
@@ -218,10 +272,16 @@ export function farmEnvironmentFunctionsPlugin(
           });
           if (chain) {
             this.error(
-              `[Farm.js] The browser bundle reaches the server-only module "${chain.at(-1)}" ` +
-                `through the programmatic route module ${moduleFile(id)}: ${chain.map(moduleFile).join(" -> ")}. ` +
-                "Keep server-only imports in the routes file or in modules only its guard, " +
-                "data, and API handlers use.",
+              formatFarmDiagnostic(
+                createFarmDiagnostic(
+                  "CLIENT_ROUTE_SERVER_IMPORT",
+                  moduleFile(id),
+                  `The browser bundle reaches the server-only module "${chain.at(-1)}" through this programmatic route module: ${chain
+                    .map((step) => relativeFile(moduleFile(step)))
+                    .join(" -> ")}.`,
+                ),
+                projectRoot,
+              ),
             );
           }
           continue;
@@ -640,9 +700,18 @@ function containsEnvironmentFunction(code: string): boolean {
   return Array.from(ENVIRONMENT_FUNCTIONS).some((name) => code.includes(name));
 }
 
-function isTransformableModule(id: string): boolean {
-  const cleanId = id.split("?", 1)[0];
-  return MODULE_EXTENSION_RE.test(cleanId) && !/\.d\.[cm]?ts$/.test(cleanId);
+function isTransformableModule(
+  id: string,
+  componentExtensions: ReadonlySet<string> = new Set(),
+): boolean {
+  const [cleanId = id, query = ""] = id.split("?", 2);
+  if (/\.d\.[cm]?ts$/.test(cleanId)) return false;
+  if (MODULE_EXTENSION_RE.test(cleanId)) return true;
+  // A `.svelte` or `.vue` style block is a sub-request of the same file, and it is CSS.
+  return (
+    componentExtensions.has(path.extname(cleanId).toLowerCase()) &&
+    !/(?:^|&)type=style\b/.test(query)
+  );
 }
 
 function transformError(id: string, message: string): Error {

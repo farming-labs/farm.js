@@ -18,7 +18,8 @@ import {
   PermissionsFigure,
   ReadinessFigure,
 } from "../../components/agents/iso-figures";
-import { AgentWaitlist } from "../../components/agents/waitlist";
+import { AgentPromptButton } from "../../components/agents/agent-prompt";
+import { DeskComputer } from "../../components/agents/desk-computer";
 import { SelectionWire } from "../../components/home/selection-wire";
 import { BlogFigure } from "../../components/blog/figures";
 import { FlickeringGrid } from "../../components/ui/flickering-grid";
@@ -29,9 +30,11 @@ import {
   SiteHeader,
 } from "../../components/site-chrome";
 import "../../components/agents/iso-figures.css";
-import "../../components/agents/waitlist.css";
+import "../../components/agents/desk-computer.css";
 import "../../components/blog/figures.css";
 import "./agents.css";
+
+export const dynamic = "force-static";
 
 export const metadata = {
   openGraph: { title: "Agent infrastructure — Farm.js", url: "/agents" },
@@ -50,7 +53,7 @@ const availableNow = [
     title: "Run agents beside your app.",
     code: "integrations: { agent: eve() }",
     description:
-      "Register Eve or Cloudflare Agents in farm.config.ts. farm dev starts the runtime and serves its routes on your app's origin. In production they ship together on Vercel (Eve) or in one Worker built with the cloudflare-module preset (Cloudflare Agents). On other targets, deploy the runtime separately and set its origin; Farm proxies to it.",
+      "Register Eve or Cloudflare Agents in farm.config.ts. farm dev starts the runtime and serves its routes on your app's origin. In production they ship together on Vercel (Eve) or in one Worker built with the cloudflare-module preset (Cloudflare Agents). On other targets, deploy the runtime separately and set its origin; Farm.js proxies to it.",
     href: "/docs/integrations/eve",
     link: "Agent integrations",
   },
@@ -160,10 +163,15 @@ export default function AgentsPage() {
                   </span>
                   .
                 </p>
-                <div id="waitlist" className="agents-signup">
-                  <AgentWaitlist source="agents" note={false} />
+                <div className="agents-cta">
+                  <a className="agents-cta-start" href="https://app.farmjs.dev">
+                    <span aria-hidden>&gt;_</span>
+                    Get started
+                  </a>
+                  <AgentPromptButton />
                 </div>
-                {/* The landing hero's drag and wire, from "agents" into the waitlist button. */}
+                {/* The landing hero's drag and wire, from "agents" into the prompt button. The wire
+                    ends on the target's right edge, so it targets the row's last button. */}
                 <SelectionWire
                   clear=".agents-intro"
                   fitInk
@@ -171,10 +179,8 @@ export default function AgentsPage() {
                   over=".agents-hero-line"
                   padRight={0.14}
                   padX={0.03}
-                  pauseWithin=".agent-waitlist"
                   route="hug"
-                  target=".agent-waitlist button[type=submit]"
-                  targetLabel={{ text: "[data-agent-waitlist-label]", to: "Join now" }}
+                  target=".agents-cta-prompt"
                   word=".agents-hero-word"
                 />
               </div>
@@ -271,6 +277,7 @@ export default function AgentsPage() {
               <div>
                 <IndexedLabel index="06.3" label="Built for the open web" />
                 <h2 id="agents-open-title">Your stack. Your permissions.</h2>
+                <DeskComputer />
               </div>
               <div className="agents-open-copy">
                 <p>
@@ -279,12 +286,12 @@ export default function AgentsPage() {
                   agents understand your website; it never grants them permission to act.
                 </p>
                 <p className="agents-availability">
-                  This infrastructure is upcoming, not part of Farm.js v0.1.0. The waitlist is for
-                  updates and early access—not a deployment console.
+                  This infrastructure is upcoming, not part of Farm.js v0.1.0. Everything under
+                  Available today ships now, so start there.
                 </p>
                 <div className="agents-links">
-                  <a href="#waitlist">
-                    Join the waitlist <ArrowRight size={14} aria-hidden />
+                  <a href="/docs/getting-started">
+                    Get started <ArrowRight size={14} aria-hidden />
                   </a>
                   <a href="/blog/0.1.0#agent-infrastructure">
                     Read the announcement <ArrowRight size={14} aria-hidden />

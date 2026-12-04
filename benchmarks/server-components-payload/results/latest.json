@@ -1,14 +1,14 @@
 {
-  "date": "2026-11-09T01:27:17.115Z",
+  "date": "2026-11-22T21:05:36.220Z",
   "rows": [
     {
       "scenario": "docs",
       "mode": "rsc",
       "document (br)": "16.3 KB",
-      "document (raw)": "76.2 KB",
-      "first-load JS (br)": "69.9 KB",
+      "document (raw)": "76.4 KB",
+      "first-load JS (br)": "71.0 KB",
       "navigation data (br)": "12.0 KB",
-      "navigation data (raw)": "37.4 KB",
+      "navigation data (raw)": "37.5 KB",
       "navigation JS (br)": "0.0 KB",
       "page errors": 0
     },
@@ -16,8 +16,8 @@
       "scenario": "shop",
       "mode": "rsc",
       "document (br)": "5.5 KB",
-      "document (raw)": "33.1 KB",
-      "first-load JS (br)": "69.9 KB",
+      "document (raw)": "33.2 KB",
+      "first-load JS (br)": "71.0 KB",
       "navigation data (br)": "3.8 KB",
       "navigation data (raw)": "13.2 KB",
       "navigation JS (br)": "0.0 KB",
@@ -27,44 +27,66 @@
       "scenario": "blog",
       "mode": "rsc",
       "document (br)": "17.9 KB",
-      "document (raw)": "379.4 KB",
-      "first-load JS (br)": "69.9 KB",
+      "document (raw)": "379.5 KB",
+      "first-load JS (br)": "71.0 KB",
       "navigation data (br)": "10.8 KB",
       "navigation data (raw)": "203.7 KB",
       "navigation JS (br)": "0.0 KB",
       "page errors": 0
     },
     {
+      "scenario": "guide",
+      "mode": "rsc",
+      "document (br)": "18.0 KB",
+      "document (raw)": "379.8 KB",
+      "first-load JS (br)": "71.0 KB",
+      "navigation data (br)": "10.9 KB",
+      "navigation data (raw)": "203.9 KB",
+      "navigation JS (br)": "0.0 KB",
+      "page errors": 0
+    },
+    {
       "scenario": "docs",
       "mode": "islands",
-      "document (br)": "15.9 KB",
-      "document (raw)": "69.5 KB",
-      "first-load JS (br)": "1.7 KB",
-      "navigation data (br)": "2.5 KB",
-      "navigation data (raw)": "7.2 KB",
-      "navigation JS (br)": "8.7 KB",
+      "document (br)": "16.2 KB",
+      "document (raw)": "70.1 KB",
+      "first-load JS (br)": "2.2 KB",
+      "navigation data (br)": "2.7 KB",
+      "navigation data (raw)": "7.6 KB",
+      "navigation JS (br)": "2.5 KB",
       "page errors": 0
     },
     {
       "scenario": "shop",
       "mode": "islands",
-      "document (br)": "5.7 KB",
-      "document (raw)": "31.6 KB",
-      "first-load JS (br)": "1.7 KB",
-      "navigation data (br)": "2.0 KB",
-      "navigation data (raw)": "6.6 KB",
-      "navigation JS (br)": "8.8 KB",
+      "document (br)": "5.9 KB",
+      "document (raw)": "31.0 KB",
+      "first-load JS (br)": "2.2 KB",
+      "navigation data (br)": "4.4 KB",
+      "navigation data (raw)": "20.0 KB",
+      "navigation JS (br)": "2.5 KB",
       "page errors": 0
     },
     {
       "scenario": "blog",
       "mode": "islands",
-      "document (br)": "8.9 KB",
-      "document (raw)": "127.0 KB",
-      "first-load JS (br)": "1.7 KB",
-      "navigation data (br)": "8.9 KB",
-      "navigation data (raw)": "127.3 KB",
-      "navigation JS (br)": "8.7 KB",
+      "document (br)": "9.1 KB",
+      "document (raw)": "127.6 KB",
+      "first-load JS (br)": "2.2 KB",
+      "navigation data (br)": "9.2 KB",
+      "navigation data (raw)": "127.7 KB",
+      "navigation JS (br)": "2.5 KB",
+      "page errors": 0
+    },
+    {
+      "scenario": "guide",
+      "mode": "islands",
+      "document (br)": "9.5 KB",
+      "document (raw)": "129.2 KB",
+      "first-load JS (br)": "2.2 KB",
+      "navigation data (br)": "9.6 KB",
+      "navigation data (raw)": "129.4 KB",
+      "navigation JS (br)": "2.5 KB",
       "page errors": 0
     }
   ],
@@ -77,65 +99,65 @@
           "pathname": "/docs/p0",
           "document": {
             "count": 1,
-            "raw": 78167,
-            "br": 16304
+            "raw": 78286,
+            "br": 16336
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         },
         {
           "pathname": "/docs/p40",
           "document": {
             "count": 1,
-            "raw": 78139,
-            "br": 16591
+            "raw": 78260,
+            "br": 16635
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         },
         {
           "pathname": "/docs/p120",
           "document": {
             "count": 1,
-            "raw": 78223,
-            "br": 16822
+            "raw": 78346,
+            "br": 16858
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         },
         {
           "pathname": "/docs/p200",
           "document": {
             "count": 1,
-            "raw": 77927,
-            "br": 16763
+            "raw": 78050,
+            "br": 16792
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         },
         {
           "pathname": "/docs/p299",
           "document": {
             "count": 1,
-            "raw": 77880,
-            "br": 16727
+            "raw": 78003,
+            "br": 16756
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         }
       ],
@@ -144,8 +166,8 @@
           "pathname": "/docs/p1",
           "data": {
             "count": 1,
-            "raw": 38236,
-            "br": 12198
+            "raw": 38281,
+            "br": 12218
           },
           "javascript": {
             "count": 0,
@@ -157,8 +179,8 @@
           "pathname": "/docs/p2",
           "data": {
             "count": 1,
-            "raw": 38356,
-            "br": 12319
+            "raw": 38401,
+            "br": 12338
           },
           "javascript": {
             "count": 0,
@@ -170,8 +192,8 @@
           "pathname": "/docs/p3",
           "data": {
             "count": 1,
-            "raw": 38420,
-            "br": 12343
+            "raw": 38465,
+            "br": 12360
           },
           "javascript": {
             "count": 0,
@@ -183,8 +205,8 @@
           "pathname": "/docs/p4",
           "data": {
             "count": 1,
-            "raw": 38415,
-            "br": 12318
+            "raw": 38460,
+            "br": 12337
           },
           "javascript": {
             "count": 0,
@@ -196,8 +218,8 @@
           "pathname": "/docs/p5",
           "data": {
             "count": 1,
-            "raw": 38319,
-            "br": 12333
+            "raw": 38364,
+            "br": 12352
           },
           "javascript": {
             "count": 0,
@@ -209,8 +231,8 @@
           "pathname": "/docs/p6",
           "data": {
             "count": 1,
-            "raw": 38297,
-            "br": 12287
+            "raw": 38342,
+            "br": 12309
           },
           "javascript": {
             "count": 0,
@@ -222,8 +244,8 @@
           "pathname": "/docs/p7",
           "data": {
             "count": 1,
-            "raw": 38332,
-            "br": 12331
+            "raw": 38377,
+            "br": 12352
           },
           "javascript": {
             "count": 0,
@@ -235,8 +257,8 @@
           "pathname": "/docs/p8",
           "data": {
             "count": 1,
-            "raw": 38211,
-            "br": 12250
+            "raw": 38256,
+            "br": 12267
           },
           "javascript": {
             "count": 0,
@@ -248,8 +270,8 @@
           "pathname": "/docs/p9",
           "data": {
             "count": 1,
-            "raw": 38370,
-            "br": 12382
+            "raw": 38415,
+            "br": 12399
           },
           "javascript": {
             "count": 0,
@@ -261,8 +283,8 @@
           "pathname": "/docs/p10",
           "data": {
             "count": 1,
-            "raw": 38258,
-            "br": 12397
+            "raw": 38304,
+            "br": 12414
           },
           "javascript": {
             "count": 0,
@@ -281,65 +303,65 @@
           "pathname": "/shop/s0",
           "document": {
             "count": 1,
-            "raw": 33987,
-            "br": 5529
+            "raw": 34106,
+            "br": 5539
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         },
         {
           "pathname": "/shop/s30",
           "document": {
             "count": 1,
-            "raw": 33839,
-            "br": 5687
+            "raw": 33960,
+            "br": 5708
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         },
         {
           "pathname": "/shop/s60",
           "document": {
             "count": 1,
-            "raw": 33945,
-            "br": 5712
+            "raw": 34066,
+            "br": 5734
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         },
         {
           "pathname": "/shop/s90",
           "document": {
             "count": 1,
-            "raw": 33887,
-            "br": 5702
+            "raw": 34008,
+            "br": 5726
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         },
         {
           "pathname": "/shop/s120",
           "document": {
             "count": 1,
-            "raw": 33927,
-            "br": 5648
+            "raw": 34050,
+            "br": 5675
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         }
       ],
@@ -348,8 +370,8 @@
           "pathname": "/shop/s1",
           "data": {
             "count": 1,
-            "raw": 13407,
-            "br": 3865
+            "raw": 13452,
+            "br": 3873
           },
           "javascript": {
             "count": 0,
@@ -361,8 +383,8 @@
           "pathname": "/shop/s2",
           "data": {
             "count": 1,
-            "raw": 13502,
-            "br": 3907
+            "raw": 13547,
+            "br": 3918
           },
           "javascript": {
             "count": 0,
@@ -374,8 +396,8 @@
           "pathname": "/shop/s3",
           "data": {
             "count": 1,
-            "raw": 13461,
-            "br": 3887
+            "raw": 13506,
+            "br": 3897
           },
           "javascript": {
             "count": 0,
@@ -387,8 +409,8 @@
           "pathname": "/shop/s4",
           "data": {
             "count": 1,
-            "raw": 13540,
-            "br": 3921
+            "raw": 13585,
+            "br": 3934
           },
           "javascript": {
             "count": 0,
@@ -400,8 +422,8 @@
           "pathname": "/shop/s5",
           "data": {
             "count": 1,
-            "raw": 13535,
-            "br": 3919
+            "raw": 13580,
+            "br": 3931
           },
           "javascript": {
             "count": 0,
@@ -413,8 +435,8 @@
           "pathname": "/shop/s6",
           "data": {
             "count": 1,
-            "raw": 13515,
-            "br": 3916
+            "raw": 13560,
+            "br": 3926
           },
           "javascript": {
             "count": 0,
@@ -426,8 +448,8 @@
           "pathname": "/shop/s7",
           "data": {
             "count": 1,
-            "raw": 13499,
-            "br": 3915
+            "raw": 13544,
+            "br": 3928
           },
           "javascript": {
             "count": 0,
@@ -439,8 +461,8 @@
           "pathname": "/shop/s8",
           "data": {
             "count": 1,
-            "raw": 13453,
-            "br": 3864
+            "raw": 13498,
+            "br": 3876
           },
           "javascript": {
             "count": 0,
@@ -452,8 +474,8 @@
           "pathname": "/shop/s9",
           "data": {
             "count": 1,
-            "raw": 13511,
-            "br": 3909
+            "raw": 13556,
+            "br": 3919
           },
           "javascript": {
             "count": 0,
@@ -465,8 +487,8 @@
           "pathname": "/shop/s10",
           "data": {
             "count": 1,
-            "raw": 13474,
-            "br": 3892
+            "raw": 13520,
+            "br": 3904
           },
           "javascript": {
             "count": 0,
@@ -485,65 +507,65 @@
           "pathname": "/blog/b0",
           "document": {
             "count": 1,
-            "raw": 388484,
-            "br": 18213
+            "raw": 388603,
+            "br": 18235
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         },
         {
           "pathname": "/blog/b20",
           "document": {
             "count": 1,
-            "raw": 388374,
-            "br": 18328
+            "raw": 388495,
+            "br": 18347
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         },
         {
           "pathname": "/blog/b40",
           "document": {
             "count": 1,
-            "raw": 388787,
-            "br": 18354
+            "raw": 388908,
+            "br": 18348
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         },
         {
           "pathname": "/blog/b60",
           "document": {
             "count": 1,
-            "raw": 388309,
-            "br": 18207
+            "raw": 388430,
+            "br": 18238
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         },
         {
           "pathname": "/blog/b80",
           "document": {
             "count": 1,
-            "raw": 388392,
-            "br": 18317
+            "raw": 388513,
+            "br": 18335
           },
           "javascript": {
             "count": 3,
-            "raw": 239455,
-            "br": 71570
+            "raw": 242290,
+            "br": 72683
           }
         }
       ],
@@ -552,8 +574,8 @@
           "pathname": "/blog/b1",
           "data": {
             "count": 1,
-            "raw": 208538,
-            "br": 11141
+            "raw": 208583,
+            "br": 11151
           },
           "javascript": {
             "count": 0,
@@ -565,8 +587,8 @@
           "pathname": "/blog/b2",
           "data": {
             "count": 1,
-            "raw": 208660,
-            "br": 11171
+            "raw": 208705,
+            "br": 11180
           },
           "javascript": {
             "count": 0,
@@ -578,8 +600,8 @@
           "pathname": "/blog/b3",
           "data": {
             "count": 1,
-            "raw": 208602,
-            "br": 10935
+            "raw": 208647,
+            "br": 10945
           },
           "javascript": {
             "count": 0,
@@ -591,8 +613,8 @@
           "pathname": "/blog/b4",
           "data": {
             "count": 1,
-            "raw": 208734,
-            "br": 10913
+            "raw": 208779,
+            "br": 10923
           },
           "javascript": {
             "count": 0,
@@ -604,8 +626,8 @@
           "pathname": "/blog/b5",
           "data": {
             "count": 1,
-            "raw": 208512,
-            "br": 11132
+            "raw": 208557,
+            "br": 11146
           },
           "javascript": {
             "count": 0,
@@ -617,8 +639,8 @@
           "pathname": "/blog/b6",
           "data": {
             "count": 1,
-            "raw": 208644,
-            "br": 11161
+            "raw": 208689,
+            "br": 11173
           },
           "javascript": {
             "count": 0,
@@ -630,8 +652,8 @@
           "pathname": "/blog/b7",
           "data": {
             "count": 1,
-            "raw": 208512,
-            "br": 11074
+            "raw": 208557,
+            "br": 11093
           },
           "javascript": {
             "count": 0,
@@ -643,8 +665,8 @@
           "pathname": "/blog/b8",
           "data": {
             "count": 1,
-            "raw": 208705,
-            "br": 11080
+            "raw": 208750,
+            "br": 11090
           },
           "javascript": {
             "count": 0,
@@ -656,8 +678,8 @@
           "pathname": "/blog/b9",
           "data": {
             "count": 1,
-            "raw": 208281,
-            "br": 11067
+            "raw": 208326,
+            "br": 11077
           },
           "javascript": {
             "count": 0,
@@ -669,8 +691,212 @@
           "pathname": "/blog/b10",
           "data": {
             "count": 1,
-            "raw": 208387,
-            "br": 11067
+            "raw": 208433,
+            "br": 11090
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        }
+      ],
+      "errors": 0
+    },
+    {
+      "mode": "rsc",
+      "scenario": "guide",
+      "firstLoad": [
+        {
+          "pathname": "/guide/b0",
+          "document": {
+            "count": 1,
+            "raw": 388909,
+            "br": 18348
+          },
+          "javascript": {
+            "count": 3,
+            "raw": 242290,
+            "br": 72683
+          }
+        },
+        {
+          "pathname": "/guide/b20",
+          "document": {
+            "count": 1,
+            "raw": 388816,
+            "br": 18462
+          },
+          "javascript": {
+            "count": 3,
+            "raw": 242290,
+            "br": 72683
+          }
+        },
+        {
+          "pathname": "/guide/b40",
+          "document": {
+            "count": 1,
+            "raw": 389214,
+            "br": 18425
+          },
+          "javascript": {
+            "count": 3,
+            "raw": 242290,
+            "br": 72683
+          }
+        },
+        {
+          "pathname": "/guide/b60",
+          "document": {
+            "count": 1,
+            "raw": 388751,
+            "br": 18337
+          },
+          "javascript": {
+            "count": 3,
+            "raw": 242290,
+            "br": 72683
+          }
+        },
+        {
+          "pathname": "/guide/b80",
+          "document": {
+            "count": 1,
+            "raw": 388834,
+            "br": 18426
+          },
+          "javascript": {
+            "count": 3,
+            "raw": 242290,
+            "br": 72683
+          }
+        }
+      ],
+      "navigations": [
+        {
+          "pathname": "/guide/b1",
+          "data": {
+            "count": 1,
+            "raw": 208769,
+            "br": 11200
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b2",
+          "data": {
+            "count": 1,
+            "raw": 208891,
+            "br": 11238
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b3",
+          "data": {
+            "count": 1,
+            "raw": 208833,
+            "br": 10997
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b4",
+          "data": {
+            "count": 1,
+            "raw": 208953,
+            "br": 10951
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b5",
+          "data": {
+            "count": 1,
+            "raw": 208743,
+            "br": 11202
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b6",
+          "data": {
+            "count": 1,
+            "raw": 208863,
+            "br": 11203
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b7",
+          "data": {
+            "count": 1,
+            "raw": 208743,
+            "br": 11142
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b8",
+          "data": {
+            "count": 1,
+            "raw": 208936,
+            "br": 11162
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b9",
+          "data": {
+            "count": 1,
+            "raw": 208512,
+            "br": 11131
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b10",
+          "data": {
+            "count": 1,
+            "raw": 208619,
+            "br": 11145
           },
           "javascript": {
             "count": 0,
@@ -689,65 +915,65 @@
           "pathname": "/docs/p0",
           "document": {
             "count": 1,
-            "raw": 71258,
-            "br": 15941
+            "raw": 71833,
+            "br": 16197
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         },
         {
           "pathname": "/docs/p40",
           "document": {
             "count": 1,
-            "raw": 71243,
-            "br": 16242
+            "raw": 71819,
+            "br": 16500
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         },
         {
           "pathname": "/docs/p120",
           "document": {
             "count": 1,
-            "raw": 71294,
-            "br": 16445
+            "raw": 71871,
+            "br": 16702
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         },
         {
           "pathname": "/docs/p200",
           "document": {
             "count": 1,
-            "raw": 71139,
-            "br": 16412
+            "raw": 71716,
+            "br": 16676
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         },
         {
           "pathname": "/docs/p299",
           "document": {
             "count": 1,
-            "raw": 71150,
-            "br": 16416
+            "raw": 71727,
+            "br": 16670
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         }
       ],
@@ -756,21 +982,21 @@
           "pathname": "/docs/p1",
           "data": {
             "count": 1,
-            "raw": 7265,
-            "br": 2375
+            "raw": 7687,
+            "br": 2581
           },
           "javascript": {
-            "count": 1,
-            "raw": 302659,
-            "br": 88941
+            "count": 5,
+            "raw": 78713,
+            "br": 25786
           }
         },
         {
           "pathname": "/docs/p2",
           "data": {
             "count": 1,
-            "raw": 7373,
-            "br": 2562
+            "raw": 7795,
+            "br": 2768
           },
           "javascript": {
             "count": 0,
@@ -782,8 +1008,8 @@
           "pathname": "/docs/p3",
           "data": {
             "count": 1,
-            "raw": 7442,
-            "br": 2574
+            "raw": 7864,
+            "br": 2785
           },
           "javascript": {
             "count": 0,
@@ -795,8 +1021,8 @@
           "pathname": "/docs/p4",
           "data": {
             "count": 1,
-            "raw": 7453,
-            "br": 2581
+            "raw": 8028,
+            "br": 2834
           },
           "javascript": {
             "count": 0,
@@ -808,8 +1034,8 @@
           "pathname": "/docs/p5",
           "data": {
             "count": 1,
-            "raw": 7338,
-            "br": 2548
+            "raw": 7760,
+            "br": 2752
           },
           "javascript": {
             "count": 0,
@@ -821,8 +1047,8 @@
           "pathname": "/docs/p6",
           "data": {
             "count": 1,
-            "raw": 7331,
-            "br": 2519
+            "raw": 7753,
+            "br": 2737
           },
           "javascript": {
             "count": 0,
@@ -834,8 +1060,8 @@
           "pathname": "/docs/p7",
           "data": {
             "count": 1,
-            "raw": 7353,
-            "br": 2571
+            "raw": 7775,
+            "br": 2772
           },
           "javascript": {
             "count": 0,
@@ -847,8 +1073,8 @@
           "pathname": "/docs/p8",
           "data": {
             "count": 1,
-            "raw": 7256,
-            "br": 2494
+            "raw": 7678,
+            "br": 2696
           },
           "javascript": {
             "count": 0,
@@ -860,8 +1086,8 @@
           "pathname": "/docs/p9",
           "data": {
             "count": 1,
-            "raw": 7398,
-            "br": 2585
+            "raw": 7820,
+            "br": 2796
           },
           "javascript": {
             "count": 0,
@@ -873,8 +1099,8 @@
           "pathname": "/docs/p10",
           "data": {
             "count": 1,
-            "raw": 7284,
-            "br": 2513
+            "raw": 7707,
+            "br": 2729
           },
           "javascript": {
             "count": 0,
@@ -893,65 +1119,65 @@
           "pathname": "/shop/s0",
           "document": {
             "count": 1,
-            "raw": 32456,
-            "br": 5678
+            "raw": 31727,
+            "br": 5919
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         },
         {
           "pathname": "/shop/s30",
           "document": {
             "count": 1,
-            "raw": 32304,
-            "br": 5854
+            "raw": 31655,
+            "br": 6102
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         },
         {
           "pathname": "/shop/s60",
           "document": {
             "count": 1,
-            "raw": 32406,
-            "br": 5890
+            "raw": 31703,
+            "br": 6138
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         },
         {
           "pathname": "/shop/s90",
           "document": {
             "count": 1,
-            "raw": 32356,
-            "br": 5866
+            "raw": 31690,
+            "br": 6113
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         },
         {
           "pathname": "/shop/s120",
           "document": {
             "count": 1,
-            "raw": 32400,
-            "br": 5833
+            "raw": 31701,
+            "br": 6080
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         }
       ],
@@ -960,21 +1186,21 @@
           "pathname": "/shop/s1",
           "data": {
             "count": 1,
-            "raw": 32245,
-            "br": 5832
+            "raw": 20343,
+            "br": 4481
           },
           "javascript": {
-            "count": 4,
-            "raw": 304424,
-            "br": 89965
+            "count": 5,
+            "raw": 78713,
+            "br": 25786
           }
         },
         {
           "pathname": "/shop/s2",
           "data": {
             "count": 1,
-            "raw": 3914,
-            "br": 1604
+            "raw": 20441,
+            "br": 4517
           },
           "javascript": {
             "count": 0,
@@ -986,8 +1212,8 @@
           "pathname": "/shop/s3",
           "data": {
             "count": 1,
-            "raw": 3873,
-            "br": 1582
+            "raw": 20405,
+            "br": 4512
           },
           "javascript": {
             "count": 0,
@@ -999,8 +1225,8 @@
           "pathname": "/shop/s4",
           "data": {
             "count": 1,
-            "raw": 3952,
-            "br": 1621
+            "raw": 20482,
+            "br": 4538
           },
           "javascript": {
             "count": 0,
@@ -1012,8 +1238,8 @@
           "pathname": "/shop/s5",
           "data": {
             "count": 1,
-            "raw": 3947,
-            "br": 1613
+            "raw": 20481,
+            "br": 4534
           },
           "javascript": {
             "count": 0,
@@ -1025,8 +1251,8 @@
           "pathname": "/shop/s6",
           "data": {
             "count": 1,
-            "raw": 3927,
-            "br": 1600
+            "raw": 20457,
+            "br": 4529
           },
           "javascript": {
             "count": 0,
@@ -1038,8 +1264,8 @@
           "pathname": "/shop/s7",
           "data": {
             "count": 1,
-            "raw": 3911,
-            "br": 1611
+            "raw": 20433,
+            "br": 4527
           },
           "javascript": {
             "count": 0,
@@ -1051,8 +1277,8 @@
           "pathname": "/shop/s8",
           "data": {
             "count": 1,
-            "raw": 3865,
-            "br": 1584
+            "raw": 20392,
+            "br": 4490
           },
           "javascript": {
             "count": 0,
@@ -1064,8 +1290,8 @@
           "pathname": "/shop/s9",
           "data": {
             "count": 1,
-            "raw": 3923,
-            "br": 1618
+            "raw": 20457,
+            "br": 4519
           },
           "javascript": {
             "count": 0,
@@ -1077,8 +1303,8 @@
           "pathname": "/shop/s10",
           "data": {
             "count": 1,
-            "raw": 3889,
-            "br": 1586
+            "raw": 20417,
+            "br": 4517
           },
           "javascript": {
             "count": 0,
@@ -1097,65 +1323,65 @@
           "pathname": "/blog/b0",
           "document": {
             "count": 1,
-            "raw": 130074,
-            "br": 9070
+            "raw": 130649,
+            "br": 9335
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         },
         {
           "pathname": "/blog/b20",
           "document": {
             "count": 1,
-            "raw": 130053,
-            "br": 9076
+            "raw": 130629,
+            "br": 9348
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         },
         {
           "pathname": "/blog/b40",
           "document": {
             "count": 1,
-            "raw": 130237,
-            "br": 9116
+            "raw": 130813,
+            "br": 9376
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         },
         {
           "pathname": "/blog/b60",
           "document": {
             "count": 1,
-            "raw": 130028,
-            "br": 9015
+            "raw": 130604,
+            "br": 9286
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         },
         {
           "pathname": "/blog/b80",
           "document": {
             "count": 1,
-            "raw": 130077,
-            "br": 9148
+            "raw": 130653,
+            "br": 9428
           },
           "javascript": {
             "count": 1,
-            "raw": 4226,
-            "br": 1747
+            "raw": 5580,
+            "br": 2279
           }
         }
       ],
@@ -1164,21 +1390,21 @@
           "pathname": "/blog/b1",
           "data": {
             "count": 1,
-            "raw": 130299,
-            "br": 9187
+            "raw": 130721,
+            "br": 9431
           },
           "javascript": {
-            "count": 1,
-            "raw": 302659,
-            "br": 88941
+            "count": 5,
+            "raw": 78713,
+            "br": 25786
           }
         },
         {
           "pathname": "/blog/b2",
           "data": {
             "count": 1,
-            "raw": 130385,
-            "br": 9247
+            "raw": 130807,
+            "br": 9473
           },
           "javascript": {
             "count": 0,
@@ -1190,8 +1416,8 @@
           "pathname": "/blog/b3",
           "data": {
             "count": 1,
-            "raw": 130327,
-            "br": 9018
+            "raw": 130749,
+            "br": 9227
           },
           "javascript": {
             "count": 0,
@@ -1203,8 +1429,8 @@
           "pathname": "/blog/b4",
           "data": {
             "count": 1,
-            "raw": 130471,
-            "br": 9030
+            "raw": 130893,
+            "br": 9252
           },
           "javascript": {
             "count": 0,
@@ -1216,8 +1442,8 @@
           "pathname": "/blog/b5",
           "data": {
             "count": 1,
-            "raw": 130225,
-            "br": 9087
+            "raw": 130647,
+            "br": 9299
           },
           "javascript": {
             "count": 0,
@@ -1229,8 +1455,8 @@
           "pathname": "/blog/b6",
           "data": {
             "count": 1,
-            "raw": 130405,
-            "br": 9277
+            "raw": 130827,
+            "br": 9522
           },
           "javascript": {
             "count": 0,
@@ -1242,8 +1468,8 @@
           "pathname": "/blog/b7",
           "data": {
             "count": 1,
-            "raw": 130261,
-            "br": 9165
+            "raw": 130683,
+            "br": 9406
           },
           "javascript": {
             "count": 0,
@@ -1255,8 +1481,8 @@
           "pathname": "/blog/b8",
           "data": {
             "count": 1,
-            "raw": 130478,
-            "br": 9293
+            "raw": 130900,
+            "br": 9531
           },
           "javascript": {
             "count": 0,
@@ -1268,8 +1494,8 @@
           "pathname": "/blog/b9",
           "data": {
             "count": 1,
-            "raw": 130042,
-            "br": 9095
+            "raw": 130464,
+            "br": 9306
           },
           "javascript": {
             "count": 0,
@@ -1281,8 +1507,212 @@
           "pathname": "/blog/b10",
           "data": {
             "count": 1,
-            "raw": 130164,
-            "br": 9198
+            "raw": 130587,
+            "br": 9421
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        }
+      ],
+      "errors": 0
+    },
+    {
+      "mode": "islands",
+      "scenario": "guide",
+      "firstLoad": [
+        {
+          "pathname": "/guide/b0",
+          "document": {
+            "count": 1,
+            "raw": 132274,
+            "br": 9735
+          },
+          "javascript": {
+            "count": 1,
+            "raw": 5580,
+            "br": 2279
+          }
+        },
+        {
+          "pathname": "/guide/b20",
+          "document": {
+            "count": 1,
+            "raw": 132257,
+            "br": 9751
+          },
+          "javascript": {
+            "count": 1,
+            "raw": 5580,
+            "br": 2279
+          }
+        },
+        {
+          "pathname": "/guide/b40",
+          "document": {
+            "count": 1,
+            "raw": 132436,
+            "br": 9780
+          },
+          "javascript": {
+            "count": 1,
+            "raw": 5580,
+            "br": 2279
+          }
+        },
+        {
+          "pathname": "/guide/b60",
+          "document": {
+            "count": 1,
+            "raw": 132223,
+            "br": 9683
+          },
+          "javascript": {
+            "count": 1,
+            "raw": 5580,
+            "br": 2279
+          }
+        },
+        {
+          "pathname": "/guide/b80",
+          "document": {
+            "count": 1,
+            "raw": 132278,
+            "br": 9819
+          },
+          "javascript": {
+            "count": 1,
+            "raw": 5580,
+            "br": 2279
+          }
+        }
+      ],
+      "navigations": [
+        {
+          "pathname": "/guide/b1",
+          "data": {
+            "count": 1,
+            "raw": 132503,
+            "br": 9870
+          },
+          "javascript": {
+            "count": 5,
+            "raw": 78713,
+            "br": 25786
+          }
+        },
+        {
+          "pathname": "/guide/b2",
+          "data": {
+            "count": 1,
+            "raw": 132576,
+            "br": 9915
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b3",
+          "data": {
+            "count": 1,
+            "raw": 132525,
+            "br": 9678
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b4",
+          "data": {
+            "count": 1,
+            "raw": 132672,
+            "br": 9671
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b5",
+          "data": {
+            "count": 1,
+            "raw": 132429,
+            "br": 9741
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b6",
+          "data": {
+            "count": 1,
+            "raw": 132605,
+            "br": 9963
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b7",
+          "data": {
+            "count": 1,
+            "raw": 132461,
+            "br": 9849
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b8",
+          "data": {
+            "count": 1,
+            "raw": 132676,
+            "br": 9968
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b9",
+          "data": {
+            "count": 1,
+            "raw": 132244,
+            "br": 9752
+          },
+          "javascript": {
+            "count": 0,
+            "raw": 0,
+            "br": 0
+          }
+        },
+        {
+          "pathname": "/guide/b10",
+          "data": {
+            "count": 1,
+            "raw": 132364,
+            "br": 9869
           },
           "javascript": {
             "count": 0,

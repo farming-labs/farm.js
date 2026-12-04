@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/cli",
-  "version": "0.1.73",
+  "version": "0.2.4",
   "description": "CLI for Farm.js framework",
   "keywords": [
     "@farm.js/cli",
@@ -67,12 +67,12 @@
     "lint:fix": "biome lint --write .",
     "format": "biome format --write .",
     "type-check": "tsc --noEmit",
-    "test": "tsdown && node --test test/*.test.mjs",
+    "test": "tsdown && NODE_PATH= node --test test/*.test.mjs",
     "clean": "rm -rf dist"
   },
   "dependencies": {
     "@farm.js/core": "workspace:*",
-    "@farm.js/tunnel": "0.1.2",
+    "@farm.js/tunnel": "0.1.3",
     "commander": "^11.1.0",
     "croner": "9.1.0",
     "picocolors": "^1.0.0"

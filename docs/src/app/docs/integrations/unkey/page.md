@@ -28,9 +28,9 @@ export default defineConfig({
 
 ## Choose client ownership
 
-### Let Farm construct Unkey
+### Let Farm.js construct Unkey
 
-The configuration above is the default path. When `instance` is omitted, Farm creates its Unkey
+The configuration above is the default path. When `instance` is omitted, Farm.js creates its Unkey
 client from `rootKey`, `apiId`, `baseUrl`, and an optional custom `fetch`, supplied directly or
 through environment variables where supported.
 

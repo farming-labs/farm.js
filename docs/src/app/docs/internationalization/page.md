@@ -1,12 +1,12 @@
 ---
 title: "Internationalization"
-description: "Build localized Farm apps with typed ICU messages, locale-aware routing, request detection, formatting, caching, and RTL from one config."
+description: "Build localized Farm.js apps with typed ICU messages, locale-aware routing, request detection, formatting, caching, and RTL from one config."
 section: "Core"
 ---
 
 # Internationalization
 
-Farm internationalization connects locale configuration to routing, rendering, navigation, APIs, middleware, caching, and deployment. It does not require a provider, a second config file, or a locale segment in the app directory.
+Farm.js internationalization connects locale configuration to routing, rendering, navigation, APIs, middleware, caching, and deployment. It does not require a provider, a second config file, or a locale segment in the app directory.
 
 ## Quick start
 
@@ -56,7 +56,7 @@ Create one nested JSON catalog per locale.
 }
 ```
 
-Farm flattens nested objects into keys such as `home.title` and `cart.items`. During development, builds, and `farm generate`, it writes the catalog declarations into the consolidated `src/farm.d.ts` file.
+Farm.js flattens nested objects into keys such as `home.title` and `cart.items`. During development, builds, and `farm generate`, it writes the catalog declarations into the consolidated `src/farm.d.ts` file.
 
 ## Translate on the server
 
@@ -140,7 +140,7 @@ const title = t("home.title");
 
 ## Locale routes
 
-The same app route serves every locale. A file such as `src/app/products/page.tsx` remains `/products` internally; Farm resolves the public locale URL before matching it.
+The same app route serves every locale. A file such as `src/app/products/page.tsx` remains `/products` internally; Farm.js resolves the public locale URL before matching it.
 
 | `routing` value         | English default | French         | Use when                                                             |
 | ----------------------- | --------------- | -------------- | -------------------------------------------------------------------- |
@@ -148,7 +148,7 @@ The same app route serves every locale. A file such as `src/app/products/page.ts
 | `prefix-always`         | `/en/products`  | `/fr/products` | Every locale needs an explicit, symmetric URL.                       |
 | `none`                  | `/products`     | `/products`    | Locale comes only from request signals and URLs must stay unchanged. |
 
-Farm canonicalizes locale paths. With `prefix-except-default`, a request for `/en/products` redirects to `/products`.
+Farm.js canonicalizes locale paths. With `prefix-except-default`, a request for `/en/products` redirects to `/products`.
 
 Site-level files that crawlers and agents fetch at fixed URLs are not locale content, so they answer
 where they are asked for, with every `routing` value. These files are `robots.txt`, `sitemap.xml`,
@@ -189,7 +189,7 @@ Relative links and query-only links resolve against the current document URL. Fo
 prefetching or navigating. Links that actually change locale use document navigation and are
 not prefetched by the SPA router.
 
-Farm also strips the locale before route and middleware matching, keeps it in SPA page-data snapshots, and localizes internal `redirect()` destinations. Existing page, layout, loading, error, metadata image, and middleware files do not need locale wrappers.
+Farm.js also strips the locale before route and middleware matching, keeps it in SPA page-data snapshots, and localizes internal `redirect()` destinations. Existing page, layout, loading, error, metadata image, and middleware files do not need locale wrappers.
 
 Configuration `redirects()`, `rewrites()`, and `headers()` use the same internal, unprefixed source
 paths. A request such as `/fr/legacy` can match a `/legacy` rule; an internal redirect or rewrite
@@ -197,7 +197,7 @@ destination keeps the active `fr` prefix. Development and production apply this 
 
 ## Request signals
 
-For a request without an explicit locale prefix, Farm resolves the locale in this order:
+For a request without an explicit locale prefix, Farm.js resolves the locale in this order:
 
 1. An explicit locale URL, when routing uses prefixes.
 2. The configured locale cookie.
@@ -205,7 +205,7 @@ For a request without an explicit locale prefix, Farm resolves the locale in thi
 4. `defaultLocale`.
 
 Regional values match a supported base language, so `fr-CA` can resolve to `fr`. Explicit URLs always win because they are canonical, shareable, and safe to cache.
-`Accept-Language` quality values must be between 0 and 1 with at most three decimal places. Farm
+`Accept-Language` quality values must be between 0 and 1 with at most three decimal places. Farm.js
 honors `q=0` exclusions when expanding a positive `*` wildcard; an invalid quality is treated as
 unacceptable rather than outranking a valid language.
 
@@ -247,7 +247,7 @@ Middleware matchers use the application pathname. Middleware registered for `/ac
 
 ## ICU messages
 
-Farm uses ICU message syntax for variables, plurals, selects, dates, numbers, and rich tags:
+Farm.js uses ICU message syntax for variables, plurals, selects, dates, numbers, and rich tags:
 
 ```json
 {
@@ -305,13 +305,13 @@ t("missing.key"); // type error
 setLocale("de"); // type error when de is not configured
 ```
 
-The default locale is the type and validation reference. Farm reports invalid JSON or ICU syntax during startup and builds. With `strict: true`, every locale must contain the same keys and each translated message must use the same variable names and kinds.
+The default locale is the type and validation reference. Farm.js reports invalid JSON or ICU syntax during startup and builds. With `strict: true`, every locale must contain the same keys and each translated message must use the same variable names and kinds.
 
 Production mode enables strict validation by default. Set it explicitly in shared config so development, CI, and production enforce the same catalog contract.
 
 ## Caching and rendering
 
-Farm includes the active locale in `unstable_cache()` keys automatically:
+Farm.js includes the active locale in `unstable_cache()` keys automatically:
 
 ```ts
 import { unstable_cache } from "@farm.js/core/cache";
@@ -328,11 +328,11 @@ Static routes with URL prefixes expand once per locale. `routing: "none"` keeps 
 
 ## Document language, direction, and SEO
 
-Farm sets these values during server rendering:
+Farm.js sets these values during server rendering:
 
 - `<html lang>` from the resolved locale.
 - `<html dir>` from the locale direction.
-- `hreflang` links for every configured locale plus `x-default` when URLs use prefixes. Search engines only accept absolute alternate URLs, so Farm resolves them against the route's `metadataBase` when it is set and against the request origin otherwise. Forwarded host and protocol headers count only with `server.trustProxy`.
+- `hreflang` links for every configured locale plus `x-default` when URLs use prefixes. Search engines only accept absolute alternate URLs, so Farm.js resolves them against the route's `metadataBase` when it is set and against the request origin otherwise. Forwarded host and protocol headers count only with `server.trustProxy`. A page that lists its own language versions in `metadata.alternates.languages` owns its `hreflang` links: Farm.js adds none of its own, so a language never has two alternates with different URLs.
 - Locale-aware Open Graph and Twitter image URLs.
 - A serialized locale snapshot for hydration.
 

@@ -250,3 +250,139 @@ describe("after", () => {
     expect(didRun).toBe(true);
   });
 });
+
+describe("after with a response-finished hook", () => {
+  function deferred(): { promise: Promise<void>; resolve: () => void } {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+
+  // Every microtask queued so far, including a whole after() queue drain, runs before a timer.
+  const drainMicrotasks = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  function runOrder(handler: () => Promise<Response>) {
+    let finishResponse!: () => void;
+    let lifetime!: Promise<void>;
+    const handled = _runWithAfterRequest(
+      new Request("https://farm.local/orders", { method: "POST" }),
+      handler,
+      {
+        // The Node server's hook, which fires on the response's finish or close event.
+        onResponseFinished(callback) {
+          finishResponse = callback;
+        },
+        waitUntil(promise) {
+          lifetime = promise;
+        },
+      },
+    );
+    return { finishResponse, handled, lifetime };
+  }
+
+  it("keeps after() open when the client disconnects while the handler is still running", async () => {
+    const confirmOrder = deferred();
+    const events: string[] = [];
+    const order = runOrder(async () => {
+      after(() => {
+        events.push("early");
+      });
+      await confirmOrder.promise;
+      after(() => {
+        events.push("receipt");
+      });
+      events.push("saved");
+      return new Response("ok");
+    });
+
+    // The client disconnects while the handler waits on I/O.
+    order.finishResponse();
+    await drainMicrotasks();
+
+    confirmOrder.resolve();
+    const response = await order.handled;
+    expect(await response.text()).toBe("ok");
+    await order.lifetime;
+    expect(events).toEqual(["saved", "early", "receipt"]);
+  });
+
+  it("runs a throwing handler's callbacks once after the client disconnects", async () => {
+    const confirmOrder = deferred();
+    const failure = new Error("order failed");
+    const events: string[] = [];
+    const order = runOrder(async () => {
+      after(() => {
+        events.push("early");
+      });
+      await confirmOrder.promise;
+      after(() => {
+        events.push("cleanup");
+      });
+      throw failure;
+    });
+
+    order.finishResponse();
+    await drainMicrotasks();
+    confirmOrder.resolve();
+    await expect(order.handled).rejects.toBe(failure);
+    await order.lifetime;
+    order.finishResponse();
+    await drainMicrotasks();
+    expect(events).toEqual(["early", "cleanup"]);
+  });
+
+  it("still rejects after() from detached callback work once the queue has completed", async () => {
+    let detached!: Promise<void>;
+    const order = runOrder(async () => {
+      after(() => {
+        detached = drainMicrotasks().then(() => after(() => {}));
+      });
+      return new Response("ok");
+    });
+
+    order.finishResponse();
+    await order.lifetime;
+    await expect(detached).rejects.toThrow(
+      "after() cannot schedule work after the request lifecycle has completed.",
+    );
+  });
+
+  it("gives a request started after the enclosing queue completed its own queue", async () => {
+    const events: string[] = [];
+    let subRequest!: Promise<Response>;
+    let subLifetime: Promise<void> | undefined;
+    const order = runOrder(async () => {
+      after(() => {
+        // Detached work that sends an in-process request after this queue has completed.
+        subRequest = drainMicrotasks().then(() =>
+          _runWithAfterRequest(
+            new Request("https://farm.local/audit"),
+            () => {
+              after(() => {
+                events.push("audit");
+              });
+              return new Response("audited");
+            },
+            {
+              waitUntil(promise) {
+                subLifetime = promise;
+              },
+            },
+          ),
+        );
+      });
+      return new Response("ok");
+    });
+
+    order.finishResponse();
+    await order.lifetime;
+    const response = await subRequest;
+    expect(subLifetime).toBeDefined();
+    expect(events).toEqual([]);
+    expect(await response.text()).toBe("audited");
+    await subLifetime;
+    expect(events).toEqual(["audit"]);
+  });
+});

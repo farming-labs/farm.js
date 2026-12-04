@@ -153,6 +153,19 @@ async function serveAndCheck(appDirectory) {
     if (!/<div id="root"/.test(html)) {
       throw new Error("GET / did not return a Farm document with a hydration root.");
     }
+    // The starter's pages read no request state, so the build renders them once and the server
+    // sends the files.
+    const publicDirectory = path.join(path.dirname(findServerEntry(appDirectory)), "..", "public");
+    for (const page of ["index.html", "docs/index.html"]) {
+      if (!fs.existsSync(path.join(publicDirectory, page))) {
+        throw new Error(`The build did not prerender ${page}.`);
+      }
+    }
+    if (response.headers.get("cache-control") !== "public, max-age=0, must-revalidate") {
+      throw new Error(
+        `GET / was not the prerendered file (Cache-Control: ${response.headers.get("cache-control")}).`,
+      );
+    }
 
     const scripts = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((match) => match[1]);
     const moduleScript = scripts.find((src) => src.startsWith("/"));
@@ -163,8 +176,26 @@ async function serveAndCheck(appDirectory) {
     }
     console.log(`Served / and ${moduleScript} from the packed app on port ${port}.`);
   } finally {
-    child.kill("SIGTERM");
+    await stopServer(child);
   }
+}
+
+// The server writes V8's code cache into .output/server/.compile-cache as it exits, so the
+// temporary app can only be removed once the process has gone: removing it while the cache is
+// being flushed fails with ENOTEMPTY.
+async function stopServer(child, timeoutMs = 10_000) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  child.kill("SIGTERM");
+  let timer;
+  const timedOut = new Promise((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), timeoutMs);
+  });
+  if ((await Promise.race([exited, timedOut])) === "timeout") {
+    child.kill("SIGKILL");
+    await exited;
+  }
+  clearTimeout(timer);
 }
 
 async function verifyCompilerStarter(appDirectory, browserPath) {

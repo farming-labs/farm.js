@@ -1,7 +1,13 @@
 import path from "node:path";
 import { defineConfig, type Options } from "tsup";
 import { restoreDynamicImportsInDirectory } from "./scripts/restore-cjs-dynamic-imports";
+import { collectBundledPackages, writeThirdPartyLicenses } from "./scripts/third-party-licenses";
 import { writeReactServerClientEntry } from "./scripts/write-react-server-client";
+
+// The npm packages each format inlines. The Markdown compiler (`@mdx-js/mdx` and `remark-gfm`)
+// is a devDependency, so it is bundled: as about 350 installed modules, importing it took
+// ~180 ms on the first Markdown page; as a few chunks, ~15 ms.
+const bundledPackages = new Map<string, Set<string>>();
 
 const entry = {
   index: "src/index.ts",
@@ -70,23 +76,34 @@ const entry = {
   image: "src/image.tsx",
   "image/server": "src/image-server.ts",
   "image/sharp": "src/image-sharp.ts",
+  "safe-fetch": "src/safe-fetch.ts",
   og: "src/og.ts",
   "i18n/index": "src/i18n/index.ts",
   "i18n/server": "src/i18n/server.ts",
   "i18n/client": "src/i18n/client.tsx",
   "internal/client-runtime": "src/client/production-runtime.ts",
+  "internal/spa-router": "src/client/spa-router.ts",
+  "internal/navigation-neutral": "src/navigation-neutral.ts",
   "internal/client-error-overlay": "src/client/runtime-error-overlay.ts",
   "internal/isolated-boundary": "src/client/isolated-boundary.ts",
   "internal/island-value-store": "src/client/island-value-store.ts",
   "internal/island-codec": "src/client/island-codec.ts",
   "internal/server-tree": "src/client/server-tree.ts",
   "internal/islands-runtime": "src/client/islands-runtime.ts",
+  // Its own file, so the islands runtime's import of it and the preload manifest name the same one.
+  "internal/islands-action-client": "src/islands-action-client.ts",
+  // Its own file too: the runtime imports it with a page's first server tree, and the preload
+  // manifest names the same one.
+  "internal/islands-server-tree": "src/client/islands-server-tree.ts",
   "internal/islands-boot": "src/client/islands-boot.ts",
   "internal/islands-server": "src/client/islands-server.ts",
+  "internal/renderer-islands": "src/client/renderer-islands.ts",
   "internal/islx-client": "src/islx/client.ts",
   "internal/server-fn-transform": "src/server-fn-transform.ts",
   "internal/native-server-fns": "src/mobile/native-server-fns.ts",
   "internal/islx-server": "src/islx/server.ts",
+  "internal/islx-actions-client": "src/islx/actions-client.ts",
+  "internal/islx-actions-server": "src/islx/actions-server.ts",
   "internal/islx-react": "src/islx/react.ts",
   "internal/react-cache": "src/react-cache.ts",
   "internal/form-actions": "src/form-actions.ts",
@@ -100,12 +117,13 @@ const entry = {
   "internal/compression-runtime": "src/plugins/compression.ts",
   "internal/vercel-edge-middleware": "src/middleware/vercel-edge.ts",
   "internal/build-runtime": "src/nitro/build-runtime.ts",
+  "internal/start-manifest": "src/build/start-manifest.ts",
   "internal/config-runtime": "src/config-runtime.ts",
   "internal/production-node-env": "src/build/production-node-env.ts",
   "internal/cli-runtime": "src/cli-runtime.ts",
   "internal/request-cookies": "src/request-cookies.ts",
   config: "src/config-entry.ts",
-  renderer: "src/renderer.ts",
+  renderer: "src/renderer-entry.ts",
   "renderer/react/server": "src/renderer/react/server.ts",
   "renderer/react/client": "src/renderer/react/client.ts",
   "renderer/react/vite": "src/renderer/react/vite.ts",
@@ -115,8 +133,6 @@ const entry = {
 export const farmPackageBuildOptions = {
   entry,
   format: ["cjs", "esm"],
-  // Declarations for every entry except the CLI's React-free runtime. Everything it exports
-  // is typed by index.d.ts, which package.json points it at.
   // The bundled declarations are built from what `tsc -p tsconfig.dts.json` emits first in
   // the build and dev scripts, not from source:
   // given source entries, tsup's declaration plugin starts a TypeScript program for each run
@@ -124,12 +140,10 @@ export const farmPackageBuildOptions = {
   // again (34 programs here, about 11 GB). Given .d.ts entries, it starts none.
   dts: {
     entry: Object.fromEntries(
-      Object.entries(entry)
-        .filter(([name]) => name !== "internal/cli-runtime")
-        .map(([name, source]) => [
-          name,
-          source.replace(/^src\//, ".tmp-dts/").replace(/\.tsx?$/, ".d.ts"),
-        ]),
+      Object.entries(entry).map(([name, source]) => [
+        name,
+        source.replace(/^src\//, ".tmp-dts/").replace(/\.tsx?$/, ".d.ts"),
+      ]),
     ),
   },
   clean: true,
@@ -147,6 +161,7 @@ export const farmPackageBuildOptions = {
     /^@farming-labs\/orm/,
     "@farming-labs/docs",
   ],
+  esbuildPlugins: [collectBundledPackages(bundledPackages)],
   sourcemap: false,
   // Share chunks between CommonJS entries as ESM does. Unsplit, every CommonJS
   // entry inlined its own copy of the modules it imports.
@@ -167,6 +182,7 @@ export const farmPackageBuildOptions = {
   async onSuccess() {
     await restoreDynamicImportsInDirectory(path.join(process.cwd(), "dist"));
     await writeReactServerClientEntry(path.join(process.cwd(), "dist"));
+    await writeThirdPartyLicenses(path.join(process.cwd(), "dist"), bundledPackages);
   },
 } satisfies Options;
 

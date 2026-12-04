@@ -55,6 +55,13 @@ describe("navigation during prefetch", () => {
     return { done };
   }
 
+  it("skips prefetching fragments of the current page", async () => {
+    const named = router.prefetch("/start#section");
+    const empty = router.prefetch("/start#");
+    expect(fetchPageData).not.toHaveBeenCalled();
+    await Promise.all([named, empty]);
+  });
+
   it("uses one JSON request when navigation catches an in-flight prefetch", async () => {
     const prefetched = router.prefetch("/destination");
     const navigation = await navigate();
@@ -65,6 +72,22 @@ describe("navigation during prefetch", () => {
     expect(document.title).toBe("Destination");
     expect(window.location.pathname).toBe("/destination");
     expect((router as any).pendingPrefetches.size).toBe(0);
+  });
+
+  it("waits for a navigation to settle, then skips the page it landed on", async () => {
+    const navigation = await navigate();
+    // An intent timer for the link that was clicked, and a link on the incoming page.
+    const clicked = router.prefetch("/destination");
+    const next = router.prefetch("/next");
+    await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    requests[0].resolve(pageResponse());
+    await Promise.all([clicked, navigation.done]);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(String(vi.mocked(fetch).mock.calls[1][0])).toContain("next");
+    requests[1].resolve(pageResponse("Next"));
+    await next;
+    expect(render).toHaveBeenCalledTimes(1);
   });
 
   it("reuses an already-completed prefetch without another request", async () => {

@@ -148,6 +148,31 @@ describe("server cache primitives", () => {
     );
   });
 
+  it("keeps a shell stale when its path is revalidated while it is produced", async () => {
+    // A PPR shell is rendered first and stored after. A revalidatePath() that lands during the
+    // render must not be older than the shell it should have cleared.
+    const shells = getFarmDataCache().pprShellCache;
+    const options = { paths: ["/pricing"], tags: ["ppr"] };
+    const key = createFarmCacheKey(["ppr", normalizeRevalidatePath("/pricing"), ""]);
+
+    const raced = await shells.startWriteAsync(options);
+    revalidatePath("/pricing");
+    await raced.commit(key, { html: "rendered before the change" });
+    expect(await shells.getEntryAsync(key)).toBeUndefined();
+
+    const fresh = await shells.startWriteAsync(options);
+    await fresh.commit(key, { html: "rendered after the change" });
+    expect((await shells.getEntryAsync<{ html: string }>(key))?.value.html).toBe(
+      "rendered after the change",
+    );
+
+    // A write that is released instead of committed stores nothing.
+    const abandoned = await shells.startWriteAsync(options);
+    abandoned.release();
+    await abandoned.commit(createFarmCacheKey(["ppr", "/other", ""]), { html: "x" });
+    expect(await shells.getEntryAsync(createFarmCacheKey(["ppr", "/other", ""]))).toBeUndefined();
+  });
+
   it("supports updateTag as immediate tag invalidation", async () => {
     let calls = 0;
     const getUser = unstable_cache(
@@ -705,6 +730,32 @@ describe("server cache primitives", () => {
     await expect(oldFill).resolves.toBe("old");
   });
 
+  it("keeps joining an in-flight fill when an unrelated tag is invalidated", async () => {
+    const cache = new FarmDataCache();
+    let markStarted!: () => void;
+    let finishFill!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const fillGate = new Promise<void>((resolve) => {
+      finishFill = resolve;
+    });
+    const produce = vi.fn(async () => {
+      markStarted();
+      await fillGate;
+      return "reviews";
+    });
+
+    const fill = cache.getOrSet("reviews", produce, { tags: ["reviews"] });
+    await started;
+    cache.revalidateTag("products");
+    const joined = cache.getOrSet("reviews", produce, { tags: ["reviews"] });
+    finishFill();
+
+    await expect(Promise.all([fill, joined])).resolves.toEqual(["reviews", "reviews"]);
+    expect(produce).toHaveBeenCalledOnce();
+  });
+
   it("shares entries and tag invalidation through a distributed adapter", async () => {
     const adapter = new TestSharedCacheAdapter();
     const first = new FarmDataCache({ adapter, namespace: "catalog" });
@@ -801,6 +852,85 @@ describe("server cache primitives", () => {
     await expect(
       second.getOrSet("featured", async () => ({ calls: ++calls }), { tags: ["products"] }),
     ).resolves.toEqual({ calls: 2 });
+  });
+
+  it("does not join a fill that is releasing its lease after a revalidation", async () => {
+    const gate = () => {
+      let open!: () => void;
+      const promise = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      return { promise, open };
+    };
+    const producerRead = gate();
+    const finishProducer = gate();
+    const lookupHeld = gate();
+    const finishLookup = gate();
+    const releaseStarted = gate();
+    const finishRelease = gate();
+    const readerDecided = gate();
+    const adapter = new TestSharedCacheAdapter();
+    const get = adapter.get.bind(adapter);
+    const acquireLease = adapter.acquireLease.bind(adapter);
+    const releaseLease = adapter.releaseLease.bind(adapter);
+    let holdLookup = false;
+    vi.spyOn(adapter, "get").mockImplementation(async (key) => {
+      const entry = await get(key);
+      if (holdLookup) {
+        holdLookup = false;
+        lookupHeld.open();
+        await finishLookup.promise;
+      }
+      return entry;
+    });
+    vi.spyOn(adapter, "acquireLease").mockImplementation(async (key) => {
+      const token = await acquireLease(key);
+      if (!token) readerDecided.open();
+      return token;
+    });
+    vi.spyOn(adapter, "releaseLease").mockImplementation(async (key, token) => {
+      releaseStarted.open();
+      await finishRelease.promise;
+      await releaseLease(key, token);
+    });
+    configureFarmObservability({
+      onEvent: (event) => {
+        if (event.type === "cache.dedupe") readerDecided.open();
+      },
+    });
+    const cache = new FarmDataCache({
+      adapter,
+      namespace: "catalog",
+      lease: { pollIntervalMs: 1, waitTimeoutMs: 1 },
+    });
+    let data = "old";
+    const produce = async () => {
+      const value = data;
+      producerRead.open();
+      await finishProducer.promise;
+      return value;
+    };
+
+    const first = cache.getOrSet("featured", produce, { tags: ["products"] });
+    await producerRead.promise;
+    data = "new";
+    await cache.revalidateTagAsync("products");
+
+    // The second reader misses before the first fill writes, then reaches the in-flight
+    // check while the first fill is still releasing its lease.
+    holdLookup = true;
+    const second = cache.getOrSet("featured", produce, { tags: ["products"] });
+    await lookupHeld.promise;
+    finishProducer.open();
+    await releaseStarted.promise;
+    finishLookup.open();
+    await readerDecided.promise;
+    finishRelease.open();
+
+    await expect(first).resolves.toBe("old");
+    await expect(second).resolves.toBe("new");
+    expect((cache as any).inflight.size).toBe(0);
+    expect((cache as any).invalidatedTagVersions.size).toBe(0);
   });
 
   it("emits hit, miss, set, and tag revalidation observability events", async () => {

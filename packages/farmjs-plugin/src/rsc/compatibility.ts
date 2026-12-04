@@ -3,10 +3,10 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 const RSC_PACKAGE_VERSIONS = {
-  react: "19.2.8",
-  "react-dom": "19.2.8",
-  "react-server-dom-webpack": "19.2.8",
-  "@vitejs/plugin-rsc": "0.5.32",
+  react: "19.3.1",
+  "react-dom": "19.3.1",
+  "react-server-dom-webpack": "19.3.1",
+  "@vitejs/plugin-rsc": "0.5.38",
 } as const;
 
 type RscPackageName = keyof typeof RSC_PACKAGE_VERSIONS;
@@ -58,8 +58,8 @@ export function assertRscPackageCompatibility(root: string): void {
       "",
       "Farm pins the framework-level RSC APIs to one supported, integration-tested combination.",
       "Install the supported versions with:",
-      "pnpm add react@19.2.8 react-dom@19.2.8 react-server-dom-webpack@19.2.8",
-      "pnpm add -D @vitejs/plugin-rsc@0.5.32",
+      "pnpm add react@19.3.1 react-dom@19.3.1 react-server-dom-webpack@19.3.1",
+      "pnpm add -D @vitejs/plugin-rsc@0.5.38",
     ].join("\n"),
   );
 }

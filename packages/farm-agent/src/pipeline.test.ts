@@ -87,6 +87,13 @@ export default defineConfig({
 `;
 
 const FILES: Record<string, string> = {
+  "src/agents/checkout.ts": `import { defineAgent } from "agent-unit";
+export default defineAgent(async (input: { orderId: string }, run) => {
+  const payment = await run.waitFor<{ amount: number }>("payment.succeeded", {
+    match: { orderId: input.orderId }, timeout: "1h",
+  });
+  return payment.amount;
+});`,
   "src/app/layout.tsx": `export default function Layout({ children }) { return <main>{children}</main>; }`,
   "src/app/page.tsx": `export default function Page() { return <h1>Home</h1>; }`,
   "src/agents/refund.ts": `import { defineAgent } from "agent-unit";
@@ -166,6 +173,7 @@ async function expectGuardedAgentAPI(origin: string) {
     ["start", "/api/agent/agents/refund/runs", { method: "POST", body: '{"input":{}}' }],
     ["resume", "/api/agent/runs/run_aaaaaaaaaaaa/resume", { method: "POST", body: "{}" }],
     ["manifest", "/api/agent/manifest.json"],
+    ["send event", "/api/agent/events", { method: "POST", body: '{"name":"payment.succeeded"}' }],
   ];
   // Each guard on its own: the others let the request through.
   for (const [guard, body] of [
@@ -189,7 +197,7 @@ async function expectGuardedAgentAPI(origin: string) {
 }
 
 // Statuses a run stays in until it is answered, woken or deleted.
-const SETTLED = new Set(["interrupted", "sleeping", "completed", "failed", "cancelled"]);
+const SETTLED = new Set(["interrupted", "sleeping", "waiting", "completed", "failed", "cancelled"]);
 
 async function readRun(origin: string, id: string, status: string) {
   // The run settles in the background; read it until it reaches `status`. A run that settles
@@ -207,6 +215,31 @@ async function readRun(origin: string, id: string, status: string) {
 }
 
 async function expectRunsThroughGuards(origin: string) {
+  const checkout = await fetch(`${origin}/api/agent/agents/checkout/runs`, {
+    method: "POST",
+    headers: { ...JSON_BODY, ...PASS },
+    body: JSON.stringify({ input: { orderId: "P1" } }),
+  });
+  expect(checkout.status).toBe(202);
+  const paymentRun = await checkout.json();
+  expect((await readRun(origin, paymentRun.id, "waiting")).wait.event).toBe("payment.succeeded");
+  const sendPayment = (orderId: string, id: string) =>
+    fetch(`${origin}/api/agent/events`, {
+      method: "POST",
+      headers: { ...JSON_BODY, ...PASS },
+      body: JSON.stringify({ name: "payment.succeeded", data: { orderId, amount: 42 }, id }),
+    });
+  expect((await (await sendPayment("other", "unmatched")).json()).runs).toEqual([]);
+  expect((await readRun(origin, paymentRun.id, "waiting")).status).toBe("waiting");
+  const paid = await sendPayment("P1", "payment-1");
+  expect(paid.status).toBe(202);
+  expect((await paid.json()).runs).toEqual([paymentRun.id]);
+  expect((await readRun(origin, paymentRun.id, "completed")).output).toBe(42);
+  expect(await (await sendPayment("P1", "payment-1")).json()).toMatchObject({
+    duplicate: true,
+    runs: [],
+  });
+
   const started = await fetch(`${origin}/api/agent/agents/refund/runs`, {
     method: "POST",
     headers: { ...JSON_BODY, ...PASS },
@@ -411,6 +444,92 @@ console.log("RESULTS " + JSON.stringify(results));
       { name: "wrong bearer", status: 401, ran: false },
       { name: "bearer", status: 200, ran: true },
     ]);
+  }, 240_000);
+});
+
+// A task can run one of the app's agents (agent-unit 0.5): the cron route starts it, once per
+// scheduled time however often the scheduler fires. Farm.js Infra can then cancel the run from its
+// approval, with a call signed for the very path Farm serves the agent API under.
+describe("an agent task on Vercel", () => {
+  it("starts one run per scheduled time, and Infra's signed cancel reaches it", async () => {
+    const root = await createApp(
+      "farm-agent-task-",
+      `tasks: { "nightly-refund": { schedule: "0 0 * * *", agent: "refund", input: { orderId: "T1" } } }`,
+    );
+    await buildForVercel(root);
+
+    const script = `
+import { createHash, createHmac } from "node:crypto";
+const { default: server } = await import(${JSON.stringify(await vercelEntry(root))});
+const PASS = ${JSON.stringify(PASS)};
+const call = async (pathname, init = {}) => {
+  const pending = [];
+  const response = await server.fetch(new Request("https://app.example" + pathname, init), {
+    waitUntil: (promise) => pending.push(promise),
+  });
+  const failed = (await Promise.allSettled(pending)).filter((result) => result.status === "rejected");
+  if (failed.length) throw failed[0].reason;
+  return response;
+};
+const fire = async () =>
+  (await call("/_vercel/cron", {
+    headers: { "x-vercel-cron-schedule": "0 0 * * *", authorization: "Bearer cron-secret" },
+  })).status;
+
+// The scheduler fires twice for one scheduled time, as a retried cron call does.
+const fires = [await fire(), await fire()];
+const { runs } = await (await call("/api/agent/runs", { headers: PASS })).json();
+const run = runs.length === 1 ? await (await call("/api/agent/runs/" + runs[0].id, { headers: PASS })).json() : undefined;
+
+// Infra signs the method and the path it calls with the hex SHA-256 of FARMJS_API_KEY.
+process.env.FARMJS_API_KEY = "farmjs_test_vector_key";
+const pathname = "/api/agent/__agent-unit/cancel/" + run?.id;
+const body = JSON.stringify({ key: run?.interrupt?.key, interrupt: run?.interrupt?.name });
+const hmacKey = createHash("sha256").update(process.env.FARMJS_API_KEY).digest("hex");
+const t = String(Math.floor(Date.now() / 1000));
+const v1 = createHmac("sha256", hmacKey).update("farmjs-agent-v1\\n" + t + "\\nPOST " + pathname).digest("hex");
+const headers = { ...PASS, "content-type": "application/json" };
+const unsigned = await call(pathname, { method: "POST", headers, body });
+const signed = await call(pathname, {
+  method: "POST",
+  headers: { ...headers, "farmjs-signature": "t=" + t + ",v1=" + v1 },
+  body,
+});
+const after = await (await call("/api/agent/runs/" + run?.id, { headers: PASS })).json();
+console.log("RESULTS " + JSON.stringify({
+  fires,
+  runs: runs.length,
+  id: run?.id,
+  status: run?.status,
+  input: run?.input,
+  interrupt: run?.interrupt?.name,
+  unsigned: unsigned.status,
+  signed: [signed.status, await signed.json()],
+  after: after.status,
+}));
+`;
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      NODE_ENV: "production",
+      CRON_SECRET: "cron-secret",
+    };
+    delete env.FARMJS_API_KEY;
+    const stdout = await runScript(root, script, env);
+    const line = stdout.split("\n").find((value) => value.startsWith("RESULTS "));
+    if (!line) throw new Error(`No results\n${stdout}`);
+    const results = JSON.parse(line.slice("RESULTS ".length));
+    // A run started by a task has an id derived from the task and its scheduled time.
+    expect(results.id).toMatch(/^run_[0-9a-f]{32}$/);
+    expect({ ...results, id: undefined }).toEqual({
+      fires: [200, 200],
+      runs: 1,
+      status: "interrupted",
+      input: { orderId: "T1" },
+      interrupt: "approve-refund",
+      unsigned: 401,
+      signed: [200, { status: "cancelled" }],
+      after: "cancelled",
+    });
   }, 240_000);
 });
 

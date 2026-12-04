@@ -18,7 +18,11 @@ interface AfterTask {
 
 interface AfterRequestState {
   completion: Promise<void>;
+  /** A nested handler joined this request; callbacks wait until it settles. */
+  enterHandler: () => void;
   finishResponse: () => void;
+  /** One of this request's handlers returned or threw. */
+  leaveHandler: () => void;
   phase: "open" | "running" | "closed";
   reportError: (error: unknown) => void;
   tasks: AfterTask[];
@@ -55,28 +59,43 @@ function reportAfterError(state: AfterRequestState, error: unknown): void {
 function createAfterRequestState(
   reportError: (error: unknown) => void = defaultAfterErrorReporter,
 ): AfterRequestState {
-  let resolveResponseFinished!: () => void;
+  // Callbacks start once the response has finished and every handler of the request has
+  // settled. A Node response closes when the client disconnects, possibly while its handler is
+  // still running; that handler may still call after(). The handler that creates the lifecycle
+  // counts from the start, so a hook that fires early cannot start the queue under it.
+  let runningHandlers = 1;
   let responseFinished = false;
-  const responseFinishedPromise = new Promise<void>((resolve) => {
-    resolveResponseFinished = resolve;
+  let startCallbacks!: () => void;
+  const callbacksStarted = new Promise<void>((resolve) => {
+    startCallbacks = resolve;
   });
+  const startWhenSettled = () => {
+    if (!responseFinished || runningHandlers > 0 || state.phase !== "open") return;
+    // A handler that enters from here on is post-response work and cannot hold the queue.
+    state.phase = "running";
+    startCallbacks();
+  };
 
   const state: AfterRequestState = {
     completion: Promise.resolve(),
+    enterHandler: () => {
+      runningHandlers++;
+    },
     finishResponse: () => {
-      if (responseFinished) return;
       responseFinished = true;
-      resolveResponseFinished();
+      startWhenSettled();
+    },
+    leaveHandler: () => {
+      runningHandlers--;
+      startWhenSettled();
     },
     phase: "open",
     reportError,
     tasks: [],
   };
 
-  state.completion = responseFinishedPromise.then(() =>
+  state.completion = callbacksStarted.then(() =>
     afterStorage.run(state, async () => {
-      state.phase = "running";
-
       for (let index = 0; index < state.tasks.length; index++) {
         const task = state.tasks[index];
         task.start();
@@ -120,6 +139,28 @@ function registerResponseFinishedHook(
     reportAfterError(state, error);
     return false;
   }
+}
+
+async function runRequestHandler<T>(
+  state: AfterRequestState,
+  handler: () => T | Promise<T>,
+): Promise<T> {
+  try {
+    return await afterStorage.run(state, handler);
+  } finally {
+    state.leaveHandler();
+  }
+}
+
+/**
+ * Run a handler nested in a request that is already tracked, such as a dev middleware reached
+ * through next(), in that request's queue. A request whose queue has completed gets its own.
+ */
+function runNestedRequestHandler<T>(handler: () => T | Promise<T>): Promise<T> | undefined {
+  const state = afterStorage.getStore();
+  if (!state || state.phase === "closed") return undefined;
+  state.enterHandler();
+  return runRequestHandler(state, handler);
 }
 
 function finishSoon(state: AfterRequestState): void {
@@ -223,16 +264,15 @@ export async function _runWithAfterRequest(
   handler: () => Response | Promise<Response>,
   context?: FarmAfterPlatformContext,
 ): Promise<Response> {
-  if (afterStorage.getStore()) {
-    return await handler();
-  }
+  const nested = runNestedRequestHandler(handler);
+  if (nested) return await nested;
 
   const state = createAfterRequestState();
   registerPlatformLifetime(state, context);
   const hasResponseHook = registerResponseFinishedHook(state, context);
 
   try {
-    const response = await afterStorage.run(state, handler);
+    const response = await runRequestHandler(state, handler);
     return hasResponseHook ? response : wrapResponseBody(response, request, state);
   } catch (error) {
     // The handler threw, so there is no successful response for a
@@ -252,9 +292,8 @@ export async function _runWithAfterNodeResponse<T>(
   handler: () => T | Promise<T>,
   context?: Pick<FarmAfterPlatformContext, "waitUntil">,
 ): Promise<T> {
-  if (afterStorage.getStore()) {
-    return await handler();
-  }
+  const nested = runNestedRequestHandler(handler);
+  if (nested) return await nested;
 
   const state = createAfterRequestState();
   let finished = false;
@@ -273,7 +312,7 @@ export async function _runWithAfterNodeResponse<T>(
   if (response.writableEnded || response.destroyed) setTimeout(finish, 0);
   registerPlatformLifetime(state, context);
 
-  return await afterStorage.run(state, handler);
+  return await runRequestHandler(state, handler);
 }
 
 /** @internal Add Farm's post-response lifecycle to a Node middleware. */

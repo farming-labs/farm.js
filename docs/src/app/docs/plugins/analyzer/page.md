@@ -1,12 +1,12 @@
 ---
 title: "Bundle Analyzer"
-description: "Understand the client and server weight of a Farm production build, connect initial assets to emitted pages, and enforce size limits in CI."
+description: "Understand the client and server weight of a Farm.js production build, connect initial assets to emitted pages, and enforce size limits in CI."
 section: "Plugin Ecosystem"
 ---
 
 # Bundle Analyzer
 
-`@farm.js/analyzer` explains the final production output in Farm terms. It separates browser and
+`@farm.js/analyzer` explains the final production output in Farm.js terms. It separates browser and
 server code, connects emitted HTML pages to their initial JavaScript and CSS, and can fail a build
 when a readable size limit is exceeded.
 
@@ -27,7 +27,7 @@ export default defineConfig({
 });
 ```
 
-Run a production build. Farm writes the visual report to `.farm/analyze.html`:
+Run a production build. Farm.js writes the visual report to `.farm/analyze.html`:
 
 ```bash
 pnpm farm build
@@ -128,7 +128,7 @@ needed.
 
 ## How page attribution works
 
-Farm reads emitted HTML, resolves its script, stylesheet, module-preload, and preload references,
+Farm.js reads emitted HTML, resolves its script, stylesheet, module-preload, and preload references,
 then follows static JavaScript and CSS imports. A base path in a public URL is normalized back to
 the emitted asset, and shared chunks are counted once per page.
 
@@ -136,3 +136,16 @@ This is exact for HTML that exists in the production output. A dynamic SSR route
 HTML file to inspect, and its server work can depend on the request. The analyzer therefore does not
 invent a route number for it. Its client chunks remain in the client total and its runtime code
 remains in the server total.
+
+## Check internal links
+
+Use `analyzer({ links: true })` to print broken internal links after a production
+build. Use `analyzer({ links: "strict", json: true })` to fail the build and write
+the source page and original href to the JSON report's `brokenLinks` array.
+
+The analyzer reads links from emitted HTML, resolves relative URLs, and checks
+destinations against public files and the Farm.js runtime route manifest. It checks
+fragments when the destination has emitted HTML. Dynamic route matches establish
+that a route exists; the analyzer cannot verify individual database records.
+External URLs, runtime-generated links, and redirects supplied by a hosting
+provider are outside this check.

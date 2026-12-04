@@ -804,7 +804,9 @@ function isUseStateCall(
 
 type MemoHook = "useMemo" | "useCallback";
 type EffectHook = "useEffect" | "useLayoutEffect";
-type ReactHook = MemoHook | "useRef" | EffectHook;
+/** Hooks that read a context, or with `use` a promise; the compiled wrapper calls them as written. */
+type ContextHook = "useContext" | "use";
+type ReactHook = MemoHook | "useRef" | EffectHook | ContextHook;
 
 /** The local hook name a call uses, whether imported from react or called on React. */
 function reactHookCall(
@@ -824,9 +826,213 @@ function reactHookCall(
       callee.property.name === "useCallback" ||
       callee.property.name === "useRef" ||
       callee.property.name === "useEffect" ||
-      callee.property.name === "useLayoutEffect")
+      callee.property.name === "useLayoutEffect" ||
+      callee.property.name === "useContext" ||
+      callee.property.name === "use")
     ? (callee.property.name as ReactHook)
     : undefined;
+}
+
+/** Whether an expression names a binding of the module, such as an imported or top-level context. */
+function isModuleReference(expression: t.Node, path: NodePath): boolean {
+  let root = expression;
+  while (t.isMemberExpression(root) && !root.computed) root = root.object;
+  if (!t.isIdentifier(root)) return false;
+  return Boolean(path.scope.getBinding(root.name)?.scope.path.isProgram());
+}
+
+/** A single-field selector on a store whose factory import can be verified in this module. */
+function isFarmStoreFieldRead(expression: t.Node | null | undefined, path: NodePath): boolean {
+  if (!t.isCallExpression(expression) || expression.arguments.length !== 1) return false;
+  const field = expression.arguments[0];
+  if (!t.isStringLiteral(field) && !t.isNumericLiteral(field)) return false;
+  const method = expression.callee;
+  if (
+    !t.isMemberExpression(method) ||
+    method.computed ||
+    !t.isIdentifier(method.property, { name: "use" }) ||
+    !t.isIdentifier(method.object)
+  )
+    return false;
+  const binding = path.scope.getBinding(method.object.name);
+  if (
+    binding?.kind !== "const" ||
+    !binding.scope.path.isProgram() ||
+    !binding.path.isVariableDeclarator() ||
+    !t.isIdentifier(binding.path.node.id)
+  )
+    return false;
+  const init = binding.path.get("init");
+  return (
+    init.isCallExpression() &&
+    init.node.arguments.length === 1 &&
+    init.get("callee").referencesImport("@farm.js/core/client", "createStore")
+  );
+}
+
+function isLiteralDefault(expression: t.Expression): boolean {
+  return (
+    t.isStringLiteral(expression) ||
+    t.isNumericLiteral(expression) ||
+    t.isBooleanLiteral(expression) ||
+    t.isNullLiteral(expression) ||
+    (t.isTemplateLiteral(expression) && expression.expressions.length === 0) ||
+    (t.isUnaryExpression(expression, { operator: "-" }) && t.isNumericLiteral(expression.argument))
+  );
+}
+
+/** Whether a call reads a context with useContext or use and one module-level argument. */
+function isContextRead(
+  expression: t.Node | null | undefined,
+  path: NodePath,
+  hookNames: ReadonlyMap<string, ReactHook>,
+  reactNames: ReadonlySet<string>,
+): expression is t.CallExpression {
+  const hook = reactHookCall(expression, hookNames, reactNames);
+  if (hook !== "useContext" && hook !== "use") return false;
+  const { arguments: args } = expression as t.CallExpression;
+  return args.length === 1 && isModuleReference(args[0]!, path);
+}
+
+/** Whether an expression evaluates without calls, writes, or functions, so it has no side effects. */
+function isSideEffectFree(expression: t.Node): boolean {
+  let pure = true;
+  t.traverseFast(expression, (node) => {
+    if (
+      t.isCallExpression(node) ||
+      t.isOptionalCallExpression(node) ||
+      t.isNewExpression(node) ||
+      t.isTaggedTemplateExpression(node) ||
+      t.isAssignmentExpression(node) ||
+      t.isUpdateExpression(node) ||
+      t.isAwaitExpression(node) ||
+      t.isYieldExpression(node) ||
+      t.isFunction(node) ||
+      t.isClass(node) ||
+      t.isJSX(node) ||
+      t.isUnaryExpression(node, { operator: "delete" })
+    ) {
+      pure = false;
+    }
+  });
+  return pure;
+}
+
+/**
+ * Why a call to a custom hook cannot stand in for a context read, or undefined when it can. The
+ * compiled wrapper calls it where the component did, and that keeps React's behavior only when
+ * the hook reads context and nothing else: a hook with state or effects would change their order
+ * against the component's own. So the hook must be defined in this module and never reassigned,
+ * take no parameters, and only read context with useContext or use, check the value (throwing
+ * when it is missing), and return it, without calls that could have side effects.
+ */
+function customContextHookReason(
+  call: t.CallExpression,
+  path: NodePath,
+  hookNames: ReadonlyMap<string, ReactHook>,
+  reactNames: ReadonlySet<string>,
+): string | undefined {
+  const name = (call.callee as t.Identifier).name;
+  const reason = `custom hook ${name} must be defined in this module, take no parameters, and only read context`;
+  if (call.arguments.length > 0) return reason;
+  const binding = path.scope.getBinding(name);
+  if (!binding?.constant || !binding.scope.path.isProgram()) return reason;
+  let hookPath: NodePath<t.Function> | undefined;
+  if (binding.path.isFunctionDeclaration()) hookPath = binding.path;
+  else if (binding.path.isVariableDeclarator()) {
+    const init = binding.path.get("init");
+    if (init.isArrowFunctionExpression() || init.isFunctionExpression()) hookPath = init;
+  }
+  if (!hookPath) return reason;
+  const hook = hookPath.node;
+  if (hook.params.length > 0 || hook.async || hook.generator) return reason;
+  if (!t.isBlockStatement(hook.body)) {
+    return isContextRead(hook.body, hookPath, hookNames, reactNames) ? undefined : reason;
+  }
+  const statements = hook.body.body;
+  for (const [index, statement] of statements.entries()) {
+    const last = index === statements.length - 1;
+    if (t.isReturnStatement(statement) && last) {
+      const value = statement.argument;
+      if (
+        !value ||
+        !(isContextRead(value, hookPath, hookNames, reactNames) || isSideEffectFree(value))
+      ) {
+        return reason;
+      }
+      continue;
+    }
+    if (
+      t.isVariableDeclaration(statement, { kind: "const" }) &&
+      statement.declarations.length === 1 &&
+      t.isIdentifier(statement.declarations[0]!.id) &&
+      isContextRead(statement.declarations[0]!.init, hookPath, hookNames, reactNames)
+    ) {
+      continue;
+    }
+    if (
+      t.isIfStatement(statement) &&
+      !statement.alternate &&
+      isSideEffectFree(statement.test) &&
+      (t.isThrowStatement(statement.consequent) ||
+        (t.isBlockStatement(statement.consequent) &&
+          statement.consequent.body.length === 1 &&
+          t.isThrowStatement(statement.consequent.body[0])))
+    ) {
+      continue;
+    }
+    return reason;
+  }
+  return t.isReturnStatement(statements.at(-1)) ? undefined : reason;
+}
+
+/**
+ * The names a context read binds, or why it cannot compile: `const pattern = useContext(Context)`,
+ * `use(Context)`, or a call to a custom hook that only reads context. The compiled wrapper, which
+ * is the component's own function, runs the declaration as written, so React reads the context
+ * (or, for `use`, a promise, suspending the same component) and the names reach the compiled
+ * component as props. Destructuring defaults must be literals, since the wrapper cannot read the
+ * component body's locals.
+ */
+function contextDeclarationNames(
+  declaration: t.VariableDeclarator,
+  label: string,
+): string[] | string {
+  const names: string[] = [];
+  const collect = (pattern: t.LVal | t.PatternLike): string | undefined => {
+    if (t.isIdentifier(pattern)) {
+      names.push(pattern.name);
+      return undefined;
+    }
+    if (t.isAssignmentPattern(pattern)) {
+      if (!isLiteralDefault(pattern.right)) {
+        return `${label} destructuring defaults must be literals`;
+      }
+      return collect(pattern.left);
+    }
+    if (t.isRestElement(pattern)) return collect(pattern.argument);
+    if (t.isArrayPattern(pattern)) {
+      for (const element of pattern.elements) {
+        const reason = element ? collect(element) : undefined;
+        if (reason) return reason;
+      }
+      return undefined;
+    }
+    if (t.isObjectPattern(pattern)) {
+      for (const property of pattern.properties) {
+        if (t.isObjectProperty(property) && property.computed) {
+          return `computed ${label} destructuring is not supported yet`;
+        }
+        const reason = collect(
+          t.isRestElement(property) ? property : (property.value as t.PatternLike),
+        );
+        if (reason) return reason;
+      }
+      return undefined;
+    }
+    return `${label} values must be bound to names`;
+  };
+  return collect(declaration.id) ?? names;
 }
 
 /**
@@ -1478,14 +1684,15 @@ function isSafeCompilerCall(
   if (t.isIdentifier(expression.callee)) {
     return safeGlobals.has(expression.callee.name) && SAFE_GLOBAL_CALLS.has(expression.callee.name);
   }
-  return (
-    t.isMemberExpression(expression.callee) &&
-    !expression.callee.computed &&
-    t.isIdentifier(expression.callee.object, { name: "Math" }) &&
-    safeGlobals.has("Math") &&
-    t.isIdentifier(expression.callee.property) &&
-    SAFE_MATH_CALLS.has(expression.callee.property.name)
-  );
+  if (!t.isMemberExpression(expression.callee) || expression.callee.computed) return false;
+  const { object, property } = expression.callee;
+  if (!t.isIdentifier(object) || !t.isIdentifier(property) || !safeGlobals.has(object.name)) {
+    return false;
+  }
+  // JSON.stringify reads its value like String() does (calling toJSON where String calls
+  // toString); a replacer function or array argument is rejected with the other arguments.
+  if (object.name === "JSON") return property.name === "stringify";
+  return object.name === "Math" && SAFE_MATH_CALLS.has(property.name);
 }
 
 function validateDerivedExpression(
@@ -5047,6 +5254,90 @@ interface ConditionalBlockShape {
 
 function isEmptyConditionalBranch(expression: t.Expression): boolean {
   return t.isNullLiteral(expression) || t.isBooleanLiteral(expression, { value: false });
+}
+
+/**
+ * The host elements a conditional branch renders, or undefined when it is not one host element, an
+ * empty branch, or a fragment of host elements. Fragment whitespace follows JSX: text that is only
+ * whitespace across a line break renders nothing, while a space on one line is a text node, so a
+ * fragment holding one keeps its own shape.
+ */
+function fragmentBranchElements(branch: t.Expression): t.JSXElement[] | undefined {
+  if (isEmptyConditionalBranch(branch)) return [];
+  if (t.isJSXElement(branch)) return [splitFragmentConditionals(branch)];
+  if (!t.isJSXFragment(branch)) return undefined;
+  const elements: t.JSXElement[] = [];
+  for (const child of branch.children) {
+    if (t.isJSXText(child) && !child.value.trim() && child.value.includes("\n")) continue;
+    if (!t.isJSXElement(child)) return undefined;
+    elements.push(splitFragmentConditionals(child));
+  }
+  return elements;
+}
+
+/**
+ * One conditional per host element for a conditional whose branch is a fragment of host elements:
+ * `test ? <><A /><B /></> : null` becomes `test ? <A /> : null` and `test ? <B /> : null`. A
+ * fragment renders no node of its own, so the parts render the same DOM in the same place, and each
+ * is a conditional the compiler already supports. For `test && <>…</>` the first part keeps `&&`, so
+ * a falsy test such as 0 still renders once, as React renders it. Undefined when nothing splits.
+ */
+function splitFragmentConditional(expression: t.Expression): t.Expression[] | undefined {
+  if (t.isLogicalExpression(expression, { operator: "&&" }) && t.isJSXFragment(expression.right)) {
+    const elements = fragmentBranchElements(expression.right);
+    if (!elements?.length || !t.isExpression(expression.left)) return undefined;
+    return elements.map((element, index) =>
+      index === 0
+        ? t.logicalExpression("&&", t.cloneNode(expression.left as t.Expression, true), element)
+        : t.conditionalExpression(
+            t.cloneNode(expression.left as t.Expression, true),
+            element,
+            t.nullLiteral(),
+          ),
+    );
+  }
+  if (
+    !t.isConditionalExpression(expression) ||
+    !(t.isJSXFragment(expression.consequent) || t.isJSXFragment(expression.alternate))
+  ) {
+    return undefined;
+  }
+  const truthy = fragmentBranchElements(expression.consequent);
+  const falsy = fragmentBranchElements(expression.alternate);
+  if (!truthy || !falsy || truthy.length + falsy.length === 0) return undefined;
+  return [
+    ...truthy.map((element) =>
+      t.conditionalExpression(t.cloneNode(expression.test, true), element, t.nullLiteral()),
+    ),
+    ...falsy.map((element) =>
+      t.conditionalExpression(t.cloneNode(expression.test, true), t.nullLiteral(), element),
+    ),
+  ];
+}
+
+/** The element with every fragment conditional among its descendants split into one per element. */
+function splitFragmentConditionals(element: t.JSXElement): t.JSXElement {
+  const children: t.JSXElement["children"] = [];
+  for (const child of element.children) {
+    if (t.isJSXElement(child)) {
+      children.push(splitFragmentConditionals(child));
+      continue;
+    }
+    if (t.isJSXExpressionContainer(child) && !t.isJSXEmptyExpression(child.expression)) {
+      const parts = splitFragmentConditional(child.expression);
+      if (parts) {
+        children.push(...parts.map((part) => t.jsxExpressionContainer(part)));
+        continue;
+      }
+    }
+    children.push(child);
+  }
+  return t.jsxElement(
+    element.openingElement,
+    element.closingElement,
+    children,
+    element.selfClosing,
+  );
 }
 
 function conditionalBlockShape(expression: t.Expression): ConditionalBlockShape | null {
@@ -10094,11 +10385,12 @@ function compileCandidate(
     return "async and generator components are not supported";
   if (path.node.typeParameters) return "generic components are not supported yet";
   if (path.node.params.length > 1) return "components must use at most one props parameter";
-  const propsPlan = analyzePropsParameter(path);
-  if (typeof propsPlan === "string") return propsPlan;
+  const analyzedPropsPlan = analyzePropsParameter(path);
+  if (typeof analyzedPropsPlan === "string") return analyzedPropsPlan;
+  let propsPlan: PropsPlan = analyzedPropsPlan;
   if (!t.isBlockStatement(path.node.body)) return "components must use a block body";
   const safeGlobals = new Set(
-    [...SAFE_GLOBAL_CALLS, "Math"].filter((name) => !path.scope.getBinding(name)),
+    [...SAFE_GLOBAL_CALLS, "Math", "JSON"].filter((name) => !path.scope.getBinding(name)),
   );
   const globalCollections = new Set(["Set", "Map"].filter((name) => !path.scope.getBinding(name)));
 
@@ -10115,6 +10407,10 @@ function compileCandidate(
     value: t.Expression;
     dependencies?: string[];
   }> = [];
+  // The wrapper runs React-owned reads and passes their snapshots into the compiled plan.
+  const wrapperDeclarations: t.VariableDeclaration[] = [];
+  const wrapperNames: string[] = [];
+  let hasStoreField = false;
   let returned: t.ReturnStatement | undefined;
   for (const statement of path.node.body.body) {
     if (t.isReturnStatement(statement)) {
@@ -10173,6 +10469,41 @@ function compileCandidate(
       return "only top-level useState declarations, pure derived const values, named synchronous handlers, and one return are supported by the current compiler";
     }
     const declaration = statement.declarations[0];
+    if (candidate.explicitlySelected && isFarmStoreFieldRead(declaration.init, path)) {
+      if (path.node.body.body[wrapperDeclarations.length] !== statement) {
+        return "store field reads must precede local declarations";
+      }
+      if (!t.isIdentifier(declaration.id)) return "store fields must be bound to one name";
+      wrapperNames.push(declaration.id.name);
+      wrapperDeclarations.push(statement);
+      hasStoreField = true;
+      continue;
+    }
+    const contextHook = reactHookCall(declaration.init, hookNames, reactNames);
+    let contextLabel: string | undefined;
+    if (contextHook === "useContext" || contextHook === "use") {
+      if (!isContextRead(declaration.init, path, hookNames, reactNames)) {
+        return `${contextHook} needs one context defined or imported at module level`;
+      }
+      contextLabel = contextHook;
+    } else if (
+      t.isCallExpression(declaration.init) &&
+      t.isIdentifier(declaration.init.callee) &&
+      /^use[A-Z0-9]/.test(declaration.init.callee.name) &&
+      !hookNames.has(declaration.init.callee.name) &&
+      !useStateNames.has(declaration.init.callee.name)
+    ) {
+      const reason = customContextHookReason(declaration.init, path, hookNames, reactNames);
+      if (reason) return reason;
+      contextLabel = declaration.init.callee.name;
+    }
+    if (contextLabel) {
+      const names = contextDeclarationNames(declaration, contextLabel);
+      if (typeof names === "string") return names;
+      wrapperDeclarations.push(statement);
+      wrapperNames.push(...names);
+      continue;
+    }
     if (t.isArrayPattern(declaration.id)) {
       if (
         declaration.id.elements.length !== 2 ||
@@ -10241,9 +10572,38 @@ function compileCandidate(
     }
   }
 
-  if (states.length === 0) return "no local useState binding was found";
+  if (states.length === 0 && !hasStoreField) return "no local useState binding was found";
   if (!returned?.argument || !t.isJSXElement(returned.argument)) {
     return "the component must return one host JSX element";
+  }
+  if (wrapperNames.length > 0) {
+    // The names join the wrapper's props, so the compiled component reads them as props: a
+    // primitive snapshot patches its bindings when it changes, others render through React.
+    // A props identifier is the component's own object, which must not gain a key.
+    if (hasStoreField) {
+      const reserved = ["key", "ref", "children", "__self", "__source", "__proto__"];
+      if (
+        [...wrapperNames, ...propsPlan.destructuredNames].some((name) => reserved.includes(name))
+      ) {
+        return "store field bindings cannot use reserved React prop names";
+      }
+    }
+    const { wrapperProps } = propsPlan;
+    if (wrapperProps && !t.isObjectExpression(wrapperProps)) {
+      return hasStoreField
+        ? "store field reads need destructured props or no props parameter"
+        : "context reads need destructured props or no props parameter";
+    }
+    propsPlan = {
+      definitionParameter: propsPlan.definitionParameter,
+      wrapperProps: t.objectExpression([
+        ...(wrapperProps?.properties ?? []),
+        ...wrapperNames.map((name) =>
+          t.objectProperty(t.identifier(name), t.identifier(name), false, true),
+        ),
+      ]),
+      destructuredNames: new Set([...propsPlan.destructuredNames, ...wrapperNames]),
+    };
   }
 
   const statesByValue = new Map(states.map((state) => [state.valueName, state]));
@@ -10332,7 +10692,10 @@ function compileCandidate(
     }
     derivedByName.set(binding.name, expanded);
   }
-  const rootWithDerived = rewriteDerivedAccess(returned.argument, derivedByName) as t.JSXElement;
+  // A fragment branch splits into one conditional per element on a copy, so a component that still
+  // cannot compile keeps its source as written.
+  const splitRoot = splitFragmentConditionals(t.cloneNode(returned.argument, true));
+  const rootWithDerived = rewriteDerivedAccess(splitRoot, derivedByName) as t.JSXElement;
   const handlerRewrite = rewriteHandlerAccess(rootWithDerived, handlersByName);
   if (handlerRewrite.reason) return handlerRewrite.reason;
   if (!handlerRewrite.root) return "event handlers could not be prepared safely";
@@ -11505,6 +11868,7 @@ function compileCandidate(
     .get("body")
     .replaceWith(
       t.blockStatement([
+        ...wrapperDeclarations,
         t.returnStatement(wrapperElement(definitionIdentifier, propsPlan.wrapperProps)),
       ]),
     );
@@ -11646,7 +12010,9 @@ export async function compileReactModule(
                 specifier.imported.name === "useCallback" ||
                 specifier.imported.name === "useRef" ||
                 specifier.imported.name === "useEffect" ||
-                specifier.imported.name === "useLayoutEffect")
+                specifier.imported.name === "useLayoutEffect" ||
+                specifier.imported.name === "useContext" ||
+                specifier.imported.name === "use")
             ) {
               hookNames.set(specifier.local.name, specifier.imported.name);
             }
@@ -11743,7 +12109,7 @@ export async function compileReactModule(
             candidate.path,
             programPath,
             new Set(
-              [...SAFE_GLOBAL_CALLS, "Math"].filter(
+              [...SAFE_GLOBAL_CALLS, "Math", "JSON"].filter(
                 (name) => !candidate.path.scope.getBinding(name),
               ),
             ),

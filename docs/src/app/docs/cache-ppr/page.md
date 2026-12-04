@@ -10,7 +10,7 @@ Use shared runtime cache helpers, tag/path invalidation, ISR-style revalidation,
 
 ## Configure a shared cache
 
-Farm uses its process-local memory cache when `cache.adapter` is not configured. For multiple
+Farm.js uses its process-local memory cache when `cache.adapter` is not configured. For multiple
 servers or ephemeral deployments, configure one shared adapter in `farm.config.ts`:
 
 The memory cache retains at most 1,024 entries by default and evicts the least recently used entry
@@ -48,13 +48,13 @@ export default defineConfig({
 ```
 
 The adapter is selected once. Routes, queries, endpoints, server functions, ISR, and PPR continue
-using Farm cache keys and invalidation helpers; application handlers do not import a Redis client.
+using Farm.js cache keys and invalidation helpers; application handlers do not import a Redis client.
 
-If framework configuration is reloaded or a test calls `configureFarmCache()` again, Farm starts a
+If framework configuration is reloaded or a test calls `configureFarmCache()` again, Farm.js starts a
 new cache generation. A fill that began under the previous adapter or namespace can still return to
 its original caller, but it cannot populate the newly configured cache.
 
-When a shared adapter is present, Farm uses it as the authoritative cache instead of adding an
+When a shared adapter is present, Farm.js uses it as the authoritative cache instead of adding an
 incoherent process-local front cache.
 
 The `cache` option also carries the browser-side counterpart: `cache.client.adapter` points at a
@@ -85,6 +85,8 @@ rejected instead of being treated as an indefinite cache lifetime.
 
 `clear()` invalidates entries and any fills already in progress. Existing callers still receive
 their result, but an older fill cannot repopulate the cache after it has been cleared.
+With a cache adapter, `await clearAsync()` also removes the entries the adapter stores; with
+`storageCacheAdapter`, every key under its `base` is removed and other keys in the store stay.
 
 ## Memoize a function
 
@@ -123,7 +125,7 @@ in `keyParts`.
 
 The cached result is shared by every request, so the function cannot read the request:
 `cookies()`, `headers()`, `getCspNonce()`, `getCurrentRequest()`, a server function's
-`request.headers` and `request.clone()` (in a render or an action), Farm Auth's `auth.user()` and `auth.session()`, the server `api` client, and
+`request.headers` and `request.clone()` (in a render or an action), Farm.js Auth's `auth.user()` and `auth.session()`, the server `api` client, and
 integration server clients throw inside it. Read what you need outside and pass it in as an
 argument, which also puts it in the key:
 
@@ -152,7 +154,7 @@ the cache path and are removed during normalization.
 ### Invalidation counts under a shared adapter
 
 The `count` reported on invalidation events (`cache.revalidateTag`, `cache.revalidatePath`) and the
-`ppr.shell.invalidated` event are derived from Farm's process-local entry tracking. When a shared
+`ppr.shell.invalidated` event are derived from Farm.js's process-local entry tracking. When a shared
 `cache.adapter` is configured, entries and PPR shells live in the adapter rather than in local
 memory, so these counts reflect only what the current process has tracked — they can read as `0`,
 and `ppr.shell.invalidated` may not be emitted, even though the invalidation is still propagated to
@@ -188,15 +190,15 @@ export default function DashboardPage() {
 }
 ```
 
-Farm's own `export const ppr = true` and a top-of-file `"use ppr"` (or `"use ppr; 60"`)
+Farm.js's own `export const ppr = true` and a top-of-file `"use ppr"` (or `"use ppr; 60"`)
 directive are equivalent opt-ins; `experimental_ppr` matches the Next.js export name.
 `farm explain <path>` reports whether a route's PPR declaration is active or ignored.
 
-When Farm serves a cached shell with dynamic holes, the browser refresh request bypasses browser and
+When Farm.js serves a cached shell with dynamic holes, the browser refresh request bypasses browser and
 shared HTTP caches. The completed response is private and is not stored, so the refresh cannot
 receive the same cached shell again.
 
-The client waits for a shell's background refresh before hydrating. Farm applies the completed
+The client waits for a shell's background refresh before hydrating. Farm.js applies the completed
 response's page props, route slots, manifests, locale, and deferred values first, so hydration sees
 the same data that produced the refreshed HTML.
 
@@ -204,7 +206,7 @@ The background refresh reconciles the completed response into the existing shell
 keep their DOM identity, focus, text selection, form values, and scroll position while server-owned
 attributes and content update.
 
-If the background refresh fails, hydration still proceeds after the first attempt. Farm retries a
+If the background refresh fails, hydration still proceeds after the first attempt. Farm.js retries a
 failed refresh with backoff, at most three times and only while the browser is online, and stops as
 soon as hydration starts, so a retry never replaces DOM the client has taken over.
 
@@ -226,9 +228,9 @@ const product = await cache.getOrSet(key, () => getProduct(productId), {
 
 After a mutation, invalidate the route path and any data tags that feed the page.
 
-For structured route data and [`createServerQuery`](/docs/server-queries) entries, call `invalidate(["resource", id])`. Farm uses the same route-data tag on the server and carries the invalidation to browser query and API consumers after a server action.
+For structured route data and [`createServerQuery`](/docs/server-queries) entries, call `invalidate(["resource", id])`. Farm.js uses the same route-data tag on the server and carries the invalidation to browser query and API consumers after a server action.
 
-Server functions can declare the same relationship. Farm applies the targets only after the
+Server functions can declare the same relationship. Farm.js applies the targets only after the
 handler succeeds and its output passes validation:
 
 ```ts
@@ -253,11 +255,14 @@ export const updateProduct = createServerFn({
 
 Endpoints accept the same `{ key }`, `{ tag }`, and `{ path }` targets. Imperative
 `invalidate(...)`, `revalidateTag(...)`, and `revalidatePath(...)` remain supported. Await them
-when calling outside a Farm action/endpoint request; Farm action requests automatically wait for
+when calling outside a Farm.js action/endpoint request; Farm.js action requests automatically wait for
 registered distributed invalidations before completing.
 
 If a tag is invalidated while its value is still being generated, that caller can finish with the
-generated value, but Farm keeps the stored entry stale so the next read regenerates it.
+generated value, but Farm.js keeps the stored entry stale so the next read regenerates it. The same
+holds for PPR shells: a `revalidatePath()` that lands while a page is rendering still answers that
+request with the page it rendered, and the next request renders the page again rather than serving
+that shell.
 
 ## Adapter contract
 
@@ -286,20 +291,23 @@ export const adapter: FarmCacheAdapter = {
 ```
 
 `getTagVersions` and `invalidateTags` coordinate invalidation without scanning every cached entry.
+An adapter without them still invalidates: Farm.js keeps each tag's version as an entry of its own
+through `get` and `set`, under a `<namespace>:tag:` key that no cached value uses. That costs a read
+per tag on each lookup and is not atomic, so implement both when the backend can.
 Provider-specific adapters should use atomic increments or transactions when their backing service
 supports them. Lease-capable adapters return an ownership token from `acquireLease` and only
 release the lease when `releaseLease(key, token)` still matches that owner.
 
 Adapter keys are opaque strings that can contain `/`, `:`, `?` and other URL characters, for example
 a PPR shell key carries the request path and query string. A custom adapter must store each key
-distinctly. If `get` returns an entry whose `key` belongs to another lookup, Farm treats the read as
+distinctly. If `get` returns an entry whose `key` belongs to another lookup, Farm.js treats the read as
 a miss and regenerates the value.
 
 Entries with a finite `revalidate` carry an `expiresAt` timestamp. It covers the fresh window plus
 one more `revalidate` window as stale (never less than 60 seconds), so stale-while-revalidate readers
 can still serve the previous value. Adapters with native expiry should pass it to their backend so
 one-off keys, such as one PPR shell per query string or one server query entry per input, do not
-accumulate forever. Farm also deletes an entry it reads after `expiresAt`. Entries with
+accumulate forever. Farm.js also deletes an entry it reads after `expiresAt`. Entries with
 `revalidate: false` or no `revalidate` never expire on their own and stay until they are replaced or
 invalidated, except PPR shells: a shell without `revalidate` expires from the adapter after 24 hours
 and is rendered again on the next request.
@@ -309,7 +317,7 @@ rendered it, so its key includes that ID. A new deployment sharing the adapter r
 instead of serving the previous deployment's, whose shells expire on the schedule above. Path and tag
 invalidation still reach every deployment's shells.
 
-For any Farm/unstorage-compatible client, `storageCacheAdapter(storage)` provides a portable
+For any Farm.js/unstorage-compatible client, `storageCacheAdapter(storage)` provides a portable
 baseline. It percent-encodes keys and tags before handing them to the storage client, because
 unstorage drops everything after `?` and folds `/`, `\` and `:` into one separator, and it stores
 keys longer than 200 encoded characters under their SHA-256 hash so they stay within driver key
@@ -338,14 +346,23 @@ export async function POST(request: Request) {
 
 PPR works best when the stable page shell is outside Suspense and request-specific or slow data lives inside Suspense. As above, the route export only takes effect with `experimental.ppr` enabled in `farm.config.ts`.
 
-When a production render actually suspends, Farm currently buffers that response for late status
+A shareable PPR page is sent with the same `Cache-Control` as any page with a shared policy,
+`public, s-maxage=<revalidate>, stale-while-revalidate=300` (`s-maxage=60` without `revalidate`),
+whether the response renders the shell (`X-Farm-PPR: miss`) or serves the stored one
+(`X-Farm-PPR: hit`).
+
+On a production shell hit, Farm.js can reuse the image and font preload hints it parsed from that
+shell. It still applies the preload budget to the HTML and the current response's `Link` header
+together. A revalidated shell gets a fresh scan.
+
+When a production render actually suspends, Farm.js currently buffers that response for late status
 errors and bypasses the shared PPR shell cache. This preserves fresh request-specific content
 instead of caching a completed response as though it were a reusable partial shell.
 
 A render that reads the request with `headers()`, `cookies()`, or `getCurrentRequest()` is one
 visitor's HTML, wherever the read happens: the page, a layout, `generateMetadata`, or a helper they
 import. Reading `request.headers` in a server function or server query the render calls counts too;
-calling one that leaves the request alone does not. Farm never stores that render as a PPR shell, in development or production. Production
+calling one that leaves the request alone does not. Farm.js never stores that render as a PPR shell, in development or production. Production
 sends it with `X-Farm-PPR: bypass` and `Cache-Control: private, no-store`. The same applies to a `revalidate` route whose layout reads the
 request: it renders per request instead of advertising a shared `s-maxage`. Reads in middleware do
 not count, since they run before the page renders. A React Server Components app streams a
@@ -355,6 +372,21 @@ pages and layouts count there; see
 
 `preloadQuery` from [`@farm.js/convex/server`](/docs/integrations/convex#caching) reads the request
 the same way, so a page that preloads live Convex data is never stored in the shared cache.
+
+Cookies alone do not keep a visitor from the shell. A request whose cookies the render never reads,
+such as a consent or analytics cookie, gets the stored shell (`X-Farm-PPR: hit`), and its miss
+stores the shell as any other miss does. Either response is sent with `Cache-Control: private, no-store`, so a CDN never stores
+a response to a request with cookies. Some helpers read the visitor's cookies without counting as a
+request read: [auth](/docs/auth) helpers such as `auth.user()`, the server [`api` client](/docs/api-client),
+integration clients, and the [theme](/docs/themes). A shell whose render used one shows what a
+visitor without those cookies sees. Farm.js serves that shell only to requests without cookies, renders
+other requests on their own with `X-Farm-PPR: bypass`, and never stores a shell from a request with
+cookies. A request with an `Authorization` header always renders on its own.
+
+On the built-in Node compression path, hits on the same in-memory shell can reuse its Brotli
+and gzip bytes. Each visitor gets fresh response headers. Revalidating or evicting the shell
+also releases its compressed variants. A shared adapter that returns a new shell object on
+each read still serves the correct representation and compresses it on demand.
 
 ```tsx
 import { Suspense } from "react";
@@ -379,7 +411,7 @@ export default function BillingPage() {
 A CDN keys its copy of a page by URL and serves it without running your middleware again. When
 middleware lets a visitor through on something other than a cookie or an `Authorization` header,
 such as an IP allowlist, an API key header, or a VPN header, a shared copy of that response would
-reach everyone. Farm cannot tell such a guard from harmless middleware, so in production every
+reach everyone. Farm.js cannot tell such a guard from harmless middleware, so in production every
 response that matched middleware is sent with `Cache-Control: private, no-store`: config
 middleware, `src/app/**/middleware.ts` files (a root `middleware.ts` matches every path),
 integration guards such as `protectedRoutes`, and plugins with a `runtime.before` hook. This

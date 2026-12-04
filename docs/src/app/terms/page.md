@@ -3,6 +3,8 @@ title: "Terms"
 description: "The terms for using farmjs.dev, the Farm.js website and documentation: the MIT License for the code, the agent-ready check, the waitlist, acceptable use, and no warranty."
 ---
 
+export const dynamic = "force-static";
+
 # Terms
 
 These terms cover farmjs.dev, the Farm.js website and documentation run by [Farming Labs](https://farming-labs.dev), and the tools on it. By using the site, you agree to them. Last updated November 10, 2026.

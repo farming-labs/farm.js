@@ -1,14 +1,14 @@
 ---
 title: "Trigger.dev Integration"
-description: "Trigger, schedule, batch, inspect, and cancel existing Trigger.dev tasks through typed Farm callers."
+description: "Trigger, schedule, batch, inspect, and cancel existing Trigger.dev tasks through typed Farm.js callers."
 section: "Integrations"
 ---
 
 # Trigger.dev Integration
 
-The Trigger.dev runtime maps Farm task contracts to existing Trigger.dev task IDs. It supports the complete Jobs integration surface: trigger, batch trigger, one-off scheduling, status, cancellation, queues, retries, TTL, tags, concurrency, idempotency, delay, and debounce.
+The Trigger.dev runtime maps Farm.js task contracts to existing Trigger.dev task IDs. It supports the complete Jobs integration surface: trigger, batch trigger, one-off scheduling, status, cancellation, queues, retries, TTL, tags, concurrency, idempotency, delay, and debounce.
 
-Farm calls Trigger.dev over its HTTP API. It does not deploy the provider task.
+Farm.js calls Trigger.dev over its HTTP API. It does not deploy the provider task.
 
 ## Add Trigger.dev
 
@@ -40,16 +40,16 @@ export const appIntegrations = {
 
 ## Runtime ownership
 
-Pass Trigger.dev credentials and endpoint configuration to `trigger(...)`; Farm constructs the HTTP
+Pass Trigger.dev credentials and endpoint configuration to `trigger(...)`; Farm.js constructs the HTTP
 runtime adapter and calls the existing provider task. Trigger.dev continues to own task deployment
-and execution. There is no in-process Trigger.dev SDK instance to inject into Farm.
+and execution. There is no in-process Trigger.dev SDK instance to inject into Farm.js.
 
 ## Environment variables
 
 | Variable                 | Current use                                                                                  |
 | ------------------------ | -------------------------------------------------------------------------------------------- |
 | `TRIGGER_SECRET_KEY`     | Required to trigger, batch, read status, and cancel.                                         |
-| `TRIGGER_PROJECT_REF`    | Optional project reference added to Farm's trigger request context.                          |
+| `TRIGGER_PROJECT_REF`    | Optional project reference added to Farm.js's trigger request context.                       |
 | `TRIGGER_WEBHOOK_SECRET` | Reserved in runtime config for future webhook support. It is not used by the current routes. |
 
 `apiKey`, `projectRef`, and `webhookSecret` options override their matching environment variables.
@@ -88,9 +88,9 @@ export const tasks = defineTasks({
 });
 ```
 
-Deploy a Trigger.dev task whose ID is exactly `send-welcome-email`. Farm sends the input as Trigger.dev's `payload` and adds source/task context. The typed status caller treats provider output as the local `run` return type, but Farm does not validate that output at runtime.
+Deploy a Trigger.dev task whose ID is exactly `send-welcome-email`. Farm.js sends the input as Trigger.dev's `payload` and adds source/task context. The typed status caller treats provider output as the local `run` return type, but Farm.js does not validate that output at runtime.
 
-The local `run` callback supplies TypeScript input/output inference. The Farm integration route does not execute it.
+The local `run` callback supplies TypeScript input/output inference. The Farm.js integration route does not execute it.
 
 ## Trigger a run
 
@@ -110,11 +110,11 @@ const result = await api.jobs.sendWelcomeEmail.trigger({
 });
 ```
 
-Farm merges task defaults and per-call options before sending the request.
+Farm.js merges task defaults and per-call options before sending the request.
 
 ## Option mapping
 
-| Farm definition or call                                | Trigger.dev launch option |
+| Farm.js definition or call                             | Trigger.dev launch option |
 | ------------------------------------------------------ | ------------------------- |
 | `defaults.queue`                                       | `queue`                   |
 | `defaults.retry.attempts`                              | `maxAttempts`             |
@@ -156,7 +156,7 @@ await api.jobs.sendWelcomeEmail.schedule({
 });
 ```
 
-Exactly one of `at` or `after` is required. Farm sends it through Trigger.dev's task trigger endpoint as `delay`.
+Exactly one of `at` or `after` is required. Farm.js sends it through Trigger.dev's task trigger endpoint as `delay`.
 
 A cron-shaped `schedule` on the task definition is metadata only and does not create a Trigger.dev schedule.
 
@@ -183,7 +183,7 @@ const batch = await api.jobs.sendWelcomeEmail.batchTrigger({
 });
 ```
 
-Farm calls Trigger.dev's task batch endpoint and returns `batchId` plus each run handle.
+Farm.js calls Trigger.dev's task batch endpoint and returns `batchId` plus each run handle.
 
 ## Status and cancellation
 
@@ -216,7 +216,7 @@ trigger({
 
 ## Production checklist
 
-- Deploy a Trigger.dev task for every Farm task ID.
+- Deploy a Trigger.dev task for every Farm.js task ID.
 - Keep task IDs stable after callers ship.
 - Store `handleId` when status or cancellation is needed later.
 - Restrict job routes to trusted users or server code.

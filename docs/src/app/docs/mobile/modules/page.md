@@ -25,7 +25,7 @@ APIs unless a module you wrote lets it.
 
 A `page.native.tsx` uses an installed React Native module, such as
 `@react-native-community/netinfo`, as a React Native app does: add it to `dependencies` and import
-it. Farm links it into the Android and iOS projects without CocoaPods, and merges the permissions in
+it. Farm.js links it into the Android and iOS projects without CocoaPods, and merges the permissions in
 its own manifest. A module must support React Native's new architecture (a `codegenConfig` in its
 `package.json`); one that does not fails the build with its name.
 
@@ -72,7 +72,7 @@ import Device from "../../native/NativeDevice";
 const model = await Device.model();
 ```
 
-Farm compiles the modules into the app only when it has a React Native screen. Each spec needs
+Farm.js compiles the modules into the app only when it has a React Native screen. Each spec needs
 exactly one Kotlin class extending its generated base class; otherwise the build fails and names
 the file and the fix. Keep `src/native/` out of the web `tsconfig.json`, since specs import
 `react-native`.
@@ -165,6 +165,8 @@ at once, each with its key and the fix.
 
 ## Not yet
 
-Fully native `page.kt` and `page.swift` screens, which would call platform SDKs directly, are
-planned. Until then, you can eject the generated project and register your own screen in
-`FarmNativeScreens`. Event subscriptions from modules are not built yet.
+Fully native `page.kt` and `page.swift` screens, which would call platform SDKs directly, are not
+being built; their design is under discussion in
+[RFC 0008](https://github.com/farming-labs/farm.js/blob/main/rfcs/0008-platform-screens.md). For
+a fully custom screen today, eject the generated project and register it in `FarmNativeScreens`.
+Event subscriptions from modules are not built yet.

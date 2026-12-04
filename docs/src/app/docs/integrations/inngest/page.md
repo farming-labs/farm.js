@@ -1,12 +1,12 @@
 ---
 title: "Inngest Integration"
-description: "Send typed events to existing Inngest functions, batch them, and inspect runs from Farm."
+description: "Send typed events to existing Inngest functions, batch them, and inspect runs from Farm.js."
 section: "Integrations"
 ---
 
 # Inngest Integration
 
-The Inngest runtime turns each Farm task into an event name, sends single or batched events, and reads function runs by the returned event ID.
+The Inngest runtime turns each Farm.js task into an event name, sends single or batched events, and reads function runs by the returned event ID.
 
 The current adapter is intentionally narrower than the Trigger.dev runtime. It supports triggering, batching, status, idempotent event IDs, and delayed or one-off scheduled sends through the event `ts`. It does not expose cancellation, tags, queues, retries, TTL, or concurrency options.
 
@@ -40,9 +40,9 @@ export const appIntegrations = {
 
 ## Runtime ownership
 
-Pass Inngest credentials and endpoint configuration to `inngest(...)`; Farm constructs the HTTP
+Pass Inngest credentials and endpoint configuration to `inngest(...)`; Farm.js constructs the HTTP
 runtime adapter and sends events to existing provider functions. Inngest continues to own function
-registration and execution. There is no in-process Inngest SDK instance to inject into Farm.
+registration and execution. There is no in-process Inngest SDK instance to inject into Farm.js.
 
 ## Environment variables
 
@@ -79,7 +79,7 @@ export const tasks = defineTasks({
 });
 ```
 
-With the default prefix, Farm sends this event:
+With the default prefix, Farm.js sends this event:
 
 ```text
 farm/import-csv
@@ -87,7 +87,7 @@ farm/import-csv
 
 Deploy an Inngest function that listens for that exact event name. The event payload is placed in `event.data`, and the computed idempotency key is sent as the event `id`. The typed status caller treats provider output as the local `run` return type without runtime validation.
 
-The local `run` callback supplies TypeScript input/output inference. Farm does not execute or register it as an Inngest function.
+The local `run` callback supplies TypeScript input/output inference. Farm.js does not execute or register it as an Inngest function.
 
 ## Change the event prefix
 
@@ -111,7 +111,7 @@ const result = await api.jobs.importCsv.trigger({
 });
 ```
 
-The returned `handleId` is Inngest's event ID, not a run ID. Farm uses it to ask Inngest for associated function runs.
+The returned `handleId` is Inngest's event ID, not a run ID. Farm.js uses it to ask Inngest for associated function runs.
 
 An explicit per-call idempotency key is also supported:
 
@@ -136,7 +136,7 @@ const batch = await api.jobs.importCsv.batchTrigger({
 });
 ```
 
-Farm sends the event array to the Inngest ingestion endpoint. The result contains one handle per accepted event and `batchId: null`.
+Farm.js sends the event array to the Inngest ingestion endpoint. The result contains one handle per accepted event and `batchId: null`.
 
 ## Read status
 
@@ -148,7 +148,7 @@ const status = await api.jobs.importCsv.status({
 });
 ```
 
-If Inngest has accepted the event but no function run is visible yet, Farm returns normalized status `queued` with provider status `EVENT_ACCEPTED`. Once a run exists, the result includes its run ID, normalized state, timestamps, output, error, and raw response.
+If Inngest has accepted the event but no function run is visible yet, Farm.js returns normalized status `queued` with provider status `EVENT_ACCEPTED`. Once a run exists, the result includes its run ID, normalized state, timestamps, output, error, and raw response.
 
 ## Current limitations
 

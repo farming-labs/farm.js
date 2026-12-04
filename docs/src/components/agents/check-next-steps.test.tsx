@@ -114,7 +114,7 @@ describe("agent check next steps", () => {
     expect(farmUpdate(value)).toEqual({ state: "behind", from: "0.1.30", to: "0.1.35" });
     const html = render(value);
     expect(html).toContain(
-      '<a class="agent-check-primary" href="/docs/cli#upgrade-farm-packages">Update Farm.js</a>',
+      '<a class="agent-check-primary" href="/docs/cli#upgrade-farmjs-packages">Update Farm.js</a>',
     );
     expect(html).toContain(
       "<span>Upgrade 0.1.30 → 0.1.35</span><code>farm upgrade --latest</code>",
@@ -135,7 +135,7 @@ describe("agent check next steps", () => {
     ]) {
       expect(farmUpdate(value)?.state).toBe("unknown");
       const html = render(value);
-      expect(html).toContain('href="/docs/cli#upgrade-farm-packages"');
+      expect(html).toContain('href="/docs/cli#upgrade-farmjs-packages"');
       expect(html).toContain(">Update Farm.js</a>");
       expect(html).toContain("<span>Upgrade</span><code>farm upgrade --latest</code>");
       expect(html).not.toContain("Migrate to Farm.js");

@@ -99,11 +99,36 @@ const routeRootInferences = new Map<
 >();
 
 /**
- * @internal Forget every route root inference, as the dev server does when a watched file changes.
- * Stamps see edits to the files an inference read, not a file added where an import now resolves.
+ * @internal Forget the route root inferences a watched change can alter, as the dev server does
+ * when a file changes. An update forgets the inferences that read the file: stamps see it too, but
+ * a coarse mtime can miss one. A file added or removed (an import may resolve to it now), an
+ * update to an installed package's file or a package manifest (neither is stamped), or a call
+ * without a file forgets them all.
  */
-export function invalidateFarmRouteRootInferences(): void {
-  routeRootInferences.clear();
+export function invalidateFarmRouteRootInferences(
+  file?: string,
+  event?: "create" | "update" | "delete",
+): void {
+  const updated = file && event === "update" ? updatedSourcePaths(file) : null;
+  if (!updated) {
+    routeRootInferences.clear();
+    return;
+  }
+  for (const [key, inference] of routeRootInferences) {
+    if (inference.stamps.some(([read]) => updated.has(read))) routeRootInferences.delete(key);
+  }
+}
+
+/** The paths an inference may have read `file` by, or null when the update can alter any of them. */
+function updatedSourcePaths(file: string): Set<string> | null {
+  const resolved = path.resolve(file);
+  if (isInstalledPackageFile(resolved) || path.basename(resolved) === "package.json") return null;
+  // Inferences read packages' files by their real path; the watcher may name one through a link.
+  try {
+    return new Set([resolved, fs.realpathSync(resolved)]);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -129,8 +154,20 @@ export function inferFarmRouteRootStrategy(owners: string[], root?: string): Far
   return result;
 }
 
+const NODE_MODULES = "node_modules";
+const NODE_MODULES_SEGMENT = `${path.sep}${NODE_MODULES}${path.sep}`;
+
+/**
+ * Whether a segment of `file` is `node_modules`. A route root's inference reads thousands of files
+ * (an icon barrel), once per route, so this matches substrings instead of splitting each path.
+ */
 function isInstalledPackageFile(file: string): boolean {
-  return file.split(path.sep).includes("node_modules");
+  return (
+    file.includes(NODE_MODULES_SEGMENT) ||
+    file.startsWith(`${NODE_MODULES}${path.sep}`) ||
+    file.endsWith(`${path.sep}${NODE_MODULES}`) ||
+    file === NODE_MODULES
+  );
 }
 
 function inferRouteRoot(owners: string[], root?: string): FarmIslandInference {

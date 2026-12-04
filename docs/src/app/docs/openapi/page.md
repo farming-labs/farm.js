@@ -1,12 +1,12 @@
 ---
 title: "OpenAPI Reference"
-description: "Generate and publish API reference docs from Farm API route metadata, with Scalar-style presentation."
+description: "Generate and publish API reference docs from Farm.js API route metadata, with Scalar-style presentation."
 section: "Content"
 ---
 
 # OpenAPI Reference
 
-Generate and publish API reference docs from Farm API route metadata, with Scalar-style presentation.
+Generate and publish API reference docs from Farm.js API route metadata, with Scalar-style presentation.
 
 ## Enable OpenAPI
 
@@ -17,7 +17,7 @@ export default defineConfig({
   openapi: {
     enabled: true,
     route: "/docs/reference",
-    title: "Farm API",
+    title: "Farm.js API",
     version: "1.0.0",
   },
 });
@@ -27,13 +27,19 @@ export default defineConfig({
 
 The OpenAPI route can be included in generated route types so docs navigation and Link hrefs stay aware of the reference page.
 
-Use an absolute pathname, such as `/docs/reference`. Farm rejects query strings, fragments,
+Use an absolute pathname, such as `/docs/reference`. Farm.js rejects query strings, fragments,
 backslashes, encoded separators, and dot segments such as `..` or `%2e%2e` that browsers
 would reinterpret. Integration route paths and `workflows.route` use the same validation.
 
 ## What gets documented
 
-Farm scans API route files and generates an OpenAPI 3.0.3 spec from the discovered routes, methods, route params, query schemas, body schemas, and response metadata it can infer.
+Farm.js generates an OpenAPI 3.0.3 spec from the API routes it mounts under `/api`:
+`src/app/api/**/route.ts` files, root `routes.ts` endpoints, programmatic API routes, and routes
+that [plugins](/docs/plugins/create-plugin#typed-api-routes) register. Each operation carries the
+route params, query schemas, body schemas, and response metadata its endpoint declares.
+Programmatic routes outside `/api`, such as a sitemap, are not served beneath the API server and
+are left out. The development server and `farm build` read the same route table, so
+`/openapi.json` describes the same operations in both.
 
 **src/app/api/users/route.ts**
 
@@ -63,11 +69,75 @@ Dynamic API segments use OpenAPI path parameters. Optional catch-all routes such
 parameters themselves must always be required. Required catch-all routes produce only the
 parameterized operation.
 
-`QUERY` routes include their request-body schema too. Farm currently emits OpenAPI 3.0.3, whose
-Path Item Object does not have a native `query` field. To keep the document valid, Farm places each
+A body declared with `multipart()` is documented as `multipart/form-data`, and its file fields
+(`z.file()`, `z.instanceof(File)`, or `z.instanceof(Blob)`) as `format: binary` parts. Each operation
+has a unique `operationId` (`get_users_id`). When two routes would share one, as `/api/a_b` and
+`/api/a/b` do, the later operation gets a numbered suffix (`get_a_b_2`).
+
+`QUERY` routes include their request-body schema too. Farm.js currently emits OpenAPI 3.0.3, whose
+Path Item Object does not have a native `query` field. To keep the document valid, Farm.js places each
 `QUERY` Operation Object under the registered `x-oai-additionalOperations.QUERY` extension. This
 maps directly to the native `query` field available in OpenAPI 3.2 without mislabeling the route as
 `GET` or `POST`.
+
+## Hide a route
+
+Every mounted route is documented unless it opts out. Leave internal routes, such as an admin
+login or a telemetry collector, out of the document with `hidden`:
+
+**src/app/api/admin/session/route.ts**
+
+```ts
+export const openapi = { hidden: true };
+
+export async function POST(request: Request) {
+  return signIn(request);
+}
+```
+
+A route file's `openapi` export applies to every method that file exports, including plain
+`export function GET` handlers. Type it with `RouteOpenAPIConfig` from `@farm.js/core/api` if
+you want the editor to check it. Farm.js rejects any other option in this export, so a misspelled
+`{ hide: true }` fails discovery instead of publishing the route.
+
+A typed endpoint can hide one method instead:
+
+```ts
+export const DELETE = createEndpoint({ method: "DELETE", openapi: { hidden: true } }, async () => ({
+  deleted: true,
+}));
+```
+
+Endpoint metadata wins over the file export. Plugin routes take the same `openapi` option in
+their route definition. Hiding a route only removes it from the document: the route is still
+served, so protect it with middleware or authentication.
+
+## Describe routes Farm.js does not mount
+
+Some routes are served outside Farm.js's route table, for example the docs engine's `/api/docs`.
+Describe them with `openapi.paths`, written as OpenAPI 3.0 Path Item Objects:
+
+```ts
+export default defineConfig({
+  openapi: {
+    enabled: true,
+    paths: {
+      "/docs": {
+        get: {
+          summary: "Search the documentation",
+          parameters: [{ name: "query", in: "query", schema: { type: "string" } }],
+          responses: { 200: { description: "Matching sections" } },
+        },
+      },
+    },
+  },
+});
+```
+
+Keys are relative to the API server, like the generated paths, so `/docs` is `/api/docs` on the
+default `/api` server. Farm.js adds these entries as written. An operation that Farm.js already
+generates from a mounted route is an error rather than a silent override; hide the route first
+if you want to describe it by hand.
 
 ## Add metadata
 
@@ -97,22 +167,22 @@ export default defineConfig({
 
 The configured route serves a Scalar-powered reference page with the generated spec embedded in the page. The route can be visited during development and included in production docs.
 
-Farm pins the Scalar browser assets to the reviewed version shipped with the framework and verifies CDN responses with subresource integrity. Scalar upgrades therefore arrive with Farm releases instead of floating independently in production.
+Farm.js pins the Scalar browser assets to the reviewed version shipped with the framework and verifies CDN responses with subresource integrity. Scalar upgrades therefore arrive with Farm.js releases instead of floating independently in production.
 
 ## Choose the API server URL
 
-Set `openapi.servers` when the document must advertise an explicit public server. Otherwise Farm
+Set `openapi.servers` when the document must advertise an explicit public server. Otherwise Farm.js
 uses an absolute `api.baseURL` when configured. During development, a root-relative API base is
 joined to the current request origin (or `http://localhost:3000` when generating without a
 request). Production documents keep a root-relative API base relative, so deployed clients and the
 interactive reference stay on the deployment's current origin instead of pointing at localhost.
 
-The precedence is `openapi.servers`, an absolute Farm `api.baseURL`, the current development
-request origin plus Farm's API path, then the mode-specific default.
+The precedence is `openapi.servers`, an absolute Farm.js `api.baseURL`, the current development
+request origin plus Farm.js's API path, then the mode-specific default.
 
 ## Describe authentication
 
-OpenAPI operations are public by default because Farm cannot infer authorization from arbitrary
+OpenAPI operations are public by default because Farm.js cannot infer authorization from arbitrary
 middleware. Set a document-wide default with `openapi.security`, then override individual typed
 endpoints when public and protected routes share one document:
 
@@ -136,7 +206,7 @@ contract; authentication middleware must still enforce it at runtime.
 
 ## Describe responses
 
-Farm does not guess status codes or body formats from arbitrary handler code. Add response metadata
+Farm.js does not guess status codes or body formats from arbitrary handler code. Add response metadata
 to a typed endpoint when clients need an exact contract:
 
 ```ts
@@ -164,7 +234,7 @@ export const GET = createEndpoint(
 
 Use `body: "empty"` for responses without content, `body: "stream"` with an explicit
 `contentType` for streams, and `body: "binary"` for files. JSON and binary responses default to
-`application/json` and `application/octet-stream`. When response metadata is absent, Farm emits an
+`application/json` and `application/octet-stream`. When response metadata is absent, Farm.js emits an
 unspecified default response instead of claiming an unknown status code or JSON schema.
 
 **Terminal**
@@ -179,9 +249,10 @@ farm build
 ## Production notes
 
 - Enable OpenAPI for APIs you want to document publicly or internally.
-- Keep private admin routes out of public docs unless the site is protected.
+- Hide private admin and machine-to-machine routes with `openapi: { hidden: true }` unless the
+  document is for internal readers only.
 - Use Zod schemas on API routes for better generated parameter and body details.
-- Farm recognizes Zod schemas structurally, including Zod 3/4 schemas loaded from another package
+- Farm.js recognizes Zod schemas structurally, including Zod 3/4 schemas loaded from another package
   copy. Standard Schema validators without portable schema metadata remain valid at runtime, but
   the generated document uses an explicit metadata-unavailable fallback instead of inventing a
   shape.
