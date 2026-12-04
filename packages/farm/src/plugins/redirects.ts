@@ -11,6 +11,12 @@ export type { FarmConfigRedirectMatcher } from "./config-routes";
 export const FARM_CONFIG_REDIRECTS_PLUGIN_NAME = "farm:redirects";
 
 const configRedirectMatchers = new WeakMap<FarmPlugin, FarmConfigRedirectMatcher>();
+const configRedirectMatchersHaveConditions = new WeakMap<FarmPlugin, boolean>();
+
+/** Whether any rule in a config redirects plugin carries a `has`/`missing` condition. */
+export function configRedirectMatcherHasConditions(plugin: FarmPlugin): boolean {
+  return configRedirectMatchersHaveConditions.get(plugin) ?? false;
+}
 
 export function createRedirectsPlugin(
   redirects: RedirectConfig[],
@@ -36,6 +42,11 @@ export function createRedirectsPlugin(
   } = {},
 ): FarmPlugin {
   const matchRedirect = createConfigRedirectMatcher(redirects, { i18n, basePath });
+  // Copying the request headers costs a Headers build per request; only a
+  // rule with conditions reads them, so skip the copy when none does.
+  const hasConditions = redirects.some(
+    (redirect) => (redirect.has?.length ?? 0) > 0 || (redirect.missing?.length ?? 0) > 0,
+  );
 
   const plugin: FarmPlugin = {
     name: FARM_CONFIG_REDIRECTS_PLUGIN_NAME,
@@ -46,7 +57,7 @@ export function createRedirectsPlugin(
       }
       const redirect = matchRedirect(
         resolveFarmRequestURL(req),
-        toFarmRouteConditionHeaders(req.headers),
+        hasConditions ? (toFarmRouteConditionHeaders(req.headers) ?? new Headers()) : new Headers(),
       );
       if (!redirect) return;
 
@@ -65,6 +76,7 @@ export function createRedirectsPlugin(
     },
   };
   configRedirectMatchers.set(plugin, matchRedirect);
+  configRedirectMatchersHaveConditions.set(plugin, hasConditions);
   return plugin;
 }
 
