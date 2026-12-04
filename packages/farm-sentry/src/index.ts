@@ -3,7 +3,9 @@ import type {
   FarmInstrumentationContext,
 } from "@farm.js/core/instrumentation";
 import { onFarmEvent, type FarmEvent } from "@farm.js/core/observability";
-import { definePlugin } from "@farm.js/core/plugin";
+import { definePlugin, type FarmPluginClientConfig } from "@farm.js/core/plugin";
+import { MISSING_BROWSER_SDK_MESSAGE, resolveSentryBrowserPublicConfig } from "./browser-config.js";
+import type { SentryBrowserClientPublic, SentryBrowserClientState } from "./client.js";
 
 /** Minimal span surface used by the plugin, satisfied by `@sentry/node`. */
 export interface SentrySpanLike {
@@ -45,6 +47,16 @@ export interface SentrySdkLike {
 
 export interface SentryPluginOptions {
   dsn?: string;
+  /**
+   * Browser project DSN. Reported through the client `error` hook for the
+   * errors Farm catches on the client (for example hydration failures).
+   * Window errors and unhandled rejections are left to Sentry's own
+   * handlers, so they are reported once. Must be provided
+   * explicitly — never reuse the server DSN: a browser DSN is public by
+   * design, a server DSN is a secret. Without it no browser code is
+   * registered and `@sentry/browser` stays out of the browser bundle.
+   */
+  browserDsn?: string;
   environment?: string;
   release?: string;
   tracesSampleRate?: number;
@@ -280,6 +292,40 @@ export function registerSentry(
 }
 
 /**
+ * Whether `@sentry/browser` resolves from this package, where the client
+ * bundle looks it up. When it does not, Vite replaces the import with a stub
+ * that throws, so the build still passes and the client only logs to the
+ * visitor's console. Build-time only: `node:module` is imported lazily so the
+ * runtime entry never loads it.
+ */
+export async function isSentryBrowserSdkInstalled(
+  resolve?: (id: string) => string,
+): Promise<boolean> {
+  try {
+    if (resolve) {
+      resolve("@sentry/browser");
+    } else {
+      const { createRequire } = await import("node:module");
+      createRequire(import.meta.url).resolve("@sentry/browser");
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Warn the developer at build time when browser reporting cannot work. */
+export async function warnIfSentryBrowserSdkMissing(
+  resolve?: (id: string) => string,
+): Promise<boolean> {
+  if (await isSentryBrowserSdkInstalled(resolve)) return false;
+  console.warn(
+    `[farm:sentry] browserDsn is set, but browser errors will not be reported. ${MISSING_BROWSER_SDK_MESSAGE}`,
+  );
+  return true;
+}
+
+/**
  * Maps Farm's request, render and build lifecycles onto Sentry.
  *
  * Pair with `registerSentry` in `src/instrumentation.ts` when using the Node
@@ -288,6 +334,42 @@ export function registerSentry(
 export function sentryPlugin(options: SentryPluginOptions = {}) {
   const enabled = options.enabled !== false;
   const flushTimeoutMs = options.flushTimeoutMs ?? DEFAULT_FLUSH_TIMEOUT_MS;
+
+  /**
+   * Browser reporting, registered only when the application opts in with a
+   * browser DSN. The hooks are serialized into the generated client entry, so
+   * they must be self-contained: they only touch their own parameters and
+   * dynamically import the client module with a literal specifier. Setup
+   * starts loading the SDK but never waits for the download, so hydration
+   * does not wait for it; the error hook awaits the load instead.
+   */
+  const browserClient:
+    | FarmPluginClientConfig<SentryBrowserClientState, SentryBrowserClientPublic>
+    | undefined =
+    options.browserDsn && enabled
+      ? {
+          public: resolveSentryBrowserPublicConfig(options),
+          async setup({ public: config }) {
+            const runtime = await import("@farm.js/sentry/client");
+            return runtime.startSentryBrowserReporter({
+              browserDsn: config.browserDsn,
+              environment: config.environment,
+              release: config.release,
+              sendDefaultPii: config.sendDefaultPii,
+            });
+          },
+          async error({ state, error, phase, location, navigation }) {
+            // Window errors and unhandled rejections are left to Sentry's own
+            // handlers; reporting them here would double-send or lose
+            // farm.phase.
+            if (phase === "window" || phase === "unhandled-rejection") return;
+            await state.ready;
+            if (!state.enabled) return;
+            const runtime = await import("@farm.js/sentry/client");
+            runtime.reportSentryBrowserError(state, { error, phase, location, navigation });
+          },
+        }
+      : undefined;
 
   return definePlugin({
     name: "farm:sentry",
@@ -445,6 +527,12 @@ export function sentryPlugin(options: SentryPluginOptions = {}) {
     },
 
     build: {
+      async before() {
+        // Without this the only sign of a missing browser SDK is a console
+        // error in each visitor's browser after the app is deployed.
+        if (browserClient) await warnIfSentryBrowserSdkMissing();
+      },
+
       configure(buildConfig: Record<string, unknown>, { state }) {
         if (!state.options.sourceMaps) return;
         // Generating maps moves minification from Farm's Oxc pass to
@@ -452,6 +540,8 @@ export function sentryPlugin(options: SentryPluginOptions = {}) {
         return { ...buildConfig, sourceMap: true };
       },
     },
+
+    client: browserClient,
   });
 }
 
