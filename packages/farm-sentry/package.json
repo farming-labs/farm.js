@@ -43,16 +43,16 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@sentry/browser": "^10.71.0",
     "@farm.js/core": "workspace:*",
+    "@sentry/browser": "^10.71.0",
     "@sentry/node": "^10.71.0",
     "typescript": "^5.3.3",
     "vite": "8.3.4",
     "vitest": "5.0.5"
   },
   "peerDependencies": {
-    "@sentry/browser": ">=8.47.0",
     "@farm.js/core": ">=0.1.78 <0.4.0 || >=0.2.0-beta.0 <0.2.0",
+    "@sentry/browser": ">=8.47.0",
     "@sentry/node": ">=8.47.0"
   },
   "peerDependenciesMeta": {
