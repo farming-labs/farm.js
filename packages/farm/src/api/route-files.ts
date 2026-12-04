@@ -17,13 +17,29 @@ export function importsPolyrouteCoreModules(preset: string): boolean {
  * to compile WebAssembly from bytes. Returns false when no loaded Polyroute release has
  * `api.setCoreModules`, so its routes still read files.
  */
-export function usePolyrouteCoreModuleImports(plugins?: readonly { name: string }[]): boolean {
+export function usePolyrouteCoreModuleImports(
+  plugins: readonly { name: string }[] | undefined,
+  preset: string,
+): boolean {
   const plugin = plugins?.find((entry) => entry.name === "polyroute") as
     | { api?: { setCoreModules?: unknown } }
     | undefined;
   const api = plugin?.api;
   if (typeof api?.setCoreModules !== "function") return false;
-  (api.setCoreModules as (loading: "import") => void).call(api, "import");
+  try {
+    (api.setCoreModules as (loading: "import") => void).call(api, "import");
+  } catch (error) {
+    // Polyroute names `experimental.coreModules`, which the app never set: Farm did.
+    const rejection = new Error(
+      `[Farm.js] For the ${preset} preset, Farm.js has Polyroute import each route's WebAssembly ` +
+        'as a Worker module (`experimental.coreModules: "import"`), since a Worker can\'t read ' +
+        "files. Polyroute's `experimental.workers` and `experimental.runtime: \"wasmtime\"` can't " +
+        "run in a Worker, so remove them from polyroute() for Cloudflare builds. Polyroute " +
+        `reported: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    (rejection as Error & { cause?: unknown }).cause = error;
+    throw rejection;
+  }
   return true;
 }
 

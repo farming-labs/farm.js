@@ -145,7 +145,9 @@ needs none of them. How a route loads its compiled WebAssembly depends on the ta
 - **Cloudflare** can't read those files, and workerd refuses to compile WebAssembly from bytes.
   From Farm.js `0.2.5` with Polyroute `0.1.0-beta.5` or newer, a Cloudflare build imports each
   route's WebAssembly as a Worker module instead, which Cloudflare compiles when the Worker is
-  uploaded. With an older Polyroute, the build fails and names the upgrade. Farm.js `0.2.5` isn't
+  uploaded. With an older Polyroute, the build fails and names the upgrade. A Worker can't run
+  Polyroute's `experimental.workers` or `experimental.runtime: "wasmtime"`, so a Cloudflare build
+  with either fails and says to remove it. Farm.js `0.2.5` isn't
   released yet, so the Farm.js `0.2.1` the install command above pins builds these routes for the
   Node server, Vercel, and Netlify, not Cloudflare. The Worker's size limit,
   3 MB compressed on the Free plan and 10 MB on Paid, decides which routes fit. Compressed, the
