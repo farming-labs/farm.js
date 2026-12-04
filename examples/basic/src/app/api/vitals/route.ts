@@ -9,6 +9,7 @@
 
 interface WebVitalsReport {
   route: string;
+  pageViewId: string;
   lcp?: number;
   cls?: number;
   inp?: number;
@@ -19,7 +20,12 @@ interface WebVitalsReport {
 const reports: WebVitalsReport[] = [];
 
 export async function POST(request: Request) {
-  const report = JSON.parse(await request.text()) as WebVitalsReport;
+  let report: WebVitalsReport;
+  try {
+    report = JSON.parse(await request.text()) as WebVitalsReport;
+  } catch {
+    return new Response("Invalid JSON body", { status: 400 });
+  }
   reports.push(report);
   return new Response(null, { status: 204 });
 }
