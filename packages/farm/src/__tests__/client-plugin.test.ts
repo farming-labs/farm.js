@@ -357,6 +357,7 @@ describe("client plugin lifecycle", () => {
     await manager.close();
   });
 
+
   it("does not install the runtime error overlay in production", async () => {
     const error = vi.fn();
     const manager = createClientPluginManager([{ name: "monitoring", definition: { error } }], {
@@ -378,5 +379,56 @@ describe("client plugin lifecycle", () => {
     expect(remove).toHaveBeenCalledWith("unhandledrejection", expect.any(Function));
     await manager.reportError(new Error("Closed runtime"), "window");
     expect(error).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("client plugin performance observers", () => {
+  it("observes event entries with a 40 ms duration threshold", async () => {
+    const observed: unknown[] = [];
+    class FakePerformanceObserver {
+      static supportedEntryTypes = [
+        "navigation",
+        "paint",
+        "largest-contentful-paint",
+        "layout-shift",
+        "event",
+      ];
+
+      constructor(_callback: unknown) {}
+
+      observe(options: unknown): void {
+        observed.push(options);
+      }
+
+      disconnect(): void {}
+    }
+
+    const globalScope = globalThis as unknown as Record<string, unknown>;
+    const previous = globalScope.PerformanceObserver;
+    globalScope.PerformanceObserver = FakePerformanceObserver;
+    try {
+      const manager = createManager([
+        {
+          name: "vitals",
+          definition: { performance() {} } as FarmClientPlugin,
+        },
+      ]);
+      await manager.start();
+
+      // The default 104 ms event threshold hides the interactions INP
+      // measures; 40 ms keeps them visible. The other entry types observe
+      // with no threshold.
+      expect(observed).toContainEqual({
+        type: "event",
+        buffered: true,
+        durationThreshold: 40,
+      });
+      expect(observed).toContainEqual({ type: "layout-shift", buffered: true });
+      expect(observed).toContainEqual({ type: "largest-contentful-paint", buffered: true });
+      await manager.close("manual");
+    } finally {
+      if (previous === undefined) delete globalScope.PerformanceObserver;
+      else globalScope.PerformanceObserver = previous;
+    }
   });
 });
