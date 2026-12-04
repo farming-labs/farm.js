@@ -7429,7 +7429,7 @@ async function buildSSRInMemory(
             // server bundle, and workerd refuses to compile WebAssembly from bytes. Nitro's
             // Cloudflare presets load the `.wasm?module` imports Polyroute writes instead.
             if (polyroute && importsPolyrouteCoreModules(preset)) {
-              usePolyrouteCoreModuleImports(config.plugins);
+              usePolyrouteCoreModuleImports(config.plugins, preset);
             }
           },
           enforce: "post",

@@ -50,16 +50,48 @@ describe("usePolyrouteCoreModuleImports", () => {
       },
     };
     expect(
-      usePolyrouteCoreModuleImports([{ name: "other" }, { name: "polyroute", api } as never]),
+      usePolyrouteCoreModuleImports(
+        [{ name: "other" }, { name: "polyroute", api } as never],
+        "cloudflare-module",
+      ),
     ).toBe(true);
     expect(calls).toEqual([[api, "import"]]);
   });
 
+  it("names the Cloudflare preset when Polyroute rejects importing its core modules", () => {
+    // Polyroute 0.1.0-beta.5's rejection of `experimental.workers` with Worker module imports.
+    const rejection = Object.assign(
+      new Error(
+        '`experimental.coreModules: "import"` is for runtimes without files, and `experimental.workers` starts worker threads from files, so they can\'t be combined. Remove one of them.',
+      ),
+      { code: "INVALID_OPTIONS" },
+    );
+    const api = {
+      setCoreModules() {
+        throw rejection;
+      },
+    };
+    let thrown: unknown;
+    try {
+      usePolyrouteCoreModuleImports([{ name: "polyroute", api } as never], "cloudflare-module");
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    const { message, cause } = thrown as Error;
+    expect(message).toContain("For the cloudflare-module preset, Farm.js has Polyroute import");
+    expect(message).toContain("remove them from polyroute() for Cloudflare builds");
+    expect(message).toContain(`Polyroute reported: ${rejection.message}`);
+    expect(cause).toBe(rejection);
+  });
+
   it("reports a Polyroute release without the API, or no Polyroute", () => {
-    expect(usePolyrouteCoreModuleImports([{ name: "polyroute" }])).toBe(false);
-    expect(usePolyrouteCoreModuleImports([{ name: "polyroute", api: {} } as never])).toBe(false);
-    expect(usePolyrouteCoreModuleImports([{ name: "other" }])).toBe(false);
-    expect(usePolyrouteCoreModuleImports(undefined)).toBe(false);
+    expect(usePolyrouteCoreModuleImports([{ name: "polyroute" }], "cloudflare-module")).toBe(false);
+    expect(
+      usePolyrouteCoreModuleImports([{ name: "polyroute", api: {} } as never], "cloudflare-module"),
+    ).toBe(false);
+    expect(usePolyrouteCoreModuleImports([{ name: "other" }], "cloudflare-module")).toBe(false);
+    expect(usePolyrouteCoreModuleImports(undefined, "cloudflare-module")).toBe(false);
   });
 });
 
