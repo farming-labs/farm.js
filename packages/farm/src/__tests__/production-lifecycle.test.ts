@@ -431,6 +431,11 @@ describe("Farm production lifecycle", () => {
     // The client leaves while the body is unread; Bun neither reads nor cancels it.
     let sourceCancelled = false;
     const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        // A chunk is ready, so the tracked body's first pull completes and no read stays
+        // pending: only the abort handler can release the source's reader.
+        controller.enqueue(new Uint8Array([1]));
+      },
       cancel() {
         sourceCancelled = true;
       },
@@ -439,9 +444,11 @@ describe("Farm production lifecycle", () => {
     await lifecycle.runRequest(() => new Response(source), {
       request: new Request("https://example.com/", { signal: leaving.signal }),
     });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     leaving.abort();
     expect(lifecycle.activeRequests).toBe(0);
     await vi.waitFor(() => expect(sourceCancelled).toBe(true));
+    await vi.waitFor(() => expect(source.locked).toBe(false));
 
     // A body read to its end leaves no abort listener on the request's signal.
     const listeners = new Set<unknown>();

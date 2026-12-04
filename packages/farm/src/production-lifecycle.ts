@@ -300,9 +300,13 @@ function trackResponseCompletion(
   // A disconnect after the handler returned ends the response too. Bun neither reads nor
   // cancels the body then, so cancel its source here: the producer stops instead of idling.
   const onAbort = () => {
-    reader.cancel(signal?.reason).catch(() => {
-      // The body source's own cancellation failure has no one left to report to.
-    });
+    reader
+      .cancel(signal?.reason)
+      .catch(() => {
+        // The body source's own cancellation failure has no one left to report to.
+      })
+      // cancel() keeps the lock; release it once the cancelled stream has closed.
+      .finally(releaseReader);
     settle();
   };
   const settle = () => {
