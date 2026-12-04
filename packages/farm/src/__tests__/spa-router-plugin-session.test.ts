@@ -3,7 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SPARouter } from "../client/spa-router";
-import type { FarmClientPluginManager } from "../client/plugin";
+import { FarmClientPluginManager } from "../client/plugin";
 import { createFarmPageDataRedirectResponse } from "../navigation/page-data-redirect";
 
 const routers: SPARouter[] = [];
@@ -85,6 +85,39 @@ function createPluginManager() {
   return { manager: manager as unknown as FarmClientPluginManager, calls };
 }
 
+/**
+ * The real plugin manager with a plugin whose `navigation.before` waits until the test releases
+ * it, the way a plugin that awaits work before a navigation does.
+ */
+function createSlowBeforePluginManager() {
+  const signals: AbortSignal[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const manager = new FarmClientPluginManager(
+    [
+      {
+        name: "test:slow-before",
+        definition: {
+          setup() {},
+          navigation: {
+            async before({ signal }: { signal: AbortSignal }) {
+              signals.push(signal);
+              await gate;
+            },
+          },
+        },
+      } as never,
+    ],
+    { isDev: false } as never,
+  );
+  managers.push(manager);
+  return { manager, signals, release };
+}
+
+const managers: FarmClientPluginManager[] = [];
+
 beforeEach(() => {
   window.history.replaceState(null, "", "/settings");
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
@@ -92,6 +125,7 @@ beforeEach(() => {
 
 afterEach(() => {
   while (routers.length > 0) routers.pop()!.destroy();
+  for (const manager of managers.splice(0)) void manager.close();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
@@ -134,6 +168,53 @@ describe("SPA router plugin sessions", () => {
     expect(rendered).toEqual([]);
     expect(calls).not.toContain("loaded");
     expect(calls).not.toContain("resolved");
+  });
+
+  it("aborts a plugin session that a hash link cancelled while plugins began it", async () => {
+    const { router, rendered } = createRouter();
+    const { manager, signals, release } = createSlowBeforePluginManager();
+    router.setClientPluginManager(manager);
+    const fetchPage = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), window.location.origin).searchParams.get("path")!;
+      return pageData(new URL(path, window.location.origin).pathname);
+    });
+    vi.stubGlobal("fetch", fetchPage);
+
+    const navigation = router.navigate("/target");
+    await settle(() => expect(signals).toHaveLength(1));
+    // The hash link cancels the navigation before the router holds its plugin session.
+    await router.navigate("/settings#missing");
+    release();
+    await navigation;
+
+    // A plugin that shows progress until the session ends must see it end.
+    expect(signals[0]!.aborted).toBe(true);
+    expect(fetchPage).not.toHaveBeenCalled();
+    expect(rendered).toEqual([]);
+    expect(window.location.pathname).toBe("/settings");
+    expect(router.getNavigationState().state).toBe("idle");
+  });
+
+  it("aborts a Back/Forward plugin session that a hash link cancelled while plugins began it", async () => {
+    const { router, rendered } = createRouter();
+    const { manager, signals, release } = createSlowBeforePluginManager();
+    router.setClientPluginManager(manager);
+    const fetchPage = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), window.location.origin).searchParams.get("path")!;
+      return pageData(new URL(path, window.location.origin).pathname);
+    });
+    vi.stubGlobal("fetch", fetchPage);
+
+    // The browser moves to another entry, then a hash link on it is clicked mid-navigation.
+    window.history.pushState(null, "", "/target");
+    window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+    await settle(() => expect(signals).toHaveLength(1));
+    await router.navigate("/target#missing");
+    release();
+
+    await settle(() => expect(signals[0]!.aborted).toBe(true));
+    expect(fetchPage).not.toHaveBeenCalled();
+    expect(rendered).toEqual([]);
   });
 
   it("passes refresh and viewTransition through to beginNavigation", async () => {
