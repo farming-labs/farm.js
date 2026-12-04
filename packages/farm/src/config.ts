@@ -294,7 +294,8 @@ export type FarmRouteConditionType = "cookie" | "header" | "query" | "host";
  * apply. `key` is the cookie name, header name, or query parameter name; it is
  * unused for `host`, which matches the request URL's hostname instead.
  * Without `value` the condition is a presence check; with `value` it is an
- * unanchored regular-expression test against the looked-up value.
+ * anchored regular-expression test, `^(?:value)$` as in Next.js, matched
+ * case-insensitively for `host`. Capture groups in `value` are not supported.
  */
 export interface FarmRouteCondition {
   type: FarmRouteConditionType;
