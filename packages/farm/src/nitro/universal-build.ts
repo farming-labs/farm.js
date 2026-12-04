@@ -4824,6 +4824,8 @@ ${generateUniversalRouterStateProperties()}
         from: action === "pop" ? null : window.location.href,
         to: url,
         action,
+        refresh: options.refresh === true,
+        viewTransition: options.viewTransition,
       });
       navigation.clientNavigation = clientNavigation;
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
@@ -6373,6 +6375,8 @@ ${
         route: matched
           ? { pattern: matched.route.pattern, params: matched.params }
           : undefined,
+        refresh: options.refresh === true,
+        viewTransition: options.viewTransition,
       });
       navigation.clientNavigation = clientNavigation;
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
