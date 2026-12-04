@@ -21,6 +21,10 @@ export interface FarmClientPluginRouter {
   /** Re-render the current URL from fresh server data without replacing the document shell. */
   refresh?(options?: Record<string, unknown>): MaybePromise<void>;
   prefetch?(href: string): MaybePromise<void>;
+  /** Prefetch an anchor's href once it nears the viewport, through the router's shared queue. */
+  observeForPrefetch?(element: HTMLAnchorElement): void;
+  /** Stop watching an anchor passed to `observeForPrefetch`. */
+  unobserveForPrefetch?(element: HTMLAnchorElement): void;
   clearCache?(): void;
   getNavigationState?(): unknown;
 }
@@ -540,7 +544,17 @@ export class FarmClientPluginManager {
             );
           }
         });
-        observer.observe({ type, buffered: true });
+        // `event` entries default to a 104 ms duration threshold, so the
+        // interactions INP measures (anything under 104 ms) are never
+        // delivered. 40 ms matches the web-vitals library: short interactions
+        // stay visible while the observer still skips sub-frame noise.
+        // `durationThreshold` is part of the Event Timing API but is not
+        // declared on TypeScript's PerformanceObserverInit yet.
+        const options: PerformanceObserverInit & { durationThreshold?: number } =
+          type === "event"
+            ? { type, buffered: true, durationThreshold: 40 }
+            : { type, buffered: true };
+        observer.observe(options);
         this.performanceObservers.push(observer);
       } catch (error) {
         void this.reportError(error, "performance");
