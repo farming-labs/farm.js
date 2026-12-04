@@ -1,0 +1,248 @@
+// @vitest-environment node
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { startDevServer } from "../server/create-server";
+import { logger } from "../utils";
+import { getAvailablePort } from "./dev-server-port";
+
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const cleanups: Array<() => Promise<unknown>> = [];
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup().catch(() => {});
+});
+
+// Counts how often the config module is evaluated, per project. A test can have the next
+// evaluation save another version of the file: an edit made while a restart loads the config.
+const config = (theme: string) => `import fs from "node:fs";
+const loads = Symbol.for("farm-config-loads:" + process.cwd());
+globalThis[loads] = (globalThis[loads] ?? 0) + 1;
+const rewrite = Symbol.for("farm-config-rewrite");
+if (globalThis[rewrite]) {
+  const { file, text } = globalThis[rewrite];
+  globalThis[rewrite] = undefined;
+  fs.writeFileSync(file, text);
+}
+export default {
+  images: { provider: "none" },
+  theme: { default: ${JSON.stringify(theme)} },
+};
+`;
+
+async function createProject() {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-config-restart-")));
+  cleanups.push(() =>
+    fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
+  );
+  await fs.mkdir(path.join(root, "node_modules"), { recursive: true });
+  for (const name of ["react", "react-dom"]) {
+    await fs.symlink(
+      await fs.realpath(path.join(packageRoot, "node_modules", name)),
+      path.join(root, "node_modules", name),
+      "junction",
+    );
+  }
+  await fs.writeFile(path.join(root, "package.json"), '{"private":true,"type":"module"}');
+  await fs.writeFile(path.join(root, "farm.config.ts"), config("dark"));
+  await fs.mkdir(path.join(root, "src", "app"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "src", "app", "layout.tsx"),
+    "export default function Layout({ children }) { return <>{children}</>; }",
+  );
+  await fs.writeFile(
+    path.join(root, "src", "app", "page.tsx"),
+    "export default function Page() { return <main>config restart</main>; }",
+  );
+  return root;
+}
+
+type DevServer = Awaited<ReturnType<typeof startDevServer>>;
+
+async function start(root: string) {
+  const port = await getAvailablePort();
+  const restarts: DevServer[] = [];
+  const server = await startDevServer({ root }, port, {
+    restartOnConfigChange: true,
+    onRestart: (next) => restarts.push(next),
+  });
+  cleanups.push(() => (restarts.at(-1) ?? server).close());
+  const theme = async () => {
+    const html = await (await fetch(`http://localhost:${port}/`)).text();
+    return /data-theme="([^"]+)"/.exec(html)?.[1];
+  };
+  // Chokidar drops a second write to one file within its throttle on some platforms, so the
+  // tests report each edit to the watcher themselves, as chokidar would.
+  const editConfig = async (source: string) => {
+    const file = path.join(root, "farm.config.ts");
+    await fs.writeFile(file, source);
+    (restarts.at(-1) ?? server).watcher.emit("change", file);
+  };
+  return { server, port, restarts, theme, editConfig };
+}
+
+/** Has the next config evaluation save `text` as the config: an edit made during a load. */
+const rewriteConfigDuringLoad = (root: string, text: string) => {
+  (globalThis as Record<symbol, unknown>)[Symbol.for("farm-config-rewrite")] = {
+    file: path.join(root, "farm.config.ts"),
+    text,
+  };
+};
+
+const configLoads = () =>
+  (globalThis as Record<symbol, number | undefined>)[
+    Symbol.for(`farm-config-loads:${process.cwd()}`)
+  ] ?? 0;
+
+describe("development server on a Farm config edit", () => {
+  it("ignores a save that leaves the config unchanged, from the first one on", async () => {
+    const root = await createProject();
+    const infos: string[] = [];
+    vi.spyOn(logger, "info").mockImplementation((...args: unknown[]) => {
+      infos.push(args.map(String).join(" "));
+    });
+    const { restarts, theme, editConfig } = await start(root);
+
+    await editConfig(config("dark"));
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(restarts).toHaveLength(0);
+    expect(infos.join("\n")).not.toContain("Restarting the dev server");
+    expect(await theme()).toBe("dark");
+  }, 90_000);
+
+  it("evaluates the edited config once per restart", async () => {
+    const root = await createProject();
+    const { restarts, editConfig } = await start(root);
+    const before = configLoads();
+
+    await editConfig(config("light"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(configLoads() - before).toBe(1);
+  }, 90_000);
+
+  it("restarts on the same port and serves the edited config (#3324)", async () => {
+    const root = await createProject();
+    const { server, port, restarts, theme, editConfig } = await start(root);
+    expect(await theme()).toBe("dark");
+
+    await editConfig(config("light"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+
+    const address = restarts[0]!.httpServer?.address();
+    expect(typeof address === "object" && address?.port).toBe(port);
+    expect(restarts[0]).not.toBe(server);
+    expect(await theme()).toBe("light");
+  }, 90_000);
+
+  it("keeps the running server for a config that fails to load, then applies the fix", async () => {
+    const root = await createProject();
+    const errors: string[] = [];
+    vi.spyOn(logger, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+    const { restarts, theme, editConfig } = await start(root);
+
+    await editConfig("export default {\n  theme: { default: 'light' \n");
+    await vi.waitFor(() => expect(errors.join("\n")).toContain("keeps the previous config"), {
+      timeout: 30_000,
+    });
+    expect(restarts).toHaveLength(0);
+    expect(await theme()).toBe("dark");
+
+    await editConfig(config("light"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("light");
+  }, 90_000);
+  it("applies an edit saved while a restart loads the config", async () => {
+    const root = await createProject();
+    const { restarts, theme, editConfig } = await start(root);
+    // The restart reads "light", and the file becomes "dark" again before the new server's
+    // watcher is ready, so no watcher reports that save.
+    rewriteConfigDuringLoad(root, `${config("dark")}// saved during the load\n`);
+
+    await editConfig(config("light"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(2), { timeout: 30_000 });
+    expect(await theme()).toBe("dark");
+  }, 90_000);
+
+  it("applies an edit saved while the first server loads the config", async () => {
+    const root = await createProject();
+    rewriteConfigDuringLoad(root, `${config("light")}// saved during the first load\n`);
+    const { restarts, theme } = await start(root);
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("light");
+  }, 90_000);
+
+  it("reports a rejected config again after the file went back to the loaded one", async () => {
+    const root = await createProject();
+    const errors: string[] = [];
+    vi.spyOn(logger, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+    const { restarts, editConfig } = await start(root);
+    const rejections = () => errors.filter((error) => error.includes("failed to load")).length;
+
+    await editConfig("export default {\n");
+    await vi.waitFor(() => expect(rejections()).toBe(1), { timeout: 30_000 });
+    await editConfig(config("dark"));
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await editConfig("export default {\n");
+    await vi.waitFor(() => expect(rejections()).toBe(2), { timeout: 30_000 });
+    expect(restarts).toHaveLength(0);
+  }, 90_000);
+
+  it("comes back after a failed start, a broken save and a fix", async () => {
+    const root = await createProject();
+    const errors: string[] = [];
+    vi.spyOn(logger, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+    const { restarts, theme, editConfig } = await start(root);
+    const app = path.join(root, "src", "app");
+    const saved = path.join(root, "app-saved");
+
+    // The edited config loads, but the new server cannot start without an app directory.
+    await fs.rename(app, saved);
+    await editConfig(config("light"));
+    await vi.waitFor(() => expect(errors.join("\n")).toContain("did not restart"), {
+      timeout: 30_000,
+    });
+
+    // No server watches the config now. A save that does not load must keep the wait going.
+    await fs.writeFile(path.join(root, "farm.config.ts"), "export default {\n");
+    await vi.waitFor(() => expect(errors.join("\n")).toContain("failed to load"), {
+      timeout: 30_000,
+    });
+
+    await fs.rename(saved, app);
+    await fs.writeFile(path.join(root, "farm.config.ts"), config("light"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("light");
+  }, 90_000);
+
+  it("retries after a failed start for an edit saved before the retry watched", async () => {
+    const root = await createProject();
+    const errors: string[] = [];
+    vi.spyOn(logger, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+    const { restarts, theme, editConfig } = await start(root);
+    const app = path.join(root, "src", "app");
+    const saved = path.join(root, "app-saved");
+    const failures = () => errors.filter((error) => error.includes("did not restart")).length;
+
+    await fs.rename(app, saved);
+    // Saved while the restart that is about to fail loads the config, before anything watches.
+    rewriteConfigDuringLoad(root, `${config("light")}// saved before the retry watched\n`);
+    await editConfig(config("light"));
+    await vi.waitFor(() => expect(failures()).toBe(2), { timeout: 30_000 });
+
+    await fs.rename(saved, app);
+    await fs.writeFile(path.join(root, "farm.config.ts"), config("dark"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("dark");
+  }, 90_000);
+});

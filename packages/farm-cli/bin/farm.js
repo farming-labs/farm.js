@@ -164,23 +164,35 @@ program
       // The flag alone picks the platform; a stale FARM_PLATFORM never turns a web build desktop.
       delete process.env.FARM_PLATFORM;
       const { startDevServer } = require("../dist/dev.js");
+      let scheduler;
+      // The scheduler stops with the server, unless a config edit is replacing the server.
+      const stopSchedulerWith = (server) => {
+        server.__farmCronScheduler = scheduler;
+        server.httpServer?.once("close", () => {
+          if (!server.__farmRestarting) scheduler.stop();
+        });
+      };
       const server = await startDevServer(
         {
           root: options.root,
         },
         options.port === undefined ? undefined : parsePortOption(options.port),
         options.host,
+        {
+          onRestart(next) {
+            if (scheduler) stopSchedulerWith(next);
+          },
+        },
       );
       if (options.cron) {
         const { startFarmCronScheduler } = require("../dist/index.js");
         const address = server.httpServer?.address();
         const port = typeof address === "object" && address ? address.port : 3000;
-        const scheduler = await startFarmCronScheduler({
+        scheduler = await startFarmCronScheduler({
           root: options.root,
           url: `http://localhost:${port}`,
         });
-        server.__farmCronScheduler = scheduler;
-        server.httpServer?.once("close", () => scheduler.stop());
+        stopSchedulerWith(server);
       }
     } catch (error) {
       console.error("Failed to start development server:", formatCommandError(error));

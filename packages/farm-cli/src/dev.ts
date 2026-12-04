@@ -9,12 +9,24 @@ export async function startDevServer(
   config: FarmConfig = {},
   port?: number,
   host?: string | boolean,
+  /**
+   * Start a new server on the same port when farm.config.ts changes, so the edit applies, and
+   * hand it to `onRestart`. Only the web `farm dev` opts in: `--mobile` owns the server it
+   * receives (Metro's cleanup wraps it), so a replacement would escape that ownership.
+   */
+  restart?: {
+    onRestart(
+      server: Awaited<ReturnType<typeof import("@farm.js/core/server").startDevServer>>,
+    ): void;
+  },
 ) {
   const { startDevServer: startFarmDevServer } = await importCoreServer(
     path.resolve(config.root ?? process.cwd()),
   );
   return startFarmDevServer(config, port, {
     host,
+    restartOnConfigChange: restart !== undefined,
+    onRestart: restart?.onRestart,
     // Core calls this only for an app with `serverComponents`. Loading it lazily keeps
     // every other `farm dev` from loading the CLI's CommonJS copy of core beside the server's own.
     ensureServerComponentsPackages: async (userConfig: unknown, root: string) => {
