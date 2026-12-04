@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { AsyncLocalStorage } from "node:async_hooks";
 import { EventEmitter, once } from "node:events";
-import { createServer, request, type ServerResponse } from "node:http";
+import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
-import { after, _runWithAfterNodeResponse } from "../after";
+import { after, _runWithAfterNodeResponse, _withAfterNodeMiddleware } from "../after";
 
 afterEach(() => vi.useRealTimers());
 
@@ -145,6 +145,133 @@ it.each(["finish", "close"] as const)(
     expect(response.listenerCount("close")).toBe(0);
   },
 );
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+// Every microtask queued so far, including a whole after() queue drain, runs before a timer.
+const drainMicrotasks = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+function liveResponse(): ServerResponse {
+  return Object.assign(new EventEmitter(), {
+    writableEnded: false,
+    destroyed: false,
+  }) as unknown as ServerResponse;
+}
+
+it("keeps after() open when the client disconnects while the handler is still running", async () => {
+  const response = liveResponse();
+  const confirmOrder = deferred();
+  const events: string[] = [];
+  let lifetime!: Promise<void>;
+  const handled = _runWithAfterNodeResponse(
+    response,
+    async () => {
+      after(() => {
+        events.push("early");
+      });
+      await confirmOrder.promise;
+      after(() => {
+        events.push("receipt");
+      });
+      events.push("saved");
+      return "handled";
+    },
+    {
+      waitUntil(promise) {
+        lifetime = promise;
+      },
+    },
+  );
+
+  // The client disconnects while the handler waits on I/O.
+  response.emit("close");
+  await drainMicrotasks();
+
+  confirmOrder.resolve();
+  await expect(handled).resolves.toBe("handled");
+  await lifetime;
+  expect(events).toEqual(["saved", "early", "receipt"]);
+  expect(response.listenerCount("finish")).toBe(0);
+  expect(response.listenerCount("close")).toBe(0);
+});
+
+it("runs a throwing handler's callbacks once after the client disconnects", async () => {
+  const response = liveResponse();
+  const confirmOrder = deferred();
+  const failure = new Error("order failed");
+  const events: string[] = [];
+  let lifetime!: Promise<void>;
+  const handled = _runWithAfterNodeResponse(
+    response,
+    async () => {
+      after(() => {
+        events.push("early");
+      });
+      await confirmOrder.promise;
+      after(() => {
+        events.push("cleanup");
+      });
+      throw failure;
+    },
+    {
+      waitUntil(promise) {
+        lifetime = promise;
+      },
+    },
+  );
+
+  response.emit("close");
+  await drainMicrotasks();
+  confirmOrder.resolve();
+  await expect(handled).rejects.toBe(failure);
+  await lifetime;
+  response.emit("finish");
+  response.emit("close");
+  await drainMicrotasks();
+  expect(events).toEqual(["early", "cleanup"]);
+});
+
+it("waits for a downstream Farm middleware that runs after the first one passed the request on", async () => {
+  // Farm's dev server nests middlewares: one calls next() and settles, and the next one runs
+  // inside the same request lifecycle.
+  const request = {} as IncomingMessage;
+  const response = liveResponse();
+  const confirmOrder = deferred();
+  const events: string[] = [];
+  let downstreamHandled!: Promise<void>;
+  const first = _withAfterNodeMiddleware((_request, _response, next) => {
+    after(() => {
+      events.push("first");
+    });
+    next();
+  });
+  const downstream = _withAfterNodeMiddleware(async () => {
+    after(() => {
+      events.push("downstream");
+    });
+    await confirmOrder.promise;
+    after(() => {
+      events.push("downstream:receipt");
+    });
+  });
+
+  await first(request, response, () => {
+    downstreamHandled = downstream(request, response, () => {});
+  });
+  response.emit("close");
+  await drainMicrotasks();
+
+  confirmOrder.resolve();
+  await downstreamHandled;
+  await drainMicrotasks();
+  expect(events).toEqual(["first", "downstream", "downstream:receipt"]);
+});
 
 it("preserves a handler rejection while completing an already-destroyed response", async () => {
   vi.useFakeTimers();
