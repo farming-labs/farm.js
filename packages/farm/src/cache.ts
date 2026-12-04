@@ -352,10 +352,8 @@ interface FarmCacheStaleEntry {
 
 export class FarmDataCache {
   private entries = new Map<string, InternalFarmCacheEntry>();
-  private inflight = new Map<
-    string,
-    { promise: Promise<unknown>; tags: readonly string[]; startVersion: number }
-  >();
+  /** Fills new readers may join; invalidating one of a fill's tags removes it. */
+  private inflight = new Map<string, { promise: Promise<unknown>; tags: readonly string[] }>();
   /** Local entries by tag, so tag counts and pruning never scan unrelated entries. */
   private entriesByTag = new Map<string, Set<InternalFarmCacheEntry>>();
   private invalidatedTagVersions = new Map<string, number>();
@@ -825,14 +823,13 @@ export class FarmDataCache {
     }
 
     const inflight = this.inflight.get(key);
-    if (inflight && !this.wasInvalidatedSince(inflight.tags, inflight.startVersion)) {
+    if (inflight) {
       emitFarmEvent({ type: "cache.dedupe", key });
       return inflight.promise as Promise<T>;
     }
 
     const tags = Array.from(normalizeCacheOptionsTags(options));
     const generation = this.generation;
-    const startVersion = this.version;
     const promise = this.fillCacheEntry(key, producer, options, tags, generation)
       .catch((error) => {
         emitFarmEvent({ type: "cache.error", key, operation: "set", error });
@@ -844,17 +841,8 @@ export class FarmDataCache {
         }
       });
 
-    this.inflight.set(key, { promise, tags, startVersion });
+    this.inflight.set(key, { promise, tags });
     return promise;
-  }
-
-  /** A fill that started before one of its tags was invalidated cannot satisfy later readers. */
-  private wasInvalidatedSince(tags: readonly string[], version: number): boolean {
-    for (const tag of tags) {
-      const invalidatedVersion = this.invalidatedTagVersions.get(tag);
-      if (invalidatedVersion !== undefined && invalidatedVersion > version) return true;
-    }
-    return false;
   }
 
   private async fillCacheEntry<T>(
@@ -974,6 +962,11 @@ export class FarmDataCache {
     this.invalidatedTagVersions.delete(normalizedTag);
     this.invalidatedTagVersions.set(normalizedTag, ++this.version);
     this.pruneInvalidatedTagVersions([normalizedTag]);
+    // A running fill may have read the old data, so no later reader may join it. Remove it now:
+    // the version set above can be pruned while the fill still awaits its lease release.
+    for (const [key, fill] of this.inflight) {
+      if (fill.tags.includes(normalizedTag)) this.inflight.delete(key);
+    }
     return count;
   }
 
