@@ -87,7 +87,8 @@ test("`farm dev` runs the app's own @farm.js/core when it differs from the CLI's
     JSON.stringify({
       name: "@farm.js/core",
       version: "0.0.0-app",
-      exports: { "./server": { types: "./dist/server.d.ts", import: "./dist/server.mjs" } },
+      // A fallback array, as `exports` allows.
+      exports: { "./server": [{ types: "./dist/server.d.ts", import: "./dist/server.mjs" }] },
     }),
   );
   await fs.writeFile(

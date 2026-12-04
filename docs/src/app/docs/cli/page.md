@@ -115,9 +115,11 @@ is a regular, development, optional, or peer dependency (including packages repe
 `link:`, `portal:`, and `catalog:` references. Use `--dry-run` to inspect the commands without
 changing the project.
 
-`farm dev` runs the app's own `@farm.js/core`, the copy its config and modules import, even when
-`@farm.js/cli` was released with another core version. It warns when the two versions differ;
-keep them on the same release, which `farm upgrade` does.
+`farm dev` runs the web dev server from the app's own `@farm.js/core`, the copy its config and
+modules import, even when `@farm.js/cli` was released with another core version, and warns when the
+two versions differ. An app without its own core (or whose core has no `./server` export) uses the
+CLI's copy, as do `farm dev --desktop` and `--mobile`. Keep the two on the same release, which
+`farm upgrade` does.
 
 ## Provider names
 

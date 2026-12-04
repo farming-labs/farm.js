@@ -74,9 +74,16 @@ function findInstalledCore(from: string): InstalledCore | null {
   }
 }
 
-/** The ES module file an `exports` entry names for `import`. */
+/** The ES module file an `exports` entry names for `import`; a fallback array's first that does. */
 function resolveImportEntry(target: unknown): string | null {
   if (typeof target === "string") return target;
+  if (Array.isArray(target)) {
+    for (const candidate of target) {
+      const entry = resolveImportEntry(candidate);
+      if (entry) return entry;
+    }
+    return null;
+  }
   if (!target || typeof target !== "object") return null;
   const conditions = target as Record<string, unknown>;
   return resolveImportEntry(conditions.import) ?? resolveImportEntry(conditions.default);
