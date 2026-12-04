@@ -892,7 +892,13 @@ export class SPARouter {
 
     // Fetch from server. The active layout chain lets the server omit shared
     // shell HTML from the fragment without inspecting component source.
-    const activeLayoutChain = getActiveLayoutChainHeader();
+    // A refresh re-renders every layout, so it must not claim them: the
+    // server would omit their HTML, and the refresh path compares the fresh
+    // layout shells against the live ones to decide what to keep — with no
+    // fresh shell it drops the live layout instead (a refresh on a page with
+    // a shared layout removed the nav). The document path already does this:
+    // fetchFarmNavigationDocument sends no layout identities on refresh.
+    const activeLayoutChain = fresh ? undefined : getActiveLayoutChainHeader();
     const prefetchKey = JSON.stringify([path, interceptFrom, activeLayoutChain]);
     let generation = this.cacheGeneration;
     const pending = this.pendingPrefetches.get(prefetchKey);
