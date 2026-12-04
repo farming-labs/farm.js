@@ -1326,7 +1326,7 @@ The long-running Node adapter applies `headersTimeout`, `requestTimeout`, and `k
 
 Bun output doesn't use these three. Bun closes a connection that sends nothing for 10 seconds, and Farm.js keeps that limit only until a request reaches the app: after that, an event stream that waits between events or a handler that works for a while stays open, as on Node.
 
-On `SIGTERM` or `SIGINT`, Node and Bun output immediately fails readiness, stops accepting connections, drains active responses and streams through Nitro, and then runs Farm.js integration and plugin cleanup. `gracefulShutdownTimeout` is the maximum drain period before remaining connections are forced closed. The process starts plugin and integration runtime state before it begins listening, so a successful readiness response means startup completed.
+On `SIGTERM` or `SIGINT`, Node and Bun output immediately fails readiness, stops accepting connections, drains active responses and streams through Nitro, waits for request handlers that already started to return (including one whose client disconnected), and then runs Farm.js integration and plugin cleanup. `gracefulShutdownTimeout` is the maximum drain period: once it elapses, remaining connections are forced closed and cleanup runs even if a handler is still working. The process starts plugin and integration runtime state before it begins listening, so a successful readiness response means startup completed.
 
 Farm.js exposes two non-cacheable production health handlers by default:
 

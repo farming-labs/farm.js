@@ -1,8 +1,115 @@
 // @vitest-environment node
 
-import { describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { createServer, request as httpRequest, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFarmProductionLifecycle } from "../production-lifecycle";
 import { resolveFarmServerConfig } from "../server-http";
+
+const hasBun = spawnSync("bun", ["--version"], { stdio: "ignore" }).status === 0;
+
+type ResponseFinishedHook = (callback: () => void) => void;
+
+// The completion hook the production Nitro entry hands Farm for a Node response, evaluated
+// from the template exactly as the build emits it.
+function productionResponseFinishedHook(): (event: {
+  node?: { res?: ServerResponse };
+}) => ResponseFinishedHook | undefined {
+  const source = readFileSync(new URL("../nitro/universal-build.ts", import.meta.url), "utf8");
+  const start = source.indexOf("function createResponseFinishedHook(event)");
+  const end = source.indexOf("// The peer address the server adapter already knows.", start);
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  const generated = new Function("return `" + source.slice(start, end) + "`;")() as string;
+  return new Function(`${generated}; return createResponseFinishedHook;`)();
+}
+
+// One turn of the event loop: every microtask an un-awaited close could chain has run.
+const flushEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/** Admit a request whose handler never returns, and resolve once it is running. */
+function admitHungRequest(lifecycle: ReturnType<typeof createFarmProductionLifecycle>) {
+  return new Promise<void>((resolve) => {
+    void lifecycle.runRequest(() => {
+      resolve();
+      return new Promise<Response>(() => {});
+    });
+  });
+}
+
+/**
+ * A real Node server whose requests go through the lifecycle with the production hook, and a
+ * client that disconnects while the handler still works. Resolves once the server saw the
+ * disconnect, with the handler still running until `release` is called.
+ */
+async function disconnectDuringHandler(
+  lifecycle: ReturnType<typeof createFarmProductionLifecycle>,
+  disconnect: "fin" | "reset",
+  onHandler: { start?: () => void; end?: () => void } = {},
+) {
+  const createResponseFinishedHook = productionResponseFinishedHook();
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let handlerStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    handlerStarted = resolve;
+  });
+  let resolveReceived!: (value: { response: ServerResponse; handled: Promise<Response> }) => void;
+  const received = new Promise<{ response: ServerResponse; handled: Promise<Response> }>(
+    (resolve) => {
+      resolveReceived = resolve;
+    },
+  );
+  const server = createServer((_request, response) => {
+    const handled = lifecycle.runRequest(
+      async () => {
+        onHandler.start?.();
+        handlerStarted();
+        await released;
+        onHandler.end?.();
+        return new Response("too late");
+      },
+      { onResponseFinished: createResponseFinishedHook({ node: { res: response } }) },
+    );
+    resolveReceived({ response, handled });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+
+  const client = httpRequest({
+    host: "127.0.0.1",
+    port: (server.address() as AddressInfo).port,
+  });
+  client.on("error", () => {
+    // The client is the one that hangs up.
+  });
+  client.end();
+  const { response, handled } = await received;
+  await started;
+  const closed = once(response, "close");
+  if (disconnect === "reset") client.socket!.resetAndDestroy();
+  else client.destroy();
+  await closed;
+  expect(response.destroyed).toBe(true);
+  expect(response.writableEnded).toBe(false);
+
+  return {
+    handled,
+    release,
+    closeServer: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      }),
+  };
+}
 
 describe("Farm production lifecycle", () => {
   it("starts once and exposes separate liveness and readiness responses", async () => {
@@ -270,5 +377,269 @@ describe("Farm production lifecycle", () => {
     expect(close).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledWith("SIGTERM");
     expect(lifecycle.state).toBe("closed");
+  });
+
+  it("finishes a HEAD response at once when no adapter reports completion", async () => {
+    const lifecycle = createFarmProductionLifecycle({
+      server: resolveFarmServerConfig(undefined),
+    });
+    const original = new Response("hello", { headers: { "content-length": "5" } });
+
+    // Bun has no completion hook and never reads a HEAD response's body.
+    const response = await lifecycle.runRequest(() => original, {
+      request: new Request("https://example.com/", { method: "HEAD" }),
+    });
+
+    expect(lifecycle.activeRequests).toBe(0);
+    // Nothing reads it, so the body is not wrapped.
+    expect(response).toBe(original);
+  });
+
+  it("finishes a response whose client disconnected when no adapter reports completion", async () => {
+    const lifecycle = createFarmProductionLifecycle({
+      server: resolveFarmServerConfig(undefined),
+    });
+
+    // Bun neither reads nor cancels the body of a request whose client already left.
+    const beforeReturn = new AbortController();
+    const abandoned = new Response("too late");
+    const response = await lifecycle.runRequest(
+      () => {
+        beforeReturn.abort();
+        return abandoned;
+      },
+      { request: new Request("https://example.com/", { signal: beforeReturn.signal }) },
+    );
+    expect(lifecycle.activeRequests).toBe(0);
+    expect(response).toBe(abandoned);
+
+    // A client that leaves once the body is on its way ends the response too.
+    const afterReturn = new AbortController();
+    await lifecycle.runRequest(() => new Response("streaming"), {
+      request: new Request("https://example.com/", { signal: afterReturn.signal }),
+    });
+    expect(lifecycle.activeRequests).toBe(1);
+    afterReturn.abort();
+    expect(lifecycle.activeRequests).toBe(0);
+  });
+
+  it.each(["fin", "reset"] as const)(
+    "stops counting a Node request whose client disconnected (%s) before its handler returned",
+    async (disconnect) => {
+      const lifecycle = createFarmProductionLifecycle({
+        server: resolveFarmServerConfig(undefined),
+      });
+      await lifecycle.start();
+      const { handled, release, closeServer } = await disconnectDuringHandler(
+        lifecycle,
+        disconnect,
+      );
+      try {
+        expect(lifecycle.activeRequests).toBe(1);
+        release();
+        await handled;
+        // Node already emitted 'close' and emits neither event again.
+        await expect(lifecycle.waitForIdle(1_000)).resolves.toBe(true);
+        expect(lifecycle.activeRequests).toBe(0);
+      } finally {
+        release();
+        await closeServer();
+      }
+    },
+  );
+});
+
+describe("Farm production lifecycle shutdown", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("closes runtime resources only after admitted handlers return", async () => {
+    const calls: string[] = [];
+    let finishHandler!: () => void;
+    const handlerWork = new Promise<void>((resolve) => {
+      finishHandler = resolve;
+    });
+    const lifecycle = createFarmProductionLifecycle({
+      server: resolveFarmServerConfig(undefined),
+      close: async (reason) => {
+        calls.push(`close:${reason}:${lifecycle.activeRequests}`);
+      },
+    });
+    await lifecycle.start();
+
+    let handlerStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      handlerStarted = resolve;
+    });
+    const responding = lifecycle.runRequest(async () => {
+      calls.push("handler:start");
+      handlerStarted();
+      await handlerWork;
+      calls.push("handler:end");
+      return new Response(null, { status: 204 });
+    });
+    await started;
+
+    const closing = lifecycle.close("production-server-closed");
+    await flushEventLoop();
+    expect(calls).toEqual(["handler:start"]);
+    expect(lifecycle.state).toBe("draining");
+
+    finishHandler();
+    await responding;
+    await closing;
+    expect(calls).toEqual(["handler:start", "handler:end", "close:production-server-closed:0"]);
+    expect(lifecycle.state).toBe("closed");
+  });
+
+  it("closes runtime resources once the graceful timeout elapses under a hung handler", async () => {
+    vi.useFakeTimers();
+    const close = vi.fn(async () => {});
+    const lifecycle = createFarmProductionLifecycle({
+      server: resolveFarmServerConfig({ gracefulShutdownTimeout: "5s" }),
+      close,
+    });
+    await lifecycle.start();
+    await admitHungRequest(lifecycle);
+    expect(lifecycle.activeRequests).toBe(1);
+
+    const closing = lifecycle.close("SIGTERM");
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(close).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    await closing;
+    expect(close).toHaveBeenCalledOnce();
+    expect(lifecycle.activeRequests).toBe(1);
+    expect(lifecycle.state).toBe("closed");
+  });
+
+  it("skips the wait for admitted handlers on a forced close", async () => {
+    const close = vi.fn(async () => {});
+    const lifecycle = createFarmProductionLifecycle({
+      server: resolveFarmServerConfig(undefined),
+      close,
+    });
+    await lifecycle.start();
+    await admitHungRequest(lifecycle);
+
+    const closing = lifecycle.close("SIGTERM");
+    await flushEventLoop();
+    expect(close).not.toHaveBeenCalled();
+
+    await lifecycle.forceClose("SIGTERM");
+    await expect(closing).resolves.toBeUndefined();
+    expect(close).toHaveBeenCalledOnce();
+    expect(lifecycle.activeRequests).toBe(1);
+  });
+
+  it("closes at once when nothing was admitted, as after a startup failure", async () => {
+    vi.useFakeTimers();
+    const startError = new Error("startup failed");
+    const close = vi.fn(async () => {});
+    const lifecycle = createFarmProductionLifecycle({
+      server: resolveFarmServerConfig(undefined),
+      start: () => Promise.reject(startError),
+      close,
+    });
+    await expect(lifecycle.start()).rejects.toBe(startError);
+
+    // No timer has to fire for the close to settle.
+    await lifecycle.close("production-start-failed");
+    expect(close).toHaveBeenCalledWith("production-start-failed");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps runtime resources until a disconnected Node request's handler returns", async () => {
+    const calls: string[] = [];
+    const lifecycle = createFarmProductionLifecycle({
+      // Short enough that a request counted forever fails the assertion, not the test timeout.
+      server: resolveFarmServerConfig({ gracefulShutdownTimeout: "5s" }),
+      close: async () => {
+        calls.push(`close:${lifecycle.activeRequests}`);
+      },
+    });
+    await lifecycle.start();
+    const { handled, release, closeServer } = await disconnectDuringHandler(lifecycle, "fin", {
+      start: () => calls.push("handler:start"),
+      end: () => calls.push("handler:end"),
+    });
+
+    // The production entry's graceful path: drain, close the server (no connection is left to
+    // wait for), then Nitro's close hook closes the lifecycle.
+    lifecycle.beginDrain("SIGTERM");
+    await closeServer();
+    const closing = lifecycle.close("production-server-closed");
+    await flushEventLoop();
+    expect(calls).toEqual(["handler:start"]);
+
+    release();
+    await handled;
+    await closing;
+    expect(calls).toEqual(["handler:start", "handler:end", "close:0"]);
+  });
+});
+
+describe.skipIf(!hasBun)("Farm production lifecycle on Bun", () => {
+  it("stops counting HEAD requests and requests whose client disconnected", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "farm-lifecycle-bun-"));
+    const lifecycleModule = new URL("../production-lifecycle.ts", import.meta.url).href;
+    // Bun.serve with the lifecycle as the production Bun entry runs it: no Node response, so
+    // completion is read from the response body.
+    const script = `
+import { connect } from "node:net";
+import { createFarmProductionLifecycle } from ${JSON.stringify(lifecycleModule)};
+
+const lifecycle = createFarmProductionLifecycle({
+  server: { gracefulShutdownTimeout: 2000, health: { enabled: false } },
+});
+await lifecycle.start();
+let handlerStarted;
+const started = new Promise((resolve) => (handlerStarted = resolve));
+const server = Bun.serve({
+  port: 0,
+  hostname: "127.0.0.1",
+  fetch: (request) =>
+    lifecycle.runRequest(async () => {
+      if (new URL(request.url).pathname === "/disconnect") {
+        const aborted = new Promise((resolve) =>
+          request.signal.addEventListener("abort", resolve, { once: true }),
+        );
+        handlerStarted();
+        await aborted;
+      }
+      return new Response("hello");
+    }, { request }),
+});
+const result = {};
+const head = await fetch(\`http://127.0.0.1:\${server.port}/\`, { method: "HEAD" });
+result.headStatus = head.status;
+result.headIdle = await lifecycle.waitForIdle(2000);
+
+const socket = connect(server.port, "127.0.0.1");
+socket.on("error", () => {});
+socket.write("GET /disconnect HTTP/1.1\\r\\nHost: farm.test\\r\\n\\r\\n");
+await started;
+socket.destroy();
+result.disconnectIdle = await lifecycle.waitForIdle(2000);
+result.activeRequests = lifecycle.activeRequests;
+server.stop(true);
+console.log(JSON.stringify(result));
+`;
+    try {
+      const file = path.join(dir, "lifecycle.ts");
+      await writeFile(file, script);
+      const run = spawnSync("bun", [file], { encoding: "utf8", timeout: 20_000 });
+      expect(run.stderr).toBe("");
+      expect(JSON.parse(run.stdout.trim().split("\n").at(-1)!)).toEqual({
+        headStatus: 200,
+        headIdle: true,
+        disconnectIdle: true,
+        activeRequests: 0,
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
