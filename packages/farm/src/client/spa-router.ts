@@ -258,6 +258,17 @@ export class SPARouter {
     id: number;
     controller: AbortController;
   };
+  /**
+   * The plugin session of the navigation `activeNavigation` is running, if
+   * one was started. `cancelActiveNavigation` aborts it alongside the
+   * router's own controller, so a plugin waiting in `navigation.loaded`
+   * (view transitions hold their update callback there) is released instead
+   * of hanging: the universal router already does this, the SPA router did
+   * not. Cleared when the navigation resolves, fails, or is superseded, so
+   * a cancel after the commit never aborts a session whose `rendered` hook
+   * is still due (scroll restoration restores there).
+   */
+  private activeClientNavigation?: FarmClientNavigationSession;
   private scrollElements: Map<string, HTMLElement> = new Map();
   private options: Required<Omit<RouterOptions, "deploymentId" | "fetchNavigationDocument">> &
     Pick<RouterOptions, "deploymentId" | "fetchNavigationDocument">;
@@ -462,7 +473,10 @@ export class SPARouter {
         from,
         to: url,
         action: replace ? "replace" : "push",
+        refresh,
+        viewTransition,
       });
+      this.activeClientNavigation = clientNavigation;
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
 
       // Fetch page data (from cache or server). Islands mode in dev fetches the page itself.
@@ -1152,6 +1166,7 @@ export class SPARouter {
         to: window.location.href,
         action: "pop",
       });
+      this.activeClientNavigation = clientNavigation;
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
       const interceptFrom =
         typeof event.state?.[FARM_INTERCEPT_FROM_KEY] === "string"
@@ -1327,10 +1342,22 @@ export class SPARouter {
   private finishNavigation(navigation: { id: number; controller: AbortController }): void {
     if (this.activeNavigation?.id !== navigation.id) return;
     this.activeNavigation = undefined;
+    this.activeClientNavigation = undefined;
     this.setNavigationState(IDLE_NAVIGATION_STATE);
   }
 
   private cancelActiveNavigation(): void {
+    // Abort the plugin session first: a plugin may be waiting in
+    // `navigation.loaded` for its update callback (view transitions), and
+    // the router's own abort alone leaves that callback pending — a hash
+    // link clicked mid-navigation used to hang it. The manager ignores a
+    // session that is no longer current, so cancelling after the commit is a
+    // no-op for plugins whose `rendered` hook is still due.
+    const clientNavigation = this.activeClientNavigation;
+    this.activeClientNavigation = undefined;
+    if (clientNavigation) {
+      this.clientPlugins?.cancelNavigation(clientNavigation, "superseded");
+    }
     if (!this.activeNavigation) return;
     this.activeNavigation.controller.abort("superseded");
     this.activeNavigation = undefined;
