@@ -1,12 +1,12 @@
 ---
 title: "Deployment"
-description: "Build deployable output with Farm's deploy config and Nitro presets, from first-class targets to custom Nitro output."
+description: "Build deployable output with Farm.js's deploy config and Nitro presets, from first-class targets to custom Nitro output."
 section: "Runtime"
 ---
 
 # Deployment
 
-Build deployable output with Farm's deploy config and Nitro presets. Farm owns route discovery, framework conventions, and app bundling; Nitro owns the final server output shape.
+Build deployable output with Farm.js's deploy config and Nitro presets. Farm.js owns route discovery, framework conventions, and app bundling; Nitro owns the final server output shape.
 
 Scheduled routes are configured through framework [Cron](/docs/cron). Vercel builds receive native Build Output API cron entries, Cloudflare Worker builds receive Wrangler triggers, and other adapters can consume `.farm/cron-manifest.json`.
 
@@ -34,25 +34,25 @@ export default defineConfig({
 | netlify    | netlify          | `dist` + `.netlify/functions-internal` |
 | node       | node-server      | `.farm/.output`                        |
 
-These targets get the most polished Farm defaults. They map `deploy.target` to a Nitro preset, output directory, and the matching `farm deploy` command when Farm has a deploy wrapper for that platform.
+These targets get the most polished Farm.js defaults. They map `deploy.target` to a Nitro preset, output directory, and the matching `farm deploy` command when Farm.js has a deploy wrapper for that platform.
 
-`deploy.target` accepts only these four names. Farm rejects any other target, such as the typo `"vercell"`, when it resolves the config and before the build starts, with an error that names the value and lists the targets. To deploy with a Nitro preset that has no first-class target, such as `bun` or `aws-lambda`, set `deploy.preset` instead; see [Nitro preset pass-through](#nitro-preset-pass-through).
+`deploy.target` accepts only these four names. Farm.js rejects any other target, such as the typo `"vercell"`, when it resolves the config and before the build starts, with an error that names the value and lists the targets. To deploy with a Nitro preset that has no first-class target, such as `bun` or `aws-lambda`, set `deploy.preset` instead; see [Nitro preset pass-through](#nitro-preset-pass-through).
 
-When no target or preset is configured, Farm recognizes platform CI through `VERCEL`, `NETLIFY`,
+When no target or preset is configured, Farm.js recognizes platform CI through `VERCEL`, `NETLIFY`,
 and `CF_PAGES`. Detection is enabled only by the values `1` or `true` (case-insensitive); unset,
 empty, `0`, `false`, and other values do not select a platform. An explicit target, preset, or CLI
 override remains authoritative.
 
 ### Client asset caching
 
-A production build serves Farm's content-hashed client files with
+A production build serves Farm.js's content-hashed client files with
 `Cache-Control: public, max-age=31536000, immutable` on every first-class target (`node`,
 `vercel`, `netlify`, and `cloudflare`), on Bun, and on other `deploy.preset` presets wherever Nitro
 maps public assets and route rules into the preset's output. A hashed file's name
 changes whenever its bytes do, so a browser keeps it for a year and never asks for it again, on a
 repeat visit or on a client navigation that loads a new chunk. The files are:
 
-- every chunk under `/chunks/` and every asset under `/assets/` whose name carries Farm's `-h<hash>`
+- every chunk under `/chunks/` and every asset under `/assets/` whose name carries Farm.js's `-h<hash>`
   fingerprint, such as `/chunks/page-h1a2b3c4d.js`, `/assets/farm-client-h1a2b3c4d.css`, and the
   self-hosted fonts in `/assets/fonts/`
 - the hashed client entries at the root: `/farm-client-h<hash>.js`, islands mode's
@@ -64,7 +64,7 @@ Everything else keeps revalidating with the platform's default: files from `publ
 files are served at the origin root, so an app with a `basePath` such as `/console` still loads
 them from `/chunks/...`; the policy applies there too.
 
-Farm sets the policy through Nitro. A directory that holds only hashed files, usually `chunks/` and
+Farm.js sets the policy through Nitro. A directory that holds only hashed files, usually `chunks/` and
 `assets/`, becomes a Nitro `publicAssets` directory with a one-year `maxAge`: Nitro sends the header
 from Node and Bun servers, writes it to `_headers` on Netlify and Cloudflare, and serves the
 directory from the CDN without the server function, so a chunk an old deployment referenced is a
@@ -88,7 +88,7 @@ export default defineConfig({
 ### Prerendered pages on Cloudflare
 
 Cloudflare's asset server answers a directory index such as `about/index.html` at the
-trailing-slash URL and redirects the other spelling to it. Farm therefore writes a prerendered page
+trailing-slash URL and redirects the other spelling to it. Farm.js therefore writes a prerendered page
 as `about.html`, served at `/about` together with its `headers()` rules from `_headers`, unless
 `trailingSlash: true` asks for `/about/`, in which case it writes `about/index.html`. Netlify and
 Vercel builds write prerendered pages the same way.
@@ -100,9 +100,53 @@ A page that middleware guards renders on request on every target. On Vercel, a m
 guards, so those pages prerender and the CDN serves them after the middleware lets a request
 through. See [Edge middleware on Vercel](/docs/middleware#edge-middleware-on-vercel).
 
+### Static 404 page on Vercel
+
+By default every URL that isn't a static file reaches the server function on Vercel, so a
+`/wp-login.php` probe or a stale link costs a function invocation just to answer `404`. With
+`experimental.staticNotFound`, the build renders the not-found page once and Vercel serves that
+file, with status `404`, to any URL no route could answer, as Next.js does:
+
+```ts
+export default defineConfig({
+  deploy: { target: "vercel" },
+  experimental: { staticNotFound: true },
+});
+```
+
+The build lists every path the server may answer, and those still reach it:
+
+- Pages, metadata files and images, and everything below `/api` and `api.basePath`.
+- Farm.js's own paths: `/_farm`, `/__farm`, `/.well-known`, `/mcp`, `/robots.txt`, `/sitemap.xml`,
+  `/llms.txt`, `/llms-full.txt`, `images.path`, the health paths, and the OpenAPI routes.
+- Whatever middleware folders and matchers, redirects, rewrites, integration routes, plugin
+  endpoints, Nitro handlers that plugins add, and the docs runtime may match.
+- Any `.md` URL, and any request asking for Markdown, so agents still get a Markdown `404`.
+
+When something may answer any path, the build keeps sending every URL to the server and logs why:
+
+```txt
+↪ Keeping missing URLs server-handled: experimental.staticNotFound is off because the rewrite source `/:path*` may match any path
+```
+
+That happens with `i18n`, with middleware (yours or an integration's) that has no path `matcher`,
+with a root `middleware.ts` whose `config.matcher` isn't literal, with a redirect or rewrite like
+`/:path*`, with a catch-all page at the root such as `[...slug]/page.tsx`, with a server plugin
+that runs on every request or a Nitro handler it adds for every path, with a docs entry of `/` or
+a docs adapter that doesn't list its paths, and with a not-found page that reads cookies, headers
+or its `pathname` prop. The option does nothing on other targets, with `renderer: false`, or in RSC mode.
+
+Known limits:
+
+- Farm.js Infra analytics doesn't count the misses Vercel answers from the file.
+- The file is the same for every URL, so a layout that prints the current path shows `/404.html`
+  on it.
+- The client loads its route table when the page starts, instead of when a link is first pointed
+  at.
+
 ## Preset showcase
 
-Use `deploy.target` when you want one config file to control the platform output. Farm maps that target to the Nitro preset, default output directory, and deploy command shape.
+Use `deploy.target` when you want one config file to control the platform output. Farm.js maps that target to the Nitro preset, default output directory, and deploy command shape.
 
 | Platform         | Config                 | Build command                              | Deploy command                        | Output to inspect                      |
 | ---------------- | ---------------------- | ------------------------------------------ | ------------------------------------- | -------------------------------------- |
@@ -153,19 +197,19 @@ The same shape lives in `examples/deployment-presets` so the preset behavior can
 
 ## Chunk error recovery
 
-Farm installs client-side chunk recovery automatically in the generated browser runtime. When the browser fails to load a JavaScript or CSS chunk after a deployment, Farm reloads the current page once so the app can pick up the newest asset manifest.
+Farm.js installs client-side chunk recovery automatically in the generated browser runtime. When the browser fails to load a JavaScript or CSS chunk after a deployment, Farm.js reloads the current page once so the app can pick up the newest asset manifest.
 
-This is meant for stale deploy assets, where a user has an older HTML page open while the server now points at newer chunks. Farm stores a short session guard per page before reloading, so repeated chunk failures do not trap the user in a reload loop. Ordinary runtime errors are left alone and should still be handled with route `error.tsx`, programmatic `error` components, monitoring, and tests.
+This is meant for stale deploy assets, where a user has an older HTML page open while the server now points at newer chunks. Farm.js stores a short session guard per page before reloading, so repeated chunk failures do not trap the user in a reload loop. Ordinary runtime errors are left alone and should still be handled with route `error.tsx`, programmatic `error` components, monitoring, and tests.
 
-Farm's browser error overlay and its source-map diagnostics are development-only and are excluded from production client bundles. Production client-plugin error hooks and chunk recovery remain available; no configuration change is required.
+Farm.js's browser error overlay and its source-map diagnostics are development-only and are excluded from production client bundles. Production client-plugin error hooks and chunk recovery remain available; no configuration change is required.
 
 ## Rolling deployment safety
 
-Farm embeds a deployment ID in each HTML document and sends it with SPA data, RSC navigation, and server action requests. The server also stores the ID in an HttpOnly, `SameSite=Lax` cookie so a progressively enhanced form action carries the same protection before JavaScript loads.
+Farm.js embeds a deployment ID in each HTML document and sends it with SPA data, RSC navigation, and server action requests. The server also stores the ID in an HttpOnly, `SameSite=Lax` cookie so a progressively enhanced form action carries the same protection before JavaScript loads.
 
 In apps built with `@farm.js/plugin/rsc`, only a `GET` page document that stays out of shared caches (`private` or `no-store`, with no CDN cache header) sets that cookie, in `farm dev` and in production. A page that `cache: "public"` middleware makes shareable, a prerendered page, a Flight payload, and a refused request are sent without it: a CDN does not cache a response that sets a cookie, and one that did would hand it to every visitor. Such a page still embeds its deployment ID, so navigations and JavaScript server actions from it are checked.
 
-During a rolling deployment, an open page can belong to release A while its next request reaches release B. Farm handles that mismatch according to whether replay is safe:
+During a rolling deployment, an open page can belong to release A while its next request reaches release B. Farm.js handles that mismatch according to whether replay is safe:
 
 | Request                                      | Mismatch behavior                                                              |
 | -------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -175,9 +219,9 @@ During a rolling deployment, an open page can belong to release A while its next
 
 Mutation requests are rejected before their action body is decoded or the handler runs. This prevents a stale action from being replayed against a new release and accidentally creating duplicate writes. The user can refresh and deliberately submit again.
 
-Page responses carry the server's ID in the `x-farm-deployment-id` header, and the cookie's path is the app's `basePath`. Docs engine pages and the not-found page count as page responses here, so a navigation from an old page to either is detected too. A page request whose header, or for a form post whose cookie, names another deployment gets the `409` after app middleware and before the page renders or an action runs. Outside `@farm.js/plugin/rsc`, only page requests are checked; API routes answer as usual. A document load reads only the header, so a stale cookie never refuses opening the app in a new tab. Farm sets the cookie on `GET` page responses, never on a refused request, so the stale page's forms stay refused. In a production build, only a page response that stays out of shared caches (`private` or `no-store`, with no CDN cache header) sets it: a prerendered, ISR, PPR, or other publicly cached page is sent without the cookie, because CDNs do not cache a response that sets one. Such a page still embeds its deployment ID, so navigations from it are checked.
+Page responses carry the server's ID in the `x-farm-deployment-id` header, and the cookie's path is the app's `basePath`. Docs engine pages and the not-found page count as page responses here, so a navigation from an old page to either is detected too. A page request whose header, or for a form post whose cookie, names another deployment gets the `409` after app middleware and before the page renders or an action runs. Outside `@farm.js/plugin/rsc`, only page requests are checked; API routes answer as usual. A document load reads only the header, so a stale cookie never refuses opening the app in a new tab. Farm.js sets the cookie on `GET` page responses, never on a refused request, so the stale page's forms stay refused. In a production build, only a page response that stays out of shared caches (`private` or `no-store`, with no CDN cache header) sets it: a prerendered, ISR, PPR, or other publicly cached page is sent without the cookie, because CDNs do not cache a response that sets one. Such a page still embeds its deployment ID, so navigations from it are checked.
 
-Farm resolves the ID from explicit config, `FARM_DEPLOYMENT_ID`, `VERCEL_GIT_COMMIT_SHA`, or `CF_PAGES_COMMIT_SHA`. Otherwise, production uses `generateBuildId` and development uses `"development"`.
+Farm.js resolves the ID from explicit config, `FARM_DEPLOYMENT_ID`, `VERCEL_GIT_COMMIT_SHA`, or `CF_PAGES_COMMIT_SHA`. Otherwise, production uses `generateBuildId` and development uses `"development"`.
 
 ```ts
 import { defineConfig } from "@farm.js/core";
@@ -189,7 +233,7 @@ export default defineConfig({
 
 Use a commit SHA or CI release ID shared by every server instance in one deployment. A random value created independently when each process starts will make healthy instances reject one another's requests.
 
-Applications can observe recovery and report it without replacing Farm's default behavior:
+Applications can observe recovery and report it without replacing Farm.js's default behavior:
 
 ```ts
 window.addEventListener("farm:deployment-mismatch", (event) => {
@@ -203,9 +247,9 @@ window.addEventListener("farm:deployment-mismatch", (event) => {
 
 The deployment ID is a consistency marker, not a secret or an authorization boundary. Continue to authenticate and authorize every server action.
 
-## Self-host a Farm app
+## Self-host a Farm.js app
 
-Use `target: "node"` when you want to run the app on your own server, VPS, container, or platform that expects a long-running Node process. Farm builds the app with Nitro's Node server preset.
+Use `target: "node"` when you want to run the app on your own server, VPS, container, or platform that expects a long-running Node process. Farm.js builds the app with Nitro's Node server preset.
 
 **farm.config.ts**
 
@@ -241,6 +285,8 @@ HOST=0.0.0.0 PORT=3000 pnpm start
 `farm start` is equivalent for the `node` target and adds `--port`/`--host` flags plus clear errors when the configured target has no local server. After a build, `farm start` reads the target and output directory from `.farm/start.json` and runs the server in its own process. Keep that manifest with custom output directories when moving a build. Older builds use config-based output discovery. Production dotenv files and host environment variables still apply. It runs through the `farm` CLI, which is a devDependency, so on hosts that remove devDependencies before starting the app, use the `node` command instead. New starters use it as their `start` script.
 
 For a VPS, run the same start command behind nginx, Caddy, systemd, or a process manager such as PM2. Environment variables should be provided by the host at runtime, not committed into the bundle.
+
+The Node server sends static files itself, compressed when the app is built. Every public file of 1 KB or more that compresses well (scripts, stylesheets, HTML, JSON, SVG) gets a gzip copy. Client scripts and stylesheets also get a brotli copy at brotli's top quality, about 12% smaller than gzip for the [payload benchmark](https://github.com/farming-labs/farm.js/tree/main/benchmarks/server-components-payload)'s scripts. The server picks a copy from the browser's `Accept-Encoding`. A `.gz` or `.br` file the app ships in `public/` beside its original is kept. The other targets leave static compression to the platform's CDN. A build with the `rsc` server components engine gets the gzip copies but no brotli copies yet.
 
 The server sets `NODE_ENV=production` when the environment leaves it unset, as `next start` does, so packages that read it at runtime agree with the browser bundle. A value the host sets wins.
 
@@ -289,11 +335,11 @@ as a writable volume shared by restarts.
 
 ### Hosting platforms
 
-Any platform that builds from a Git repository and runs a long-lived Node.js process can host a Farm app, including Coolify, Dokploy, Railway, Render, Fly.io, Zeabur, Clever Cloud, and Heroku. They need the same settings:
+Any platform that builds from a Git repository and runs a long-lived Node.js process can host a Farm.js app, including Coolify, Dokploy, Railway, Render, Fly.io, Zeabur, Clever Cloud, and Heroku. They need the same settings:
 
 | Setting       | Value                                                                    |
 | ------------- | ------------------------------------------------------------------------ |
-| Node.js       | 22.13 or later                                                           |
+| Node.js       | 22.13 or later; 22.20 or 24.5 and later for post-quantum TLS             |
 | Build command | `npm run build` (runs `farm build`)                                      |
 | Start command | `npm start` (runs `node .farm/.output/server/index.mjs` in new starters) |
 | Port          | The server reads `PORT` (or `NITRO_PORT`) from the platform, else `3000` |
@@ -308,7 +354,7 @@ A few details decide whether the first deploy works:
 
 ## Nitro preset pass-through
 
-Farm can also build for any Nitro preset that Nitro can resolve. Use `deploy.preset` when the target is not one of Farm's first-class shortcuts, or pass `--preset` from the CLI for a one-off build.
+Farm.js can also build for any Nitro preset that Nitro can resolve. Use `deploy.preset` when the target is not one of Farm.js's first-class shortcuts, or pass `--preset` from the CLI for a one-off build.
 
 **farm.config.ts**
 
@@ -332,17 +378,19 @@ farm build --preset deno-deploy
 farm build --preset my-company-preset
 ```
 
-For built-in Nitro presets, the generated output follows Nitro's provider shape. For custom presets, Farm passes the preset name through to Nitro, so the preset must be installed or otherwise resolvable by Nitro in the project.
+For built-in Nitro presets, the generated output follows Nitro's provider shape. For custom presets, Farm.js passes the preset name through to Nitro, so the preset must be installed or otherwise resolvable by Nitro in the project.
+
+A `bun` build writes the same gzip and brotli copies of its static files as a `node` build, and the Bun server picks one from the browser's `Accept-Encoding`.
 
 ### Nitro version compatibility
 
-Farm pins the Nitro and H3 versions used by its production adapters. Do not override either package independently: Nitro beta releases can change builder exports, runtime entry points, event shapes, and provider output layouts together.
+Farm.js pins the Nitro and H3 versions used by its production adapters. Do not override either package independently: Nitro beta releases can change builder exports, runtime entry points, event shapes, and provider output layouts together.
 
-The current Farm dependency uses a patched Nitro v3 beta newer than `3.0.260429-beta`, the first v3 release containing the wildcard-redirect and encoded proxy-traversal fixes. Applications upgrading from a Farm release that used the Nitro v3 alpha should remove any app-level Nitro override or alpha compatibility patch, reinstall dependencies to refresh the lockfile, and rerun type-checking plus a production build for every deployment target. Applications without those overrides need no configuration migration.
+The current Farm.js dependency uses a patched Nitro v3 beta newer than `3.0.260429-beta`, the first v3 release containing the wildcard-redirect and encoded proxy-traversal fixes. Applications upgrading from a Farm.js release that used the Nitro v3 alpha should remove any app-level Nitro override or alpha compatibility patch, reinstall dependencies to refresh the lockfile, and rerun type-checking plus a production build for every deployment target. Applications without those overrides need no configuration migration.
 
 ## Nitro coverage
 
-Nitro's official deploy docs list these runtime and provider families. Farm's first-class deploy commands cover the common Vercel, Cloudflare Pages, and Netlify path, while `deploy.preset` / `farm build --preset` lets advanced apps target the rest.
+Nitro's official deploy docs list these runtime and provider families. Farm.js's first-class deploy commands cover the common Vercel, Cloudflare Pages, and Netlify path, while `deploy.preset` / `farm build --preset` lets advanced apps target the rest.
 
 | Family                               | Nitro supports                                                                                                                                                                                            |
 | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -352,13 +400,13 @@ Nitro's official deploy docs list these runtime and provider families. Farm's fi
 
 Common preset names include `node-server`, `bun`, `deno-server`, `deno-deploy`, `aws-lambda`, `aws-amplify`, `azure-swa`, `cloudflare-pages`, `cloudflare-module`, `firebase-app-hosting`, `github-pages`, `gitlab-pages`, `netlify`, `netlify-edge`, `vercel`, `zeabur`, and `zerops`. Nitro can add or rename presets over time, so check Nitro's deploy docs when targeting a provider directly.
 
-Farm's Nitro version has no `vercel-edge` preset: Nitro replaced it with `vercel` on Fluid compute. Farm rejects `vercel-edge` as a `deploy.target`, `deploy.preset`, or `--preset` value when it resolves the config, before the build starts. Use the `vercel` target instead.
+Farm.js's Nitro version has no `vercel-edge` preset: Nitro replaced it with `vercel` on Fluid compute. Farm.js rejects `vercel-edge` as a `deploy.target`, `deploy.preset`, or `--preset` value when it resolves the config, before the build starts. Use the `vercel` target instead.
 
 ## Files server code reads
 
-Server code can import a local file that it reads at runtime, such as a `.wasm` binary an API route imports without `@farm.js/wasm`. Farm deploys that file with the server code and keeps it out of the public assets: in `server/` for `node-server` and `bun`, in the function directory for `vercel` and `netlify`, and in the server output of other Nitro presets that run on Node.
+Server code can import a local file that it reads at runtime, such as a `.wasm` binary an API route imports without `@farm.js/wasm`. Farm.js deploys that file with the server code and keeps it out of the public assets: in `server/` for `node-server` and `bun`, in the function directory for `vercel` and `netlify`, and in the server output of other Nitro presets that run on Node.
 
-Edge presets (`cloudflare-pages`, `cloudflare-module`, `netlify-edge`) deploy no file to read, and Cloudflare Workers also refuse to compile WebAssembly from bytes. On those presets `farm build` fails and names the file. Load the module in the browser instead, with `@farm.js/wasm` or a `?url` import, or deploy that server code to a Node target.
+Edge presets (`cloudflare-pages`, `cloudflare-module`, `netlify-edge`) deploy no file to read, and Cloudflare Workers also refuse to compile WebAssembly from bytes. On those presets `farm build` fails and names the file. Load the module in the browser instead, with `@farm.js/wasm` or a `?url` import, or deploy that server code to a Node target. From Farm.js `0.2.5` with Polyroute `0.1.0-beta.5` or newer, [Rust, Go, and Python API routes](/docs/api-routes#experimental-rust-go-and-python-routes) are the exception on Cloudflare: their WebAssembly ships as Worker modules instead of files. With an older Farm.js or Polyroute, their Cloudflare build fails too.
 
 ## Build
 
@@ -373,7 +421,7 @@ farm deploy --cloudflare
 
 ## Compact config
 
-Farm reads deployment settings from `farm.config.ts`, so a minimal project does not need `vercel.json`, `wrangler.toml`, or Netlify config just to choose an output target.
+Farm.js reads deployment settings from `farm.config.ts`, so a minimal project does not need `vercel.json`, `wrangler.toml`, or Netlify config just to choose an output target.
 
 **farm.config.ts**
 
@@ -387,17 +435,17 @@ export default defineConfig({
 });
 ```
 
-When `target` is `vercel`, Farm uses the Vercel Nitro preset and writes Build Output API output to `.vercel/output`. Netlify writes the server function to `.netlify/functions-internal`. Other targets default to `.farm/.output` unless you override `output` or `outputDir`. When `preset` is set directly, Farm passes that value through to Nitro.
+When `target` is `vercel`, Farm.js uses the Vercel Nitro preset and writes Build Output API output to `.vercel/output`. Netlify writes the server function to `.netlify/functions-internal`. Other targets default to `.farm/.output` unless you override `output` or `outputDir`. When `preset` is set directly, Farm.js passes that value through to Nitro.
 
 `farm deploy --vercel` requires `.vercel/output` because the Vercel CLI reads that fixed directory
-for `--prebuilt` uploads. Keep the default output for Farm-managed Vercel deploys. A custom Vercel
+for `--prebuilt` uploads. Keep the default output for Farm.js-managed Vercel deploys. A custom Vercel
 output directory is only suitable when another deployment workflow uploads the build itself.
 
 For Netlify, Nitro writes static assets to `dist` and the server function to
 `.netlify/functions-internal`, the directory Netlify reads functions from without configuration. A
 Git-connected Netlify site needs only `farm build` as the build command and `dist` as the publish
 directory. `farm deploy --netlify` uploads the same output with `--no-build`, so the provider deploys
-the exact artifact Farm just verified instead of starting a second build. With a custom Netlify
+the exact artifact Farm.js just verified instead of starting a second build. With a custom Netlify
 `output`, set `[build] functions` to `<output>/server` in `netlify.toml`.
 `farm deploy --netlify` passes that path for you.
 
@@ -415,7 +463,7 @@ export default defineConfig({
 ```
 
 Both options belong inside `deploy`. A top-level `output: "standalone"`, `"static"`, or `"export"`
-does not select Farm rendering behavior. Choose a deployment target here, then configure static
+does not select Farm.js rendering behavior. Choose a deployment target here, then configure static
 pages with `dynamic = "force-static"` or `routeRules` as described in
 [Server Rendering](/docs/server-rendering).
 
@@ -437,22 +485,22 @@ Use `farm deploy --plan` before a release when you want to verify the selected t
 
 ## Environment variables
 
-Keep environment variables in the platform's environment manager or local `.env` files. Farm config can reference `process.env`, and integrations should validate required provider keys during setup.
+Keep environment variables in the platform's environment manager or local `.env` files. Farm.js config can reference `process.env`, and integrations should validate required provider keys during setup.
 
 Server values declared under `env.server` are validated when the app builds, but they are not
 stored in the build output. The production server reads them from its own environment when code
 calls `getEnv` or `serverEnv`, so set them wherever the server runs, and a restart picks up a
 rotated secret. A value read at runtime keeps the type its parser produced at build time, such as a
 number or boolean. When a parser does more than convert the raw string to a string, number, boolean,
-or JSON value, such as splitting a list or scaling a number, Farm cannot repeat it at runtime, so that
+or JSON value, such as splitting a list or scaling a number, Farm.js cannot repeat it at runtime, so that
 parsed value stays in the build output. Values declared under `env.public` are part of the client
 bundle, so never put a secret there.
 
 On Cloudflare Pages and Workers, server code reads the worker's vars and secrets through `getEnv`,
 `serverEnv`, and `process.env`, at module scope too, and storage mounts on a binding driver such as
-`cloudflare-kv-binding` read their binding. The Wrangler config Farm generates
+`cloudflare-kv-binding` read their binding. The Wrangler config Farm.js generates
 (`_worker.js/wrangler.json` for Pages, `server/wrangler.json` for Workers) has a compatibility date
-from before Cloudflare filled `process.env` by default, so Farm adds the
+from before Cloudflare filled `process.env` by default, so Farm.js adds the
 `nodejs_compat_populate_process_env` flag to it. It leaves the flags alone when your own Wrangler
 config sets a date from `2025-04-01` on, which fills `process.env` already, or opts out with
 `nodejs_compat_do_not_populate_process_env`.
@@ -477,7 +525,7 @@ export default defineConfig({
 });
 ```
 
-On a preview, every response from Farm's server (pages, API routes, docs, errors) gets
+On a preview, every response from Farm.js's server (pages, API routes, docs, errors) gets
 `X-Robots-Tag: noindex, nofollow`. Production deployments are unaffected. The option lives with the
 other [agent readiness](/docs/configuration#agent-readiness) settings.
 
@@ -490,16 +538,16 @@ A deployment is a preview when:
 | `CONTEXT=deploy-preview` or `branch-deploy` | Netlify, with `NETLIFY` set, read at build time   |
 | `IS_PULL_REQUEST=true`                      | Render pull request previews                      |
 
-Farm reads these when it builds and again when the server starts, so a preview build stays one at
+Farm.js reads these when it builds and again when the server starts, so a preview build stays one at
 runtime (Netlify sets `CONTEXT` only during the build); an explicit `FARM_PREVIEW` at runtime wins
 over the build. Cloudflare Pages exposes no variable that tells a preview from production, so set
 `FARM_PREVIEW=1` in its preview environment; Cloudflare already sends `X-Robots-Tag: noindex` on
 `*.pages.dev` preview URLs. Run `FARM_PREVIEW=1 farm dev` to check the behavior locally.
 
 Files a platform serves straight from its CDN or static file server, such as prerendered pages and
-assets, do not pass through Farm's server and keep their platform's headers. Vercel, Netlify, and
+assets, do not pass through Farm.js's server and keep their platform's headers. Vercel, Netlify, and
 Cloudflare Pages already mark their generated preview URLs as noindex; a preview on a custom
-domain only gets the header on responses from Farm's server.
+domain only gets the header on responses from Farm.js's server.
 
 ## Production checklist
 

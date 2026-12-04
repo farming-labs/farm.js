@@ -15,9 +15,11 @@ import { createServer } from "../server/create-server";
 import { stripPlatformConfigSource } from "../build/strip-platform-config";
 import { parseAst } from "rolldown/parseAst";
 import {
+  FARM_DESKTOP_PERMISSIONS,
   installFarmDesktopSetup,
   resolveFarmDesktopConfig,
   validateFarmDesktopConfig,
+  type FarmDesktopPermissionsConfig,
 } from "../desktop/config";
 import { appDataDir, platform } from "../platform";
 import { farmServerOnlyEntriesPlugin } from "../vite";
@@ -65,6 +67,9 @@ describe("desktop config", () => {
     expect(() => validateFarmDesktopConfig({ window: { widht: 900 } })).toThrow(
       /unknown option window.widht/,
     );
+    expect(() => validateFarmDesktopConfig({ window: { hideOnClose: "yes" } })).toThrow(
+      /window.hideOnClose must be true or false/,
+    );
     expect(() => validateFarmDesktopConfig({ shell: "Electron App" })).toThrow(/adapter name/);
     expect(validateFarmDesktopConfig({ shell: "@acme/desktop-shell" })).toEqual({
       shell: "@acme/desktop-shell",
@@ -81,21 +86,93 @@ describe("desktop config", () => {
       name: "notes-app",
       id: "local.farm.notes-app",
       version: "2.3.4",
-      window: { width: 1024, height: 768, title: "notes-app" },
+      window: { width: 1024, height: 768, title: "notes-app", hideOnClose: false },
       shell: "electrobun",
       shellPackage: "@farm.js/desktop/electrobun",
     });
     expect(
       resolveFarmDesktopConfig(
-        { name: "Notes", id: "com.acme.notes", window: { width: 900 }, shell: "@acme/shell" },
+        {
+          name: "Notes",
+          id: "com.acme.notes",
+          window: { width: 900, hideOnClose: true },
+          shell: "@acme/shell",
+        },
         root,
       ),
     ).toMatchObject({
       name: "Notes",
       id: "com.acme.notes",
-      window: { width: 900, height: 768, title: "Notes" },
+      window: { width: 900, height: 768, title: "Notes", hideOnClose: true },
       shellPackage: "@acme/shell",
     });
+  });
+
+  it("checks desktop.permissions and resolves only the declared devices", async () => {
+    expect(() => validateFarmDesktopConfig({ permissions: true })).toThrow(
+      /desktop: permissions must be an object/,
+    );
+    expect(() => validateFarmDesktopConfig({ permissions: { microphon: "Records." } })).toThrow(
+      "desktop: unknown option permissions.microphon. Supported: microphone, camera, location, " +
+        "speechRecognition, bluetooth, contacts, calendars, reminders, photos, music, motion, " +
+        "documents, downloads, desktop.",
+    );
+    expect(() => validateFarmDesktopConfig({ permissions: { screen: "Shares." } })).toThrow(
+      /unknown option permissions.screen/,
+    );
+    expect(() => validateFarmDesktopConfig({ permissions: { location: "" } })).toThrow(
+      /permissions.location must be the sentence/,
+    );
+    expect(() => validateFarmDesktopConfig({ permissions: { microphone: true } })).toThrow(
+      /desktop: permissions.microphone must be the sentence macOS shows when it asks for access/,
+    );
+    expect(() => validateFarmDesktopConfig({ permissions: { camera: " " } })).toThrow(
+      /permissions.camera must be the sentence/,
+    );
+    expect(() =>
+      validateFarmDesktopConfig({ permissions: { camera: ["Scans receipts."] } }, { os: "macos" }),
+    ).toThrow(/^desktop \(os: macos\): permissions.camera must be the sentence/);
+
+    const root = await appRoot({ name: "notes" });
+    expect(resolveFarmDesktopConfig({}, root).permissions).toBeUndefined();
+    expect(resolveFarmDesktopConfig({ permissions: {} }, root).permissions).toBeUndefined();
+    expect(
+      resolveFarmDesktopConfig(
+        { permissions: { microphone: " Notes records voice memos. " } },
+        root,
+      ).permissions,
+    ).toEqual({ microphone: "Notes records voice memos." });
+    expect(
+      resolveFarmDesktopConfig(
+        { permissions: { microphone: "Records voice memos.", camera: "Scans receipts." } },
+        root,
+      ).permissions,
+    ).toEqual({ microphone: "Records voice memos.", camera: "Scans receipts." });
+  });
+
+  it("accepts every macOS permission and resolves them in a fixed order", async () => {
+    const root = await appRoot({ name: "notes" });
+    const every = Object.fromEntries(
+      FARM_DESKTOP_PERMISSIONS.map((key) => [key, ` Needs ${key}. `]),
+    ) as FarmDesktopPermissionsConfig;
+    const reversed = Object.fromEntries(Object.entries(every).reverse());
+    const resolved = resolveFarmDesktopConfig({ permissions: reversed }, root).permissions!;
+    expect(Object.keys(resolved)).toEqual([...FARM_DESKTOP_PERMISSIONS]);
+    expect(resolved.location).toBe("Needs location.");
+    expect(resolved.speechRecognition).toBe("Needs speechRecognition.");
+  });
+
+  it("resolves desktop.permissions from a function-valued block in a desktop build", async () => {
+    setPlatform("desktop");
+    const root = await appRoot({ name: "notes" });
+    const config = await resolveConfig(
+      { root, desktop: () => ({ permissions: { camera: "Scans receipts." } }) },
+      "production",
+    );
+    expect(config.desktop?.permissions).toEqual({ camera: "Scans receipts." });
+    await expect(
+      resolveConfig({ root, desktop: { permissions: { mic: "Records." } } } as never, "production"),
+    ).rejects.toThrow(/unknown option permissions.mic/);
   });
 
   it("resolves desktop.icon against the app root and says when it is missing", async () => {

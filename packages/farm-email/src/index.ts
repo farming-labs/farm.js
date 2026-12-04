@@ -1,32 +1,33 @@
-import { render, toPlainText } from "@react-email/render";
-import {
-  defineIntegration,
-  describeIntegrationOriginRejection,
-  integrationRoute,
-  validateIntegrationRequestOrigin,
-  type FarmIntegrationLogger,
-} from "@farm.js/core";
+import { defineIntegration, integrationRoute, type FarmIntegrationLogger } from "@farm.js/core";
 import { integrationConfig, normalizeWebhookConfig } from "@farm.js/integration-utils";
 import type { FarmWebhookConfig, FarmWebhookEvent } from "@farm.js/integration-utils/webhooks";
 import {
   createResendClientApi,
-  type EmailTemplate,
   type EmailTemplates,
   type ResendClientAPI,
   type ResendClientPathOptions,
   type ResendDefaultClientAPI,
   type ResendEmailScheduleInput,
   type ResendEmailScheduleResult,
-  type ResendEmailPreviewInput,
-  type ResendEmailPreviewResult,
   type ResendEmailSendInput,
   type ResendEmailSendResult,
-  type ResendEmailTemplateInfo,
   type ResendWebhookResult,
   template,
 } from "./client.js";
 import { createElement } from "react";
 import { emailSchedule, resolveEmailScheduleWhen } from "./schedule.js";
+import {
+  createEmailPreviewRoute,
+  createEmailTemplatesRoute,
+  createTemplateResolver,
+  guardEmailRoute as guardRoute,
+  normalizeBasePath,
+  normalizeToArray,
+  readEmailRouteJson,
+  rejectCallerHeaders as rejectFields,
+  resolveReplyToValue,
+  resolveTemplateString,
+} from "./shared.js";
 import { Resend as ResendSdk, type WebhookEventPayload } from "resend";
 
 export type {
@@ -133,17 +134,8 @@ const MISSING_EMAIL_AUTHORIZE_ERROR =
   "email integration, or set `allowUnauthenticated: true` if the base path is already " +
   "gated by your own middleware.";
 
-/**
- * Gate a mounted email route.
- *
- * Two layers, because either alone is insufficient. The origin check stops a
- * cross-site page from spending the application's credits through a visitor's
- * session, but it cannot stop a visitor on the application's own origin from
- * calling the route directly. `authorize` is therefore the real gate, and the
- * route fails closed without it. Origin metadata is not required, so a
- * server-to-server caller that authenticates through `authorize` still works.
- */
-async function guardEmailRoute(
+/** Gate a mounted email route; see `guardEmailRoute` in `./shared.ts`. */
+function guardEmailRoute(
   request: Request,
   route: "send" | "schedule" | "preview",
   input: {
@@ -152,29 +144,7 @@ async function guardEmailRoute(
     allowedOrigins?: readonly string[];
   },
 ): Promise<Response | null> {
-  const origin = validateIntegrationRequestOrigin(request, {
-    allowedOrigins: input.allowedOrigins,
-    requireOriginMetadata: false,
-  });
-  if (!origin.ok) {
-    return Response.json(
-      { error: describeIntegrationOriginRejection(origin.reason) },
-      { status: 403 },
-    );
-  }
-
-  if (input.authorize) {
-    const decision = await input.authorize(request, { route });
-    if (decision instanceof Response) return decision;
-    if (decision !== true) {
-      return Response.json({ error: "Unauthorized email request." }, { status: 401 });
-    }
-    return null;
-  }
-
-  if (input.allowUnauthenticated === true) return null;
-
-  return Response.json({ error: MISSING_EMAIL_AUTHORIZE_ERROR }, { status: 401 });
+  return guardRoute(request, route, input, MISSING_EMAIL_AUTHORIZE_ERROR);
 }
 
 const CALLER_HEADER_FIELDS = [
@@ -187,80 +157,11 @@ const CALLER_HEADER_FIELDS = [
   "topicId",
 ] as const;
 
-/** Refuse caller-supplied sender, copy, attachment, and tracking fields unless the app opted in. */
 function rejectCallerHeaders(
   body: Record<string, unknown>,
   input: { allowCallerHeaders?: boolean },
 ): Response | null {
-  if (input.allowCallerHeaders === true) return null;
-  const fields = CALLER_HEADER_FIELDS.filter((field) => body[field] != null);
-  if (fields.length === 0) return null;
-  return Response.json(
-    {
-      error:
-        `Email request sets ${fields.join(", ")}, which come from the template and defaults. ` +
-        "Set `allowCallerHeaders: true` on the email integration to accept them from callers.",
-    },
-    { status: 400 },
-  );
-}
-
-async function readEmailRouteJson(request: Request): Promise<Record<string, unknown> | Response> {
-  try {
-    const body = await request.json();
-    if (body && typeof body === "object" && !Array.isArray(body)) {
-      return body as Record<string, unknown>;
-    }
-  } catch {
-    // Report malformed input below without leaking the parser error.
-  }
-
-  return Response.json(
-    { error: "Email request body must be a valid JSON object." },
-    { status: 400 },
-  );
-}
-
-function normalizeBasePath(path: string | undefined) {
-  if (!path) {
-    return "/api/email";
-  }
-
-  return path.endsWith("/") ? path.slice(0, -1) : path;
-}
-
-async function resolveTemplateString<TData>(
-  value: string | ((data: TData) => string | Promise<string>) | undefined,
-  data: TData,
-) {
-  if (typeof value === "function") {
-    return await value(data);
-  }
-
-  return value ?? null;
-}
-
-async function resolveReplyToValue<TData>(
-  value:
-    | string
-    | string[]
-    | ((data: TData) => string | string[] | Promise<string | string[]>)
-    | undefined,
-  data: TData,
-) {
-  if (typeof value === "function") {
-    return await value(data);
-  }
-
-  return value ?? null;
-}
-
-function normalizeToArray(value: string | string[] | null | undefined) {
-  if (!value) {
-    return [];
-  }
-
-  return Array.isArray(value) ? value : [value];
+  return rejectFields(body, input, CALLER_HEADER_FIELDS);
 }
 
 function getWebhookHeader(headers: Headers, name: string) {
@@ -274,10 +175,6 @@ function getWebhookHeader(headers: Headers, name: string) {
 
 function isResendSdk(value: unknown): value is ResendSdk {
   return !!value && typeof value === "object" && "emails" in value && "webhooks" in value;
-}
-
-function getTemplatePreviewProps<TData>(component: { PreviewProps?: TData }) {
-  return component.PreviewProps ?? null;
 }
 
 export function resend<const TTemplates extends EmailTemplates>(
@@ -312,11 +209,11 @@ export function resend<const TTemplates extends EmailTemplates>(
     throw new Error("Resend integration instance is invalid.");
   }
 
-  const templateEntries = Object.entries(input.templates);
+  const templates = createTemplateResolver(input.templates);
+  const templateEntries = templates.entries;
 
   async function resolveTemplate(templateId: string) {
-    const match = templateEntries.find(([candidate]) => candidate === templateId);
-    return match as [string, EmailTemplate<any>] | undefined;
+    return templates.resolve(templateId);
   }
 
   const webhookRoutes = webhookDefinitions.map((definition) =>
@@ -664,83 +561,10 @@ export function resend<const TTemplates extends EmailTemplates>(
           } satisfies ResendEmailScheduleResult<TTemplates>);
         },
       }),
-      integrationRoute.post<
-        typeof previewPath,
-        ResendEmailPreviewInput<TTemplates>,
-        ResendEmailPreviewResult<TTemplates>
-      >(previewPath, {
-        responseFormat: "json",
-        async handler(request, context) {
-          const denied = await guardEmailRoute(request, "preview", input);
-          if (denied) return denied;
-
-          const parsedBody = await readEmailRouteJson(request);
-          if (parsedBody instanceof Response) return parsedBody;
-          const body = parsedBody as unknown as ResendEmailPreviewInput<TTemplates>;
-          const resolved = await resolveTemplate(body.templateId);
-
-          if (!resolved) {
-            return Response.json(
-              {
-                error: `Unknown email template "${body.templateId}".`,
-              },
-              {
-                status: 400,
-              },
-            );
-          }
-
-          const [templateId, configuredTemplate] = resolved;
-          context.req.set("email.templateId", templateId);
-          context.req.set("email.data", body.data);
-
-          const subject = await resolveTemplateString(configuredTemplate.subject, body.data);
-          const previewText = await resolveTemplateString(
-            configuredTemplate.previewText,
-            body.data,
-          );
-
-          if (!subject) {
-            return Response.json(
-              {
-                error: `Email template "${templateId}" produced an empty subject.`,
-              },
-              {
-                status: 400,
-              },
-            );
-          }
-
-          const reactNode = createElement(configuredTemplate.component, body.data);
-          const html = await render(reactNode);
-          const text = toPlainText(html);
-
-          return Response.json({
-            templateId,
-            subject,
-            previewText,
-            html,
-            text,
-          } satisfies ResendEmailPreviewResult<TTemplates>);
-        },
-      }),
-      integrationRoute.get<typeof templatesPath, Array<ResendEmailTemplateInfo<TTemplates>>>(
-        templatesPath,
-        {
-          responseFormat: "json",
-          async handler() {
-            return Response.json(
-              templateEntries.map(([id, configuredTemplate]) => ({
-                id,
-                hasPreviewText: Boolean(configuredTemplate.previewText),
-                hasCustomFrom: Boolean(configuredTemplate.from),
-                hasCustomReplyTo: Boolean(configuredTemplate.replyTo),
-                previewProps: getTemplatePreviewProps(configuredTemplate.component),
-              })),
-            );
-          },
-        },
+      createEmailPreviewRoute<TTemplates, typeof previewPath>(previewPath, templates, (request) =>
+        guardEmailRoute(request, "preview", input),
       ),
+      createEmailTemplatesRoute<TTemplates, typeof templatesPath>(templatesPath, templates),
       ...webhookRoutes,
     ],
   });

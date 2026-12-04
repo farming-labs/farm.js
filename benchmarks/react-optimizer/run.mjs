@@ -22,9 +22,11 @@ const measuredIterations = positiveInteger("BENCH_ITERATIONS", 20);
 const trialCount = positiveInteger("BENCH_TRIALS", 5);
 const warmupIterations = positiveInteger("BENCH_WARMUPS", 5);
 const basePort = positiveInteger("BENCH_PORT", 46_740);
+const browserChannel = process.env.BENCH_BROWSER_CHANNEL || undefined;
 const actions = ["create", "update", "select", "swap", "append", "remove", "clear"];
 const variants = [
   { id: "react", label: "React" },
+  { id: "react-compiler", label: "React Compiler" },
   { id: "million-auto", label: "Million auto" },
   { id: "million-for", label: "Million For" },
   { id: "million-for-block", label: "Million For + block" },
@@ -110,12 +112,16 @@ async function buildVariants() {
   if (!benchModule?.compiled.includes("Bench")) {
     throw new Error("Farm did not compile Bench; refusing a baseline-vs-baseline comparison.");
   }
-  const farmChunks = (await listFiles(path.join(buildRoot, "farm"))).filter((file) =>
-    file.endsWith(".js"),
+  const farmProof = JSON.parse(await readFile(path.join(artifactDir, "farm-proof.json"), "utf8"));
+  if (!farmProof.keyedRows) {
+    throw new Error("Farm left Bench's keyed rows to React; refusing a fallback comparison.");
+  }
+
+  const reactCompiler = JSON.parse(
+    await readFile(path.join(artifactDir, "react-compiler-proof.json"), "utf8"),
   );
-  const farmCode = (await Promise.all(farmChunks.map((file) => readFile(file, "utf8")))).join("\n");
-  if (!farmCode.includes("FarmCompiledKeyedRows")) {
-    throw new Error("Farm did not retain the keyed-row runtime in its production bundle.");
+  if (!reactCompiler.compiled) {
+    throw new Error("React Compiler did not compile Bench; refusing an invalid comparison.");
   }
 
   const millionAuto = JSON.parse(
@@ -139,6 +145,7 @@ async function buildVariants() {
 
   return {
     farm: { compiled: benchModule.compiled, keyedRows: true },
+    reactCompiler,
     millionAuto,
     millionFor,
     millionForBlock,
@@ -264,16 +271,18 @@ async function readCorrectness(page, action) {
       benchmarkWindow.__optimizerCorrectness = {
         identity,
         input,
-        stableId: ids[2],
         swapLeft: ids[1],
         swapRight: ids[998],
       };
     }
 
     const control = benchmarkWindow.__optimizerCorrectness;
-    const stableNode = control?.stableId
-      ? document.querySelector(`[data-row-id="${control.stableId}"]`)
-      : null;
+    // Every row whose key existed after create, including the swapped pair, must still be the node
+    // create rendered for that key.
+    const replacedRows = rows.filter((row) => {
+      const original = control?.identity.get(row.getAttribute("data-row-id"));
+      return original !== undefined && original !== row;
+    }).length;
     const input = control?.input;
     return {
       activeInputPreserved:
@@ -283,11 +292,8 @@ async function readCorrectness(page, action) {
       ids,
       labelsUpdated: labels.filter((label) => label.endsWith(" !!!")).length,
       rowCount: rows.length,
+      replacedRows,
       selectedCount: selected.length,
-      stableIdentityPreserved:
-        completedAction === "create" || completedAction === "clear"
-          ? true
-          : stableNode === control?.identity.get(control?.stableId),
       swapLeft: control?.swapLeft,
       swapRight: control?.swapRight,
       typedInputPreserved:
@@ -318,7 +324,9 @@ function assertCorrectness(variant, action, state) {
     );
   }
   if (action !== "create" && action !== "clear") {
-    if (!state.stableIdentityPreserved) throw new Error(`${prefix}: keyed DOM identity changed.`);
+    if (state.replacedRows > 0) {
+      throw new Error(`${prefix}: ${state.replacedRows} keyed rows are no longer their DOM nodes.`);
+    }
     if (!state.typedInputPreserved) throw new Error(`${prefix}: uncontrolled input state changed.`);
     if (!state.activeInputPreserved) throw new Error(`${prefix}: focused input was replaced.`);
   }
@@ -364,10 +372,85 @@ async function validateVariant(browser, server) {
   }
 }
 
-async function cpuNow(cdp) {
-  const { metrics } = await cdp.send("Performance.getMetrics");
-  const value = (name) => metrics.find((metric) => metric.name === name)?.value || 0;
-  return (value("ScriptDuration") + value("RecalcStyleDuration") + value("LayoutDuration")) * 1_000;
+// Main-thread time comes from a Chrome trace, not `Performance.getMetrics`: its ScriptDuration
+// leaves out script that runs in promise reactions, which is where compiled updates flush.
+const traceCategories = ["toplevel", "devtools.timeline", "disabled-by-default-devtools.timeline"];
+const renderingEvents = new Set([
+  "UpdateLayoutTree",
+  "Layout",
+  "PrePaint",
+  "Paint",
+  "Layerize",
+  "Commit",
+]);
+
+function waitForPaint(page) {
+  return page.evaluate(
+    () =>
+      new Promise((resolvePromise) => requestAnimationFrame(() => setTimeout(resolvePromise, 0))),
+  );
+}
+
+function outermost(events) {
+  const sorted = [...events].sort((left, right) => left.ts - right.ts);
+  const kept = [];
+  for (const event of sorted) {
+    const previous = kept.at(-1);
+    if (previous && event.ts + event.dur <= previous.ts + previous.dur) continue;
+    kept.push(event);
+  }
+  return kept;
+}
+
+function overlapMicroseconds(events, start, end) {
+  let total = 0;
+  let covered = start;
+  for (const event of events) {
+    const from = Math.max(event.ts, covered);
+    const to = Math.min(event.ts + event.dur, end);
+    if (to > from) {
+      total += to - from;
+      covered = to;
+    }
+  }
+  return total;
+}
+
+/**
+ * Splits one trace into a window per click: from the start of the task that dispatched the click to
+ * the start of the next click's task. Every main-thread task in the window counts, so the window
+ * covers the update, any follow-up tasks, and the frame that painted it. The run ends with one
+ * extra click on <body>, which closes the last window and dispatches no handler.
+ */
+function mainThreadWindows(trace, expectedWindows) {
+  const events = Array.isArray(trace) ? trace : trace.traceEvents;
+  const clicks = events
+    .filter(
+      (event) =>
+        event.ph === "X" && event.name === "EventDispatch" && event.args?.data?.type === "click",
+    )
+    .sort((left, right) => left.ts - right.ts);
+  if (clicks.length !== expectedWindows + 1) {
+    throw new Error(`Expected ${expectedWindows + 1} traced clicks, found ${clicks.length}.`);
+  }
+  const { pid, tid } = clicks[0];
+  const onMainThread = (event) =>
+    event.pid === pid && event.tid === tid && event.ph === "X" && typeof event.dur === "number";
+  const tasks = outermost(
+    events.filter((event) => onMainThread(event) && event.name === "RunTask"),
+  );
+  const rendering = outermost(
+    events.filter((event) => onMainThread(event) && renderingEvents.has(event.name)),
+  );
+  const starts = clicks.map((click) => {
+    const task = tasks.find((entry) => entry.ts <= click.ts && click.ts <= entry.ts + entry.dur);
+    if (!task) throw new Error("A traced click ran outside a main-thread task.");
+    return task.ts;
+  });
+  return starts.slice(0, -1).map((start, index) => ({
+    mainThread: overlapMicroseconds(tasks, start, starts[index + 1]) / 1_000,
+    rendering: overlapMicroseconds(rendering, start, starts[index + 1]) / 1_000,
+  }));
 }
 
 async function runTrial(browser, server, trial) {
@@ -378,20 +461,43 @@ async function runTrial(browser, server, trial) {
     await page.waitForSelector("[data-bench-root=ready]");
 
     for (let iteration = 0; iteration < warmupIterations; iteration += 1) {
-      for (const action of actions) await measureAction(page, action);
+      for (const action of actions) {
+        await measureAction(page, action);
+        await waitForPaint(page);
+      }
     }
 
-    const cdp = await context.newCDPSession(page);
-    await cdp.send("Performance.enable");
-    const cpuStart = await cpuNow(cdp);
     const samples = Object.fromEntries(actions.map((action) => [action, []]));
+    const mainThread = Object.fromEntries(actions.map((action) => [action, []]));
+    const rendering = Object.fromEntries(actions.map((action) => [action, []]));
+    const outsideRendering = Object.fromEntries(actions.map((action) => [action, []]));
+    await browser.startTracing(page, { categories: traceCategories });
     for (let iteration = 0; iteration < measuredIterations; iteration += 1) {
       for (const action of actions) {
         samples[action].push(await measureAction(page, action));
+        await waitForPaint(page);
       }
     }
-    const cpuPerCycle = ((await cpuNow(cdp)) - cpuStart) / measuredIterations;
+    await page.evaluate(() => document.body.click());
+    await waitForPaint(page);
+    const trace = JSON.parse((await browser.stopTracing()).toString("utf8"));
+    const windows = mainThreadWindows(trace, measuredIterations * actions.length);
+    const cycles = [];
+    for (let iteration = 0; iteration < measuredIterations; iteration += 1) {
+      let cycle = 0;
+      actions.forEach((action, index) => {
+        const window = windows[iteration * actions.length + index];
+        mainThread[action].push(window.mainThread);
+        rendering[action].push(window.rendering);
+        outsideRendering[action].push(window.mainThread - window.rendering);
+        cycle += window.mainThread;
+      });
+      cycles.push(cycle);
+    }
+    const cpuPerCycle = summarize(cycles).p50;
 
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Performance.enable");
     await cdp.send("HeapProfiler.enable");
     await cdp.send("HeapProfiler.collectGarbage");
     const { metrics } = await cdp.send("Performance.getMetrics");
@@ -399,73 +505,107 @@ async function runTrial(browser, server, trial) {
     const counters = await cdp.send("Memory.getDOMCounters");
     console.log(
       `  trial ${trial + 1}: ${server.variant.label.padEnd(20)} ` +
-        `CPU ${formatMilliseconds(cpuPerCycle)}  heap ${formatBytes(heapUsedBytes)}`,
+        `main thread ${formatMilliseconds(cpuPerCycle)}/cycle  heap ${formatBytes(heapUsedBytes)}`,
     );
-    return { cpuPerCycle, heapUsedBytes, ...counters, samples };
+    return {
+      cpuPerCycle,
+      cycles,
+      heapUsedBytes,
+      ...counters,
+      mainThread,
+      outsideRendering,
+      rendering,
+      samples,
+    };
   } finally {
     await context.close();
   }
 }
 
 function aggregateVariant(trials, bundle) {
-  const latency = {};
+  const firstMutation = {};
+  const mainThread = {};
+  const outsideRendering = {};
+  const rendering = {};
   for (const action of actions) {
-    latency[action] = summarize(trials.flatMap((trial) => trial.samples[action]));
+    firstMutation[action] = summarize(trials.flatMap((trial) => trial.samples[action]));
+    mainThread[action] = summarize(trials.flatMap((trial) => trial.mainThread[action]));
+    outsideRendering[action] = summarize(trials.flatMap((trial) => trial.outsideRendering[action]));
+    rendering[action] = summarize(trials.flatMap((trial) => trial.rendering[action]));
   }
   return {
     bundle,
-    cpuPerCycle: summarize(trials.map((trial) => trial.cpuPerCycle)),
+    cpuPerCycle: summarize(trials.flatMap((trial) => trial.cycles)),
     documents: summarize(trials.map((trial) => trial.documents)),
     heapUsedBytes: summarize(trials.map((trial) => trial.heapUsedBytes)),
+    firstMutation,
     jsEventListeners: summarize(trials.map((trial) => trial.jsEventListeners)),
-    latency,
+    mainThread,
     nodes: summarize(trials.map((trial) => trial.nodes)),
+    outsideRendering,
+    rendering,
     status: "passed",
     trials,
   };
 }
 
-function comparisonRows(results) {
-  return actions.map((action) => ({
-    action,
-    farm: results.farm.latency[action].p50,
-    farmVsMillionAuto:
-      results["million-auto"].latency[action].p50 / results.farm.latency[action].p50,
-    millionAuto: results["million-auto"].latency[action].p50,
-    millionFor:
-      results["million-for"].status === "passed"
-        ? results["million-for"].latency[action].p50
-        : undefined,
-    react: results.react.latency[action].p50,
-  }));
+function actionTable(results, metric) {
+  const measured = variants.filter((variant) => results[variant.id].status === "passed");
+  const failed = variants.filter((variant) => results[variant.id].status !== "passed");
+  return [
+    `| action | ${measured.map((variant) => `${variant.label} p50`).join(" | ")} | Farm vs React | Farm vs React Compiler | Farm vs Million auto |`,
+    `| --- | ${measured.map(() => "---:").join(" | ")} | ---: | ---: | ---: |`,
+    ...actions.map((action) => {
+      const value = (id) => results[id][metric][action].p50;
+      const ratio = (id) => `${(value(id) / value("farm")).toFixed(2)}x`;
+      return `| ${action} | ${measured.map((variant) => formatMilliseconds(value(variant.id))).join(" | ")} | ${ratio("react")} | ${ratio("react-compiler")} | ${ratio("million-auto")} |`;
+    }),
+    ...(failed.length
+      ? [
+          "",
+          `Not timed after failing correctness: ${failed.map((variant) => variant.label).join(", ")}.`,
+        ]
+      : []),
+  ];
 }
 
 function renderMarkdown(metadata, results, validation) {
-  const rows = comparisonRows(results);
-  const cpuSpeedup = results["million-auto"].cpuPerCycle.p50 / results.farm.cpuPerCycle.p50;
   const passingVariants = variants
     .filter((variant) => validation[variant.id].passed)
     .map((variant) => variant.label)
     .join(", ");
+  const cycleRatio = (id) =>
+    (results[id].cpuPerCycle.p50 / results.farm.cpuPerCycle.p50).toFixed(2);
   return [
     "# React optimizer benchmark",
     "",
     `Farm commit: ${metadata.farmCommit}`,
     `Runtime: ${metadata.node}, ${metadata.platform}, ${metadata.cpu}`,
-    `Browser: Chromium ${metadata.chromium}`,
+    `Browser: ${metadata.browser} ${metadata.chromium}`,
+    `Versions: React ${metadata.versions.react}, React Compiler ${metadata.versions.reactCompiler}, Million ${metadata.versions.million}, Vite ${metadata.versions.vite}`,
     `${trialCount} trials × ${measuredIterations} measured cycles after ${warmupIterations} warmups.`,
     "",
     `${passingVariants} passed row output, keyed DOM identity, uncontrolled input, focus, and selection controls.`,
     "The Million For variants use documented manual source. Any variant that fails correctness is excluded from timing.",
     "",
-    "| action | React p50 | Million auto p50 | Million For p50 | Farm AOT p50 | Farm vs Million auto |",
-    "| --- | ---: | ---: | ---: | ---: | ---: |",
-    ...rows.map(
-      (row) =>
-        `| ${row.action} | ${formatMilliseconds(row.react)} | ${formatMilliseconds(row.millionAuto)} | ${row.millionFor === undefined ? "correctness failed" : formatMilliseconds(row.millionFor)} | ${formatMilliseconds(row.farm)} | ${row.farmVsMillionAuto.toFixed(2)}x |`,
-    ),
+    "## Main-thread time per action",
     "",
-    "| variant | CPU/cycle p50 | CPU/cycle p95 | heap after GC p50 | JS gzip | JS Brotli |",
+    "Every main-thread task from the click through the painted frame, from a Chrome trace: script,",
+    "style, layout, paint, and garbage collection.",
+    "",
+    ...actionTable(results, "mainThread"),
+    "",
+    "## Main-thread time outside rendering",
+    "",
+    "The same windows without Chrome's rendering events (UpdateLayoutTree, Layout, PrePaint, Paint,",
+    "Layerize, Commit): the framework's update, its DOM writes, garbage collection, and about 0.5 ms",
+    "of harness overhead per action.",
+    "",
+    ...actionTable(results, "outsideRendering"),
+    "",
+    "## Per variant",
+    "",
+    "| variant | main thread/cycle p50 | main thread/cycle p95 | heap after GC p50 | JS gzip | JS Brotli |",
     "| --- | ---: | ---: | ---: | ---: | ---: |",
     ...variants.map((variant) => {
       const result = results[variant.id];
@@ -475,9 +615,9 @@ function renderMarkdown(metadata, results, validation) {
       return `| ${variant.label} | ${formatMilliseconds(result.cpuPerCycle.p50)} | ${formatMilliseconds(result.cpuPerCycle.p95)} | ${formatBytes(result.heapUsedBytes.p50)} | ${formatBytes(result.bundle.gzip)} | ${formatBytes(result.bundle.brotli)} |`;
     }),
     "",
-    `Farm CPU speedup over Million auto: ${cpuSpeedup.toFixed(2)}x.`,
+    `Main thread per cycle as a multiple of Farm's: React ${cycleRatio("react")}x, React Compiler ${cycleRatio("react-compiler")}x, Million auto ${cycleRatio("million-auto")}x.`,
     validation["million-for"].passed
-      ? `Farm CPU speedup over Million For: ${(results["million-for"].cpuPerCycle.p50 / results.farm.cpuPerCycle.p50).toFixed(2)}x.`
+      ? "Million For passed the correctness control."
       : `Million For correctness failure: ${validation["million-for"].error}`,
     ...validation["million-for"].pageErrors.map((error) => `Browser error: ${error}`),
     validation["million-for-block"].passed
@@ -485,10 +625,17 @@ function renderMarkdown(metadata, results, validation) {
       : `Million For + block correctness failure: ${validation["million-for-block"].error}`,
     ...validation["million-for-block"].pageErrors.map((error) => `Browser error: ${error}`),
     "",
-    "A value above 1.00x in the final latency column means Farm completed that action faster.",
+    "A ratio above 1.00x means Farm spent less time on that action.",
     "Raw per-action and per-trial samples are stored in latest.json.",
     "",
   ].join("\n");
+}
+
+async function installedVersion(name) {
+  const manifest = JSON.parse(
+    await readFile(path.join(benchmarkDir, "node_modules", name, "package.json"), "utf8"),
+  );
+  return manifest.version;
 }
 
 await mkdir(resultDir, { recursive: true });
@@ -501,7 +648,7 @@ const bundles = Object.fromEntries(
 const servers = variants.map(startServer);
 try {
   await Promise.all(servers.map(waitForServer));
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ channel: browserChannel, headless: true });
   const trialResults = Object.fromEntries(variants.map((variant) => [variant.id, []]));
   try {
     console.log("Running correctness controls...");
@@ -516,7 +663,7 @@ try {
         }),
       ),
     );
-    for (const required of ["react", "million-auto", "farm"]) {
+    for (const required of ["react", "react-compiler", "million-auto", "farm"]) {
       if (!validation[required].passed) {
         throw new Error(
           `${required} failed the correctness control: ${validation[required].error}\n` +
@@ -553,15 +700,17 @@ try {
     );
     const metadata = {
       cpu: os.cpus()[0]?.model || "unknown CPU",
+      browser: browserChannel ? `Chrome (${browserChannel} channel)` : "Chromium",
       chromium: browser.version(),
       farmCommit: await readGitCommit(),
       node: process.version,
       platform: `${os.platform()} ${os.release()} ${os.arch()}`,
       proof,
       versions: {
-        million: "3.1.11",
-        react: "19.2.8",
-        vite: "5.4.20",
+        million: await installedVersion("million"),
+        react: await installedVersion("react"),
+        reactCompiler: await installedVersion("babel-plugin-react-compiler"),
+        vite: await installedVersion("vite"),
       },
     };
     const output = {

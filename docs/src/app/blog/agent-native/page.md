@@ -3,6 +3,8 @@ title: "Making your site agent-native"
 description: "Four layers an agent meets at your origin, and the two most sites never reach."
 ---
 
+export const dynamic = "force-static";
+
 # Making your site agent-native
 
 KinfeMichael Tariku · Nov 2026
@@ -32,7 +34,7 @@ Layers one and two are a content problem, and the ecosystem has mostly solved th
 
 An agent that has to run your JavaScript to read your pricing page will often not bother, and when it does, it pays for every token of markup around the content it wanted.
 
-In Farm, every page already has a Markdown representation. Not a second copy you maintain — the rendered page, converted. This page is `page.tsx`, plain React, no configuration:
+In Farm.js, every page already has a Markdown representation. Not a second copy you maintain — the rendered page, converted. This page is `page.tsx`, plain React, no configuration:
 
 ```bash
 curl http://localhost:3000/pricing.md
@@ -111,7 +113,7 @@ Rendering a full-text index means rendering every page, which is exactly the kin
 
 Now the uncomfortable question. You have just made your content trivially machine-readable. Who gets it?
 
-"Block the AI bots" and "let the AI bots in" are both wrong, because they are the same answer to two different questions. An agent fetching your pricing page because a user asked it to is a visitor. A crawler ingesting your docs into a training set is a different relationship. Farm splits them:
+"Block the AI bots" and "let the AI bots in" are both wrong, because they are the same answer to two different questions. An agent fetching your pricing page because a user asked it to is a visitor. A crawler ingesting your docs into a training set is a different relationship. Farm.js splits them:
 
 ```ts title="farm.config.ts"
 export default defineConfig({
@@ -123,7 +125,7 @@ export default defineConfig({
 
 That generates a `/robots.txt` with two groups: `search` covers the agents that fetch a page to cite or link it — `OAI-SearchBot`, `ChatGPT-User`, `Claude-SearchBot`, `Claude-User`, `PerplexityBot`, `Perplexity-User` — and `training` covers the crawlers and tokens that decide whether your content trains a model: `GPTBot`, `ClaudeBot`, `Google-Extended`, `CCBot`, `Applebot-Extended`, `Meta-ExternalAgent`, `Bytespider`. Blocking the second group does not affect Googlebot, and these two lists move as vendors rename things, which is the argument for them living in the framework rather than in a text file you copied from a blog post in 2024.
 
-This is a published preference, not a control. Some vendors state that agents acting on a user's request may not follow `robots.txt`. So governance cannot stop at a crawler file, and in Farm it does not — the guarantee is further down:
+This is a published preference, not a control. Some vendors state that agents acting on a user's request may not follow `robots.txt`. So governance cannot stop at a crawler file, and in Farm.js it does not — the guarantee is further down:
 
 **A page's Markdown is the same response that caller would have gotten for the HTML.** Not a copy that forgot about your guard. A route with a session check:
 
@@ -158,7 +160,7 @@ Reading is the easy half. The user who asked their agent about your pricing even
 
 The usual way to do this is to stand up an MCP server beside your app, declare the tools it offers, write schemas for their arguments, and re-implement authentication — because the MCP server is a different entry point from your API. You now have two descriptions of the same operation, two validators, and two auth paths, and the second one is the one nobody reviews.
 
-Farm's `@farm.js/mcp` takes the other route: a tool _is_ an API route you already have. You point at the handler.
+Farm.js's `@farm.js/mcp` takes the other route: a tool _is_ an API route you already have. You point at the handler.
 
 ```ts title="src/app/api/projects/route.ts"
 export const GET = createEndpoint(
@@ -280,7 +282,7 @@ So the fourth layer has a second half, and it starts with an unglamorous problem
 
 Writing an agent is the easy part now. Every framework has a good answer for the loop. What none of them answer is that your Mastra server, your LangGraph graph and your AI SDK tool loop each have to become a thing that boots on Cloudflare Workers, or Vercel, or Lambda, each of which disagrees about environment variables, background work after a response, scheduled jobs, and which Node built-ins exist.
 
-This is the same problem Nitro solved for web frameworks, and [agent-unit](https://github.com/farming-labs/agent-unit) is the equivalent for agent ones. It's a separate open-source project, not a Farm feature. One command takes the server you already have and produces a deployable build:
+This is the same problem Nitro solved for web frameworks, and [agent-unit](https://github.com/farming-labs/agent-unit) is the equivalent for agent ones. It's a separate open-source project, not a Farm.js feature. One command takes the server you already have and produces a deployable build:
 
 ```bash
 agent-unit build --preset cloudflare
@@ -292,7 +294,7 @@ The differences between hosts are the actual work, and they are handled rather t
 
 ### Durable runs, when you want them
 
-On top of that sits an optional engine, and this is what makes the refund safe to expose. In a Farm app it arrives as `@farm.js/agent`, which serves the agents in `src/agents`:
+On top of that sits an optional engine, and this is what makes the refund safe to expose. In a Farm.js app it arrives as `@farm.js/agent`, which serves the agents in `src/agents`:
 
 ```ts title="src/agents/refund.ts"
 import { defineAgent } from "agent-unit";
@@ -433,7 +435,7 @@ The warning is real, and it is the kind of thing this layer should catch: my dem
 
 In rough order of value per minute of work:
 
-1. **Check what you already answer.** Paste your URL into [farmjs.dev/agents/check](https://farmjs.dev/agents/check). It reads only public responses, so it scores any site on any framework with nothing installed, and names the change that closes each gap. Inside a Farm app, `farm agent check` is the same idea in your terminal, with `--json` for CI. Start from the gaps, not from a blog post's checklist.
+1. **Check what you already answer.** Paste your URL into [farmjs.dev/agents/check](https://farmjs.dev/agents/check). It reads only public responses, so it scores any site on any framework with nothing installed, and names the change that closes each gap. Inside a Farm.js app, `farm agent check` is the same idea in your terminal, with `--json` for CI. Start from the gaps, not from a blog post's checklist.
 2. **Say who may train on you.** `agent: { crawlers: { search: "allow", training: "block" } }`, or the reverse. Make it a decision rather than a default.
 3. **Audit one guarded page.** Fetch its `.md` while signed out. If content comes back, that is the bug this whole layer exists to prevent — in any framework.
 4. **Name your index.** `agent: { llmsTxt: { title, summary, exclude } }`. The `exclude` list is the important argument.

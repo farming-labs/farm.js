@@ -8,10 +8,10 @@ import { assertRscPackageCompatibility } from "./compatibility.js";
 import farmRsc, { defineConfig } from "./index.js";
 
 const EXPECTED_PACKAGES = {
-  react: "19.2.8",
-  "react-dom": "19.2.8",
-  "react-server-dom-webpack": "19.2.8",
-  "@vitejs/plugin-rsc": "0.5.32",
+  react: "19.3.1",
+  "react-dom": "19.3.1",
+  "react-server-dom-webpack": "19.3.1",
+  "@vitejs/plugin-rsc": "0.5.38",
 } as const;
 
 const temporaryRoots: string[] = [];
@@ -53,7 +53,22 @@ describe("RSC package compatibility", () => {
     });
 
     expect(() => assertRscPackageCompatibility(root)).toThrowError(
-      /react: expected 19\.2\.8, found 19\.2\.4[\s\S]*react-server-dom-webpack: expected 19\.2\.8, found 19\.2\.4[\s\S]*@vitejs\/plugin-rsc: expected 0\.5\.32, found 0\.5\.18/,
+      /react: expected 19\.3\.1, found 19\.2\.4[\s\S]*react-server-dom-webpack: expected 19\.3\.1, found 19\.2\.4[\s\S]*@vitejs\/plugin-rsc: expected 0\.5\.38, found 0\.5\.18/,
+    );
+  });
+
+  it("rejects the 19.2.8 set, whose decoder GHSA-xqc2-xf4c-x3h3 covers", () => {
+    // plugin-rsc 0.5.32 bundles its own react-server-dom-webpack 19.2.8, so the plugin version
+    // decides which decoder runs, whatever react-server-dom-webpack the app installs.
+    const root = createProject({
+      react: "19.2.8",
+      "react-dom": "19.2.8",
+      "react-server-dom-webpack": "19.2.8",
+      "@vitejs/plugin-rsc": "0.5.32",
+    });
+
+    expect(() => assertRscPackageCompatibility(root)).toThrowError(
+      /react-server-dom-webpack: expected 19\.3\.1, found 19\.2\.8[\s\S]*@vitejs\/plugin-rsc: expected 0\.5\.38, found 0\.5\.32/,
     );
   });
 

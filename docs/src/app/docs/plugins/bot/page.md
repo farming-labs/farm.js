@@ -166,11 +166,11 @@ export const honeypot = defineBotProvider({
 });
 ```
 
-`verify` receives `{ token, form, request, remoteIp, signal }`. Farm reads the token, enforces
+`verify` receives `{ token, form, request, remoteIp, signal }`. Farm.js reads the token, enforces
 `timeoutMs`, refuses a hostname that isn't yours when you report one, writes the visitor's
 message, and refuses anything that isn't a valid verdict. Throw only for a configuration mistake.
 
-For browser code, name an ordinary module in `client`. Call `onVerify(token)` from it and Farm
+For browser code, name an ordinary module in `client`. Call `onVerify(token)` from it and Farm.js
 puts the token in the form under `tokenField`:
 
 ```ts

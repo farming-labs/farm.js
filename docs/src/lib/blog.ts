@@ -57,7 +57,7 @@ export const launchSections = [
   ["browser-tools-with-webmcp", "Browser WebMCP"],
   ["bring-your-agent-framework", "Agent frameworks"],
   ["agent-infrastructure", "Agent infrastructure"],
-  ["built-with-farm-viby", "Built with Farm: Viby"],
+  ["built-with-farm-viby", "Built with Farm.js: Viby", "Built with Farm.js: Viby"],
   ["deploy-where-you-already-are", "Deployment"],
   ["how-we-earned-stable", "Earning stable"],
   ["try-it", "Try it"],
@@ -91,7 +91,7 @@ export const nativePost: BlogPost = {
   href: "/blog/web-to-native",
   title: "Your web app, native",
   description:
-    "Farm's analyzer reads each page and picks a tier: a native screen with no JavaScript, a React Native screen, or a web screen.",
+    "Farm.js's analyzer reads each page and picks a tier: a native screen with no JavaScript, a React Native screen, or a web screen.",
   ...AUTHOR,
   date: "Nov 2026",
   dateTime: "2026-11-04",
@@ -107,7 +107,7 @@ export const nativeSections = [
 
 export const nativeInternalsPost: BlogPost = {
   href: "/blog/native-internals",
-  title: "How Farm draws a page natively, and when it bails out",
+  title: "How Farm.js draws a page natively, and when it bails out",
   description:
     "The server reads page.tsx into a tree of native views, three layers of bailout fall back to the web page, and why it is not React Native's old bridge.",
   ...AUTHOR,
@@ -150,8 +150,234 @@ export const agentScanSections = [
   ["how-i-measured", "How I measured"],
 ] as const satisfies BlogSections;
 
+export const rendererPost: BlogPost = {
+  href: "/blog/bring-your-own-renderer",
+  title: "Build your own renderer, build your own full-stack framework",
+  description:
+    "How to plug any UI library into Farm.js, one piece at a time: a descriptor, three small modules, a few hooks, islands, and two ways to use a component library. The working example is farming-labs/leaf.",
+  ...AUTHOR,
+  date: "Nov 2026",
+  dateTime: "2026-11-21",
+  category: "Engineering",
+};
+
+export const rendererSections = [
+  ["what-farm-does-and-what-you-do", "What Farm.js does", "What Farm.js does, and what you do"],
+  ["step-1-the-descriptor", "The descriptor"],
+  ["step-2-the-server-module", "The server module"],
+  ["step-3-the-client-module", "The client module"],
+  ["step-4-the-vite-module", "The Vite module"],
+  ["step-5-hooks-over-farms-stores", "Hooks", "Step 5: hooks over Farm.js's stores"],
+  ["step-6-server-functions", "Server functions"],
+  ["step-7-optional-your-own-file-format", "Your own file format"],
+  ["step-8-optional-streaming", "Streaming"],
+  ["step-9-optional-islands", "Islands"],
+  ["step-10-test-it", "Test it"],
+  ["components-the-ui-sdk-way", "Components with ui-sdk"],
+  ["what-a-custom-renderer-doesnt-get", "Limits", "What a custom renderer doesn't get"],
+  ["what-building-leaf-fixed-in-farm", "What leaf fixed", "What building leaf fixed in Farm.js"],
+] as const satisfies BlogSections;
+
+export const releasePreviewPost: BlogPost = {
+  href: "/blog/0.2",
+  title: "Farm.js 0.2. From an API route to a native screen.",
+  description:
+    "What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra.",
+  ...AUTHOR,
+  date: "Dec 2026",
+  dateTime: "2026-12-01",
+  category: "Release",
+};
+
+export const releasePreviewSections = [
+  [
+    "try-the-checkout-example",
+    "Follow one order through the code",
+    "Follow one order through the code",
+  ],
+  ["start-with-just-an-api", "Backend-only apps", "Start with just an API"],
+  [
+    "put-one-compute-heavy-endpoint-in-rust",
+    "Rust routes with Polyroute",
+    "Put one compute-heavy endpoint in Rust",
+  ],
+  ["give-one-route-a-native-screen", "Mobile and desktop", "Give one route a native screen"],
+  [
+    "send-the-page-as-html-hydrate-the-controls-that-need-it",
+    "Islands and React Flight",
+    "Send the page as HTML. Hydrate the controls that need it.",
+  ],
+  [
+    "what-the-farm-react-compiler-does-on-a-click",
+    "React compiler",
+    "What the Farm.js React compiler does on a click",
+  ],
+  ["bring-your-own-renderer", "Custom renderers", "Bring your own renderer"],
+  [
+    "an-agent-can-read-part-of-a-page-or-wait-an-hour-for-an-event",
+    "Durable agents",
+    "An agent can read part of a page or wait an hour for an event",
+  ],
+  [
+    "farm-infra",
+    "Farm.js Infra",
+    "Farm.js Infra, from a checkout preview to a production incident",
+  ],
+  [
+    "the-rest-of-the-release-matters-when-you-operate-the-app",
+    "Other improvements",
+    "Other improvements",
+  ],
+] as const satisfies BlogSections;
+
+export const durableAgentsPost: BlogPost = {
+  href: "/blog/durable-agents",
+  title: "Build durable agents with Farm.js. Wait for a person, resume after a deploy.",
+  description:
+    "Keep your agent framework and your web app. agent-unit saves each finished step, and Farm.js Infra can store the run, wake it on time, and collect the approval.",
+  ...AUTHOR,
+  date: "Nov 2026",
+  dateTime: "2026-11-27",
+  category: "Tutorial",
+};
+
+// Headings renamed in the rewrite keep their original ids so links shared against them still work.
+export const durableAgentsSections = [
+  ["why-an-ordinary-agent-loop-loses-the-refund", "The problem"],
+  ["start-with-a-refund-that-waits", "Steps and pauses", "Save each step, pause for the person"],
+  ["make-the-real-side-effect-safe-to-repeat", "Safe to repeat", "Make the refund safe to repeat"],
+  ["use-your-agent-framework", "Your framework", "Keep the agent framework you use"],
+  ["keep-your-existing-web-app", "Your web app", "Mount it in the app you already have"],
+  ["how-farm-discovers-your-agents", "Agents on Farm.js", "On Farm.js, a file is an agent"],
+  ["agent-options", "Options", "The options the refund needs"],
+  [
+    "choose-what-farm-infra-handles",
+    "Farm.js Infra",
+    "Let Farm.js Infra hold the run, the clock, and the decision",
+  ],
+  [
+    "check-the-pause-before-adding-a-real-payment-provider",
+    "Test a restart",
+    "Test the restart before you ship",
+  ],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
+export const polyrouteBetaPost: BlogPost = {
+  href: "/blog/rust-and-go-routes",
+  title: "Rust and Go API routes are in public beta",
+  description:
+    "Farm.js now serves route.rs and route.go next to route.ts through the experimental Polyroute plugin. How to try it, how it works, what the numbers say, and what the beta does not do yet.",
+  ...AUTHOR,
+  date: "Nov 2026",
+  dateTime: "2026-11-28",
+  category: "Release",
+};
+
+export const polyrouteBetaSections = [
+  ["try-it", "Try it"],
+  ["how-it-works", "How it works"],
+  ["measured-not-claimed", "Measured, not claimed"],
+  ["limits-of-the-beta", "Limits of the beta"],
+] as const satisfies BlogSections;
+
+export const serverFnToolsPost: BlogPost = {
+  href: "/blog/server-functions-as-mcp-tools",
+  title: "Your server functions are already MCP tools.",
+  description:
+    "Give a server function a tool name and list it once. An agent then calls the same schema, middleware, and handler as your form, and Farm.js keeps the defaults safe.",
+  ...AUTHOR,
+  date: "Nov 2026",
+  dateTime: "2026-11-29",
+  category: "Engineering",
+};
+
+export const serverFnToolsSections = [
+  ["why-a-second-server-drifts", "The problem", "Why a second server drifts"],
+  ["give-the-function-a-tool-name", "Tool name", "Give the function a tool name"],
+  ["what-the-agent-sees-when-a-call-fails", "Failures", "What the agent sees when a call fails"],
+  ["what-an-agent-cannot-do", "Defaults", "What an agent can't do"],
+  ["see-what-agents-did", "Observe", "See what agents did"],
+  ["limits", "Limits"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
+export const agentWebsitePost: BlogPost = {
+  href: "/blog/ship-your-agent-with-your-website",
+  title: "Ship your agent with your website. Same functions. Same auth. One deploy.",
+  description:
+    "Put the agent in the app it works for. It calls the server functions your pages call, passes the same auth check, and ships in the same build.",
+  ...AUTHOR,
+  date: "Nov 2026",
+  dateTime: "2026-11-30",
+  category: "Engineering",
+};
+
+export const agentWebsiteSections = [
+  ["two-apps-drift", "The problem", "Two apps drift"],
+  ["same-functions", "Functions", "Same functions"],
+  ["same-auth", "Auth", "Same auth"],
+  ["one-deploy", "Deploy", "One deploy"],
+  ["approve-from-the-order-page", "Approvals", "Approve from the order page"],
+  ["give-the-approval-a-deadline", "Deadline", "Give the approval a deadline"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
+export const compilersPost: BlogPost = {
+  href: "/blog/react-compilers-compared",
+  title: "Three ways to compile React. One table to compare them.",
+  description:
+    "React Compiler, Million.js, and Farm.js's compiler on one keyed table, with the same React, the same browser, and a correctness check before any timing.",
+  ...AUTHOR,
+  date: "Dec 2026",
+  dateTime: "2026-12-01",
+  category: "Engineering",
+};
+
+export const compilersSections = [
+  ["one-table-four-builds", "The table", "One table, four builds"],
+  ["how-i-timed-it", "Timing", "How I timed it"],
+  ["the-numbers", "Numbers", "The numbers"],
+  ["what-each-compiler-skips", "What each skips", "What each compiler skips"],
+  ["an-independent-check", "Independent check", "An independent check"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
+export const whyFarmPost: BlogPost = {
+  href: "/blog/why-farmjs",
+  title: "Why build on Farm.js. One app for people and their agents.",
+  description:
+    "Your app has a new kind of user. Farm.js gives people, agents, and native screens the same routes, server functions, auth, and deploy, and it stays fast where you wait.",
+  ...AUTHOR,
+  date: "Dec 2026",
+  dateTime: "2026-12-03",
+  category: "Essay",
+};
+
+export const whyFarmSections = [
+  ["the-short-version", "The short version"],
+  ["your-agent-ships-with-your-app", "Your agent ships with your app"],
+  ["every-page-answers-agents", "Every page answers agents"],
+  ["fast-where-you-wait", "Fast where you wait"],
+  ["less-javascript-in-the-browser", "Less JavaScript"],
+  ["your-renderer-your-language", "Renderer and language"],
+  ["web-desktop-and-mobile", "Web, desktop, and mobile"],
+  ["deploy-where-you-already-are", "Deployment"],
+  ["built-carefully-shipped-fast", "Built carefully"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
 /** Every post. The index features the first and lists the rest. */
+// The index features the first entry, so the 0.2 release stays pinned above newer posts.
 export const posts: readonly { post: BlogPost; sections: BlogSections }[] = [
+  { post: releasePreviewPost, sections: releasePreviewSections },
+  { post: whyFarmPost, sections: whyFarmSections },
+  { post: compilersPost, sections: compilersSections },
+  { post: agentWebsitePost, sections: agentWebsiteSections },
+  { post: serverFnToolsPost, sections: serverFnToolsSections },
+  { post: polyrouteBetaPost, sections: polyrouteBetaSections },
+  { post: durableAgentsPost, sections: durableAgentsSections },
+  { post: rendererPost, sections: rendererSections },
   { post: agentScanPost, sections: agentScanSections },
   { post: nativeInternalsPost, sections: nativeInternalsSections },
   { post: agentNativePost, sections: agentNativeSections },

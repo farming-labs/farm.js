@@ -1,12 +1,12 @@
 ---
 title: "Environment Functions"
-description: "Keep server-only and client-only implementations out of the wrong Farm bundle."
+description: "Keep server-only and client-only implementations out of the wrong Farm.js bundle."
 section: "Core"
 ---
 
 # Environment Functions
 
-Environment functions make runtime boundaries explicit while keeping one typed function interface. Farm selects the correct implementation during compilation and removes the opposite implementation from the generated module.
+Environment functions make runtime boundaries explicit while keeping one typed function interface. Farm.js selects the correct implementation during compilation and removes the opposite implementation from the generated module.
 
 Import them from the focused environment entry:
 
@@ -69,9 +69,9 @@ export const getApplicationOrigin = createIsomorphicFn({
 });
 ```
 
-Farm emits only `server` in server and RSC bundles, and only `client` in browser bundles. Both implementations must accept compatible arguments. If their return types differ, the callable result uses their return-type union.
+Farm.js emits only `server` in server and RSC bundles, and only `client` in browser bundles. Both implementations must accept compatible arguments. If their return types differ, the callable result uses their return-type union.
 
-The options object must be inline so Farm can statically select a property:
+The options object must be inline so Farm.js can statically select a property:
 
 ```ts
 // Supported
@@ -93,7 +93,7 @@ const dynamicFormatPath = createIsomorphicFn(implementations);
 | RSC          | Keeps implementation | Emits throwing stub  | Keeps `server`       |
 | Browser      | Emits throwing stub  | Keeps implementation | Keeps `client`       |
 
-Farm applies the same transform in development, production, static client builds, SSR, and the RSC pipeline. Outside the Farm compiler, the helpers fall back to runtime environment detection and still throw on invalid calls, but compile-time code removal requires a Farm build.
+Farm.js applies the same transform in development, production, static client builds, SSR, and the RSC pipeline. Outside the Farm.js compiler, the helpers fall back to runtime environment detection and still throw on invalid calls, but compile-time code removal requires a Farm.js build.
 
 ## Security guidance
 
@@ -105,7 +105,7 @@ Farm applies the same transform in development, production, static client builds
 
 ## Boundary diagnostics
 
-Farm checks the application modules it compiles for each side of the server/client boundary and
+Farm.js checks the application modules it compiles for each side of the server/client boundary and
 reports code on the wrong side with a stable code. A diagnostic names the code, the position in the
 source you wrote (mapped back through TypeScript and JSX compilation) when one applies, what is
 wrong, how to fix it, and a link to this section:
@@ -120,17 +120,17 @@ The first line follows the TypeScript diagnostic format, so editor and CI proble
 it, and a coding agent can act on the line alone. Warnings leave the build running; errors fail the
 build and the development request for the module.
 
-| Code                         | Severity | Reported when                                                                                                                                                                                                                                              | Fix                                                                                                                                                                  |
-| ---------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CLIENT_SERVER_ENV`          | warning  | A browser module reads a `process.env` key at module scope, directly or by destructuring `process.env`. It is `undefined` in the browser. `NODE_ENV` is exempt.                                                                                            | Read it on the server, or declare it in `env.public` and read it through `publicEnv`.                                                                                |
-| `CLIENT_PROCESS_ENV_PUBLIC`  | warning  | The key is declared in `env.public`, but the module reads it through `process.env`, which the browser does not populate.                                                                                                                                   | Read it through `publicEnv` from `@farm.js/core/env`.                                                                                                                |
-| `CLIENT_NODE_BUILTIN`        | warning  | A browser module imports a Node builtin at module scope, as `node:fs` or as bare `fs`, and the browser gets Farm's stub, whose exports without a Web API equivalent are `undefined`. A browser package installed under the builtin's name is not reported. | Move the import into server-only code, or import it lazily inside a function that runs only on the server.                                                           |
-| `CLIENT_SERVER_FUNCTION`     | error    | A module that calls `createServerFn` or `createServerQuery` is bundled into the browser without the server-function transform.                                                                                                                             | Add `@farm.js/plugin/rsc` and set `experimental.serverActions: true`, call the function from server code, or expose an API route and call it with `createAPIClient`. |
-| `CLIENT_SERVER_ONLY_IMPORT`  | error    | Client code reaches a module that imports `server-only`.                                                                                                                                                                                                   | Move what the client needs out of that module, or call it from a server component, server function, or API route.                                                    |
-| `CLIENT_SERVER_ONLY_ENTRY`   | error    | Client code imports a server-only Farm entry, such as `@farm.js/core/og`. The diagnostic names the importing module.                                                                                                                                       | Use it from an API route or another server module.                                                                                                                   |
-| `CLIENT_ROUTES_FILE`         | error    | The browser bundle imports a [programmatic routes](/docs/routing#programmatic-routes) file or a module that defines routes. These carry server-only guards, data hooks, and API handlers.                                                                  | Import the component, server function, or helper from its own module instead.                                                                                        |
-| `CLIENT_ROUTE_SERVER_IMPORT` | error    | A programmatic route module that ships to the browser reaches a Node builtin through its static imports. The diagnostic lists the import chain.                                                                                                            | Keep server-only imports in the routes file, or in modules only its guard, data, and API handlers use.                                                               |
-| `SERVER_CLIENT_ONLY_IMPORT`  | error    | In islands mode, server code imports a package whose imports reach `client-only`, so it can only run in the browser. The diagnostic names the import and the chain.                                                                                        | Add `"use client"` to the module, or import the package from a `"use client"` module.                                                                                |
+| Code                         | Severity | Reported when                                                                                                                                                                                                                                                 | Fix                                                                                                                                                                    |
+| ---------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CLIENT_SERVER_ENV`          | warning  | A browser module reads a `process.env` key at module scope, directly or by destructuring `process.env`. It is `undefined` in the browser. `NODE_ENV` is exempt.                                                                                               | Read it on the server, or declare it in `env.public` and read it through `publicEnv`.                                                                                  |
+| `CLIENT_PROCESS_ENV_PUBLIC`  | warning  | The key is declared in `env.public`, but the module reads it through `process.env`, which the browser does not populate.                                                                                                                                      | Read it through `publicEnv` from `@farm.js/core/env`.                                                                                                                  |
+| `CLIENT_NODE_BUILTIN`        | warning  | A browser module imports a Node builtin at module scope, as `node:fs` or as bare `fs`, and the browser gets Farm.js's stub, whose exports without a Web API equivalent are `undefined`. A browser package installed under the builtin's name is not reported. | Move the import into server-only code, or import it lazily inside a function that runs only on the server.                                                             |
+| `CLIENT_SERVER_FUNCTION`     | error    | A module that calls `createServerFn` or `createServerQuery` is bundled into the browser without the server-function transform.                                                                                                                                | Set `experimental.serverActions: true` (a React app outside islands mode also adds `@farm.js/plugin/rsc`), call the function from server code, or expose an API route. |
+| `CLIENT_SERVER_ONLY_IMPORT`  | error    | Client code reaches a module that imports `server-only`.                                                                                                                                                                                                      | Move what the client needs out of that module, or call it from a server component, server function, or API route.                                                      |
+| `CLIENT_SERVER_ONLY_ENTRY`   | error    | Client code imports a server-only Farm.js entry, such as `@farm.js/core/og`. The diagnostic names the importing module.                                                                                                                                       | Use it from an API route or another server module.                                                                                                                     |
+| `CLIENT_ROUTES_FILE`         | error    | The browser bundle imports a [programmatic routes](/docs/routing#programmatic-routes) file or a module that defines routes. These carry server-only guards, data hooks, and API handlers.                                                                     | Import the component, server function, or helper from its own module instead.                                                                                          |
+| `CLIENT_ROUTE_SERVER_IMPORT` | error    | A programmatic route module that ships to the browser reaches a Node builtin through its static imports. The diagnostic lists the import chain.                                                                                                               | Keep server-only imports in the routes file, or in modules only its guard, data, and API handlers use.                                                                 |
+| `SERVER_CLIENT_ONLY_IMPORT`  | error    | In islands mode, server code imports a package whose imports reach `client-only`, so it can only run in the browser. The diagnostic names the import and the chain.                                                                                           | Add `"use client"` to the module, or import the package from a `"use client"` module.                                                                                  |
 
 Reads and dynamic imports inside function bodies are not reported, because they may run only on
 the server: a lazy `await import("node:fs")` behind a server check is the supported way to keep a

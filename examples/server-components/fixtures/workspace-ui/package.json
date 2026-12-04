@@ -11,7 +11,7 @@
     "@farm-fixtures/widget-kit": "link:../widget-kit"
   },
   "devDependencies": {
-    "react": "19.2.8"
+    "react": "19.3.1"
   },
   "peerDependencies": {
     "react": "*"

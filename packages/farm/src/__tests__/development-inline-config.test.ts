@@ -259,6 +259,32 @@ describe("development inline config", () => {
     60_000,
   );
 
+  it("warns when a config file is added to a layer that started without one", async () => {
+    const { root, config } = await createProject();
+    // Outside the app root, so only the layer watch can see its config.
+    const layerRoot = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-layer-")));
+    roots.push(layerRoot);
+    config.extends = [layerRoot];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const server = await startDevServer(config, await getAvailablePort());
+      servers.add(server);
+      const layerConfig = path.join(layerRoot, "farm.config.ts");
+      await vi.waitFor(() => expect(server.watcher.getWatched()).toHaveProperty([layerRoot]));
+      await fs.writeFile(layerConfig, "export default {};");
+      // Emit the event the watcher would deliver; see the chokidar note in
+      // development-restart-lifecycle.test.ts.
+      server.watcher.emit("add", layerConfig);
+      const warnings = () => warn.mock.calls.map((args) => args.join(" ")).join("\n");
+      await vi.waitFor(() => expect(warnings()).toContain("Restart the dev server"), {
+        timeout: 10_000,
+      });
+      expect(warnings()).toContain("farm.config.ts");
+    } finally {
+      warn.mockRestore();
+    }
+  }, 60_000);
+
   it("preserves resolved fields in a partial runtime config", async () => {
     const { config } = await createProject();
     const resolved = await resolveConfig(

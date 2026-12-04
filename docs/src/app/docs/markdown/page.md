@@ -34,20 +34,21 @@ replacement.
 
 ```mdx
 ---
-title: About Farm
+title: About Farm.js
 description: A markdown-first static page.
 ---
 
-# About Farm
+# About Farm.js
 
-<Callout>Farm can render MDX from the app router.</Callout>
+<Callout>Farm.js can render MDX from the app router.</Callout>
 ```
 
-This creates `/about` automatically. Because the route is source-authored markdown, Farm also serves the raw source at `/about.md` by default.
+This creates `/about` automatically. Because the route is source-authored markdown, Farm.js also serves the raw source at `/about.md` by default.
 
 Like any page, a Markdown page renders on each request. Add `export const dynamic = "force-static";`
 to its source to prerender it at build time, or `export const revalidate = 300;` to revalidate it, as
-described in [Static rendering](/docs/server-rendering#static-rendering).
+described in [Static rendering](/docs/server-rendering#static-rendering). The Markdown copy at
+`/about.md` leaves these exports out, since they configure the page rather than add to it.
 
 ## Override a React page
 
@@ -79,7 +80,7 @@ Farm.js is free and open source.
 The browser still renders `page.tsx` at `/pricing`. Requests to `/pricing.md`, or requests to
 `/pricing` with `Accept: text/markdown`, receive the exact contents of `page.md`.
 
-The source is served only for a page an anonymous visitor may open. Farm checks by requesting the
+The source is served only for a page an anonymous visitor may open. Farm.js checks by requesting the
 page as a new request through the same plugin `runtime.before` hooks, middleware, and integration
 guards, with its own `cookies()` and `headers()` and only standard browser headers (no
 cookies, `Authorization`, custom headers such as an API key, or the caller's IP address). The check
@@ -118,6 +119,9 @@ export const components = {
 };
 ```
 
+Markdown pages render with the app's renderer, so the map holds that renderer's components: under
+Vue, `Callout` can be a `.vue` component, and its slot gets the Markdown inside it.
+
 Set `mdx.markdownRoutes` to `false` when source-authored pages should render as HTML only.
 
 ### Interactive components
@@ -142,7 +146,7 @@ export function CopyButton({ text }: { text: string }) {
 ```
 
 Islands need `mdx.components` to be a module path. Components from a package that marks itself
-`"use client"` render as static HTML on Markdown pages, and Farm logs which packages it left static.
+`"use client"` render as static HTML on Markdown pages, and Farm.js logs which packages it left static.
 
 ## Restrict exposed pages
 
@@ -243,7 +247,7 @@ Agents can also request the normal page URL with explicit content negotiation:
 curl -H "Accept: text/markdown" http://localhost:3000/pricing
 ```
 
-Farm returns the same markdown representation with `Content-Type: text/markdown`,
+Farm.js returns the same markdown representation with `Content-Type: text/markdown`,
 `Content-Location: /pricing.md`, and `Vary: Accept`. The HTML response also advertises the
 `.md` URL through a `Link` header and a `<link rel="alternate" type="text/markdown">` tag in the
 document head, while ordinary browser requests continue to receive HTML. Set
@@ -256,7 +260,7 @@ one reader's session cookies to another. So does a mirror of a request with cook
 `Authorization`, since the page was rendered for that reader. Other mirrors keep their configured
 cache policy.
 
-If the page returns a non-HTML response, such as a JSON error or a `429` rate limit, Farm returns
+If the page returns a non-HTML response, such as a JSON error or a `429` rate limit, Farm.js returns
 that response and its headers (including `Retry-After`) without dispatching the page again.
 Bodyless `204`, `205`, and `304` responses also pass through, even if they declare an HTML content
 type; they are not converted or filtered by partial-view parameters. Pass-through responses keep
@@ -276,7 +280,7 @@ onto the converted body. Successful-page views keep their normal selection and v
 The internal HTML request omits `If-Match`, `If-Unmodified-Since`, `If-None-Match`,
 `If-Modified-Since`, `Range`, and `If-Range`.
 An HTML cache hit or byte fragment cannot be used to construct the Markdown representation.
-Farm evaluates `If-None-Match` against the selected Markdown view's own ETag after conversion;
+Farm.js evaluates `If-None-Match` against the selected Markdown view's own ETag after conversion;
 HTML ETags do not validate the mirror. Generated mirrors have no `Last-Modified` date and ignore
 `If-Modified-Since`. Byte ranges are not supported: a range request receives the complete selected
 view (or `304` for a matching Markdown ETag), not a slice of HTML. This does not change ordinary
@@ -297,8 +301,12 @@ cancellation does not undo work or side effects that have already completed. Nor
 completion does not cancel the request.
 
 Prerendered pages, such as those exporting `dynamic = "force-static"`, are served as static files in
-production, so they answer every request with HTML. They still send the `Link` header, and their
-`.md` URL works, so agents should follow the header or request the `.md` URL directly.
+production. On Vercel and on targets whose server sends the files itself, such as Node, a
+request at the page's URL whose `Accept` names `text/markdown` or `text/plain` still reaches the
+server and gets the Markdown, and the file's HTML is sent with `Vary: Accept`. Platforms that serve
+files before the server runs, such as Netlify and Cloudflare, answer those requests with the HTML.
+Every prerendered page sends the `Link` header and has a working `.md` URL, so agents can follow
+the header or request the `.md` URL directly.
 
 ## Read part of a page
 
@@ -408,7 +416,7 @@ curl "http://localhost:3000/contact.md?actions"
 
 A `page.md` source has no forms, so its `?actions` view is an empty list. The view carries an
 `ETag` like every other Markdown response. Like the mirror itself, it is rendered with the caller's
-request, so it shows the forms that caller would see. Farm still renders the page and extracts its
+request, so it shows the forms that caller would see. Farm.js still renders the page and extracts its
 forms, but skips converting its content to Markdown when only the actions JSON is needed. Error
 responses still return their full Markdown explanation. When a mirror needs both the forms and
 Markdown, they share the same prepared HTML content within that request; nothing is cached across
@@ -443,7 +451,7 @@ export default defineConfig({
 `md: false` turns mirrors off. `page.md` sources are not part of the RSC pipeline yet.
 
 RSC apps also serve `/llms.txt` by default, listing their static pages with links to these mirrors.
-It is answered after middleware, like a page, and lists the same pages as in other Farm apps. Under
+It is answered after middleware, like a page, and lists the same pages as in other Farm.js apps. Under
 a `basePath` it answers at `/console/llms.txt` and links each page at its public URL
 (`/console/index.md` for the home page), on the root layout's `metadataBase` when it has one;
 `include`, `exclude`, and `md.expose` match route paths. Pages a path-specific guard or a route
@@ -457,7 +465,7 @@ export default defineConfig({
 ```
 
 `llms.ts` and `llms-full.ts` route files replace the generated files in RSC apps too, and receive
-the same `pages` and `defaults` (and, for `llms-full.ts`, `markdown`) as in other Farm apps; see
+the same `pages` and `defaults` (and, for `llms-full.ts`, `markdown`) as in other Farm.js apps; see
 [application metadata routes](/docs/routing#application-metadata-routes).
 
 ## Production notes

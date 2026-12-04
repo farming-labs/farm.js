@@ -298,6 +298,72 @@ export default function Page() { return <AddButton />; }`;
     }
   });
 
+  it("keeps a route's inference when a watched change cannot alter it", async () => {
+    const strategy = route(provider, page, {
+      "components/add.tsx": client(
+        `export function AddButton() { const [n, setN] = useState(0); return <button onClick={() => setN(n + 1)}>{n}</button>; }`,
+      ),
+      "styles.css": "a { color: red; }",
+    });
+    const src = path.join(root, `app-${count - 1}`, "src");
+    const listsAgain = (change: () => void) => {
+      expect(strategy()).toBe("interaction");
+      change();
+      const reads = vi.spyOn(fs, "readFileSync");
+      try {
+        expect(strategy()).toBe("interaction");
+        return reads.mock.calls.length > 0;
+      } finally {
+        reads.mockRestore();
+      }
+    };
+
+    // An update to a file no inference read, a stylesheet, keeps it.
+    expect(
+      listsAgain(() => invalidateFarmRouteRootInferences(path.join(src, "styles.css"), "update")),
+    ).toBe(false);
+    // An update to a file it read forgets it, even when the edit kept the file's mtime.
+    expect(
+      listsAgain(() =>
+        invalidateFarmRouteRootInferences(path.join(src, "components", "add.tsx"), "update"),
+      ),
+    ).toBe(true);
+    // The dev server's watcher passes each change on.
+    const { farmPlugin } = await import("../vite");
+    const plugin = farmPlugin({ root: path.dirname(src) }) as unknown as {
+      watchChange(id: string, change: { event: "create" | "update" | "delete" }): void;
+    };
+    expect(
+      listsAgain(() => plugin.watchChange(path.join(src, "styles.css"), { event: "update" })),
+    ).toBe(false);
+    expect(
+      listsAgain(() =>
+        plugin.watchChange(path.join(src, "components", "add.tsx"), { event: "update" }),
+      ),
+    ).toBe(true);
+    // A file added or removed, where an import may resolve now, forgets every inference.
+    expect(
+      listsAgain(() => invalidateFarmRouteRootInferences(path.join(src, "new.tsx"), "create")),
+    ).toBe(true);
+    expect(
+      listsAgain(() => invalidateFarmRouteRootInferences(path.join(src, "styles.css"), "delete")),
+    ).toBe(true);
+    // So does an update to a package manifest or an installed package's file: neither is stamped.
+    expect(
+      listsAgain(() =>
+        invalidateFarmRouteRootInferences(path.join(src, "..", "package.json"), "update"),
+      ),
+    ).toBe(true);
+    expect(
+      listsAgain(() =>
+        invalidateFarmRouteRootInferences(
+          path.join(src, "..", "node_modules", "ui", "index.js"),
+          "update",
+        ),
+      ),
+    ).toBe(true);
+  });
+
   it("keeps what a module declares", () => {
     const strategy = route(provider, page, {
       "components/add.tsx": client(`export const island = "load";

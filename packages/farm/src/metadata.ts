@@ -689,7 +689,8 @@ const DEFAULT_TWITTER_PLAYER_SIZE = { width: 1200, height: 630 };
  * The page's X Player Card entries: `twitter.players` when set, otherwise one that
  * plays the first `openGraph.videos` file in Farm's player page, since X ignores
  * og:video. Another card type or `players: []` opts out. Only same-origin videos
- * qualify, so the player page never plays a URL the app did not serve.
+ * qualify, so the player page never plays a URL the app did not serve. A same-origin
+ * `openGraph.url` becomes the page the player links back to.
  */
 function resolveTwitterPlayers(metadata: MetadataRecord, metadataBase?: string) {
   const twitter = isRecord(metadata.twitter) ? metadata.twitter : {};
@@ -710,6 +711,9 @@ function resolveTwitterPlayers(metadata: MetadataRecord, metadataBase?: string) 
   )[0];
   const poster = image && toSameOriginPath(image.url, metadataBase);
   if (poster) query.set("poster", poster);
+  const pageUrl = normalizeContent(metadata.openGraph.url);
+  const page = pageUrl && toSameOriginPath(pageUrl, metadataBase);
+  if (page) query.set("page", page);
   const size =
     video.width && video.height
       ? { width: video.width, height: video.height }

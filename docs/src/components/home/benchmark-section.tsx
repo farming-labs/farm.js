@@ -159,14 +159,14 @@ function getColumnRangeLabel(key: MetricKey) {
   return `${formatMetricValue(key, minimum)} → ${formatMetricValue(key, maximum)}`;
 }
 
-function ComparisonPanel({
+export function ComparisonPanel({
   description,
   icon: Icon,
   illustration,
   label,
   title,
 }: {
-  description: string;
+  description: ReactNode;
   icon: ComponentType<{
     "aria-hidden"?: boolean;
     className?: string;
@@ -605,17 +605,17 @@ function MetricStrip() {
           : getMetricMinimum(key) / farmValue;
 
         return (
-          <div key={key} className="bg-black px-5 py-4">
-            <p className="font-mono text-[8px] font-normal uppercase tracking-normal text-white/42">
+          <div key={key} className="bg-black px-5 py-5">
+            <p className="font-mono text-[10px] font-normal uppercase tracking-normal text-white/42">
               {label}
             </p>
-            <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <span className="font-mono text-sm font-medium tabular-nums tracking-normal text-white">
+            <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span className="font-mono text-lg font-medium tabular-nums tracking-normal text-white">
                 {formatMetricValue(key, farmValue)}
               </span>
               <span
                 className={
-                  "font-mono text-[8px] font-normal uppercase tracking-normal " +
+                  "font-mono text-[10px] font-normal uppercase tracking-normal " +
                   (isLead ? "text-white/56" : "text-white/34")
                 }
               >
@@ -648,7 +648,7 @@ export function BenchmarkSection() {
           label="Startup advantage"
           title={
             <AnimatedComparisonTitle
-              lead="Farm gets your first page running"
+              lead="Farm.js gets your first page running"
               metric="devFirstPageMs"
             />
           }
@@ -659,7 +659,9 @@ export function BenchmarkSection() {
             icon={TimerReset}
             illustration={<BuildFigure />}
             label="Production build"
-            title={<AnimatedComparisonTitle lead="Farm builds the same fixture" metric="buildMs" />}
+            title={
+              <AnimatedComparisonTitle lead="Farm.js builds the same fixture" metric="buildMs" />
+            }
           />
         </div>
         <div className="border-t border-white/12">
@@ -670,7 +672,7 @@ export function BenchmarkSection() {
             label="Production boot"
             title={
               <AnimatedComparisonTitle
-                lead="Farm's server is up and answering"
+                lead="Farm.js's server is up and answering"
                 metric="productionBootMs"
               />
             }
@@ -685,7 +687,7 @@ export function BenchmarkSection() {
             title={
               <AnimatedComparisonTitle
                 comparison="smaller than"
-                lead="Farm sends a lighter first page"
+                lead="Farm.js sends a lighter first page"
                 metric="responseBytes"
               />
             }

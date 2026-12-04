@@ -1,6 +1,9 @@
 import { resolveFarmAppClientEntry, resolveFarmClientPlugins } from "./client-plugin-build";
 import type { FarmPlugin } from "./plugin";
-import { resolveFarmServerComponentsMode } from "./server-components-mode";
+import {
+  readFarmServerComponentsConfig,
+  resolveFarmServerComponentsMode,
+} from "./server-components-mode";
 import type { FarmConfig } from "./types";
 
 interface FarmIslandsClientBootConfig {
@@ -25,7 +28,7 @@ export function canBootFarmIslandsClient(config: FarmIslandsClientBootConfig): b
       docs !== null &&
       (docs as { enabled?: boolean }).enabled !== false);
   return (
-    resolveFarmServerComponentsMode(config.experimental?.serverComponents) === "islands" &&
+    resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands" &&
     !docsEnabled &&
     resolveFarmClientPlugins(config.plugins, config.root).length === 0 &&
     !resolveFarmAppClientEntry(config.root, config.srcDir || "src")

@@ -154,9 +154,7 @@ Farm.js supports a powerful configuration system via `farm.config.ts`:
 import { defineConfig } from "@farm.js/core";
 
 export default defineConfig({
-  experimental: {
-    serverComponents: true,
-  },
+  serverComponents: true,
 
   // Routing
   async redirects() {
@@ -216,9 +214,7 @@ Required config:
 import { defineConfig } from "@farm.js/core";
 
 export default defineConfig({
-  experimental: {
-    serverComponents: true,
-  },
+  serverComponents: true,
 });
 ```
 

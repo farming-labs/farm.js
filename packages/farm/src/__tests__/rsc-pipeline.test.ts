@@ -133,8 +133,14 @@ describe("experimental.serverComponents from farm.config", () => {
 
     const plugins = config.plugins.flat(Infinity) as Array<{ name: string }>;
     const names = plugins.map((plugin) => plugin.name);
-    // The app's own Tailwind plugin is not added twice.
-    expect(names).toEqual(["app-plugin", "@tailwindcss/vite:scan", "rsc", "nitro"]);
+    // The app's own Tailwind plugin is not added twice; the package-import rewrite runs first.
+    expect(names).toEqual([
+      "farm:package-imports",
+      "app-plugin",
+      "@tailwindcss/vite:scan",
+      "rsc",
+      "nitro",
+    ]);
     const byName = Object.fromEntries(plugins.map((plugin) => [plugin.name, plugin]));
     expect(byName.rsc.options).toEqual({
       serverHandler: false,
@@ -340,6 +346,15 @@ describe("experimental.serverComponents from farm.config", () => {
         { root, command: "build", preset: "node-server" },
       ),
     ).rejects.toThrow("does not run `routeRules` yet");
+  });
+
+  it("hands the app's compress setting to the RSC pipeline", async () => {
+    const config = (await createFarmRscViteConfig(
+      { experimental: { serverComponents: { mode: "rsc" as const } }, compress: false },
+      { root: createApp(), command: "build", preset: "node-server" },
+    )) as Record<string, any>;
+    // The pipeline's config hook leaves the production server's responses uncompressed.
+    expect(config.compress).toBe(false);
   });
 
   it("hands config redirects(), rewrites() and headers() to the RSC pipeline", async () => {

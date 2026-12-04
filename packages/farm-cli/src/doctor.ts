@@ -5,6 +5,7 @@ import {
   generateFarmTypeArtifacts,
   getFarmSourceRoots,
   getFarmDocsRouteTypeEntries,
+  hasPolyroutePluginOption,
   inspectFarmServerComponents,
   loadConfig,
   resolveConfig,
@@ -872,7 +873,9 @@ async function collectGeneratedArtifactChecks(
       ],
       suppressLintOnLink: config.suppressLintOnLink,
       componentExtensions: config.renderer.componentExtensions,
+      renderer: config.renderer,
       i18nConfig: config.i18n,
+      polyroute: await hasPolyroutePluginOption(config.vite.plugins),
       check: true,
     });
     const stalePaths = [...new Set(result.stalePaths)]
@@ -1046,7 +1049,7 @@ const CORE_OG_IMPORT = /["']@farm\.js\/core\/og["']/;
 const CORE_IMAGE_IMPORT = /["']@farm\.js\/core\/image["']/;
 
 /**
- * `experimental.serverComponents: true` now runs the RSC pipeline. Report which way this app goes,
+ * `serverComponents: true` now runs the RSC pipeline. Report which way this app goes,
  * so the change is visible before an upgrade removes the fallback.
  */
 function collectServerComponentsChecks(
@@ -1071,7 +1074,7 @@ function collectServerComponentsChecks(
       status: "fail",
       code: "SERVER_COMPONENTS_PACKAGES_MISSING",
       title: "React Server Components packages are not installed",
-      message: `experimental.serverComponents: { mode: "rsc" } needs ${status.missingPackages.join(", ")}.`,
+      message: `serverComponents: { mode: "rsc" } needs ${status.missingPackages.join(", ")}.`,
       action: `Install them: ${FARM_RSC_INSTALL_HINT}`,
     });
     return;
@@ -1080,11 +1083,11 @@ function collectServerComponentsChecks(
     checks.push({
       status: "warn",
       code: "SERVER_COMPONENTS_FALLBACK",
-      title: "experimental.serverComponents runs without React Server Components",
+      title: "serverComponents runs without React Server Components",
       message: formatFarmRscFallbackMessage(status.missingPackages, status.blockingKeys),
       action:
         status.blockingKeys.length > 0
-          ? "Remove experimental.serverComponents, or move those features out of farm.config."
+          ? "Remove serverComponents (or experimental.serverComponents), or move those features out of farm.config."
           : `Run farm dev or farm build to install them, or ${FARM_RSC_INSTALL_HINT}.`,
     });
     return;
@@ -1095,7 +1098,8 @@ function collectServerComponentsChecks(
       code: "SERVER_COMPONENTS_BLOCKED",
       title: "React Server Components cannot start",
       message: formatFarmRscBlockingMessage(status.blockingKeys),
-      action: "Remove experimental.serverComponents, or move those features out of farm.config.",
+      action:
+        "Remove serverComponents (or experimental.serverComponents), or move those features out of farm.config.",
     });
     return;
   }

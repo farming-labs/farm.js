@@ -121,11 +121,63 @@ await safeFetch(endpoint.url, {
 - Reuse the message `id` when you retry, so the receiver can drop the repeat.
 - Send to user-supplied URLs with [`safeFetch`](/docs/safe-fetch), so an endpoint can't point at your private network.
 
-This package doesn't store endpoints, queue deliveries or retry them yet.
+## Managed webhooks
+
+Farm.js Infra can store incoming JSON events and retry delivery while your app is offline.
+Install the managed webhook SDK in the sending and receiving apps.
+
+```bash
+pnpm add @farm.js/webhook
+```
+
+In the Infra dashboard, open **Webhooks**, choose the project and environment, and click
+**New webhook**. Under **Who sends the events?**, choose **My own backend**, and set
+**Deliver events to** to your app's HTTPS route.
+
+Copy the webhook URL and send key to the sending backend. It can reuse one sender instance:
+
+```ts
+import { createWebhook } from "@farm.js/webhook/sender";
+
+const stock = createWebhook({ url: env.FARM_WEBHOOK_URL, sendKey: env.FARM_WEBHOOK_SEND_KEY });
+await stock.send({ sku: "blue-shirt", quantity: 12 }, { idempotencyKey: change.id });
+```
+
+Copy the delivery signing secret to the receiving app. Mount this integration in the
+app's `integrations` configuration:
+
+```ts
+import { webhooks } from "@farm.js/webhook";
+
+export const appIntegrations = {
+  webhooks: webhooks({
+    stock: {
+      path: "/api/hooks/stock",
+      secret: process.env.STOCK_SIGNING_SECRET,
+      async onEvent({ id, data }) {
+        await applyStockUpdateOnce(id, data);
+      },
+    },
+  }),
+};
+```
+
+The sender gets a receipt after Infra commits the event. The receiving app verifies the
+signature before running `onEvent`. In `applyStockUpdateOnce`, validate the payload and
+commit its delivery ID with the inventory update so a retry can safely repeat the call.
+For development, start the receiving app and run `farm preview --name stock`. Use the
+HTTPS URL printed by the CLI plus `/api/hooks/stock` for a separate development webhook.
+For production, use the app's stable HTTPS URL.
+
+For a service that signs its own events, such as GitHub, Stripe or a Standard Webhooks
+sender like Clerk, choose **A service** instead and paste the secret the service shows you
+into **Signing secret**. Infra checks the service's signature before keeping each event, then
+signs every delivery with the delivery signing secret, so the receiving app above stays the
+same. Point the service at the webhook URL.
 
 ## Secrets and rotation
 
-A secret that starts with `whsec_` is a Standard Webhooks secret: the rest is the base64 key. Any other string is used as its UTF-8 bytes, as Farm's Polar and Autumn integrations do.
+A secret that starts with `whsec_` is a Standard Webhooks secret: the rest is the base64 key. Any other string is used as its UTF-8 bytes, as Farm.js's Polar and Autumn integrations do.
 
 To rotate, pass both secrets. `verifyWebhook` accepts a signature made with either, and `signWebhook` signs with both, so receivers on either secret keep working:
 

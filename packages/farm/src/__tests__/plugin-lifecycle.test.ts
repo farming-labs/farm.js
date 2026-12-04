@@ -666,6 +666,7 @@ describe("plugin lifecycle hooks", () => {
       preset: "node-server",
       distDir: ".farm",
       outputDir: "/tmp/app/.farm/.output",
+      serverDir: "/tmp/app/.farm/.output/server",
     });
     await manager.runHookParallel("shutdown", { reason: "test" });
 

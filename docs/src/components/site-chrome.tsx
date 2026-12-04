@@ -17,7 +17,7 @@ import type { LucideIcon } from "lucide-react";
 import githubIconUrl from "simple-icons/icons/github.svg?url";
 import xIconUrl from "simple-icons/icons/x.svg?url";
 import farmingLabsLogoUrl from "../assets/farming-labs-logo-dark.svg?url";
-import { launchPost } from "../lib/blog";
+import { releasePreviewPost } from "../lib/blog";
 import { formatCount, NO_READING, useScrambledText, useSiteStats } from "./site-stats";
 
 // Matches .farm-nav-link, so the stars read as one more nav cell.
@@ -222,12 +222,12 @@ function BrandLockup() {
 export function AnnouncementBar() {
   return (
     <div className="farm-announcement flex min-h-7 flex-wrap items-center justify-center gap-x-2 border-b border-white/12 px-4 font-mono text-[10px] font-normal uppercase tracking-normal">
-      <span>Farm.js v0.1.0 is released</span>
+      <span>Farm.js 0.2 is out</span>
       <a
         className="inline-flex min-h-7 shrink-0 items-center text-white/80 underline decoration-white/40 underline-offset-2 hover:text-white hover:decoration-white active:text-white/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-        href={launchPost.href}
+        href={releasePreviewPost.href}
       >
-        Read the announcement
+        Read the post
       </a>
     </div>
   );
@@ -357,7 +357,7 @@ function FooterLinksGroup({ title, links }: { title: string; links: readonly Foo
                 </span>
                 <DirectionIcon
                   aria-hidden
-                  className="size-3 shrink-0 text-white/0 transition-[color,transform] duration-150 group-hover:translate-x-0.5 group-hover:text-white/56"
+                  className="size-3.5 shrink-0 text-white/0 transition-[color,transform] duration-150 group-hover:translate-x-0.5 group-hover:text-white/56"
                   strokeWidth={1.5}
                 />
               </a>
@@ -378,7 +378,7 @@ export function SiteFooter() {
             <BrandLockup />
           </div>
           <div className="px-4 py-4 md:min-h-[154px]">
-            <p className="max-w-[15rem] font-mono text-[9px] font-normal uppercase leading-5 !tracking-[0.04em] text-white/42">
+            <p className="max-w-[15rem] font-mono text-[10px] font-normal uppercase leading-5 !tracking-[0.04em] text-white/42">
               The framework for the web and agents
             </p>
           </div>

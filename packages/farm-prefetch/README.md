@@ -96,7 +96,7 @@ skipped:
 
 ## Limits
 
-- Server Components mode (`experimental.serverComponents: "rsc"`) has no
+- Server Components mode (`serverComponents: { mode: "rsc" }`) has no
   router prefetch, so the plugin stays off there.
 - Patterns match the path the browser requests. With a `basePath` or a
   locale prefix, include it: `/base/admin/[...rest]`, `/[locale]/admin/[...rest]`.

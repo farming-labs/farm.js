@@ -1,12 +1,12 @@
 ---
 title: "StyleX"
-description: "Use StyleX in Farm with extracted production CSS, pre-paint development styles, and HMR."
+description: "Use StyleX in Farm.js with extracted production CSS, pre-paint development styles, and HMR."
 section: "Plugin Ecosystem"
 ---
 
 # StyleX
 
-`@farm.js/stylex` connects [StyleX](https://stylexjs.com/) to Farm's development and production
+`@farm.js/stylex` connects [StyleX](https://stylexjs.com/) to Farm.js's development and production
 pipelines. The default setup is one config entry:
 
 ```bash
@@ -23,7 +23,7 @@ export default defineConfig({
 });
 ```
 
-Farm configures the compiler, puts the development stylesheet in the managed document before the
+Farm.js configures the compiler, puts the development stylesheet in the managed document before the
 page paints, connects CSS HMR, and extracts rules into the production CSS output. You do not need a
 Vite plugin entry, virtual-module declarations, a client setup hook, or a manually created StyleX
 stylesheet.
@@ -75,7 +75,7 @@ export default defineConfig({
 });
 ```
 
-Farm treats each listed dependency like application source: it excludes the package from Vite's
+Farm.js treats each listed dependency like application source: it excludes the package from Vite's
 dependency optimization and runs the StyleX compiler over its modules.
 
 Use package names only:
@@ -118,24 +118,25 @@ stylex({
 | `lightningcssOptions`       | Project Browserslist targets | Configure CSS prefixing and syntax lowering.                       |
 | `cssInjectionTarget`        | First production stylesheet  | Select an existing CSS asset that receives extracted StyleX rules. |
 
-Farm intentionally owns StyleX's `dev`, `devMode`, and `devPersistToDisk` options. This keeps the
+Farm.js intentionally owns StyleX's `dev`, `devMode`, and `devPersistToDisk` options. This keeps the
 compiler mode aligned with `farm dev` and `farm build` and ensures the development stylesheet and
 HMR runtime are either enabled together or omitted together.
 
 ## Behavior
 
 - StyleX registers as a Vite pre-transform and compiles supported JavaScript, TypeScript, JSX,
-  TSX, and Svelte modules reached by Farm's route, server, and client graphs.
-- Rules found while Farm evaluates server-rendered routes are included in the browser-linked
+  TSX, and Svelte modules reached by Farm.js's route, server, and client graphs.
+- Rules found while Farm.js evaluates server-rendered routes are included in the browser-linked
   production stylesheet, including styles owned by server components.
-- Development CSS is served from a same-origin virtual endpoint and is injected into Farm's
-  managed `<head>` before the document reaches the browser.
-- Production rules are lowered using the project's Browserslist targets and appended to Farm's
+- Development CSS is served from a same-origin virtual endpoint and is injected into Farm.js's
+  managed `<head>` before the document reaches the browser. HTML comments can contain example tags
+  without affecting stylesheet or HMR script placement.
+- Production rules are lowered using the project's Browserslist targets and appended to Farm.js's
   emitted stylesheet. If the application has no other CSS, StyleX emits a fallback stylesheet.
 - Enabling the plugin adds compiler work only to modules importing a configured StyleX source.
 - Configure one `stylex()` instance. Put every external package and compiler option in that one
   call.
 
 Because the development stylesheet must be present in the managed document before paint, the
-plugin uses Farm's final HTML transform during development. This buffers streamed development HTML;
+plugin uses Farm.js's final HTML transform during development. This buffers streamed development HTML;
 production streaming is unchanged.

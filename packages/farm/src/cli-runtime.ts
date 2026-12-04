@@ -14,10 +14,12 @@ export {
   resolveDeployOutputPath,
 } from "./config";
 export { getFarmSourceRoots } from "./layers";
+export { resolveFarmComponentExtensions } from "./renderer";
 export { resolveRouteRenderingConfig } from "./ssg";
 export { getFarmPresetRuntime } from "./deployment";
 export { getFarmDocsRouteTypeEntries } from "./docs/handler";
 export { generateFarmTypeArtifacts } from "./type-artifacts";
+export { hasPolyroutePluginOption } from "./api/route-files";
 export { findSchemaTableOwners, migrateSchemaTables } from "./schema-tables";
 export {
   collectSchemaModels,

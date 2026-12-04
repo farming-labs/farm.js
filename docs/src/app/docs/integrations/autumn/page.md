@@ -1,6 +1,6 @@
 ---
 title: "Autumn Integration"
-description: "Add subscription and usage billing with Autumn while keeping Farm's integration and database APIs stable."
+description: "Add subscription and usage billing with Autumn while keeping Farm.js's integration and database APIs stable."
 section: "Integrations"
 ---
 
@@ -38,13 +38,13 @@ export const integrations = {
 
 `AUTUMN_WEBHOOK_SECRET` is read from the environment when webhook routes are configured. Use the
 endpoint's signing secret exactly as Autumn provides it, including the `whsec_` prefix. Autumn
-delivers webhooks through Svix, and the prefix tells Farm to decode the key the way Svix signed it.
+delivers webhooks through Svix, and the prefix tells Farm.js to decode the key the way Svix signed it.
 
 ## Choose SDK ownership
 
-### Let Farm construct Autumn
+### Let Farm.js construct Autumn
 
-The config-first example is the default path. When `instance` is omitted, Farm creates the Autumn
+The config-first example is the default path. When `instance` is omitted, Farm.js creates the Autumn
 SDK from `secretKey` (or `AUTUMN_SECRET_KEY`) and the optional `serverURL` option.
 
 ### Provide an application-owned instance
@@ -82,7 +82,7 @@ const checkout = await api.billing.checkout.post({
 ```
 
 The Autumn customer always comes from `billing.resolveOwner`; a request body cannot choose it.
-Billing state lives in Autumn: the routes read it through the Autumn API, and Farm stores no billing
+Billing state lives in Autumn: the routes read it through the Autumn API, and Farm.js stores no billing
 records of its own.
 
 ## What Autumn adds
@@ -132,7 +132,7 @@ Checkout and portal return paths must be same-origin, root-relative application 
 
 ## Owner and entitlements
 
-Autumn needs a billing owner when it checks or attaches customer state. Use the owner resolver to connect Farm auth/session data with Autumn customers.
+Autumn needs a billing owner when it checks or attaches customer state. Use the owner resolver to connect Farm.js auth/session data with Autumn customers.
 
 ```ts
 autumn({
@@ -153,7 +153,7 @@ autumn({
 });
 ```
 
-Farm names the owner's Autumn customer `<kind>_<id>` when the id only uses letters, digits, `_`,
+Farm.js names the owner's Autumn customer `<kind>_<id>` when the id only uses letters, digits, `_`,
 and `-` (and does not start or end with `-`), such as the random ids auth providers issue. Any other
 id, such as an email or a non-ASCII handle, is encoded as `<kind>_-<base64url of the id>` so no two
 owners share a customer. Return your own id from `billing.resolveExternalCustomerId(owner)` to
@@ -168,7 +168,7 @@ Autumn customers. To keep the existing ones while you move them, return
 ## Production notes
 
 - Set `AUTUMN_SECRET_KEY`, `AUTUMN_WEBHOOK_SECRET`, and `APP_BASE_URL`.
-- Keep Farm product IDs separate from provider IDs when you want a stable app contract.
+- Keep Farm.js product IDs separate from provider IDs when you want a stable app contract.
 - Use `check` before expensive operations and `reportUsage` after successful work.
 - `reportUsage` adds to Autumn's stored usage with `track`, so parallel reports all count. When a
   meter `guard` sets a hard cap, a report that pushes usage past it is taken back out and answered

@@ -1,4 +1,6 @@
+import { normalizeFarmServerComponentsConfig } from "./server-components-mode";
 import { hasManagedMountSchema } from "./storage/mount-schema";
+import { logger } from "./utils";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, unlink } from "node:fs/promises";
 import { createRequire, isBuiltin } from "node:module";
@@ -167,7 +169,11 @@ export async function resolveFarmLayers<TConfig extends Record<string, any>>(
 
   let mergedConfig: Record<string, any> = {};
   for (const layer of loadedLayers) {
-    mergedConfig = mergeFarmLayerConfig(mergedConfig, getLayerDefaults(layer.config));
+    // A layer's deprecated `experimental.serverComponents` moves up before merging, like the app's.
+    const config = normalizeFarmServerComponentsConfig(layer.config, (message) =>
+      logger.warn(message),
+    );
+    mergedConfig = mergeFarmLayerConfig(mergedConfig, getLayerDefaults(config));
   }
   mergedConfig = mergeFarmLayerConfig(mergedConfig, projectConfig);
 

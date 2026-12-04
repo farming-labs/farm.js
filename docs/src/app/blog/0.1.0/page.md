@@ -3,6 +3,8 @@ title: "Farm.js v0.1.0: Stable, Integrated, and Agent-Native"
 description: "Our first stable release. Built for apps and agents."
 ---
 
+export const dynamic = "force-static";
+
 # Farm.js v0.1.0: Stable, Integrated, and Agent-Native
 
 KinfeMichael Tariku · Oct 2026
@@ -73,11 +75,11 @@ The broader catalog covers **18 provider options across 17 dedicated packages**.
 - **API keys · 1:** Unkey.
 - **AI and agents · 3:** AI SDK chat routes, Cloudflare Agents, and Eve.
 
-Farm's built-in auth, UI registries, ORM support, and integration-authoring utilities are additional capabilities, not extra entries in that provider count.
+Farm.js's built-in auth, UI registries, ORM support, and integration-authoring utilities are additional capabilities, not extra entries in that provider count.
 
 ### Bring your SDK, keep typed callers
 
-Your app can own the provider SDK. Configure the real Stripe client yourself, then pass that instance to Farm.js. You keep control of SDK options such as retries; Farm adds the integration's routes, webhooks, and typed callers around it.
+Your app can own the provider SDK. Configure the real Stripe client yourself, then pass that instance to Farm.js. You keep control of SDK options such as retries; Farm.js adds the integration's routes, webhooks, and typed callers around it.
 
 ```ts
 // src/lib/integrations.ts — server-only
@@ -105,7 +107,7 @@ export const integrations = {
 export type AppIntegrations = typeof integrations;
 ```
 
-`stripeClient` is the vendor's `Stripe` object, not a second Farm wrapper. The adapter uses the supplied `instance` instead of constructing another SDK client. Set your secret key and an existing Stripe price ID on the server; set `STRIPE_WEBHOOK_SECRET` to verify incoming webhook events. The SDK instance and credentials never belong in browser code.
+`stripeClient` is the vendor's `Stripe` object, not a second Farm.js wrapper. The adapter uses the supplied `instance` instead of constructing another SDK client. Set your secret key and an existing Stripe price ID on the server; set `STRIPE_WEBHOOK_SECRET` to verify incoming webhook events. The SDK instance and credentials never belong in browser code.
 
 Register the integration in `farm.config.ts`, then use typed callers to reach it. `billing` is the name you chose, not a hard-coded service name. The [caller guide](https://farmjs.dev/docs/api-client#integration-callers) covers the shared `createApiClients` setup and integration-only callers. Client modules import the registry's **type**, never its runtime value or credentials.
 
@@ -132,10 +134,10 @@ There are **15 documented official plugins** in this release snapshot, including
 - **PWA** generates a route-aware service worker for offline navigation and safe updates.
 - **Sync** and the local-first patterns add instant cached reads, optimistic writes, and reconnect recovery on top of the API you already have.
 - **Scripts** and **Partytown** load third-party SDKs with typed handles and consent, or move them off the main thread.
-- **Sentry** reports errors and traces with Farm's route and event context.
+- **Sentry** reports errors and traces with Farm.js's route and event context.
 - **StyleX**, **MSW**, **WebAssembly**, **federation**, and **WebMCP** cover styling, mocking, Wasm, independently deployed modules, and browser agent tools.
 
-We count MCP separately: applications compose API endpoints and standalone tools through `mcp` in Farm config, or opt endpoints in with route-owned metadata. There is no plugin to register manually. OpenTelemetry instrumentation (`@farm.js/otel`), Redis cache adapters, and preview tooling are also available separately. These counts describe the release source, not 15 stable npm releases. Most plugins remain beta; MCP, WebMCP, federation, and WebAssembly are experimental. The stable framework plugin API does not make every plugin stable.
+We count MCP separately: applications compose API endpoints and standalone tools through `mcp` in Farm.js config, or opt endpoints in with route-owned metadata. There is no plugin to register manually. OpenTelemetry instrumentation (`@farm.js/otel`), Redis cache adapters, and preview tooling are also available separately. These counts describe the release source, not 15 stable npm releases. Most plugins remain beta; MCP, WebMCP, federation, and WebAssembly are experimental. The stable framework plugin API does not make every plugin stable.
 
 Plugins change how the framework builds, renders, or handles requests; integrations connect a service to your app. Both have public authoring APIs. The [plugin authoring guide](https://farmjs.dev/docs/plugins/create-plugin) is the starting point for your own build tooling, diagnostics, or runtime policies.
 
@@ -145,7 +147,7 @@ Plugins change how the framework builds, renders, or handles requests; integrati
 
 **`@farm.js/content`** gives blogs, changelogs, and documentation a typed publishing pipeline without a separate content configuration file. Markdown and MDX frontmatter—or complete JSON and YAML documents—go through your schema before the app uses them. It is a content plugin, not a hosted CMS, and remains independently versioned in beta.
 
-Define collections in `farm.config.ts`, validate metadata with Zod or another Standard Schema validator, and read them from server code with `getCollection()`. Farm generates the types, including computed fields such as reading time. Invalid content fails validation with a useful error.
+Define collections in `farm.config.ts`, validate metadata with Zod or another Standard Schema validator, and read them from server code with `getCollection()`. Farm.js generates the types, including computed fields such as reading time. Invalid content fails validation with a useful error.
 
 Local edits are watched in development; production serves a validated, bundled snapshot. Entries keep their Markdown body separate from typed metadata, so your app controls rendering. Managed assets get content-hashed URLs, and images include dimensions.
 
@@ -165,7 +167,7 @@ Already have a CMS? A `remote()` source can feed the same pipeline from an API o
 - `farm explain /some/path` tells you which route handles a URL and where it runs.
 - `farm preview` gives your local app a public URL for webhooks, OAuth callbacks, and testing on a phone.
 - `farm migrate next` and `farm migrate tanstack` move an existing Next.js App Router or TanStack Start project over. Nuxt and SvelteKit have migration guides.
-- `farm upgrade --latest` updates each Farm package to its latest published version, preserving independently versioned renderer and plugin releases.
+- `farm upgrade --latest` updates each Farm.js package to its latest published version, preserving independently versioned renderer and plugin releases.
 
 <BlogFigure kind="preview" caption="farm preview gives localhost a public URL for phones, teammates, and webhooks" />
 
@@ -232,9 +234,9 @@ A component owns the tool while it is mounted and removes it when the route unmo
 
 <BlogFigure kind="webmcp-code" caption="The component registers the tool; the browser's agent calls it and the page shows active projects" />
 
-Registration returns cleanup; Farm's browser adapter handles navigation and HMR. The schema describes inputs to the agent, while validation checks them before execution. Server authorization is still required.
+Registration returns cleanup; Farm.js's browser adapter handles navigation and HMR. The schema describes inputs to the agent, while validation checks them before execution. Server authorization is still required.
 
-WebMCP remains an experimental [Community Group draft](https://webmachinelearning.github.io/webmcp/), not a W3C Standard. Unsupported browsers keep running the app normally without the tool surface. Check [Chrome's current setup instructions](https://developer.chrome.com/docs/ai/webmcp) for local testing or the origin trial, and the [Farm WebMCP guide](https://farmjs.dev/docs/plugins/webmcp) for lifecycle and security details. Tools that spend money, publish, or delete data still need the application's authorization and confirmation flow.
+WebMCP remains an experimental [Community Group draft](https://webmachinelearning.github.io/webmcp/), not a W3C Standard. Unsupported browsers keep running the app normally without the tool surface. Check [Chrome's current setup instructions](https://developer.chrome.com/docs/ai/webmcp) for local testing or the origin trial, and the [Farm.js WebMCP guide](https://farmjs.dev/docs/plugins/webmcp) for lifecycle and security details. Tools that spend money, publish, or delete data still need the application's authorization and confirmation flow.
 
 <span id="bring-your-agent-framework" className="blog-heading-anchor" />
 
@@ -268,15 +270,15 @@ Same-origin routing is not authentication. Protect agent HTTP and WebSocket entr
 
 <span id="built-with-farm-viby" className="blog-heading-anchor" />
 
-## Built with Farm: Viby
+## Built with Farm.js: Viby
 
 We are also building with this foundation ourselves. [Viby](https://viby-app.farming-labs.dev) is a conversation-first software builder built on Farm.js and powered by [Viby SDK](https://viby.farming-labs.dev). Start with a prompt, reference files, or an existing repository, then inspect the generated source, iterate in the conversation, and preview the result in an isolated sandbox.
 
 **Viby SDK is the infrastructure behind the experience.** `@viby/sdk` is an open-source, framework-agnostic TypeScript SDK for building persistent, skill-guided vibe coding products. It handles durable chats, generation attempts and events, immutable source versions, workspace tools, and optional sandbox previews. Your application owns its interface, authentication, model credentials, and infrastructure.
 
-**The Viby app shows how those pieces come together.** The demo itself runs on Farm.js, and its generated projects start from a Farm.js baseline. Farm and design-engineering skills guide the generation; source versions let you keep iterating from the last result. You can inspect and edit files, preview the app, download the source, or use the repository and deployment integrations.
+**The Viby app shows how those pieces come together.** The demo itself runs on Farm.js, and its generated projects start from a Farm.js baseline. Farm.js and design-engineering skills guide the generation; source versions let you keep iterating from the last result. You can inspect and edit files, preview the app, download the source, or use the repository and deployment integrations.
 
-The SDK is not tied to Farm.js. Farm is one supported framework, and the app is a concrete example of the kind of product you can build on top of it: your product experience, with the generation and workspace infrastructure supplied by Viby.
+The SDK is not tied to Farm.js. Farm.js is one supported framework, and the app is a concrete example of the kind of product you can build on top of it: your product experience, with the generation and workspace infrastructure supplied by Viby.
 
 [Explore the SDK](https://viby.farming-labs.dev) · [Try the Viby demo](https://viby-app.farming-labs.dev) · [Read the source](https://github.com/farming-labs/viby-sdk)
 

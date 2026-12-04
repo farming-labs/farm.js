@@ -11,9 +11,7 @@ const post = z.object({
 });
 
 export default defineConfig({
-  experimental: {
-    serverComponents: true,
-  },
+  serverComponents: true,
   plugins: [
     content({
       collections: {

@@ -9,6 +9,12 @@ export interface FarmProductionLifecycleOptions {
 }
 
 export interface FarmResponseCompletionContext {
+  /**
+   * The request being answered. Without an `onResponseFinished` hook, completion is read from
+   * the response body, so this tells a body no server will read (HEAD) or send (the client
+   * disconnected) from one still on its way.
+   */
+  request?: Request;
   onResponseFinished?: (callback: () => void) => void;
 }
 
@@ -118,11 +124,16 @@ export function createFarmProductionLifecycle(
     if (closePromise) return closePromise;
     beginDrain(reason);
     closePromise = Promise.race([
-      Promise.resolve(startPromise).catch(() => {
-        // Startup may have partially initialized resources. The close hook
-        // still owns their cleanup, while the original start caller keeps the
-        // startup failure.
-      }),
+      Promise.resolve(startPromise)
+        .catch(() => {
+          // Startup may have partially initialized resources. The close hook
+          // still owns their cleanup, while the original start caller keeps the
+          // startup failure.
+        })
+        // An admitted handler can outlive its connection: one whose client
+        // disconnected keeps running after the server has closed. It still uses
+        // the runtime, so cleanup waits for it, up to the graceful timeout.
+        .then(() => waitForIdle()),
       forcedCloseWait,
     ]).then(() => closeResources(reason));
     return closePromise;
@@ -189,7 +200,7 @@ export function createFarmProductionLifecycle(
 
     try {
       const response = await handler();
-      return trackResponseCompletion(response, finish, context.onResponseFinished);
+      return trackResponseCompletion(response, finish, context);
     } catch (error) {
       finish();
       throw error;
@@ -252,7 +263,7 @@ function createFailedResponse(): Response {
 function trackResponseCompletion(
   response: Response,
   finish: () => void,
-  onResponseFinished?: (callback: () => void) => void,
+  { request, onResponseFinished }: FarmResponseCompletionContext,
 ): Response {
   if (onResponseFinished) {
     try {
@@ -263,11 +274,22 @@ function trackResponseCompletion(
     }
   }
 
-  if (!response.body || response.bodyUsed || response.body.locked) {
+  // A server never reads the body of a HEAD response or of an upgrade, and never sends one
+  // to a client that disconnected (Bun neither reads nor cancels it), so a wrapped body
+  // would keep the request counted forever.
+  const signal = request?.signal;
+  if (
+    request?.method === "HEAD" ||
+    signal?.aborted ||
+    response.status < 200 ||
+    response.status > 599 ||
+    !response.body ||
+    response.bodyUsed ||
+    response.body.locked
+  ) {
     finish();
     return response;
   }
-
   const reader = response.body.getReader();
   let released = false;
   const releaseReader = () => {
@@ -275,30 +297,54 @@ function trackResponseCompletion(
     released = true;
     reader.releaseLock();
   };
+  // A disconnect after the handler returned ends the response too. Bun neither reads nor
+  // cancels the body then, so cancel its source here: the producer stops instead of idling.
+  const onAbort = () => {
+    reader
+      .cancel(signal?.reason)
+      .catch(() => {
+        // The body source's own cancellation failure has no one left to report to.
+      })
+      // cancel() keeps the lock; release it once the cancelled stream has closed.
+      .finally(releaseReader);
+    settle();
+  };
+  const settle = () => {
+    signal?.removeEventListener("abort", onAbort);
+    finish();
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
+      if (released) {
+        // The client disconnected and the source was cancelled: end the body cleanly.
+        controller.close();
+        return;
+      }
       try {
         const result = await reader.read();
         if (result.done) {
           releaseReader();
-          finish();
+          settle();
           controller.close();
           return;
         }
         controller.enqueue(result.value);
       } catch (error) {
         releaseReader();
-        finish();
+        settle();
         controller.error(error);
       }
     },
     cancel(reason) {
+      // A disconnect already cancelled and released the source.
+      if (released) return;
       try {
         // Cancellation closes the response now; producer cleanup may finish later.
         return reader.cancel(reason);
       } finally {
         releaseReader();
-        finish();
+        settle();
       }
     },
   });

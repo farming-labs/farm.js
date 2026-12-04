@@ -78,6 +78,9 @@ React and Preact routes use `.tsx`/`.jsx`, Solid uses `.tsx`/`.jsx`, Vue uses `.
 uses `.svelte`. Do not mix renderer component formats in one route tree. Use renderer-native client
 bindings from `@farm.js/solid/bindings`, `@farm.js/vue/bindings`, or
 `@farm.js/svelte/bindings`; keep APIs, middleware, secrets, storage, and deployment renderer-neutral.
+Shared client state uses `createStore` from `@farm.js/core/renderer-client`, bound with `useStore`
+(Solid, Vue) or `createReadable` (Svelte); React and Preact import it from `@farm.js/core/client`,
+which adds `store.use()`.
 
 Upgrade every published Farm package together:
 
@@ -98,9 +101,7 @@ import { defineConfig } from "@farm.js/core";
 import { appIntegrations } from "./src/lib/integrations.ts";
 
 export default defineConfig({
-  experimental: {
-    serverComponents: true,
-  },
+  serverComponents: true,
   integrations: appIntegrations,
 });
 ```
@@ -111,7 +112,7 @@ Common config fields:
 - `srcDir`: app source directory; omit it to use the default `src`
 - `renderer`: React by default or a Preact, Solid, Vue, or Svelte adapter
 - `api`: typed browser API origin and base path
-- `experimental.serverComponents`: enables server component behavior
+- `serverComponents`: server components, `true` for islands or `{ mode: "rsc" }` for React's Flight pipeline (`experimental.serverComponents` is the deprecated spelling)
 - `integrations`: provider integrations object
 - `auth`: built-in email/password auth and sessions
 - `mcp`: authenticated MCP transport for opted-in typed API routes
@@ -124,7 +125,7 @@ Common config fields:
 - `cron`: named portable UTC schedules mapped to GET API routes
 - `docs`, `md`, `mdx`: docs runtime, markdown mirrors, and MDX components
 - `deploy`: first-class target, Nitro preset, and output
-- `desktop`: native desktop app for `farm dev|build --desktop` (`name`, `id`, `icon`, `window`, `shell`; install `@farm.js/desktop electrobun`);
+- `desktop`: native desktop app for `farm dev|build --desktop` (`name`, `id`, `icon`, `window`, `permissions`, `shell`; install `@farm.js/desktop electrobun`);
   use `platform()` and `appDataDir()` from `@farm.js/core/platform` for platform-specific server code
 - `mobile`: preview (`name`, `id`, `server`, `tabs`, `routes` with `presentation`, `native` with
   `engine`, `auto`, `routes` tiers, `islands`, `prefetch`, `budgets`); a route is native with
@@ -418,7 +419,8 @@ farm add integration stripe --ui
 farm add integration jobs-trigger
 ```
 
-Current integration families include AI, Stripe, Autumn, Polar, Resend, Trigger.dev, Inngest,
+Current integration families include AI, Stripe, Autumn, Polar, email (`smtp()` from
+`@farm.js/email/smtp` for any provider, or `resend()`), Trigger.dev, Inngest,
 Unkey, Cloudflare agents, Eve, Auth0, Auth.js, Better Auth, Clerk, Supabase, WorkOS, Convex
 (`@farm.js/convex`, installed with `pnpm add`, not `farm add`), custom integrations, UI
 registries, and ORM-backed data. Auth, billing or email that runs inside Convex is detected from
@@ -469,9 +471,9 @@ const appStore = getStorage("app");
 await appStore.setItem("settings", { theme: "light" });
 ```
 
-Use `farmStorage()` for a Farm-hosted mount with key-value and SQL access. Use `farmStorage({ namespace: "drafts" })` to keep the hosted resource name when renaming the mount.
+Use `farmStorage({ type: "kv" })` for a Farm-hosted key-value mount read with `getStorage(name)`, and `farmStorage({ type: "sql", schema })` for a hosted SQL mount read with `getDatabase(name)`. A mount holds one kind: the other API throws. `farmStorage()` without `type` is deprecated. Use `farmStorage({ type: "sql", namespace: "drafts" })` to keep the hosted resource name when renaming the mount. `@farm.js/core` includes the hosted client, so do not add `@libsql/client` for a Farm-hosted mount; only the self-hosted `libsql` drivers need it.
 
-Named provider helpers opt into the same Farm-hosted SQLite service with `managed: true`, for example `postgresStorage({ managed: true })` and `redisStorage({ managed: true })`. Pass a Farming Labs ORM schema once, e.g. `farmStorage({ schema })`. In a server handler, `await getDatabase(name)` returns its typed models and `await getDatabase(name, { raw: true })` returns its SQL client. The hosted service provides SQLite SQL and Farm KV. Omit the flag to use the native driver and its connection options.
+Named provider helpers opt into the same Farm-hosted SQLite service with `managed: true`, and the driver decides the kind: database drivers such as `postgresStorage({ managed: true })` make SQL mounts, and other drivers such as `redisStorage({ managed: true })` make key-value mounts. Pass a Farming Labs ORM schema once to a SQL mount, e.g. `farmStorage({ type: "sql", schema })`. In a server handler, `await getDatabase(name)` returns its typed models and `await getDatabase(name, { raw: true })` returns its SQL client. The hosted service provides SQLite SQL or Farm KV, one per mount. Omit the flag to use the native driver and its connection options. Run `farm storage apply` to update the project dashboard with each namespace’s declared mount names and drivers.
 
 ## Cron Spec
 
@@ -581,6 +583,9 @@ A static page any middleware guards renders on request. On Vercel, a middleware 
 `export const config = { runtime: "edge" }` runs in front of the pages it guards, so they prerender;
 it may import only web APIs and the Edge runtime's Node modules (`async_hooks`, `events`, `buffer`,
 `assert`, `util`), and the build stops on any other Node import.
+
+Use `farm agent commands --json` to discover the installed CLI's built-in commands before
+choosing flags. For example, look up `["doctor"]` in `commands[].path` for its options.
 
 Current diagnostic and migration commands include:
 

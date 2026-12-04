@@ -1,28 +1,71 @@
-import { readFileSync, existsSync, readdirSync, mkdirSync } from "fs";
+import { readFileSync, existsSync, readdirSync, mkdirSync, statSync } from "fs";
 import { createRequire } from "module";
-import { join, relative, dirname, extname } from "path";
+import { basename, join, relative, dirname, extname } from "path";
 import { initSync, parse } from "es-module-lexer";
 import { writeFileIfChanged } from "./write-file-if-changed";
 import { registerAPIRouteShape } from "./api/route-shape";
-import { isFarmAPIRouteFileName } from "./api/route-files";
+import {
+  getPolyrouteRouteDeclarationFileName,
+  isFarmAPIRouteFileName,
+  isPolyrouteRouteFileName,
+} from "./api/route-files";
 
 let moduleLexerInitialized = false;
 
+const HTTP_METHODS = ["GET", "HEAD", "QUERY", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"];
+
 type JSXRouteLang = "jsx" | "tsx";
 const JSX_ROUTE_LANGS: Record<string, JSXRouteLang> = { ".jsx": "jsx", ".tsx": "tsx" };
-let oxcTransformSync: (typeof import("rolldown/utils"))["transformSync"] | undefined;
+let oxcUtils: typeof import("rolldown/utils") | undefined;
 
-// Required on the first JSX route rather than imported, so loading core never
-// loads the native transformer until a route needs it.
+// Required on the first route that needs it rather than imported, so loading
+// core never loads the native transformer until then.
+function loadOxcUtils(): typeof import("rolldown/utils") {
+  return (oxcUtils ??= createRequire(typeof __filename === "string" ? __filename : import.meta.url)(
+    "rolldown/utils",
+  ) as typeof import("rolldown/utils"));
+}
+
 function transformJSXRoute(content: string, lang: JSXRouteLang, filePath: string): string {
-  oxcTransformSync ??= (
-    createRequire(typeof __filename === "string" ? __filename : import.meta.url)(
-      "rolldown/utils",
-    ) as typeof import("rolldown/utils")
-  ).transformSync;
-  const result = oxcTransformSync(filePath, content, { lang, sourceType: "module" });
+  const result = loadOxcUtils().transformSync(filePath, content, { lang, sourceType: "module" });
   if (result.errors.length > 0) throw result.errors[0];
   return result.code;
+}
+
+/**
+ * The HTTP methods a Rust, Go, or Python route's `route.d.<ext>.ts` declares as
+ * values. Ambient (`declare`) exports count; type aliases and interfaces do not,
+ * since the client reads each method with `typeof`.
+ */
+function extractDeclaredMethods(content: string, filePath: string): string[] {
+  const { program, errors } = loadOxcUtils().parseSync(filePath, content, { lang: "dts" });
+  if (errors.length > 0) throw new Error(`${filePath}: ${errors[0].message}`);
+  const names = new Set<string>();
+  for (const statement of program.body) {
+    if (statement.type !== "ExportNamedDeclaration") continue;
+    const declaration = statement.declaration;
+    if (declaration?.type === "VariableDeclaration") {
+      for (const declarator of declaration.declarations) {
+        if (declarator.id.type === "Identifier") names.add(declarator.id.name);
+      }
+    } else if (
+      (declaration?.type === "FunctionDeclaration" || declaration?.type === "TSDeclareFunction") &&
+      declaration.id
+    ) {
+      names.add(declaration.id.name);
+    } else if (!declaration && statement.exportKind !== "type") {
+      for (const specifier of statement.specifiers) {
+        if (specifier.exportKind === "type") continue;
+        const exported = specifier.exported;
+        names.add(exported.type === "Literal" ? String(exported.value) : exported.name);
+      }
+    }
+  }
+  return HTTP_METHODS.filter((method) => names.has(method));
+}
+
+function isFile(filePath: string): boolean {
+  return statSync(filePath, { throwIfNoEntry: false })?.isFile() === true;
 }
 
 const API_CLIENT_METHOD_SEGMENTS = new Set([
@@ -41,13 +84,25 @@ export interface APIRouteInfo {
   methods: string[];
   filePath: string;
   relativePath: string;
+  /**
+   * The `route.d.<ext>.ts` file that types a Rust, Go, or Python route. Without one,
+   * every method the route module exports is typed as an untyped endpoint.
+   */
+  declaration?: { filePath: string; relativePath: string };
+}
+
+export interface APITypeGeneratorOptions {
+  /** Include the Rust, Go, and Python routes Polyroute serves. */
+  polyroute?: boolean;
 }
 
 export class APITypeGenerator {
   private appDirs: string[];
+  private polyroute: boolean;
 
-  constructor(appDir: string | readonly string[]) {
+  constructor(appDir: string | readonly string[], options: APITypeGeneratorOptions = {}) {
     this.appDirs = Array.isArray(appDir) ? [...appDir] : [appDir as string];
+    this.polyroute = options.polyroute === true;
   }
 
   /**
@@ -104,7 +159,7 @@ export class APITypeGenerator {
       if (item.isDirectory()) {
         const newBasePath = basePath ? `${basePath}/${item.name}` : item.name;
         this.scanDirectory(fullPath, appDir, routes, newBasePath);
-      } else if (isFarmAPIRouteFileName(item.name)) {
+      } else if (isFarmAPIRouteFileName(item.name, this.polyroute)) {
         const routeInfo = this.extractRouteInfo(fullPath, appDir, basePath);
         if (routeInfo) {
           routes.push(routeInfo);
@@ -118,6 +173,41 @@ export class APITypeGenerator {
     appDir: string,
     basePath: string,
   ): APIRouteInfo | null {
+    const relativePath = relative(appDir, filePath);
+    const apiPath = basePath ? `/api/${basePath}` : "/api";
+    const fileName = basename(filePath);
+    if (isPolyrouteRouteFileName(fileName)) {
+      // A Polyroute module exports every method and the route answers the ones it
+      // handles, so only a declaration file can narrow the methods or type them.
+      const declarationPath = join(
+        dirname(filePath),
+        getPolyrouteRouteDeclarationFileName(fileName),
+      );
+      if (!isFile(declarationPath)) {
+        return { path: apiPath, methods: [...HTTP_METHODS], filePath, relativePath };
+      }
+      try {
+        const methods = extractDeclaredMethods(
+          readFileSync(declarationPath, "utf-8"),
+          declarationPath,
+        );
+        if (methods.length === 0) return null;
+        return {
+          path: apiPath,
+          methods,
+          filePath,
+          relativePath,
+          declaration: {
+            filePath: declarationPath,
+            relativePath: relative(appDir, declarationPath),
+          },
+        };
+      } catch (error) {
+        console.warn(`Failed to read route declaration ${declarationPath}:`, error);
+        return null;
+      }
+    }
+
     try {
       const content = readFileSync(filePath, "utf-8");
       const methods = this.extractExportedMethods(content, filePath);
@@ -125,9 +215,6 @@ export class APITypeGenerator {
       if (methods.length === 0) {
         return null;
       }
-
-      const relativePath = relative(appDir, filePath);
-      const apiPath = basePath ? `/api/${basePath}` : "/api";
 
       return {
         path: apiPath,
@@ -146,7 +233,7 @@ export class APITypeGenerator {
       initSync();
       moduleLexerInitialized = true;
     }
-    const httpMethods = ["GET", "HEAD", "QUERY", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"];
+    const httpMethods = HTTP_METHODS;
     // es-module-lexer cannot read JSX, so compile route.tsx/route.jsx first. The
     // output is only lexed for export names, and type-only exports are erased.
     const lang = JSX_ROUTE_LANGS[extname(filePath)];
@@ -201,9 +288,10 @@ export class APITypeGenerator {
     } = {},
   ): string {
     const imports: string[] = [];
+    const coreAPITypes: string[] = [];
     const pluginTypes: string[] = [];
     if (options.pluginConfigs?.length) {
-      imports.push('import type { PluginAPIRouter } from "@farm.js/core/api";');
+      coreAPITypes.push("PluginAPIRouter");
       options.pluginConfigs.forEach((filePath, index) => {
         const importPath = this.getRouteImportPath({ filePath } as APIRouteInfo, options.outFile);
         imports.push(`import type FarmPluginConfig${index} from ${JSON.stringify(importPath)};`);
@@ -255,19 +343,26 @@ export class APITypeGenerator {
       const allMethods = [...methodSources.keys()];
 
       // Generate imports
+      const methodTypes = new Map<string, string>();
       for (const method of allMethods) {
-        const importPath = this.getRouteImportPath(methodSources.get(method)!, options.outFile);
+        const source = methodSources.get(method)!;
+        if (!source.declaration && isPolyrouteRouteFileName(basename(source.filePath))) {
+          // Nothing describes the input or response of an undeclared Rust, Go, or Python route.
+          if (!coreAPITypes.includes("TypedEndpoint")) coreAPITypes.push("TypedEndpoint");
+          methodTypes.set(method, "TypedEndpoint<any, any>");
+          continue;
+        }
+        const importPath = this.getRouteImportPath(source.declaration ?? source, options.outFile);
         const importName = `${method}_${routeName}`;
         imports.push(
           `import type { ${method} as ${importName} } from ${JSON.stringify(importPath)};`,
         );
+        methodTypes.set(method, `typeof ${importName}`);
       }
 
       if (parts.length === 0) {
         for (const method of allMethods) {
-          const importName = `${method}_${routeName}`;
-          const methodName = method.toLowerCase();
-          nestedStructure[methodName] = `typeof ${importName}`;
+          nestedStructure[method.toLowerCase()] = methodTypes.get(method);
         }
       } else {
         const hasMethodCollision = parts.some((part, index) => {
@@ -285,9 +380,7 @@ export class APITypeGenerator {
             // Last part - add methods
             current[part] = createRouteTreeNode();
             for (const method of allMethods) {
-              const importName = `${method}_${routeName}`;
-              const methodName = method.toLowerCase();
-              current[part][methodName] = `typeof ${importName}`;
+              current[part][method.toLowerCase()] = methodTypes.get(method);
             }
           } else {
             // Intermediate part - create nested object
@@ -329,6 +422,9 @@ export class APITypeGenerator {
           )
           .join("\n")}\n]`
       : "[]";
+    if (coreAPITypes.length) {
+      imports.unshift(`import type { ${coreAPITypes.join(", ")} } from "@farm.js/core/api";`);
+    }
 
     return `/**
  * Auto-generated API router types
@@ -349,7 +445,10 @@ export const apiRoutes = ${manifestSource} as const;
 `;
   }
 
-  private getRouteImportPath(route: APIRouteInfo, outFile?: string): string {
+  private getRouteImportPath(
+    route: Pick<APIRouteInfo, "filePath" | "relativePath">,
+    outFile?: string,
+  ): string {
     if (!outFile) {
       return `../app/${route.relativePath.replace(/\\/g, "/").replace(/\.(ts|tsx|js|jsx)$/, "")}`;
     }

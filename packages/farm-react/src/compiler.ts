@@ -841,6 +841,35 @@ function isModuleReference(expression: t.Node, path: NodePath): boolean {
   return Boolean(path.scope.getBinding(root.name)?.scope.path.isProgram());
 }
 
+/** A single-field selector on a store whose factory import can be verified in this module. */
+function isFarmStoreFieldRead(expression: t.Node | null | undefined, path: NodePath): boolean {
+  if (!t.isCallExpression(expression) || expression.arguments.length !== 1) return false;
+  const field = expression.arguments[0];
+  if (!t.isStringLiteral(field) && !t.isNumericLiteral(field)) return false;
+  const method = expression.callee;
+  if (
+    !t.isMemberExpression(method) ||
+    method.computed ||
+    !t.isIdentifier(method.property, { name: "use" }) ||
+    !t.isIdentifier(method.object)
+  )
+    return false;
+  const binding = path.scope.getBinding(method.object.name);
+  if (
+    binding?.kind !== "const" ||
+    !binding.scope.path.isProgram() ||
+    !binding.path.isVariableDeclarator() ||
+    !t.isIdentifier(binding.path.node.id)
+  )
+    return false;
+  const init = binding.path.get("init");
+  return (
+    init.isCallExpression() &&
+    init.node.arguments.length === 1 &&
+    init.get("callee").referencesImport("@farm.js/core/client", "createStore")
+  );
+}
+
 function isLiteralDefault(expression: t.Expression): boolean {
   return (
     t.isStringLiteral(expression) ||
@@ -10378,9 +10407,10 @@ function compileCandidate(
     value: t.Expression;
     dependencies?: string[];
   }> = [];
-  // useContext and use declarations move to the wrapper, which passes the names they bind as props.
-  const contextDeclarations: t.VariableDeclaration[] = [];
-  const contextNames: string[] = [];
+  // The wrapper runs React-owned reads and passes their snapshots into the compiled plan.
+  const wrapperDeclarations: t.VariableDeclaration[] = [];
+  const wrapperNames: string[] = [];
+  let hasStoreField = false;
   let returned: t.ReturnStatement | undefined;
   for (const statement of path.node.body.body) {
     if (t.isReturnStatement(statement)) {
@@ -10439,6 +10469,16 @@ function compileCandidate(
       return "only top-level useState declarations, pure derived const values, named synchronous handlers, and one return are supported by the current compiler";
     }
     const declaration = statement.declarations[0];
+    if (candidate.explicitlySelected && isFarmStoreFieldRead(declaration.init, path)) {
+      if (path.node.body.body[wrapperDeclarations.length] !== statement) {
+        return "store field reads must precede local declarations";
+      }
+      if (!t.isIdentifier(declaration.id)) return "store fields must be bound to one name";
+      wrapperNames.push(declaration.id.name);
+      wrapperDeclarations.push(statement);
+      hasStoreField = true;
+      continue;
+    }
     const contextHook = reactHookCall(declaration.init, hookNames, reactNames);
     let contextLabel: string | undefined;
     if (contextHook === "useContext" || contextHook === "use") {
@@ -10460,8 +10500,8 @@ function compileCandidate(
     if (contextLabel) {
       const names = contextDeclarationNames(declaration, contextLabel);
       if (typeof names === "string") return names;
-      contextDeclarations.push(statement);
-      contextNames.push(...names);
+      wrapperDeclarations.push(statement);
+      wrapperNames.push(...names);
       continue;
     }
     if (t.isArrayPattern(declaration.id)) {
@@ -10532,27 +10572,37 @@ function compileCandidate(
     }
   }
 
-  if (states.length === 0) return "no local useState binding was found";
+  if (states.length === 0 && !hasStoreField) return "no local useState binding was found";
   if (!returned?.argument || !t.isJSXElement(returned.argument)) {
     return "the component must return one host JSX element";
   }
-  if (contextNames.length > 0) {
+  if (wrapperNames.length > 0) {
     // The names join the wrapper's props, so the compiled component reads them as props: a
-    // primitive value patches its bindings when the context changes, others render through React.
+    // primitive snapshot patches its bindings when it changes, others render through React.
     // A props identifier is the component's own object, which must not gain a key.
+    if (hasStoreField) {
+      const reserved = ["key", "ref", "children", "__self", "__source", "__proto__"];
+      if (
+        [...wrapperNames, ...propsPlan.destructuredNames].some((name) => reserved.includes(name))
+      ) {
+        return "store field bindings cannot use reserved React prop names";
+      }
+    }
     const { wrapperProps } = propsPlan;
     if (wrapperProps && !t.isObjectExpression(wrapperProps)) {
-      return "context reads need destructured props or no props parameter";
+      return hasStoreField
+        ? "store field reads need destructured props or no props parameter"
+        : "context reads need destructured props or no props parameter";
     }
     propsPlan = {
       definitionParameter: propsPlan.definitionParameter,
       wrapperProps: t.objectExpression([
         ...(wrapperProps?.properties ?? []),
-        ...contextNames.map((name) =>
+        ...wrapperNames.map((name) =>
           t.objectProperty(t.identifier(name), t.identifier(name), false, true),
         ),
       ]),
-      destructuredNames: new Set([...propsPlan.destructuredNames, ...contextNames]),
+      destructuredNames: new Set([...propsPlan.destructuredNames, ...wrapperNames]),
     };
   }
 
@@ -11818,7 +11868,7 @@ function compileCandidate(
     .get("body")
     .replaceWith(
       t.blockStatement([
-        ...contextDeclarations,
+        ...wrapperDeclarations,
         t.returnStatement(wrapperElement(definitionIdentifier, propsPlan.wrapperProps)),
       ]),
     );

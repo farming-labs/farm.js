@@ -1,6 +1,7 @@
 "use client";
 
 import { Bot, Check, Copy, LoaderCircle, RefreshCw, Terminal } from "../icons";
+import { copyText } from "../copy-text";
 import type { LucideIcon } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -17,20 +18,6 @@ type CommandOption = {
   icon?: LucideIcon;
 };
 
-function copyWithSelection(value: string) {
-  const textarea = document.createElement("textarea");
-  textarea.value = value;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
-  textarea.style.pointerEvents = "none";
-  document.body.appendChild(textarea);
-  textarea.select();
-  const didCopy = document.execCommand("copy");
-  textarea.remove();
-  return didCopy;
-}
-
 const commands: readonly CommandOption[] = [
   {
     label: "Agent",
@@ -41,7 +28,7 @@ const commands: readonly CommandOption[] = [
       "2. Use https://farmjs.dev/llms.txt as the compact framework map. Start with https://farmjs.dev/docs/getting-started.md, https://farmjs.dev/docs/project-structure.md, and https://farmjs.dev/docs/reference.md, then fetch the smallest task-specific pages linked from the map.",
       "3. Inspect package.json, farm.config.*, src/app, and existing project patterns. Match the installed @farm.js/* versions and verify every import against the current docs. Never invent an export.",
       "Farm.js evolves quickly and may not be represented accurately in your training data, so treat the current docs and installed packages as the source of truth. Do not guess APIs or substitute Next.js or TanStack conventions.",
-      "Use Farm's documented App Router, typed APIs and server functions, middleware, Cron, integrations, environment boundaries, data loading and cache, and deployment APIs. If the docs are missing or conflict with the project, report the gap instead of silently improvising with another framework's behavior.",
+      "Use Farm.js's documented App Router, typed APIs and server functions, middleware, Cron, integrations, environment boundaries, data loading and cache, and deployment APIs. If the docs are missing or conflict with the project, report the gap instead of silently improvising with another framework's behavior.",
       "Preserve existing conventions, validate untrusted input, keep secrets server-only, add focused tests, and run typecheck, tests, and a production build before finishing.",
     ].join("\n\n"),
     icon: Bot,
@@ -123,29 +110,8 @@ export function InstallCommand() {
   }
 
   async function copyCommand() {
-    let didCopy = false;
-    let clipboardTimer: number | undefined;
     setCopyState("copying");
-    const fallbackCopySucceeded = copyWithSelection(activeCommand.command);
-
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable");
-
-      await Promise.race([
-        navigator.clipboard.writeText(activeCommand.command),
-        new Promise<never>((_, reject) => {
-          clipboardTimer = window.setTimeout(
-            () => reject(new Error("Clipboard permission timed out")),
-            600,
-          );
-        }),
-      ]);
-      didCopy = true;
-    } catch {
-      didCopy = fallbackCopySucceeded;
-    } finally {
-      window.clearTimeout(clipboardTimer);
-    }
+    const didCopy = await copyText(activeCommand.command);
 
     window.clearTimeout(resetTimer.current);
     setCopyState(didCopy ? "copied" : "failed");
