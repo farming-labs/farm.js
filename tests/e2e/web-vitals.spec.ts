@@ -75,17 +75,26 @@ test("reports web vitals per route to /api/vitals", async ({ page }) => {
   // The probe lives inside the page content, not on document.body outside
   // the app root: it shifts the page's own layout, and the refresh below
   // re-renders the page from the server.
+  //
+  // Install an in-page observer before shifting the layout: like LCP,
+  // layout-shift entries are observer-only in Chrome — they never appear
+  // in performance.getEntriesByType("layout-shift") — so the readiness
+  // check must observe them, not poll the timeline.
+  await page.evaluate(() => {
+    (window as any).__webVitalsShiftSeen = false;
+    new PerformanceObserver((list) => {
+      if (list.getEntries().length > 0) (window as any).__webVitalsShiftSeen = true;
+    }).observe({ type: "layout-shift", buffered: true });
+  });
   await page.evaluate(() => {
     const probe = document.createElement("div");
     probe.style.height = "600px";
     probe.textContent = "web-vitals shift probe";
     document.querySelector("#__farm_page__")?.prepend(probe);
   });
-  // Wait until the shift has actually been observed: unlike LCP,
-  // layout-shift entries are in the performance timeline.
-  await expect
-    .poll(() => page.evaluate(() => performance.getEntriesByType("layout-shift").length))
-    .toBeGreaterThan(0);
+  // Wait until the shift has actually been observed: the entry is the
+  // precondition for /about to report a CLS value.
+  await expect.poll(() => page.evaluate(() => (window as any).__webVitalsShiftSeen)).toBe(true);
 
   // router.refresh() re-renders the same URL: it must not split the /about
   // page view into two reports. The click below waits for the nav link to be
@@ -101,4 +110,15 @@ test("reports web vitals per route to /api/vitals", async ({ page }) => {
   // LCP and TTFB belong to the first-loaded page only.
   expect(aboutReport.lcp).toBeUndefined();
   expect(aboutReport.ttfb).toBeUndefined();
+
+  // The home page view keeps one id across its reports: the hidden flush
+  // above and the flush on the navigation to /about are the same view, so a
+  // later report for it replaces the earlier one. Whether the click that
+  // started the navigation produced an observed event entry (and so a
+  // second home report) depends on its duration clearing the 40 ms
+  // threshold, so only the shared id is asserted, not the count.
+  const homeReports = (await mine()).filter((report) => report.route === "/");
+  expect(homeReports.length).toBeGreaterThanOrEqual(1);
+  expect(new Set(homeReports.map((report) => report.pageViewId)).size).toBe(1);
+  expect(aboutReport.pageViewId).not.toBe(homeReports[0].pageViewId);
 });
