@@ -16,6 +16,14 @@ export interface SentryBrowserClientPublic {
 }
 
 /**
+ * Shown when browser reporting is configured but `@sentry/browser` does not
+ * resolve: by the server plugin at build time, and by the client at runtime.
+ */
+export const MISSING_BROWSER_SDK_MESSAGE =
+  "@farm.js/sentry needs @sentry/browser for browser reporting. Install it with " +
+  "`pnpm add @sentry/browser`, or pass an SDK through the `sdk` option.";
+
+/**
  * Build the public config the server plugin embeds in the browser bundle.
  * Undefined keys are dropped: the client-plugin build rejects `undefined`
  * values in public data, and a missing key must not clobber anything.

@@ -4,7 +4,7 @@ import type {
 } from "@farm.js/core/instrumentation";
 import { onFarmEvent, type FarmEvent } from "@farm.js/core/observability";
 import { definePlugin, type FarmPluginClientConfig } from "@farm.js/core/plugin";
-import { resolveSentryBrowserPublicConfig } from "./browser-config.js";
+import { MISSING_BROWSER_SDK_MESSAGE, resolveSentryBrowserPublicConfig } from "./browser-config.js";
 import type { SentryBrowserClientPublic, SentryBrowserClientState } from "./client.js";
 
 /** Minimal span surface used by the plugin, satisfied by `@sentry/node`. */
@@ -292,6 +292,40 @@ export function registerSentry(
 }
 
 /**
+ * Whether `@sentry/browser` resolves from this package, where the client
+ * bundle looks it up. When it does not, Vite replaces the import with a stub
+ * that throws, so the build still passes and the client only logs to the
+ * visitor's console. Build-time only: `node:module` is imported lazily so the
+ * runtime entry never loads it.
+ */
+export async function isSentryBrowserSdkInstalled(
+  resolve?: (id: string) => string,
+): Promise<boolean> {
+  try {
+    if (resolve) {
+      resolve("@sentry/browser");
+    } else {
+      const { createRequire } = await import("node:module");
+      createRequire(import.meta.url).resolve("@sentry/browser");
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Warn the developer at build time when browser reporting cannot work. */
+export async function warnIfSentryBrowserSdkMissing(
+  resolve?: (id: string) => string,
+): Promise<boolean> {
+  if (await isSentryBrowserSdkInstalled(resolve)) return false;
+  console.warn(
+    `[farm:sentry] browserDsn is set, but browser errors will not be reported. ${MISSING_BROWSER_SDK_MESSAGE}`,
+  );
+  return true;
+}
+
+/**
  * Maps Farm's request, render and build lifecycles onto Sentry.
  *
  * Pair with `registerSentry` in `src/instrumentation.ts` when using the Node
@@ -493,6 +527,12 @@ export function sentryPlugin(options: SentryPluginOptions = {}) {
     },
 
     build: {
+      async before() {
+        // Without this the only sign of a missing browser SDK is a console
+        // error in each visitor's browser after the app is deployed.
+        if (browserClient) await warnIfSentryBrowserSdkMissing();
+      },
+
       configure(buildConfig: Record<string, unknown>, { state }) {
         if (!state.options.sourceMaps) return;
         // Generating maps moves minification from Farm's Oxc pass to

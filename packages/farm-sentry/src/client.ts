@@ -1,7 +1,7 @@
 "use client";
 
 import type { FarmClientPlugin, FarmClientPluginErrorEvent } from "@farm.js/core/plugin/client";
-import type { SentryBrowserClientPublic } from "./browser-config.js";
+import { MISSING_BROWSER_SDK_MESSAGE, type SentryBrowserClientPublic } from "./browser-config.js";
 
 export type { SentryBrowserClientPublic } from "./browser-config.js";
 export { resolveSentryBrowserPublicConfig } from "./browser-config.js";
@@ -67,10 +67,6 @@ export interface SentryBrowserClientState {
    */
   ready?: Promise<void>;
 }
-
-const MISSING_BROWSER_SDK_MESSAGE =
-  "@farm.js/sentry needs @sentry/browser for browser reporting. Install it with " +
-  "`pnpm add @sentry/browser`, or pass an SDK through the `sdk` option.";
 
 export function buildSentryBrowserInitOptions(
   options: SentryBrowserClientOptions,

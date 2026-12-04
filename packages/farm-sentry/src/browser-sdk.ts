@@ -1,8 +1,7 @@
+import { MISSING_BROWSER_SDK_MESSAGE } from "./browser-config.js";
 import type { SentryBrowserSdkLike } from "./client.js";
 
-export const MISSING_BROWSER_SDK_MESSAGE =
-  "@farm.js/sentry needs @sentry/browser for browser reporting. Install it with " +
-  "`pnpm add @sentry/browser`, or pass an SDK through the `sdk` option.";
+export { MISSING_BROWSER_SDK_MESSAGE };
 
 /**
  * Load the browser SDK. The literal `import("@sentry/browser")` lives only

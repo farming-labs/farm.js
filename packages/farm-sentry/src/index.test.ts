@@ -15,6 +15,7 @@ import {
   resolveSentrySdk,
   registerSentry,
   sentryPlugin,
+  warnIfSentryBrowserSdkMissing,
   spanNameFor,
   type SentrySdkLike,
   type SentryScopeLike,
@@ -969,5 +970,37 @@ describe("sentryPlugin build hooks", () => {
         state: withoutMaps.state,
       } as never),
     ).toBeUndefined();
+  });
+
+  it("warns at build time when browserDsn is set and @sentry/browser does not resolve", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const missing = () => {
+        throw new Error("Cannot find module '@sentry/browser'");
+      };
+      await expect(warnIfSentryBrowserSdkMissing(missing)).resolves.toBe(true);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toContain("pnpm add @sentry/browser");
+
+      warn.mockClear();
+      // The package is a dev dependency here, so the real lookup resolves.
+      await expect(warnIfSentryBrowserSdkMissing()).resolves.toBe(false);
+      const { plugin, state } = createPlugin({ browserDsn: "https://public@sentry.example/1" });
+      await plugin.build?.before?.({} as never, { state } as never);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("does not check for the browser SDK without browserDsn", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { plugin, state } = createPlugin({ dsn: "https://secret@sentry.example/1" });
+      await plugin.build?.before?.({} as never, { state } as never);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
