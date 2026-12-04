@@ -1057,6 +1057,21 @@ describe("resolveConfig", () => {
       ),
     ).rejects.toThrow("rewrites[0].missing[0].key must be a non-empty string");
 
+    await expect(
+      resolveConfig(
+        {
+          redirects: [
+            {
+              source: "/old",
+              destination: "/new",
+              has: { type: "cookie", key: "beta" },
+            },
+          ],
+        },
+        "production",
+      ),
+    ).rejects.toThrow("redirects[0].has must be an array");
+
     const config = await resolveConfig(
       {
         redirects: [
