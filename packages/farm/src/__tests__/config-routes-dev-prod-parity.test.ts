@@ -83,6 +83,9 @@ const CONDITIONS_APP: Fixture = {
   "farm.config.ts": `export default {
   images: { provider: "none" },
   telemetry: false,
+  // A cached path a conditional rule answers: the cache must vary on the
+  // cookie, or the first answer is served to everyone.
+  routeRules: { "/beta": { swr: 60 } },
   redirects: () => [
     { source: "/beta", destination: "/beta-on", has: [{ type: "cookie", key: "beta", value: "on" }] },
     { source: "/beta", destination: "/beta-off", missing: [{ type: "cookie", key: "beta" }] },
@@ -290,6 +293,11 @@ const expectConditionsApp: Run = async (origin) => {
   const betaOn = await get(origin, "/beta", { headers: { cookie: "beta=on" } });
   expect(betaOn.response.status, "/beta with cookie").toBe(307);
   expect(betaOn.response.headers.get("location")).toBe("/beta-on");
+
+  // The cached /beta-on answer must not leak to a request without the cookie.
+  const betaOffAgain = await get(origin, "/beta");
+  expect(betaOffAgain.response.status, "/beta without cookie, again").toBe(307);
+  expect(betaOffAgain.response.headers.get("location")).toBe("/beta-off");
 
   // A cookie with another value matches neither rule, so there is no redirect.
   const betaWrong = await get(origin, "/beta", { headers: { cookie: "beta=off" } });
