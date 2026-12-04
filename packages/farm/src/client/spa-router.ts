@@ -473,7 +473,8 @@ export class SPARouter {
         from,
         to: url,
         action: replace ? "replace" : "push",
-        refresh,
+        // A redirect fetches fresh data too, but only a refresh of the page on screen is one.
+        refresh: refresh && fullPath === from,
         viewTransition,
       });
       this.activeClientNavigation = clientNavigation;
