@@ -174,7 +174,12 @@ import {
   mergeScheduledTasks,
   prepareFarmCronForNitro,
 } from "../cron";
-import { nitroRouteRulesBelowBasePath, routeRulesToNitroRouteRules } from "../route-rules";
+import {
+  nitroRouteRulesBelowBasePath,
+  routeRulesToNitroRouteRules,
+  varyFarmNitroCacheRules,
+} from "../route-rules";
+import { collectFarmRouteConditionCacheKeys } from "../plugins/route-conditions";
 import { getFarmAppDirectories } from "../layers";
 import { HOISTED_HEAD_ELEMENT } from "../server/full-document";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
@@ -1906,35 +1911,6 @@ function shouldBuildFarmMobileClient(config: ResolvedFarmConfig): boolean {
 }
 
 /**
- * Nitro's cache route rules (`swr`, `cache`) store a response by URL, and refuse to store one
- * whose `Vary` names a request header the rule does not key on. Farm's own responses vary on:
- * `Accept` where a page negotiates its Markdown alternate, `X-Farm-Shell` where a mobile
- * shell's document loads a different client, and `F-Layouts` where an islands-mode navigation
- * names the layouts it keeps (that render is private, the whole page is shared). The cache keys
- * on those headers too, so it can store those responses and serve each request the variant it
- * asked for.
- */
-function varyFarmNitroCacheRules(
-  rules: Record<string, any>,
-  headerNames: readonly string[],
-): Record<string, any> {
-  if (headerNames.length === 0) return rules;
-  return Object.fromEntries(
-    Object.entries(rules).map(([source, rule]) => {
-      const cached =
-        (rule?.swr !== undefined && rule.swr !== false) ||
-        (rule?.cache !== undefined && rule.cache !== false);
-      if (!cached || rule.cache === false) return [source, rule];
-      const cache = rule.cache && typeof rule.cache === "object" ? rule.cache : {};
-      const varies = [
-        ...new Set([...(Array.isArray(cache.varies) ? cache.varies : []), ...headerNames]),
-      ];
-      return [source, { ...rule, cache: { ...cache, varies } }];
-    }),
-  );
-}
-
-/**
  * Publish the SSR assets a rendered page can point the browser at. Assets that only server code
  * reads from its own output directory stay with the server bundle and out of the public output.
  */
@@ -3605,81 +3581,6 @@ function interpolateRedirectDestination(destination, params) {
       return ":" + name + (star ? wildcard : "");
     },
   );
-}
-`.trim();
-}
-
-export function generateConfigRouteConditionsSource(): string {
-  // Evaluates `has`/`missing` conditions on config redirects and rewrites.
-  // Must stay in parity with packages/farm/src/plugins/route-conditions.ts:
-  // every `has` condition must hold and no `missing` condition may hold; a
-  // missing `value` is a presence check, otherwise an unanchored regex test.
-  // `url` is the request URL and `headers` its request headers.
-  return `
-function readFarmRouteCookieValue(cookieHeader, name) {
-  if (!cookieHeader) return undefined;
-  var parts = cookieHeader.split(";");
-  for (var i = 0; i < parts.length; i++) {
-    var part = parts[i];
-    var separator = part.indexOf("=");
-    var cookieName = (separator === -1 ? part : part.slice(0, separator)).trim();
-    if (cookieName !== name) continue;
-    var raw = separator === -1 ? "" : part.slice(separator + 1).trim();
-    try {
-      return decodeURIComponent(raw);
-    } catch {
-      return raw;
-    }
-  }
-  return undefined;
-}
-
-function readFarmRouteConditionValue(condition, url, headers) {
-  if (condition.type === "cookie") {
-    return readFarmRouteCookieValue(headers ? headers.get("cookie") : null, condition.key);
-  }
-  if (condition.type === "header") {
-    var value = headers ? headers.get(condition.key) : null;
-    return value === null ? undefined : value;
-  }
-  if (condition.type === "query") {
-    return url.searchParams.get(condition.key) === null
-      ? undefined
-      : url.searchParams.get(condition.key);
-  }
-  if (condition.type === "host") {
-    return url.hostname.toLowerCase();
-  }
-  return undefined;
-}
-
-function matchFarmRouteCondition(condition, url, headers) {
-  if (condition.type === "query") {
-    // A repeated parameter satisfies the condition when any value does.
-    var values = url.searchParams.getAll(condition.key);
-    if (condition.value === undefined) return values.length > 0;
-    var pattern = new RegExp(condition.value);
-    for (var i = 0; i < values.length; i++) {
-      if (pattern.test(values[i])) return true;
-    }
-    return false;
-  }
-  var actual = readFarmRouteConditionValue(condition, url, headers);
-  if (actual === undefined) return false;
-  if (condition.value === undefined) return true;
-  return new RegExp(condition.value).test(actual);
-}
-
-function matchesFarmRouteConditions(has, missing, url, headers) {
-  var conditions = has || [];
-  for (var i = 0; i < conditions.length; i++) {
-    if (!matchFarmRouteCondition(conditions[i], url, headers)) return false;
-  }
-  conditions = missing || [];
-  for (var j = 0; j < conditions.length; j++) {
-    if (matchFarmRouteCondition(conditions[j], url, headers)) return false;
-  }
-  return true;
 }
 `.trim();
 }
@@ -8140,7 +8041,12 @@ function generateVirtualEntryCode(
   metadataImageRoutes: UniversalMetadataImageRoute[],
   applicationMetadataRoutes: UniversalApplicationMetadataRoute[],
   middlewareRoutes: UniversalMiddlewareRoute[],
-  redirectRoutes: ProgrammaticRedirectRoute[],
+  redirectRoutes: Array<
+    ProgrammaticRedirectRoute & {
+      has?: FarmRouteCondition[];
+      missing?: FarmRouteCondition[];
+    }
+  >,
   configuredRewriteRoutes: RewriteConfig[],
   configuredHeaderRoutes: UniversalConfiguredHeaderRoute[],
   openAPIReference: { route: string; html: string; spec: unknown; specRoute: string | null } | null,
@@ -8182,6 +8088,12 @@ function generateVirtualEntryCode(
   const farmRendererActions = resolveFarmIslxActionsMode(config) === "renderer";
   const farmClientBoot = canBootFarmIslandsClient(config);
   const farmMobileClient = shouldBuildFarmMobileClient(config);
+  // A conditional redirect or rewrite needs the real condition evaluator in
+  // the entry, and its values compiled once at startup. With none, the entry
+  // carries neither the import nor the check.
+  const hasFarmConfigRouteConditions = [...redirectRoutes, ...configuredRewriteRoutes].some(
+    (rule) => (rule.has?.length ?? 0) > 0 || (rule.missing?.length ?? 0) > 0,
+  );
   // farm build --mobile with mobile.shells: this server renders page shells for its token.
   const farmMobileShells = farmMobileClient && config.mobileShells ? config.mobileShells : null;
   // Node and Bun both implement node:zlib's streaming compressors; edge runtimes have no zlib.
@@ -8855,6 +8767,10 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   FARM_DEPLOYMENT_ID_HEADER,
   getFarmDeploymentMismatch,
   withoutFarmDeploymentCookie,${config.mobileClient ? "\n  createFarmNativeTreeResponse," : ""}${
+    hasFarmConfigRouteConditions
+      ? "\n  compileFarmRouteConditions,\n  matchesFarmRouteConditions,"
+      : ""
+  }${
     config.trailingSlash && (config.md?.enabled || hasMarkdownPages)
       ? "\n  toFarmTrailingSlashPageRequest,"
       : ""
@@ -11512,16 +11428,33 @@ async function handleApplicationMetadataRouteRequest(request, routePathname) {
 }
 
 ${generateRedirectInterpolationSource()}
-
-${generateConfigRouteConditionsSource()}
-
+${
+  hasFarmConfigRouteConditions
+    ? `
+// Conditions are compiled once, at startup: each value is an anchored
+// ^(?:value)$ test (case-insensitive for host), as in Next.js.
+for (const rule of redirectRoutes) {
+  rule.has = compileFarmRouteConditions(rule.has);
+  rule.missing = compileFarmRouteConditions(rule.missing);
+}
+for (const rule of configuredRewriteRoutes) {
+  rule.has = compileFarmRouteConditions(rule.has);
+  rule.missing = compileFarmRouteConditions(rule.missing);
+}
+`
+    : ""
+}
 function matchRedirectRoute(pathname, locale, search, url, headers) {
   for (const redirect of redirectRoutes) {
     const params = matchRuntimePathPattern(redirect.source, pathname);
     if (!params) continue;
-    // A rule whose conditions fail is skipped, so a later rule for the same
+    ${
+      hasFarmConfigRouteConditions
+        ? `// A rule whose conditions fail is skipped, so a later rule for the same
     // source can still apply, as in development.
-    if (!matchesFarmRouteConditions(redirect.has, redirect.missing, url, headers)) continue;
+    if (!matchesFarmRouteConditions(redirect.has, redirect.missing, url, headers)) continue;`
+        : ""
+    }
     const destination = interpolateRedirectDestination(redirect.destination, params);
     // Sources match the app-relative path, so an internal destination is app-relative
     // too: send the browser to it inside the basePath, as a localized one already is.
@@ -11541,9 +11474,13 @@ function matchRewriteRoute(pathname, locale, url, headers) {
   for (const rewrite of configuredRewriteRoutes) {
     const params = matchRuntimePathPattern(rewrite.source, pathname);
     if (!params) continue;
-    // A rule whose conditions fail is skipped, so a later rule for the same
+    ${
+      hasFarmConfigRouteConditions
+        ? `// A rule whose conditions fail is skipped, so a later rule for the same
     // source can still apply, as in development.
-    if (!matchesFarmRouteConditions(rewrite.has, rewrite.missing, url, headers)) continue;
+    if (!matchesFarmRouteConditions(rewrite.has, rewrite.missing, url, headers)) continue;`
+        : ""
+    }
     const destination = interpolateRedirectDestination(rewrite.destination, params);
     return locale && destination.startsWith("/") && !destination.startsWith("//")
       ? localizeFarmHref(destination, locale, farmI18nConfig)
@@ -15976,14 +15913,26 @@ function toFarmNodeResponse(request, response) {
     ssrOutputDir,
     ssrEntryFile,
   );
+  // A cached path a conditional rule answers must vary on what the rule reads:
+  // without the header, cookie, or query name in the cache key, Nitro strips
+  // it before the handler runs and caches the wrong answer for everyone.
+  const farmConfigRouteConditionCacheKeys = collectFarmRouteConditionCacheKeys(
+    configuredRedirects,
+    configuredRewrites,
+  );
   const configuredNitroRouteRules = nitroRouteRulesBelowBasePath(
-    varyFarmNitroCacheRules(routeRulesToNitroRouteRules(config.routeRules), [
-      ...(config.md.enabled ? ["accept"] : []),
-      ...(shouldBuildFarmMobileClient(config) ? ["x-farm-shell"] : []),
-      ...(resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands"
-        ? ["f-layouts"]
-        : []),
-    ]),
+    varyFarmNitroCacheRules(routeRulesToNitroRouteRules(config.routeRules), {
+      varies: [
+        ...(config.md.enabled ? ["accept"] : []),
+        ...(shouldBuildFarmMobileClient(config) ? ["x-farm-shell"] : []),
+        ...(resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands"
+          ? ["f-layouts"]
+          : []),
+        ...farmConfigRouteConditionCacheKeys.varies,
+      ],
+      allowCookies: farmConfigRouteConditionCacheKeys.allowCookies,
+      allowQuery: farmConfigRouteConditionCacheKeys.allowQuery,
+    }),
     config.basePath,
     resolveFarmAPIServerBasePath(config.api),
   );
