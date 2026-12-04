@@ -682,6 +682,9 @@ export async function startDevServer(
   let dirty = false;
   let changedFile = "farm.config.ts";
   let loop: Promise<void> | null = null;
+  // Until the first server is up, a reported change only waits for it: a restart then would
+  // start a second server beside the one still starting.
+  let started = false;
   // Ends the wait for an edit when the change arrives another way (a server's watcher).
   let wake: (() => void) | null = null;
 
@@ -699,6 +702,25 @@ export async function startDevServer(
     return texts;
   };
 
+  const noteLayers = (resolved: ResolvedFarmConfig | undefined) => {
+    layerConfigFiles = (resolved?.layers ?? []).flatMap((layer) =>
+      layer.configFile ? [path.resolve(layer.configFile)] : [],
+    );
+    layerRoots = (resolved?.layers ?? []).map((layer) => path.resolve(layer.root));
+  };
+
+  // Loads and resolves the config the next server takes. A layer config the load named for the
+  // first time is read right after it, so its text is what the load read.
+  const load = async (before: ConfigSnapshot): Promise<PreloadedFarmConfig> => {
+    const userConfig = await loadConfig(root, undefined, mode);
+    const resolvedConfig = userConfig
+      ? await resolveConfig(userConfig, mode)
+      : await resolveInlineConfig(config, mode);
+    noteLayers(resolvedConfig);
+    for (const [file, text] of await snapshot()) if (!before.has(file)) before.set(file, text);
+    return { userConfig, resolvedConfig };
+  };
+
   const start = async (preloadedConfig?: PreloadedFarmConfig) => {
     const server = await startDevServerOnce(config, listenPort, {
       ...createOptions,
@@ -707,11 +729,7 @@ export async function startDevServer(
     });
     const address = server.httpServer?.address();
     if (typeof address === "object" && address) listenPort = address.port;
-    const resolved = (server as { __farmResolvedConfig?: ResolvedFarmConfig }).__farmResolvedConfig;
-    layerConfigFiles = (resolved?.layers ?? []).flatMap((layer) =>
-      layer.configFile ? [path.resolve(layer.configFile)] : [],
-    );
-    layerRoots = (resolved?.layers ?? []).map((layer) => path.resolve(layer.root));
+    noteLayers((server as { __farmResolvedConfig?: ResolvedFarmConfig }).__farmResolvedConfig);
     return server;
   };
 
@@ -719,8 +737,6 @@ export async function startDevServer(
   // An edit saved since then (after the read, before the watcher saw anything) is still pending.
   const settle = async (before: ConfigSnapshot): Promise<boolean> => {
     const now = await snapshot();
-    // A layer config the load found for the first time was read by it; take its current text.
-    for (const [file, text] of now) if (!before.has(file)) before.set(file, text);
     loaded = before;
     return !sameConfigSnapshot(now, before);
   };
@@ -770,23 +786,17 @@ export async function startDevServer(
       const before = await snapshot();
       // A save that keeps the text the running server loaded, or one it already rejected, has
       // nothing to apply (an editor that writes twice, a watcher that reports a write twice).
-      if (
-        current &&
-        (sameConfigSnapshot(before, loaded) || (rejected && sameConfigSnapshot(before, rejected)))
-      ) {
+      if (current && sameConfigSnapshot(before, loaded)) {
+        // Back to what the server runs: a later save of a rejected text is reported again.
+        rejected = null;
         continue;
       }
+      if (current && rejected && sameConfigSnapshot(before, rejected)) continue;
       let preloadedConfig: PreloadedFarmConfig;
       try {
         // The running server stays up for a config that does not load, as Vite's does. The new
         // server takes what this loaded, so the config's module and callbacks run once.
-        const userConfig = await loadConfig(root, undefined, mode);
-        preloadedConfig = {
-          userConfig,
-          resolvedConfig: userConfig
-            ? await resolveConfig(userConfig, mode)
-            : await resolveInlineConfig(config, mode),
-        };
+        preloadedConfig = await load(before);
       } catch (error) {
         if (current) {
           rejected = before;
@@ -831,7 +841,7 @@ export async function startDevServer(
     dirty = true;
     changedFile = file;
     wake?.();
-    if (loop) return;
+    if (loop || !started) return;
     // No server may listen between closing one and starting the next: keep the process up.
     const keepAlive = setInterval(() => {}, 60_000);
     loop = run()
@@ -847,10 +857,14 @@ export async function startDevServer(
   }
 
   const before = await snapshot();
-  const server = await start();
+  // A config that does not load is reported by createServer, which loads it again, as without
+  // restarts.
+  const preloadedConfig = await load(before).catch(() => undefined);
+  const server = await start(preloadedConfig);
   current = server;
+  started = true;
   // An edit saved while the first server started applies as soon as it is up.
-  if (await settle(before)) onConfigChange(changedFile);
+  if ((await settle(before)) || dirty) onConfigChange(changedFile);
   return server;
 }
 

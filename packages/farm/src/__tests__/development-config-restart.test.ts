@@ -168,6 +168,32 @@ describe("development server on a Farm config edit", () => {
     expect(await theme()).toBe("dark");
   }, 90_000);
 
+  it("applies an edit saved while the first server loads the config", async () => {
+    const root = await createProject();
+    rewriteConfigDuringLoad(root, `${config("light")}// saved during the first load\n`);
+    const { restarts, theme } = await start(root);
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("light");
+  }, 90_000);
+
+  it("reports a rejected config again after the file went back to the loaded one", async () => {
+    const root = await createProject();
+    const errors: string[] = [];
+    vi.spyOn(logger, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+    const { restarts, editConfig } = await start(root);
+    const rejections = () => errors.filter((error) => error.includes("failed to load")).length;
+
+    await editConfig("export default {\n");
+    await vi.waitFor(() => expect(rejections()).toBe(1), { timeout: 30_000 });
+    await editConfig(config("dark"));
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await editConfig("export default {\n");
+    await vi.waitFor(() => expect(rejections()).toBe(2), { timeout: 30_000 });
+    expect(restarts).toHaveLength(0);
+  }, 90_000);
+
   it("comes back after a failed start, a broken save and a fix", async () => {
     const root = await createProject();
     const errors: string[] = [];
