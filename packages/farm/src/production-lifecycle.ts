@@ -290,9 +290,6 @@ function trackResponseCompletion(
     finish();
     return response;
   }
-  // A disconnect after the handler returned ends the response too.
-  signal?.addEventListener("abort", finish, { once: true });
-
   const reader = response.body.getReader();
   let released = false;
   const releaseReader = () => {
@@ -300,20 +297,33 @@ function trackResponseCompletion(
     released = true;
     reader.releaseLock();
   };
+  // A disconnect after the handler returned ends the response too. Bun neither reads nor
+  // cancels the body then, so cancel its source here: the producer stops instead of idling.
+  const onAbort = () => {
+    reader.cancel(signal?.reason).catch(() => {
+      // The body source's own cancellation failure has no one left to report to.
+    });
+    settle();
+  };
+  const settle = () => {
+    signal?.removeEventListener("abort", onAbort);
+    finish();
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
         const result = await reader.read();
         if (result.done) {
           releaseReader();
-          finish();
+          settle();
           controller.close();
           return;
         }
         controller.enqueue(result.value);
       } catch (error) {
         releaseReader();
-        finish();
+        settle();
         controller.error(error);
       }
     },
@@ -323,7 +333,7 @@ function trackResponseCompletion(
         return reader.cancel(reason);
       } finally {
         releaseReader();
-        finish();
+        settle();
       }
     },
   });

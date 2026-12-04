@@ -423,6 +423,43 @@ describe("Farm production lifecycle", () => {
     expect(lifecycle.activeRequests).toBe(0);
   });
 
+  it("cancels an unread body and drops its abort listener when no adapter reports completion", async () => {
+    const lifecycle = createFarmProductionLifecycle({
+      server: resolveFarmServerConfig(undefined),
+    });
+
+    // The client leaves while the body is unread; Bun neither reads nor cancels it.
+    let sourceCancelled = false;
+    const source = new ReadableStream<Uint8Array>({
+      cancel() {
+        sourceCancelled = true;
+      },
+    });
+    const leaving = new AbortController();
+    await lifecycle.runRequest(() => new Response(source), {
+      request: new Request("https://example.com/", { signal: leaving.signal }),
+    });
+    leaving.abort();
+    expect(lifecycle.activeRequests).toBe(0);
+    await vi.waitFor(() => expect(sourceCancelled).toBe(true));
+
+    // A body read to its end leaves no abort listener on the request's signal.
+    const listeners = new Set<unknown>();
+    const signal = {
+      aborted: false,
+      reason: undefined,
+      addEventListener: (_type: string, listener: unknown) => listeners.add(listener),
+      removeEventListener: (_type: string, listener: unknown) => listeners.delete(listener),
+    };
+    const response = await lifecycle.runRequest(() => new Response("done"), {
+      request: { method: "GET", signal } as unknown as Request,
+    });
+    expect(listeners.size).toBe(1);
+    expect(await response.text()).toBe("done");
+    expect(listeners.size).toBe(0);
+    expect(lifecycle.activeRequests).toBe(0);
+  });
+
   it.each(["fin", "reset"] as const)(
     "stops counting a Node request whose client disconnected (%s) before its handler returned",
     async (disconnect) => {
