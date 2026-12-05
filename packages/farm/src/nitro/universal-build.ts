@@ -8827,7 +8827,9 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
     hasFarmServerStorageConfig(config.storage)
       ? "\n  _registerFarmStorageModules,\n  disposeFarmStorage,\n  initFarmStorage,"
       : ""
-  }${searchPreserveRoutesSource ? "\n  _setFarmSearchPreserveRoutes," : ""}
+  }${searchPreserveRoutesSource ? "\n  _setFarmSearchPreserveRoutes," : ""}${
+    farmStaticPagesBuild ? "\n  _countRequestQueryReads,\n  _getRequestQueryReadCount," : ""
+  }
 } from "@farm.js/core/internal/production-runtime";${
     farmMobileClient
       ? `\nimport { _applyFarmMobileShellClient } from "@farm.js/core/internal/production-runtime";\n// The mobile client documents load when a mobile shell asks for them (RFC 0004, 7.2), filled in\n// once the client build has finished (see buildNitroUniversal). A shell's document stays out of\n// shared caches, which the adapter learns as it does for a guarded response.\nconst farmMobileShellClient = JSON.parse("${FARM_MOBILE_SHELL_CLIENT_PLACEHOLDER}");\nfunction applyFarmMobileShellResponse(request, response, context) {\n  return _applyFarmMobileShellClient(request, response, farmMobileShellClient, () =>\n    context?.onGuardedResponse?.()\n  );\n}`
@@ -9281,6 +9283,8 @@ function createFarmStaticNotFoundRefusal(reason) {
 // prerender worker sets the variable before it loads the server.
 const farmStaticPagesPrerendering =
   typeof process !== "undefined" && process.env?.${FARM_PRERENDER_ENV} === "1";
+// Hooks such as useSearchParams() read the query from the request's URL: count those reads too.
+if (farmStaticPagesPrerendering) _countRequestQueryReads();
 
 // A candidate's file answers every query string, so its render must not read one. Calls onRead
 // when code reads, enumerates or awaits the query; JSON serialization's toJSON lookup is no read.
@@ -13077,9 +13081,11 @@ ${
           farmStaticPagesBuild
             ? `
         // experimental.staticPages: the query the page, its metadata and its slots get, watched
-        // while the build renders a candidate. Farm.js's own copies for the browser read the
-        // unwatched values (farmQueryValue).
+        // while the build renders a candidate, and the reads of hooks that take it from the
+        // request's URL. Farm.js's own copies for the browser read the unwatched values
+        // (farmQueryValue).
         let farmStaticPageReadQuery = false;
+        const farmQueryReadsBeforeRender = _getRequestQueryReadCount();
         const farmWatchedQueries = new WeakMap();
         const farmQueryProp =
           farmStaticPagesPrerendering && !resolveRouteRenderingView(route).ssg
@@ -13619,7 +13625,8 @@ ${
             ? "it answered " + pageStatus
             : renderReadRequest
               ? "the render read the request's headers or cookies"
-              : farmStaticPageReadQuery
+              : farmStaticPageReadQuery ||
+                  _getRequestQueryReadCount() !== farmQueryReadsBeforeRender
                 ? "the render read the query string, which a file ignores"
               : renderReadCookies()
                 ? "the render read cookies through a helper, such as an auth or api client"
