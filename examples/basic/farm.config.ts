@@ -1,5 +1,6 @@
 import { defineConfig, definePlugin } from '@farm.js/core';
 import { createEnvPlugin } from '@farm.js/core/plugin/server';
+import { webVitals } from '@farm.js/web-vitals';
 import { z } from 'zod';
 import { storageDemoClients, STORAGE_DEMO_MOUNTS } from './src/lib/storage-demo.ts';
 import { integrationLab } from './src/lib/integration-lab.ts';
@@ -308,6 +309,7 @@ export default defineConfig({
   plugins: [
     projectRoutes,
     runtimeLifecyclePlugin,
+    webVitals({ endpoint: "/api/vitals" }),
     createEnvPlugin({
         FARM_API_URL: 'https://api.example-to-something.com',
         API_URL: 'https://api.example.com',
