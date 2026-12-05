@@ -451,6 +451,116 @@
   color: #777;
   border-right: 1px solid var(--blog-line);
 }
+/* Category chips and search above the index. A filter replaces the featured card and the list
+   with one list of matches. */
+.blog-filter {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+/* The filters sit on the "Latest posts" rule, so the bar draws no borders of its own. */
+.blog-filter-rule {
+  flex-wrap: wrap;
+  padding-block: 12px;
+}
+.blog-filter-rule > h2 {
+  flex-shrink: 0;
+}
+.blog-filter-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.blog-filter-chip,
+.blog-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid #2e2e2e;
+  background: transparent;
+  color: #a6a6a6;
+  font-family: var(--font-graft-mono), ui-monospace, monospace;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+.blog-filter-chip:hover,
+.blog-filter-clear:hover {
+  border-color: #5a5a5a;
+  color: #fff;
+}
+.blog-filter-chip[aria-pressed="true"] {
+  border-color: #ededed;
+  background: #ededed;
+  color: #000;
+}
+.blog-filter-count {
+  color: #6f6f6f;
+}
+.blog-filter-chip[aria-pressed="true"] .blog-filter-count {
+  color: #555;
+}
+.blog-filter-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, 220px);
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid #2e2e2e;
+  color: var(--blog-muted);
+}
+.blog-filter-search:focus-within {
+  border-color: #ededed;
+}
+.blog-filter-search input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  color: #ededed;
+  font-size: 12px;
+  outline: none;
+}
+.blog-filter-search input::placeholder {
+  color: #6f6f6f;
+}
+.blog-filter-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 48px;
+  color: var(--blog-muted);
+  font-size: 12px;
+}
+.blog-filter-status:empty {
+  display: none;
+}
+.blog-filter-clear {
+  min-height: 22px;
+  gap: 5px;
+  padding: 0 8px;
+}
+.blog-filter-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 12px;
+  padding: 36px 48px;
+  border-top: 1px solid var(--blog-line);
+  color: var(--blog-muted);
+  font-size: 13px;
+}
 /* Posts after the featured one: a plain rule-separated list, no artwork. */
 .blog-post-list {
   border-top: 1px solid var(--blog-line);
@@ -1182,6 +1292,18 @@
   }
   .blog-post-list a {
     padding: 26px 24px;
+  }
+  .blog-filter-rule {
+    padding-block: 14px;
+  }
+  .blog-filter-search {
+    width: 100%;
+  }
+  .blog-filter-status {
+    padding: 10px 24px;
+  }
+  .blog-filter-empty {
+    padding: 36px 24px;
   }
   .blog-reading-column {
     padding: 0;

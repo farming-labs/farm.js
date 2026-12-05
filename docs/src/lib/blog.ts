@@ -405,3 +405,43 @@ export function getSectionId(heading: string): string | undefined {
   }
   return undefined;
 }
+
+export interface BlogFilter {
+  /** A category as `blogCategories` lists it (lowercase), or "all". */
+  category: string;
+  query: string;
+}
+
+export const ALL_CATEGORIES = "all";
+
+/** Categories in use, most posts first, with how many posts each has. */
+export function blogCategories(
+  list: readonly BlogPost[],
+): { id: string; label: string; count: number }[] {
+  const counts = new Map<string, { label: string; count: number }>();
+  for (const post of list) {
+    const id = post.category.toLowerCase();
+    const entry = counts.get(id);
+    if (entry) entry.count += 1;
+    else counts.set(id, { label: post.category, count: 1 });
+  }
+  return [...counts]
+    .map(([id, { label, count }]) => ({ id, label, count }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
+
+/**
+ * Posts in the category whose title, description, or category contains every word of the query,
+ * ignoring case. Order is kept, so the newest match stays first.
+ */
+export function filterBlogPosts(
+  list: readonly BlogPost[],
+  { category, query }: BlogFilter,
+): BlogPost[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return list.filter((post) => {
+    if (category !== ALL_CATEGORIES && post.category.toLowerCase() !== category) return false;
+    const text = `${post.title} ${post.description} ${post.category}`.toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}

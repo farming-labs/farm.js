@@ -4,7 +4,15 @@ import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { POST_ART } from "../components/blog/post-art";
-import { getSectionId, launchSections, posts } from "./blog";
+import BlogPage from "../app/blog/page";
+import {
+  ALL_CATEGORIES,
+  blogCategories,
+  filterBlogPosts,
+  getSectionId,
+  launchSections,
+  posts,
+} from "./blog";
 
 const post = readFileSync(new URL("../app/blog/0.1.0/page.md", import.meta.url), "utf8");
 
@@ -125,5 +133,56 @@ describe("every post", () => {
         expect(art[slot], `${entry.href} is missing its ${slot}`).toBeTruthy();
       }
     }
+  });
+});
+
+describe("blog index filter", () => {
+  const list = posts.map(({ post: entry }) => entry);
+
+  it("counts each category once, most posts first, and covers every post", () => {
+    const categories = blogCategories(list);
+    expect(new Set(categories.map(({ id }) => id)).size).toBe(categories.length);
+    expect(categories.reduce((sum, { count }) => sum + count, 0)).toBe(list.length);
+    for (let i = 1; i < categories.length; i++) {
+      expect(categories[i - 1].count).toBeGreaterThanOrEqual(categories[i].count);
+    }
+  });
+
+  it("keeps every post, in order, with no category and no query", () => {
+    expect(filterBlogPosts(list, { category: ALL_CATEGORIES, query: "" })).toEqual(list);
+    expect(filterBlogPosts(list, { category: ALL_CATEGORIES, query: "   " })).toEqual(list);
+  });
+
+  it("narrows to one category, ignoring case", () => {
+    const releases = filterBlogPosts(list, { category: "release", query: "" });
+    expect(releases.length).toBeGreaterThan(0);
+    expect(releases.every((entry) => entry.category === "Release")).toBe(true);
+  });
+
+  it("matches every query word against the title, description, or category", () => {
+    expect(filterBlogPosts(list, { category: ALL_CATEGORIES, query: "RUST go" })).toContainEqual(
+      expect.objectContaining({ href: "/blog/rust-and-go-routes" }),
+    );
+    const research = filterBlogPosts(list, { category: ALL_CATEGORIES, query: "research" });
+    expect(research.map(({ href }) => href)).toContain("/blog/agent-markdown-scan");
+    expect(filterBlogPosts(list, { category: ALL_CATEGORIES, query: "rust zzzz" })).toEqual([]);
+  });
+
+  it("combines the category and the query", () => {
+    const matches = filterBlogPosts(list, { category: "engineering", query: "native" });
+    expect(matches.length).toBeGreaterThan(0);
+    for (const entry of matches) {
+      expect(entry.category).toBe("Engineering");
+      expect(`${entry.title} ${entry.description}`.toLowerCase()).toContain("native");
+    }
+  });
+
+  it("renders every post and the unpressed filters in the static page", () => {
+    const html = renderToStaticMarkup(createElement(BlogPage));
+    for (const entry of list) expect(html).toContain(`href="${entry.href}"`);
+    expect(html).toContain('role="search"');
+    expect(html).toContain('placeholder="Search posts"');
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+    for (const { label } of blogCategories(list)) expect(html).toContain(`>${label}<`);
   });
 });
