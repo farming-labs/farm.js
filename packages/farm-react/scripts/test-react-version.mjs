@@ -663,6 +663,18 @@ const testSource = String.raw`
           await React.act(async () => { updateCompiled(3); updateControl(3); });
           assertParity();
           assert.equal(reads, beforeNoop, context);
+          // The updates above patched the field outside an event. Its onChange refuses an edit, and
+          // React DOM puts back the value they gave it, not the one React last rendered.
+          const setFieldValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          for (const field of [input, controlTarget.querySelector("input")]) {
+            await React.act(async () => {
+              setFieldValue.call(field, "edited");
+              field.dispatchEvent(new Event("input", { bubbles: true }));
+            });
+          }
+          assert.equal(input.value, "Together: 3", context);
+          assert.equal(input.value, controlTarget.querySelector("input").value, context);
+          assert.equal(executions, initialExecutions, context);
           const staleUpdate = updateCompiled;
           const beforeUnmount = { reads, executions };
           await React.act(async () => {
