@@ -22,34 +22,16 @@ This page uses TanStack AI 1.x. Its tool schemas need **Zod 4.2 or newer**.
 
 ## Create a chat route
 
-`useChat` posts an AG-UI run, which `chatParamsFromRequest` reads. For a body that is not a run, it throws a `400` `Response`. Farm.js answers a thrown value with a `500`, so return that `Response` instead:
-
-**src/lib/chat-params.server.ts**
-
-```ts
-import { chatParamsFromRequest } from "@tanstack/ai";
-
-export async function readChatParams(request: Request) {
-  try {
-    return await chatParamsFromRequest(request);
-  } catch (error) {
-    if (error instanceof Response) return error;
-    throw error;
-  }
-}
-```
+`useChat` posts an AG-UI run, which `chatParamsFromRequest` reads. For a body that is not a run, it throws a `400` `Response`, and Farm.js sends that as the answer:
 
 **src/app/api/chat/route.ts**
 
 ```ts
-import { chat, toServerSentEventsResponse } from "@tanstack/ai";
+import { chat, chatParamsFromRequest, toServerSentEventsResponse } from "@tanstack/ai";
 import { openaiText } from "@tanstack/ai-openai";
-import { readChatParams } from "../../../lib/chat-params.server";
 
 export async function POST(request: Request) {
-  const params = await readChatParams(request);
-  if (params instanceof Response) return params;
-  const { messages, threadId, runId } = params;
+  const { messages, threadId, runId } = await chatParamsFromRequest(request);
 
   const abortController = new AbortController();
   request.signal.addEventListener("abort", () => abortController.abort(), { once: true });
@@ -107,9 +89,8 @@ Implement a server tool with `.server()` and pass it to `chat()`. Pass a browser
 **src/app/api/chat/route.ts**
 
 ```ts
-import { chat, toServerSentEventsResponse } from "@tanstack/ai";
+import { chat, chatParamsFromRequest, toServerSentEventsResponse } from "@tanstack/ai";
 import { openaiText } from "@tanstack/ai-openai";
-import { readChatParams } from "../../../lib/chat-params.server";
 import { getFarmFact, setAccent } from "../../../lib/tools";
 
 const FACTS = {
@@ -121,9 +102,7 @@ const FACTS = {
 const getFarmFactServer = getFarmFact.server(async ({ topic }) => ({ topic, fact: FACTS[topic] }));
 
 export async function POST(request: Request) {
-  const params = await readChatParams(request);
-  if (params instanceof Response) return params;
-  const { messages, threadId, runId } = params;
+  const { messages, threadId, runId } = await chatParamsFromRequest(request);
   const stream = chat({
     adapter: openaiText("gpt-5.4-mini"),
     messages,
@@ -251,15 +230,12 @@ pnpm add @tanstack/ai-mcp @modelcontextprotocol/client
 **src/app/api/chat/route.ts**
 
 ```ts
-import { chat, toServerSentEventsResponse } from "@tanstack/ai";
+import { chat, chatParamsFromRequest, toServerSentEventsResponse } from "@tanstack/ai";
 import { openaiText } from "@tanstack/ai-openai";
 import { createMCPClient } from "@tanstack/ai-mcp";
-import { readChatParams } from "../../../lib/chat-params.server";
 
 export async function POST(request: Request) {
-  const params = await readChatParams(request);
-  if (params instanceof Response) return params;
-  const { messages, threadId, runId } = params;
+  const { messages, threadId, runId } = await chatParamsFromRequest(request);
 
   const projectsServer = await createMCPClient({
     transport: {

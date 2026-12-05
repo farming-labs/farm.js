@@ -1,5 +1,9 @@
-import { chat, maxIterations, toServerSentEventsResponse } from "@tanstack/ai";
-import { readChatParams } from "../../../lib/chat-params.server";
+import {
+  chat,
+  chatParamsFromRequest,
+  maxIterations,
+  toServerSentEventsResponse,
+} from "@tanstack/ai";
 import { chatModel } from "../../../lib/model.server";
 import { getFarmFact, setAccent } from "../../../lib/tools";
 
@@ -21,9 +25,8 @@ export async function POST(request: Request) {
       { status: 503 },
     );
   }
-  const params = await readChatParams(request);
-  if (params instanceof Response) return params;
-  const { messages, threadId, runId } = params;
+  // A body that is not a chat run throws a 400 Response, which Farm.js sends as the answer.
+  const { messages, threadId, runId } = await chatParamsFromRequest(request);
   const abortController = abortOn(request.signal);
   const stream = chat({
     adapter,

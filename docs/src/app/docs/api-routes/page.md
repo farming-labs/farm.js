@@ -55,6 +55,10 @@ export const GET = createEndpoint(async () =>
 `createEndpoint("/api/settings", { method: "POST" }, handler)`, which have no export name to read it
 from. There it defaults to `GET`.
 
+A handler, or a helper it calls, can end the request by throwing a `Response`, as
+`auth.user({ required: true })` does with a `401`. Farm.js sends that `Response` as the answer, in
+development and production. Any other thrown value is logged and answered with a `500`.
+
 Use [`createApiClients()`](/docs/api-client) in one shared `src/lib/api.ts` to return `{ api, apiClient }`
 from the generated router. Both callers reuse this route definition: `api` dispatches locally on
 the server and `apiClient` sends HTTP requests. Endpoint middleware runs for both; outer HTTP

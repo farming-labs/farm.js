@@ -135,9 +135,16 @@ export async function invokeAPIRouteEndpoint(
     throw error;
   }
 
-  const response = await _runWithCurrentRequest(request, () =>
-    invokeAPIRouteEndpointInContext(endpoint, request, params),
-  );
+  const response = await _runWithCurrentRequest(request, async () => {
+    try {
+      return await invokeAPIRouteEndpointInContext(endpoint, request, params);
+    } catch (error) {
+      // A handler, or a helper it calls such as auth.user({ required: true }), may end the request
+      // by throwing a Response. It is the answer, as it is for a page, not a failure.
+      if (isWebResponse(error)) return error;
+      throw error;
+    }
+  });
 
   if (request.method.toUpperCase() !== "HEAD") {
     return response;
