@@ -13,7 +13,7 @@ import {
   subscribeHistoryChange,
   writeFarmURLSearchHistory,
 } from "../client/history-sync";
-import { _peekCurrentRequest } from "../server/request-bridge";
+import { _peekCurrentRequestUrl } from "../server/request-bridge";
 import { emitter, type KeyUpdate } from "./sync";
 export { parseRouteParams, loadRouteParams, type RouteParamsInput } from "./params";
 
@@ -60,13 +60,7 @@ const getCurrentSearchParams = (): URLSearchParams => {
   // Server rendering used to see an empty query string here, so a hook read one
   // value on the server and another in the browser. React reports that as a
   // hydration mismatch and discards the server rendered markup for the branch.
-  const request = _peekCurrentRequest();
-  if (!request) return new URLSearchParams();
-  try {
-    return new URL(request.url).searchParams;
-  } catch {
-    return new URLSearchParams();
-  }
+  return _peekCurrentRequestUrl()?.searchParams ?? new URLSearchParams();
 };
 
 const parseSearchParam = <T>(searchParams: URLSearchParams, key: string, parser: Parser<T>) =>

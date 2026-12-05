@@ -10,7 +10,7 @@ import {
 import { notifyHistoryChange, subscribeHistoryChange } from "./history-sync";
 import { hasFarmNavigationDelegates, runFarmNavigationDelegates } from "./navigation-delegate";
 import { getFarmI18nClientState } from "../i18n/client-state";
-import { _peekCurrentRequest } from "../server/request-bridge";
+import { _peekCurrentRequestUrl } from "../server/request-bridge";
 import { stripFarmLocaleFromPathname } from "../i18n/routing";
 import {
   applyFarmBasePath,
@@ -324,13 +324,7 @@ function readCurrentUrl(): URL | undefined {
     }
   }
 
-  const request = _peekCurrentRequest();
-  if (!request) return undefined;
-  try {
-    return new URL(request.url);
-  } catch {
-    return undefined;
-  }
+  return _peekCurrentRequestUrl();
 }
 
 function normalizeClientPathname(pathname: string, basePath: string) {

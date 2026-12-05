@@ -12,7 +12,7 @@ import { getFarmTrailingSlashPreference } from "../trailing-slash";
 import { applyFarmBasePath, getFarmBasePath } from "../base-path";
 import { FARM_LINK_PREFETCH_DELAY } from "./link-prefetch";
 import { getFarmSearchPreserveRoutes } from "./search-preserve-routes";
-import { _peekCurrentRequest } from "../server/request-bridge";
+import { _peekCurrentRequestUrl } from "../server/request-bridge";
 
 /**
  * Prefetch strategy (TanStack Router–style):
@@ -499,17 +499,17 @@ function applyPreservedSearchParams(href: string): string {
   if (routes.length === 0) return href;
   // The server render reads the request URL, so the href it renders is the one the page hydrates.
   const documentUrl =
-    typeof window === "undefined" ? _peekCurrentRequest()?.url : window.location.href;
+    typeof window === "undefined" ? _peekCurrentRequestUrl() : new URL(window.location.href);
   if (!documentUrl) return href;
 
-  const url = resolveFarmNavigationURL(href, documentUrl);
+  const url = resolveFarmNavigationURL(href, documentUrl.href);
   const route = routes.find((candidate: any) => matchManifestRoute(url.pathname, candidate));
   const preserve = Array.isArray((route as any)?.search?.preserve)
     ? ((route as any).search.preserve as string[])
     : [];
   if (preserve.length === 0) return href;
 
-  const current = new URL(documentUrl).searchParams;
+  const current = documentUrl.searchParams;
   let changed = false;
 
   for (const key of preserve) {

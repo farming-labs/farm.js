@@ -45,9 +45,44 @@ export default function QAwait(props) { return <AwaitView {...props} />; }`,
   return { title: "q=" + String(searchParams?.q ?? "none") };
 }
 export default function QMeta() { return <main>meta</main>; }`,
+  // Hooks that read the query from the request, in a component the page imports.
+  "src/components/query-hook.tsx": `import { useSearchParams } from "@farm.js/core/navigation";
+export default function QueryHook() { return <main>q={useSearchParams().get("q") ?? "none"}</main>; }`,
+  "src/app/q-hook/page.tsx": `import QueryHook from "../../components/query-hook";
+export default function QHook() { return <QueryHook />; }`,
+  "src/components/query-state.tsx": `import { asString, useQueryState } from "@farm.js/core/query/client";
+export default function QueryState() {
+  const [q] = useQueryState("q", asString);
+  return <main>q={q ?? "none"}</main>;
+}`,
+  "src/app/q-state/page.tsx": `import QueryState from "../../components/query-state";
+export default function QState() { return <QueryState />; }`,
+  // A Farm.js link to a route that preserves q carries it over from the URL.
+  "src/routes.tsx": `import { defineRoutes } from "@farm.js/core";
+export default defineRoutes(({ page }) => [
+  page("/products/[id]", {
+    search: { preserve: ["q"] },
+    component: ({ params }) => <main>product {params.id}</main>,
+  }),
+]);`,
+  "src/app/q-link/page.tsx": `import { Link } from "@farm.js/core/client";
+export default function QLink() { return <main><Link href="/products/2">next</Link></main>; }`,
+  // Reads the path, which the file's URL fixes: still a file.
+  "src/components/path-hook.tsx": `import { usePathname } from "@farm.js/core/navigation";
+export default function PathHook() { return <main>path={usePathname()}</main>; }`,
+  "src/app/path-hook/page.tsx": `import PathHook from "../../components/path-hook";
+export default function PathHookPage() { return <PathHook />; }`,
 };
 
-const queryReaders = ["/q-search", "/q-await", "/q-reexport", "/q-meta"];
+const queryReaders = [
+  "/q-search",
+  "/q-await",
+  "/q-reexport",
+  "/q-meta",
+  "/q-hook",
+  "/q-state",
+  "/q-link",
+];
 
 it("keeps a page whose render reads the query string on the server", async () => {
   const root = await fs.mkdtemp(path.join(packageRoot, ".tmp-static-pages-query-"));
@@ -93,15 +128,17 @@ it("keeps a page whose render reads the query string on the server", async () =>
   }
   expect(await written("/plain")).toBe(true);
   expect(await written("/passes")).toBe(true);
+  expect(await written("/path-hook")).toBe(true);
 
   const server = await startProductionServer(path.join(outputDir, "server"));
   try {
     const get = async (pathname: string) => (await fetch(`${server.origin}${pathname}`)).text();
-    for (const pathname of ["/q-search", "/q-await", "/q-reexport"]) {
+    for (const pathname of ["/q-search", "/q-await", "/q-reexport", "/q-hook", "/q-state"]) {
       expect(await get(`${pathname}?q=shoes`), pathname).toContain("q=<!-- -->shoes");
       expect(await get(`${pathname}?q=hats`), pathname).toContain("q=<!-- -->hats");
     }
     expect(await get("/q-meta?q=shoes")).toContain("<title>q=shoes</title>");
+    expect(await get("/q-link?q=shoes")).toContain('href="/products/2?q=shoes"');
   } finally {
     await server.stop();
   }

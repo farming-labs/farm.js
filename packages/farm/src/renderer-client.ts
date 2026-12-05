@@ -8,7 +8,7 @@ import {
   type FarmNavigateOptions,
 } from "./client/spa-router";
 import { subscribeHistoryChange } from "./client/history-sync";
-import { _peekCurrentRequest } from "./server/request-bridge";
+import { _peekCurrentRequestUrl } from "./server/request-bridge";
 import { getFarmClientDataCache, type FarmClientCacheStatus } from "./client-cache";
 import { attachRevalidationListeners } from "./client-revalidation";
 import type { ServerFn } from "./server-fn";
@@ -543,13 +543,7 @@ function readRendererRouterSnapshot(
  */
 function readRendererCurrentUrl(): URL | undefined {
   if (typeof window !== "undefined") return new URL(window.location.href);
-  const request = _peekCurrentRequest();
-  if (!request) return undefined;
-  try {
-    return new URL(request.url);
-  } catch {
-    return undefined;
-  }
+  return _peekCurrentRequestUrl();
 }
 
 function resolveRendererHref(href: string, basePath: string): string {

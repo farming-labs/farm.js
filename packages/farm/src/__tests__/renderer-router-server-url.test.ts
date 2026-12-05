@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setFarmBasePath } from "../base-path";
 import { createRendererRouter } from "../renderer-client";
 import { _runWithCurrentRequest } from "../server/request";
+import { _countRequestQueryReads, _getRequestQueryReadCount } from "../server/request-bridge";
 
 /**
  * A node environment on purpose. There is no `window`, so the store takes the path the Solid, Vue,
@@ -37,6 +38,23 @@ describe("the renderer router store on the server", () => {
       expect(snapshot.pathname).toBe("/users/42");
       expect(snapshot.params).toEqual({ id: "42" });
     });
+  });
+
+  it("counts reading the query, not the path, while a static pages build counts", async () => {
+    _countRequestQueryReads();
+    try {
+      const request = new Request("https://farmjs.dev/users/42?tab=posts");
+      await _runWithCurrentRequest(request, () => {
+        const snapshot = createRendererRouter({ routes: ["/users/[id]"] }).getSnapshot();
+        expect(snapshot.pathname).toBe("/users/42");
+        expect(snapshot.params).toEqual({ id: "42" });
+        expect(_getRequestQueryReadCount(request)).toBe(0);
+        expect(snapshot.searchParams.get("tab")).toBe("posts");
+        expect(_getRequestQueryReadCount(request)).toBe(1);
+      });
+    } finally {
+      delete (globalThis as Record<symbol, unknown>)[Symbol.for("farm.requestQueryReads")];
+    }
   });
 
   it("falls back to the site root outside a request", () => {

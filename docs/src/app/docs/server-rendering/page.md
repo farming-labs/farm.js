@@ -124,8 +124,10 @@ The build-time render then decides:
   one counts too.
 - A file answers every query string, so a render that reads the query keeps the page on the server
   too: the `search` or `searchParams` props of the page, its slots or `generateMetadata`, read
-  anywhere they're passed. `useSearchParams()` in an imported component isn't caught yet; give
-  such a page `dynamic = "force-dynamic"`.
+  anywhere they're passed, and `useSearchParams()`, `useQueryState()` or a renderer router's
+  `searchParams` in any component it renders. So does a Farm.js link to a route whose
+  `search.preserve` carries a param over from the URL. Reading only the path, as `usePathname()`
+  does, keeps the page a candidate.
 - So does a render that answers an error status, throws (in a Suspense boundary too), or gets
   middleware data. A page that throws logs a warning, and the build carries on.
 - Every other candidate is written and served like a `force-static` page.

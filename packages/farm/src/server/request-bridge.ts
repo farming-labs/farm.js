@@ -6,11 +6,16 @@ type AppRequestView = (request: Request) => Request;
 const CURRENT_REQUEST_RESOLVER_KEY = Symbol.for("farm.currentRequestResolver");
 const CURRENT_REQUEST_PEEK_KEY = Symbol.for("farm.currentRequestPeek");
 const APP_REQUEST_VIEW_KEY = Symbol.for("farm.appRequestView");
+// experimental.staticPages: how many times each render read its request's query string through
+// the URL Farm.js hands app code. Only the build's prerender counts, since a page it writes as a
+// file answers every query string; a server that answers visitors leaves this unset.
+const REQUEST_QUERY_READS_KEY = Symbol.for("farm.requestQueryReads");
 
 type GlobalWithCurrentRequestResolver = typeof globalThis & {
   [CURRENT_REQUEST_RESOLVER_KEY]?: CurrentRequestResolver;
   [CURRENT_REQUEST_PEEK_KEY]?: CurrentRequestResolver;
   [APP_REQUEST_VIEW_KEY]?: AppRequestView;
+  [REQUEST_QUERY_READS_KEY]?: WeakMap<Request, number>;
 };
 
 function getGlobalState(): GlobalWithCurrentRequestResolver {
@@ -44,6 +49,48 @@ export function _resolveCurrentRequest(): Request | undefined {
 export function _peekCurrentRequest(): Request | undefined {
   const state = getGlobalState();
   return (state[CURRENT_REQUEST_PEEK_KEY] ?? state[CURRENT_REQUEST_RESOLVER_KEY])?.();
+}
+
+/** @internal Counts query string reads from now on; see `_getRequestQueryReadCount()`. */
+export function _countRequestQueryReads(): void {
+  getGlobalState()[REQUEST_QUERY_READS_KEY] ??= new WeakMap();
+}
+
+/**
+ * @internal How many times app code read the query string of `request` (default: the current
+ * request) through `_peekCurrentRequestUrl()`. Compare two readings to learn whether a render did.
+ */
+export function _getRequestQueryReadCount(
+  request: Request | undefined = _peekCurrentRequest(),
+): number {
+  return (request && getGlobalState()[REQUEST_QUERY_READS_KEY]?.get(request)) || 0;
+}
+
+/**
+ * The current request's URL, as the server render of a router hook or link reads it, or
+ * undefined outside a request. While query reads are counted, reading its `searchParams` counts.
+ */
+export function _peekCurrentRequestUrl(): URL | undefined {
+  const request = _peekCurrentRequest();
+  if (!request) return undefined;
+  let url: URL;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return undefined;
+  }
+  const reads = getGlobalState()[REQUEST_QUERY_READS_KEY];
+  if (!reads) return url;
+  const watched = new Proxy(url.searchParams, {
+    get(target, key) {
+      // A lookup of then or toJSON (awaiting, serializing) reads nothing of the query.
+      if (key !== "then" && key !== "toJSON") reads.set(request, (reads.get(request) ?? 0) + 1);
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  Object.defineProperty(url, "searchParams", { configurable: true, value: watched });
+  return url;
 }
 
 export function _setAppRequestView(view: AppRequestView | undefined): void {
