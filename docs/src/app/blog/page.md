@@ -11,6 +11,10 @@ Releases, engineering notes, and ideas.
 
 What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra.
 
+## [Farm.js on OpenShip. Your app, your servers.](/blog/openship)
+
+Farm.js is now an official OpenShip integration. OpenShip recognizes a Farm.js app from its config, builds it, and runs it on OpenShip Cloud or a Linux server you own.
+
 ## [Why build on Farm.js. One app for people and their agents.](/blog/why-farmjs)
 
 The case for building on Farm.js, one claim at a time: agents that ship with your app, Markdown on every page, fast dev and builds, less JavaScript, your choice of renderer and language, native screens, and any host.
