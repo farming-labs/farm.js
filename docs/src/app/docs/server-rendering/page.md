@@ -114,7 +114,7 @@ export default defineConfig({
 A page is a candidate when it sets no rendering mode (or sets `dynamic = "auto"`), lists its params
 if it has dynamic segments, and passes the source check above. The build keeps it on the server
 without rendering it when middleware, a redirect or rewrite, i18n, a route context, a server plugin,
-or a route rule or runtime control applies to its path.
+or a route rule or runtime control applies to its path, or when an intercepting route opens it.
 
 The build-time render then decides:
 
