@@ -16279,6 +16279,8 @@ function toFarmNodeResponse(request, response) {
     // `Accept: text/markdown`. Send the same Link header dynamic pages send, so
     // agents still find its .md mirror.
     nitroInstance.hooks.hook("prerender:generate", (route) => {
+      // A page kept server-handled sends the header itself; a route rule would outlive the file.
+      if (route.skip) return;
       if (!route.contents || !route.contentType?.toLowerCase().includes("html")) return;
       const alternatePath = getFarmMarkdownAlternatePath(config.md, route.route, {
         routePathname: (pathname) => routeManager.toRoutePathname(pathname),
@@ -16304,6 +16306,9 @@ function toFarmNodeResponse(request, response) {
   }
   if (config.security.csp && config.security.csp.nonce) {
     nitroInstance.hooks.hook("prerender:generate", async (route) => {
+      // A page kept server-handled answers with its own nonce. The hashes of this one render
+      // would replace it on every response and block the scripts of each later render.
+      if (route.skip) return;
       if (!route.contents || !route.contentType?.toLowerCase().includes("html")) return;
       const staticCsp = await applyFarmCspHashesToHtml(route.contents, config.security);
       if (!staticCsp) return;

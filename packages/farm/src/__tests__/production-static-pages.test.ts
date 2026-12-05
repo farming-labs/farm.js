@@ -53,7 +53,11 @@ export default function Live() { return <main>live</main>; }`,
 export default function Pinned() { return <main>pinned</main>; }`,
 };
 
-async function buildApp(target: "node-server" | "vercel", staticPages: FarmStaticPagesMode) {
+async function buildApp(
+  target: "node-server" | "vercel",
+  staticPages: FarmStaticPagesMode,
+  options: { csp?: boolean } = {},
+) {
   const root = await fs.mkdtemp(path.join(packageRoot, ".tmp-static-pages-"));
   roots.push(root);
   await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
@@ -78,6 +82,9 @@ async function buildApp(target: "node-server" | "vercel", staticPages: FarmStati
       images: { provider: "none" },
       deploy: { target },
       experimental: { staticPages },
+      ...(options.csp
+        ? { security: { csp: { policy: "default-src 'self'; script-src 'self'", nonce: true } } }
+        : {}),
     },
     "production",
   );
@@ -177,6 +184,29 @@ describe("experimental.staticPages", () => {
         "    /greeting (the render read the request's headers or cookies)",
       ].join("\n"),
     );
+  });
+
+  it('keeps the CSP nonce of the pages "analyze" leaves on the server', async () => {
+    const app = await buildApp("node-server", "analyze", { csp: true });
+    const server = await startProductionServer(path.join(app.outputDir, "server"));
+    try {
+      // The build rendered /about once; its response must not carry that render's script hashes.
+      for (const request of [1, 2]) {
+        const response = await fetch(`${server.origin}/about?visit=${request}`);
+        const policy = response.headers.get("content-security-policy") ?? "";
+        const nonce = /'nonce-([^']+)'/.exec(policy)?.[1];
+        expect(nonce, policy).toBeTruthy();
+        expect(policy).not.toContain("'sha256-");
+        const html = await response.text();
+        // Every inline script that runs carries it; JSON data blocks never run.
+        const inlineScripts = [...html.matchAll(/<script(?![^>]*\s(?:src|type)=)([^>]*)>/g)];
+        expect(inlineScripts.length).toBeGreaterThan(0);
+        for (const [, attributes] of inlineScripts)
+          expect(attributes).toContain(`nonce="${nonce}"`);
+      }
+    } finally {
+      await server.stop();
+    }
   });
 
   it("serves the written pages as Vercel static files", async () => {
