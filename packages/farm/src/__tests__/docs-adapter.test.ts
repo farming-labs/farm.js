@@ -382,6 +382,23 @@ describe("Farm docs runtime adapters", () => {
       docsPath: "/docs",
       metadata: { description: "From farm.config" },
     });
+    // The module's values, so the adapter can tell which config values the browser's import of
+    // the module already carries: icons are the module's, the overridden metadata is not.
+    const moduleValues = runtimeConfig[Symbol.for("farm.docs.configModuleValues")];
+    expect(moduleValues.icons).toBe(runtimeConfig.icons);
+    expect(moduleValues.metadata).toBeUndefined();
+    expect(JSON.stringify(runtimeConfig)).not.toContain("configModuleValues");
+  });
+
+  it("marks no module values when there is no config module", async () => {
+    const createRuntimeHandler = vi.fn(() => async () => null);
+    await createFarmDocsAdapterHandler(createAdapterDocs(), {
+      root: "/workspace/app",
+      loadModule: async (specifier: string) =>
+        specifier.endsWith("/server") ? { createFarmDocsRuntimeHandler: createRuntimeHandler } : {},
+    });
+    const [runtimeConfig] = createRuntimeHandler.mock.calls[0]! as unknown as [any];
+    expect(runtimeConfig[Symbol.for("farm.docs.configModuleValues")]).toBeUndefined();
   });
 
   it("reports an actionable error for adapters without a runtime handler", async () => {
@@ -443,6 +460,7 @@ describe("Farm docs runtime adapters", () => {
         entry: "docs",
         docsPath: "/docs",
         contentDir: path.resolve("/workspace/app", "content", "docs"),
+        [Symbol.for("farm.docs.configModuleValues")]: { search: true },
       },
       {
         // The config module's own root, functions intact, over its shared fields.
@@ -452,6 +470,11 @@ describe("Farm docs runtime adapters", () => {
         entry: "statewire/docs",
         docsPath: "/statewire/docs",
         contentDir: path.resolve("/workspace/app", "content", "statewire"),
+        [Symbol.for("farm.docs.configModuleValues")]: {
+          search: false,
+          renderStatewireFooter,
+          entry: "statewire/docs",
+        },
       },
       {
         search: true,
@@ -460,6 +483,7 @@ describe("Farm docs runtime adapters", () => {
         docsPath: "/pinboard/docs",
         // No content directory of its own: the inferred one, never the main root's.
         contentDir: path.resolve("/workspace/app", "pinboard/docs"),
+        [Symbol.for("farm.docs.configModuleValues")]: { search: true },
       },
     ]);
     expect(hostOptions).toMatchObject({

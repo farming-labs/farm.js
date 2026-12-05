@@ -236,14 +236,41 @@ export function getFarmDocsConfigModuleRoot(
   return own ? { ...shared, ...own } : shared;
 }
 
+/**
+ * Marks the runtime config Farm hands a docs adapter with the docs config module's values for
+ * that root: the values the browser gets by importing the module. A config value that is still
+ * the very value under the same key here came from the module unchanged, so a page can leave it
+ * out of its inline config and name it in `configFromModule` instead; Farm's client runtime fills
+ * it in from the module. A symbol key survives object spread and never reaches JSON.
+ *
+ * Shared with adapters as `Symbol.for("farm.docs.configModuleValues")`.
+ */
+export const FARM_DOCS_CONFIG_MODULE_VALUES = Symbol.for("farm.docs.configModuleValues");
+
+/**
+ * A docs root's config from the docs config module: the module's root with farm.config's
+ * overrides over it, marked with the module's own values. The development handler and the
+ * generated production server both build it here.
+ *
+ * @internal
+ */
+export function getFarmDocsConfigModuleRuntimeConfig(
+  moduleConfig: object,
+  entry: string,
+  configOverrides: object | undefined,
+): Record<string | symbol, unknown> {
+  const moduleRoot = getFarmDocsConfigModuleRoot(moduleConfig, entry);
+  return { ...moduleRoot, ...configOverrides, [FARM_DOCS_CONFIG_MODULE_VALUES]: moduleRoot };
+}
+
 function createFarmDocsAdapterRuntimeConfig(
   docs: FarmDocsResolvedConfig,
   options: { root: string; srcDir?: string },
   moduleConfig?: Partial<DocsConfig>,
-): Record<string, unknown> {
+): Record<string | symbol, unknown> {
   return {
     ...(moduleConfig
-      ? { ...getFarmDocsConfigModuleRoot(moduleConfig, docs.entry), ...docs.configOverrides }
+      ? getFarmDocsConfigModuleRuntimeConfig(moduleConfig, docs.entry, docs.configOverrides)
       : (docs.runtimeConfig ?? docs.config)),
     entry: docs.config.entry || docs.entry.replace(/^\/+|\/+$/g, "") || "docs",
     docsPath: docs.entry,

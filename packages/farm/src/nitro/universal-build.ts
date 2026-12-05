@@ -7627,7 +7627,7 @@ export function generateFarmDocsAdapterHandlerArguments(
   const runtimeConfig = (root: string) => `{
   ${
     docsConfigModulePath
-      ? `...getFarmDocsConfigModuleRoot(farmDocsConfigModule.default || farmDocsConfigModule, ${root}.entry),\n  ...${root}.configOverrides,`
+      ? `...getFarmDocsConfigModuleRuntimeConfig(farmDocsConfigModule.default || farmDocsConfigModule, ${root}.entry, ${root}.configOverrides),`
       : `...${root}.config,`
   }
   entry: ${root}.config?.entry || String(${root}.entry || "/docs").replace(/^\\/+|\\/+$/g, "") || "docs",
@@ -8910,7 +8910,7 @@ const isFarmDocsAPIRequest = (requestOrPathname) => {
   return pathname === apiPath || pathname.startsWith(apiPath + "/");
 };`
       : adapterOwnsDocsRuntime
-        ? `import { ${docsConfigModulePath ? "getFarmDocsConfigModuleRoot, " : ""}isFarmDocsAPIRequest } from "@farm.js/core/docs";
+        ? `import { ${docsConfigModulePath ? "getFarmDocsConfigModuleRuntimeConfig, " : ""}isFarmDocsAPIRequest } from "@farm.js/core/docs";
 import { ${
             config.docs.roots?.length
               ? "createFarmDocsMultiRuntimeHandler as createFarmDocsAdapterMultiRuntimeHandler"

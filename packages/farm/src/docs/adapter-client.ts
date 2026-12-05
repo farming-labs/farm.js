@@ -58,10 +58,29 @@ async function hydrateFarmDocsAdapterRuntime() {
   if (typeof FarmDocsAdapterUI.hydrateFarmDocs !== "function") {
     throw new Error("The configured Farm docs adapter does not export hydrateFarmDocs().");
   }
+  const moduleConfig = configModule ? configModule.default ?? configModule : undefined;
+  const config = runtime.config || {};
+  // The page left these config values out because they are the module's, unchanged: take them
+  // from the module, for the docs root of this page.
+  if (moduleConfig && Array.isArray(runtime.configFromModule)) {
+    const { roots, ...shared } = moduleConfig;
+    // The server picks the root by its route (docsPath), as getFarmDocsConfigModuleRoot does.
+    const route = String(config.docsPath ?? config.entry ?? "").replace(/^\\/+|\\/+$/g, "");
+    const own = Array.isArray(roots)
+      ? roots.find((root) => root && typeof root === "object" && typeof root.entry === "string" &&
+          root.entry.replace(/^\\/+|\\/+$/g, "") === route)
+      : undefined;
+    const moduleRoot = own ? { ...shared, ...own } : shared;
+    for (const key of runtime.configFromModule) {
+      if (typeof key === "string" && Object.prototype.hasOwnProperty.call(moduleRoot, key)) {
+        config[key] = moduleRoot[key];
+      }
+    }
+  }
   FarmDocsAdapterUI.hydrateFarmDocs({
-    config: runtime.config || {},
+    config,
     data: runtime.data,
-    ...(configModule ? { configModule: configModule.default ?? configModule } : {}),${
+    ...(moduleConfig ? { configModule: moduleConfig } : {}),${
       rendererClient
         ? `
     renderer,`

@@ -104,6 +104,48 @@ describe("Farm docs adapter client runtime", () => {
     });
   });
 
+  it("fills the config values a page left to the module, from its own docs root", async () => {
+    const CONFIG = "/app/docs.config.tsx";
+    const configModule = {
+      default: {
+        icons: { book: "<path/>" },
+        nav: { title: "Farm" },
+        roots: [{ entry: "/statewire/docs", icons: { book: "<circle/>" } }],
+      },
+    };
+    const hydrateFarmDocs = vi.fn();
+    const load = vi.fn(async (specifier: string) =>
+      specifier === CONFIG ? configModule : { hydrateFarmDocs },
+    );
+    const hydrate = (entry: string) => {
+      (globalThis as { window?: unknown }).window = {
+        __FARM_DOCS_ADAPTER__: {
+          config: { entry, docsPath: `/${entry}`, nav: { title: "Server" } },
+          data: {},
+          configModule: true,
+          configFromModule: ["icons"],
+        },
+      };
+      return evaluate(generateFarmDocsAdapterClientRuntime(ADAPTER, CONFIG), load)();
+    };
+
+    await hydrate("docs");
+    // Only the named key comes from the module; the rest stays the server's.
+    expect(hydrateFarmDocs).toHaveBeenLastCalledWith({
+      config: {
+        entry: "docs",
+        docsPath: "/docs",
+        nav: { title: "Server" },
+        icons: { book: "<path/>" },
+      },
+      data: {},
+      configModule: configModule.default,
+    });
+
+    await hydrate("statewire/docs");
+    expect(hydrateFarmDocs.mock.lastCall![0].config.icons).toEqual({ book: "<circle/>" });
+  });
+
   it("requests the config module alongside the adapter instead of after it", async () => {
     const CONFIG = "/app/docs.config.tsx";
     (globalThis as { window?: unknown }).window = {

@@ -13,6 +13,7 @@ export { invalidateFarmDocsLastModified } from "./last-modified";
 export {
   createFarmDocsAdapterHandler,
   getFarmDocsConfigModuleRoot,
+  getFarmDocsConfigModuleRuntimeConfig,
   hasFarmDocsRuntimeAdapter,
   listFarmDocsPagePaths,
   type FarmDocsAdapterHandlerOptions,
