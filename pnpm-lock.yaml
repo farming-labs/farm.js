@@ -135,8 +135,8 @@ importers:
         specifier: workspace:*
         version: link:../packages/farm-devtools
       '@farming-labs/graft':
-        specifier: 0.3.0
-        version: 0.3.0(@farm.js/core@packages+farm)(next@16.4.3)
+        specifier: 0.4.1
+        version: 0.4.1(@farm.js/core@packages+farm)(next@16.4.3)
       '@tailwindcss/vite':
         specifier: ^4.3.3
         version: 4.3.3(vite@8.3.4)
@@ -7455,8 +7455,8 @@ packages:
       - waku
     dev: false
 
-  /@farming-labs/graft@0.3.0(@farm.js/core@packages+farm)(next@16.4.3):
-    resolution: {integrity: sha512-xp19E6cR5SX9OlfJEBqohfzgiS7i1GntRmSj6574ceWB3VKmmWUN6sZfdNx2/uF7MeyuhySiEvFVI9KCekGodA==}
+  /@farming-labs/graft@0.4.1(@farm.js/core@packages+farm)(next@16.4.3):
+    resolution: {integrity: sha512-KpZ2ltkrfzzlxwz+Op+niOz3v+G54rl2bB5kwUwSKx8qazQzbV/PP/2A1wk6KHaHrcZ5PALAjb9eE181xS382w==}
     peerDependencies:
       '@farm.js/core': '>=0.1.85'
       next: '>=13.2.0'
