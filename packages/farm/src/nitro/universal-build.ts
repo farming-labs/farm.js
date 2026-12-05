@@ -9280,7 +9280,31 @@ function createFarmStaticNotFoundRefusal(reason) {
 // experimental.staticPages: set while the build prerenders, never for a visitor. Read once: Nitro's
 // prerender worker sets the variable before it loads the server.
 const farmStaticPagesPrerendering =
-  typeof process !== "undefined" && process.env?.${FARM_PRERENDER_ENV} === "1";`
+  typeof process !== "undefined" && process.env?.${FARM_PRERENDER_ENV} === "1";
+
+// A candidate's file answers every query string, so its render must not read one. Calls onRead
+// when code reads, enumerates or awaits the query; JSON serialization's toJSON lookup is no read.
+function watchFarmStaticPageQuery(value, onRead) {
+  return new Proxy(value, {
+    get(target, key) {
+      if (typeof key === "string" && key !== "toJSON") onRead();
+      const result = Reflect.get(target, key, target);
+      return typeof result === "function" ? result.bind(target) : result;
+    },
+    has(target, key) {
+      onRead();
+      return Reflect.has(target, key);
+    },
+    ownKeys(target) {
+      onRead();
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      onRead();
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+  });
+}`
       : ""
   }
 ${nativeMCP.registerSource}
@@ -13049,7 +13073,29 @@ ${
       
       if (PageComponent) {
         // Parse search params - make it a resolved Promise for async components
-        const searchParamsObj = searchParamsToObject(url.searchParams);
+        const searchParamsObj = searchParamsToObject(url.searchParams);${
+          farmStaticPagesBuild
+            ? `
+        // experimental.staticPages: the query the page, its metadata and its slots get, watched
+        // while the build renders a candidate. Farm.js's own copies for the browser read the
+        // unwatched values (farmQueryValue).
+        let farmStaticPageReadQuery = false;
+        const farmWatchedQueries = new WeakMap();
+        const farmQueryProp =
+          farmStaticPagesPrerendering && !resolveRouteRenderingView(route).ssg
+            ? (value) => {
+                const watched = watchFarmStaticPageQuery(value, () => {
+                  farmStaticPageReadQuery = true;
+                });
+                farmWatchedQueries.set(watched, value);
+                return watched;
+              }
+            : (value) => value;
+        const farmQueryValue = (value) => farmWatchedQueries.get(value) ?? value;`
+            : `
+        const farmQueryProp = (value) => value;
+        const farmQueryValue = (value) => value;`
+        }
         
         // Render the page component
         const routeContext = hasConfiguredRouteContext
@@ -13063,7 +13109,7 @@ ${
         const rawPageProps = withFarmRouteContext(
           {
             params,
-            searchParams: createFarmSearchParams(searchParamsObj),
+            searchParams: farmQueryProp(createFarmSearchParams(searchParamsObj)),
             path: pathname,
             ...(middlewareData?.size ? { middleware: { data: middlewareData } } : {}),
           },
@@ -13098,13 +13144,13 @@ ${
                 ? routeSchemas.params.parse(params)
                 : params;
               const parsedSearch = routeSchemas.search?.parse
-                ? routeSchemas.search.parse(searchParamsObj)
+                ? routeSchemas.search.parse(farmQueryProp(searchParamsObj))
                 : searchParamsObj;
               return {
                 ...rawPageProps,
                 params: parsedParams,
-                search: parsedSearch,
-                searchParams: createFarmSearchParams(parsedSearch),
+                search: farmQueryProp(parsedSearch),
+                searchParams: farmQueryProp(createFarmSearchParams(parsedSearch)),
               };
             })();
           if (
@@ -13152,7 +13198,7 @@ ${
             const rawSlotProps = withFarmRouteContext(
               {
                 params: slot.params,
-                searchParams: createFarmSearchParams(searchParamsObj),
+                searchParams: farmQueryProp(createFarmSearchParams(searchParamsObj)),
                 path: pathname,
                 ...(middlewareData?.size ? { middleware: { data: middlewareData } } : {}),
               },
@@ -13176,13 +13222,17 @@ ${
                   params: slotSchemas.params?.parse
                     ? slotSchemas.params.parse(slot.params)
                     : slot.params,
-                  search: slotSchemas.search?.parse
-                    ? slotSchemas.search.parse(searchParamsObj)
-                    : searchParamsObj,
-                  searchParams: createFarmSearchParams(
+                  search: farmQueryProp(
                     slotSchemas.search?.parse
-                      ? slotSchemas.search.parse(searchParamsObj)
+                      ? slotSchemas.search.parse(farmQueryProp(searchParamsObj))
                       : searchParamsObj,
+                  ),
+                  searchParams: farmQueryProp(
+                    createFarmSearchParams(
+                      slotSchemas.search?.parse
+                        ? slotSchemas.search.parse(farmQueryProp(searchParamsObj))
+                        : searchParamsObj,
+                    ),
                   ),
                 };
             if (
@@ -13202,8 +13252,8 @@ ${
           : undefined;
         const clientPageProps = {
           params: pageProps.params,
-          search: pageProps.search ?? searchParamsObj,
-          searchParams: pageProps.search ?? searchParamsObj,
+          search: farmQueryValue(pageProps.search) ?? searchParamsObj,
+          searchParams: farmQueryValue(pageProps.search) ?? searchParamsObj,
           ...("data" in pageProps ? { data: pageProps.data } : {}),
           ...(pageProps.__farmCanonicalPath
             ? { __farmCanonicalPath: pageProps.__farmCanonicalPath }
@@ -13226,8 +13276,8 @@ ${
             fallback: slot.fallback,
             props: {
               params: slot.props.params,
-              search: slot.props.search || searchParamsObj,
-              searchParams: slot.props.search || searchParamsObj,
+              search: farmQueryValue(slot.props.search) || searchParamsObj,
+              searchParams: farmQueryValue(slot.props.search) || searchParamsObj,
               ...("data" in slot.props ? { data: slot.props.data } : {}),
               path: pathname,
               ...(clientMiddleware ? { middleware: clientMiddleware } : {}),
@@ -13569,6 +13619,8 @@ ${
             ? "it answered " + pageStatus
             : renderReadRequest
               ? "the render read the request's headers or cookies"
+              : farmStaticPageReadQuery
+                ? "the render read the query string, which a file ignores"
               : renderReadCookies()
                 ? "the render read cookies through a helper, such as an auth or api client"
                 : middlewareData?.size || middlewareContext?.size
