@@ -6,7 +6,7 @@ import path from "node:path";
 import { transform } from "esbuild";
 import { describe, expect, it } from "vitest";
 import type { FarmDocsResolvedConfig } from "../config";
-import { getFarmDocsConfigModuleRoot } from "../docs";
+import { getFarmDocsConfigModuleRuntimeConfig } from "../docs";
 import {
   generateClientHydrationEntry,
   generateFarmDocsAdapterHandlerArguments,
@@ -141,7 +141,7 @@ describe("universal docs build", () => {
         "farmDocsJoin",
         "farmDocsExistsSync",
         "farmDocsConfigModule",
-        "getFarmDocsConfigModuleRoot",
+        "getFarmDocsConfigModuleRuntimeConfig",
         `const farmDocsResolvedConfig = ${expression};
         const farmDocsRuntimeRoot = farmDocsBundledContentDir || "/app";
         return ${handler.config};`,
@@ -151,7 +151,7 @@ describe("universal docs build", () => {
         path.posix.join,
         (candidate: string) => bundled.existing.includes(candidate),
         configModule,
-        getFarmDocsConfigModuleRoot,
+        getFarmDocsConfigModuleRuntimeConfig,
       ) as Record<string, unknown>[];
     }
 
@@ -195,6 +195,10 @@ describe("universal docs build", () => {
       ]);
       expect(configs[1]!.renderStatewireFooter).toBe(renderStatewireFooter);
       for (const config of configs) expect(config).not.toHaveProperty("roots");
+      // Each root is marked with its module values, which farm.config's nav is not.
+      const moduleValues = configs[1]![Symbol.for("farm.docs.configModuleValues") as never] as any;
+      expect(moduleValues.renderStatewireFooter).toBe(renderStatewireFooter);
+      expect(moduleValues.nav).toBeUndefined();
     });
 
     it("reads each root's content from its own bundled directory", () => {
