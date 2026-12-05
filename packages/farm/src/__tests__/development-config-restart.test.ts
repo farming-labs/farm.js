@@ -261,4 +261,22 @@ describe("development server on a Farm config edit", () => {
     await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
     expect(await theme()).toBe("dark");
   }, 90_000);
+  it("applies a .env edit to the config and server code", async () => {
+    const root = await createProject();
+    await fs.writeFile(path.join(root, ".env"), "FARM_RESTART_THEME=dark\n");
+    await fs.writeFile(
+      path.join(root, "farm.config.ts"),
+      config("dark").replace('"dark"', "process.env.FARM_RESTART_THEME"),
+    );
+    cleanups.push(async () => delete process.env.FARM_RESTART_THEME);
+    const { server, restarts, theme } = await start(root);
+    expect(await theme()).toBe("dark");
+
+    const file = path.join(root, ".env");
+    await fs.writeFile(file, "FARM_RESTART_THEME=light\n");
+    server.watcher.emit("change", file);
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("light");
+    expect(process.env.FARM_RESTART_THEME).toBe("light");
+  }, 90_000);
 });

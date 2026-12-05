@@ -324,6 +324,7 @@ export async function createServer(
             options.preloadedConfig?.resolvedConfig.layers ?? [],
             options.onConfigChange,
           );
+          reportFarmEnvFileEdits(rscServer, root, mode, options.onConfigChange);
         }
         return rscServer;
       }
@@ -469,6 +470,9 @@ export async function createServer(
             createBrandingPlugin(),
             createFarmDevLoopbackPlugin(),
             createFarmDevLifecyclePlugin(pluginManager, instrumentation),
+            ...(options.onConfigChange
+              ? [farmEnvFileEditsPlugin(root, mode, options.onConfigChange)]
+              : []),
           ],
           server: {
             middlewareMode: false,
@@ -674,6 +678,12 @@ export async function startDevServer(
 
   const root = path.resolve(config.root || process.cwd());
   const mode = process.env.NODE_ENV === "production" ? "production" : "development";
+  // The .env files the config load reads; an edit to one restarts the server like a config edit.
+  const envFileNames = farmEnvFileNames(mode);
+  const isEnvFile = (file: string) =>
+    path.dirname(file) === root && envFileNames.includes(path.basename(file));
+  const isRestartFileName = (name: string) =>
+    FARM_CONFIG_FILE_NAME.test(name) || envFileNames.includes(name);
   // The running server; null after a restart closed it and the next one did not start.
   let current: FarmDevServer | null = null;
   // The port the server listens on, kept across a failed restart (an ephemeral `0` included).
@@ -704,6 +714,7 @@ export async function startDevServer(
         if (FARM_CONFIG_FILE_NAME.test(name)) files.add(path.join(directory, name));
       }
     }
+    for (const name of envFileNames) files.add(path.join(root, name));
     const texts: ConfigSnapshot = new Map();
     for (const file of [...files].sort()) {
       texts.set(file, await fs.promises.readFile(file, "utf8").catch(() => null));
@@ -776,7 +787,7 @@ export async function startDevServer(
       ])) {
         try {
           const watcher = fs.watch(directory, (_event, name) => {
-            if (name && FARM_CONFIG_FILE_NAME.test(String(name))) finish();
+            if (name && isRestartFileName(String(name))) finish();
           });
           // A watched directory removed meanwhile closes its watcher; the others keep watching.
           watcher.on("error", () => watcher.close());
@@ -807,8 +818,8 @@ export async function startDevServer(
       if (current && rejected && sameConfigSnapshot(before, rejected)) continue;
       // An editor that saves in place empties the file before it writes it. A watcher can report
       // the emptied file and drop the write as a second change within its throttle, so wait for
-      // the write here instead of starting a server with an empty config.
-      if ([...before.values()].includes("")) {
+      // the write here instead of starting a server with an empty config. A .env file may be empty.
+      if ([...before].some(([file, text]) => text === "" && !isEnvFile(file))) {
         await waitForEdit(before);
         continue;
       }
@@ -935,6 +946,55 @@ function reportFarmConfigEdits(
       onConfigChange(path.relative(root, resolved).split(path.sep).join("/"));
     });
   }
+}
+
+/** The .env files `loadConfig` reads into `process.env`, in the app root, as Vite names them. */
+function farmEnvFileNames(mode: string): string[] {
+  return [".env", ".env.local", `.env.${mode}`, `.env.${mode}.local`];
+}
+
+/**
+ * Reports an edit to a .env file to `onConfigChange`. Server code and the config's `env` parsers
+ * see its values only after the config loads again. Vite restarts its own server for the edit,
+ * which keeps Farm's config; that restart is skipped, since a new server replaces this one.
+ */
+function reportFarmEnvFileEdits(
+  server: ViteDevServer,
+  root: string,
+  mode: string,
+  onConfigChange: (file: string) => void,
+): void {
+  const files = new Map(farmEnvFileNames(mode).map((name) => [path.resolve(root, name), name]));
+  // Farm's listener runs before Vite's watcher handler gets to its restart.
+  let edited = false;
+  const restart = server.restart.bind(server);
+  server.restart = (forceOptimize?: boolean) => {
+    if (!edited) return restart(forceOptimize);
+    edited = false;
+    return Promise.resolve();
+  };
+  for (const event of ["add", "change", "unlink"] as const) {
+    server.watcher.on(event, (file: string) => {
+      const name = files.get(path.resolve(file));
+      if (!name) return;
+      edited = true;
+      onConfigChange(name);
+    });
+  }
+}
+
+/** Reports .env edits from every server Vite creates, a server it restarts included. */
+function farmEnvFileEditsPlugin(
+  root: string,
+  mode: string,
+  onConfigChange: (file: string) => void,
+): import("vite").Plugin {
+  return {
+    name: "farm:env-file-edits",
+    configureServer(server) {
+      reportFarmEnvFileEdits(server, root, mode, onConfigChange);
+    },
+  };
 }
 
 function formatRestartError(error: unknown): string {
