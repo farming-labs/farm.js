@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { BlogFigure } from "./figures";
+import { INTEGRATIONS, IntegrationArtwork } from "./integration-artwork";
 import { RELEASES, ReleaseArtwork } from "./release-artwork";
 import {
   durableAgentsPost,
@@ -10,6 +11,7 @@ import {
   launchPost,
   nativeInternalsPost,
   nativePost,
+  openshipPost,
   polyrouteBetaPost,
   releasePreviewPost,
   rendererPost,
@@ -31,6 +33,15 @@ export interface PostArt {
 }
 
 export const POST_ART: Record<string, PostArt> = {
+  [openshipPost.href]: {
+    heading: (
+      <>
+        Farm.js on OpenShip. <span>Your app, your servers.</span>
+      </>
+    ),
+    header: <IntegrationArtwork integration={INTEGRATIONS.openship} fullBleed />,
+    card: <IntegrationArtwork integration={INTEGRATIONS.openship} />,
+  },
   [whyFarmPost.href]: {
     heading: (
       <>

@@ -111,7 +111,7 @@
   min-width: 0;
   padding: 40px;
 }
-.blog-featured > .blog-release-art {
+.blog-featured > :is(.blog-release-art, .blog-integration-art) {
   border-left: 1px solid var(--blog-line);
 }
 .blog-post-meta {
@@ -441,6 +441,293 @@
   border-bottom: 1px solid;
   border-right: 1px solid;
 }
+/* Integration banner, after Vercel's partner cards: two lit grid cells joined by a woven ×, with
+ * rails along every cell edge. Every length inside is a multiple of --u, so it scales as one piece. */
+.blog-integration-art {
+  position: relative;
+  min-height: 420px;
+  overflow: hidden;
+  isolation: isolate;
+  container-type: inline-size;
+  background: #000;
+  /* OpenShip's lavender: the beam, the threads as it crosses, the ping, and the partner's light. */
+  --blog-integration-accent: #c4b6f5;
+  --blog-integration-loop: 6s;
+}
+.blog-integration-art > * {
+  --u: 1cqw;
+}
+@container (max-width: 560px) {
+  .blog-integration-art > * {
+    --u: 1.2cqw;
+  }
+}
+.blog-integration-glow {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(34% 40% at 72% 112%, rgb(196 182 245 / 0.1), transparent 70%),
+    radial-gradient(60% 55% at 46% 118%, rgb(255 255 255 / 0.08), transparent 70%);
+  pointer-events: none;
+}
+.blog-integration-cells {
+  --cell: calc(28 * var(--u));
+  --gap: calc(14 * var(--u));
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  grid-template-columns: var(--cell) var(--gap) var(--cell);
+  align-items: center;
+  /* Raised by half the pipeline's drop, so the marks and the pipeline under them sit centered. */
+  transform: translate(-50%, calc(-50% - 3.5 * var(--u)));
+}
+.blog-integration-rail {
+  position: absolute;
+  top: -100vh;
+  bottom: -100vh;
+  width: 1px;
+  background: rgb(255 255 255 / 0.1);
+  transform: translateX(-50%);
+  transition: background-color 180ms ease-out;
+}
+.blog-integration-rail--h {
+  top: auto;
+  right: -100vw;
+  bottom: auto;
+  left: -100vw;
+  width: auto;
+  height: 1px;
+  transform: translateY(-50%);
+}
+.blog-integration-cross {
+  position: absolute;
+  z-index: 1;
+  width: calc(2.6 * var(--u));
+  aspect-ratio: 1;
+  background:
+    linear-gradient(#8f8f8f, #8f8f8f) center / 1px 100% no-repeat,
+    linear-gradient(#8f8f8f, #8f8f8f) center / 100% 1px no-repeat;
+  transform: translate(-50%, -50%);
+}
+/* Each cell is lit from behind its mark, the partner's in its own colour. */
+.blog-integration-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  background: linear-gradient(rgb(255 255 255 / 0.025), transparent 55%);
+}
+.blog-integration-cell::before {
+  content: "";
+  position: absolute;
+  inset: 14%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(255 255 255 / 0.07), transparent);
+}
+.blog-integration-cell--partner::before {
+  background: radial-gradient(closest-side, rgb(196 182 245 / 0.17), transparent);
+}
+.blog-integration-cell > svg {
+  position: relative;
+  display: block;
+  width: 56%;
+  height: auto;
+}
+.blog-integration-tag {
+  position: absolute;
+  top: calc(1.4 * var(--u));
+  left: calc(1.4 * var(--u));
+  color: #6f6f6f;
+  font-family: var(--font-graft-mono), ui-monospace, monospace;
+  font-size: max(9px, calc(1.5 * var(--u)));
+  line-height: 1;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.blog-integration-tag > span {
+  color: #bdbdbd;
+}
+/* The ×: threads strung across the gap from each cell edge to the mirrored point on the other. */
+.blog-integration-weave {
+  position: absolute;
+  top: 0;
+  left: var(--cell);
+  width: var(--gap);
+  height: var(--cell);
+  overflow: visible;
+}
+.blog-integration-weave line {
+  stroke: #fff;
+  stroke-opacity: 0.2;
+  stroke-width: 1;
+}
+/* The lit copy shows only under a soft band, 40% of the gap wide, that waits off the left edge
+ * until the loop slides it across. Without motion it stays hidden. */
+.blog-integration-weave--lit {
+  filter: drop-shadow(0 0 calc(0.35 * var(--u)) rgb(196 182 245 / 0.75));
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 40%, #000 60%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 40%, #000 60%, transparent);
+  -webkit-mask-size: 40% 100%;
+  mask-size: 40% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: -70% 0;
+  mask-position: -70% 0;
+}
+.blog-integration-weave--lit line {
+  stroke: color-mix(in srgb, var(--blog-integration-accent) 65%, #fff);
+  stroke-opacity: 1;
+}
+.blog-integration-junction {
+  justify-self: center;
+  z-index: 1;
+  width: calc(1.1 * var(--u));
+  aspect-ratio: 1;
+  background: #000;
+  border: 1px solid #d4d4d4;
+  box-shadow: 0 0 0 calc(0.8 * var(--u)) #000;
+}
+.blog-integration-pipeline {
+  position: absolute;
+  top: calc(100% + 5.5 * var(--u));
+  left: 50%;
+  color: #9a9a9a;
+  font-family: var(--font-graft-mono), ui-monospace, monospace;
+  font-size: max(9px, calc(1.45 * var(--u)));
+  line-height: 1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.blog-integration-arrow {
+  margin-inline: 1em;
+  color: #555;
+}
+/* A short beam that runs along the bottom rail and passes under both marks. */
+.blog-integration-beam {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1;
+  width: calc(16 * var(--u));
+  height: 1px;
+  /* Mostly white with a trace of the accent, so the beam reads as light, not a second purple. */
+  background: linear-gradient(
+    to right,
+    transparent,
+    color-mix(in srgb, var(--blog-integration-accent) 30%, #fff),
+    transparent
+  );
+  opacity: 0;
+  transform: translate(-50%, -50%);
+}
+.blog-integration-ping {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 56%;
+  aspect-ratio: 1;
+  border: 1px solid var(--blog-integration-accent);
+  border-radius: 50%;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+}
+/* One 6 s loop (--blog-integration-loop). The beam crosses the rail at an even pace in 3.44 s and
+ * passes under the gap at about 25%. Light then flows through the threads until about 56%, lights
+ * the knot at 40%, and the partner's mark pings at 48%, as the light reaches it. */
+@keyframes blog-integration-beam {
+  0% {
+    left: -30%;
+    opacity: 0;
+  }
+  8.4% {
+    opacity: 1;
+  }
+  49% {
+    opacity: 1;
+  }
+  57.4%,
+  100% {
+    left: 130%;
+    opacity: 0;
+  }
+}
+/* As the beam passes under the gap, light flows through the threads, from the Farm.js side to the
+ * partner's, over about two seconds. */
+@keyframes blog-integration-flow {
+  0%,
+  24% {
+    -webkit-mask-position: -70% 0;
+    mask-position: -70% 0;
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  56%,
+  100% {
+    -webkit-mask-position: 170% 0;
+    mask-position: 170% 0;
+  }
+}
+/* The knot lights while the band of light is passing through it. */
+@keyframes blog-integration-knot {
+  0%,
+  31%,
+  50%,
+  100% {
+    background: #000;
+    border-color: #d4d4d4;
+    box-shadow: 0 0 0 calc(0.8 * var(--u)) #000;
+  }
+  40% {
+    background: color-mix(in srgb, var(--blog-integration-accent) 45%, #fff);
+    border-color: #fff;
+    box-shadow:
+      0 0 0 calc(0.8 * var(--u)) #000,
+      0 0 calc(2.4 * var(--u)) calc(0.6 * var(--u)) rgb(196 182 245 / 0.5);
+  }
+}
+@keyframes blog-integration-ping {
+  0%,
+  48% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.9;
+  }
+  82%,
+  100% {
+    transform: translate(-50%, -50%) scale(1.9);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .blog-integration-art[data-motion] .blog-integration-beam {
+    animation: blog-integration-beam var(--blog-integration-loop) linear infinite;
+  }
+  .blog-integration-art[data-motion] .blog-integration-weave--lit {
+    animation: blog-integration-flow var(--blog-integration-loop) linear infinite;
+  }
+  .blog-integration-art[data-motion] .blog-integration-junction {
+    animation: blog-integration-knot var(--blog-integration-loop) ease-in-out infinite;
+  }
+  .blog-integration-art[data-motion] .blog-integration-ping {
+    animation: blog-integration-ping var(--blog-integration-loop) cubic-bezier(0.16, 1, 0.3, 1)
+      infinite;
+  }
+  .blog-integration-art[data-motion] .blog-integration-ping + .blog-integration-ping {
+    animation-delay: 250ms;
+  }
+  .blog-integration-art[data-motion="paused"]
+    :is(
+      .blog-integration-beam,
+      .blog-integration-weave--lit,
+      .blog-integration-junction,
+      .blog-integration-ping
+    ) {
+    animation-play-state: paused;
+  }
+}
 .blog-explore {
   display: grid;
   grid-template-columns: 14rem minmax(0, 1fr);
@@ -700,6 +987,11 @@
 .blog-release-art--full-bleed {
   min-height: 100%;
   background: #000;
+}
+.blog-integration-art--full-bleed {
+  min-height: 100%;
+  background: #000;
+  border-left: 1px solid var(--blog-line);
 }
 /* A post whose header artwork is a scripted figure rather than the release reel. */
 .blog-post-artwork {
@@ -1154,6 +1446,9 @@
   .blog-featured:hover .blog-ascii-field {
     color: #737373;
   }
+  .blog-featured:hover .blog-integration-rail {
+    background-color: rgb(255 255 255 / 0.16);
+  }
   .blog-featured:hover .blog-read-link svg {
     transform: translateX(4px);
   }
@@ -1229,7 +1524,7 @@
   .blog-featured {
     grid-template-columns: 1fr;
   }
-  .blog-featured > .blog-release-art {
+  .blog-featured > :is(.blog-release-art, .blog-integration-art) {
     grid-row: 1;
     border-left: none;
     border-bottom: 1px solid var(--blog-line);
@@ -1277,6 +1572,17 @@
   }
   .blog-release-art--full-bleed {
     min-height: 240px;
+  }
+  /* Full width, the lockup grows with the banner, so the banner keeps its proportions instead of
+   * a minimum height (which the ratio would turn into a minimum width). */
+  .blog-integration-art,
+  .blog-integration-art--full-bleed {
+    min-height: 0;
+    aspect-ratio: 16 / 10;
+  }
+  .blog-integration-art--full-bleed {
+    border-left: none;
+    border-top: 1px solid var(--blog-line);
   }
   .blog-post-artwork {
     padding: 28px 24px 32px;
