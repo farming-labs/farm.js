@@ -4363,6 +4363,7 @@ const FARM_ROOT_MODULE_EXPORTS = [
   "renderFarmRoute",
   "farmTreeLayoutsReady",
   "loadRouteComponent",
+  "loadFarmClientLayouts",
   "createLayoutPageBoundary",
   "createFarmRouteState",
 ];
@@ -4618,6 +4619,10 @@ export function generateClientHydrationEntry(
 
   // Import layouts for wrapping client components
   const layoutImportStatements: string[] = [];
+  // The entry imports only a root layout. A layout below the root loads with the first route under
+  // it (\`loadFarmClientLayouts\`), so its module, and everything it imports, stays out of the
+  // pages it does not wrap.
+  const lazyLayoutImportStatements: string[] = [];
   const layoutRegistrations: string[] = [];
   const layoutComponents: string[] = [];
 
@@ -4640,22 +4645,29 @@ export function generateClientHydrationEntry(
         hydratingLayoutPatterns.some((pattern) =>
           layoutsCanCoverSamePage(layout.pattern, pattern),
         ));
+    const { urlPattern, groupScope } = getFarmClientLayoutMatch(layout.pattern);
+    const lazyLayout = rendersOnClient && !treeLayout && (urlPattern ?? layout.pattern) !== "/";
     // Islands mode: a server-tree layout renders from its tree; its module stays on the server.
     if (rendersOnClient && !treeLayout) {
-      layoutImportStatements.push(`import Layout${index} from "${relativePath}";`);
+      (lazyLayout ? lazyLayoutImportStatements : layoutImportStatements).push(
+        `import Layout${index} from "${relativePath}";`,
+      );
     }
-    const { urlPattern, groupScope } = getFarmClientLayoutMatch(layout.pattern);
     const groupFields = groupScope
       ? `, urlPattern: ${JSON.stringify(urlPattern)}, groupScope: ${JSON.stringify(groupScope)}`
       : "";
-    const component = rendersOnClient
-      ? treeLayout
-        ? `getFarmTreeLayoutComponent(${JSON.stringify(layout.pattern)})`
-        : `Layout${index}`
-      : "null";
+    const component =
+      rendersOnClient && !lazyLayout
+        ? treeLayout
+          ? `getFarmTreeLayoutComponent(${JSON.stringify(layout.pattern)})`
+          : `Layout${index}`
+        : "null";
+    const loader = lazyLayout
+      ? `, load: function() { return import(${JSON.stringify(relativePath)}).then(function(module) { return module.default; }); }`
+      : "";
     layoutComponents.push(component);
     layoutRegistrations.push(
-      `  { pattern: ${JSON.stringify(layout.pattern)}${groupFields}, Component: ${lazyRoot ? "null" : component}, shouldHydrate: ${JSON.stringify(layout.shouldHydrate)}, islandStrategy: ${JSON.stringify(layout.islandStrategy)}${treeLayout ? ", serverTree: true" : ""} }`,
+      `  { pattern: ${JSON.stringify(layout.pattern)}${groupFields}, Component: ${lazyRoot ? "null" : component}${loader}, shouldHydrate: ${JSON.stringify(layout.shouldHydrate)}, islandStrategy: ${JSON.stringify(layout.islandStrategy)}${treeLayout ? ", serverTree: true" : ""} }`,
     );
   });
 
@@ -4668,7 +4680,7 @@ export function generateClientHydrationEntry(
 ${layoutImports}
 // The layouts' components, which only a page or layout root renders.
 [${layoutComponents.join(", ")}].forEach(function(Component, index) {
-  layoutRoutes[index].Component = Component;
+  if (Component) layoutRoutes[index].Component = Component;
 });
 /*farm-root-end*/
 `
@@ -4752,7 +4764,7 @@ function isFarmDocsPath() {
     return `
 // Farm.js Client Runtime (no client components)
 ${cssImport}
-${layoutImports}
+${[layoutImports, ...lazyLayoutImportStatements].join("\n")}
 import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, installFarmLinkPrefetch, isFarmBlockedNavigationURL, isFarmExternalNavigationURL, isFarmSameDocumentFragment, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${clientPluginEntry.imports}
@@ -5449,6 +5461,22 @@ async function prepareFarmTreeLayouts() { return true; }`
 /*farm-root-end*/
 
 /*farm-root-start*/
+// Loads the layouts below the root that wrap a pathname and have not loaded yet. Their modules are
+// split from the entry, so a page downloads only the layouts it renders.
+function loadFarmClientLayouts(pathname) {
+  const pending = [];
+  for (const layout of getApplicableLayouts(pathname)) {
+    if (layout.Component || !layout.load) continue;
+    pending.push(layout.loading || (layout.loading = layout.load().then(function(Component) {
+      layout.Component = Component;
+    }, function(error) {
+      layout.loading = null;
+      throw error;
+    })));
+  }
+  return pending.length > 0 ? Promise.all(pending) : null;
+}
+
 async function loadRouteComponent(route) {
   if (!route.load) return null;${
     lazyRenderer
@@ -5477,6 +5505,10 @@ function reviveServerPageProps(serverProps) {
 
 async function createMatchedHydrationRoute(matched, pathname, searchParams, navigationPage, serverProps, layoutSource, hydrationContainer) {
   const hydrateLayouts = hasHydratableLayout(pathname);
+  // The layouts load while the page does.
+  const layoutsLoading = hydrateLayouts ? loadFarmClientLayouts(pathname) : null;
+  // A route that keeps its server HTML returns before awaiting them; its failure is not unhandled.
+  if (layoutsLoading) layoutsLoading.catch(function() {});
   const params = matched.params;
   let pageElement = null;${
     lazyRenderer
@@ -5538,6 +5570,7 @@ async function createMatchedHydrationRoute(matched, pathname, searchParams, navi
   }
 
   if (!pageElement) return null;
+  if (layoutsLoading) await layoutsLoading;
   if (!hydrateLayouts) {
     ${isReactRenderer(renderer) ? "if (hydrationContainer) pageElement = restorePagePosition(React, hydrationContainer, pageElement);" : ""}
     return createFarmRouteState(pageElement, pathname, params, false);
@@ -6467,7 +6500,10 @@ ${
       if (farmRoot && farmRoot.farmTreeLayoutsReady(pathname, matched.params)) {
         // Navigation itself signals intent, so destination routes load eagerly even
         // when their initial document hydration strategy is deferred.
-        const Component = await farmRoot.loadRouteComponent(matched.route);
+        const [Component] = await Promise.all([
+          farmRoot.loadRouteComponent(matched.route),
+          hasHydratableLayout(pathname) ? farmRoot.loadFarmClientLayouts(pathname) : null,
+        ]);
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         const params = matched.params;
         const searchParams = searchParamsToObject(url.searchParams);
@@ -8533,6 +8569,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   {
     pattern: ${JSON.stringify(layout.pattern)},
     module: ${varName},
+    clientModule: ${JSON.stringify(toViteModuleId(layout.modulePath, config.root))},
     shouldHydrate: ${JSON.stringify(clientMetadata.shouldHydrate)},
     islandStrategy: ${JSON.stringify(clientMetadata.islandStrategy)},${
       treeLayoutPatterns.has(layout.pattern) ? "\n    serverTree: true," : ""
@@ -10852,8 +10889,8 @@ function renderFarmClientModulePreload(index) {
     (entryCode && entryCode.includes(index) ? '">' : '" fetchpriority="low">');
 }
 
-// The manifest indexes of the modules a document's hydrating page and its markup
-// load, leaving out those already listed.
+// The manifest indexes of the modules a document's hydrating page (a module id, or the ids of its
+// layouts and page) and its markup load, leaving out those already listed.
 function collectFarmClientDocumentModules(markup, pageModule, listed) {
   const modules = farmClientModulePreloads.modules;
   const indexes = [];
@@ -10865,7 +10902,7 @@ function collectFarmClientDocumentModules(markup, pageModule, listed) {
       indexes.push(index);
     }
   };
-  add(pageModule);
+  for (const moduleId of [].concat(pageModule)) add(moduleId);
   if (typeof markup === "string") {
     for (const match of markup.matchAll(FARM_CLIENT_MODULE_REFERENCE_PATTERN)) {
       if (match[1] && FARM_DEFERRED_ISLAND_STRATEGY.test(match[2])) continue;
@@ -13058,6 +13095,12 @@ ${
       const shouldHydrateLayout = applicableLayouts.some(
         (layout) => layout.shouldHydrate === true,
       );
+      // The client modules the document hydrates with, for its module preloads: its page and, when
+      // a layout hydrates, the layouts the client loads for it (those below the root, which the
+      // entry leaves out; the others have no entry in the manifest's modules).
+      const farmRouteClientModules = shouldHydrateLayout
+        ? [...applicableLayouts.map((layout) => layout.clientModule), route.clientModule]
+        : route.clientModule;
       const hydrationStrategies = [
         ...(route.shouldHydrate && route.islandStrategy ? [route.islandStrategy] : []),
         ...applicableLayouts.flatMap((layout) =>
@@ -13734,7 +13777,7 @@ ${
           );
           composed = composed
             // Inject CSS link after opening head tag or first meta tag
-            .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet() + (farmBootsClient ? "" : renderFarmClientModulePreloads(composed, route.clientModule, farmNavigationRequest, farmHydratesRoot)); })
+            .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet() + (farmBootsClient ? "" : renderFarmClientModulePreloads(composed, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot)); })
             .replace(/<\\/head>/i, () => renderFarmRendererHydrationScript() + '\\n' + renderFarmPreHydrationHoldScript() + '</head>')
             // Explicit metadata wins over renderer and layout titles. Without
             // explicit metadata, a renderer title wins over the layout title.
@@ -13808,7 +13851,7 @@ ${
             (suppressDefaultTitle ? '' : '  <title>' + title + '</title>') + metaTags +
             (rendererHead ? '\\n  ' + rendererHead : '') + '\\n' +
             '  ' + renderFarmClientStylesheet() + '\\n' +
-            '  <link rel="modulepreload" href="/__farm_client_js_src__">' + renderFarmClientModulePreloads(null, route.clientModule, false, farmHydratesRoot) + '\\n' +
+            '  <link rel="modulepreload" href="/__farm_client_js_src__">' + renderFarmClientModulePreloads(null, farmRouteClientModules, false, farmHydratesRoot) + '\\n' +
             renderFarmRendererHydrationScript() + '\\n' +
             renderFarmPreHydrationHoldScript() +
             '</head>\\n<body>\\n' + farmEarlyClientScripts + '  <div id="root">';
@@ -13932,7 +13975,7 @@ ${
               farmHydratesRoot ? (shouldHydrateLayout ? "root" : "__farm_page__") : "",
               route.rootStrategy,
               html,
-              route.clientModule,
+              farmRouteClientModules,
               farmNavigationRequest
             )
           : renderFarmClientEntryScript();
@@ -13964,7 +14007,7 @@ ${
   \${viewportTags}
   \${hasFavicon ? "" : '<link rel="icon" href="data:,">'}
   \${suppressDefaultTitle ? "" : "<title>" + title + "</title>"}\${metaTags}\${rendererHead ? "\\n  " + rendererHead : ""}
-  \${renderFarmClientStylesheet()}\${farmBootsClient ? "" : renderFarmClientModulePreloads(html, route.clientModule, farmNavigationRequest, farmHydratesRoot)}
+  \${renderFarmClientStylesheet()}\${farmBootsClient ? "" : renderFarmClientModulePreloads(html, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot)}
   \${renderFarmRendererHydrationScript()}
 \${renderFarmPreHydrationHoldScript()}</head>
 <body>

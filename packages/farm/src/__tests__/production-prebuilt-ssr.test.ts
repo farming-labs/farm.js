@@ -5200,6 +5200,85 @@ export default function RouterDocs() {
     }
   }, 120_000);
 
+  it("leaves a section layout out of the entry and preloads it only on the pages it wraps", async () => {
+    const root = await createProductionFixture();
+
+    try {
+      await fs.writeFile(
+        path.join(root, "src", "app", "layout.tsx"),
+        `export default function RootLayout({ children }) {
+  return <div data-layout="root">{children}</div>;
+}`,
+      );
+      await fs.writeFile(
+        path.join(root, "src", "app", "page.tsx"),
+        `export default function Page() { return <main>home page</main>; }`,
+      );
+      await fs.mkdir(path.join(root, "src", "app", "blog"), { recursive: true });
+      await fs.writeFile(
+        path.join(root, "src", "app", "blog", "layout.tsx"),
+        `"use client";
+
+import { useEffect } from "react";
+
+export default function BlogLayout({ children }) {
+  useEffect(() => {
+    document.documentElement.dataset.blogLayout = "blog-layout-effect-fired";
+  }, []);
+  return <section data-layout="blog">{children}</section>;
+}`,
+      );
+      await fs.writeFile(
+        path.join(root, "src", "app", "blog", "page.tsx"),
+        `export default function BlogPage() { return <main>blog page</main>; }`,
+      );
+
+      const config = await resolveConfig(
+        { root, srcDir: "src", images: { provider: "none" }, telemetry: false },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+
+      // The entry, and what it imports, leave the section layout's code to its own chunk.
+      expect(await readClientBundle(root)).not.toContain("blog-layout-effect-fired");
+      const chunksDir = path.join(root, ".farm", "client", "chunks");
+      const chunks = await fs.readdir(chunksDir);
+      const layoutChunk = (
+        await Promise.all(
+          chunks.map(async (name) =>
+            (await fs.readFile(path.join(chunksDir, name), "utf8")).includes(
+              "blog-layout-effect-fired",
+            )
+              ? name
+              : null,
+          ),
+        )
+      ).find(Boolean);
+      expect(layoutChunk).toBeTruthy();
+
+      const serverDir = path.join(root, ".farm", ".output", "server");
+      // A page the layout wraps lists its chunk with the entry's, so it loads without a round trip.
+      await runProductionRequest(
+        serverDir,
+        async (response) => {
+          expect(response.status).toBe(200);
+          const html = await response.text();
+          expect(html).toContain('data-layout="blog"');
+          expect(html).toContain(`<link rel="modulepreload" href="/chunks/${layoutChunk}"`);
+        },
+        "/blog",
+      );
+      await runProductionRequest(serverDir, async (response) => {
+        expect(response.status).toBe(200);
+        const html = await response.text();
+        expect(html).toContain("home page");
+        expect(html).not.toContain(`/chunks/${layoutChunk}`);
+      });
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("includes package client boundaries imported by a server layout in route hydration", async () => {
     const root = await createProductionFixture();
 

@@ -225,6 +225,7 @@ describe("client navigation page source", () => {
       "React",
       "document",
       "hasHydratableLayout",
+      "loadFarmClientLayouts",
       "prepareFarmTreeLayouts",
       "createFarmServerTreePageElement",
       "createLayoutPageBoundary",
@@ -237,6 +238,7 @@ return createMatchedHydrationRoute({ route: { pageShouldHydrate: false }, params
       React,
       { getElementById: (id: string) => (id === "__farm_page__" ? documentPage : null) },
       () => true,
+      () => null,
       async () => true,
       async (source: unknown) => {
         sources.push(source);
