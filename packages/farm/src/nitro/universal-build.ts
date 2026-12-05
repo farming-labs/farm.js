@@ -9837,6 +9837,14 @@ function getFarmRoutePathname(pathname) {
     : stripFarmBasePath(pathname);
 }
 
+// The page an interception opens from, as a route pathname. The browser sends its URL, base path
+// and locale included, and route slots match route pathnames, as development does.
+function getFarmInterceptFromRoute(request) {
+  const from = request.headers.get("x-farm-intercept-from");
+  if (typeof from !== "string" || !from.startsWith("/")) return null;
+  return getFarmRoutePathname(new URL(from, "http://farm.local").pathname);
+}
+
 function serializeFarmInlineValue(value) {
   return JSON.stringify(value)
     .replace(/</g, "\\\\u003c")
@@ -12865,7 +12873,7 @@ ${
       const farmKeptLayoutCount =
         resolveRouteRenderingView(route).ssg ||
         farmSegmentLayouts.some((layout) => layout.shouldHydrate === true) ||
-        matchRouteSlots(routePathname, request.headers.get("x-farm-intercept-from")).length > 0
+        matchRouteSlots(routePathname, getFarmInterceptFromRoute(request)).length > 0
           ? 0
           : countFarmKeptLayouts(request, farmSegmentLayouts, params);
       // The root layout always renders, so keeping one layout keeps nothing.
@@ -12992,7 +13000,7 @@ ${
         : "load");
       const selectedRouteSlots = ${farmMobileShells ? "farmShellLoading ? [] : " : ""}matchRouteSlots(
         routePathname,
-        request.headers.get("x-farm-intercept-from"),
+        getFarmInterceptFromRoute(request),
       );
       
       if (PageComponent) {
