@@ -90,6 +90,11 @@
 }
 /* Hero actions: Get started, and the agent prompt, in the page's mono button style. */
 .agents-cta {
+  /* One soft ease-out for every hover change, so color and motion settle together. The marks
+     ease apart slowly and close a little faster, so the hover feels unhurried. */
+  --agents-cta-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --agents-cta-marks-open: 560ms;
+  --agents-cta-marks-close: 380ms;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -113,9 +118,10 @@
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    background-color 260ms var(--agents-cta-ease),
+    border-color 260ms var(--agents-cta-ease),
+    color 260ms var(--agents-cta-ease),
+    transform 120ms var(--agents-cta-ease);
 }
 .agents-cta-start:active,
 .agents-cta-prompt:active {
@@ -144,6 +150,7 @@
   display: flex;
 }
 .agents-cta-marks > span {
+  --agents-cta-marks-duration: var(--agents-cta-marks-close);
   position: relative;
   display: grid;
   place-items: center;
@@ -153,9 +160,9 @@
   background: var(--agents-cta-prompt-bg);
   color: #b7b7b7;
   transition:
-    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform var(--agents-cta-marks-duration) var(--agents-cta-ease),
+    background-color 260ms var(--agents-cta-ease),
+    color 260ms var(--agents-cta-ease);
 }
 .agents-cta-marks > span + span {
   margin-left: 2px;
@@ -174,9 +181,9 @@
 .agents-cta-prompt:is(:focus-visible, [data-sw-state="hover"], [data-sw-state="press"])
   .agents-cta-marks
   > span {
+  --agents-cta-marks-duration: var(--agents-cta-marks-open);
   color: #ededed;
   transform: none;
-  transition-duration: 180ms;
 }
 .agents-cta-marks svg {
   width: 13px;
@@ -198,7 +205,7 @@
   width: 14px;
   height: 14px;
   color: #929292;
-  transition: color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: color 260ms var(--agents-cta-ease);
 }
 .agents-cta-prompt[data-state="copied"] .agents-cta-icon {
   color: #ededed;
@@ -213,9 +220,9 @@
     border-color: rgb(255 255 255 / 0.42);
   }
   .agents-cta-prompt:hover .agents-cta-marks > span {
+    --agents-cta-marks-duration: var(--agents-cta-marks-open);
     color: #ededed;
     transform: none;
-    transition-duration: 180ms;
   }
   .agents-cta-prompt:hover .agents-cta-icon {
     color: #ededed;
@@ -568,8 +575,13 @@
     animation: none;
     opacity: 0.65;
   }
-  .agents-cta-marks > span {
-    transition-property: background-color, color;
+  .agents-cta {
+    --agents-cta-marks-open: 0s;
+    --agents-cta-marks-close: 0s;
+  }
+  .agents-cta-start,
+  .agents-cta-prompt {
+    transition-property: background-color, border-color, color;
   }
 }
 
