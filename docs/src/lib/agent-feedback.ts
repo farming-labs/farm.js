@@ -1,7 +1,8 @@
 import type { DocsAgentFeedbackData } from "@farming-labs/docs";
 import { getDatabase } from "@farm.js/core/storage";
 import { renderSafeSql } from "@farming-labs/orm";
-import { MAX_FEEDBACK_ISSUES, feedbackSchema } from "./agent-feedback-schema";
+import { MAX_FEEDBACK_ISSUES } from "./agent-feedback-schema";
+import { feedbackSchema } from "./agent-feedback-tables";
 import { createRateLimiter } from "./rate-limit";
 
 /** The storage mount in farm.config.ts that holds agent feedback. */

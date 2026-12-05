@@ -5,7 +5,7 @@ import { webmcp } from "@farm.js/webmcp";
 import { farmDocsRuntimeAdapter } from "@farming-labs/farmjs/runtime";
 import { farmjsAPIPaths } from "./src/lib/openapi";
 import { agentSupportInvitation } from "./src/lib/agent-support";
-import { feedbackSchema } from "./src/lib/agent-feedback-schema";
+import { feedbackSchema } from "./src/lib/agent-feedback-tables";
 
 const siteDescription =
   "Farm.js is the full-stack framework for the web and agents: apps are agent-ready by default and run any agent runtime you bring. Built on Vite and Nitro.";
