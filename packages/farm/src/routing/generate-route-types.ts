@@ -1,7 +1,7 @@
 import * as path from "path";
 import * as fs from "fs";
 import { parseRoutePath } from "../utils";
-import { parseRouteSlotFile } from "./route-slots";
+import { isRouteSlotSegment, parseRouteSlotFile } from "./route-slots";
 import type { ParsedRoute } from "../types";
 import { discoverProgrammaticRoutePaths } from "../routes.server";
 import type { FarmSourceRoot } from "../layers";
@@ -276,6 +276,9 @@ export async function scanRoutePatterns(
 
       for (const file of routeModuleFiles) {
         if (parseRouteSlotFile(file)) continue;
+        // A layout, loading or error file inside an @slot folder is no route module the runtime
+        // matches: its pattern would carry the slot and interception folders.
+        if (file.split(/[\\/]/).slice(0, -1).some(isRouteSlotSegment)) continue;
         const route = parseRoutePath(file);
         const pattern = createRoutePattern(route);
         modules.add(pattern);

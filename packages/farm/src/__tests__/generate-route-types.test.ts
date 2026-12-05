@@ -192,6 +192,35 @@ describe("generateRouteTypes", () => {
     expect(content).not.toContain("LinkDefaultRoute");
   });
 
+  it("leaves boundaries inside route slots out of the route module patterns", async () => {
+    const write = async (relativePath: string) => {
+      const filePath = path.join(tmpDir, "src", "app", relativePath);
+      await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.promises.writeFile(filePath, "export default function File() { return null; }");
+    };
+    await write("feed/page.tsx");
+    await write("feed/layout.tsx");
+    await write("feed/@modal/default.tsx");
+    await write("feed/@modal/(..)login/page.tsx");
+    await write("feed/@modal/(..)login/loading.tsx");
+    await write("feed/@modal/(.)photo/[id]/page.tsx");
+    await write("feed/@modal/(.)photo/[id]/error.tsx");
+    await write("login/page.tsx");
+    await write("feed/photo/[id]/page.tsx");
+
+    const outPath = await generateRouteTypes({ root: tmpDir, srcDir: "src" });
+    const routeModulePattern = readTypeAlias(
+      fs.readFileSync(outPath, "utf8"),
+      "RouteModulePattern",
+    );
+    expect(routeModulePattern).toContain('"/feed"');
+    expect(routeModulePattern).toContain('"/login"');
+    expect(routeModulePattern).toContain('"/feed/photo/[id]"');
+    expect(routeModulePattern).not.toContain("@modal");
+    expect(routeModulePattern).not.toContain("(.)");
+    expect(routeModulePattern).not.toContain("(..)");
+  });
+
   it("regenerates when a new page is added", async () => {
     await generateRouteTypes({ root: tmpDir, srcDir: "src" });
     let content = fs.readFileSync(path.join(tmpDir, "src", "farm-routes.d.ts"), "utf8");
