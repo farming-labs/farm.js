@@ -183,8 +183,10 @@ export default function FeedLayout({
 
 `default.tsx` renders when no page in that slot matches. A client-side navigation from `/feed` to
 `/feed/photo/42` selects `@modal/(.)photo/[id]/page.tsx`, places it in the existing modal slot, and
-keeps the surrounding feed state alive. A direct request or refresh at `/feed/photo/42` renders the
-canonical `photo/[id]/page.tsx` instead.
+keeps the surrounding feed state alive. A direct request or browser reload at `/feed/photo/42`
+renders the canonical `photo/[id]/page.tsx` instead. `router.refresh()`, Back and Forward render
+the entry again as it was opened: an open modal stays open over the page it was opened from, and a
+page stays a page.
 
 Interception markers are relative to the slot's owning route:
 

@@ -50,3 +50,67 @@ it("loads a reloaded entry that was opened as a modal as a page from then on", a
     router.destroy();
   }
 });
+
+// The dev server's slot selector for `feed/@modal/(..)login` and `feed/@modal/(.)photo/[id]`: it
+// intercepts a request from a page under /feed.
+function servePageData(url: string | URL | Request, init?: RequestInit) {
+  const path = new URL(String(url), window.location.origin).searchParams.get("path") ?? "";
+  const from = new Headers(init?.headers).get("X-Farm-Intercept-From");
+  const intercepted =
+    (path === "/login" || path.startsWith("/feed/photo/")) &&
+    from !== null &&
+    (from === "/feed" || from.startsWith("/feed/"));
+  return Response.json({
+    props: {},
+    modulePath: "/src/app/page.tsx",
+    metadata: {},
+    ...(intercepted ? { interception: { from, slots: ["modal"] } } : {}),
+  });
+}
+
+function interceptFromHeaders(): Array<string | null> {
+  return vi
+    .mocked(fetch)
+    .mock.calls.map(([, init]) => new Headers(init?.headers).get("X-Farm-Intercept-From"));
+}
+
+it("keeps a modal open on refresh(), fetched from the page it was opened over", async () => {
+  window.history.replaceState(null, "", "/feed");
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url, init) => servePageData(url, init)),
+  );
+  const router = new SPARouter({ scrollRestoration: false });
+  router.setNavigationHandler(vi.fn(async () => {}));
+  try {
+    await router.navigate("/login");
+    expect(window.history.state).toMatchObject({ __farmInterceptFrom: "/feed" });
+
+    await router.refresh();
+    expect(interceptFromHeaders()).toEqual(["/feed", "/feed"]);
+    expect(window.location.pathname).toBe("/login");
+    expect(window.history.state).toMatchObject({ __farmInterceptFrom: "/feed" });
+  } finally {
+    router.destroy();
+  }
+});
+
+it("refreshes a page as a page, though an intercepting route could open its URL", async () => {
+  // /feed/photo/1 loaded as a document: `(.)photo/[id]` opens it only from a link under /feed.
+  window.history.replaceState(null, "", "/feed/photo/1");
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url, init) => servePageData(url, init)),
+  );
+  const router = new SPARouter({ scrollRestoration: false });
+  router.setNavigationHandler(vi.fn(async () => {}));
+  try {
+    await router.refresh();
+    expect(interceptFromHeaders()).toEqual([null]);
+    expect(window.history.state).not.toHaveProperty("__farmInterceptFrom");
+  } finally {
+    router.destroy();
+  }
+});

@@ -483,11 +483,19 @@ export class SPARouter {
       }
       this.activeClientNavigation = clientNavigation;
 
-      // Fetch page data (from cache or server). Islands mode in dev fetches the page itself.
+      // Fetch page data (from cache or server). Islands mode in dev fetches the page itself. A
+      // refresh renders the entry on screen as it was opened: a modal from the page it was opened
+      // over, as Back and Forward do, and a page as a page.
+      const interceptFrom =
+        refresh && fullPath === from
+          ? typeof this.currentInterceptFrom === "string"
+            ? this.currentInterceptFrom
+            : undefined
+          : from;
       const pageData = await this.fetchPageData(
         fullPath,
         true,
-        from,
+        interceptFrom,
         refresh,
         navigation.controller.signal,
         true,

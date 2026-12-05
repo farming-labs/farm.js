@@ -6413,22 +6413,31 @@ ${
         this.finishNavigation(navigation);
         return;
       }
-      if (activeRouteInterception) {
+      // A refresh leaves an open modal on screen until what replaces it renders.
+      if (activeRouteInterception && !options.refresh) {
         clearRouteInterception(to);
       }
 
       // Back and Forward restore an interception only for an entry that was opened as one,
-      // from the page it was opened from, not from whatever page is on screen.
-      const interceptFrom = action !== "pop"
+      // from the page it was opened from, not from whatever page is on screen. A refresh renders
+      // the entry on screen the same way: a modal stays one, and a page stays a page.
+      const restoredFrom = options.refresh ? this.currentHistoryState : options.popState;
+      const interceptFrom = action !== "pop" && !options.refresh
         ? from
-        : typeof options.popState?.[FARM_INTERCEPT_FROM_KEY] === "string"
-          ? options.popState[FARM_INTERCEPT_FROM_KEY]
+        : typeof restoredFrom?.[FARM_INTERCEPT_FROM_KEY] === "string"
+          ? restoredFrom[FARM_INTERCEPT_FROM_KEY]
           : null;
-      const intercepted = options.refresh || !interceptFrom
-        ? null
-        : matchInterceptedRouteSlot(pathname, interceptFrom);
+      const intercepted = interceptFrom
+        ? matchInterceptedRouteSlot(pathname, interceptFrom)
+        : null;
       if (intercepted) {
-        const html = await this.fetchPage(to, interceptFrom, false, true, navigation.controller.signal);
+        const html = await this.fetchPage(
+          to,
+          interceptFrom,
+          options.refresh === true,
+          true,
+          navigation.controller.signal,
+        );
         if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
         const doc = new DOMParser().parseFromString(html, "text/html");
         const slotPayload = (await readFarmDocumentPayload(doc)).slots;
@@ -6449,6 +6458,7 @@ ${
             params: selectedSlot.props?.params ?? intercepted.params,
           });
           if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+          if (activeRouteInterception) clearRouteInterception(to);
           if (renderRouteInterception(selectedSlot, registration, interceptFrom, doc)) {
             this.writeHistoryEntry(action, to, options.state, url, "url-search", true, interceptFrom);
             this.currentPath = to;
@@ -6460,6 +6470,7 @@ ${
           }
         }
       }
+      if (activeRouteInterception) clearRouteInterception(to);
 
       // The code that renders a page loads with the navigation to one (RFC 0013).
       const farmRoot =
