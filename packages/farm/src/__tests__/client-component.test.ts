@@ -2137,7 +2137,7 @@ export function Chart() {}
     expect(source).toContain("resetReactRoot();");
     expect(source.match(/reconcileFarmDocumentHead\(doc\);/g)).toHaveLength(2);
     expect(source).toContain(
-      "renderRouteInterception(selectedSlot, intercepted.slot, interceptFrom, doc)",
+      "renderRouteInterception(selectedSlot, registration, interceptFrom, doc)",
     );
     expect(source).toContain("reconcileFarmDocumentHead(nextDocument);");
     expect(source).not.toContain('const newMetas = doc.querySelectorAll("meta[name]")');

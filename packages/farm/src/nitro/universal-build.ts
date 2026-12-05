@@ -6439,13 +6439,17 @@ ${
             slot.ownerPattern === intercepted.slot.ownerPattern;
         });
 
-        if (selectedSlot) {
+        // The server ranks the slots that match: mount the one it rendered props for, which is not
+        // always the first the client table lists (photo/[id] before photo/new). A slot this
+        // client doesn't know renders the page instead.
+        const registration = selectedSlot ? findClientRouteSlot(selectedSlot) : undefined;
+        if (selectedSlot && registration) {
           await farmClientRuntime.markNavigationLoaded(clientNavigation, {
-            route: intercepted.slot.pattern,
-            params: intercepted.params,
+            route: selectedSlot.pattern,
+            params: selectedSlot.props?.params ?? intercepted.params,
           });
           if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
-          if (renderRouteInterception(selectedSlot, intercepted.slot, interceptFrom, doc)) {
+          if (renderRouteInterception(selectedSlot, registration, interceptFrom, doc)) {
             this.writeHistoryEntry(action, to, options.state, url, "url-search", true, interceptFrom);
             this.currentPath = to;
             await farmClientRuntime.resolveNavigation(clientNavigation);

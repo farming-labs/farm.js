@@ -19,6 +19,11 @@ const clientMatcher = source.slice(
   source.lastIndexOf("function matchesRoutePrefix(pathname, pattern) {", interceptStart),
   source.indexOf("/*farm-router-end*/", interceptStart),
 );
+const findClientRouteSlotStart = source.indexOf("function findClientRouteSlot(slot) {");
+const findClientRouteSlot = source.slice(
+  findClientRouteSlotStart,
+  source.indexOf("\n}\n", findClientRouteSlotStart) + 2,
+);
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -32,7 +37,23 @@ const loginModal = {
   fallback: false,
 };
 
-function setup(start: string) {
+type Slot = typeof loginModal;
+
+// The server intercepts /login for a request from under /feed, as its slot selector does.
+function serveLoginModal(url: string, interceptFrom?: string): Slot[] {
+  return url === "/login" && interceptFrom && isFarmRouteActive("/feed", interceptFrom)
+    ? [loginModal]
+    : [];
+}
+
+function setup(
+  start: string,
+  options: {
+    clientSlots?: Slot[];
+    serve?: (url: string, interceptFrom?: string) => Array<Slot & { props?: object }>;
+  } = {},
+) {
+  const { clientSlots = [loginModal], serve = serveLoginModal } = options;
   const location = new URL(`https://example.test${start}`);
   const entries = [{ url: location.href, state: null as unknown }];
   const window = {
@@ -77,15 +98,12 @@ function setup(start: string) {
     resolveNavigation: vi.fn(),
     scheduleNavigationRendered: vi.fn(),
   };
-  const renderRouteInterception = vi.fn(() => true);
-  // The server intercepts /login for a request from under /feed, as its slot selector does.
+  const renderRouteInterception = vi.fn(
+    (_slot: unknown, registration: { Component?: unknown } | undefined) =>
+      Boolean(registration?.Component),
+  );
   const fetchPage = vi.fn(async (url: string, interceptFrom?: string) =>
-    JSON.stringify({
-      slots:
-        url === "/login" && interceptFrom && isFarmRouteActive("/feed", interceptFrom)
-          ? [loginModal]
-          : [],
-    }),
+    JSON.stringify({ slots: serve(url, interceptFrom) }),
   );
   const router = new Function(
     "window",
@@ -109,6 +127,7 @@ function setup(start: string) {
       class DOMParser { parseFromString(text) { return JSON.parse(text); } }
       const readFarmDocumentPayload = async (doc) => ({ page: {}, slots: doc.slots });
       ${clientMatcher}
+      ${findClientRouteSlot}
       let currentPathname = null;
       ${generateUniversalRouterStateRuntime()}
       return ({
@@ -124,7 +143,7 @@ function setup(start: string) {
     {},
     runtime,
     runFarmNavigationDelegates,
-    [loginModal],
+    clientSlots.map((slot) => ({ Component: () => null, ...slot })),
     isFarmRouteActive,
     matchFarmRoute,
     renderRouteInterception,
@@ -198,5 +217,40 @@ describe("production Back and Forward to an intercepting route's target", () => 
     const [state] = window.history.replaceState.mock.calls[0]! as unknown as [object];
     expect(state).toEqual({ path: "/login", __farmHistoryIndex: 1, __farmHistoryKey: "modal" });
     expect(router.currentHistoryState).toBe(state);
+  });
+
+  it("mounts the intercepting slot the server selected, not the client's first match", async () => {
+    const photoModal = (pattern: string) => ({
+      ...loginModal,
+      pattern,
+      containerId: "__farm_slot_modal_feed__",
+    });
+    // The client table lists [id] first; the server ranks the static "new" above it.
+    const byId = photoModal("/feed/photo/[id]");
+    const create = photoModal("/feed/photo/new");
+    const { router, renderRouteInterception, entries } = setup("/feed", {
+      clientSlots: [byId, create],
+      serve: (url, interceptFrom) =>
+        url === "/feed/photo/new" && interceptFrom ? [{ ...create, props: { params: {} } }] : [],
+    });
+
+    await router.navigate("/feed/photo/new");
+    expect(renderRouteInterception).toHaveBeenCalledTimes(1);
+    const [slot, registration] = renderRouteInterception.mock.calls[0]! as unknown as [Slot, Slot];
+    expect(slot.pattern).toBe("/feed/photo/new");
+    expect(registration.pattern).toBe("/feed/photo/new");
+    expect(entries.at(-1)!.state).toMatchObject({ __farmInterceptFrom: "/feed" });
+  });
+
+  it("renders the page when the server selects a slot this client doesn't know", async () => {
+    const unknown = { ...loginModal, pattern: "/feed/photo/[slug]" };
+    const { router, renderRouteInterception } = setup("/feed", {
+      clientSlots: [{ ...loginModal, pattern: "/feed/photo/[id]" }],
+      serve: (url, interceptFrom) => (url === "/feed/photo/1" && interceptFrom ? [unknown] : []),
+    });
+
+    await router.navigate("/feed/photo/1");
+    expect(renderRouteInterception).not.toHaveBeenCalled();
+    expect(router.swapContent).toHaveBeenCalledTimes(1);
   });
 });
