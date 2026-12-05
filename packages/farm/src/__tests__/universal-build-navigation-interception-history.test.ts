@@ -14,6 +14,9 @@ const source = readFileSync(new URL("../nitro/universal-build.ts", import.meta.u
 const navigations = [...source.matchAll(/ {2}navigate: async function\([^]*?\n {2}},/g)].map(
   ([method]) => method,
 );
+const refreshes = [
+  ...source.matchAll(/ {2}refresh: function\(options = \{\}\) \{[^]*?\n {2}},/g),
+].map(([method]) => method);
 const interceptStart = source.indexOf("function matchInterceptedRouteSlot(pathname, from) {");
 const clientMatcher = source.slice(
   source.lastIndexOf("function matchesRoutePrefix(pathname, pattern) {", interceptStart),
@@ -51,9 +54,11 @@ function setup(
   options: {
     clientSlots?: Slot[];
     serve?: (url: string, interceptFrom?: string) => Array<Slot & { props?: object }>;
+    /** Keep the modal a render opened on screen, as the emitted runtime does. */
+    tracksInterception?: boolean;
   } = {},
 ) {
-  const { clientSlots = [loginModal], serve = serveLoginModal } = options;
+  const { clientSlots = [loginModal], serve = serveLoginModal, tracksInterception } = options;
   const location = new URL(`https://example.test${start}`);
   const entries = [{ url: location.href, state: null as unknown }];
   const window = {
@@ -85,7 +90,10 @@ function setup(
         location.href = new URL(url, location.href).href;
         entries.push({ url: location.href, state });
       }),
-      replaceState: vi.fn(),
+      replaceState: vi.fn((state: unknown, _title: string, url: URL | string) => {
+        location.href = new URL(url, location.href).href;
+        entries[entries.length - 1] = { url: location.href, state };
+      }),
     },
     dispatchEvent: vi.fn(),
     scrollTo: vi.fn(),
@@ -102,6 +110,7 @@ function setup(
     (_slot: unknown, registration: { Component?: unknown } | undefined) =>
       Boolean(registration?.Component),
   );
+  const clearRouteInterception = vi.fn();
   const fetchPage = vi.fn(async (url: string, interceptFrom?: string) =>
     JSON.stringify({ slots: serve(url, interceptFrom) }),
   );
@@ -113,7 +122,9 @@ function setup(
     "clientRouteSlots",
     "isFarmRouteActive",
     "matchFarmRoute",
-    "renderRouteInterception",
+    "renderSlot",
+    "clearInterception",
+    "tracksInterception",
     `
       const isFarmExternalNavigationURL = (url, origin) => url.origin !== origin;
       const isFarmBlockedNavigationURL = () => false;
@@ -122,8 +133,19 @@ function setup(
       const loadFarmClientRouteTable = () => null;
       const cancelPendingPageHydration = () => {};
       const getFarmRoutePathname = (pathname) => pathname;
-      const activeRouteInterception = null;
-      const clearRouteInterception = () => false;
+      let activeRouteInterception = null;
+      const clearRouteInterception = (destination) => {
+        if (!activeRouteInterception) return false;
+        const active = activeRouteInterception;
+        activeRouteInterception = null;
+        clearInterception(destination);
+        return destination === active.from;
+      };
+      const renderRouteInterception = (slot, registration, from, doc) => {
+        const rendered = renderSlot(slot, registration, from, doc);
+        if (rendered && tracksInterception) activeRouteInterception = { from };
+        return rendered;
+      };
       class DOMParser { parseFromString(text) { return JSON.parse(text); } }
       const readFarmDocumentPayload = async (doc) => ({ page: {}, slots: doc.slots });
       ${clientMatcher}
@@ -134,6 +156,7 @@ function setup(
         ${generateUniversalRouterStateProperties()}
         prefetchCache: new Map(),
         ${navigations[1]}
+        ${refreshes[1]}
         saveScrollPosition() {},
         restoreScrollPosition() {},
       });
@@ -147,6 +170,8 @@ function setup(
     isFarmRouteActive,
     matchFarmRoute,
     renderRouteInterception,
+    clearRouteInterception,
+    tracksInterception === true,
   );
   router.fetchPage = fetchPage;
   router.currentPath = start;
@@ -165,7 +190,17 @@ function setup(
   };
   const pop = (popState: unknown) =>
     router.navigate(location.href, { action: "pop", scroll: false, popState });
-  return { router, window, entries, back, forward, pop, renderRouteInterception, fetchPage };
+  return {
+    router,
+    window,
+    entries,
+    back,
+    forward,
+    pop,
+    renderRouteInterception,
+    clearRouteInterception,
+    fetchPage,
+  };
 }
 
 describe("production Back and Forward to an intercepting route's target", () => {
@@ -252,5 +287,61 @@ describe("production Back and Forward to an intercepting route's target", () => 
     await router.navigate("/feed/photo/1");
     expect(renderRouteInterception).not.toHaveBeenCalled();
     expect(router.swapContent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("production refresh() of an intercepting route's target", () => {
+  it("keeps a modal open, fetched again from the page it was opened over", async () => {
+    const { router, entries, renderRouteInterception, fetchPage } = setup("/feed");
+    await router.navigate("/login");
+    expect(renderRouteInterception).toHaveBeenCalledTimes(1);
+
+    await router.refresh();
+    expect(renderRouteInterception).toHaveBeenCalledTimes(2);
+    // A refresh skips the prefetched copy.
+    expect(fetchPage.mock.calls.at(-1)!.slice(0, 3)).toEqual(["/login", "/feed", true]);
+    expect(router.swapContent).not.toHaveBeenCalled();
+    expect(entries).toHaveLength(2);
+    expect(entries.at(-1)!.state).toMatchObject({ __farmInterceptFrom: "/feed" });
+  });
+
+  it("leaves the modal on screen until its new render replaces it", async () => {
+    const { router, renderRouteInterception, clearRouteInterception, fetchPage } = setup("/feed", {
+      tracksInterception: true,
+    });
+    await router.navigate("/login");
+
+    let clearedBeforeResponse: number | undefined;
+    fetchPage.mockImplementationOnce(async (url, interceptFrom) => {
+      clearedBeforeResponse = clearRouteInterception.mock.calls.length;
+      return JSON.stringify({ slots: serveLoginModal(url, interceptFrom) });
+    });
+    await router.refresh();
+    expect(clearedBeforeResponse).toBe(0);
+    expect(clearRouteInterception).toHaveBeenCalledTimes(1);
+    expect(renderRouteInterception).toHaveBeenCalledTimes(2);
+    expect(clearRouteInterception.mock.invocationCallOrder[0]).toBeLessThan(
+      renderRouteInterception.mock.invocationCallOrder[1]!,
+    );
+  });
+
+  it("refreshes a page as a page, though an intercepting route could open its URL", async () => {
+    // /feed/photo/1 loaded as a document: `(.)photo/[id]` opens it only from a link under /feed.
+    const photoModal = { ...loginModal, pattern: "/feed/photo/[id]" };
+    const { router, entries, renderRouteInterception, fetchPage } = setup("/feed/photo/1", {
+      clientSlots: [photoModal],
+      serve: (url, interceptFrom) =>
+        url === "/feed/photo/1" && interceptFrom && isFarmRouteActive("/feed", interceptFrom)
+          ? [photoModal]
+          : [],
+    });
+
+    await router.refresh();
+    expect(renderRouteInterception).not.toHaveBeenCalled();
+    expect(fetchPage.mock.calls.map(([url, from]) => [url, from])).toEqual([
+      ["/feed/photo/1", undefined],
+    ]);
+    expect(router.swapContent).toHaveBeenCalledTimes(1);
+    expect(entries.at(-1)!.state).not.toHaveProperty("__farmInterceptFrom");
   });
 });

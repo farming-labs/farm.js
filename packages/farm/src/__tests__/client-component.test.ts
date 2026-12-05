@@ -2192,9 +2192,11 @@ export function Chart() {}
     expect(source).toMatch(
       /!options\.refresh && matched\?\.route\.navigation === "client-render" \? await loadFarmRoot\(\) : null;\s*if \(farmRoot && farmRoot\.farmTreeLayoutsReady\(/,
     );
-    expect(source).toMatch(
-      /options\.refresh \|\| !interceptFrom\s*\? null\s*: matchInterceptedRouteSlot\(pathname, interceptFrom\)/,
+    // A refresh renders the entry on screen as it was opened, a modal or a page, from uncached HTML.
+    expect(source).toContain(
+      "const restoredFrom = options.refresh ? this.currentHistoryState : options.popState;",
     );
+    expect(source).toMatch(/this\.fetchPage\(\s*to,\s*interceptFrom,\s*options\.refresh === true,/);
     expect(source).toContain("fetchPage: async function(url, interceptFrom, fresh = false");
     expect(source).toContain("if (fresh) this.clearPrefetchedPath(url)");
     expect(source).toContain("options.refresh === true,");
