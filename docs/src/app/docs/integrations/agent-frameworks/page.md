@@ -282,7 +282,7 @@ This route sends the agent the latest message. To keep a conversation, store the
 
 ## Other frameworks
 
-Any framework that produces a `Response`, a `ReadableStream`, or an async iterable fits the same shape: run it in a route and return the stream. Frameworks that ship their own server, such as an Eve agent or a Cloudflare Agents Durable Object, run beside Farm.js instead; see [Eve](/docs/integrations/eve) and [Cloudflare Agents](/docs/integrations/cf-agent).
+Any framework that produces a `Response`, a `ReadableStream`, or an async iterable fits the same shape: run it in a route and return the stream. [TanStack AI](/docs/integrations/tanstack-ai) works this way too, with its own `useChat` for every renderer. Frameworks that ship their own server, such as an Eve agent or a Cloudflare Agents Durable Object, run beside Farm.js instead; see [Eve](/docs/integrations/eve) and [Cloudflare Agents](/docs/integrations/cf-agent).
 
 ## Production notes
 

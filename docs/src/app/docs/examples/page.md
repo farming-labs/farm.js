@@ -33,6 +33,7 @@ Use the examples folder as executable docs for routing, RSC, agents, docs, markd
 | examples/jobs-inngest           | Inngest jobs runtime.                                                                           |
 | examples/eve-agent              | Eve instructions, same-origin chat UI, managed development, and Vercel composition.             |
 | examples/cf-agent               | Cloudflare Agent state, callable RPC, Wrangler development, and combined Worker deployment.     |
+| examples/tanstack-ai-chat       | TanStack AI streaming chat on an API route, with server and browser tools and a mock model.     |
 | examples/desktop-electrobun     | A desktop notes app from config alone: `farm dev --desktop` and `farm build --desktop`.         |
 
 ## Run one example
