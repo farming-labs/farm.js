@@ -92,6 +92,29 @@ Set `preload: false` for sources that are not needed above the fold or are only 
 The global preload manager keeps at most two font hints by default and reports excess hints during
 rendering; configure the budget under `performance.preload` in `farm.config.ts`.
 
+### Split by character range
+
+A font that covers many scripts can ship as one file per character range. Give each source a
+`unicodeRange`, and set `preload: false` on the ranges most pages never use:
+
+```ts
+const brand = localFont({
+  family: "Brand Sans",
+  weight: "100 900",
+  src: [
+    { path: "./BrandSans-Latin.woff2", unicodeRange: "U+0000-00FF, U+2000-206F" },
+    {
+      path: "./BrandSans-Extended.woff2",
+      unicodeRange: "U+0100-024F, U+0370-04FF",
+      preload: false,
+    },
+  ],
+});
+```
+
+Every range keeps its `@font-face`, so the browser downloads a range without a preload only when a
+page renders one of its characters. A source's `preload` defaults to the family's `preload`.
+
 ## Remote fonts
 
 `remoteFont` downloads the file during the build and serves it from the application by default. The browser does not contact the original font host.

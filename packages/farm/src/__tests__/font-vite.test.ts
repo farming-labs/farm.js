@@ -242,6 +242,68 @@ console.log(demo, farmFontPreloadHeader);`,
     }
   });
 
+  it("preloads only the sources a split font marks for preloading", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-font-split-"));
+    try {
+      await fs.writeFile(path.join(root, "latin.woff2"), Buffer.from("latin-font"));
+      await fs.writeFile(path.join(root, "extended.woff2"), Buffer.from("extended-font"));
+      await fs.writeFile(
+        path.join(root, "entry.ts"),
+        `import { localFont } from "@farm.js/core/font";
+import { farmFontPreloadHeader } from "virtual:farm-font-runtime";
+export const demo = localFont({
+  src: [
+    { path: "./latin.woff2", unicodeRange: "U+0000-00FF" },
+    { path: "./extended.woff2", unicodeRange: "U+0100-024F", preload: false },
+  ],
+  family: "Split Sans",
+});
+console.log(demo, farmFontPreloadHeader);`,
+      );
+
+      const result = await buildFixture(root);
+      const entry = result.output.find(
+        (output): output is Rollup.OutputChunk => output.type === "chunk" && output.isEntry,
+      );
+      const css = result.output
+        .filter((output): output is Rollup.OutputAsset => output.type === "asset")
+        .filter((output) => output.fileName.endsWith(".css"))
+        .map((output) => String(output.source))
+        .join("\n");
+
+      // Both faces stay declared, so a page that renders an extended character still gets it.
+      expect(css).toMatch(/url\("\/assets\/fonts\/latin-h[a-f0-9]{12}\.woff2"\)/);
+      expect(css).toMatch(/url\("\/assets\/fonts\/extended-h[a-f0-9]{12}\.woff2"\)/);
+      expect(css).toContain("unicode-range: U+0100-024F");
+      expect(entry?.code).toMatch(/preloads:\s*\[\{\s*href:\s*["'`]\/assets\/fonts\/latin-/);
+      expect(entry?.code).not.toMatch(/href:\s*["'`]\/assets\/fonts\/extended-/);
+      expect(entry?.code).toContain("%3C%2Fassets%2Ffonts%2Flatin-");
+      expect(entry?.code).not.toContain("%2Fassets%2Ffonts%2Fextended-");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a source preload option that is not a boolean", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-font-split-invalid-"));
+    try {
+      await fs.writeFile(path.join(root, "latin.woff2"), Buffer.from("latin-font"));
+      await fs.writeFile(
+        path.join(root, "entry.ts"),
+        `import { localFont } from "@farm.js/core/font";
+export const demo = localFont({
+  src: [{ path: "./latin.woff2", preload: "no" }],
+  family: "Split Sans",
+});
+console.log(demo);`,
+      );
+
+      await expect(buildFixture(root)).rejects.toThrow("src[0].preload must be a boolean");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("rejects loader bindings that would remain after their import is compiled away", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-font-binding-"));
     try {

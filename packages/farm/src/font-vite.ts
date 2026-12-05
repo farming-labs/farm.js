@@ -56,6 +56,7 @@ interface NormalizedFontSource {
   weight: string;
   style: string;
   unicodeRange?: string;
+  preload: boolean;
   resource: FontResource;
 }
 
@@ -437,6 +438,7 @@ class FarmFontRegistry {
     for (const definition of this.getDefinitions()) {
       if (!definition.preload) continue;
       for (const source of definition.sources) {
+        if (!source.preload) continue;
         const url = resourceUrl(source.resource, production, this.basePath);
         if (seen.has(url)) continue;
         seen.add(url);
@@ -487,6 +489,7 @@ class FarmFontRegistry {
         weight: String(source.weight ?? defaultWeight ?? "400"),
         style: source.style || defaultStyle,
         unicodeRange: source.unicodeRange,
+        preload: raw.preload !== false && source.preload !== false,
         resource,
       });
     }
@@ -503,6 +506,7 @@ class FarmFontRegistry {
         weight: source.weight,
         style: source.style,
         unicodeRange: source.unicodeRange,
+        preload: source.preload,
       })),
     });
     const id = createHash("sha256").update(identity).digest("hex").slice(0, 10);
@@ -516,13 +520,12 @@ class FarmFontRegistry {
       fallback,
       display,
       preload: raw.preload !== false,
-      preloadResources:
-        raw.preload === false
-          ? []
-          : normalizedSources.map(({ resource }) => ({
-              href: resourceUrl(resource, production, this.basePath),
-              type: fontContentType(resource.extension),
-            })),
+      preloadResources: normalizedSources
+        .filter((source) => source.preload)
+        .map(({ resource }) => ({
+          href: resourceUrl(resource, production, this.basePath),
+          type: fontContentType(resource.extension),
+        })),
       weight: defaultWeight,
       style: raw.style === undefined ? undefined : defaultStyle,
       sources: normalizedSources,
@@ -1013,6 +1016,7 @@ function readSources(
           "weight",
           "style",
           "unicodeRange",
+          "preload",
           ...(kind === "remoteFont" ? ["integrity"] : []),
         ].includes(key),
     );
@@ -1022,6 +1026,7 @@ function readSources(
       weight: optionalWeight(source.weight, id) ?? weight,
       style: optionalCssDescriptor(source.style, id, "style") || style,
       unicodeRange: optionalUnicodeRange(source.unicodeRange, id),
+      preload: optionalBoolean(source.preload, id, `${kind}() src[${index}].preload`),
       integrity: optionalString(source.integrity, id, `${kind}() src[${index}].integrity`),
     };
   });
@@ -1391,6 +1396,11 @@ function requireString(value: unknown, id: string, label: string): string {
 function optionalString(value: unknown, id: string, label: string): string | undefined {
   if (value === undefined) return undefined;
   return requireString(value, id, label);
+}
+
+function optionalBoolean(value: unknown, id: string, label: string): boolean | undefined {
+  if (value === undefined || typeof value === "boolean") return value;
+  throw fontError(id, `${label} must be a boolean`);
 }
 
 function readStringArray(value: unknown, id: string, label: string): string[] {

@@ -9,6 +9,12 @@ export interface FarmFontSource {
   style?: string;
   /** Optional CSS unicode-range descriptor. */
   unicodeRange?: string;
+  /**
+   * Preload this source. Set `false` on a source whose `unicodeRange` most pages never use, so the
+   * browser downloads it only for a page that renders one of its characters.
+   * @default the family's `preload`
+   */
+  preload?: boolean;
 }
 
 export interface FarmFontOptions {
