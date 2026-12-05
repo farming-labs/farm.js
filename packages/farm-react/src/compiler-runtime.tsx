@@ -3368,11 +3368,20 @@ const compilerControlledChecked = /* @__PURE__ */ new WeakMap<Element, unknown>(
 function recordControlledField(
   fields: WeakMap<Element, unknown>,
   element: Element,
+  name: string,
   value: unknown,
 ): void {
   // React treats a null or undefined value or checked prop as uncontrolled.
   if (value == null) fields.delete(element);
   else fields.set(element, value);
+  // React DOM puts a controlled field back from the props it keeps on the element (under
+  // "__reactProps$" and a random suffix) when a field event ends. A binding that patched the field
+  // outside a React render left those props behind, so a handler that refused an edit would get
+  // an older value back: carry the new one into them. A field compiled code renders alone (a
+  // compiled root) has none. Development builds freeze them, so they are replaced, as React does.
+  const node = element as unknown as Record<string, object>;
+  const key = Object.keys(node).find((candidate) => candidate.startsWith("__reactProps$"));
+  if (key) node[key] = { ...node[key], [name]: value };
 }
 
 function updateAttribute(element: Element, name: string, value: unknown): void {
@@ -3380,7 +3389,7 @@ function updateAttribute(element: Element, name: string, value: unknown): void {
   const stringifiesBoolean = attributeName.startsWith("data-") || attributeName.startsWith("aria-");
 
   if (name === "value" && (isInputElement(element) || isTextAreaElement(element))) {
-    recordControlledField(compilerControlledValues, element, value);
+    recordControlledField(compilerControlledValues, element, name, value);
     const nextValue = value === null || value === undefined ? "" : String(value);
     if (element.value !== nextValue) element.value = nextValue;
     // React synchronizes controlled input values with the native reset baseline.
@@ -3402,13 +3411,13 @@ function updateAttribute(element: Element, name: string, value: unknown): void {
   }
 
   if (name === "value" && isSelectElement(element)) {
-    recordControlledField(compilerControlledValues, element, value);
+    recordControlledField(compilerControlledValues, element, name, value);
     updateSelectValue(element, value);
     return;
   }
 
   if (name === "checked" && isInputElement(element)) {
-    recordControlledField(compilerControlledChecked, element, value);
+    recordControlledField(compilerControlledChecked, element, name, value);
     element.checked = Boolean(value);
     return;
   }

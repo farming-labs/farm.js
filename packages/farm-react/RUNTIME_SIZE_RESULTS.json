@@ -9,14 +9,14 @@
         "brotli": 51894
       },
       "compilerOn": {
-        "raw": 204605,
-        "gzip": 64095,
-        "brotli": 55282
+        "raw": 205005,
+        "gzip": 64250,
+        "brotli": 55391
       },
       "compilerPremium": {
-        "raw": 12897,
-        "gzip": 3964,
-        "brotli": 3388
+        "raw": 13297,
+        "gzip": 4119,
+        "brotli": 3497
       }
     },
     "keyed": {
@@ -26,14 +26,14 @@
         "brotli": 51920
       },
       "compilerOn": {
-        "raw": 236856,
-        "gzip": 73378,
-        "brotli": 63124
+        "raw": 237258,
+        "gzip": 73508,
+        "brotli": 63186
       },
       "compilerPremium": {
-        "raw": 44780,
-        "gzip": 13104,
-        "brotli": 11204
+        "raw": 45182,
+        "gzip": 13234,
+        "brotli": 11266
       }
     },
     "keyedPlain": {
@@ -43,14 +43,14 @@
         "brotli": 51950
       },
       "compilerOn": {
-        "raw": 228910,
-        "gzip": 71284,
-        "brotli": 61239
+        "raw": 229312,
+        "gzip": 71402,
+        "brotli": 61339
       },
       "compilerPremium": {
-        "raw": 37000,
-        "gzip": 11085,
-        "brotli": 9289
+        "raw": 37402,
+        "gzip": 11203,
+        "brotli": 9389
       }
     },
     "keyedAppend": {
@@ -60,14 +60,14 @@
         "brotli": 51853
       },
       "compilerOn": {
-        "raw": 230739,
-        "gzip": 71866,
-        "brotli": 61794
+        "raw": 231139,
+        "gzip": 71990,
+        "brotli": 61852
       },
       "compilerPremium": {
-        "raw": 38906,
-        "gzip": 11689,
-        "brotli": 9941
+        "raw": 39306,
+        "gzip": 11813,
+        "brotli": 9999
       }
     },
     "keyedFilter": {
@@ -77,14 +77,14 @@
         "brotli": 51837
       },
       "compilerOn": {
-        "raw": 231740,
-        "gzip": 72254,
-        "brotli": 62165
+        "raw": 232140,
+        "gzip": 72384,
+        "brotli": 62261
       },
       "compilerPremium": {
-        "raw": 39928,
-        "gzip": 12073,
-        "brotli": 10328
+        "raw": 40328,
+        "gzip": 12203,
+        "brotli": 10424
       }
     },
     "keyedStructuralAppend": {
@@ -94,14 +94,14 @@
         "brotli": 51926
       },
       "compilerOn": {
-        "raw": 258968,
-        "gzip": 78805,
-        "brotli": 67868
+        "raw": 259368,
+        "gzip": 78944,
+        "brotli": 67941
       },
       "compilerPremium": {
-        "raw": 67109,
-        "gzip": 18604,
-        "brotli": 15942
+        "raw": 67509,
+        "gzip": 18743,
+        "brotli": 16015
       }
     },
     "keyedStructuralAppendMap": {
@@ -111,14 +111,14 @@
         "brotli": 51904
       },
       "compilerOn": {
-        "raw": 264464,
-        "gzip": 80157,
-        "brotli": 69069
+        "raw": 264864,
+        "gzip": 80298,
+        "brotli": 69164
       },
       "compilerPremium": {
-        "raw": 72551,
-        "gzip": 19933,
-        "brotli": 17165
+        "raw": 72951,
+        "gzip": 20074,
+        "brotli": 17260
       }
     },
     "keyedStructuralPrepend": {
@@ -128,14 +128,14 @@
         "brotli": 51903
       },
       "compilerOn": {
-        "raw": 244194,
-        "gzip": 75205,
-        "brotli": 64768
+        "raw": 244594,
+        "gzip": 75340,
+        "brotli": 64814
       },
       "compilerPremium": {
-        "raw": 52334,
-        "gzip": 15003,
-        "brotli": 12865
+        "raw": 52734,
+        "gzip": 15138,
+        "brotli": 12911
       }
     },
     "keyedStructuralPrependMap": {
@@ -145,14 +145,14 @@
         "brotli": 51895
       },
       "compilerOn": {
-        "raw": 269197,
-        "gzip": 80677,
-        "brotli": 69389
+        "raw": 269597,
+        "gzip": 80814,
+        "brotli": 69606
       },
       "compilerPremium": {
-        "raw": 77283,
-        "gzip": 20450,
-        "brotli": 17494
+        "raw": 77683,
+        "gzip": 20587,
+        "brotli": 17711
       }
     },
     "keyedPrepend": {
@@ -162,14 +162,14 @@
         "brotli": 51906
       },
       "compilerOn": {
-        "raw": 231027,
-        "gzip": 71949,
-        "brotli": 61848
+        "raw": 231427,
+        "gzip": 72069,
+        "brotli": 62018
       },
       "compilerPremium": {
-        "raw": 39193,
-        "gzip": 11771,
-        "brotli": 9942
+        "raw": 39593,
+        "gzip": 11891,
+        "brotli": 10112
       }
     },
     "keyedPosition": {
@@ -179,14 +179,14 @@
         "brotli": 51594
       },
       "compilerOn": {
-        "raw": 233823,
-        "gzip": 72773,
-        "brotli": 62488
+        "raw": 234223,
+        "gzip": 72894,
+        "brotli": 62634
       },
       "compilerPremium": {
-        "raw": 42526,
-        "gzip": 12839,
-        "brotli": 10894
+        "raw": 42926,
+        "gzip": 12960,
+        "brotli": 11040
       }
     },
     "keyedBatchPosition": {
@@ -196,14 +196,14 @@
         "brotli": 51686
       },
       "compilerOn": {
-        "raw": 241019,
-        "gzip": 74340,
-        "brotli": 63939
+        "raw": 241419,
+        "gzip": 74474,
+        "brotli": 64038
       },
       "compilerPremium": {
-        "raw": 49703,
-        "gzip": 14390,
-        "brotli": 12253
+        "raw": 50103,
+        "gzip": 14524,
+        "brotli": 12352
       }
     },
     "keyedWindowPosition": {
@@ -213,14 +213,14 @@
         "brotli": 51722
       },
       "compilerOn": {
-        "raw": 246092,
-        "gzip": 75884,
-        "brotli": 65353
+        "raw": 246492,
+        "gzip": 76012,
+        "brotli": 65367
       },
       "compilerPremium": {
-        "raw": 54704,
-        "gzip": 15898,
-        "brotli": 13631
+        "raw": 55104,
+        "gzip": 16026,
+        "brotli": 13645
       }
     },
     "keyedReorder": {
@@ -230,14 +230,14 @@
         "brotli": 51682
       },
       "compilerOn": {
-        "raw": 233203,
-        "gzip": 72605,
-        "brotli": 62375
+        "raw": 233603,
+        "gzip": 72731,
+        "brotli": 62517
       },
       "compilerPremium": {
-        "raw": 41962,
-        "gzip": 12681,
-        "brotli": 10693
+        "raw": 42362,
+        "gzip": 12807,
+        "brotli": 10835
       }
     },
     "keyedMapReorder": {
@@ -247,14 +247,14 @@
         "brotli": 51690
       },
       "compilerOn": {
-        "raw": 237244,
-        "gzip": 73699,
-        "brotli": 63428
+        "raw": 237644,
+        "gzip": 73832,
+        "brotli": 63507
       },
       "compilerPremium": {
-        "raw": 45916,
-        "gzip": 13715,
-        "brotli": 11738
+        "raw": 46316,
+        "gzip": 13848,
+        "brotli": 11817
       }
     },
     "keyedSort": {
@@ -264,14 +264,14 @@
         "brotli": 51666
       },
       "compilerOn": {
-        "raw": 233298,
-        "gzip": 72639,
-        "brotli": 62385
+        "raw": 233698,
+        "gzip": 72763,
+        "brotli": 62499
       },
       "compilerPremium": {
-        "raw": 42026,
-        "gzip": 12695,
-        "brotli": 10719
+        "raw": 42426,
+        "gzip": 12819,
+        "brotli": 10833
       }
     },
     "keyedSlice": {
@@ -281,14 +281,14 @@
         "brotli": 51867
       },
       "compilerOn": {
-        "raw": 231799,
-        "gzip": 72293,
-        "brotli": 62138
+        "raw": 232199,
+        "gzip": 72432,
+        "brotli": 62230
       },
       "compilerPremium": {
-        "raw": 39996,
-        "gzip": 12121,
-        "brotli": 10271
+        "raw": 40396,
+        "gzip": 12260,
+        "brotli": 10363
       }
     },
     "keyedRollingWindow": {
@@ -298,14 +298,14 @@
         "brotli": 51651
       },
       "compilerOn": {
-        "raw": 243793,
-        "gzip": 75089,
-        "brotli": 64591
+        "raw": 244193,
+        "gzip": 75224,
+        "brotli": 64682
       },
       "compilerPremium": {
-        "raw": 52454,
-        "gzip": 15121,
-        "brotli": 12940
+        "raw": 52854,
+        "gzip": 15256,
+        "brotli": 13031
       }
     },
     "keyedMappedRollingWindow": {
@@ -315,14 +315,14 @@
         "brotli": 51738
       },
       "compilerOn": {
-        "raw": 271335,
-        "gzip": 81018,
-        "brotli": 69651
+        "raw": 271735,
+        "gzip": 81161,
+        "brotli": 69749
       },
       "compilerPremium": {
-        "raw": 79869,
-        "gzip": 20992,
-        "brotli": 17913
+        "raw": 80269,
+        "gzip": 21135,
+        "brotli": 18011
       }
     },
     "isolatedRuntime": {
@@ -332,18 +332,18 @@
         "brotli": 51753
       },
       "full": {
-        "raw": 311980,
-        "gzip": 88041,
-        "brotli": 75145
+        "raw": 312380,
+        "gzip": 88204,
+        "brotli": 75297
       },
       "coreOnly": {
-        "raw": 204712,
-        "gzip": 64273,
-        "brotli": 55414
+        "raw": 205114,
+        "gzip": 64427,
+        "brotli": 55510
       },
-      "fullRuntimePremiumGzip": 28025,
-      "coreRuntimePremiumGzip": 4257,
-      "gzipReductionPercent": 84.8
+      "fullRuntimePremiumGzip": 28188,
+      "coreRuntimePremiumGzip": 4411,
+      "gzipReductionPercent": 84.4
     }
   }
 }
