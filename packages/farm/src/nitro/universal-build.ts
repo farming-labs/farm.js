@@ -10330,8 +10330,10 @@ function canRenderFarmElementWhenAllReady(ReactDOMServer) {
       typeof ReactDOMServer.renderToPipeableStream === "function");
 }
 
-async function renderFarmElementWhenAllReady(ReactDOMServer, element) {
+// With an errors array, collects every error, including the boundaries' that the client renders.
+async function renderFarmElementWhenAllReady(ReactDOMServer, element, errors) {
   const onError = function(error) {
+    errors?.push(error);
     // After the shell, a failed boundary is rendered by the client, as on a page.
     if (isFarmRedirectError(error) || isFarmNotFoundError(error)) return;
     console.error("[Farm SSR stream]", error);
@@ -13366,7 +13368,30 @@ ${
           }
 
           ${isReactRenderer(config.renderer) ? "if (route.shouldHydrate && !shouldHydrateLayout) wrappedElement = markLayoutPosition(React, wrappedElement);" : ""}
-          wrappedElement = wrapWithFarmIntegrationProviders(wrappedElement);
+          wrappedElement = wrapWithFarmIntegrationProviders(wrappedElement);${
+            farmStaticPagesBuild
+              ? `
+          // experimental.staticPages: the build judges a candidate by every read of its render, so
+          // the render waits for its Suspense boundaries instead of returning at the shell. A
+          // boundary that fails keeps the page on the server rather than in the file.
+          if (
+            farmStaticPagesPrerendering &&
+            !resolveRouteRenderingView(route).ssg &&
+            canRenderFarmElementWhenAllReady(ReactDOMServer)
+          ) {
+            const renderErrors = [];
+            const html = await renderFarmElementWhenAllReady(
+              ReactDOMServer,
+              typeof farmIslandsRender === "function"
+                ? farmIslandsRender(wrappedElement)
+                : wrappedElement,
+              renderErrors,
+            );
+            if (renderErrors.length > 0) throw renderErrors[0];
+            return { html, shellHtml: html, streamErrors: [] };
+          }`
+              : ""
+          }
           return renderFarmElement(ReactDOMServer, wrappedElement, route.pattern, farmFlushToken);
         };
         // The head elements a component rendered go to the document's head (takeFarmRenderedHead).
