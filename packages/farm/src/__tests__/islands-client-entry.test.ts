@@ -556,6 +556,54 @@ describe("the islands web entry's root code (RFC 0013)", () => {
     expect(code).not.toContain('import("./farm-client-root")');
   });
 
+  it("imports only the root layout in the entry and loads a section layout with its routes", () => {
+    const sectionLayout = {
+      ...hydratingLayout,
+      pattern: "/blog",
+      modulePath: "/app/src/app/blog/layout.tsx",
+    };
+    const generateWithSection = (islandValues: boolean) =>
+      generateClientHydrationEntry(
+        [clientPage],
+        [hydratingLayout, sectionLayout],
+        [],
+        "/app",
+        "src",
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        false,
+        [],
+        "/",
+        undefined,
+        undefined,
+        islandValues,
+      );
+    for (const code of [
+      generateWithSection(false),
+      splitFarmClientEntry(generateWithSection(true)).root!,
+    ]) {
+      expect(code).toMatch(/^import Layout0 from "\/app\/src\/app\/layout\.tsx";$/m);
+      // A page outside /blog never downloads the section layout's module.
+      expect(code).not.toMatch(/^import Layout1 /m);
+    }
+    const entry = generateWithSection(false);
+    expect(entry).toContain(
+      '{ pattern: "/blog", Component: null, load: function() { return import("/app/src/app/blog/layout.tsx").then(function(module) { return module.default; }); },',
+    );
+    // Hydration and navigation load a route's section layouts alongside its page.
+    expect(entry).toContain(
+      "const layoutsLoading = hydrateLayouts ? loadFarmClientLayouts(pathname) : null;",
+    );
+    expect(entry).toContain("if (layoutsLoading) await layoutsLoading;");
+    expect(entry).toContain("farmRoot.loadFarmClientLayouts(pathname)");
+  });
+
   it("registers client layouts in the entry of the mobile client and outside islands mode", () => {
     for (const code of [generateFor("mobile"), generateFor(undefined, false)]) {
       expect(code).toMatch(/^import Layout0 from "\/app\/src\/app\/layout\.tsx";$/m);
