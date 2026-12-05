@@ -224,6 +224,61 @@ describe("compiled primitive prop reactivity", () => {
     expect(traces[1]).toEqual(traces[0]);
   });
 
+  it("patches a prop-driven field during its own event without rerunning the render plan", async () => {
+    // React DOM restores the field from its props when the event ends; the patch keeps them
+    // current, so typing needs no React render of the component.
+    let executions = 0;
+    let setLabel: (value: string) => void = () => undefined;
+    const Field = createCompiledComponent<{ label: string }>({
+      displayName: "PatchedPropField",
+      initialize: () => [],
+      readProps: (props) => [props.label],
+      render(_props, state) {
+        executions += 1;
+        return (
+          <input
+            value={String(state[0].get())}
+            onChange={(event) => setLabel(event.target.value.toUpperCase())}
+          />
+        );
+      },
+      bindings: [
+        {
+          kind: "attribute",
+          path: [],
+          name: "value",
+          dependencies: [0],
+          read: (_p, state) => state[0].get(),
+        },
+      ],
+    });
+    function Parent() {
+      const [label, update] = useState("A");
+      setLabel = update;
+      return <Field label={label} />;
+    }
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = trackRoot(createRoot(container));
+    await act(async () => root.render(<Parent />));
+    const input = container.querySelector("input")!;
+    const mounted = executions;
+    const values: string[] = [];
+    for (const typed of ["Ab", "ABc"]) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          input,
+          typed,
+        );
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      values.push(input.value);
+    }
+    expect(values).toEqual(["AB", "ABC"]);
+    expect(container.querySelector("input")).toBe(input);
+    expect(executions).toBe(mounted);
+  });
+
   it("updates a prop-driven host conditional without rerunning its owner plan", async () => {
     interface Props {
       enabled: boolean;
