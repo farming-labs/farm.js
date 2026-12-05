@@ -224,6 +224,68 @@ describe("shared store field bindings", () => {
     expect(byComponent(logs[1]!)).toEqual(byComponent(logs[0]!));
   });
 
+  it("keeps what a user types into fields bound to store fields, as React does", async () => {
+    const fixture = `"use compiler";
+      import { createStore } from "@farm.js/core/client";
+      export const form = createStore({ name: "a", bio: "x", done: false });
+      export function NameField() {
+        const name = form.use("name");
+        return <input value={name} onChange={(e) => form.name.set(e.target.value)} />;
+      }
+      export function BioField() {
+        const bio = form.use("bio");
+        return <textarea value={bio} onChange={(e) => form.bio.set(e.target.value)} />;
+      }
+      export function DoneField() {
+        const done = form.use("done");
+        return <input type="checkbox" checked={done} onChange={(e) => form.done.set(e.target.checked)} />;
+      }`;
+    const { compiled, original, names, reasons } = await loadCompiledAndOriginal(fixture);
+    expect(names, reasons.join("\n")).toEqual(
+      expect.arrayContaining(["NameField", "BioField", "DoneField"]),
+    );
+    const typeInto = (field: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+      const prototype = Object.getPrototypeOf(field) as object;
+      Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const traces: string[][] = [];
+    for (const module of [original, compiled]) {
+      const host = document.createElement("div");
+      document.body.append(host);
+      const root = createRoot(host);
+      roots.push(root);
+      await act(async () =>
+        root.render(
+          <>
+            <module.NameField />
+            <module.BioField />
+            <module.DoneField />
+          </>,
+        ),
+      );
+      const [name, done] = host.querySelectorAll("input");
+      const bio = host.querySelector("textarea")!;
+      const trace: string[] = [];
+      for (const value of ["ab", "abc"]) {
+        await act(async () => typeInto(name!, value));
+        trace.push(name!.value);
+      }
+      for (const value of ["xy", "xyz"]) {
+        await act(async () => typeInto(bio, value));
+        trace.push(bio.value);
+      }
+      for (let click = 0; click < 2; click += 1) {
+        await act(async () => done!.click());
+        trace.push(String(done!.checked));
+      }
+      traces.push(trace);
+      host.remove();
+    }
+    expect(traces[0]).toEqual(["ab", "abc", "xy", "xyz", "true", "false"]);
+    expect(traces[1]).toEqual(traces[0]);
+  });
+
   it("renders object snapshots through React as their type changes", async () => {
     const fixture = source
       .replace("count: 0", 'count: "initial"')

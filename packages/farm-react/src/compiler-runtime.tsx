@@ -12522,7 +12522,11 @@ function createCompiledComponentRuntime<Props>(
         this.mounted &&
         propValues !== null &&
         propValues.every(isCompilerPrimitive) &&
-        this.renderedDefinition === currentDefinition
+        this.renderedDefinition === currentDefinition &&
+        !(
+          isDispatchingFieldEvent() &&
+          hasPropControlledField(currentDefinition, this.propCellOffset)
+        )
       );
     }
 
@@ -13135,6 +13139,31 @@ interface CompiledRootMount {
   effects: Array<() => void>;
   /** Mounted compiler components, children before parents. */
   instances: React.Component[];
+}
+
+/**
+ * Whether a field event is being dispatched. React DOM restores a controlled field from its
+ * element's props at the end of one, after it renders the updates the handlers made, such as a
+ * store write in onChange. A component that reused its element would keep the field's old value
+ * in those props, and React would put that value back.
+ */
+function isDispatchingFieldEvent(): boolean {
+  if (typeof window === "undefined") return false;
+  const event = (window as Window & { event?: Event }).event;
+  return event?.type === "input" || event?.type === "change" || event?.type === "click";
+}
+
+/** Whether a controlled field's value or checked state comes from the component's props. */
+function hasPropControlledField<Props>(
+  definition: CompiledComponentDefinition<Props>,
+  propCellOffset: number,
+): boolean {
+  return definition.bindings.some(
+    (binding) =>
+      binding.kind === "attribute" &&
+      (binding.name === "value" || binding.name === "checked") &&
+      binding.dependencies.some((dependency) => dependency >= propCellOffset),
+  );
 }
 
 /** Puts a controlled field back to the value compiled code last gave it, as React DOM does. */
