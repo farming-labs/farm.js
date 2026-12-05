@@ -35,6 +35,15 @@ describe("site footer", () => {
     expect(link).toContain("Design");
   });
 
+  it("links to the agents page and the agent-ready check", () => {
+    const html = renderToStaticMarkup(createElement(SiteFooter));
+
+    expect(html).toMatch(/<a\b[^>]*href="\/agents"[^>]*>[\s\S]*?Agent infrastructure[\s\S]*?<\/a>/);
+    expect(html).toMatch(
+      /<a\b[^>]*href="\/agents\/check"[^>]*>[\s\S]*?Agent-ready check[\s\S]*?<\/a>/,
+    );
+  });
+
   it("links to the privacy notice and the terms", () => {
     const html = renderToStaticMarkup(createElement(SiteFooter));
 
