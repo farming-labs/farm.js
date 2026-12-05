@@ -122,6 +122,10 @@ The build-time render then decides:
   imported helper, an auth helper, the server `api` client and integration clients, which the source
   check can't see. The build waits for every Suspense boundary, so a read after an `await` inside
   one counts too.
+- A file answers every query string, so a render that reads the query keeps the page on the server
+  too: the `search` or `searchParams` props of the page, its slots or `generateMetadata`, read
+  anywhere they're passed. `useSearchParams()` in an imported component isn't caught yet; give
+  such a page `dynamic = "force-dynamic"`.
 - So does a render that answers an error status, throws (in a Suspense boundary too), or gets
   middleware data. A page that throws logs a warning, and the build carries on.
 - Every other candidate is written and served like a `force-static` page.
