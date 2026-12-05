@@ -131,6 +131,99 @@ describe("compiled primitive prop reactivity", () => {
     expect(renderPlans).toBe(initialRenderPlans);
   });
 
+  it("keeps an edit to a prop-driven controlled field that its event's handler applies", async () => {
+    interface Props {
+      label: string;
+      done: boolean;
+    }
+    // The handlers update the parent through setters the parent shares outside props, as a
+    // store does: every prop stays primitive.
+    let setLabel: (value: string) => void = () => undefined;
+    let setDone: (value: boolean) => void = () => undefined;
+
+    const Compiled = createCompiledComponent<Props>({
+      displayName: "PropControlledFields",
+      initialize: () => [],
+      readProps: (props) => [props.label, props.done],
+      render(_props, state) {
+        return (
+          <form>
+            <input
+              value={String(state[0].get())}
+              onChange={(event) => setLabel(event.target.value)}
+            />
+            <input
+              type="checkbox"
+              checked={Boolean(state[1].get())}
+              onChange={(event) => setDone(event.target.checked)}
+            />
+          </form>
+        );
+      },
+      bindings: [
+        {
+          kind: "attribute",
+          path: [0],
+          name: "value",
+          dependencies: [0],
+          read: (_p, state) => state[0].get(),
+        },
+        {
+          kind: "attribute",
+          path: [1],
+          name: "checked",
+          dependencies: [1],
+          read: (_p, state) => state[1].get(),
+        },
+      ],
+    });
+    function Plain({ label, done }: Props) {
+      return (
+        <form>
+          <input value={label} onChange={(event) => setLabel(event.target.value)} />
+          <input
+            type="checkbox"
+            checked={done}
+            onChange={(event) => setDone(event.target.checked)}
+          />
+        </form>
+      );
+    }
+    const typeInto = (input: HTMLInputElement, value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    const traces: unknown[][] = [];
+    for (const View of [Plain, Compiled]) {
+      function Parent() {
+        const [label, updateLabel] = useState("a");
+        const [done, updateDone] = useState(false);
+        setLabel = updateLabel;
+        setDone = updateDone;
+        return <View label={label} done={done} />;
+      }
+      const container = document.createElement("div");
+      document.body.append(container);
+      const root = trackRoot(createRoot(container));
+      await act(async () => root.render(<Parent />));
+      const [text, checkbox] = container.querySelectorAll("input");
+      const trace: unknown[] = [];
+      for (const value of ["ab", "abc"]) {
+        await act(async () => typeInto(text!, value));
+        trace.push(text!.value);
+      }
+      for (let click = 0; click < 2; click += 1) {
+        await act(async () => checkbox!.click());
+        trace.push(checkbox!.checked);
+      }
+      expect(container.querySelector("input")).toBe(text);
+      traces.push(trace);
+    }
+    expect(traces[0]).toEqual(["ab", "abc", true, false]);
+    expect(traces[1]).toEqual(traces[0]);
+  });
+
   it("updates a prop-driven host conditional without rerunning its owner plan", async () => {
     interface Props {
       enabled: boolean;
