@@ -228,6 +228,29 @@ describe("loadConfig", () => {
     expect(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY).toBe("from-local-pk");
   });
 
+  it("takes an edited .env file's values on a later load, without overriding the shell's", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-config-env-"));
+    process.env.FARM_SHELL_VALUE = "from-shell";
+    await fs.writeFile(
+      path.join(root, ".env"),
+      "FARM_FILE_VALUE=first\nFARM_REMOVED_VALUE=gone-next\nFARM_SHELL_VALUE=from-file\n",
+    );
+    await fs.writeFile(
+      path.join(root, "farm.config.mjs"),
+      "export default { value: process.env.FARM_FILE_VALUE };",
+    );
+    expect(await loadConfig(root, undefined, "development")).toMatchObject({ value: "first" });
+
+    await fs.writeFile(
+      path.join(root, ".env"),
+      "FARM_FILE_VALUE=second\nFARM_SHELL_VALUE=edited\n",
+    );
+    expect(await loadConfig(root, undefined, "development")).toMatchObject({ value: "second" });
+    expect(process.env.FARM_FILE_VALUE).toBe("second");
+    expect(process.env.FARM_REMOVED_VALUE).toBeUndefined();
+    expect(process.env.FARM_SHELL_VALUE).toBe("from-shell");
+  });
+
   it("does not override existing process env values", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-config-env-"));
     process.env.CLERK_SECRET_KEY = "existing-value";

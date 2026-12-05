@@ -1542,6 +1542,9 @@ function formatConfigLoadError(error: unknown): string {
   }
 }
 
+/** The `process.env` values `loadConfig` took from .env files, by name. */
+const loadedEnvFileValues = new Map<string, string>();
+
 export async function loadConfig(
   rootDir?: string,
   configPath?: string,
@@ -1552,10 +1555,18 @@ export async function loadConfig(
   const loadEnv = loadEnvironment || (await import("vite")).loadEnv;
 
   const root = rootDir || process.cwd();
+  // A value an earlier load took from a .env file gives way to the file's current one, or goes
+  // with it: `farm dev` loads the config again after a .env edit. Vite's loadEnv prefers
+  // process.env, so those values come out of it first. A variable set any other way still wins.
+  for (const [key, value] of loadedEnvFileValues) {
+    if (process.env[key] === value) delete process.env[key];
+    loadedEnvFileValues.delete(key);
+  }
   const loadedEnv = loadEnv(mode, root, "");
   for (const [key, value] of Object.entries(loadedEnv)) {
     if (process.env[key] === undefined) {
       process.env[key] = value;
+      loadedEnvFileValues.set(key, value);
     }
   }
   // An explicitly supplied config path must resolve — silently falling back
