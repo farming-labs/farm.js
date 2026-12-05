@@ -74,6 +74,7 @@ const footerGroups = [
       ["API client", "/docs/api-client"],
       ["Deployment", "/docs/deployment"],
       ["Agent infrastructure", "/agents"],
+      ["Agent-ready check", "/agents/check"],
     ],
   },
   {
