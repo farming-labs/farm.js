@@ -1116,6 +1116,34 @@ export default function Layout({ children }) { return <><One /><Two /><Three />{
     );
   });
 
+  describe("a (..) interception whose owner sits in a route group", () => {
+    beforeEach(async () => {
+      const { globFiles } = await import("../utils");
+      vi.mocked(globFiles).mockImplementation(async (pattern: string) => {
+        if (pattern.includes("page")) {
+          return [
+            "feed/(tabs)/page.tsx",
+            "login/page.tsx",
+            "feed/(tabs)/@modal/(..)login/page.tsx",
+          ];
+        }
+        if (pattern.includes("default")) return ["feed/(tabs)/@modal/default.tsx"];
+        if (pattern.includes("layout")) return ["layout.tsx", "feed/(tabs)/layout.tsx"];
+        return [];
+      });
+
+      await routeManager.discoverRoutes();
+    });
+
+    it("targets the route one level above the owner's URL", () => {
+      // The owner is /feed, so (..)login is /login, not /feed/login.
+      expect(routeManager.matchRoute("/login", { interceptFrom: "/feed" }).slots).toEqual([
+        expect.objectContaining({ name: "modal", ownerPattern: "/feed", interception: true }),
+      ]);
+      expect(routeManager.matchRoute("/login").slots).toEqual([]);
+    });
+  });
+
   describe("route-level boundaries", () => {
     beforeEach(async () => {
       const { globFiles } = await import("../utils");
