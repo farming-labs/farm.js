@@ -133,13 +133,13 @@ function resolveRoutePath(
 }
 
 /**
- * True when any opt-out pattern matches the destination. Where the router
- * supplies the matched route pattern, patterns match the app-relative path
- * (the base path and locale prefix are NOT part of the match): rebuilt
- * from the route's params when it has them, so `"/users/admin"` excludes
- * only that user and not every `/users/[id]` page; otherwise the route
- * pattern itself. Without a route pattern they match the destination
- * pathname, which DOES include the base path and locale prefix.
+ * True when any opt-out pattern matches the destination. Patterns match the
+ * app-relative path (the base path and locale prefix are NOT part of the
+ * match). Where the router supplies the matched route pattern, that path is
+ * rebuilt from the route's params when it has them, so `"/users/admin"`
+ * excludes only that user and not every `/users/[id]` page; otherwise the
+ * route pattern itself is matched. Without a route pattern they match
+ * `pathname`, which the runtime has already made app-relative.
  */
 export function isRouteExcluded(
   patterns: readonly string[],

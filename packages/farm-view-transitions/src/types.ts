@@ -9,21 +9,24 @@ export interface ViewTransitionsOptions {
    * `"/checkout"`, `"/admin/[section]"`, `"/docs/[...slug]"`, `"/print/*"`.
    * Defaults to no exclusions.
    *
-   * Where the router supplies the matched route (`event.route.pattern`,
-   * the RSC/universal navigation path), patterns match its app-relative
-   * path: the base path and any locale prefix are NOT part of the match,
-   * so write `"/users/[id]"`, not `"/base/fr/users/[id]"`. A literal such
-   * as `"/users/admin"` excludes only that page, not every `/users/[id]`
-   * page.
-   * Where no route pattern is supplied (the SPA router path), patterns
-   * match the destination pathname as shown in the address bar, which
-   * DOES include the base path and locale prefix. */
+   * Patterns match the app-relative path: the base path and any locale
+   * prefix are NOT part of the match, so write `"/users/[id]"`, not
+   * `"/base/fr/users/[id]"`. A literal such as `"/users/admin"` excludes
+   * only that page, not every `/users/[id]` page. */
   exclude?: string[];
 }
 
 /** The resolved, frozen options the browser runtime runs with. */
 export interface ResolvedViewTransitionsOptions {
   exclude: string[];
+  /** Where the app is mounted and how locales prefix its paths, from the app's config: the browser
+   * takes them off a pathname before matching `exclude` when the router supplies no route. */
+  paths?: {
+    basePath: string;
+    locales: string[];
+    defaultLocale: string;
+    routing: "prefix-always" | "prefix-except-default" | "none";
+  };
 }
 
 /** The browser runtime created by `startViewTransitionsRuntime`. */

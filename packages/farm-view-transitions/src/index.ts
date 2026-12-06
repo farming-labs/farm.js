@@ -53,6 +53,17 @@ export function viewTransitions(options: ViewTransitionsOptions = {}) {
           "[farm:view-transitions] Configure view transitions in one viewTransitions() instance",
         );
       }
+      // `exclude` matches the app-relative path. Some routers hand the browser only the URL, so it
+      // needs the base path and locale routing to take them off, as the others already have.
+      // The config is resolved by now; an app without i18n has `enabled: false`.
+      const i18n =
+        config.i18n && "enabled" in config.i18n && config.i18n.enabled ? config.i18n : null;
+      publicConfig.paths = {
+        basePath: config.basePath ?? "/",
+        locales: i18n ? [...i18n.locales] : [],
+        defaultLocale: i18n?.defaultLocale ?? "",
+        routing: i18n?.routing ?? "none",
+      };
     },
     client: {
       public: publicConfig,
