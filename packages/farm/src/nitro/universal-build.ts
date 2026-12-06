@@ -259,6 +259,7 @@ import {
 import {
   buildFarmVercelRoutes,
   createFarmVercelCanonicalSlashRoutes,
+  createFarmVercelBrotliRoutes,
   createFarmVercelMarkdownRoutes,
   type FarmVercelRoute,
 } from "./vercel-assets";
@@ -17124,6 +17125,17 @@ async function postProcessVercelOutput(
     if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
   }
 
+  // Brotli copies of the static scripts and stylesheets, which Vercel would otherwise compress
+  // itself at a lower quality. The routes serve the copies that exist. Quality 10 keeps about 95%
+  // of quality 11's saving on farmjs.dev's pages for a quarter of its build CPU (6.5 s against 25 s
+  // on one core for 324 files).
+  const brotliPaths = (
+    await writeFarmClientBrotliAssets(staticDir, 10).catch((error) => {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return [];
+      throw error;
+    })
+  ).map((file) => `/${path.relative(staticDir, file).split(path.sep).join("/")}`);
+
   // Add runtime assets before cloning route-specific functions.
   await copyFarmDocsContentForVercel(config, root, nitroFuncDir, fs);
   await copyPrismaClientForVercel(root, nitroFuncDir, fs);
@@ -17170,6 +17182,7 @@ async function postProcessVercelOutput(
     canonicalSlashRoutes: createFarmVercelCanonicalSlashRoutes(prerenderedPages),
     markdownRoutes: createFarmVercelMarkdownRoutes(prerenderedPages),
     notFoundRoutes,
+    brotliRoutes: createFarmVercelBrotliRoutes(brotliPaths),
   });
 
   const vercelConfigWithWorkflowCrons = applyFarmWorkflowVercelCrons(

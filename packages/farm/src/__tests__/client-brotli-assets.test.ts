@@ -57,10 +57,20 @@ describe("writeFarmClientBrotliAssets", () => {
       "vendor.js": script,
       "vendor.js.br": "the app's own copy",
     });
-    await writeFarmClientBrotliAssets(dir);
+    // The files that have a copy: the app's own one counts, a file too small to compress does not.
+    expect(await writeFarmClientBrotliAssets(dir)).toEqual([join(dir, "vendor.js")]);
     for (const file of ["chunks/tiny-h0123abcd.js", "index.html", "data.json", "icon.svg"]) {
       expect(existsSync(join(dir, `${file}.br`)), file).toBe(false);
     }
     expect(await readFile(join(dir, "vendor.js.br"), "utf8")).toBe("the app's own copy");
+  });
+
+  it("compresses at a lower quality when asked, to a copy that decodes to the same bytes", async () => {
+    const dir = await clientOutput({ "chunks/page-h0123abcd.js": script });
+    expect(await writeFarmClientBrotliAssets(dir, 5)).toEqual([
+      join(dir, "chunks/page-h0123abcd.js"),
+    ]);
+    const compressed = await readFile(join(dir, "chunks/page-h0123abcd.js.br"));
+    expect(brotliDecompressSync(compressed).toString()).toBe(script);
   });
 });

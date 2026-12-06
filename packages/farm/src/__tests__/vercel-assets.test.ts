@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildFarmVercelRoutes,
+  createFarmVercelBrotliRoutes,
   createFarmVercelMarkdownRoutes,
   FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN,
   createFarmVercelImmutableAssetRoute,
@@ -250,5 +251,85 @@ describe("Vercel routes for Markdown requests to prerendered pages", () => {
     expect(routes.indexOf(markdown!)).toBeLessThan(
       routes.findIndex((route) => route.src === "/secure/(.*)"),
     );
+  });
+});
+
+describe("Vercel routes for brotli copies of static files", () => {
+  const brotliAccept = { type: "header", key: "accept-encoding", value: ".*br.*" };
+
+  it("sends a browser that accepts brotli each listed file's copy, with its type", () => {
+    const routes = createFarmVercelBrotliRoutes([
+      "/chunks/page-h0123abcd.js",
+      "/chunks/worker-h0123abcd.mjs",
+      "/assets/farm-client-h0123abcd.css",
+    ]);
+    expect(routes).toHaveLength(2);
+    const [scripts, styles] = routes;
+    expect(scripts).toMatchObject({
+      has: [brotliAccept],
+      dest: "$1.br",
+      headers: {
+        "Content-Encoding": "br",
+        "Content-Type": "application/javascript; charset=utf-8",
+        Vary: "Accept-Encoding",
+      },
+    });
+    expect(styles!.headers!["Content-Type"]).toBe("text/css; charset=utf-8");
+    // The capture is the whole path, which `dest` appends `.br` to.
+    expect(new RegExp(scripts!.src!).exec("/chunks/page-h0123abcd.js")?.[1]).toBe(
+      "/chunks/page-h0123abcd.js",
+    );
+    expect(new RegExp(styles!.src!).exec("/assets/farm-client-h0123abcd.css")?.[1]).toBe(
+      "/assets/farm-client-h0123abcd.css",
+    );
+  });
+
+  it("matches only the listed files, so no route points at a missing copy", () => {
+    const [scripts] = createFarmVercelBrotliRoutes(["/chunks/page-h0123abcd.js"]);
+    const src = new RegExp(scripts!.src!);
+    for (const pathname of [
+      "/chunks/page-h0123abcd.js.map",
+      "/chunks/page-h0123abcdXjs",
+      "/other/chunks/page-h0123abcd.js",
+      "/tiny.js",
+    ]) {
+      expect(src.test(pathname), pathname).toBe(false);
+    }
+  });
+
+  it("splits many files into routes Vercel accepts", () => {
+    const files = Array.from(
+      { length: 400 },
+      (_, i) => `/chunks/a-long-chunk-name-${i}-h0123abcd.js`,
+    );
+    const routes = createFarmVercelBrotliRoutes(files);
+    expect(routes.length).toBeGreaterThan(1);
+    for (const route of routes) expect(route.src!.length).toBeLessThanOrEqual(4096);
+    for (const file of files) {
+      expect(
+        routes.some((route) => new RegExp(route.src!).exec(file)?.[1] === file),
+        file,
+      ).toBe(true);
+    }
+  });
+
+  it("runs after the immutable route, which gives a copy its Cache-Control, and before the files", () => {
+    const brotliRoutes = createFarmVercelBrotliRoutes(["/chunks/page-h0123abcd.js"]);
+    const routes = buildFarmVercelRoutes({
+      presetRoutes: nitroPresetRoutes(),
+      runtimeRoutes: [],
+      brotliRoutes,
+    });
+    const brotliIndex = routes.indexOf(brotliRoutes[0]!);
+    expect(brotliIndex).toBeGreaterThan(
+      routes.findIndex(
+        (route) => route.headers?.["Cache-Control"] === FARM_IMMUTABLE_ASSET_CACHE_CONTROL,
+      ),
+    );
+    expect(brotliIndex).toBeLessThan(routes.findIndex((route) => route.handle === "filesystem"));
+  });
+
+  it("adds no route when no file has a copy", () => {
+    expect(createFarmVercelBrotliRoutes([])).toEqual([]);
   });
 });
