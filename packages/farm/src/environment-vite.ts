@@ -169,6 +169,16 @@ export function farmEnvironmentFunctionsPlugin(
       projectRoot,
     );
 
+  const islandsMode =
+    resolveFarmServerComponentsMode(readFarmServerComponentsConfig(options)) === "islands";
+  let resolvedRoot: string | undefined;
+  const getResolvedRoot = () => {
+    if (resolvedRoot === undefined) {
+      resolvedRoot = realpathSync(options.root ?? projectRoot);
+    }
+    return resolvedRoot;
+  };
+
   return {
     name: "farm:environment-functions",
     enforce: "post",
@@ -176,6 +186,7 @@ export function farmEnvironmentFunctionsPlugin(
     configResolved(config) {
       isBuild = config.command === "build";
       projectRoot = config.root;
+      resolvedRoot = undefined;
       farmApi = config.plugins.find((plugin) => plugin.name === "farm")?.api as
         | FarmProgrammaticRoutesPluginApi
         | undefined;
@@ -213,17 +224,14 @@ export function farmEnvironmentFunctionsPlugin(
       ) {
         this.error(routeSourceError(moduleFile(id)));
       }
-      if (
-        environment === "server" &&
-        resolveFarmServerComponentsMode(readFarmServerComponentsConfig(options)) === "islands" &&
-        isApplicationScript(id)
-      ) {
+      if (environment === "server" && islandsMode && isApplicationScript(id)) {
         const file = id.split("?", 1)[0]!;
         // Vite ids are real paths; a symlinked root must compare as one.
-        const root = realpathSync(options.root ?? projectRoot);
+        const root = getResolvedRoot();
         // The whole app counts: a client module can live outside `srcDir`, and one a shared
         // workspace package holds is outside the root, so its own directive has to count too.
         const clientCode =
+          hasUseClientDirective(code) ||
           getFarmClientReachableModules(root, root).has(path.resolve(file)) ||
           (existsSync(file) && hasUseClientDirective(readFileSync(file, "utf8")));
         const reached = clientCode ? null : findFarmClientOnlyImport(code, file);

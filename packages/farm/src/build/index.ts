@@ -34,6 +34,12 @@ import {
   usePackageClientBoundaryCacheFile,
   withPackageClientBoundaryCache,
 } from "../utils/package-client-boundary-cache";
+import {
+  persistFarmClientOnlyScanCache,
+  resolveFarmClientOnlyScanCacheFile,
+  useFarmClientOnlyScanCacheFile,
+} from "../islands-react-server-exports";
+import { resolveRouteHydrationPlanCacheFile } from "../utils/route-hydration-plan-cache";
 
 interface BuildOptions {
   preset?: string;
@@ -176,6 +182,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
       universalBuildModulePromise = import("../nitro/universal-build");
     }
     usePackageClientBoundaryCacheFile(resolvePackageClientBoundaryCacheFile(root, distDir));
+    useFarmClientOnlyScanCacheFile(resolveFarmClientOnlyScanCacheFile(root, distDir));
 
     logger.info(`🚜 Building Farm.js application with preset: ${preset}...`);
 
@@ -212,6 +219,9 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
       farmApp.getRouteManager().keepBuildSourceSnapshot();
       farmApp.getRouteManager().enableStaticRouteConfigExtraction();
     }
+    farmApp
+      .getRouteManager()
+      .useHydrationPlanCacheFile(resolveRouteHydrationPlanCacheFile(root, distDir));
     await farmApp.initialize();
 
     const routeManager = farmApp.getRouteManager();
@@ -348,7 +358,12 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
     throw error;
   } finally {
     try {
-      await getLoadedFarmDevModuleServer(projectModuleServer)?.close();
+      const persistPromise = persistFarmClientOnlyScanCache().catch(() => {});
+      try {
+        await getLoadedFarmDevModuleServer(projectModuleServer)?.close();
+      } finally {
+        await persistPromise;
+      }
     } finally {
       rendererBuild.abort();
     }

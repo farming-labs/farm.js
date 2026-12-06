@@ -18,6 +18,7 @@ import { parseSync } from "rolldown/utils";
 import { FARM_VERSION } from "./version";
 import {
   farmSourceSnapshotPathKey,
+  hasActiveFarmSourceSnapshot,
   hasFarmNodeModulesDirectory,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
@@ -58,27 +59,40 @@ function packageNameOf(specifier: string): { name: string; subpath: string } | n
   return { name, subpath: parts.slice(name.startsWith("@") ? 2 : 1).join("/") };
 }
 
+const NODE_MODULES_SEGMENT = `${path.sep}node_modules${path.sep}`;
+const packageDirCache = new Map<string, string>();
+const resolveRelativeCache = new Map<string, string>();
+const packageManifestCache = new Map<string, Record<string, any>>();
+const serverEntryCache = new Map<string, string>();
+
 function findPackageDirectory(importer: string, name: string): string | null {
   const start = path.dirname(importer);
+  const key = `${farmSourceSnapshotPathKey(start)}\0${name}`;
+  if (!hasActiveFarmSourceSnapshot()) {
+    const cached = packageDirCache.get(key);
+    if (cached !== undefined) return cached;
+  }
   // Every route module that reaches a module asks again for the packages it imports. A package
   // installed later can fill a miss, so a miss holds for this plan only.
-  return memoizeInFarmSourceSnapshot(
+  const directory = memoizeInFarmSourceSnapshot(
     "package-directory",
-    `${farmSourceSnapshotPathKey(start)}\0${name}`,
+    key,
     () => {
       for (let current = start; ; current = path.dirname(current)) {
-        const directory = path.join(current, "node_modules", name);
+        const candidate = path.join(current, "node_modules", name);
         if (
           hasFarmNodeModulesDirectory(current) &&
-          fs.existsSync(path.join(directory, "package.json"))
+          fs.existsSync(path.join(candidate, "package.json"))
         ) {
-          return fs.realpathSync(directory);
+          return fs.realpathSync(candidate);
         }
         if (path.dirname(current) === current) return null;
       }
     },
-    (directory) => directory !== null,
+    (resolved) => resolved !== null,
   );
+  if (directory !== null && !hasActiveFarmSourceSnapshot()) packageDirCache.set(key, directory);
+  return directory;
 }
 
 /** Node's conditional export resolution: the first key, in object order, that matches. */
@@ -204,16 +218,47 @@ function isClientModule(program: AstNode): boolean {
 }
 
 function resolveRelative(from: string, specifier: string): string | null {
-  const base = path.resolve(path.dirname(from), specifier);
+  const dir = path.dirname(from);
+  const key = `${dir}\0${specifier}`;
+  if (hasActiveFarmSourceSnapshot()) {
+    return memoizeInFarmSourceSnapshot(
+      "resolve-relative",
+      key,
+      () => resolveRelativeUncached(dir, specifier),
+      () => false,
+    );
+  }
+  const cached = resolveRelativeCache.get(key);
+  if (cached !== undefined) return cached;
+  const resolved = resolveRelativeUncached(dir, specifier);
+  if (resolved !== null) resolveRelativeCache.set(key, resolved);
+  return resolved;
+}
+
+function resolveRelativeUncached(dir: string, specifier: string): string | null {
+  const base = path.resolve(dir, specifier);
   for (const extension of SCRIPT_EXTENSIONS) {
     const file = `${base}${extension}`;
-    if (fs.existsSync(file) && fs.statSync(file).isFile()) return file;
+    if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+      return file;
+    }
   }
   for (const index of INDEX_FILES) {
     const file = path.join(base, index);
-    if (fs.existsSync(file)) return file;
+    if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+      return file;
+    }
   }
   return null;
+}
+
+function readCachedPackageManifest(manifestFile: string): Record<string, any> | null {
+  if (hasActiveFarmSourceSnapshot()) return readFarmPackageManifest(manifestFile);
+  const cached = packageManifestCache.get(manifestFile);
+  if (cached !== undefined) return cached;
+  const manifest = readFarmPackageManifest(manifestFile);
+  if (manifest !== null) packageManifestCache.set(manifestFile, manifest);
+  return manifest;
 }
 
 function exportedName(node: AstNode | undefined): string | undefined {
@@ -231,15 +276,13 @@ export function resolveFarmPackageDefaultEntry(
   const directory = findPackageDirectory(importer, parsed.name);
   if (!directory) return null;
   try {
-    const manifest = readFarmPackageManifest(path.join(directory, "package.json"));
+    const manifestFile = path.join(directory, "package.json");
+    const manifest = readCachedPackageManifest(manifestFile);
     if (manifest === null) return null;
     const target =
       pickTarget(exportEntry(manifest.exports, parsed.subpath), conditions) ??
       (!parsed.subpath ? (manifest.module ?? manifest.main ?? "index.js") : parsed.subpath);
-    return resolveRelative(
-      path.join(directory, "package.json"),
-      `./${String(target).replace(/^\.\//, "")}`,
-    );
+    return resolveRelative(manifestFile, `./${String(target).replace(/^\.\//, "")}`);
   } catch {
     return null;
   }
@@ -727,7 +770,7 @@ function scanFarmStaticImports(code: string, lang: "ts" | "tsx"): StaticImports 
 
 const scannedModules = new Map<
   string,
-  { size: number; mtimeMs: number; imports: StaticImports | null }
+  { size: number; mtimeMs: number; ctimeMs: number; imports: StaticImports | null }
 >();
 
 /** `scanFarmStaticImports` of `file`, once per version of it. */
@@ -757,12 +800,236 @@ function readModuleImports(file: string): StaticImports | null {
     }
     imports = code === undefined ? null : scanFarmStaticImports(code, parseLang(file));
   }
-  scannedModules.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, imports });
+  scannedModules.set(file, {
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+    ctimeMs: stat.ctimeMs,
+    imports,
+  });
   return imports;
 }
 
 /** Files already walked without reaching `client-only`. */
 const clientOnlyFreeFiles = new Set<string>();
+
+type ClientOnlyPathStamp = [path: string, size: number, mtimeMs: number, ctimeMs: number];
+
+interface StoredClientOnlyScanEntry {
+  files: number[];
+  directories: number[];
+}
+
+interface StoredClientOnlyScanCache {
+  schema: number;
+  farm: string;
+  paths: ClientOnlyPathStamp[];
+  entries: Record<string, StoredClientOnlyScanEntry>;
+}
+
+const CLIENT_ONLY_SCAN_CACHE_SCHEMA = 1;
+
+let clientOnlyScanCacheFile: string | undefined;
+let clientOnlyScanCacheAutoPersist = false;
+let clientOnlyScanCacheDirty = false;
+let storedClientOnlyPaths: ClientOnlyPathStamp[] = [];
+let storedClientOnlyEntries = new Map<string, StoredClientOnlyScanEntry>();
+const verifiedClientOnlyEntries = new Map<
+  string,
+  { files: ClientOnlyPathStamp[]; directories: ClientOnlyPathStamp[] }
+>();
+const unchangedClientOnlyPaths = new Map<number, boolean>();
+
+function stampClientOnlyPath(
+  target: string,
+  kind: "file" | "directory",
+): ClientOnlyPathStamp | undefined {
+  if (!`${target}${path.sep}`.includes(NODE_MODULES_SEGMENT)) return undefined;
+  try {
+    const stat = fs.statSync(target, { throwIfNoEntry: false });
+    if (!stat || (kind === "file" ? !stat.isFile() : !stat.isDirectory())) return undefined;
+    return [target, stat.size, stat.mtimeMs, stat.ctimeMs];
+  } catch {
+    return undefined;
+  }
+}
+
+/** @internal Where builds and the dev server keep client-only package scan results between runs. */
+export function resolveFarmClientOnlyScanCacheFile(root: string, distDir: string): string {
+  return path.resolve(root, distDir, "cache", "client-only-scan.json");
+}
+
+/** @internal Load persisted node_modules client-only scan verdicts from `file`. */
+export function useFarmClientOnlyScanCacheFile(file: string, autoPersist = false): void {
+  const resolved = path.resolve(file);
+  clientOnlyScanCacheAutoPersist = autoPersist;
+  if (clientOnlyScanCacheFile === resolved) return;
+  clientOnlyScanCacheFile = resolved;
+  clientOnlyScanCacheDirty = false;
+  storedClientOnlyPaths = [];
+  storedClientOnlyEntries = new Map();
+  verifiedClientOnlyEntries.clear();
+  unchangedClientOnlyPaths.clear();
+  try {
+    const raw = JSON.parse(fs.readFileSync(resolved, "utf8")) as unknown;
+    if (
+      !raw ||
+      typeof raw !== "object" ||
+      (raw as StoredClientOnlyScanCache).schema !== CLIENT_ONLY_SCAN_CACHE_SCHEMA ||
+      (raw as StoredClientOnlyScanCache).farm !== FARM_VERSION
+    ) {
+      return;
+    }
+    const { paths, entries } = raw as StoredClientOnlyScanCache;
+    if (!Array.isArray(paths) || !entries || typeof entries !== "object") return;
+    storedClientOnlyPaths = paths;
+    storedClientOnlyEntries = new Map(Object.entries(entries));
+  } catch {
+    // Missing or unreadable cache simply falls back to scanning.
+  }
+}
+
+function restoreClientOnlyStamps(
+  indexes: number[],
+  kind: "file" | "directory",
+): ClientOnlyPathStamp[] | undefined {
+  const stamps: ClientOnlyPathStamp[] = [];
+  for (const index of indexes) {
+    const stamp = storedClientOnlyPaths[index];
+    if (!stamp) return undefined;
+    let unchanged = unchangedClientOnlyPaths.get(index);
+    if (unchanged === undefined) {
+      const current = stampClientOnlyPath(stamp[0], kind);
+      unchanged =
+        current !== undefined &&
+        current[1] === stamp[1] &&
+        current[2] === stamp[2] &&
+        current[3] === stamp[3];
+      unchangedClientOnlyPaths.set(index, unchanged);
+    }
+    if (!unchanged) return undefined;
+    stamps.push(stamp);
+  }
+  return stamps;
+}
+
+function restorePersistedClientOnlyEntry(entry: string): boolean {
+  if (!clientOnlyScanCacheFile) return false;
+  const stored = storedClientOnlyEntries.get(entry);
+  if (!stored) return false;
+  storedClientOnlyEntries.delete(entry);
+  const files = restoreClientOnlyStamps(stored.files, "file");
+  const directories = restoreClientOnlyStamps(stored.directories, "directory");
+  if (!files || !directories) {
+    clientOnlyScanCacheDirty = true;
+    return false;
+  }
+  verifiedClientOnlyEntries.set(entry, { files, directories });
+  for (const [file] of files) clientOnlyFreeFiles.add(file);
+  return true;
+}
+
+function recordClientOnlyFreeEntry(entry: string, seen: ReadonlySet<string>): void {
+  if (!clientOnlyScanCacheFile || seen.size === 0) return;
+  const fileStamps: ClientOnlyPathStamp[] = [];
+  const dirSet = new Set<string>();
+  for (const file of seen) {
+    if (!`${file}${path.sep}`.includes(NODE_MODULES_SEGMENT)) return;
+    const scanned = scannedModules.get(file);
+    if (scanned) {
+      fileStamps.push([file, scanned.size, scanned.mtimeMs, scanned.ctimeMs]);
+    } else {
+      const stamped = stampClientOnlyPath(file, "file");
+      if (!stamped) return;
+      fileStamps.push(stamped);
+    }
+    dirSet.add(path.dirname(file));
+  }
+  const directoryStamps: ClientOnlyPathStamp[] = [];
+  for (const dir of dirSet) {
+    const stamped = stampClientOnlyPath(dir, "directory");
+    if (!stamped) return;
+    directoryStamps.push(stamped);
+  }
+  verifiedClientOnlyEntries.set(entry, { files: fileStamps, directories: directoryStamps });
+  clientOnlyScanCacheDirty = true;
+  if (clientOnlyScanCacheAutoPersist && seen.size >= 8) {
+    persistFarmClientOnlyScanCacheSync();
+  }
+}
+
+function serializeClientOnlyScanCache(): { file: string; contents: string } | null {
+  if (!clientOnlyScanCacheFile || !clientOnlyScanCacheDirty) return null;
+  const paths: ClientOnlyPathStamp[] = [];
+  const pathIndexes = new Map<string, number>();
+  const indexOf = (stamp: ClientOnlyPathStamp) => {
+    let index = pathIndexes.get(stamp[0]);
+    if (index === undefined) {
+      index = paths.push(stamp) - 1;
+      pathIndexes.set(stamp[0], index);
+    }
+    return index;
+  };
+  const entries: Record<string, StoredClientOnlyScanEntry> = {};
+  for (const [key, stored] of storedClientOnlyEntries) {
+    const files = stored.files.map((idx) => storedClientOnlyPaths[idx]).filter(Boolean);
+    const dirs = stored.directories.map((idx) => storedClientOnlyPaths[idx]).filter(Boolean);
+    if (files.length === stored.files.length && dirs.length === stored.directories.length) {
+      entries[key] = {
+        files: files.map(indexOf),
+        directories: dirs.map(indexOf),
+      };
+    }
+  }
+  for (const [key, verified] of verifiedClientOnlyEntries) {
+    entries[key] = {
+      files: verified.files.map(indexOf),
+      directories: verified.directories.map(indexOf),
+    };
+  }
+  return {
+    file: clientOnlyScanCacheFile,
+    contents: JSON.stringify({
+      schema: CLIENT_ONLY_SCAN_CACHE_SCHEMA,
+      farm: FARM_VERSION,
+      paths,
+      entries,
+    } satisfies StoredClientOnlyScanCache),
+  };
+}
+
+/** @internal Persist newly learned node_modules client-only scan results to disk. */
+export function persistFarmClientOnlyScanCacheSync(): void {
+  const pending = serializeClientOnlyScanCache();
+  if (!pending) return;
+  clientOnlyScanCacheDirty = false;
+  const temporary = `${pending.file}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(pending.file), { recursive: true });
+    fs.writeFileSync(temporary, pending.contents);
+    fs.renameSync(temporary, pending.file);
+  } catch {
+    try {
+      fs.rmSync(temporary, { force: true });
+    } catch {
+      // Ignore cleanup errors.
+    }
+  }
+}
+
+/** @internal Async variant of persistFarmClientOnlyScanCacheSync for production builds. */
+export async function persistFarmClientOnlyScanCache(): Promise<void> {
+  const pending = serializeClientOnlyScanCache();
+  if (!pending) return;
+  clientOnlyScanCacheDirty = false;
+  const temporary = `${pending.file}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    await fs.promises.mkdir(path.dirname(pending.file), { recursive: true });
+    await fs.promises.writeFile(temporary, pending.contents);
+    await fs.promises.rename(temporary, pending.file);
+  } catch {
+    await fs.promises.rm(temporary, { force: true }).catch(() => {});
+  }
+}
 
 /**
  * Forgets the walked files (a file changed in development) when the change can alter what one of
@@ -775,15 +1042,20 @@ export function invalidateFarmClientOnlyScan(
   file?: string,
   event?: "create" | "update" | "delete",
 ): void {
-  if (
-    file &&
-    event === "update" &&
-    path.basename(file) !== "package.json" &&
-    !isClientOnlyScanned(file)
-  ) {
+  const isStructuralChange = !file || event !== "update" || path.basename(file) === "package.json";
+  if (isStructuralChange) {
+    packageDirCache.clear();
+    resolveRelativeCache.clear();
+    packageManifestCache.clear();
+    serverEntryCache.clear();
+    cache.clear();
+  }
+  if (!isStructuralChange && !isClientOnlyScanned(file)) {
     return;
   }
   clientOnlyFreeFiles.clear();
+  unchangedClientOnlyPaths.clear();
+  verifiedClientOnlyEntries.clear();
 }
 
 function isClientOnlyScanned(file: string): boolean {
@@ -803,10 +1075,14 @@ function resolveServerEntry(importer: string, specifier: string): string | null 
   if (!parsed || REACT_PACKAGES.has(parsed.name) || parsed.name.startsWith("@farm.js/")) {
     return null;
   }
-  return (
+  const key = `${farmSourceSnapshotPathKey(path.dirname(importer))}\0${specifier}`;
+  const cached = serverEntryCache.get(key);
+  if (cached !== undefined) return cached;
+  const resolved =
     resolveFarmReactServerExport(importer, specifier) ??
-    resolveFarmPackageDefaultEntry(importer, specifier, DEFAULT_CONDITIONS)
-  );
+    resolveFarmPackageDefaultEntry(importer, specifier, DEFAULT_CONDITIONS);
+  if (resolved !== null) serverEntryCache.set(key, resolved);
+  return resolved;
 }
 
 /**
@@ -817,8 +1093,13 @@ function walkToClientOnly(
   file: string,
   seen: Set<string>,
   resolved: Map<string, string | null>,
+  state: { hitCached: boolean },
 ): string[] | null {
-  if (seen.has(file) || clientOnlyFreeFiles.has(file)) return null;
+  if (seen.has(file)) return null;
+  if (clientOnlyFreeFiles.has(file)) {
+    state.hitCached = true;
+    return null;
+  }
   seen.add(file);
   const imports = readModuleImports(file);
   // `"use client"` is the boundary: what it imports is client code.
@@ -833,7 +1114,7 @@ function walkToClientOnly(
         : resolveServerEntry(file, source);
       resolved.set(key, child);
     }
-    const chain = child && walkToClientOnly(child, seen, resolved);
+    const chain = child && walkToClientOnly(child, seen, resolved, state);
     if (chain) return [file, ...chain];
   }
   return null;
@@ -856,10 +1137,15 @@ export function findFarmClientOnlyImport(
   for (const specifier of imports.sources) {
     const entry = resolveServerEntry(file, specifier);
     if (!entry) continue;
+    if (clientOnlyFreeFiles.has(entry) || restorePersistedClientOnlyEntry(entry)) continue;
     const seen = new Set<string>();
-    const chain = walkToClientOnly(entry, seen, resolved);
+    const state = { hitCached: false };
+    const chain = walkToClientOnly(entry, seen, resolved, state);
     if (chain) return { specifier, chain };
     for (const walked of seen) clientOnlyFreeFiles.add(walked);
+    if (!state.hitCached) {
+      recordClientOnlyFreeEntry(entry, seen);
+    }
   }
   return null;
 }
