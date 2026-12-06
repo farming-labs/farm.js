@@ -35,7 +35,9 @@ export function BlogPostLayout({
       <header className="blog-post-header">
         <div className="blog-post-heading">
           <div className="blog-post-meta">
-            <span className="blog-category">{post.category}</span>
+            <span className="blog-category" data-category={post.category}>
+              {post.category}
+            </span>
             <time dateTime={post.dateTime}>{post.date}</time>
           </div>
           <h1>{heading ?? post.title}</h1>
