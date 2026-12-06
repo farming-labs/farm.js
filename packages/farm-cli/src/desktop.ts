@@ -240,7 +240,26 @@ export async function devFarmDesktop(options: FarmDesktopCommandOptions = {}): P
   runtime.setFarmDesktopDevSession(session);
 
   const { startDevServer } = await import("@farm.js/core/server");
-  const server = await startDevServer({ root }, options.port);
+  let devUrl: string | undefined;
+  // A config edit starts a new server on the same port, so the window keeps its URL and session.
+  let server: Awaited<ReturnType<typeof startDevServer>> = await startDevServer(
+    { root },
+    options.port,
+    {
+      restartOnConfigChange: true,
+      onRestart(next) {
+        server = next;
+        const address = next.httpServer?.address();
+        const url =
+          address && typeof address === "object" ? `http://localhost:${address.port}` : undefined;
+        if (devUrl && url && url !== devUrl) {
+          runtime.logger.warn(
+            `The dev server moved to ${url}, but the desktop window still opens ${devUrl}. Restart \`farm dev --desktop\` to follow it.`,
+          );
+        }
+      },
+    },
+  );
   let shellSession: DesktopDevSession | undefined;
   let stopping: Promise<void> | undefined;
   const stop = () =>
@@ -257,7 +276,7 @@ export async function devFarmDesktop(options: FarmDesktopCommandOptions = {}): P
     if (!address || typeof address !== "object") {
       throw new FarmDesktopError("server-address", "The dev server did not report its port.");
     }
-    const devUrl = `http://localhost:${address.port}`;
+    devUrl = `http://localhost:${address.port}`;
     await writeShellFiles(context.shellDir, await shell.generateMain(context));
     shellSession = await shell.dev({
       ...context,
