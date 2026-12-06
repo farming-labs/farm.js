@@ -423,6 +423,51 @@ describe("@farm.js/mobile/android", () => {
     expect(strings).not.toContain("src/native");
   });
 
+  it("tells a page through the bridge each time its screen shows it again", async () => {
+    const files = await generated(context());
+    const kotlin = (name: string) => files[`app/src/main/java/dev/farmjs/mobile/shell/${name}.kt`]!;
+    const body = (source: string, signature: string) =>
+      source.slice(
+        source.indexOf(signature),
+        source.indexOf("\n    }\n", source.indexOf(signature)),
+      );
+    expect(kotlin("FarmBridge")).toContain(
+      'fun screenShow() = evaluate("window.__farmBridge && window.__farmBridge._screenShow()")',
+    );
+    // Every change to the tabs, a stack, or the modal looks at the screen on top once it settles,
+    // so a visit that closes the modal, switches tabs and pops tells only the screen it ends on.
+    const navigator = kotlin("Navigator");
+    for (const signature of [
+      "fun selectTab(",
+      "fun popToRoot(",
+      "private fun push(",
+      "private fun pop(",
+      "private fun presentModal(",
+      "private fun dismissModal(",
+    ]) {
+      expect(body(navigator, signature)).toContain("stacksChanged()");
+    }
+    expect(navigator).not.toContain("updateBack");
+    expect(body(navigator, "private fun stacksChanged()")).toMatch(
+      /main\.post \{[\s\S]*val next = modal \?: stacks\[current\]\.lastOrNull\(\)\n\s+if \(next === topScreen\) return@post\n\s+topScreen = next\n\s+next\?\.takeUnless \{ it\.destroyed \}\?\.onTop\(\)/,
+    );
+    // The first time on top is a screen's first showing; later times are showings again.
+    const screen = kotlin("Screen");
+    expect(body(screen, "fun onTop()")).toMatch(
+      /if \(wasOnTop\) page\?\.bridge\?\.screenShow\(\)\n\s+wasOnTop = true/,
+    );
+    // A push into a pooled page, which has run since launch: once its render is done, and never
+    // when the render failed and the page loads the document instead.
+    expect(navigator).toContain("screen.render(url, showing = true)");
+    expect(body(screen, "override fun onRendered(")).toMatch(
+      /shown\(title\)\n\s+if \(showOnRender\) \{\n\s+showOnRender = false\n\s+page\.bridge\.screenShow\(\)/,
+    );
+    expect(body(screen, "override fun onRenderError(")).toContain("showOnRender = false");
+    expect(files["app/src/main/assets/farm-bridge.js"]).toContain(
+      'window.dispatchEvent(new Event("farm:screenshow"))',
+    );
+  });
+
   it("maps tab icons to the built-in drawables", () => {
     expect(resolveTabIcon("ic_notes")).toBe("ic_notes");
     expect(resolveTabIcon("gear")).toBe("ic_settings");
@@ -638,7 +683,7 @@ describe("page shells", () => {
       navigator.indexOf("if (warm) {"),
       navigator.indexOf("} else {", navigator.indexOf("if (warm) {")),
     );
-    expect(warm).toContain("screen.render(url)");
+    expect(warm).toContain("screen.render(url, showing = true)");
     expect(warm).not.toContain("shell");
     expect(navigator).toContain("screen.load(url, shell)");
     // The web twin of a native screen that fails is a cold load too.
@@ -1005,6 +1050,7 @@ describe("the bridge script", () => {
       String,
       Object,
       Error,
+      Event,
     };
     vm.runInNewContext(source, sandbox);
     return { bridge: window.__farmBridge, window, posted, root: sandbox.document.documentElement };
@@ -1106,6 +1152,21 @@ describe("the bridge script", () => {
   it("marks the page as running in the shell so app CSS can hide web-only chrome", async () => {
     const { root } = await loadBridge();
     expect(root.attributes["data-farm-shell"]).toBe("android");
+  });
+
+  it("fires farm:screenshow on window when native says the screen shows it again", async () => {
+    const { bridge, window, posted } = await loadBridge();
+    const fired: string[] = [];
+    window.dispatchEvent = (event: Event) => {
+      fired.push(event.type);
+      return true;
+    };
+    expect(fired).toEqual([]);
+    const before = posted.length;
+    bridge._screenShow();
+    bridge._screenShow();
+    expect(fired).toEqual(["farm:screenshow", "farm:screenshow"]);
+    expect(posted).toHaveLength(before);
   });
 
   it("takes in-app navigations as visits, except the ones it renders itself", async () => {

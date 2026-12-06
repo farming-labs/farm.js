@@ -35,6 +35,11 @@ final class ScreenViewController: UIViewController, PageHost {
     /// A native screen's link to the navigator, which its engine holds only weakly.
     var nativeHost: AnyObject?
     private var awaitedToken = 0
+    /// The page hears `farm:screenshow` once the render in flight is done: a push into a pooled
+    /// page, which has been running since launch.
+    private var showOnRender = false
+    /// Out of view since it last showed: it disappeared, or a sheet is over it.
+    private var outOfView = false
 
     init(
         page: Page?,
@@ -115,8 +120,16 @@ final class ScreenViewController: UIViewController, PageHost {
         if page != nil && onShown != nil { progress.startAnimating() }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // Its tab selected again, or the screen above it popped. Not its first showing, and not a
+        // back swipe that was cancelled (the screen never disappeared).
+        backInView()
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        outOfView = true
         // Popped, or its modal closed: the WebView goes now instead of whenever ARC gets to it.
         if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
             page?.destroy()
@@ -131,9 +144,24 @@ final class ScreenViewController: UIViewController, PageHost {
         close?()
     }
 
-    /// Warm path: render in the running page.
-    func render(_ url: URL) {
+    /// A sheet covers the screen. UIKit tells a page sheet's presenter nothing, so the navigator
+    /// does, and calls `backInView()` when the sheet closes.
+    func coveredBySheet() {
+        outOfView = true
+    }
+
+    /// The screen shows again after being out of view: the page hears `farm:screenshow`.
+    func backInView() {
+        guard outOfView else { return }
+        outOfView = false
+        page?.bridge.screenShow()
+    }
+
+    /// Warm path: render in the running page. `showing`: a push into a pooled page, which hears
+    /// `farm:screenshow` once the render is done.
+    func render(_ url: URL, showing: Bool = false) {
         guard let page else { return }
+        showOnRender = showing
         // The warm page still shows the warm path; keep it hidden until the target renders.
         page.webView.alpha = 0
         if isViewLoaded { progress.startAnimating() }
@@ -170,12 +198,20 @@ final class ScreenViewController: UIViewController, PageHost {
     }
 
     func page(_ page: Page, rendered token: Int, title: String, pageMs: Double) {
-        if token == awaitedToken { shown(title) }
+        guard token == awaitedToken else { return }
+        shown(title)
+        if showOnRender {
+            showOnRender = false
+            page.bridge.screenShow()
+        }
     }
 
     func page(_ page: Page, renderError token: Int, url: String) {
-        // The page falls back to a document load; show it as it paints.
-        if token == awaitedToken { page.webView.alpha = 1 }
+        // The page falls back to a document load; show it as it paints. A new document has read
+        // everything, so it hears no farm:screenshow.
+        guard token == awaitedToken else { return }
+        showOnRender = false
+        page.webView.alpha = 1
     }
 
     func pageCommitted(_ page: Page) {

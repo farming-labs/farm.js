@@ -686,6 +686,57 @@ describe("@farm.js/mobile/ios", () => {
     expect(page).toContain("action.request.value(forHTTPHeaderField: Page.shellHeader) == nil");
   });
 
+  it("tells a page through the bridge each time its screen shows it again", async () => {
+    const files = await generated(context());
+    const bridge = files["App/FarmBridge.swift"];
+    expect(bridge).toContain(
+      'evaluate("window.__farmBridge && window.__farmBridge._screenShow()")',
+    );
+    const screen = files["App/ScreenViewController.swift"];
+    const body = (source: string, signature: string) =>
+      source.slice(
+        source.indexOf(signature),
+        source.indexOf("\n    }\n", source.indexOf(signature)),
+      );
+    // UIKit's appearance after the screen was out of view: its tab selected again, the screen
+    // above it popped. A first showing and a cancelled back swipe never disappeared.
+    expect(body(screen, "override func viewDidAppear(")).toContain("backInView()");
+    expect(body(screen, "override func viewDidDisappear(")).toMatch(
+      /super\.viewDidDisappear\(animated\)\n\s+outOfView = true/,
+    );
+    expect(body(screen, "func backInView()")).toMatch(
+      /guard outOfView else \{ return \}\n\s+outOfView = false\n\s+page\?\.bridge\.screenShow\(\)/,
+    );
+    // UIKit tells a page sheet's presenter nothing: the navigator covers the screen under a sheet
+    // and shows it again when the sheet closes or is swiped down, unless the screen reloads or a
+    // visit left it.
+    const navigator = files["App/Navigator.swift"];
+    expect(body(navigator, "private func presentModal(")).toContain(
+      "(stacks[current].topViewController as? ScreenViewController)?.coveredBySheet()",
+    );
+    const dismiss = body(navigator, "private func dismissModal(");
+    expect(dismiss).toMatch(
+      /guard !refresh, let self, let under,\s+self\.stacks\[self\.current\]\.topViewController === under\s+else \{ return \}\s+under\.backInView\(\)/,
+    );
+    expect(body(navigator, "func presentationControllerDidDismiss(")).toContain(
+      "(stacks[current].topViewController as? ScreenViewController)?.backInView()",
+    );
+    // A push into a pooled page, which has run since launch: once its render is done, and never
+    // when the render failed and the page loads the document instead.
+    expect(navigator).toContain("screen.render(url, showing: true)");
+    expect(body(screen, "func page(_ page: Page, rendered token: Int")).toMatch(
+      /shown\(title\)\n\s+if showOnRender \{\n\s+showOnRender = false\n\s+page\.bridge\.screenShow\(\)/,
+    );
+    expect(body(screen, "func page(_ page: Page, renderError token: Int")).toContain(
+      "showOnRender = false",
+    );
+    // The event itself is the shared bridge script's, the same on Android.
+    for (const [, source] of swiftFiles(files)) expect(source).not.toContain("dispatchEvent");
+    expect(files["App/farm-bridge.js"]).toContain(
+      'window.dispatchEvent(new Event("farm:screenshow"))',
+    );
+  });
+
   it("uses the Android shell's colors", async () => {
     const theme = (await generated(context()))["App/Theme.swift"];
     const androidDir = fileURLToPath(
@@ -822,7 +873,7 @@ describe("page shells", () => {
       navigator.indexOf("if warm {"),
       navigator.indexOf("} else {", navigator.indexOf("if warm {")),
     );
-    expect(warm).toContain("screen.render(url)");
+    expect(warm).toContain("screen.render(url, showing: true)");
     expect(warm).not.toContain("shell");
     expect(navigator).toContain("screen.load(url, shell: shell)");
     const page = files["App/Page.swift"];
@@ -1048,6 +1099,7 @@ describe("the bridge script on iOS", () => {
       String,
       Object,
       Error,
+      Event,
     };
     vm.runInNewContext(scoped, sandbox);
     return { bridge: window.__farmBridge, window, posted, root: sandbox.document.documentElement };
@@ -1136,6 +1188,22 @@ describe("the bridge script on iOS", () => {
     } finally {
       URL.createObjectURL = createObjectURL;
     }
+  });
+
+  it("fires farm:screenshow on window when native says the screen shows it again", async () => {
+    const { bridge, window, posted } = await loadBridge();
+    const fired: Event[] = [];
+    window.dispatchEvent = (event: Event) => {
+      fired.push(event);
+      return true;
+    };
+    // Nothing fires on its own: only native's call does, and it posts nothing back.
+    expect(fired).toEqual([]);
+    const before = posted.length;
+    bridge._screenShow();
+    expect(fired.map((event) => event.type)).toEqual(["farm:screenshow"]);
+    expect(fired[0]).toBeInstanceOf(Event);
+    expect(posted).toHaveLength(before);
   });
 
   it("marks the page as running in the iOS shell", async () => {
