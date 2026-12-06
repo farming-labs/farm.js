@@ -2704,6 +2704,12 @@ async function buildClient(
   // and graph with `platform()` as "mobile" and the shell's navigation delegate, written next to
   // the web client. Shared chunks get the same content-hashed name and are written once.
   let clientUsesFarmImage = false;
+  // The client entry loads a hydrating page's or layout's module, and with it the stylesheets it
+  // imports. A server-only one never reaches the client bundle, so the entry imports its
+  // stylesheets instead (in islands mode, every page's and layout's).
+  const hydratingPageModules = new Set(
+    clientPages.filter((page) => page.pageShouldHydrate).map((page) => page.modulePath),
+  );
   const buildTarget = async (platform: "web" | "mobile") => {
     // Generate client hydration entry code
     // Keep generated entries under the project so bare imports resolve through the
@@ -2735,17 +2741,21 @@ async function buildClient(
       adapterOwnsDocsRuntime ? getFarmDocsAdapterConfigModule(config.docs) : undefined,
       resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands",
       platform,
-      islandsMode
-        ? collectFarmServerStylesheets(
-            [
-              ...layoutRoutes.map((layout) => layout.modulePath),
-              ...pageRoutes
-                .filter((route) => !isAdapterDocsRoute(route.pattern))
-                .map((route) => route.modulePath),
-            ],
-            root,
-          )
-        : [],
+      collectFarmServerStylesheets(
+        [
+          ...clientLayouts
+            .filter((layout) => islandsMode || !layout.shouldHydrate)
+            .map((layout) => layout.modulePath),
+          ...pageRoutes
+            .filter(
+              (route) =>
+                !isAdapterDocsRoute(route.pattern) &&
+                (islandsMode || !hydratingPageModules.has(route.modulePath)),
+            )
+            .map((route) => route.modulePath),
+        ],
+        root,
+      ),
     );
     const entryName = platform === "mobile" ? FARM_MOBILE_CLIENT_ENTRY_NAME : "farm-client";
 
@@ -4726,7 +4736,7 @@ export function generateClientHydrationEntry(
   islandValues = false,
   /** `"mobile"` for the mobile client a web build adds for an app with a `mobile` block. */
   platform?: FarmPlatform,
-  /** Islands mode: stylesheets the server pages and layouts import (collectFarmServerStylesheets). */
+  /** Stylesheets the server-only pages and layouts import (collectFarmServerStylesheets). */
   serverStylesheets: readonly string[] = [],
 ): string {
   const toImportPath = (targetPath: string) => targetPath.replace(/\\/g, "/");

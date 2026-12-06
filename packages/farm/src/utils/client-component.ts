@@ -848,9 +848,9 @@ const STYLESHEET_SOURCE = /\.(?:css|scss|sass|less|styl|stylus|pcss|postcss)$/;
 
 /**
  * The stylesheets these server modules import, directly or through the server modules they
- * import, in import order. In islands mode the client entry leaves pages and layouts out, and the
- * client bundle is the app's one stylesheet, so it imports these instead. A `"use client"`
- * module's stylesheets come with the module.
+ * import, in import order. The client entry leaves server-only pages and layouts out (in islands
+ * mode, every page and layout), so it imports these instead. A `"use client"` module's
+ * stylesheets come with the module.
  */
 export function collectFarmServerStylesheets(
   modulePaths: readonly string[],
