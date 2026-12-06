@@ -55,6 +55,10 @@ class Navigator(
     private var modal: Screen? = null
     private var animating = false
     private var selectingTab = false
+
+    /** The screen on top when the navigator last looked, and whether a look is posted. */
+    private var topScreen: Screen? = null
+    private var lookPosted = false
     private val main = Handler(Looper.getMainLooper())
 
     /** Paint the shell's chrome, tab bar, and every screen in the current theme. */
@@ -173,7 +177,7 @@ class Navigator(
             bottomNav.selectedItemId = index
             selectingTab = false
         }
-        updateBack()
+        stacksChanged()
     }
 
     fun onTabSelected(index: Int) {
@@ -194,7 +198,7 @@ class Navigator(
             translationX = 0f
             visibility = View.VISIBLE
         }
-        updateBack()
+        stacksChanged()
     }
 
     // ---- push / pop ---------------------------------------------------------
@@ -217,7 +221,7 @@ class Navigator(
                     below.view.translationX = 0f
                 }.start()
         }
-        updateBack()
+        stacksChanged()
     }
 
     private fun pop(fromProgress: Float = 0f) {
@@ -236,7 +240,7 @@ class Navigator(
                 top.destroy()
                 animating = false
             }.start()
-        updateBack()
+        stacksChanged()
     }
 
     // ---- modal --------------------------------------------------------------
@@ -257,7 +261,7 @@ class Navigator(
             screen.view.animate().translationY(0f).setDuration(MODAL_MS).setInterpolator(emphasized).withLayer()
                 .withEndAction { animating = false }.start()
         }
-        updateBack()
+        stacksChanged()
     }
 
     private fun dismissModal(refresh: Boolean, fromProgress: Float = 0f) {
@@ -275,7 +279,7 @@ class Navigator(
             }.start()
         // The screen under the modal may show data the modal changed.
         if (refresh) stacks[current].lastOrNull()?.refresh()
-        updateBack()
+        stacksChanged()
     }
 
     // ---- screens ------------------------------------------------------------
@@ -349,7 +353,8 @@ class Navigator(
             onContent()
         }
         if (warm) {
-            screen.render(url)
+            // The pooled page has been running since launch: it hears farm:screenshow.
+            screen.render(url, showing = true)
             main.postDelayed({ fire() }, WARM_WAIT_MS)
         } else {
             // A warm render never shows a shell: the running page is already there.
@@ -366,8 +371,22 @@ class Navigator(
 
     private fun canGoBack() = modal != null || stacks[current].size > 1 || current != 0
 
-    private fun updateBack() {
+    /**
+     * After every change to the tabs, a stack, or the modal: back's state, and the screen on top,
+     * which hears that it shows again (Screen.onTop). The top is read once the change settles,
+     * since one visit can close the modal, switch tabs and pop.
+     */
+    private fun stacksChanged() {
         backCallback.isEnabled = canGoBack()
+        if (lookPosted) return
+        lookPosted = true
+        main.post {
+            lookPosted = false
+            val next = modal ?: stacks[current].lastOrNull()
+            if (next === topScreen) return@post
+            topScreen = next
+            next?.takeUnless { it.destroyed }?.onTop()
+        }
     }
 
     /** Predictive back: the top screen (or the modal) follows the gesture, then commits or settles. */

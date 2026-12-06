@@ -204,6 +204,7 @@ final class Navigator: NSObject, UITabBarControllerDelegate, UIAdaptivePresentat
         sheet.modalPresentationStyle = .pageSheet
         sheet.presentationController?.delegate = self
         modal = sheet
+        (stacks[current].topViewController as? ScreenViewController)?.coveredBySheet()
         let id = beginTransition()
         show(screen, url: url, label: "modal \(url.path)") { [weak self] in
             guard let self else { return }
@@ -214,16 +215,24 @@ final class Navigator: NSObject, UITabBarControllerDelegate, UIAdaptivePresentat
     private func dismissModal(refresh: Bool) {
         guard let sheet = modal else { return }
         modal = nil
-        sheet.dismiss(animated: true)
-        // The screen under the modal may show data the modal changed.
-        if refresh, let top = stacks[current].topViewController as? ScreenViewController {
-            top.refresh()
+        let under = stacks[current].topViewController as? ScreenViewController
+        sheet.dismiss(animated: true) { [weak self, weak under] in
+            // The screen under the sheet shows again, unless it reloads anyway or a visit left it
+            // behind (another tab, a pop).
+            guard !refresh, let self, let under,
+                  self.stacks[self.current].topViewController === under
+            else { return }
+            under.backInView()
         }
+        // The screen under the modal may show data the modal changed.
+        if refresh { under?.refresh() }
     }
 
     /// The sheet was swiped down.
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        if presentationController.presentedViewController === modal { modal = nil }
+        guard presentationController.presentedViewController === modal else { return }
+        modal = nil
+        (stacks[current].topViewController as? ScreenViewController)?.backInView()
     }
 
     // MARK: Screens
@@ -370,7 +379,8 @@ final class Navigator: NSObject, UITabBarControllerDelegate, UIAdaptivePresentat
             onContent()
         }
         if warm {
-            screen.render(url)
+            // The pooled page has been running since launch: it hears farm:screenshow.
+            screen.render(url, showing: true)
             DispatchQueue.main.asyncAfter(deadline: .now() + Navigator.warmWait) { fire() }
         } else {
             // A warm render never shows a shell: the running page is already there.

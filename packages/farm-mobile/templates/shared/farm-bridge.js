@@ -3,7 +3,8 @@
 // document-start script; iOS: an origin check around it). Defines window.__farmBridge: native calls
 // with request ids and Promise resolution (native evaluates __farmBridge._resolve), and
 // offerNavigation, which the mobile client's navigation delegate calls so link taps open native
-// screens instead of navigating in place. The OS name and message port are filled in when
+// screens instead of navigating in place, and the farm:screenshow event, which native fires each
+// time the page's screen shows it again. The OS name and message port are filled in when
 // the project is generated; the plugin list is filled in by native code at launch.
 (() => {
   // Lets app CSS hide web-only chrome inside the shell: html[data-farm-shell] .web-tabs { display: none }
@@ -147,6 +148,14 @@
     refresh() {
       if (router && typeof router.refresh === "function") return router.refresh();
       location.reload();
+    },
+
+    // Called by native each time this page's screen shows it again: its tab selected again, the
+    // screen above it popped, the sheet over it closed, or a push rendered into this running
+    // (pooled) page. The page kept running meanwhile, so it may show old data; it listens for
+    // farm:screenshow to read what changed. Native fetches nothing itself.
+    _screenShow() {
+      window.dispatchEvent(new Event("farm:screenshow"));
     },
   };
 

@@ -76,6 +76,42 @@ channel that accepts only your server's origin, on the main frame, so an embedde
 iframe cannot reach the app. It carries navigation and, for modules that opt in, calls from web
 pages to [your native modules](/docs/mobile/modules#web-screens-call-app-modules).
 
+## When a screen shows again
+
+A screen's page keeps running while it is out of sight: in a tab you left, under a push, or under a
+sheet. A push into a [warm WebView](#fast-opens) renders in a page that loaded when the app started.
+So a page you come back to can show data it read minutes ago. Each time its screen shows it again,
+the shell fires `farm:screenshow` on `window`:
+
+- its tab is selected again,
+- the screen above it is popped, or the sheet over it closes,
+- a push has just rendered into it from the pool.
+
+It doesn't fire when a screen first shows a document it just loaded, and never in a browser. The
+shell fetches nothing on its own, so refresh what can go stale:
+
+```tsx
+"use client";
+
+import { useEffect } from "react";
+import { useRouter } from "@farm.js/core/navigation";
+
+export function RefreshOnShow() {
+  const router = useRouter();
+  useEffect(() => {
+    const refresh = () => router.refresh();
+    window.addEventListener("farm:screenshow", refresh);
+    return () => window.removeEventListener("farm:screenshow", refresh);
+  }, [router]);
+  return null;
+}
+```
+
+`document.visibilityState` is left to the WebView. It turns `hidden` when the app goes to the
+background, as in a browser, so `visibilitychange` is still how a page hears the app come back.
+Inside the app it follows the WebView, not the screen: the page under a sheet stays `visible`, and
+so does a pooled page while it waits, so listen for `farm:screenshow` for moves between screens.
+
 ## Limits
 
 - Prerendered pages (`"use ssg"`) are static files, so in the app they load the web client and

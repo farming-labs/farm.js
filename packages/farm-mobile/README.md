@@ -37,7 +37,11 @@ shell (AppCompat, Material, androidx.webkit, Custom Tabs) whose navigator reads
 `farm-routes.json`. Tabs keep their own stacks, routes push, present as a modal, or replace by
 rule, back is predictive, two pre-warmed WebViews back pushes, and links to other origins open in
 Custom Tabs. A small bridge script, injected only into pages on the server's origin, receives the
-navigations a `--mobile` client hands over with `delegateNavigation`.
+navigations a `--mobile` client hands over with `delegateNavigation`. Pages stay alive out of sight
+(a tab you left, the screen under a push or modal), so each time a screen shows its page again (its
+tab selected again, the screen above popped, the modal over it closed, or a push rendered into a
+warm page) the bridge fires `farm:screenshow` on `window` for the page to refresh what can go stale.
+It never fires on a screen's first showing of a document it just loaded.
 
 Rules whose `screen` is `"native"` (`page.native.tsx`) are built as React Native surfaces in one
 shared runtime by `@farm.js/native`; the project gets React Native only when such a route exists.
@@ -64,7 +68,9 @@ replace by rule, back is the system swipe, two pre-warmed WKWebViews back pushes
 other origins open in `SFSafariViewController`. The bridge script is the Android one
 (`templates/shared/farm-bridge.js`), installed as a document-start `WKUserScript` on the server's
 origin only; its `WKScriptMessageHandler` drops messages that are not from the main frame of that
-origin. Server-screen rules render the page's server tree with UIKit; React Native and platform
+origin. It fires `farm:screenshow` as on Android: from UIKit's `viewDidAppear` after the screen was
+out of view, when the page sheet over it closes (UIKit tells a sheet's presenter nothing), and
+after a warm push renders. Server-screen rules render the page's server tree with UIKit; React Native and platform
 rules still show a placeholder on iOS. Server-screen and image requests use the WebView's
 cookies only when their host, domain, path, Secure flag and expiry allow the requested URL.
 `getUserMedia` from the main frame of the server's origin is granted without WebKit's prompt on

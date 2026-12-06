@@ -52,6 +52,15 @@ class Screen(
     var onPainted: (() -> Unit)? = null
     private var awaitedToken = 0
 
+    /**
+     * The page hears `farm:screenshow` once the render in flight is done: a push into a pooled
+     * page, which has been running since launch.
+     */
+    private var showOnRender = false
+
+    /** True once the screen has been on top, so later times on top are showings again. */
+    private var wasOnTop = false
+
     /** The route's page shell, shown over the page until it paints (or for good when offline). */
     private var shellView: WebView? = null
     private var loadFailed = false
@@ -109,9 +118,22 @@ class Screen(
         toolbar.setNavigationOnClickListener { onClick() }
     }
 
-    /** Warm path: render in the running page. */
-    fun render(url: String) {
+    /**
+     * The navigator put this screen on top: its tab selected again, the screen above it popped, or
+     * the modal over it closed. After the first time, the page hears `farm:screenshow`.
+     */
+    fun onTop() {
+        if (wasOnTop) page?.bridge?.screenShow()
+        wasOnTop = true
+    }
+
+    /**
+     * Warm path: render in the running page. [showing]: a push into a pooled page, which hears
+     * `farm:screenshow` once the render is done.
+     */
+    fun render(url: String, showing: Boolean = false) {
         val page = page ?: return
+        showOnRender = showing
         // The warm page still shows the warm path; keep it hidden until the target renders.
         page.webView.alpha = 0f
         progress.visibility = View.VISIBLE
@@ -151,12 +173,20 @@ class Screen(
     override fun onVisit(page: Page, url: Uri, replace: Boolean) = navigator.visit(this, url, replace)
 
     override fun onRendered(page: Page, token: Int, title: String, pageMs: Double) {
-        if (token == awaitedToken) shown(title)
+        if (token != awaitedToken) return
+        shown(title)
+        if (showOnRender) {
+            showOnRender = false
+            page.bridge.screenShow()
+        }
     }
 
     override fun onRenderError(page: Page, token: Int, url: String) {
-        // Page falls back to a document load; show it as it paints.
-        if (token == awaitedToken) page.webView.alpha = 1f
+        // Page falls back to a document load; show it as it paints. A new document has read
+        // everything, so it hears no farm:screenshow.
+        if (token != awaitedToken) return
+        showOnRender = false
+        page.webView.alpha = 1f
     }
 
     override fun onCommitVisible(page: Page) {

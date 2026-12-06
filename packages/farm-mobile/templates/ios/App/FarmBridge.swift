@@ -136,6 +136,11 @@ final class FarmBridge: NSObject, WKScriptMessageHandler {
         evaluate("window.__farmBridge && window.__farmBridge.refresh()")
     }
 
+    /// Fires `farm:screenshow` in the page: its screen shows it again.
+    func screenShow() {
+        evaluate("window.__farmBridge && window.__farmBridge._screenShow()")
+    }
+
     private func evaluate(_ js: String) {
         // Never evaluate into a page that is not the app (an error page, a redirect elsewhere).
         guard let webView, let current = webView.url, config.isAppURL(current) else { return }
