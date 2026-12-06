@@ -11,6 +11,7 @@ import shell, {
   createIosProject,
   IOS_DEPLOYMENT_TARGET,
   IOS_PAGE_SHELLS_DIR,
+  hasSimulatorRuntime,
   listBootedSimulators,
   resolveTabSymbol,
 } from "./index";
@@ -1199,8 +1200,24 @@ describe("the bridge script on iOS", () => {
 });
 
 describe("building and running", () => {
-  /** Fake xcodebuild and xcrun on PATH that log their arguments. */
-  async function fakeXcode(options: { installed: boolean; booted: string }) {
+  const RUNTIMES = JSON.stringify({
+    runtimes: [
+      {
+        identifier: "com.apple.CoreSimulator.SimRuntime.iOS-18-0",
+        platform: "iOS",
+        isAvailable: true,
+      },
+    ],
+  });
+
+  /**
+   * Fake xcodebuild and xcrun on PATH that log their arguments. Without an iOS simulator runtime
+   * (`runtimes` lists none), a build fails as Xcode's does.
+   */
+  async function fakeXcode(options: { installed: boolean; booted: string; runtimes?: string }) {
+    const runtimes = options.runtimes ?? RUNTIMES;
+    const runtime = (JSON.parse(runtimes) as { runtimes: Array<{ platform?: string }> }).runtimes;
+    const buildable = runtime.some((entry) => entry.platform === "iOS");
     const bin = await tempDir();
     const log = path.join(bin, "calls.log");
     const write = async (name: string, body: string) => {
@@ -1211,14 +1228,20 @@ describe("building and running", () => {
       "xcodebuild",
       options.installed
         ? 'if [ "$1" = "-version" ]; then echo "Xcode 16.4"; exit 0; fi\n' +
-            "mkdir -p build/Build/Products/Debug-iphonesimulator/App.app\n" +
-            "echo app > build/Build/Products/Debug-iphonesimulator/App.app/App\n"
+            (buildable
+              ? "mkdir -p build/Build/Products/Debug-iphonesimulator/App.app\n" +
+                "echo app > build/Build/Products/Debug-iphonesimulator/App.app/App\n"
+              : "echo 'xcodebuild: error: Unable to find a destination matching the provided " +
+                "destination specifier: { generic:1, platform:iOS Simulator } (iOS 18.0 is not " +
+                "installed. To use with Xcode, first download and install the platform)' >&2\n" +
+                "exit 70\n")
         : "echo \"xcode-select: error: tool 'xcodebuild' requires Xcode\" >&2\nexit 1\n",
     );
     await write(
       "xcrun",
       options.installed
         ? `if [ "$1" = "--find" ]; then echo /usr/bin/simctl; exit 0; fi\n` +
+            `if [ "$3" = "runtimes" ]; then cat <<'EOF'\n${runtimes}\nEOF\nexit 0; fi\n` +
             `if [ "$2" = "list" ]; then cat <<'EOF'\n${options.booted}\nEOF\nfi\n`
         : 'echo "xcrun: error: unable to find utility" >&2\nexit 72\n',
     );
@@ -1290,6 +1313,53 @@ describe("building and running", () => {
       );
       expect(result.launched).toBe(false);
       expect(result.message).toContain("No iOS simulator is booted.");
+      expect((await calls()).some((call) => call.endsWith(" build"))).toBe(false);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform !== "darwin")(
+    "writes only the project when Xcode has no iOS simulator runtime, and says how to get one",
+    async () => {
+      // Xcode 15 and newer install the simulator runtime apart from Xcode: here only a watchOS
+      // runtime and an iOS one that is no longer available.
+      const calls = await fakeXcode({
+        installed: true,
+        booted: JSON.stringify({ devices: {} }),
+        runtimes: JSON.stringify({
+          runtimes: [
+            {
+              identifier: "com.apple.CoreSimulator.SimRuntime.watchOS-11-0",
+              platform: "watchOS",
+              isAvailable: true,
+            },
+            {
+              identifier: "com.apple.CoreSimulator.SimRuntime.iOS-17-0",
+              isAvailable: false,
+            },
+          ],
+        }),
+      });
+      expect(await hasSimulatorRuntime()).toBe(false);
+      const root = await tempDir();
+      const ctx = context({
+        root,
+        projectDir: path.join(root, ".farm", "output", "mobile", "ios"),
+      });
+      await mkdir(ctx.projectDir, { recursive: true });
+      const packaged = await shell.package({ ...ctx, distDir: path.join(root, "dist") });
+      expect(packaged.files).toEqual([]);
+      expect(packaged.message).toBe(
+        [
+          "No iOS simulator runtime is installed, so the simulator app was not built. The Xcode " +
+            "project is ready: open .farm/output/mobile/ios/App.xcodeproj in Xcode to run it on " +
+            "a device.",
+          "For the simulator, install a runtime and run this again:",
+          "  xcodebuild -downloadPlatform iOS",
+        ].join("\n"),
+      );
+      const result = await shell.run(ctx);
+      expect(result).toEqual({ launched: false, message: packaged.message });
       expect((await calls()).some((call) => call.endsWith(" build"))).toBe(false);
     },
     30_000,

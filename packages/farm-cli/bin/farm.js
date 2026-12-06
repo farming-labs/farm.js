@@ -209,7 +209,7 @@ program
   .option("--mobile", "Build the mobile client and generate the native project (preview)")
   .option(
     "--os <os>",
-    "With --mobile: android (default) or ios (also builds the simulator app when Xcode is installed)",
+    "With --mobile: android (default) or ios (also builds the simulator app with Xcode and an iOS simulator runtime)",
   )
   .option("--apk", "With --mobile, also build the debug APK with Gradle")
   .option("--web", "Build for a web deployment (the default)")

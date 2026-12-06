@@ -398,7 +398,8 @@ export interface FarmMobileBuildOptions {
  * `farm build --mobile`: the production build a web deployment of the app makes, which includes
  * the mobile client, written apart from the web output; farm-routes.json with `mobile.server`; and
  * the generated native project for `--os` with the mobile client's files bundled. On iOS it also
- * builds the simulator app when Xcode is installed, and says what to install when it is not.
+ * builds the simulator app when Xcode and an iOS simulator runtime are installed, and says what to
+ * install when they are not.
  */
 export async function buildFarmMobile(options: FarmMobileBuildOptions = {}): Promise<string[]> {
   const root = path.resolve(options.root || process.cwd());
