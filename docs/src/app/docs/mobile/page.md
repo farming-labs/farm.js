@@ -67,6 +67,8 @@ farm build                    # the web build, unchanged
 
 What the app may ask the OS for, from the microphone to Bluetooth and notifications, goes under
 `permissions`, as a sentence or an object with options ([Permissions](/docs/mobile/shell#permissions)).
+`biometrics` also turns on [device keys](/docs/mobile/shell#device-keys), for a Face ID sign-in
+from web screens.
 
 The block can be an object or a function of `{ os, mode, command, profile, env, root }`, as
 [`desktop`](/docs/desktop#function-valued-blocks) is. A web build never calls it and strips it from

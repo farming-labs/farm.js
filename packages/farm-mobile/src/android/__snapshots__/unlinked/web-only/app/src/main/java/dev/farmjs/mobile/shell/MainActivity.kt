@@ -53,7 +53,7 @@ class MainActivity : AppCompatActivity() {
         // Files web screens received by reference in an earlier run of the app.
         FarmFiles.clearStale(this)
 
-        // Device plugins reachable as native.<name>; none ship yet, so calls reject as unavailable.
+        // Device plugins reachable as native.<name>; none in this app, so calls reject as unavailable.
         val plugins = emptyMap<String, FarmPlugin>()
         val script = assets.open("farm-bridge.js").bufferedReader().use { it.readText() }
 

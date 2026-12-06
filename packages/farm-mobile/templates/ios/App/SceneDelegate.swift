@@ -110,7 +110,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Files web screens received by reference in an earlier run of the app.
         FarmFiles.clearStale()
 
-        // Device plugins reachable as native.<name>; none ship yet, so calls reject as unavailable.
+        // Device plugins reachable as native.<name>; none in this app, so calls reject as unavailable.
         let plugins: [String: FarmPlugin] = [:]
 
         let shell = ShellViewController()

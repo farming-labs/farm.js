@@ -25,6 +25,21 @@ export function DeviceCard() {
   const [vibrateError, setVibrateError] = useState<string>();
   const [photo, setPhoto] = useState<string>();
   const [photoError, setPhotoError] = useState<string>();
+  // The shell's own DeviceKey, with mobile.permissions.biometrics: what can unlock a key here.
+  const [biometry, setBiometry] = useState<string>();
+
+  useEffect(() => {
+    if (!native.DeviceKey.available()) return;
+    let current = true;
+    native.DeviceKey.status().then(
+      ({ biometry, enrolled }) =>
+        current && setBiometry(`${biometry}, ${enrolled ? "enrolled" : "not enrolled"}`),
+      (error: NativeCallError) => current && setBiometry(`unavailable (${error.code})`),
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!native.Device.available()) {
@@ -54,6 +69,7 @@ export function DeviceCard() {
   return (
     <section className="card" aria-label="Device">
       <p data-testid="web-device-model">Device: {label}</p>
+      {biometry ? <p data-testid="web-device-key">Device key: {biometry}</p> : null}
       {device.status === "app" ? (
         <div className="actions">
           <button

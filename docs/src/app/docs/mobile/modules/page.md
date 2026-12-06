@@ -113,7 +113,8 @@ export function DeviceCard() {
 - **Promise methods only**, typed from the spec in `src/farm.d.ts`, so a wrong argument is a type
   error. Arguments are checked against the spec again before the module runs.
 - **App modules only.** Community modules run on React Native's runtime, which a web page does not
-  have; call them from a native screen.
+  have; call them from a native screen. The shell's own
+  [`native.DeviceKey`](/docs/mobile/shell#device-keys) needs no module.
 - **Free when unused.** A web build that never imports `@farm.js/core/native` is unchanged.
 
 | `code`               | When                                                                    |

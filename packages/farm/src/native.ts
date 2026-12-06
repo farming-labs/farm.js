@@ -10,8 +10,9 @@
  * A call goes through the mobile shell's bridge, which checks the arguments against the module's
  * Codegen spec, to the module's Kotlin or Objective-C++ class. Only modules with
  * `mobile.modules.<name>.web: true` are reachable, and only their methods that return a Promise.
- * In a browser, during server rendering, or in a shell without the module, every call rejects with
- * `NativeUnavailableError`. Nothing here imports React Native.
+ * The shell's own modules, such as `native.DeviceKey`, are typed here and reachable when the app
+ * declares what turns them on. In a browser, during server rendering, or in a shell without the
+ * module, every call rejects with `NativeUnavailableError`. Nothing here imports React Native.
  */
 
 /**
@@ -19,6 +20,76 @@
  * from the Codegen specs in `src/native/` (`NativeDevice.ts` registers `"Device"`).
  */
 export interface FarmNativeModules {}
+
+/** What `native.DeviceKey.status()` reports. */
+export interface FarmDeviceKeyStatus {
+  /**
+   * The device's biometric: `"faceID"`, `"touchID"` or `"opticID"` on Apple devices, and
+   * `"biometric"` on Android, which does not say which kind. `"none"` without one.
+   */
+  biometry: "faceID" | "touchID" | "opticID" | "biometric" | "none";
+  /**
+   * True when a biometric is enrolled, so `create` and `sign` can run. Also true while it is
+   * locked out after too many attempts.
+   */
+  enrolled: boolean;
+}
+
+/**
+ * The codes `native.DeviceKey` rejects with (`NativeCallError.code`), on top of `native_error`:
+ *
+ * - `canceled`: the user or the system closed the prompt, or another `sign` is showing one.
+ * - `unavailable`: no biometric is enrolled, or the device has none.
+ * - `locked_out`: too many failed attempts. On iOS, unlocking the device with its passcode ends it.
+ * - `no_key`: no key has that name, or the enrolled biometrics changed since it was made.
+ * - `invalid_args`: an argument was wrong, and nothing ran.
+ */
+export type FarmDeviceKeyErrorCode =
+  | "canceled"
+  | "unavailable"
+  | "locked_out"
+  | "no_key"
+  | "invalid_args";
+
+/**
+ * `native.DeviceKey`: P-256 signing keys that never leave the device and sign only after Face ID,
+ * Touch ID, or a fingerprint, for a passkey-style sign-in from web screens. The private key lives
+ * in the Secure Enclave on iOS and the Android Keystore (StrongBox when there is one) on Android.
+ * Enrolling a new biometric invalidates it. Names are scoped to the app.
+ *
+ * The shell registers it when the app declares `mobile.permissions.biometrics`, whose sentence is
+ * the Face ID usage string. Keys, data and signatures are base64url without padding; rejections
+ * carry a {@link FarmDeviceKeyErrorCode}.
+ */
+export interface FarmDeviceKey {
+  /** The device's biometric, and whether one is enrolled. Never prompts. */
+  status(): Promise<FarmDeviceKeyStatus>;
+  /**
+   * Makes a new key named `name` (1 to 64 letters, digits, `.`, `-` or `_`) in place of any key
+   * with that name, and resolves with its public key as DER SubjectPublicKeyInfo. Never prompts.
+   */
+  create(name: string): Promise<string>;
+  /** The public key of `name`, as `create` returns it, or `null` when it has no usable key. */
+  publicKey(name: string): Promise<string | null>;
+  /**
+   * Shows the system biometric prompt with `reason` (the Face ID reason on iOS, the subtitle under
+   * the app's name on Android), then signs `data` (1 byte to 64 KiB) with ECDSA P-256 and SHA-256.
+   * Resolves with the DER (X9.62) signature. Node's `crypto.verify` takes it as is; WebCrypto's
+   * `verify` takes the raw `r || s` form, so convert it first there.
+   */
+  sign(name: string, data: string, reason: string): Promise<string>;
+  /** Deletes the key `name`. Resolves whether or not there was one. */
+  remove(name: string): Promise<void>;
+}
+
+/**
+ * The shell's own modules, typed by Farm.js rather than by an app spec. Each one is registered
+ * only when the app declares what turns it on, so check `available()` as for any module.
+ */
+export interface FarmBuiltInNativeModules {
+  /** Registered with `mobile.permissions.biometrics`. */
+  DeviceKey: FarmDeviceKey;
+}
 
 /** One module as web screens see it: its Promise methods, and `available()`. */
 export type FarmNativeModule<Methods> = Methods & {
@@ -29,8 +100,12 @@ export type FarmNativeModule<Methods> = Methods & {
   available(): boolean;
 };
 
+/** The app's modules, and the shell's own under any name the app's do not take. */
+type FarmNativeModuleMap = Omit<FarmBuiltInNativeModules, keyof FarmNativeModules> &
+  FarmNativeModules;
+
 export type FarmNative = {
-  readonly [Name in keyof FarmNativeModules]: FarmNativeModule<FarmNativeModules[Name]>;
+  readonly [Name in keyof FarmNativeModuleMap]: FarmNativeModule<FarmNativeModuleMap[Name]>;
 };
 
 /** The part of the shell's injected `window.__farmBridge` this module uses. */
@@ -57,8 +132,11 @@ export class NativeUnavailableError extends Error {
   constructor(module: string, method: string, options?: { cause?: unknown }) {
     super(
       `native.${module}.${method}() is not available here. Web screens reach a native module ` +
-        `only inside the mobile shell, when mobile.modules.${module}.web is true in ` +
-        `farm.config.ts. Check native.${module}.available() first, and show the web ` +
+        `only inside the mobile shell, when ${
+          module === "DeviceKey"
+            ? "mobile.permissions.biometrics is set"
+            : `mobile.modules.${module}.web is true`
+        } in farm.config.ts. Check native.${module}.available() first, and show the web ` +
         "alternative when it is false.",
     );
     this.module = module;

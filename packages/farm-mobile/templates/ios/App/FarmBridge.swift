@@ -7,8 +7,16 @@ import os
 protocol FarmPlugin: AnyObject {
     var name: String { get }
 
+    /// Whether `farm dev --mobile` builds log this plugin's results. False for a plugin that
+    /// handles keys or signatures, such as DeviceKey.
+    var logsValues: Bool { get }
+
     /// Runs on the main thread. Return a JSON value (or nil) to resolve, or throw to reject.
     func call(method: String, args: [String: Any], webView: WKWebView) throws -> Any?
+}
+
+extension FarmPlugin {
+    var logsValues: Bool { true }
 }
 
 /// A rejection with the code `@farm.js/core/native` reads, such as `invalid_args`.
@@ -257,8 +265,9 @@ final class FarmBridge: NSObject, WKScriptMessageHandler {
         }
         if FarmBuild.dev {
             let ms = (CACurrentMediaTime() - started) * 1000
+            let shown = plugins[pluginName]?.logsValues == false ? "<not logged>" : payload
             FarmBridge.log.info(
-                "call #\(id) \(pluginName, privacy: .public).\(method, privacy: .public) ok=\(ok) -> \(payload, privacy: .public) (\(ms) ms native)"
+                "call #\(id) \(pluginName, privacy: .public).\(method, privacy: .public) ok=\(ok) -> \(shown, privacy: .public) (\(ms) ms native)"
             )
         }
         let document = doc.map(FarmBridge.jsString) ?? "undefined"

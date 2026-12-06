@@ -14,6 +14,7 @@ import { createNativeAssetFiles } from "../shared/native-assets.js";
 import { encodePng, PNG_RGB, PngTransparencyError, removeOpaqueAlpha } from "../shared/png.js";
 import { createPageShellFiles } from "../shared/shells.js";
 import { IOS_MODULES_DIR, IOS_SWIFT_HEADERS_DIR, resolveIosAutolinking } from "./autolinking.js";
+import { createIosShellPlugins } from "./shell-plugins.js";
 import { createIosWebModules } from "./web-modules.js";
 import {
   IOS_REACT_NATIVE_DIR,
@@ -1100,6 +1101,13 @@ export async function createIosProject(
   if (webModules.length > 0) {
     const replaced = new Set(webModules.map((file) => file.path));
     files = [...files.filter((file) => !replaced.has(file.path)), ...webModules];
+  }
+  // The shell's own device plugins, such as DeviceKey with mobile.permissions.biometrics; none
+  // without their permission.
+  const plugins = await createIosShellPlugins(context, files);
+  if (plugins.length > 0) {
+    const replaced = new Set(plugins.map((file) => file.path));
+    files = [...files.filter((file) => !replaced.has(file.path)), ...plugins];
   }
   files.push(
     { path: `${IOS_TARGET}/FarmBuild.swift`, contents: createFarmBuild(context) },

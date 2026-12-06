@@ -121,7 +121,8 @@ Android permissions are in `android.permission.` unless they show another prefix
 needs an iOS entitlement, so the shell writes none. `calendars` and `reminders` write both keys
 because iOS 16, the shell's minimum, reads the older one and iOS 17 the access-level one. iOS has
 no key for `notifications`, so that sentence only records why the app asks. `localNetwork`
-replaces the sentence `farm dev --mobile` writes for reaching the dev server.
+replaces the sentence `farm dev --mobile` writes for reaching the dev server. `biometrics` also
+turns on [device keys](#device-keys).
 
 | Option                       | Default     | What it changes                                                                                                                                                                                                                               |
 | ---------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -154,8 +155,112 @@ value, and an unknown option name fails when the config loads, with the supporte
 
 Pages from `mobile.server` get `window.__farmBridge`, which talks to the shell over a message
 channel that accepts only your server's origin, on the main frame, so an embedded cross-origin
-iframe cannot reach the app. It carries navigation and, for modules that opt in, calls from web
-pages to [your native modules](/docs/mobile/modules#web-screens-call-app-modules).
+iframe cannot reach the app. It carries navigation, [device keys](#device-keys) and, for modules
+that opt in, calls from web pages to
+[your native modules](/docs/mobile/modules#web-screens-call-app-modules).
+
+## Device keys
+
+`native.DeviceKey` from `@farm.js/core/native` signs with a key that never leaves the phone, and
+only after Face ID, Touch ID or a fingerprint. Use it for a passkey-style sign-in: the server keeps
+the public key, sends a challenge, and checks the signature. Declaring `biometrics` turns it on;
+without it, the shell has none of its code and `native.DeviceKey.available()` is false.
+
+```ts
+// farm.config.ts
+mobile: {
+  permissions: {
+    biometrics: "Signs you in to Notes.",
+  },
+},
+```
+
+| Method                     | Resolves with                                                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `status()`                 | `{ biometry, enrolled }`. `biometry` is `"faceID"`, `"touchID"` or `"opticID"` on iOS, `"biometric"` on Android, `"none"` without one |
+| `create(name)`             | A new P-256 key's public key, as DER SubjectPublicKeyInfo. It replaces the key with that name                                         |
+| `publicKey(name)`          | The same, or `null` when there is no usable key                                                                                       |
+| `sign(name, data, reason)` | Shows the system prompt with `reason`, then resolves with the DER (X9.62) ECDSA SHA-256 signature over the bytes in `data`            |
+| `remove(name)`             | Nothing, once the key is gone                                                                                                         |
+
+Keys, data and signatures are unpadded base64url. Names are 1 to 64 letters, digits, `.`, `-` or
+`_`, and belong to the app. `data` is 1 byte to 64 KiB and `reason` 1 to 200 characters. Only
+`sign` prompts. A rejection is a `NativeCallError` with one of these codes:
+
+| `code`         | When                                                                               |
+| -------------- | ---------------------------------------------------------------------------------- |
+| `canceled`     | The user or the system closed the prompt, or another `sign` is already showing one |
+| `unavailable`  | No biometric is enrolled, or the device has none                                   |
+| `locked_out`   | Too many failed attempts. On iOS, unlocking the device with its passcode ends it   |
+| `no_key`       | No key has that name, or the enrolled biometrics changed since `create`            |
+| `invalid_args` | An argument is wrong, and nothing ran                                              |
+
+Register the device once the user has signed in another way, then sign a fresh challenge each time:
+
+```ts
+// src/features/devices/client.ts
+import { native, NativeCallError } from "@farm.js/core/native";
+
+const KEY = "sign-in";
+
+export async function rememberThisDevice() {
+  const publicKey = await native.DeviceKey.create(KEY);
+  await fetch("/api/devices", { method: "POST", body: JSON.stringify({ publicKey }) });
+}
+
+export async function signInWithFaceId() {
+  const response = await fetch("/api/devices/challenge", { method: "POST" });
+  const { id, challenge } = await response.json();
+  try {
+    const signature = await native.DeviceKey.sign(KEY, challenge, "Sign in to Notes.");
+    return await fetch("/api/devices/verify", {
+      method: "POST",
+      body: JSON.stringify({ id, signature }),
+    });
+  } catch (error) {
+    // New biometrics invalidate the key: sign in another way, then remember the device again.
+    if (error instanceof NativeCallError && error.code === "no_key") return null;
+    throw error;
+  }
+}
+```
+
+The server issues each challenge once, such as `randomBytes(32).toString("base64url")` from
+`node:crypto`, and checks the signature with the public key it saved:
+
+```ts
+import { createPublicKey, verify } from "node:crypto";
+
+const key = createPublicKey({
+  key: Buffer.from(publicKey, "base64url"),
+  format: "der",
+  type: "spki",
+});
+const signed = verify(
+  "sha256",
+  Buffer.from(challenge, "base64url"),
+  key,
+  Buffer.from(signature, "base64url"),
+);
+```
+
+Node reads the DER signature as is. WebCrypto's `verify` takes the raw `r || s` form instead, so
+convert it there.
+
+- **iOS:** the private key is made in the Secure Enclave, needs the Face ID or Touch ID enrolled
+  when it was made, and is readable only while the device is unlocked, never on another device or
+  from a backup. `reason` is the prompt's text, and the prompt offers no passcode.
+- **Android:** the key is in the Android Keystore (StrongBox when the device has one), needs a
+  strong biometric for every use, and is invalidated when one is enrolled. `BiometricPrompt` shows
+  the app's name with `reason` under it. The shell adds `androidx.biometric` only with
+  `biometrics`.
+- **The iOS Simulator** makes Secure Enclave keys but refuses one bound to Face ID, so a Simulator
+  build binds the key to the app and asks for Face ID before each signature. Enroll and match with
+  Features > Face ID. Device builds always bind the key to Face ID.
+- **Not WebAuthn.** There is no attestation, so the server can't prove where a key lives, and a key
+  never syncs to the user's other devices. A key belongs to one install of the app, though on iOS
+  it can outlive an uninstall, as keychain items do; `create` replaces it.
+- `farm dev --mobile` logs these calls without their arguments or results.
 
 ## When a screen shows again
 

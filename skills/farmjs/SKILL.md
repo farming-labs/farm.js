@@ -193,6 +193,15 @@ Common config fields:
   `mobile.server` pages only, asking for what the manifest declares; the rest are for native code;
   a module's `usage` for the same key must have the same sentence; types `FarmMobilePermission`,
   `FarmMobilePermissionsConfig`, `Farm*PermissionOptions` from `@farm.js/core`
+- `native.DeviceKey` (built into the shells only with `mobile.permissions.biometrics`, typed by
+  `@farm.js/core/native` with no spec): `status()` → `{ biometry, enrolled }` (`faceID`,
+  `touchID`, `opticID`, `biometric` on Android, or `none`), `create(name)` → base64url DER SPKI of
+  a new P-256 key (replaces), `publicKey(name)` → that or `null`, `sign(name, data, reason)` →
+  system prompt, then base64url DER ECDSA SHA-256 over base64url `data`, `remove(name)`; Secure
+  Enclave with `.biometryCurrentSet` on iOS (Simulator builds ask for Face ID before signing
+  instead), Keystore with a strong biometric per use on Android; codes `canceled`, `unavailable`,
+  `locked_out`, `no_key` (missing or biometrics changed), `invalid_args`; an app module for web
+  screens can't be named `DeviceKey` then
 - Web screens calling app modules: `import { native, NativeUnavailableError, NativeCallError } from
 "@farm.js/core/native"`; `native.<Name>.available()` first, then `native.<Name>.<method>(...args)`
   for the spec's Promise methods only; Android and iOS (each needs a React Native screen in the

@@ -29,6 +29,8 @@ import shell, {
   resolveTabIcon,
   SHELL_NAMESPACE,
 } from "./index";
+import { createAndroidShellPlugins } from "./shell-plugins";
+import { PLUGINS_FROM, PLUGINS_TO } from "./web-modules";
 
 const roots: string[] = [];
 const previousEnv = {
@@ -2333,5 +2335,133 @@ describe("mobile.modules", () => {
       },
     });
     expect((await generated(usageOnly))[MANIFEST]).toBe(template);
+  });
+});
+
+describe("DeviceKey", () => {
+  const SHELL = "app/src/main/java/dev/farmjs/mobile/shell";
+  const DEVICE_KEY = fileURLToPath(
+    new URL("../../templates/android-plugins/DeviceKeyPlugin.kt", import.meta.url),
+  );
+  const BIOMETRIC = 'implementation("androidx.biometric:biometric:1.1.0")';
+
+  /** `ctx` with `mobile.permissions.biometrics`, which turns DeviceKey on. */
+  function withBiometrics(ctx: MobileShellContext): MobileShellContext {
+    return {
+      ...ctx,
+      mobile: { ...ctx.mobile, permissions: declared({ biometrics: "Signs you in to Notes." }) },
+    };
+  }
+
+  it("adds nothing without mobile.permissions.biometrics", async () => {
+    for (const ctx of [
+      context(),
+      context({ mobile: { ...context().mobile, permissions: declared({ camera: "Scans." }) } }),
+    ]) {
+      const files = await generated(ctx);
+      expect(Object.keys(files).filter((file) => /DeviceKey/.test(file))).toEqual([]);
+      expect(files[`${SHELL}/MainActivity.kt`]).toContain(
+        "val plugins = emptyMap<String, FarmPlugin>()",
+      );
+      expect(files["app/build.gradle.kts"]).not.toContain("androidx.biometric");
+    }
+  });
+
+  it("builds and registers native.DeviceKey with mobile.permissions.biometrics", async () => {
+    const files = await generated(withBiometrics(context({ command: "build" })));
+    expect(files[`${SHELL}/DeviceKeyPlugin.kt`]).toBe(await readFile(DEVICE_KEY, "utf8"));
+    const activity = files[`${SHELL}/MainActivity.kt`]!;
+    expect(activity).toContain(
+      'val plugins = mapOf<String, FarmPlugin>("DeviceKey" to DeviceKeyPlugin(this))',
+    );
+    expect(activity).not.toContain("emptyMap<String, FarmPlugin>()");
+    // BiometricPrompt needs a FragmentActivity, which AppCompatActivity is.
+    expect(activity).toContain("class MainActivity : AppCompatActivity()");
+    expect(files["app/build.gradle.kts"]).toContain(BIOMETRIC);
+    expect(files["app/src/main/AndroidManifest.xml"]).toContain(
+      '<uses-permission android:name="android.permission.USE_BIOMETRIC" />',
+    );
+  });
+
+  it("registers DeviceKey next to the app's modules for web screens", async () => {
+    const activity = (
+      await readFile(
+        fileURLToPath(new URL(`../../templates/android/${SHELL}/MainActivity.kt`, import.meta.url)),
+        "utf8",
+      )
+    ).replace(PLUGINS_FROM, PLUGINS_TO);
+    const files = await createAndroidShellPlugins(
+      withBiometrics(context()),
+      new Map([
+        [`${SHELL}/MainActivity.kt`, { path: `${SHELL}/MainActivity.kt`, contents: activity }],
+      ]),
+    );
+    expect(files.map((file) => file.path)).toEqual([
+      `${SHELL}/DeviceKeyPlugin.kt`,
+      `${SHELL}/MainActivity.kt`,
+    ]);
+    expect(files[1]!.contents).toContain(
+      'val plugins = farmWebModules() + mapOf<String, FarmPlugin>("DeviceKey" to DeviceKeyPlugin(this))',
+    );
+  });
+
+  it("refuses an app module for web screens named DeviceKey", async () => {
+    const ctx = withBiometrics(context());
+    ctx.appModules = {
+      dir: "/app/src/native",
+      specs: [
+        {
+          name: "DeviceKey",
+          file: "/app/src/native/NativeDeviceKey.ts",
+          web: { methods: [], unsupported: [] },
+        },
+      ],
+      android: [],
+      ios: [],
+    } as unknown as MobileShellContext["appModules"];
+    await expect(createAndroidShellPlugins(ctx, new Map())).rejects.toThrow(
+      "mobile.modules.DeviceKey.web: DeviceKey is the shell's own module, which mobile.permissions.biometrics turns on. Rename the app's module, or remove web.",
+    );
+  });
+
+  it("keeps the private key in the Keystore, usable only after a strong biometric", async () => {
+    const kotlin = await readFile(DEVICE_KEY, "utf8");
+    expect(kotlin).toContain("KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)");
+    expect(kotlin).toContain('setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))');
+    expect(kotlin).toContain(".setUserAuthenticationRequired(true)");
+    expect(kotlin).toContain(".setInvalidatedByBiometricEnrollment(true)");
+    expect(kotlin).toContain(
+      "spec.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)",
+    );
+    expect(kotlin).toContain("spec.setIsStrongBoxBacked(true)");
+    // Never the device's PIN or pattern in place of a biometric.
+    expect(kotlin).not.toMatch(
+      /AUTH_DEVICE_CREDENTIAL|\bDEVICE_CREDENTIAL\b|setUserAuthenticationValidityDurationSeconds/,
+    );
+    // The prompt: the app's name as the title, the page's reason under it, strong biometrics only,
+    // signing with the key it unlocked.
+    expect(kotlin).toContain(
+      ".setTitle(activity.applicationInfo.loadLabel(activity.packageManager))",
+    );
+    expect(kotlin).toContain(".setSubtitle(reason)");
+    expect(kotlin).toContain(".setAllowedAuthenticators(BIOMETRIC_STRONG)");
+    expect(kotlin).toContain("prompt.authenticate(info, BiometricPrompt.CryptoObject(signature))");
+    expect(kotlin).toContain('private const val ALGORITHM = "SHA256withECDSA"');
+    // Keys are named per app, so apps never share one.
+    expect(kotlin).toContain('private val prefix = "${activity.packageName}.farm.devicekey."');
+    for (const code of ["canceled", "unavailable", "locked_out", "no_key", "invalid_args"]) {
+      expect(kotlin).toContain(`"${code}"`);
+    }
+  });
+
+  it("never logs keys, data, or signatures", async () => {
+    const kotlin = await readFile(DEVICE_KEY, "utf8");
+    expect(kotlin).not.toMatch(/\bLog\.|println\(|printStackTrace/);
+    expect(kotlin).toContain("override val logsValues = false");
+    const bridge = (await generated(context()))[`${SHELL}/FarmBridge.kt`]!;
+    expect(bridge).toContain("val logged = plugin?.logsValues != false");
+    expect(bridge).toContain(
+      'val shown = if (logged) "$call($args) ok=$ok -> $value" else "$call(<not logged>) ok=$ok"',
+    );
   });
 });
