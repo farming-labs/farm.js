@@ -1,16 +1,41 @@
-import {
-  context,
-  createContextKey,
-  isSpanContextValid,
-  propagation,
-  SpanKind,
-  SpanStatusCode,
-  trace,
-  type Attributes,
-  type Context,
-  type Span,
-} from "@opentelemetry/api";
+import type { Attributes, Context, Span, SpanKind } from "@opentelemetry/api";
 import type { FarmEvent } from "./observability";
+
+type OtelApiModule = typeof import("@opentelemetry/api");
+
+interface SharedOtelState {
+  api?: OtelApiModule;
+  promise?: Promise<OtelApiModule>;
+  requestMethodContextKey?: ReturnType<OtelApiModule["createContextKey"]>;
+}
+
+const OTEL_SPAN_KIND_INTERNAL = 0 as SpanKind;
+const OTEL_SPAN_KIND_SERVER = 1 as SpanKind;
+const OTEL_SPAN_STATUS_ERROR = 2;
+
+const OTEL_RUNTIME = Symbol.for("@farm.js/core/otel-api/v1");
+const otelRuntime = ((globalThis as typeof globalThis & { [OTEL_RUNTIME]?: SharedOtelState })[
+  OTEL_RUNTIME
+] ??= {});
+
+function ensureOtelState(api: OtelApiModule): OtelApiModule {
+  otelRuntime.api = api;
+  otelRuntime.requestMethodContextKey ??= api.createContextKey("@farm.js/core/request-method");
+  return api;
+}
+
+function getLoadedOtelApi(): OtelApiModule | undefined {
+  return otelRuntime.api;
+}
+
+function loadOtelApi(): Promise<OtelApiModule> {
+  if (otelRuntime.api) return Promise.resolve(otelRuntime.api);
+  otelRuntime.promise ??= import("@opentelemetry/api").then(ensureOtelState, (error) => {
+    otelRuntime.promise = undefined;
+    throw error;
+  });
+  return otelRuntime.promise;
+}
 
 export const FARM_TRACER_NAME = "@farm.js/core";
 
@@ -88,7 +113,6 @@ const DEFAULT_IGNORED_PATHS = [
   "/__vite",
   "/.well-known/appspecific/",
 ];
-const FARM_REQUEST_METHOD_CONTEXT_KEY = createContextKey("@farm.js/core/request-method");
 
 const TRACING_RUNTIME = Symbol.for("@farm.js/core/tracing-runtime/v1");
 const runtime = globalThis as typeof globalThis & {
@@ -140,12 +164,14 @@ export function configureFarmTracing(
       attributes: { ...config.attributes },
       ignorePaths: [...config.ignorePaths],
     });
+    if (tracingState.enabled) void loadOtelApi();
     return;
   }
   Object.assign(
     tracingState,
     normalizeFarmTracingConfig(config as FarmTracingUserConfig | undefined),
   );
+  if (tracingState.enabled) void loadOtelApi();
 }
 
 function isResolvedFarmTracingConfig(
@@ -174,7 +200,10 @@ export function resetFarmTracing(): void {
 }
 
 export function getFarmTraceContext(): FarmTraceContext | undefined {
-  return getSpanTraceContext(trace.getSpan(context.active()));
+  if (!tracingState.enabled) return undefined;
+  const otel = getLoadedOtelApi();
+  if (!otel) return undefined;
+  return getSpanTraceContext(otel, otel.trace.getSpan(otel.context.active()));
 }
 
 export async function runWithFarmSpan<T>(
@@ -187,11 +216,12 @@ export async function runWithFarmSpan<T>(
     return await handler();
   }
 
-  const tracer = trace.getTracer(FARM_TRACER_NAME);
+  const otel = await loadOtelApi();
+  const tracer = otel.trace.getTracer(FARM_TRACER_NAME);
   return await tracer.startActiveSpan(
     name,
     {
-      kind: options.spanKind ?? SpanKind.INTERNAL,
+      kind: options.spanKind ?? OTEL_SPAN_KIND_INTERNAL,
       attributes: {
         ...tracingState.attributes,
         ...options.attributes,
@@ -233,7 +263,8 @@ export async function _runWithFarmRequestSpan<T>(
     }
   }
 
-  const extractedContext = propagation.extract(context.active(), request.headers, {
+  const otel = await loadOtelApi();
+  const extractedContext = otel.propagation.extract(otel.context.active(), request.headers, {
     keys(carrier) {
       return Array.from(carrier.keys());
     },
@@ -241,8 +272,11 @@ export async function _runWithFarmRequestSpan<T>(
       return carrier.get(key) ?? undefined;
     },
   });
-  const requestContext = extractedContext.setValue(FARM_REQUEST_METHOD_CONTEXT_KEY, request.method);
-  const tracer = trace.getTracer(FARM_TRACER_NAME);
+  const requestContext = extractedContext.setValue(
+    otelRuntime.requestMethodContextKey!,
+    request.method,
+  );
+  const tracer = otel.trace.getTracer(FARM_TRACER_NAME);
   const attributes: Attributes = {
     ...tracingState.attributes,
     "http.request.method": request.method,
@@ -254,7 +288,7 @@ export async function _runWithFarmRequestSpan<T>(
 
   return await tracer.startActiveSpan(
     `${request.method} ${url.pathname}`,
-    { kind: SpanKind.SERVER, attributes },
+    { kind: OTEL_SPAN_KIND_SERVER, attributes },
     requestContext,
     async (span) => {
       options.onStart?.();
@@ -277,14 +311,17 @@ export async function _runWithFarmRequestSpan<T>(
 
 export function recordFarmEventTrace(event: FarmEvent): FarmTraceContext | undefined {
   if (!tracingState.enabled) return undefined;
+  const otel = getLoadedOtelApi();
+  if (!otel) return undefined;
 
-  const activeContext = context.active();
-  const activeSpan = trace.getSpan(activeContext);
-  const traceContext = getSpanTraceContext(activeSpan);
+  const activeContext = otel.context.active();
+  const activeSpan = otel.trace.getSpan(activeContext);
+  const traceContext = getSpanTraceContext(otel, activeSpan);
   if (activeSpan && traceContext) {
     if (event.type === "route.matched") {
       const method =
-        (activeContext.getValue(FARM_REQUEST_METHOD_CONTEXT_KEY) as string | undefined) ?? "HTTP";
+        (activeContext.getValue(otelRuntime.requestMethodContextKey!) as string | undefined) ??
+        "HTTP";
       activeSpan.updateName(`${method} ${event.route}`);
       activeSpan.setAttribute("http.route", event.route);
       activeSpan.setAttribute("farm.route", event.route);
@@ -311,22 +348,23 @@ export function recordFarmEventTrace(event: FarmEvent): FarmTraceContext | undef
     }
   }
 
-  const completedTraceContext = recordCompletedEventSpan(event, activeContext);
+  const completedTraceContext = recordCompletedEventSpan(otel, event, activeContext);
   return traceContext ?? completedTraceContext;
 }
 
 function recordCompletedEventSpan(
+  otel: OtelApiModule,
   event: FarmEvent,
   parentContext: Context,
 ): FarmTraceContext | undefined {
   const descriptor = getCompletedSpanDescriptor(event);
   if (!descriptor || !tracingState.spans.has(descriptor.kind)) return undefined;
 
-  const tracer = trace.getTracer(FARM_TRACER_NAME);
+  const tracer = otel.trace.getTracer(FARM_TRACER_NAME);
   const span = tracer.startSpan(
     descriptor.name,
     {
-      kind: SpanKind.INTERNAL,
+      kind: OTEL_SPAN_KIND_INTERNAL,
       startTime: event.timestamp - descriptor.durationMs,
       attributes: {
         ...tracingState.attributes,
@@ -341,7 +379,7 @@ function recordCompletedEventSpan(
   if (status !== undefined) setResponseStatus(span, status);
   const error = getEventError(event);
   if (error !== undefined) recordSpanError(span, error);
-  const traceContext = getSpanTraceContext(span);
+  const traceContext = getSpanTraceContext(otel, span);
   span.end(event.timestamp);
   return traceContext;
 }
@@ -478,13 +516,13 @@ function recordSpanException(span: Span, error: unknown): Error {
 
 function recordSpanError(span: Span, error: unknown): void {
   const normalized = recordSpanException(span, error);
-  span.setStatus({ code: SpanStatusCode.ERROR, message: normalized.message });
+  span.setStatus({ code: OTEL_SPAN_STATUS_ERROR, message: normalized.message });
 }
 
 function setResponseStatus(span: Span, status: number): void {
   span.setAttribute("http.response.status_code", status);
   if (status >= 500) {
-    span.setStatus({ code: SpanStatusCode.ERROR });
+    span.setStatus({ code: OTEL_SPAN_STATUS_ERROR });
   }
 }
 
@@ -493,10 +531,13 @@ function resolveResultStatus<T>(result: T, options: FarmRequestSpanOptions): num
   return options.getStatusCode?.() ?? 200;
 }
 
-function getSpanTraceContext(span: Span | undefined): FarmTraceContext | undefined {
+function getSpanTraceContext(
+  otel: OtelApiModule,
+  span: Span | undefined,
+): FarmTraceContext | undefined {
   if (!span) return undefined;
   const spanContext = span.spanContext();
-  if (!isSpanContextValid(spanContext)) return undefined;
+  if (!otel.isSpanContextValid(spanContext)) return undefined;
   return {
     traceId: spanContext.traceId,
     spanId: spanContext.spanId,
