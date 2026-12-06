@@ -15,8 +15,11 @@ as on the web, because it is the web.
 The native navigator owns one stack per tab. Each screen is a native bar over one WebView, and
 pushes, modals, replaces, and the back gesture are native transitions, not web history. An in-app
 `Link` (or `navigateTo`, or a router `push`) is handed to the navigator, which opens the next screen,
-web or native, by its route. Back and forward inside a page, same-page hashes, and `refresh()` stay
-in the WebView. Links to other origins open in the system browser sheet.
+web or native, by its route. A link to a tab's path selects that tab and pops it to its root, which
+shows the link's URL, query included: `/talk?id=abc` on a `/talk` tab renders in place in the tab's
+page (a native tab root keeps the URL it opened at). Back and forward inside a page, same-page
+hashes, and `refresh()` stay in the WebView. Links to other origins open in the system browser
+sheet.
 
 The shell hooks in through [`delegateNavigation`](/docs/routing#navigation-delegates), a public core
 API, so a plain browser runs your router unchanged.

@@ -92,8 +92,12 @@ final class Navigator: NSObject, UITabBarControllerDelegate, UIAdaptivePresentat
         Navigator.log.info("visit \(url.path, privacy: .public) -> \(shown, privacy: .public) (rule \(rule.route ?? "fallback", privacy: .public))")
         if rule.presentation == "tab", let tab = rule.tab, tab < stacks.count {
             if modal != nil { dismissModal(refresh: false) }
-            selectTab(tab)
+            // The tab shows this URL, query included: a tab this visit opens starts at it, and one
+            // already open shows it in its root page.
+            let open = !stacks[tab].viewControllers.isEmpty
+            selectTab(tab, url: url)
             stacks[tab].popToRootViewController(animated: false)
+            if open { showInRoot(url, tab: tab) }
         } else if rule.presentation == "modal" {
             presentModal(url, rule: rule)
         } else if (replace || rule.presentation == "replace") && !rule.isNative && from.page != nil {
@@ -133,18 +137,20 @@ final class Navigator: NSObject, UITabBarControllerDelegate, UIAdaptivePresentat
 
     // MARK: Tabs
 
-    func selectTab(_ index: Int) {
-        ensureRoot(index)
+    /// `url`: the URL a visit to the tab's path asked for, which a tab opened now starts at.
+    func selectTab(_ index: Int, url: URL? = nil) {
+        ensureRoot(index, url: url)
         if let tabs, tabs.selectedIndex != index { tabs.selectedIndex = index }
     }
 
-    /// A tab's root screen is created the first time the tab is shown. It is a screen like any
-    /// other: its rule may be native or platform.
-    private func ensureRoot(_ index: Int) {
+    /// A tab's root screen is created the first time the tab is shown, at the tab's path or the
+    /// URL a visit to it asked for. It is a screen like any other: its rule may be native or
+    /// platform.
+    private func ensureRoot(_ index: Int, url visited: URL? = nil) {
         let stack = stacks[index]
         guard stack.viewControllers.isEmpty else { return }
         let path = rootPath(index)
-        let url = config.url(path)
+        let url = visited ?? config.url(path)
         let screen = makeScreen(isModal: false, rule: config.match(url), url: url)
         stack.setViewControllers([screen], animated: false)
         show(screen, url: url, label: "tab \(path)", onContent: { [weak self] in
@@ -157,6 +163,22 @@ final class Navigator: NSObject, UITabBarControllerDelegate, UIAdaptivePresentat
     func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
         if let index = stacks.firstIndex(where: { $0 === viewController }) { ensureRoot(index) }
         return true
+    }
+
+    /// A visit to an open tab's path, such as `/talk?id=abc`: its root page shows that URL. It
+    /// renders in place, as a replace does, or loads the URL while its document is still loading.
+    /// A native root keeps the URL it opened at.
+    private func showInRoot(_ url: URL, tab index: Int) {
+        guard let root = stacks[index].viewControllers.first as? ScreenViewController,
+              let page = root.page
+        else { return }
+        let shown = page.webView.url ?? page.lastURL
+        if shown?.path == url.path && shown?.query == url.query { return }
+        if page.routerReady {
+            root.render(url)
+        } else {
+            root.load(url)
+        }
     }
 
     // MARK: Push
