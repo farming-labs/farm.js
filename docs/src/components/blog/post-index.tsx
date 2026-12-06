@@ -143,7 +143,9 @@ function PostList({ posts }: { posts: readonly BlogPost[] }) {
         <li key={post.href}>
           <a href={post.href}>
             <div className="blog-post-meta">
-              <span className="blog-category">{post.category}</span>
+              <span className="blog-category" data-category={post.category}>
+                {post.category}
+              </span>
               <time dateTime={post.dateTime}>{post.date}</time>
             </div>
             <h3>{post.title}</h3>
