@@ -141,6 +141,21 @@ const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
   code: string,
 ) => (options: Record<string, unknown>) => Promise<{ default: ComponentType<any> }>;
 
+let reactJsxRuntimePromise: Promise<typeof import("react/jsx-runtime")> | undefined;
+let reactModulePromise: Promise<Pick<FarmMarkdownPageRenderer, "createElement">> | undefined;
+
+function getReactJsxRuntime() {
+  reactJsxRuntimePromise ??= import("react/jsx-runtime");
+  return reactJsxRuntimePromise;
+}
+
+function getReactModule() {
+  reactModulePromise ??= import("react") as Promise<
+    Pick<FarmMarkdownPageRenderer, "createElement">
+  >;
+  return reactModulePromise;
+}
+
 /** Runs compiled page code as `run` from @mdx-js/mdx does, without loading the compiler. */
 async function runFarmMarkdownPage(
   code: string,
@@ -149,7 +164,7 @@ async function runFarmMarkdownPage(
 ) {
   const { Fragment, jsx, jsxs } = renderer
     ? createFarmMarkdownJsxRuntime(renderer)
-    : await import("react/jsx-runtime");
+    : await getReactJsxRuntime();
   const evaluated = await new AsyncFunction(code)({
     Fragment,
     jsx,
@@ -290,7 +305,7 @@ export function createFarmMarkdownRouteModule(
   };
 
   async function FarmMarkdownPage(props: any) {
-    const { createElement } = input.renderer ?? (await import("react"));
+    const { createElement } = input.renderer ?? (await getReactModule());
     const [evaluated, components] = await Promise.all([loadContent(), loadComponents()]);
     const MDXContent = evaluated.default;
     return createElement(

@@ -1817,6 +1817,9 @@ export async function buildUniversal(
     markdownPrecompile = precompileFarmMarkdownPages(
       collectFarmPrerenderedMarkdownBodies(pageRoutes),
       farmCoreRoot,
+      {
+        cacheFile: path.join(root, distDir, "cache", "mdx-precompile.json"),
+      },
     );
     const routeSlots: UniversalRouteSlot[] = Array.from(
       routeManager.getRouteSlots().values(),
