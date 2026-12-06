@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createFarmTestHarness } from "@farm.js/core/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startMockOpenAI } from "./mock-openai";
 
@@ -69,13 +70,12 @@ describe("chat route", () => {
   it("answers 400 for a body that is not a chat run", async () => {
     const { POST } = await import("../src/app/api/chat/route");
     const modelCalls = mock.requests.length;
-    const response = await POST(
-      new Request("http://localhost/api/chat", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ messages: "not a list" }),
-      }),
-    );
+    // chatParamsFromRequest throws a 400 Response, which Farm.js sends as the route's answer.
+    const response = await createFarmTestHarness().endpoint(POST, {
+      path: "/api/chat",
+      method: "POST",
+      json: { messages: "not a list" },
+    });
     expect(response.status).toBe(400);
     expect(mock.requests.length).toBe(modelCalls);
   });
