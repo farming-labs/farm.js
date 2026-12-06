@@ -3255,10 +3255,13 @@ export function isFarmPackageClientBoundary(
   importerPath: string,
   specifier: string,
   root: string,
+  importerContent?: string | null,
 ): boolean {
   const imported = resolveImportedModule(importerPath, specifier, root);
   if (imported.local || !imported.path) return false;
-  return inspectPackageClientBoundary(imported.path, root).shouldHydrate;
+  const content = importerContent === undefined ? readIfExists(importerPath) : importerContent;
+  const importedExports = content ? (getStaticImportedExports(content).get(specifier) ?? null) : null;
+  return inspectPackageClientBoundary(imported.path, root, undefined, importedExports).shouldHydrate;
 }
 
 const CLIENT_PACKAGE_SCAN_EXTENSIONS = /\.(?:[cm]?[jt]sx?)$/;
@@ -3342,7 +3345,7 @@ function scanFarmPackageImports(
         if (!name) continue;
         if (!client) server.add(name);
         if (found.has(name)) continue;
-        if (client || isFarmPackageClientBoundary(file, name, root)) found.add(name);
+        if (client || isFarmPackageClientBoundary(file, name, root, content)) found.add(name);
       }
     }
   };
