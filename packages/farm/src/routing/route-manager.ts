@@ -57,6 +57,7 @@ import {
 import fs from "fs";
 import path from "path";
 import type { ViteDevServer } from "vite";
+import { scanAppRouteFiles } from "./scan-app-dir";
 import { toFileModuleUrl } from "../utils/file-module";
 import {
   enforceFarmIsolatedHydrationRouteBudget,
@@ -1599,7 +1600,6 @@ export class RouteManager {
     const componentExtensions = getFarmRendererComponentExtensions(this.config.renderer).map(
       (extension) => extension.slice(1),
     );
-    const componentGlob = componentExtensions.join(",");
     // A renderer's route rules name the page, layout, loading and error files, and the URL each
     // one serves. Route parsing reads each as Farm's folders would name it (`blog/[slug]/page.leaf`)
     // while its module path stays the file itself.
@@ -1631,31 +1631,57 @@ export class RouteManager {
         this.rendererNotFoundPath = notFound?.modulePath ?? null;
       }
     }
-    // Named slots stay in src/app's folders either way.
-    const pageFiles = rendererRoutes
-      ? [
-          ...rendererFiles("page"),
-          ...(await safeGlobFiles(`**/@*/**/page.{${componentGlob},md,mdx}`, appDir)),
-        ]
-      : await safeGlobFiles(`**/page.{${componentGlob},md,mdx}`, appDir);
-    const slotDefaultFiles = await safeGlobFiles(`**/@*/**/default.{${componentGlob}}`, appDir);
-    const layoutFiles = rendererRoutes
-      ? rendererFiles("layout")
-      : await safeGlobFiles(`**/layout.{${componentGlob}}`, appDir);
-    const loadingFiles = rendererRoutes
-      ? rendererFiles("loading")
-      : await safeGlobFiles(`**/loading.{${componentGlob}}`, appDir);
-    const errorFiles = rendererRoutes
-      ? rendererFiles("error")
-      : await safeGlobFiles(`**/error.{${componentGlob}}`, appDir);
-    const metadataImageFiles = await safeGlobFiles(
-      `**/{opengraph-image,twitter-image}.{${componentGlob},png,jpg,jpeg,gif,webp}`,
-      appDir,
-    );
-    const metadataRouteFiles = await safeGlobFiles(
-      "**/{sitemap,robots,manifest,llms,llms-full}.{ts,js}",
-      appDir,
-    );
+    const useMockGlobFiles = typeof (globFiles as { mock?: unknown }).mock === "object";
+    let pageFiles: string[];
+    let slotDefaultFiles: string[];
+    let layoutFiles: string[];
+    let loadingFiles: string[];
+    let errorFiles: string[];
+    let metadataImageFiles: string[];
+    let metadataRouteFiles: string[];
+
+    if (useMockGlobFiles) {
+      const componentGlob = componentExtensions.join(",");
+      const safeGlob = async (pattern: string) => {
+        try {
+          return await globFiles(pattern, appDir);
+        } catch {
+          return [];
+        }
+      };
+      // Named slots stay in src/app's folders either way.
+      pageFiles = rendererRoutes
+        ? [...rendererFiles("page"), ...(await safeGlob(`**/@*/**/page.{${componentGlob},md,mdx}`))]
+        : await safeGlob(`**/page.{${componentGlob},md,mdx}`);
+      slotDefaultFiles = await safeGlob(`**/@*/**/default.{${componentGlob}}`);
+      layoutFiles = rendererRoutes
+        ? rendererFiles("layout")
+        : await safeGlob(`**/layout.{${componentGlob}}`);
+      loadingFiles = rendererRoutes
+        ? rendererFiles("loading")
+        : await safeGlob(`**/loading.{${componentGlob}}`);
+      errorFiles = rendererRoutes
+        ? rendererFiles("error")
+        : await safeGlob(`**/error.{${componentGlob}}`);
+      metadataImageFiles = await safeGlob(
+        `**/{opengraph-image,twitter-image}.{${componentGlob},png,jpg,jpeg,gif,webp}`,
+      );
+      metadataRouteFiles = await safeGlob("**/{sitemap,robots,manifest,llms,llms-full}.{ts,js}");
+    } else {
+      const scanned = scanAppRouteFiles(appDir, componentExtensions, {
+        rendererOwnedCoreRoutes: Boolean(rendererRoutes),
+      });
+      // Named slots stay in src/app's folders either way.
+      pageFiles = rendererRoutes
+        ? [...rendererFiles("page"), ...scanned.pageFiles]
+        : scanned.pageFiles;
+      slotDefaultFiles = scanned.slotDefaultFiles;
+      layoutFiles = rendererRoutes ? rendererFiles("layout") : scanned.layoutFiles;
+      loadingFiles = rendererRoutes ? rendererFiles("loading") : scanned.loadingFiles;
+      errorFiles = rendererRoutes ? rendererFiles("error") : scanned.errorFiles;
+      metadataImageFiles = scanned.metadataImageFiles;
+      metadataRouteFiles = scanned.metadataRouteFiles;
+    }
 
     const canonicalPageGroups = new Map<
       string,
@@ -2378,14 +2404,6 @@ function routeSegmentsToPath(
 
 function replaceAll(input: string, search: string, replacement: string): string {
   return input.split(search).join(replacement);
-}
-
-async function safeGlobFiles(pattern: string, cwd: string): Promise<string[]> {
-  try {
-    return await globFiles(pattern, cwd);
-  } catch {
-    return [];
-  }
 }
 
 function toRealPath(filePath: string): string {

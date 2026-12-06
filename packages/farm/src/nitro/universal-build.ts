@@ -109,7 +109,14 @@ import {
 import type { Rollup, UserConfig as ViteUserConfig } from "vite";
 import os from "os";
 import path from "path";
-import { constants as fsConstants, existsSync, readFileSync, realpathSync, statSync } from "fs";
+import {
+  constants as fsConstants,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "fs";
 import { initSync as initModuleLexer, parse as lexModule } from "es-module-lexer";
 import { readRouteRenderingDirectiveFromFile, resolveRouteRenderingConfig } from "../ssg";
 import {
@@ -1647,21 +1654,20 @@ function farmServerRuntimePluginsMayHandlePath(
 export async function discoverMiddlewareRoutes(
   appDir: string | readonly string[],
 ): Promise<UniversalMiddlewareRoute[]> {
-  const fs = await import("fs/promises");
   const appDirs = Array.isArray(appDir) ? [...appDir] : [appDir as string];
   // Keyed by folder, not URL path: route groups share a URL path, and every
   // group's middleware has to run. A later layer still overrides the same folder.
   const routes = new Map<string, MiddlewareRouteLocation & UniversalMiddlewareRoute>();
 
-  async function walk(
+  function walk(
     dir: string,
     routePath: string,
     directory: string,
     discovered: Array<MiddlewareRouteLocation & UniversalMiddlewareRoute>,
-  ): Promise<void> {
+  ): void {
     let entries: import("fs").Dirent[];
     try {
-      entries = await fs.readdir(dir, { withFileTypes: true });
+      entries = readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -1684,7 +1690,7 @@ export async function discoverMiddlewareRoutes(
         continue;
       }
 
-      await walk(
+      walk(
         path.join(dir, entry.name),
         appendMiddlewareRoutePath(routePath, entry.name),
         appendMiddlewareDirectory(directory, entry.name),
@@ -1695,7 +1701,7 @@ export async function discoverMiddlewareRoutes(
 
   for (const sourceAppDir of appDirs) {
     const discovered: Array<MiddlewareRouteLocation & UniversalMiddlewareRoute> = [];
-    await walk(sourceAppDir, "/", "", discovered);
+    walk(sourceAppDir, "/", "", discovered);
     for (const route of discovered) {
       routes.set(route.directory, route);
     }
