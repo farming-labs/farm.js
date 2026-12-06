@@ -477,55 +477,47 @@ function toModulePath(file: string): string {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-/** Node's package lookup: the nearest node_modules/<name> at or above `from`. */
-function findInstalledPackageDir(name: string, from: string): string | null {
-  for (let dir = from; ; dir = path.dirname(dir)) {
-    const candidate = path.join(dir, "node_modules", name);
-    if (existsSync(path.join(candidate, "package.json"))) {
-      try {
-        return realpathSync(candidate);
-      } catch {
-        return null;
-      }
-    }
-    if (dir === path.dirname(dir)) return null;
-  }
+const FARM_SIDE_EFFECT_SKIP_PACKAGES = new Set([
+  "vite",
+  "nitro",
+  "nitropack",
+  "rolldown",
+  "esbuild",
+  "@vitejs/plugin-react",
+  "@tailwindcss/vite",
+  "sharp",
+  "fsevents",
+  "typescript",
+  "vitest",
+  "tsup",
+  "@prisma/client",
+]);
+
+function resolveRealpathFast(target: string): string {
+  return typeof realpathSync.native === "function"
+    ? realpathSync.native(target)
+    : realpathSync(target);
 }
 
-/** Directories of Farm's packages and every package they depend on, as installed for the app. */
-function collectFarmDependencyDirs(root: string): string[] {
-  const queue: Array<{ name: string; from: string }> = [];
-  const seen = new Set<string>();
-  const visit = (dir: string) => {
-    if (seen.has(dir)) return;
-    seen.add(dir);
-    let manifest: Record<string, Record<string, string> | undefined>;
-    try {
-      manifest = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
-    } catch {
-      return;
-    }
-    for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
-      for (const name of Object.keys(manifest[field] ?? {})) queue.push({ name, from: dir });
-    }
-  };
-
-  if (farmCoreRoot) visit(realpathSync(farmCoreRoot));
-  queue.push({ name: "@farm.js/core", from: root });
-  try {
-    const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
-    for (const field of ["dependencies", "devDependencies"]) {
-      for (const name of Object.keys(manifest[field] ?? {})) {
-        if (name.startsWith("@farm.js/")) queue.push({ name, from: root });
-      }
-    }
-  } catch {}
-
-  for (let next = queue.pop(); next; next = queue.pop()) {
-    const dir = findInstalledPackageDir(next.name, next.from);
-    if (dir) visit(dir);
+function extractBarePackageName(specifier: string): string | null {
+  if (
+    !specifier ||
+    specifier.startsWith(".") ||
+    specifier.startsWith("/") ||
+    specifier.startsWith("\0") ||
+    specifier.startsWith("node:") ||
+    specifier.startsWith("virtual:")
+  ) {
+    return null;
   }
-  return [...seen];
+  if (specifier.startsWith("@")) {
+    const firstSlash = specifier.indexOf("/");
+    if (firstSlash === -1) return null;
+    const secondSlash = specifier.indexOf("/", firstSlash + 1);
+    return secondSlash === -1 ? specifier : specifier.slice(0, secondSlash);
+  }
+  const slash = specifier.indexOf("/");
+  return slash === -1 ? specifier : specifier.slice(0, slash);
 }
 
 /**
@@ -538,28 +530,149 @@ function collectFarmDependencyDirs(root: string): string[] {
  *
  * `undefined` defers to the package: Rolldown reads its `sideEffects` field, and Rollup
  * keeps the module unless the resolved package marked it side-effect free.
+ *
+ * Discovery follows only bare imports actually resolved during the SSR build rather than
+ * crawling every transitive package in `node_modules` ahead of time.
  */
 function createFarmServerModuleSideEffects(root: string) {
   const installed = new Set<string>();
   const linked: string[] = [];
-  for (const dir of collectFarmDependencyDirs(root)) {
+  const seenDirs = new Set<string>();
+  const allowedPackageNames = new Set<string>(["@farm.js/core"]);
+  const resolvedLookups = new Set<string>();
+  const nodeModulesCache = new Map<string, boolean>();
+  const resolveCache = new Map<string, string | null>();
+
+  const hasNodeModules = (dir: string): boolean => {
+    let exists = nodeModulesCache.get(dir);
+    if (exists === undefined) {
+      exists = existsSync(path.join(dir, "node_modules"));
+      nodeModulesCache.set(dir, exists);
+    }
+    return exists;
+  };
+
+  const findInstalled = (name: string, from: string): string | null => {
+    const startKey = `${from}\0${name}`;
+    const cached = resolveCache.get(startKey);
+    if (cached !== undefined) return cached;
+
+    const trail: string[] = [];
+    let dir = from;
+    let found: string | null = null;
+    while (true) {
+      const key = `${dir}\0${name}`;
+      if (resolveCache.has(key)) {
+        found = resolveCache.get(key)!;
+        break;
+      }
+      trail.push(key);
+      if (hasNodeModules(dir)) {
+        const candidate = path.join(dir, "node_modules", name);
+        if (existsSync(path.join(candidate, "package.json"))) {
+          try {
+            found = resolveRealpathFast(candidate);
+          } catch {
+            found = null;
+          }
+          break;
+        }
+      }
+      const parent = path.dirname(dir);
+      if (dir === parent) break;
+      dir = parent;
+    }
+    for (const key of trail) resolveCache.set(key, found);
+    return found;
+  };
+
+  const registerDir = (dir: string) => {
+    if (seenDirs.has(dir)) return;
+    seenDirs.add(dir);
     const modulePath = toModulePath(dir);
     if (modulePath.includes("/node_modules/")) installed.add(modulePath);
     else linked.push(`${modulePath}/`);
-  }
 
-  return (id: string): false | undefined => {
-    const file = toModulePath(id.split("?")[0]);
+    let manifest: Record<string, Record<string, string> | undefined>;
+    try {
+      manifest = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
+    } catch {
+      return;
+    }
+    for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+      for (const name of Object.keys(manifest[field] ?? {})) {
+        if (!FARM_SIDE_EFFECT_SKIP_PACKAGES.has(name)) {
+          allowedPackageNames.add(name);
+        }
+      }
+    }
+  };
+
+  const resolveAllowedFrom = (pkgName: string, from: string) => {
+    const key = `${from}\0${pkgName}`;
+    if (resolvedLookups.has(key)) return;
+    resolvedLookups.add(key);
+    const dir = findInstalled(pkgName, from);
+    if (dir) registerDir(dir);
+  };
+
+  // Seed with Farm's own packages.
+  if (farmCoreRoot) {
+    try {
+      registerDir(resolveRealpathFast(farmCoreRoot));
+    } catch {}
+  }
+  resolveAllowedFrom("@farm.js/core", root);
+  try {
+    const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+    for (const field of ["dependencies", "devDependencies"]) {
+      for (const name of Object.keys(manifest[field] ?? {})) {
+        if (name.startsWith("@farm.js/")) {
+          allowedPackageNames.add(name);
+          resolveAllowedFrom(name, root);
+        }
+      }
+    }
+  } catch {}
+
+  const plugin = {
+    name: "farm-ssr-side-effect-tracker",
+    enforce: "pre" as const,
+    resolveId(source: string, importer?: string) {
+      const pkgName = extractBarePackageName(source);
+      if (!pkgName || !allowedPackageNames.has(pkgName)) return null;
+      const importerDir =
+        importer && importer.charCodeAt(0) !== 0 && !importer.startsWith("virtual:")
+          ? path.dirname(importer.split("?", 1)[0])
+          : root;
+      resolveAllowedFrom(pkgName, importerDir);
+      if (importerDir !== root) resolveAllowedFrom(pkgName, root);
+      return null;
+    },
+  };
+
+  const moduleSideEffects = (id: string): false | undefined => {
+    if (id.charCodeAt(0) === 0) return undefined;
+    const queryIndex = id.indexOf("?");
+    const file = toModulePath(queryIndex === -1 ? id : id.slice(0, queryIndex));
     const index = file.lastIndexOf("/node_modules/");
     if (index !== -1) {
       const start = index + "/node_modules/".length;
       const segments = file.slice(start).split("/");
-      const packageDir =
-        file.slice(0, start) + segments.slice(0, segments[0].startsWith("@") ? 2 : 1).join("/");
+      const pkgSegments = segments[0].startsWith("@") ? 2 : 1;
+      const pkgName = segments.slice(0, pkgSegments).join("/");
+      const packageDir = file.slice(0, start) + pkgName;
+      if (installed.has(packageDir)) return false;
+      if (!allowedPackageNames.has(pkgName)) return undefined;
+      resolveAllowedFrom(pkgName, root);
+      if (farmCoreRoot) resolveAllowedFrom(pkgName, farmCoreRoot);
       return installed.has(packageDir) ? false : undefined;
     }
+
     return linked.some((prefix) => file.startsWith(prefix)) ? false : undefined;
   };
+
+  return { moduleSideEffects, plugin };
 }
 
 const NODE_BUILTIN_MODULES = new Set([
@@ -7336,6 +7449,8 @@ async function buildSSRInMemory(
         "react-dom/server",
       ];
 
+  const ssrSideEffects = createFarmServerModuleSideEffects(root);
+
   try {
     const serverViteConfig: ViteUserConfig = {
       root,
@@ -7369,7 +7484,7 @@ async function buildSSRInMemory(
             /^node:/,
           ],
           treeshake: {
-            moduleSideEffects: createFarmServerModuleSideEffects(root),
+            moduleSideEffects: ssrSideEffects.moduleSideEffects,
           },
         },
       },
@@ -7437,6 +7552,7 @@ async function buildSSRInMemory(
         __FARM_PUBLIC_ENV__: JSON.stringify(config.env?.public || {}),
       },
       plugins: [
+        ssrSideEffects.plugin,
         createFarmThemeCssPlugin(config.theme, config.basePath),
         ...(tailwindVitePlugin ? [tailwindVitePlugin] : []),
         ...(rendererVitePlugins as any[]),
