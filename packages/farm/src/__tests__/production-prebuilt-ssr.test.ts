@@ -1709,6 +1709,108 @@ export default function Page() {
     }
   }, 120_000);
 
+  it("keeps the stylesheets a server-only page, its layout and server components import", async () => {
+    const root = await createProductionFixture("production-server-page-css");
+    try {
+      const app = path.join(root, "src", "app");
+      await fs.mkdir(path.join(app, "plain"), { recursive: true });
+      await fs.mkdir(path.join(root, "src", "components"), { recursive: true });
+      await fs.writeFile(path.join(app, "layout.css"), ".server-layout-rule { color: red; }\n");
+      await fs.writeFile(
+        path.join(app, "layout.tsx"),
+        `
+import "./layout.css";
+
+export default function RootLayout({ children }) {
+  return <html><body>{children}</body></html>;
+}
+`.trim(),
+      );
+      await fs.writeFile(
+        path.join(root, "src", "components", "badge.css"),
+        ".server-component-rule { color: green; }\n",
+      );
+      await fs.writeFile(
+        path.join(root, "src", "components", "badge.tsx"),
+        `
+import "./badge.css";
+
+export function Badge() {
+  return <span className="server-component-rule">badge</span>;
+}
+`.trim(),
+      );
+      await fs.writeFile(
+        path.join(app, "plain", "plain.css"),
+        ".server-page-rule { color: blue; }\n",
+      );
+      await fs.writeFile(
+        path.join(app, "plain", "plain.module.css"),
+        ".scoped { color: purple; }\n",
+      );
+      await fs.writeFile(
+        path.join(app, "plain", "page.tsx"),
+        `
+import "./plain.css";
+import styles from "./plain.module.css";
+import { Badge } from "../../components/badge";
+
+export default function Page() {
+  return <main className={"server-page-rule " + styles.scoped}><Badge /></main>;
+}
+`.trim(),
+      );
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          images: { provider: "none" },
+          telemetry: false,
+          generateBuildId: () => "production-server-page-css-test",
+        },
+        "production",
+      );
+
+      await build(config, { root, preset: "node-server" });
+
+      const stylesheet = await fs.readFile(
+        path.join(root, ".farm", "client", "farm-client.css"),
+        "utf8",
+      );
+      expect(stylesheet).toContain(".server-layout-rule");
+      expect(stylesheet).toContain(".server-page-rule");
+      expect(stylesheet).toContain(".server-component-rule");
+      // Nothing on the page hydrates, so no page module reaches the client bundle.
+      expect(await readAllClientJavaScript(root)).not.toContain("server-page-rule ");
+
+      await runProductionRequest(
+        path.join(root, ".farm", ".output", "server"),
+        async (response) => {
+          expect(response.status).toBe(200);
+          const html = await response.text();
+          // The page links the stylesheet's hashed copy, which holds its rules.
+          const href =
+            /<link rel="stylesheet" href="\/(assets\/farm-client-h[0-9a-f]+\.css)">/.exec(
+              html,
+            )?.[1];
+          expect(href).toBeTruthy();
+          const linked = await fs.readFile(
+            path.join(root, ".farm", ".output", "public", href!),
+            "utf8",
+          );
+          expect(linked).toContain(".server-page-rule");
+          // The CSS module's hashed class on the page is the one in the stylesheet.
+          const scoped = /class="server-page-rule ([^"]+)"/.exec(html)?.[1];
+          expect(scoped).toBeTruthy();
+          expect(linked).toContain(`.${scoped}`);
+        },
+        "/plain",
+      );
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("keeps a Tailwind CSS 4 app's stylesheet at Tailwind's browser floor unless the app sets a target", async () => {
     const roots: string[] = [];
     const buildStylesheet = async (vite?: Record<string, unknown>) => {
