@@ -17783,11 +17783,10 @@ async function postProcessVercelOutput(
   }
 
   // Brotli copies of the static scripts and stylesheets, which Vercel would otherwise compress
-  // itself at a lower quality. The routes serve the copies that exist. Quality 10 keeps about 95%
-  // of quality 11's saving on farmjs.dev's pages for a quarter of its build CPU (6.5 s against 25 s
-  // on one core for 324 files).
+  // itself at a lower quality. The routes serve the copies that exist. Quality 8 keeps the vast
+  // majority of max-quality savings at a small fraction of the build CPU.
   const brotliPaths = (
-    await writeFarmClientBrotliAssets(staticDir, 10).catch((error) => {
+    await writeFarmClientBrotliAssets(staticDir).catch((error) => {
       if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return [];
       throw error;
     })
