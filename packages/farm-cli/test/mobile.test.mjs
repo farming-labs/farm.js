@@ -284,7 +284,8 @@ export async function buildFarmNativeScreens(options) {
 
 export async function startFarmNativeDevServer(options) {
   await record(options, "native-dev.json");
-  return { reactNative, port: options.port, mainModule: ".farm/output/mobile/native/index", close: async () => {} };
+  const close = () => writeFile(path.join(options.root, "metro-closed.json"), "{}");
+  return { reactNative, port: options.port, mainModule: ".farm/output/mobile/native/index", close };
 }
 `;
 
@@ -842,6 +843,53 @@ async function checkMobileDev(child, root, port, os) {
   const client = await (await fetch(new URL(entry, `http://127.0.0.1:${port}`))).text();
   assert.match(client, /farm:mobile-shell/);
 }
+
+test("farm dev --mobile applies a config edit and keeps Metro running", async (t) => {
+  const root = await createApp(t, BUILD_CONFIG);
+  await writeFile(path.join(root, "src/app/layout.tsx"), LAYOUT);
+  await installFakeShell(root);
+  await installFakeNativeBuild(root);
+  const port = await freePort();
+  const child = spawn(
+    process.execPath,
+    [cliBin, "dev", "--mobile", "--root", root, "--port", String(port)],
+    {
+      env: { ...process.env, FARM_TELEMETRY_DISABLED: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  child.stderr.on("data", (chunk) => (output += chunk));
+  try {
+    await waitForFile(path.join(root, "run-result.json"), child, () => output);
+    await writeFile(
+      path.join(root, "farm.config.ts"),
+      BUILD_CONFIG.replace(
+        "telemetry: false,",
+        'telemetry: false,\n  redirects: async () => [{ source: "/old", destination: "/notes", permanent: false }],',
+      ),
+    );
+    let status;
+    for (let attempt = 0; attempt < 300 && status !== 307; attempt += 1) {
+      status = await fetch(`http://127.0.0.1:${port}/old`, { redirect: "manual" }).then(
+        (response) => response.status,
+        () => undefined,
+      );
+      if (status !== 307) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(status, 307, output);
+    assert.match(output, /Restarting the dev server/);
+    // Native screens keep loading from the same Metro.
+    await assert.rejects(stat(path.join(root, "metro-closed.json")));
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill("SIGKILL");
+      await exited;
+    }
+  }
+});
 
 test("farm config inspect --mobile --report prints the analyzer table and writes native-report.json", async (t) => {
   const root = await createApp(t, CONFIG);
