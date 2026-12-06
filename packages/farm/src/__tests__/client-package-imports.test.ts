@@ -1,13 +1,15 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   collectFarmClientPackageImports,
   collectFarmServerBundledPackageInfo,
   collectFarmServerBundledPackages,
   resolveFarmClientOptimizeDeps,
 } from "../utils/client-component";
+import { FarmSourceSnapshotStore } from "../utils/source-snapshot";
+import { farmServerOnlyEntriesPlugin } from "../vite";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -308,5 +310,43 @@ describe("client pre-bundling under React Server Components", () => {
       include: ["plain-kit"],
       exclude: ["font-kit"],
     });
+  });
+});
+
+describe("farmServerOnlyEntriesPlugin snapshot sharing", () => {
+  it("reuses the server-bundled package scan across client and SSR configs sharing a build snapshot", () => {
+    const root = project({
+      "node_modules/tweet-kit/package.json": '{"name":"tweet-kit","main":"dist/index.js"}',
+      "node_modules/tweet-kit/dist/index.js": 'import "./tweet.css";\nexport const Tweet = 1;\n',
+      "src/app/page.tsx": 'import { Tweet } from "tweet-kit";\nexport default () => Tweet;\n',
+    });
+    const sourceSnapshot = new FarmSourceSnapshotStore();
+    const clientPlugin = farmServerOnlyEntriesPlugin({ sourceSnapshot });
+    const ssrPlugin = farmServerOnlyEntriesPlugin({ sourceSnapshot });
+    const readdir = vi.spyOn(fs, "readdirSync");
+    try {
+      const invokeConfig = (plugin: ReturnType<typeof farmServerOnlyEntriesPlugin>) => {
+        const hook = plugin.config;
+        const fn = typeof hook === "function" ? hook : hook?.handler;
+        return fn?.call({} as never, { root }, { command: "build", mode: "production" });
+      };
+      const first = invokeConfig(clientPlugin) as { ssr?: { noExternal?: string[] } };
+      const firstWalkReads = readdir.mock.calls.filter(([dir]) =>
+        String(dir).startsWith(root),
+      ).length;
+      expect(firstWalkReads).toBeGreaterThan(0);
+      expect(first?.ssr?.noExternal).toContain("tweet-kit");
+
+      readdir.mockClear();
+      const second = invokeConfig(ssrPlugin) as { ssr?: { noExternal?: string[] } };
+      const secondWalkReads = readdir.mock.calls.filter(([dir]) =>
+        String(dir).startsWith(root),
+      ).length;
+      expect(secondWalkReads).toBe(0);
+      expect(second?.ssr?.noExternal).toContain("tweet-kit");
+    } finally {
+      readdir.mockRestore();
+      sourceSnapshot.clear();
+    }
   });
 });

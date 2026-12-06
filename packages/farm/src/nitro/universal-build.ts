@@ -2971,6 +2971,7 @@ async function buildClient(
             // A desktop app's client is the web target, and its `platform()` says "desktop".
             platform: platform === "web" && config.desktop ? "desktop" : platform,
             distDir: config.distDir || ".farm",
+            sourceSnapshot,
           }),
           farmNavigationPlugin(config.renderer),
           farmDocsClientConfigPlugin(
@@ -7701,7 +7702,7 @@ async function buildSSRInMemory(
             ]
           : []),
         { ...createReactProductionModePlugin(), enforce: "pre" as const },
-        farmServerOnlyEntriesPlugin({ distDir: config.distDir || ".farm" }),
+        farmServerOnlyEntriesPlugin({ distDir: config.distDir || ".farm", sourceSnapshot }),
         farmNavigationPlugin(config.renderer),
         farmIslandContainersPlugin(config),
         farmPlugin(
@@ -7712,7 +7713,7 @@ async function buildSSRInMemory(
           },
           pluginManager,
         ),
-        farmEnvironmentFunctionsPlugin(config),
+        farmEnvironmentFunctionsPlugin({ ...config, sourceSnapshot }),
         ...(hasRuntimeConfigModule
           ? [
               farmStripPlatformConfigPlugin(

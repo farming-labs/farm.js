@@ -17,6 +17,7 @@ import {
   resolveFarmServerComponentsMode,
 } from "./server-components-mode";
 import { getFarmClientReachableModules, hasUseClientDirective } from "./utils/client-component";
+import { type FarmSourceSnapshotStore, withFarmSourceSnapshotOf } from "./utils/source-snapshot";
 
 type EnvironmentFunctionKind = "createServerOnlyFn" | "createClientOnlyFn" | "createIsomorphicFn";
 
@@ -124,6 +125,8 @@ export interface FarmEnvironmentFunctionsPluginOptions {
   experimental?: { serverComponents?: unknown };
   /** The app's renderer: modules with its component extensions get the same transform. */
   renderer?: Pick<FarmRenderer, "componentExtensions"> | false;
+  /** @internal Build-scoped source snapshot shared with route planning and bundle transforms. */
+  sourceSnapshot?: FarmSourceSnapshotStore;
 }
 
 export function farmEnvironmentFunctionsPlugin(
@@ -172,12 +175,33 @@ export function farmEnvironmentFunctionsPlugin(
   const islandsMode =
     resolveFarmServerComponentsMode(readFarmServerComponentsConfig(options)) === "islands";
   let resolvedRoot: string | undefined;
+  let resolvedRootPrefix: string | undefined;
+  let cachedClientReachable: Set<string> | undefined;
+  const diskUseClientCache = new Map<string, boolean>();
   const getResolvedRoot = () => {
     if (resolvedRoot === undefined) {
       resolvedRoot = realpathSync(options.root ?? projectRoot);
+      resolvedRootPrefix = resolvedRoot.endsWith(path.sep)
+        ? resolvedRoot
+        : `${resolvedRoot}${path.sep}`;
     }
     return resolvedRoot;
   };
+  const isInsideResolvedRoot = (file: string, root: string) =>
+    file === root || file.startsWith(resolvedRootPrefix!);
+  const hasDiskUseClientDirective = (file: string): boolean => {
+    if (isBuild) {
+      const cached = diskUseClientCache.get(file);
+      if (cached !== undefined) return cached;
+    }
+    const value = existsSync(file) && hasUseClientDirective(readFileSync(file, "utf8"));
+    if (isBuild) diskUseClientCache.set(file, value);
+    return value;
+  };
+  const runWithBuildSnapshot = <T>(operation: () => T): T =>
+    isBuild && options.sourceSnapshot
+      ? withFarmSourceSnapshotOf(options.sourceSnapshot, operation)
+      : operation();
 
   return {
     name: "farm:environment-functions",
@@ -187,6 +211,9 @@ export function farmEnvironmentFunctionsPlugin(
       isBuild = config.command === "build";
       projectRoot = config.root;
       resolvedRoot = undefined;
+      resolvedRootPrefix = undefined;
+      cachedClientReachable = undefined;
+      diskUseClientCache.clear();
       farmApi = config.plugins.find((plugin) => plugin.name === "farm")?.api as
         | FarmProgrammaticRoutesPluginApi
         | undefined;
@@ -224,17 +251,32 @@ export function farmEnvironmentFunctionsPlugin(
       ) {
         this.error(routeSourceError(moduleFile(id)));
       }
-      if (environment === "server" && islandsMode && isApplicationScript(id)) {
+      if (
+        environment === "server" &&
+        islandsMode &&
+        isApplicationScript(id) &&
+        !hasUseClientDirective(code) &&
+        (code.includes("import") || code.includes("export"))
+      ) {
         const file = id.split("?", 1)[0]!;
+        const resolvedModuleFile = path.resolve(file);
         // Vite ids are real paths; a symlinked root must compare as one.
         const root = getResolvedRoot();
+        const insideRoot = isInsideResolvedRoot(resolvedModuleFile, root);
         // The whole app counts: a client module can live outside `srcDir`, and one a shared
         // workspace package holds is outside the root, so its own directive has to count too.
-        const clientCode =
-          hasUseClientDirective(code) ||
-          getFarmClientReachableModules(root, root).has(path.resolve(file)) ||
-          (existsSync(file) && hasUseClientDirective(readFileSync(file, "utf8")));
-        const reached = clientCode ? null : findFarmClientOnlyImport(code, file);
+        const reached = runWithBuildSnapshot(() => {
+          const clientReachable = isBuild
+            ? (cachedClientReachable ??= getFarmClientReachableModules(root, root))
+            : getFarmClientReachableModules(root, root);
+          if (clientReachable.has(resolvedModuleFile)) return null;
+          if (!insideRoot && hasDiskUseClientDirective(resolvedModuleFile)) return null;
+          const candidate = findFarmClientOnlyImport(code, file);
+          if (candidate && insideRoot && hasDiskUseClientDirective(resolvedModuleFile)) {
+            return null;
+          }
+          return candidate;
+        });
         if (reached) {
           const chain = reached.chain
             .map((step) => path.relative(root, step).replace(/\\/g, "/"))
@@ -705,7 +747,11 @@ function isEnvironmentFunctionKind(value: unknown): value is EnvironmentFunction
 }
 
 function containsEnvironmentFunction(code: string): boolean {
-  return Array.from(ENVIRONMENT_FUNCTIONS).some((name) => code.includes(name));
+  return (
+    code.includes("createServerOnlyFn") ||
+    code.includes("createClientOnlyFn") ||
+    code.includes("createIsomorphicFn")
+  );
 }
 
 function isTransformableModule(

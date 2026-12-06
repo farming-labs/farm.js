@@ -3014,7 +3014,7 @@ function scanFarmPackageImports(
       const content = readIfExists(file);
       if (!content) continue;
       const client = hasUseClientDirective(content);
-      for (const specifier of new Set(getImportSpecifiers(content))) {
+      for (const specifier of getImportSpecifiers(content)) {
         const name = bareSpecifierPackage(specifier);
         if (!name) continue;
         if (!client) server.add(name);
@@ -3058,7 +3058,7 @@ export function collectFarmServerBundledPackageInfo(directory: string): FarmServ
       if (!isScannedSourceFile(entry.name)) continue;
       const content = readIfExists(file);
       if (!content) continue;
-      for (const specifier of new Set(getImportSpecifiers(content))) {
+      for (const specifier of getImportSpecifiers(content)) {
         const name = bareSpecifierPackage(specifier);
         if (!name || checked.has(name)) continue;
         checked.add(name);
@@ -3141,7 +3141,9 @@ export function noteFarmClientReachableModuleChange(
  * code there.
  */
 export function getFarmClientReachableModules(directory: string, root: string): Set<string> {
-  const key = `${path.resolve(root)}\0${path.resolve(directory)}`;
+  const resolvedRoot = path.resolve(root);
+  const resolvedDirectory = path.resolve(directory);
+  const key = `${resolvedRoot}\0${resolvedDirectory}`;
   const cached = clientReachableModules.get(key);
   if (cached) return cached.modules;
   const reachable = new Set<string>();
@@ -3160,12 +3162,12 @@ export function getFarmClientReachableModules(directory: string, root: string): 
         if (!entry.name.startsWith(".") && !CLIENT_PACKAGE_SCAN_SKIP.has(entry.name)) walk(file);
       } else if (isScannedSourceFile(entry.name)) {
         const clientEntry = isClientEntrySource(readIfExists(file));
-        reads.set(path.resolve(file), { entry: clientEntry });
+        reads.set(file, { entry: clientEntry });
         if (clientEntry) queue.push(file);
       }
     }
   };
-  walk(directory);
+  walk(resolvedDirectory);
   while (queue.length > 0) {
     const file = path.resolve(queue.pop()!);
     if (reachable.has(file)) continue;

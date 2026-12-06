@@ -54,8 +54,11 @@ function packageNameOf(specifier: string): { name: string; subpath: string } | n
     return null;
   }
   const parts = specifier.split("/");
-  const name = specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!;
-  if (!name || (specifier.startsWith("@") && parts.length < 2)) return null;
+  if (specifier.startsWith("@") && (parts.length < 2 || parts[0]!.length <= 1 || !parts[1])) {
+    return null;
+  }
+  const name = specifier.startsWith("@") ? `${parts[0]}/${parts[1]}` : parts[0]!;
+  if (!name) return null;
   return { name, subpath: parts.slice(name.startsWith("@") ? 2 : 1).join("/") };
 }
 
@@ -63,7 +66,7 @@ const NODE_MODULES_SEGMENT = `${path.sep}node_modules${path.sep}`;
 const packageDirCache = new Map<string, string>();
 const resolveRelativeCache = new Map<string, string>();
 const packageManifestCache = new Map<string, Record<string, any>>();
-const serverEntryCache = new Map<string, string>();
+const serverEntryCache = new Map<string, string | null>();
 
 function findPackageDirectory(importer: string, name: string): string | null {
   const start = path.dirname(importer);
@@ -1081,7 +1084,7 @@ function resolveServerEntry(importer: string, specifier: string): string | null 
   const resolved =
     resolveFarmReactServerExport(importer, specifier) ??
     resolveFarmPackageDefaultEntry(importer, specifier, DEFAULT_CONDITIONS);
-  if (resolved !== null) serverEntryCache.set(key, resolved);
+  serverEntryCache.set(key, resolved);
   return resolved;
 }
 
