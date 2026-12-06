@@ -20,32 +20,42 @@ const MIN_COMPRESSED_BYTES = 1024;
  * Scripts and stylesheets only: top-quality brotli on every public file, prerendered pages
  * included, cost a docs app about 20 s of build CPU. A `.br` file the app ships in `public/` is
  * kept, as Nitro keeps one.
+ *
+ * `quality` lowers brotli's quality for a build that pays for its CPU time (Vercel).
+ *
+ * Returns the scripts and stylesheets that have a brotli copy, written now or already there. The
+ * Vercel output serves exactly those copies (createFarmVercelBrotliRoutes).
  */
-export async function writeFarmClientBrotliAssets(clientOutputDir: string): Promise<void> {
+export async function writeFarmClientBrotliAssets(
+  clientOutputDir: string,
+  quality: number = constants.BROTLI_MAX_QUALITY,
+): Promise<string[]> {
   const entries = await readdir(clientOutputDir, { recursive: true, withFileTypes: true });
   const files = new Set(
     entries
       .filter((entry) => entry.isFile())
       .map((entry) => path.join(entry.parentPath, entry.name)),
   );
-  const pending = [...files].filter(
-    (file) => SCRIPT_OR_STYLESHEET.test(file) && !files.has(`${file}.br`),
-  );
+  const scripts = [...files].filter((file) => SCRIPT_OR_STYLESHEET.test(file));
+  const compressed = scripts.filter((file) => files.has(`${file}.br`));
+  const pending = scripts.filter((file) => !files.has(`${file}.br`));
   const next = async (): Promise<void> => {
     const file = pending.pop();
     if (file === undefined) return;
     const source = await readFile(file);
     if (source.length >= MIN_COMPRESSED_BYTES) {
-      const compressed = await compress(source, {
+      const brotli = await compress(source, {
         params: {
           [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
-          [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY,
+          [constants.BROTLI_PARAM_QUALITY]: quality,
           [constants.BROTLI_PARAM_SIZE_HINT]: source.length,
         },
       });
-      await writeFile(`${file}.br`, compressed);
+      await writeFile(`${file}.br`, brotli);
+      compressed.push(file);
     }
     return next();
   };
   await Promise.all(Array.from({ length: availableParallelism() }, next));
+  return compressed.sort();
 }

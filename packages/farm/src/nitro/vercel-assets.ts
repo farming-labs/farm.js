@@ -91,6 +91,8 @@ export function buildFarmVercelRoutes(options: {
    * the built not-found page to every other path, in place of sending everything to the server.
    */
   notFoundRoutes?: FarmVercelRoute[];
+  /** Routes that serve a static file's brotli copy (createFarmVercelBrotliRoutes). */
+  brotliRoutes?: FarmVercelRoute[];
 }): FarmVercelRoute[] {
   const {
     presetRoutes,
@@ -99,6 +101,7 @@ export function buildFarmVercelRoutes(options: {
     canonicalSlashRoutes = [],
     markdownRoutes = [],
     notFoundRoutes,
+    brotliRoutes = [],
   } = options;
   const filesystemIndex = presetRoutes.findIndex((route) => route.handle === "filesystem");
   const sourceRoutes = filesystemIndex >= 0 ? presetRoutes.slice(0, filesystemIndex) : [];
@@ -114,6 +117,8 @@ export function buildFarmVercelRoutes(options: {
     ...preservedSourceRoutes,
     ...canonicalSlashRoutes,
     createFarmVercelImmutableAssetRoute(),
+    // After the immutable route, whose `continue` gives a copy the file's Cache-Control.
+    ...brotliRoutes,
     { handle: "filesystem" },
     ...runtimeRoutes,
     ...(notFoundRoutes ?? [
@@ -211,4 +216,39 @@ export function createFarmVercelMarkdownRoutes(publicPaths: readonly string[]): 
     has: [{ type: "header", key: "accept", value: FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN }],
     dest: "/__nitro",
   }));
+}
+
+const FARM_VERCEL_BROTLI_CONTENT_TYPES = [
+  { extension: /\.m?js$/, contentType: "application/javascript; charset=utf-8" },
+  { extension: /\.css$/, contentType: "text/css; charset=utf-8" },
+] as const;
+
+/**
+ * Routes that answer a browser accepting brotli with a static script's or stylesheet's `.br`
+ * copy, compressed at brotli's top quality during the build. Vercel otherwise compresses the
+ * file itself at a lower quality: farmjs.dev's stylesheet went out at 76 KB, its top-quality
+ * copy is 56 KB. A response that already has a `Content-Encoding` is sent as it is, and other
+ * browsers get the plain file, which Vercel compresses as before.
+ *
+ * `paths` are the URL paths of the files that have a copy, so a route never points at a missing
+ * file. Many files take several routes: Vercel limits the length of each.
+ */
+export function createFarmVercelBrotliRoutes(paths: readonly string[]): FarmVercelRoute[] {
+  return FARM_VERCEL_BROTLI_CONTENT_TYPES.flatMap(({ extension, contentType }) =>
+    groupFarmVercelRouteAlternatives(
+      paths.filter((pathname) => extension.test(pathname)),
+      escapeRegExp,
+    ).map((group) => ({
+      // The group captures the path for `dest`: `^(?:a|b)$` becomes `^(a|b)$`.
+      src: group.src.replace(/^\^\(\?:/, "^("),
+      has: [{ type: "header" as const, key: "accept-encoding", value: ".*br.*" }],
+      dest: "$1.br",
+      headers: {
+        "Content-Encoding": "br",
+        "Content-Type": contentType,
+        Vary: "Accept-Encoding",
+      },
+      caseSensitive: true,
+    })),
+  );
 }

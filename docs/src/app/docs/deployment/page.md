@@ -100,6 +100,15 @@ A page that middleware guards renders on request on every target. On Vercel, a m
 guards, so those pages prerender and the CDN serves them after the middleware lets a request
 through. See [Edge middleware on Vercel](/docs/middleware#edge-middleware-on-vercel).
 
+### Compressed scripts and stylesheets on Vercel
+
+Vercel compresses a static file itself when it serves it, at a lower brotli quality than a build can
+afford. A Vercel build writes a brotli copy (quality 10) of every client script and stylesheet of
+1 KB or more, and routes send it to a browser whose `Accept-Encoding` includes `br`. The response
+keeps the file's `Cache-Control` and gets `Vary: Accept-Encoding`. Any other browser gets the
+original file, which Vercel compresses as before. On farmjs.dev this cut a docs page's scripts and
+stylesheets from 423 KB to 351 KB. It needs no configuration.
+
 ### Static 404 page on Vercel
 
 By default every URL that isn't a static file reaches the server function on Vercel, so a
@@ -286,7 +295,7 @@ HOST=0.0.0.0 PORT=3000 pnpm start
 
 For a VPS, run the same start command behind nginx, Caddy, systemd, or a process manager such as PM2. Environment variables should be provided by the host at runtime, not committed into the bundle.
 
-The Node server sends static files itself, compressed when the app is built. Every public file of 1 KB or more that compresses well (scripts, stylesheets, HTML, JSON, SVG) gets a gzip copy. Client scripts and stylesheets also get a brotli copy at brotli's top quality, about 12% smaller than gzip for the [payload benchmark](https://github.com/farming-labs/farm.js/tree/main/benchmarks/server-components-payload)'s scripts. The server picks a copy from the browser's `Accept-Encoding`. A `.gz` or `.br` file the app ships in `public/` beside its original is kept. The other targets leave static compression to the platform's CDN. A build with the `rsc` server components engine gets the gzip copies but no brotli copies yet.
+The Node server sends static files itself, compressed when the app is built. Every public file of 1 KB or more that compresses well (scripts, stylesheets, HTML, JSON, SVG) gets a gzip copy. Client scripts and stylesheets also get a brotli copy at brotli's top quality, about 12% smaller than gzip for the [payload benchmark](https://github.com/farming-labs/farm.js/tree/main/benchmarks/server-components-payload)'s scripts. The server picks a copy from the browser's `Accept-Encoding`. A `.gz` or `.br` file the app ships in `public/` beside its original is kept. A Vercel build writes brotli copies of its scripts and stylesheets too, which Vercel serves in place of its own compression (see [Compressed scripts and stylesheets on Vercel](#compressed-scripts-and-stylesheets-on-vercel)). The other targets leave static compression to the platform's CDN. A build with the `rsc` server components engine gets the gzip copies but no brotli copies yet.
 
 The server sets `NODE_ENV=production` when the environment leaves it unset, as `next start` does, so packages that read it at runtime agree with the browser bundle. A value the host sets wins.
 

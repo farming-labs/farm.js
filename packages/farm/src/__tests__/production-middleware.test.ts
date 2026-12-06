@@ -13,6 +13,7 @@ import {
   createMiddlewareProductionFixture,
 } from "./fixtures/middleware-production-fixture";
 import { createFarmVercelImmutableAssetRoute } from "../nitro/vercel-assets";
+import { brotliDecompressSync } from "node:zlib";
 
 async function readJavaScriptOutput(dir: string): Promise<string> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -78,9 +79,31 @@ describe("production middleware runtime", () => {
         (route: { handle?: string }) => route.handle === "filesystem",
       );
       expect(filesystemIndex).toBeGreaterThan(0);
-      expect(vercelOutputConfig.routes[filesystemIndex - 1]).toEqual(
-        createFarmVercelImmutableAssetRoute(),
+      // Between them, the routes that serve the brotli copies of the static scripts and
+      // stylesheets. Each file they match has a copy that decodes to the file.
+      const immutableIndex = vercelOutputConfig.routes.findIndex(
+        (route: unknown) =>
+          JSON.stringify(route) === JSON.stringify(createFarmVercelImmutableAssetRoute()),
       );
+      const brotliRoutes = vercelOutputConfig.routes.slice(immutableIndex + 1, filesystemIndex);
+      expect(immutableIndex).toBeGreaterThan(-1);
+      expect(brotliRoutes.length).toBeGreaterThan(0);
+      const staticDir = path.join(root, ".vercel", "output", "static");
+      const staticFiles = (await fs.readdir(staticDir, { recursive: true })).map(
+        (file) => `/${String(file).split(path.sep).join("/")}`,
+      );
+      const served = staticFiles.filter((file) =>
+        brotliRoutes.some((route: { src: string }) => new RegExp(route.src).test(file)),
+      );
+      expect(served.some((file) => file.endsWith(".js"))).toBe(true);
+      for (const route of brotliRoutes) {
+        expect(route).toMatchObject({ dest: "$1.br", headers: { "Content-Encoding": "br" } });
+      }
+      for (const file of served) {
+        const source = await fs.readFile(path.join(staticDir, file));
+        const copy = await fs.readFile(path.join(staticDir, `${file}.br`));
+        expect(brotliDecompressSync(copy).equals(source), file).toBe(true);
+      }
       expect(vercelOutputConfig.routes[filesystemIndex]).toEqual({ handle: "filesystem" });
       // public/llms.txt ships as a static file, which the filesystem phase serves before
       // the function's generated agent.llmsTxt index.
@@ -93,7 +116,7 @@ describe("production middleware runtime", () => {
       // At least one preset source route (a redirect or header route) is
       // preserved ahead of the immutable route; the old wholesale rebuild
       // dropped every one of them on Vercel.
-      const preservedSourceRoutes = vercelOutputConfig.routes.slice(0, filesystemIndex - 1);
+      const preservedSourceRoutes = vercelOutputConfig.routes.slice(0, immutableIndex);
       expect(preservedSourceRoutes.length).toBeGreaterThan(0);
       expect(preservedSourceRoutes).toContainEqual(
         expect.objectContaining({

@@ -106,11 +106,22 @@ async function cloudflare() {
   };
 }
 
-// A route's `src` matches the whole path, case-insensitively unless it says otherwise.
-function routeMatches(route, pathname) {
-  if (!route.src) return false;
+// A route's `src` matches the whole path, case-insensitively unless it says otherwise, and each
+// of its `has` header conditions holds. Returns the match, for `dest` to read its captures.
+function routeMatches(route, pathname, request) {
+  if (!route.src) return null;
   const source = route.src.replace(/^\^/, "").replace(/\$$/, "");
-  return new RegExp(`^(?:${source})$`, route.caseSensitive ? "" : "i").test(pathname);
+  const match = new RegExp(`^(?:${source})$`, route.caseSensitive ? "" : "i").exec(pathname);
+  if (!match) return null;
+  for (const condition of route.has ?? []) {
+    if (condition.type !== "header") return null;
+    const value = request?.headers.get(condition.key);
+    if (value === null || value === undefined) return null;
+    if (condition.value !== undefined && !new RegExp(`^(?:${condition.value})$`).test(value)) {
+      return null;
+    }
+  }
+  return match;
 }
 
 // The file Vercel serves for a path: the file itself, or a directory's index.html.
@@ -140,11 +151,16 @@ async function vercel() {
   const handler = (await import(pathToFileURL(functionEntry).href)).default;
 
   return async (request) => {
-    const { pathname } = new URL(request.url);
+    let { pathname } = new URL(request.url);
     const headers = [];
     for (const route of beforeFilesystem) {
-      if (route.headers && routeMatches(route, pathname)) {
-        headers.push(...Object.entries(route.headers));
+      const match = routeMatches(route, pathname, request);
+      if (!match) continue;
+      if (route.headers) headers.push(...Object.entries(route.headers));
+      // A rewrite, such as a brotli copy's route: later routes see the destination path.
+      if (route.dest) {
+        pathname = route.dest.replace(/\$(\d+)/g, (_, index) => match[Number(index)] ?? "");
+        if (!route.continue) break;
       }
     }
     let response;
