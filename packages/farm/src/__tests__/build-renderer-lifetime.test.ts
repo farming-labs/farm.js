@@ -38,13 +38,17 @@ vi.mock("../renderer", async (importOriginal) => {
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const created: string[] = [];
-async function fixture() {
+async function fixture(options?: { triggerDiscovery?: boolean }) {
   const root = await fs.mkdtemp(path.join(packageRoot, ".tmp-renderer-lifetime-"));
   created.push(root);
   await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
   await fs.symlink(packageRoot, path.join(root, "node_modules", "@farm.js", "core"), "junction");
   await fs.mkdir(path.join(root, "src", "app"), { recursive: true });
   await fs.writeFile(path.join(root, "package.json"), '{"type":"module"}');
+  if (options?.triggerDiscovery !== false) {
+    // Programmatic route files are evaluated during discovery, booting the lazy discovery server.
+    await fs.writeFile(path.join(root, "src", "routes.ts"), "export default {};\n");
+  }
   await fs.writeFile(
     path.join(root, "src", "app", "page.tsx"),
     `export default function Page() { return <main>lifetime</main>; }`,
@@ -82,6 +86,27 @@ describe("renderer production build lifetime", () => {
     expect(closed).toBe(true);
     expect(observed.calls).toHaveLength(3);
     expect(observed.calls.map((call) => call.ssr).sort()).toEqual([false, true, true]);
+    expect(new Set(observed.calls.map((call) => call.signal)).size).toBe(1);
+    expect(observed.calls[0]!.signal!.aborted).toBe(true);
+  }, 300000);
+
+  it("skips the discovery graph for static route configs while still disposing the build lifetime", async () => {
+    const { root, config } = await fixture({ triggerDiscovery: false });
+    const productionVite = await loadFarmProductionVite();
+    let createServerCalls = 0;
+    await build(config, {
+      root,
+      productionVite: {
+        ...productionVite,
+        async createServer(options) {
+          createServerCalls++;
+          return productionVite.createServer(options);
+        },
+      },
+    });
+    expect(createServerCalls).toBe(0);
+    expect(observed.calls).toHaveLength(2);
+    expect(observed.calls.map((call) => call.ssr).sort()).toEqual([false, true]);
     expect(new Set(observed.calls.map((call) => call.signal)).size).toBe(1);
     expect(observed.calls[0]!.signal!.aborted).toBe(true);
   }, 300000);

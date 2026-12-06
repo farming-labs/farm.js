@@ -1781,16 +1781,6 @@ export async function buildUniversal(
   let markdownPrecompile: FarmMarkdownPrecompile | undefined;
 
   try {
-    const routeRuntimeManifestPromise = options.routeRuntimeManifest
-      ? Promise.resolve(options.routeRuntimeManifest)
-      : createFarmRouteRuntimeManifest({
-          config,
-          routeManager,
-          apiRouteManager,
-          root,
-        });
-    const routeRuntimeManifestResultPromise = Promise.allSettled([routeRuntimeManifestPromise]);
-
     // Get page routes first (needed for both client and SSR builds)
     const pageRoutes: UniversalPageRoute[] = [];
     const searchPreserveRoutes = new Map(
@@ -1801,19 +1791,34 @@ export async function buildUniversal(
         entry.markdownSourcePath ||
         (isFarmMarkdownPageFile(entry.modulePath) ? entry.modulePath : undefined);
       const searchPreserve = searchPreserveRoutes.get(entry.pattern);
+      const markdownSource = markdownSourcePath
+        ? readFileSync(markdownSourcePath, "utf8")
+        : undefined;
+      if (markdownSource !== undefined) {
+        routeManager.seedRouteConfigSource(entry.modulePath, markdownSource);
+      }
       pageRoutes.push({
         pattern,
         ...(entry.directory ? { directory: entry.directory } : {}),
         modulePath: entry.modulePath,
         ...(searchPreserve ? { searchPreserve } : {}),
-        ...(markdownSourcePath
+        ...(markdownSourcePath && markdownSource !== undefined
           ? {
-              source: readFileSync(markdownSourcePath, "utf8"),
+              source: markdownSource,
               markdownSourcePath,
             }
           : {}),
       });
     }
+    const routeRuntimeManifestPromise = options.routeRuntimeManifest
+      ? Promise.resolve(options.routeRuntimeManifest)
+      : createFarmRouteRuntimeManifest({
+          config,
+          routeManager,
+          apiRouteManager,
+          root,
+        });
+    const routeRuntimeManifestResultPromise = Promise.allSettled([routeRuntimeManifestPromise]);
     markdownPrecompile = precompileFarmMarkdownPages(
       collectFarmPrerenderedMarkdownBodies(pageRoutes),
       farmCoreRoot,

@@ -4,7 +4,7 @@ import {
   resolveFarmServerComponentsMode,
 } from "../server-components-mode";
 import { getFarmServerTreeLayoutPatterns } from "./layout-selector";
-import { loadFarmDevModule } from "../dev-module";
+import { getLoadedFarmDevModuleServer, loadFarmDevModule } from "../dev-module";
 import type {
   FarmConfig,
   ParsedRoute,
@@ -93,8 +93,13 @@ import {
   normalizeFarmRouteRuntimeConfig,
   resolveFarmRouteRuleRuntimeConfig,
   resolveFarmRouteRuntimeConfig,
+  type FarmRouteRuntimeConfig,
   type ResolvedFarmRouteRuntimeConfig,
 } from "../route-runtime";
+import {
+  extractStaticRouteModuleConfig,
+  type StaticRouteModuleConfigResult,
+} from "./static-route-config";
 import {
   localizeFarmHref,
   localizeFarmPathname,
@@ -372,6 +377,11 @@ export class RouteManager {
   private sourceSnapshot?: FarmSourceSnapshotStore;
   // Source files edited since the last plan; null when the next plan must recompute every module.
   private editedSources: Set<string> | null = null;
+  // Production builds can extract literal route config exports directly from source without
+  // booting Vite's module runner for every route and layout.
+  private staticRouteConfigExtraction = false;
+  private staticRouteConfigCache = new Map<string, StaticRouteModuleConfigResult>();
+  private routeConfigSourceCache = new Map<string, string | undefined>();
 
   constructor(config: FarmRendererResolvedConfig, viteServer?: ViteDevServer) {
     this.config = config;
@@ -641,8 +651,97 @@ export class RouteManager {
     return routeEntry ? this.findMatchingLayouts(splitRoutePath(pattern), routeEntry) : [];
   }
 
+  /**
+   * @internal Allow production builds to extract literal route config exports statically from
+   * source files instead of booting the Vite module runner for every page and layout.
+   */
+  enableStaticRouteConfigExtraction(): void {
+    this.staticRouteConfigExtraction = true;
+  }
+
+  /** @internal Seed a pre-read route module source so config/SSG inspection avoids re-reading it. */
+  seedRouteConfigSource(modulePath: string, source: string): void {
+    if (this.staticRouteConfigExtraction) {
+      this.routeConfigSourceCache.set(modulePath, source);
+    }
+  }
+
+  /** @internal Read a route module's source, reusing the build's snapshot and config cache. */
+  async readRouteSourceForConfig(modulePath: string): Promise<string | undefined> {
+    if (
+      modulePath.includes("?") ||
+      this.programmaticPages.has(modulePath) ||
+      this.programmaticLayouts.has(modulePath)
+    ) {
+      return undefined;
+    }
+
+    if (this.staticRouteConfigExtraction && this.routeConfigSourceCache.has(modulePath)) {
+      return this.routeConfigSourceCache.get(modulePath);
+    }
+
+    const resolvedPath = path.resolve(modulePath);
+    const snapshotSource = this.sourceSnapshot?.peekSource(resolvedPath);
+    if (snapshotSource !== undefined) {
+      if (this.staticRouteConfigExtraction) {
+        this.routeConfigSourceCache.set(modulePath, snapshotSource);
+      }
+      return snapshotSource;
+    }
+
+    const source = await fs.promises.readFile(modulePath, "utf8").catch(() => undefined);
+    if (this.staticRouteConfigExtraction) {
+      this.routeConfigSourceCache.set(modulePath, source);
+    }
+    return source;
+  }
+
+  /**
+   * @internal Load a route or layout module's config exports, extracting literal exports
+   * statically in production builds when provably equivalent and falling back to Vite evaluation
+   * for dynamic configs or `getStaticPaths`/`generateStaticParams`.
+   */
+  async loadRouteConfigModule(
+    modulePath: string,
+    options?: { kind?: "page" | "layout"; needStaticPaths?: boolean },
+  ): Promise<{ module: RouteModule; source?: string }> {
+    const kind = options?.kind ?? "page";
+    if (
+      this.staticRouteConfigExtraction &&
+      !this.programmaticPages.has(modulePath) &&
+      !this.programmaticLayouts.has(modulePath)
+    ) {
+      const source = await this.readRouteSourceForConfig(modulePath);
+      if (source !== undefined) {
+        let extracted = this.staticRouteConfigCache.get(modulePath);
+        if (!extracted) {
+          extracted = extractStaticRouteModuleConfig(modulePath, source);
+          this.staticRouteConfigCache.set(modulePath, extracted);
+        }
+        if (
+          extracted.status === "resolved" &&
+          !(options?.needStaticPaths && extracted.hasStaticPathsExport)
+        ) {
+          return { module: extracted.config as RouteModule, source };
+        }
+      }
+    }
+
+    const loaded =
+      kind === "layout"
+        ? ((await this.loadLayoutModule(modulePath)) as unknown as RouteModule)
+        : await this.loadRouteModule(modulePath);
+    return { module: loaded };
+  }
+
   /** Resolve route rules, inherited layouts, and the page export in precedence order. */
-  async resolveRouteRuntimeConfig(pattern: string): Promise<ResolvedFarmRouteRuntimeConfig> {
+  async resolveRouteRuntimeConfig(
+    pattern: string,
+    options?: {
+      routeModule?: RouteModule;
+      layoutConfigCache?: Map<string, FarmRouteRuntimeConfig>;
+    },
+  ): Promise<ResolvedFarmRouteRuntimeConfig> {
     const routeEntry = this.routes.get(pattern);
     if (!routeEntry) {
       throw new Error(`Cannot resolve runtime configuration for unknown route "${pattern}"`);
@@ -650,19 +749,25 @@ export class RouteManager {
 
     const inherited = resolveFarmRouteRuleRuntimeConfig(pattern, this.config.routeRules);
     const layouts = this.findMatchingLayouts(splitRoutePath(pattern), routeEntry);
-    const layoutConfigs = [];
+    const layoutConfigs: FarmRouteRuntimeConfig[] = [];
 
     for (const layout of layouts) {
-      const layoutModule = await this.loadLayoutModule(layout.modulePath);
-      layoutConfigs.push(
-        normalizeFarmRouteRuntimeConfig(
+      let normalizedLayoutConfig = options?.layoutConfigCache?.get(layout.modulePath);
+      if (!normalizedLayoutConfig) {
+        const { module: layoutModule } = await this.loadRouteConfigModule(layout.modulePath, {
+          kind: "layout",
+        });
+        normalizedLayoutConfig = normalizeFarmRouteRuntimeConfig(
           getFarmRouteRuntimeConfig(layoutModule),
           `Layout "${layout.pattern}"`,
-        ),
-      );
+        );
+        options?.layoutConfigCache?.set(layout.modulePath, normalizedLayoutConfig);
+      }
+      layoutConfigs.push(normalizedLayoutConfig);
     }
 
-    const routeModule = await this.loadRouteModule(routeEntry.modulePath);
+    const routeModule =
+      options?.routeModule ?? (await this.loadRouteConfigModule(routeEntry.modulePath)).module;
     const routeConfig = normalizeFarmRouteRuntimeConfig(
       getFarmRouteRuntimeConfig(routeModule),
       `Route "${pattern}"`,
@@ -980,6 +1085,8 @@ export class RouteManager {
     this.planGroupSources = new WeakMap();
     this.linkedPackages.clear();
     this.linkedSources.clear();
+    this.staticRouteConfigCache.clear();
+    this.routeConfigSourceCache.clear();
   }
 
   /**
@@ -1501,6 +1608,8 @@ export class RouteManager {
    */
   invalidateClientManifest(): void {
     this.clientManifestCache = undefined;
+    this.staticRouteConfigCache.clear();
+    this.routeConfigSourceCache.clear();
   }
 
   /**
@@ -1880,7 +1989,9 @@ export class RouteManager {
       loadModule: (filePath) => this.loadProgrammaticRoutesModule(filePath),
     });
 
-    const graph = this.viteServer ? createEvaluatedRouteGraph(this.viteServer) : undefined;
+    if (manifests.length === 0) return;
+    const loadedViteServer = getLoadedFarmDevModuleServer(this.viteServer);
+    const graph = loadedViteServer ? createEvaluatedRouteGraph(loadedViteServer) : undefined;
     for (const { filePath, manifest } of manifests) {
       if (graph) {
         clientRoutes.push(
@@ -2179,13 +2290,25 @@ export class RouteManager {
 
     const i18n = this.getI18nConfig();
     const docsAdapterRoutes = this.getDocsAdapterRoutes();
-    const result = await collectSSGPages(routes, (filePath) => this.loadRouteModule(filePath), {
-      suggestStaticRendering: shouldSuggestStaticRenderingForI18n(i18n),
-      ...(docsAdapterRoutes ? { docsAdapterRoutes } : {}),
-      // A localized URL's render depends on the locale the request resolves, so i18n apps keep
-      // every page that asks for nothing on the server.
-      ...(options.staticCandidates && !i18n ? { staticCandidates: true } : {}),
-    });
+    const result = await collectSSGPages(
+      routes,
+      async (filePath, route) =>
+        (
+          await this.loadRouteConfigModule(filePath, {
+            needStaticPaths: route.isDynamic,
+          })
+        ).module,
+      {
+        suggestStaticRendering: shouldSuggestStaticRenderingForI18n(i18n),
+        ...(docsAdapterRoutes ? { docsAdapterRoutes } : {}),
+        // A localized URL's render depends on the locale the request resolves, so i18n apps keep
+        // every page that asks for nothing on the server.
+        ...(options.staticCandidates && !i18n ? { staticCandidates: true } : {}),
+        ...(this.staticRouteConfigExtraction
+          ? { readSource: (filePath) => this.readRouteSourceForConfig(filePath) }
+          : {}),
+      },
+    );
     if (!i18n) {
       return result;
     }

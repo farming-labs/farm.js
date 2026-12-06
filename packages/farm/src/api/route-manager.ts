@@ -52,6 +52,8 @@ export interface APIRouteManagerOptions {
   basePath?: string;
   /** Runs a plugin's call to an app endpoint through the app's request pipeline. */
   dispatch?: PluginAPIDispatch;
+  /** Whether Vite loaded the Polyroute plugin (avoids probing a lazy build server). */
+  polyroute?: boolean;
 }
 
 export interface APIRouteHandlerOptions {
@@ -83,6 +85,7 @@ export class APIRouteManager {
   private bodySizeLimit?: number;
   private basePath?: string;
   private dispatch?: PluginAPIDispatch;
+  private polyroute?: boolean;
   private discovery: Promise<void> = Promise.resolve();
 
   constructor(
@@ -98,6 +101,7 @@ export class APIRouteManager {
     this.bodySizeLimit = options.bodySizeLimit;
     this.basePath = options.basePath;
     this.dispatch = options.dispatch;
+    this.polyroute = options.polyroute;
   }
 
   /** Every file the current handlers were loaded from: route files and root routes files. */
@@ -128,6 +132,7 @@ export class APIRouteManager {
           bodySizeLimit: this.bodySizeLimit,
           basePath: this.basePath,
           dispatch: this.dispatch,
+          polyroute: this.polyroute,
         });
         await next.discoverInto();
         this.routes = next.routes;
@@ -175,7 +180,7 @@ export class APIRouteManager {
    */
   private findRouteFiles(
     dir: string,
-    polyroute = hasPolyroutePlugin(this.viteServer?.config?.plugins),
+    polyroute = this.polyroute ?? hasPolyroutePlugin(this.viteServer?.config?.plugins),
   ): string[] {
     const files: string[] = [];
 
