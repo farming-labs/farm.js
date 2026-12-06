@@ -11,8 +11,8 @@ export async function startDevServer(
   host?: string | boolean,
   /**
    * Start a new server on the same port when farm.config.ts changes, so the edit applies, and
-   * hand it to `onRestart`. Only the web `farm dev` opts in: `--mobile` owns the server it
-   * receives (Metro's cleanup wraps it), so a replacement would escape that ownership.
+   * hand it to `onRestart`. A caller that wraps the server's `close` (as `--mobile` does to stop
+   * Metro) wraps each new one too, and skips its own cleanup while `__farmRestarting` is set.
    */
   restart?: {
     onRestart(

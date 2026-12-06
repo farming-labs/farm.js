@@ -78,10 +78,10 @@ config fails to load, the running server keeps the previous config and logs the 
 the next save tries again. An edit to the app root's `.env`, `.env.local`, `.env.development`,
 or `.env.development.local` restarts the server too, so the config, its `env` parsers, and server
 code see the new values; a variable set in the shell still wins over the file. Apps with
-`serverComponents` restart the same way. With `farm dev --desktop`, the server restarts
-behind the open window, which keeps its URL and session; a change to the `desktop` block itself,
-such as the window or shell, applies when `farm dev --desktop` starts again. `farm dev --mobile`
-still logs that a restart is needed: stop it and start it again. A server
+`serverComponents` restart the same way. With `farm dev --desktop` and `farm dev --mobile`, the
+server restarts behind the open window or app, which keeps its URL; with `--mobile`, Metro keeps
+serving native screens. A change to the `desktop` or `mobile` block itself, such as the window,
+shell, tabs, or native routes, applies when the command starts again. A server
 you start yourself restarts the same way with
 `startDevServer(config, port, { restartOnConfigChange: true, onRestart(server) {} })`; the
 restart closes the server `startDevServer` returned, and `onRestart` receives each new one.

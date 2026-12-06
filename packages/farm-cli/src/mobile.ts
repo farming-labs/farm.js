@@ -325,22 +325,51 @@ export async function devFarmMobile(options: FarmMobileDevOptions = {}) {
       : undefined;
 
   const { startDevServer } = await import("./dev");
-  const server = await startDevServer({ root }, options.port, options.host);
+  type DevServer = Awaited<ReturnType<typeof startDevServer>>;
+  let metro: { close(): Promise<void> } | undefined;
+  let appServer: string | undefined;
+  // Metro stops with `farm dev`, not with a server a config edit replaces.
+  const stopMetroWith = (target: DevServer) => {
+    const close = target.close.bind(target);
+    target.close = async () => {
+      if (!(target as { __farmRestarting?: boolean }).__farmRestarting) await metro?.close();
+      return close();
+    };
+  };
+  // A config edit starts a new server on the same port, so the open app keeps its server URL.
+  let server: DevServer = await startDevServer({ root }, options.port, options.host, {
+    onRestart(next) {
+      server = next;
+      stopMetroWith(next);
+      const address = next.httpServer?.address();
+      const url =
+        address && typeof address === "object"
+          ? formatMobileDevServer(options.host, address.port, os)
+          : undefined;
+      if (appServer && url && url !== appServer) {
+        runtime.logger.warn(
+          `The dev server moved to ${url}, but the mobile app still opens ${appServer}. Restart \`farm dev --mobile\` to follow it.`,
+        );
+      }
+    },
+  });
+  stopMetroWith(server);
   try {
     const address = server.httpServer?.address();
     if (!address || typeof address !== "object") {
       throw new FarmMobileError("The dev server did not report its port.");
     }
+    appServer = formatMobileDevServer(options.host, address.port, os);
     const app = await mobileRuntime.generateFarmMobileRoutes({
       ...appOptions,
-      server: formatMobileDevServer(options.host, address.port, os),
+      server: appServer,
     });
     for (const warning of app.warnings) runtime.logger.warn(warning);
     let native: MobileNativeScreens | undefined;
     const screens = listFarmMobileNativeScreens(app, os);
     if (screens.length > 0) {
       nativeBuild ??= await loadFarmNativeBuild(root);
-      const metro = await nativeBuild.startFarmNativeDevServer({
+      const metroServer = await nativeBuild.startFarmNativeDevServer({
         root,
         srcDir: app.config.srcDir,
         outDir: path.resolve(
@@ -354,22 +383,17 @@ export async function devFarmMobile(options: FarmMobileDevOptions = {}) {
         platform: os,
         port: await findMetroPort(),
       });
-      // Metro stops with the dev server.
-      const close = server.close.bind(server);
-      server.close = async () => {
-        await metro.close();
-        return close();
-      };
+      metro = metroServer;
       native = {
         engine: "react-native",
-        reactNativeVersion: metro.reactNative.version,
-        hermesVersion: metro.reactNative.hermesVersion,
+        reactNativeVersion: metroServer.reactNative.version,
+        hermesVersion: metroServer.reactNative.hermesVersion,
         modules: screens.map((screen) => screen.module),
-        devServer: { port: metro.port, mainModule: metro.mainModule },
+        devServer: { port: metroServer.port, mainModule: metroServer.mainModule },
       };
       runtime.logger.info(
-        `React Native ${metro.reactNative.version}: ${screens.length} native screen` +
-          `${screens.length === 1 ? "" : "s"} from Metro on port ${metro.port}`,
+        `React Native ${metroServer.reactNative.version}: ${screens.length} native screen` +
+          `${screens.length === 1 ? "" : "s"} from Metro on port ${metroServer.port}`,
       );
     }
     const context = await writeMobileProject(shell, app, "dev", mobileRuntime, native);
