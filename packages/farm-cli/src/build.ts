@@ -6,7 +6,6 @@ import {
   resolveDeployConfig,
   validateFarmDesktopConfig,
 } from "@farm.js/core/internal/config-runtime";
-import { writeFarmStartManifest } from "@farm.js/core/internal/start-manifest";
 import { withProductionNodeEnv } from "@farm.js/core/internal/production-node-env";
 import { ensureFarmRscPackages } from "./rsc-packages";
 
@@ -32,9 +31,7 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
       const productionVitePromise = loadFarmProductionVite();
       const [userConfigResult, buildRuntimeResult, productionViteResult] = await Promise.allSettled(
         [
-          productionVitePromise.then((runtime) =>
-            loadConfig(root, undefined, mode, runtime.loadEnv),
-          ),
+          loadConfig(root, undefined, mode),
           import("@farm.js/core/internal/build-runtime"),
           productionVitePromise,
         ],
@@ -72,6 +69,7 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
           preset: deploy.preset,
           outputDir: deploy.outputDir,
         });
+        const { writeFarmStartManifest } = await import("@farm.js/core/internal/start-manifest");
         await writeFarmStartManifest(root, deploy);
         return;
       }
@@ -98,6 +96,7 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
       });
       // Written here rather than in core's build, which `--desktop` and `--mobile` also call
       // for output `farm start` must not serve.
+      const { writeFarmStartManifest } = await import("@farm.js/core/internal/start-manifest");
       await writeFarmStartManifest(root, config.deploy);
     });
   } catch (error: any) {
