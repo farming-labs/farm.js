@@ -2388,6 +2388,30 @@ export function farmPlugin(
       // A replan after an edit reuses the plans of route modules that read no edited file.
       farmApp.getRouteManager().trackSourceChanges();
 
+      if (deferredGates) {
+        const httpServer = viteServer.httpServer;
+        if (httpServer && !httpServer.listening) {
+          // Let createServer() resolve and startDevServer() bind the listening port before
+          // synchronous route discovery and hydration planning run on the event loop.
+          await new Promise<void>((resolve) => {
+            const done = () => {
+              clearTimeout(timer);
+              httpServer.off("listening", done);
+              httpServer.off("close", done);
+              httpServer.off("error", done);
+              resolve();
+            };
+            const timer = setTimeout(done, 1000);
+            timer.unref?.();
+            httpServer.once("listening", done);
+            httpServer.once("close", done);
+            httpServer.once("error", done);
+          });
+        } else {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+      }
+
       await farmApp.initialize();
 
       const farmConfig = farmApp.getConfig();

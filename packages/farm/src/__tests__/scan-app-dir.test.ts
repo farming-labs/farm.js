@@ -1,0 +1,181 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { scanAppRouteFiles, scanAppTypeRouteFiles } from "../routing/scan-app-dir";
+
+const tempDirs: string[] = [];
+
+function createTempAppDir(files: Record<string, string>): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "farm-scan-app-dir-"));
+  tempDirs.push(dir);
+  for (const [relPath, content] of Object.entries(files)) {
+    const full = path.join(dir, relPath);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+  }
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("scanAppRouteFiles", () => {
+  const exts = ["tsx", "ts", "jsx", "js"];
+
+  it("discovers pages, layouts, loading, error, slot defaults, and metadata files in sorted POSIX order", () => {
+    const appDir = createTempAppDir({
+      "layout.tsx": "",
+      "page.tsx": "",
+      "loading.tsx": "",
+      "error.tsx": "",
+      "opengraph-image.tsx": "",
+      "twitter-image.png": "",
+      "sitemap.ts": "",
+      "robots.js": "",
+      "manifest.ts": "",
+      "llms.ts": "",
+      "llms-full.ts": "",
+      "docs/intro/page.mdx": "",
+      "docs/guide/page.md": "",
+      "(marketing)/about/page.tsx": "",
+      "(marketing)/about/layout.tsx": "",
+      "dashboard/@modal/(.)photo/[id]/page.tsx": "",
+      "dashboard/@modal/default.tsx": "",
+      "dashboard/default.tsx": "",
+      ".hidden/page.tsx": "",
+      ".secret.tsx": "",
+      "notes/page.txt": "",
+      "notes/sitemap.tsx": "",
+    });
+
+    const result = scanAppRouteFiles(appDir, exts);
+
+    expect(result.pageFiles).toEqual([
+      "(marketing)/about/page.tsx",
+      "dashboard/@modal/(.)photo/[id]/page.tsx",
+      "docs/guide/page.md",
+      "docs/intro/page.mdx",
+      "page.tsx",
+    ]);
+    expect(result.slotDefaultFiles).toEqual(["dashboard/@modal/default.tsx"]);
+    expect(result.layoutFiles).toEqual(["(marketing)/about/layout.tsx", "layout.tsx"]);
+    expect(result.loadingFiles).toEqual(["loading.tsx"]);
+    expect(result.errorFiles).toEqual(["error.tsx"]);
+    expect(result.metadataImageFiles).toEqual(["opengraph-image.tsx", "twitter-image.png"]);
+    expect(result.metadataRouteFiles).toEqual([
+      "llms-full.ts",
+      "llms.ts",
+      "manifest.ts",
+      "robots.js",
+      "sitemap.ts",
+    ]);
+  });
+
+  it("limits pages to @slot subtrees and skips core route conventions when rendererOwnedCoreRoutes is true", () => {
+    const appDir = createTempAppDir({
+      "page.tsx": "",
+      "layout.tsx": "",
+      "loading.tsx": "",
+      "error.tsx": "",
+      "dashboard/@sidebar/page.tsx": "",
+      "dashboard/@sidebar/default.tsx": "",
+      "opengraph-image.png": "",
+      "sitemap.ts": "",
+    });
+
+    const result = scanAppRouteFiles(appDir, exts, { rendererOwnedCoreRoutes: true });
+
+    expect(result.pageFiles).toEqual(["dashboard/@sidebar/page.tsx"]);
+    expect(result.slotDefaultFiles).toEqual(["dashboard/@sidebar/default.tsx"]);
+    expect(result.layoutFiles).toEqual([]);
+    expect(result.loadingFiles).toEqual([]);
+    expect(result.errorFiles).toEqual([]);
+    expect(result.metadataImageFiles).toEqual(["opengraph-image.png"]);
+    expect(result.metadataRouteFiles).toEqual(["sitemap.ts"]);
+  });
+
+  it("follows symlinked directories and guards against symlink cycles", () => {
+    const appDir = createTempAppDir({
+      "page.tsx": "",
+    });
+    const externalDir = createTempAppDir({
+      "page.tsx": "",
+    });
+
+    try {
+      fs.symlinkSync(externalDir, path.join(appDir, "linked"), "dir");
+      fs.symlinkSync(appDir, path.join(appDir, "loop"), "dir");
+    } catch {
+      // Skip symlink assertions on environments that disallow directory symlinks.
+      return;
+    }
+
+    const result = scanAppRouteFiles(appDir, exts);
+    expect(result.pageFiles).toContain("page.tsx");
+    expect(result.pageFiles).toContain("linked/page.tsx");
+  });
+
+  it("returns empty arrays for a missing directory", () => {
+    const missing = path.join(os.tmpdir(), `farm-missing-app-${Date.now()}`);
+    expect(scanAppRouteFiles(missing, exts)).toEqual({
+      pageFiles: [],
+      slotDefaultFiles: [],
+      layoutFiles: [],
+      loadingFiles: [],
+      errorFiles: [],
+      metadataImageFiles: [],
+      metadataRouteFiles: [],
+    });
+  });
+});
+
+describe("scanAppTypeRouteFiles", () => {
+  const exts = ["tsx", "ts", "jsx", "js"];
+
+  it("discovers route modules and optional platform files in one traversal", () => {
+    const appDir = createTempAppDir({
+      "page.tsx": "",
+      "layout.tsx": "",
+      "loading.tsx": "",
+      "error.tsx": "",
+      "docs/page.mdx": "",
+      "mobile/page.native.tsx": "",
+      "mobile/layout.ios.tsx": "",
+      "mobile/page.android.ts": "",
+      "mobile/page.swift": "",
+      "mobile/page.kt": "",
+      "ignored/helper.ts": "",
+    });
+
+    const withoutPlatform = scanAppTypeRouteFiles(appDir, exts);
+    expect(withoutPlatform.routeModuleFiles).toEqual([
+      "docs/page.mdx",
+      "error.tsx",
+      "layout.tsx",
+      "loading.tsx",
+      "page.tsx",
+    ]);
+    expect(withoutPlatform.platformRouteFiles).toEqual([]);
+
+    const withPlatform = scanAppTypeRouteFiles(appDir, exts, { includePlatformFiles: true });
+    expect(withPlatform.routeModuleFiles).toEqual(withoutPlatform.routeModuleFiles);
+    expect(withPlatform.platformRouteFiles).toEqual([
+      "mobile/layout.ios.tsx",
+      "mobile/page.android.ts",
+      "mobile/page.kt",
+      "mobile/page.native.tsx",
+      "mobile/page.swift",
+    ]);
+
+    const platformOnly = scanAppTypeRouteFiles(appDir, exts, {
+      includeRouteModules: false,
+      includePlatformFiles: true,
+    });
+    expect(platformOnly.routeModuleFiles).toEqual([]);
+    expect(platformOnly.platformRouteFiles).toEqual(withPlatform.platformRouteFiles);
+  });
+});

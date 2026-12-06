@@ -8,6 +8,7 @@ import type { FarmSourceRoot } from "../layers";
 import { writeFileIfChanged } from "../write-file-if-changed";
 import { resolveFarmComponentExtensions, type FarmRenderer } from "../renderer";
 import { resolveFarmRendererRoutes } from "./renderer-routes";
+import { scanAppTypeRouteFiles } from "./scan-app-dir";
 
 function routeSegmentsToTsTypeLiteral(segments: string[]): string {
   if (segments.length === 0) return '"/"';
@@ -244,7 +245,6 @@ export async function scanRoutePatterns(
   const nativePages = new Map<string, PlatformRouteFiles>();
   const nativeLayouts = new Map<string, PlatformRouteFiles>();
 
-  const { glob } = await import("tinyglobby");
   for (const source of sourceRoots) {
     const appDir = path.join(source.root, source.srcDir, "app");
     // A renderer's route rules list the route files, each named as Farm's folders would name it.
@@ -267,14 +267,12 @@ export async function scanRoutePatterns(
       }
     }
     if (fs.existsSync(appDir)) {
-      const routeModuleFiles = rendererRoutes
-        ? []
-        : await glob(`**/{page,layout,loading,error}.{${componentExtensions.join(",")},md,mdx}`, {
-            cwd: appDir,
-            expandDirectories: false,
-          });
+      const scanned = scanAppTypeRouteFiles(appDir, componentExtensions, {
+        includeRouteModules: !rendererRoutes,
+        includePlatformFiles: options.platformFiles === true,
+      });
 
-      for (const file of routeModuleFiles) {
+      for (const file of scanned.routeModuleFiles) {
         if (parseRouteSlotFile(file)) continue;
         // A layout, loading or error file inside an @slot folder is no route module the runtime
         // matches: its pattern would carry the slot and interception folders.
@@ -289,15 +287,7 @@ export async function scanRoutePatterns(
       }
 
       if (options.platformFiles) {
-        scanPlatformRouteFiles(
-          appDir,
-          await glob(
-            ["**/{page,layout}.{native,ios,android}.{tsx,ts,jsx,js}", "**/page.{kt,swift}"],
-            { cwd: appDir, expandDirectories: false },
-          ),
-          nativePages,
-          nativeLayouts,
-        );
+        scanPlatformRouteFiles(appDir, scanned.platformRouteFiles, nativePages, nativeLayouts);
       }
     }
 
