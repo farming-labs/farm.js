@@ -196,7 +196,7 @@ final class FarmBridge: NSObject, WKScriptMessageHandler {
             // File references this page received go back to the module as its own file:// URLs.
             let args = try files.resolve(message["args"])
             if let async = plugin as? FarmAsyncPlugin {
-                try async.callAsync(method: method, args: args, webView: webView) { reply in
+                try async.callAsync(method: method, args: args, webView: webView) { [weak self] reply in
                     Task { @MainActor [weak self] in
                         self?.answer(id, doc, pluginName, method, started, reply)
                     }
