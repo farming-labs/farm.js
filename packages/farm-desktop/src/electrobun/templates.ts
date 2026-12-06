@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { DesktopShellContext } from "@farm.js/core/desktop";
+import type { DesktopShellContext, FarmDesktopPermission } from "@farm.js/core/desktop";
 
 /** Where the Farm server output lands inside the app's `Resources/app` folder. */
 export const SERVER_RESOURCE_DIR = "farm";
@@ -53,7 +53,7 @@ export const ENTITLEMENTS: Readonly<Record<string, readonly string[]>> = {
   downloads: ["com.apple.security.files.downloads.read-write"],
   // NSDesktopFolderUsageDescription
   desktop: ["com.apple.security.files.desktop.read-write"],
-};
+} satisfies Record<FarmDesktopPermission, readonly string[]>;
 
 /** `electrobun.config.ts` for the generated shell project. */
 export function createElectrobunConfig(context: DesktopShellContext): string {

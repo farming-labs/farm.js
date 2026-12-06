@@ -105,13 +105,32 @@ JavaScript over the page until it paints, iOS with `loadHTMLString` (stylesheets
 the document. A warm push never shows one, and shells turn off while documents load another client
 build. Not yet run on an emulator or simulator.
 
-## Permissions for web screens
+## Permissions
 
-`mobile.permissions` declares what pages may ask for, each value the sentence iOS shows:
-`microphone`, `camera`, `location`, `photos` and `savePhotos`. The iOS shell writes the matching
-`NS...UsageDescription` keys into `Info.plist`, and the Android shell adds the manifest
-permissions. Android's `WebChromeClient` asks for a runtime permission the first time a page on
-the server's origin needs it, then grants that page `getUserMedia` or geolocation; other origins are
-refused. On Android, file inputs do nothing yet (no file chooser).
+`mobile.permissions` declares what the app may ask for: `microphone`, `camera`, `location`,
+`photos`, `savePhotos`, `speechRecognition`, `bluetooth`, `contacts`, `calendars`, `reminders`,
+`music`, `motion`, `notifications`, `biometrics`, `localNetwork` and `tracking`. Each value is the
+sentence iOS shows, or `{ description, ...options }`:
+
+```ts
+permissions: {
+  microphone: "Talk to Notes by voice.",
+  location: { description: "Finds notes near you.", precision: "approximate" },
+  bluetooth: { description: "Finds your scale.", neverForLocation: true },
+},
+```
+
+The iOS shell writes the matching `Info.plist` keys and the Android shell the manifest
+permissions, with `maxSdkVersion` and `usesPermissionFlags` where Android needs them. Options exist
+only where a platform has a choice: `location` (`background`, `precision`), `photos` (`media`),
+`bluetooth` (`scan`, `connect`, `advertise`, `neverForLocation`), `contacts` (`write`), `calendars`
+(`access`) and `localNetwork` (`bonjour`). A config of sentences writes the same files as before
+options existed.
+
+Pages on the server's origin use the microphone, camera and location through web APIs. Android's
+`WebChromeClient` asks for a runtime permission the first time such a page needs it, only for what
+the manifest declares, then grants that page `getUserMedia` or geolocation; other origins are
+refused. The other permissions declare what native code and modules ask for themselves. On
+Android, file inputs do nothing yet (no file chooser).
 
 See the [Mobile Apps](https://farmjs.dev/docs/mobile) docs.

@@ -3,7 +3,12 @@ import { readdir, readFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { MobileGeneratedFile, MobileShellContext } from "@farm.js/core/mobile";
+import type {
+  FarmMobilePermission,
+  MobileGeneratedFile,
+  MobileShellContext,
+  ResolvedFarmMobilePermissions,
+} from "@farm.js/core/mobile";
 import { createBridgeScript } from "../shared/bridge.js";
 import { createNativeAssetFiles } from "../shared/native-assets.js";
 import { encodePng, PNG_RGB, PngTransparencyError, removeOpaqueAlpha } from "../shared/png.js";
@@ -206,52 +211,91 @@ export function createTransportSecurity(
   };
 }
 
+/** `Info.plist` entries: usage sentences, flags such as `NSLocationDefaultAccuracyReduced`, lists. */
+export type IosPermissionEntries = Record<string, string | boolean | string[]>;
+
 /**
- * The `Info.plist` usage-description keys each `mobile.permissions` key sets. iOS ends an app that
- * reaches one of these without its key (or WebKit refuses the page), so web screens need them too.
+ * The `Info.plist` entries each `mobile.permissions` entry writes. iOS ends an app that reaches a
+ * permission without its usage key (or WebKit refuses the page), so web screens need them too.
  */
-export const IOS_PERMISSION_KEYS: Readonly<Record<string, readonly string[]>> = {
-  microphone: ["NSMicrophoneUsageDescription"],
-  camera: ["NSCameraUsageDescription"],
+export const IOS_PERMISSIONS: {
+  readonly [Name in FarmMobilePermission]-?: (
+    permission: NonNullable<ResolvedFarmMobilePermissions[Name]>,
+  ) => IosPermissionEntries;
+} = {
+  microphone: ({ description }) => ({ NSMicrophoneUsageDescription: description }),
+  camera: ({ description }) => ({ NSCameraUsageDescription: description }),
   // WebKit's geolocation uses the app's own Core Location authorization, while the app is open.
-  location: ["NSLocationWhenInUseUsageDescription"],
-  photos: ["NSPhotoLibraryUsageDescription"],
+  // Asking for Always shows the second sentence, and still needs the first.
+  location: ({ description, background, precision }) => ({
+    NSLocationWhenInUseUsageDescription: description,
+    ...(background ? { NSLocationAlwaysAndWhenInUseUsageDescription: description } : {}),
+    ...(precision === "approximate" ? { NSLocationDefaultAccuracyReduced: true } : {}),
+  }),
+  photos: ({ description }) => ({ NSPhotoLibraryUsageDescription: description }),
   // The image menu's Save to Photos.
-  savePhotos: ["NSPhotoLibraryAddUsageDescription"],
+  savePhotos: ({ description }) => ({ NSPhotoLibraryAddUsageDescription: description }),
+  speechRecognition: ({ description }) => ({ NSSpeechRecognitionUsageDescription: description }),
+  bluetooth: ({ description }) => ({ NSBluetoothAlwaysUsageDescription: description }),
+  contacts: ({ description }) => ({ NSContactsUsageDescription: description }),
+  // iOS 17 asks with the access level's key, iOS 16 (the deployment target) with the older one.
+  calendars: ({ description, access }) => ({
+    [access === "writeOnly"
+      ? "NSCalendarsWriteOnlyAccessUsageDescription"
+      : "NSCalendarsFullAccessUsageDescription"]: description,
+    NSCalendarsUsageDescription: description,
+  }),
+  reminders: ({ description }) => ({
+    NSRemindersFullAccessUsageDescription: description,
+    NSRemindersUsageDescription: description,
+  }),
+  music: ({ description }) => ({ NSAppleMusicUsageDescription: description }),
+  motion: ({ description }) => ({ NSMotionUsageDescription: description }),
+  // iOS asks with its own text and no key.
+  notifications: () => ({}),
+  // Touch ID needs no key.
+  biometrics: ({ description }) => ({ NSFaceIDUsageDescription: description }),
+  localNetwork: ({ description, bonjour }) => ({
+    NSLocalNetworkUsageDescription: description,
+    ...(bonjour.length ? { NSBonjourServices: [...bonjour] } : {}),
+  }),
+  tracking: ({ description }) => ({ NSUserTrackingUsageDescription: description }),
 };
 
 /**
- * The usage strings `mobile.permissions` and `mobile.modules` set, such as
+ * The `Info.plist` entries `mobile.permissions` and `mobile.modules` set, such as
  * `NSCameraUsageDescription`. Core rejects two modules that set one key to different strings;
  * a module and `mobile.permissions` that do are rejected here, since `Info.plist` has one per key.
  */
-export function createUsageDescriptions(context: MobileShellContext): Record<string, string> {
-  const usage: Record<string, string> = {};
+export function createPermissionEntries(context: MobileShellContext): IosPermissionEntries {
+  const entries: IosPermissionEntries = {};
   const owners = new Map<string, string>();
   // A core from before `mobile.permissions` resolves none.
-  const permissions = (context.mobile.permissions ?? {}) as Record<string, string | undefined>;
-  for (const [key, names] of Object.entries(IOS_PERMISSION_KEYS)) {
-    const sentence = permissions[key];
-    if (!sentence) continue;
-    for (const name of names) {
-      usage[name] = sentence;
-      owners.set(name, `permissions.${key}`);
+  const permissions: ResolvedFarmMobilePermissions = context.mobile.permissions ?? {};
+  for (const [name, write] of Object.entries(IOS_PERMISSIONS)) {
+    const permission = permissions[name as FarmMobilePermission];
+    if (!permission) continue;
+    for (const [key, value] of Object.entries(
+      (write as (p: typeof permission) => IosPermissionEntries)(permission),
+    )) {
+      entries[key] = value;
+      owners.set(key, `permissions.${name}`);
     }
   }
   // A core from before `mobile.modules` resolves no `modules` entry.
   for (const [module, config] of Object.entries(context.mobile.modules ?? {})) {
     for (const [name, sentence] of Object.entries(config.usage)) {
       const owner = owners.get(name);
-      if (owner && usage[name] !== sentence) {
+      if (owner && entries[name] !== sentence) {
         throw new Error(
           `mobile (os: ios): ${owner} and modules[${JSON.stringify(module)}].usage.${name} set ` +
             "different strings, and Info.plist has one per key. Keep one of them.",
         );
       }
-      usage[name] = sentence;
+      entries[name] = sentence;
     }
   }
-  return usage;
+  return entries;
 }
 
 export function createInfoPlist(context: MobileShellContext): string {
@@ -288,8 +332,8 @@ export function createInfoPlist(context: MobileShellContext): string {
       ...orientations,
       "UIInterfaceOrientationPortraitUpsideDown",
     ],
-    // After the shell's own keys, so a module's NSLocalNetworkUsageDescription wins.
-    ...createUsageDescriptions(context),
+    // After the shell's own keys, so the app's NSLocalNetworkUsageDescription wins.
+    ...createPermissionEntries(context),
   });
 }
 

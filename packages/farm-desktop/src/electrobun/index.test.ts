@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FARM_DESKTOP_PERMISSIONS, type DesktopShellContext } from "@farm.js/core/desktop";
 import shell, { DEFAULT_ICON, resolveElectrobunCli } from "./index";
 import { ENTITLEMENTS } from "./templates";
+// Core resolves desktop.permissions before an adapter runs; the test does the same.
+import { resolveFarmDesktopConfig } from "../../../farm/src/desktop/config";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -132,6 +134,32 @@ describe("@farm.js/desktop/electrobun", () => {
       "electrobun.config.ts"
     ];
     expect(empty).toBe(unchanged);
+  });
+
+  it("writes the same entitlements for a permission written as { description }", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "farm-desktop-permissions-"));
+    roots.push(root);
+    const configFor = async (permissions: Record<string, unknown>) =>
+      (
+        await generated(
+          context(root, {
+            desktop: resolveFarmDesktopConfig(
+              { name: "Notes", id: "com.example.notes", permissions } as never,
+              root,
+            ),
+          }),
+        )
+      )["electrobun.config.ts"];
+    const sentences = Object.fromEntries(
+      FARM_DESKTOP_PERMISSIONS.map((key) => [key, ` Needs ${key}. `]),
+    );
+    const objects = Object.fromEntries(
+      FARM_DESKTOP_PERMISSIONS.map((key) => [key, { description: ` Needs ${key}. ` }]),
+    );
+    expect(await configFor(objects)).toBe(await configFor(sentences));
+    expect(await configFor({ camera: { description: "Scans receipts." } })).toContain(
+      '"com.apple.security.device.camera": "Scans receipts."',
+    );
   });
 
   it("starts the server through start() and opens the window at the handshake", async () => {

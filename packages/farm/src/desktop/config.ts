@@ -5,6 +5,12 @@ import * as path from "node:path";
 import type { FarmDeployConfig, FarmUserConfig } from "../config";
 import type { FarmPlatform } from "../platform";
 import {
+  checkPermissions,
+  resolvePermissions,
+  type FarmPermissionOptions,
+  type PermissionSpecs,
+} from "../platform-permissions";
+import {
   createPlatformBlockChecker,
   isPlainObject,
   readAppPackageJson,
@@ -60,55 +66,65 @@ export interface FarmDesktopWindowConfig {
 
 /**
  * What the app may ask macOS for. Each value is the sentence macOS shows when it asks the user,
- * such as `"Notes records voice memos."`. Leave a permission out and macOS refuses it without
- * asking. Declaring one doesn't prompt anyone: macOS asks the first time the app uses it. Windows
- * and Linux builds ignore these keys.
+ * such as `"Notes records voice memos."`, or `{ description: "Notes records voice memos." }`.
+ * Leave a permission out and macOS refuses it without asking. Declaring one doesn't prompt
+ * anyone: macOS asks the first time the app uses it. Windows and Linux builds ignore these keys.
  *
  * The window's web APIs need `microphone`, `camera`, `location` and `speechRecognition`. The rest
- * are for native code in the app's main process.
+ * are for native code in the app's main process. No permission takes options on macOS yet:
+ * Electrobun writes a fixed set of Info.plist keys, one per permission.
  */
 export interface FarmDesktopPermissionsConfig {
   /**
    * Microphone, for `navigator.mediaDevices.getUserMedia({ audio: true })`. Becomes
    * `NSMicrophoneUsageDescription` in the app's Info.plist.
    */
-  microphone?: string;
+  microphone?: string | FarmPermissionOptions;
   /**
    * Camera, for `navigator.mediaDevices.getUserMedia({ video: true })`. Becomes
    * `NSCameraUsageDescription`.
    */
-  camera?: string;
+  camera?: string | FarmPermissionOptions;
   /**
    * Location, for `navigator.geolocation`. Becomes `NSLocationUsageDescription` and
    * `NSLocationWhenInUseUsageDescription`.
    */
-  location?: string;
+  location?: string | FarmPermissionOptions;
   /**
    * Speech recognition, for the WebKit `SpeechRecognition` API (which also needs `microphone`).
    * Becomes `NSSpeechRecognitionUsageDescription`.
    */
-  speechRecognition?: string;
+  speechRecognition?: string | FarmPermissionOptions;
   /** Bluetooth. Becomes `NSBluetoothAlwaysUsageDescription`. */
-  bluetooth?: string;
+  bluetooth?: string | FarmPermissionOptions;
   /** Contacts. Becomes `NSContactsUsageDescription`. */
-  contacts?: string;
+  contacts?: string | FarmPermissionOptions;
   /** Calendars. Becomes `NSCalendarsUsageDescription`. */
-  calendars?: string;
+  calendars?: string | FarmPermissionOptions;
   /** Reminders. Becomes `NSRemindersUsageDescription`. */
-  reminders?: string;
+  reminders?: string | FarmPermissionOptions;
   /** The Photos library. Becomes `NSPhotoLibraryUsageDescription`. */
-  photos?: string;
+  photos?: string | FarmPermissionOptions;
   /** The Apple Music library. Becomes `NSAppleMusicUsageDescription`. */
-  music?: string;
+  music?: string | FarmPermissionOptions;
   /** Motion and fitness data. Becomes `NSMotionUsageDescription`. */
-  motion?: string;
+  motion?: string | FarmPermissionOptions;
   /** Files in the Documents folder. Becomes `NSDocumentsFolderUsageDescription`. */
-  documents?: string;
+  documents?: string | FarmPermissionOptions;
   /** Files in the Downloads folder. Becomes `NSDownloadsFolderUsageDescription`. */
-  downloads?: string;
+  downloads?: string | FarmPermissionOptions;
   /** Files on the Desktop. Becomes `NSDesktopFolderUsageDescription`. */
-  desktop?: string;
+  desktop?: string | FarmPermissionOptions;
 }
+
+/** A name `desktop.permissions` accepts, such as `"microphone"`. */
+export type FarmDesktopPermission = keyof FarmDesktopPermissionsConfig;
+
+/**
+ * `desktop.permissions`, resolved: the trimmed sentence of each declared permission. They stay
+ * strings, whichever form the app wrote, since shell adapters read them as strings.
+ */
+export type ResolvedFarmDesktopPermissions = { [Name in FarmDesktopPermission]?: string };
 
 export { FARM_DESKTOP_PERMISSIONS };
 
@@ -170,7 +186,7 @@ export interface ResolvedFarmDesktopConfig {
   icon?: string;
   window: { width: number; height: number; title: string; hideOnClose: boolean };
   /** The declared devices with their trimmed sentences, or undefined when the app declares none. */
-  permissions?: FarmDesktopPermissionsConfig;
+  permissions?: ResolvedFarmDesktopPermissions;
   /** Adapter name, as configured. */
   shell: string;
   /** Module the CLI imports the adapter from, such as `@farm.js/desktop/electrobun`. */
@@ -179,7 +195,10 @@ export interface ResolvedFarmDesktopConfig {
 
 const DESKTOP_KEYS = new Set(["name", "id", "version", "icon", "window", "permissions", "shell"]);
 const WINDOW_KEYS = new Set(["width", "height", "title", "hideOnClose"]);
-const PERMISSION_KEYS = new Set<string>(FARM_DESKTOP_PERMISSIONS);
+// No options yet: Electrobun 2.0.5 has no way to write any other Info.plist key.
+const PERMISSION_SPECS = Object.fromEntries(
+  FARM_DESKTOP_PERMISSIONS.map((name) => [name, {}]),
+) as PermissionSpecs<FarmDesktopPermissionsConfig>;
 const APP_ID = /^[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$/;
 const SHELL_NAME = /^[a-z][a-z0-9-]*$/;
 const SHELL_PACKAGE =
@@ -244,21 +263,7 @@ export function validateFarmDesktopConfig(
       fail("window.hideOnClose must be true or false.");
     }
   }
-  if (input.permissions !== undefined) {
-    if (!isPlainObject(input.permissions)) {
-      fail('permissions must be an object, such as { microphone: "Notes records voice memos." }.');
-    }
-    checkKeys(input.permissions, PERMISSION_KEYS, "permissions.");
-    for (const key of PERMISSION_KEYS) {
-      const value = input.permissions[key];
-      if (value !== undefined && (typeof value !== "string" || !value.trim())) {
-        fail(
-          `permissions.${key} must be the sentence macOS shows when it asks for access, such as ` +
-            '"Notes records voice memos.", or left out for no access.',
-        );
-      }
-    }
-  }
+  checkPermissions(input.permissions, PERMISSION_SPECS, check, "macOS");
   const shell = optionalString(input.shell, "shell");
   if (shell !== undefined && !SHELL_NAME.test(shell) && !shell.includes("/")) {
     fail(`shell must be an adapter name such as "electrobun" or a package name, got "${shell}".`);
@@ -298,10 +303,13 @@ export function resolveFarmDesktopConfig(
   const icon = config.icon ? path.resolve(root, config.icon.trim()) : undefined;
   if (icon && !existsSync(icon))
     desktopChecker(context).fail(`icon ${config.icon} was not found in ${root}.`);
-  const permissions: FarmDesktopPermissionsConfig = {};
-  for (const key of FARM_DESKTOP_PERMISSIONS) {
-    const sentence = config.permissions?.[key]?.trim();
-    if (sentence) permissions[key] = sentence;
+  const declared = resolvePermissions<
+    FarmDesktopPermissionsConfig,
+    Record<FarmDesktopPermission, FarmPermissionOptions>
+  >(config.permissions, PERMISSION_SPECS, FARM_DESKTOP_PERMISSIONS);
+  const permissions: ResolvedFarmDesktopPermissions = {};
+  for (const [name, permission] of Object.entries(declared ?? {})) {
+    permissions[name as FarmDesktopPermission] = permission.description;
   }
   return {
     name,

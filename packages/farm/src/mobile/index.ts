@@ -19,6 +19,7 @@ export type {
   FarmMobileNativeRouteConfig,
   FarmMobileOS,
   FarmMobilePageConfig,
+  FarmMobilePermission,
   FarmMobilePermissionsConfig,
   FarmMobilePrefetch,
   FarmMobilePresentation,
@@ -28,7 +29,17 @@ export type {
   FarmMobileTab,
   FarmMobileUserConfig,
   ResolvedFarmMobileConfig,
+  ResolvedFarmMobilePermissions,
 } from "./config";
+export type {
+  FarmBluetoothPermissionOptions,
+  FarmCalendarsPermissionOptions,
+  FarmContactsPermissionOptions,
+  FarmLocalNetworkPermissionOptions,
+  FarmLocationPermissionOptions,
+  FarmPermissionOptions,
+  FarmPhotosPermissionOptions,
+} from "../platform-permissions";
 export type {
   FarmMobileAppModules,
   FarmMobileAppModuleSpec,

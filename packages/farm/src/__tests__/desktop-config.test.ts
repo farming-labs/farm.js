@@ -162,6 +162,37 @@ describe("desktop config", () => {
     expect(resolved.speechRecognition).toBe("Needs speechRecognition.");
   });
 
+  it("takes a permission as an object with its sentence, and resolves it to the same string", async () => {
+    const root = await appRoot({ name: "notes" });
+    const sentences = Object.fromEntries(
+      FARM_DESKTOP_PERMISSIONS.map((key) => [key, ` Needs ${key}. `]),
+    ) as FarmDesktopPermissionsConfig;
+    const objects = Object.fromEntries(
+      FARM_DESKTOP_PERMISSIONS.map((key) => [key, { description: ` Needs ${key}. ` }]),
+    ) as FarmDesktopPermissionsConfig;
+    // Shell adapters read strings, so both forms resolve to the trimmed sentence.
+    const resolved = resolveFarmDesktopConfig({ permissions: objects }, root).permissions;
+    expect(resolved).toEqual(
+      resolveFarmDesktopConfig({ permissions: sentences }, root).permissions,
+    );
+    expect(resolved?.camera).toBe("Needs camera.");
+
+    expect(() =>
+      validateFarmDesktopConfig({
+        permissions: { location: { description: "Near.", background: true } },
+      }),
+    ).toThrow("desktop: unknown option permissions.location.background. Supported: description.");
+    expect(() =>
+      validateFarmDesktopConfig({ permissions: { camera: { description: " " } } }, { os: "macos" }),
+    ).toThrow(
+      "desktop (os: macos): permissions.camera.description must be the sentence macOS shows when " +
+        'it asks for access, such as "Notes records voice memos."',
+    );
+    expect(() => validateFarmDesktopConfig({ permissions: { camera: {} } })).toThrow(
+      /permissions\.camera\.description must be the sentence macOS shows/,
+    );
+  });
+
   it("resolves desktop.permissions from a function-valued block in a desktop build", async () => {
     setPlatform("desktop");
     const root = await appRoot({ name: "notes" });

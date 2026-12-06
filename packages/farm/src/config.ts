@@ -159,10 +159,12 @@ export type { FarmWorkflowsResolvedConfig, FarmWorkflowsUserConfig } from "./wor
 export type {
   FarmDesktopConfigInput,
   FarmDesktopContext,
+  FarmDesktopPermission,
   FarmDesktopPermissionsConfig,
   FarmDesktopUserConfig,
   FarmDesktopWindowConfig,
   ResolvedFarmDesktopConfig,
+  ResolvedFarmDesktopPermissions,
 } from "./desktop/config";
 export type {
   FarmMobileBudgets,
@@ -174,13 +176,25 @@ export type {
   FarmMobileNativeRouteConfig,
   FarmMobileOS,
   FarmMobilePageConfig,
+  FarmMobilePermission,
+  FarmMobilePermissionsConfig,
   FarmMobilePrefetch,
   FarmMobilePresentation,
   FarmMobileRouteConfig,
   FarmMobileScreen,
   FarmMobileTab,
   FarmMobileUserConfig,
+  ResolvedFarmMobilePermissions,
 } from "./mobile/config";
+export type {
+  FarmBluetoothPermissionOptions,
+  FarmCalendarsPermissionOptions,
+  FarmContactsPermissionOptions,
+  FarmLocalNetworkPermissionOptions,
+  FarmLocationPermissionOptions,
+  FarmPermissionOptions,
+  FarmPhotosPermissionOptions,
+} from "./platform-permissions";
 export type {
   FarmCronConfig,
   FarmCronProvider,

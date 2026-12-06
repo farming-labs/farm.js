@@ -40,18 +40,18 @@ export default defineConfig({
 pnpm add -D @farm.js/desktop electrobun
 ```
 
-| Option               | Default                              | Notes                                                              |
-| -------------------- | ------------------------------------ | ------------------------------------------------------------------ |
-| `name`               | package.json `productName` or `name` | Display name                                                       |
-| `id`                 | `local.farm.<name>`                  | Reverse-DNS identifier. The OS keys the app's data directory on it |
-| `version`            | package.json `version`               |                                                                    |
-| `icon`               | the Farm.js icon                     | Square PNG relative to the app root; 1024×1024 recommended         |
-| `window.width`       | `1024`                               | Points                                                             |
-| `window.height`      | `768`                                | Points                                                             |
-| `window.title`       | `name`                               |                                                                    |
-| `window.hideOnClose` | `false`                              | Closing the window hides it and the app keeps running (see below)  |
-| `permissions.<name>` | none                                 | macOS only: the sentence shown when the app asks (see below)       |
-| `shell`              | `"electrobun"`                       | Resolves to `@farm.js/desktop/<shell>`, or a package name          |
+| Option               | Default                              | Notes                                                                              |
+| -------------------- | ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `name`               | package.json `productName` or `name` | Display name                                                                       |
+| `id`                 | `local.farm.<name>`                  | Reverse-DNS identifier. The OS keys the app's data directory on it                 |
+| `version`            | package.json `version`               |                                                                                    |
+| `icon`               | the Farm.js icon                     | Square PNG relative to the app root; 1024×1024 recommended                         |
+| `window.width`       | `1024`                               | Points                                                                             |
+| `window.height`      | `768`                                | Points                                                                             |
+| `window.title`       | `name`                               |                                                                                    |
+| `window.hideOnClose` | `false`                              | Closing the window hides it and the app keeps running (see below)                  |
+| `permissions.<name>` | none                                 | macOS only: the sentence shown when the app asks, or `{ description }` (see below) |
+| `shell`              | `"electrobun"`                       | Resolves to `@farm.js/desktop/<shell>`, or a package name                          |
 
 A web build checks a static block's shape and otherwise ignores it: Farm.js removes `desktop` from
 the config module a server bundle imports, so the output is byte-identical to the same app without
@@ -118,7 +118,7 @@ signed.
 
 macOS lets the app use the microphone, camera, location and other private data only when the app
 declares it, with a sentence that says why. Declare each one under `permissions`; the value is that
-sentence:
+sentence, or an object with it as `description`:
 
 **farm.config.ts**
 
@@ -129,7 +129,7 @@ export default defineConfig({
     id: "com.example.notes",
     permissions: {
       microphone: "Notes records voice memos.",
-      camera: "Notes scans whiteboards into a note.",
+      camera: { description: "Notes scans whiteboards into a note." },
       location: "Notes tags a note with where you wrote it.",
     },
   },
@@ -144,28 +144,35 @@ const recorder = new MediaRecorder(stream);
 recorder.start();
 ```
 
-| Name                | For                                              | Info.plist key                                                      |
-| ------------------- | ------------------------------------------------ | ------------------------------------------------------------------- |
-| `microphone`        | `getUserMedia({ audio: true })`                  | `NSMicrophoneUsageDescription`                                      |
-| `camera`            | `getUserMedia({ video: true })`                  | `NSCameraUsageDescription`                                          |
-| `location`          | `navigator.geolocation`                          | `NSLocationUsageDescription`, `NSLocationWhenInUseUsageDescription` |
-| `speechRecognition` | WebKit's `SpeechRecognition` (with `microphone`) | `NSSpeechRecognitionUsageDescription`                               |
-| `bluetooth`         | native code in the main process                  | `NSBluetoothAlwaysUsageDescription`                                 |
-| `contacts`          | native code                                      | `NSContactsUsageDescription`                                        |
-| `calendars`         | native code                                      | `NSCalendarsUsageDescription`                                       |
-| `reminders`         | native code                                      | `NSRemindersUsageDescription`                                       |
-| `photos`            | native code                                      | `NSPhotoLibraryUsageDescription`                                    |
-| `music`             | native code                                      | `NSAppleMusicUsageDescription`                                      |
-| `motion`            | native code                                      | `NSMotionUsageDescription`                                          |
-| `documents`         | files in Documents                               | `NSDocumentsFolderUsageDescription`                                 |
-| `downloads`         | files in Downloads                               | `NSDownloadsFolderUsageDescription`                                 |
-| `desktop`           | files on the Desktop                             | `NSDesktopFolderUsageDescription`                                   |
+| Name                | For                                              | Info.plist key                                                      | Entitlement                                                                                                        |
+| ------------------- | ------------------------------------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `microphone`        | `getUserMedia({ audio: true })`                  | `NSMicrophoneUsageDescription`                                      | `com.apple.security.device.audio-input`                                                                            |
+| `camera`            | `getUserMedia({ video: true })`                  | `NSCameraUsageDescription`                                          | `com.apple.security.device.camera`                                                                                 |
+| `location`          | `navigator.geolocation`                          | `NSLocationUsageDescription`, `NSLocationWhenInUseUsageDescription` | `com.apple.security.personal-information.location`, `com.apple.security.personal-information.location-when-in-use` |
+| `speechRecognition` | WebKit's `SpeechRecognition` (with `microphone`) | `NSSpeechRecognitionUsageDescription`                               | `com.apple.security.personal-information.speech-recognition`                                                       |
+| `bluetooth`         | native code in the main process                  | `NSBluetoothAlwaysUsageDescription`                                 | `com.apple.security.device.bluetooth`                                                                              |
+| `contacts`          | native code                                      | `NSContactsUsageDescription`                                        | `com.apple.security.personal-information.contacts`                                                                 |
+| `calendars`         | native code                                      | `NSCalendarsUsageDescription`                                       | `com.apple.security.personal-information.calendars`                                                                |
+| `reminders`         | native code                                      | `NSRemindersUsageDescription`                                       | `com.apple.security.personal-information.reminders`                                                                |
+| `photos`            | native code                                      | `NSPhotoLibraryUsageDescription`                                    | `com.apple.security.personal-information.photos-library`                                                           |
+| `music`             | native code                                      | `NSAppleMusicUsageDescription`                                      | `com.apple.security.personal-information.apple-music-library`                                                      |
+| `motion`            | native code                                      | `NSMotionUsageDescription`                                          | `com.apple.security.personal-information.motion`                                                                   |
+| `documents`         | files in Documents                               | `NSDocumentsFolderUsageDescription`                                 | `com.apple.security.files.user-selected.read-write`                                                                |
+| `downloads`         | files in Downloads                               | `NSDownloadsFolderUsageDescription`                                 | `com.apple.security.files.downloads.read-write`                                                                    |
+| `desktop`           | files on the Desktop                             | `NSDesktopFolderUsageDescription`                                   | `com.apple.security.files.desktop.read-write`                                                                      |
 
 Without a permission, macOS refuses it without asking: `getUserMedia({ audio: true })` fails with no
 `microphone`, `navigator.geolocation` with no `location`. Declaring one doesn't prompt anyone; macOS
-asks the first time the app uses it. Each value must be a non-empty string. The sentences go into
+asks the first time the app uses it. Each sentence must be a non-empty string. The sentences go into
 the app's Info.plist when the shell is built, so a change applies on the next `farm dev --desktop`
-or `farm build --desktop`. Windows and Linux builds ignore them.
+or `farm build --desktop`. Windows and Linux builds ignore them. The types are exported from
+`@farm.js/core` and `@farm.js/core/desktop` as `FarmDesktopPermissionsConfig` and
+`FarmDesktopPermission`.
+
+No permission takes options on macOS yet, so the object form takes only `description`: Electrobun
+2.0.5 writes one fixed Info.plist key per entitlement and nothing else. That also rules out the
+macOS 14 full and write-only calendar keys, reduced-accuracy location, and save-only photo access,
+which [`mobile.permissions`](/docs/mobile/shell#permissions) has for phones.
 
 Screen recording (`getDisplayMedia`) and notifications have no Info.plist key: macOS asks for them
 on first use without one. Apple Events (`NSAppleEventsUsageDescription`) and local network access
