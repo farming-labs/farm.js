@@ -10183,12 +10183,17 @@ function getFarmI18nSnapshot() {
 // The locale step strips farmI18nConfig.basePath itself. Stripping it first as
 // well removed it twice, so /console/console/secret served /secret while
 // middleware and integration guards, which strip it once, saw /console/secret.
-function getFarmRoutePathname(pathname) {
-  return ${
-    hasI18nRuntime
-      ? "farmI18nRuntime ? stripFarmLocaleFromPathname(pathname, farmI18nConfig) : stripFarmBasePath(pathname)"
-      : "stripFarmBasePath(pathname)"
-  };
+${
+  hasI18nRuntime
+    ? `function getFarmRoutePathname(pathname) {
+  return farmI18nRuntime
+    ? stripFarmLocaleFromPathname(pathname, farmI18nConfig)
+    : stripFarmBasePath(pathname);
+}
+`
+    : `function getFarmRoutePathname(pathname) {
+  return stripFarmBasePath(pathname);
+}`
 }
 
 // The page an interception opens from, as a route pathname. The browser sends its URL, base path
