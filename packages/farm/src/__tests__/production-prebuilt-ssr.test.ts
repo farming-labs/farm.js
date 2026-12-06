@@ -1690,9 +1690,18 @@ export default function Page() {
       expect(clientJavaScript).toContain("user-define-applied");
       expect(clientJavaScript).toContain("user alias resolved");
       expect(clientJavaScript).not.toContain("__USER_VITE_FLAG__");
+      // The page's CSS module is in the page's own stylesheet, which its document links.
+      const pageStylesheets: string[] = [];
+      for (const file of await fs.readdir(path.join(root, ".farm", "client", "assets"))) {
+        // The client's split stylesheets are content-hashed; farm-client-h* is the entry's.
+        if (!/-h[0-9a-f]+\.css$/.test(file) || file.startsWith("farm-client-h")) continue;
+        const css = await fs.readFile(path.join(root, ".farm", "client", "assets", file), "utf8");
+        if (css.includes(".user-vite-title")) pageStylesheets.push(`/assets/${file}`);
+      }
+      expect(pageStylesheets).toHaveLength(1);
       expect(
         await fs.readFile(path.join(root, ".farm", "client", "farm-client.css"), "utf8"),
-      ).toContain(".user-vite-title");
+      ).not.toContain(".user-vite-title");
 
       await runProductionRequest(
         path.join(root, ".farm", ".output", "server"),
@@ -1702,6 +1711,7 @@ export default function Page() {
           expect(html).toContain('data-user-vite="user-define-applied"');
           expect(html).toContain("user alias resolved");
           expect(html).toContain('class="user-vite-title"');
+          expect(html).toContain(`<link rel="stylesheet" href="${pageStylesheets[0]}">`);
         },
       );
     } finally {
@@ -1810,6 +1820,111 @@ export default function Page() {
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 120_000);
+
+  it("sends a hydrating page only its own CSS beside the app's, before and after navigation", async () => {
+    const root = await createProductionFixture();
+    try {
+      const app = path.join(root, "src", "app");
+      await fs.writeFile(path.join(app, "globals.css"), ".global-rule { color: rgb(1, 1, 1); }\n");
+      await fs.writeFile(path.join(app, "shared.css"), ".shared-rule { color: rgb(2, 2, 2); }\n");
+      // Hydrating pages and root layout, whose stylesheets reach the client build.
+      await fs.writeFile(
+        path.join(app, "layout.tsx"),
+        `
+"use client";
+import "./shared.css";
+export default function RootLayout({ children }) {
+  return <html><body><a id="to-styled" href="/styled">styled</a>{children}</body></html>;
+}`,
+      );
+      await fs.writeFile(
+        path.join(app, "page.tsx"),
+        `"use client";\nexport default function Page() { return <main id="home">home</main>; }`,
+      );
+      await fs.mkdir(path.join(app, "styled"), { recursive: true });
+      await fs.writeFile(
+        path.join(app, "styled", "styled.css"),
+        ".styled-rule { color: rgb(3, 3, 3); }\n",
+      );
+      await fs.writeFile(
+        path.join(app, "styled", "page.tsx"),
+        `
+"use client";
+import "../shared.css";
+import "./styled.css";
+export default function Page() { return <p id="styled" className="styled-rule">styled</p>; }`,
+      );
+      const config = await resolveConfig(
+        { root, srcDir: "src", images: { provider: "none" }, telemetry: false },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+
+      // The app's stylesheet holds globals.css and what the root layout imports, shared or not.
+      const client = path.join(root, ".farm", "client");
+      const appCss = await fs.readFile(path.join(client, "farm-client.css"), "utf8");
+      expect(appCss).toContain(".global-rule");
+      expect(appCss).toContain(".shared-rule");
+      expect(appCss).not.toContain(".styled-rule");
+      const stylesheets = (html: string) =>
+        [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((match) => match[1]!);
+
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        const home = stylesheets(await (await fetch(`${production.origin}/`)).text());
+        expect(home).toHaveLength(1);
+        expect(home[0]).toMatch(/^\/assets\/farm-client-h[0-9a-f]+\.css$/);
+        const styled = stylesheets(await (await fetch(`${production.origin}/styled`)).text());
+        expect(styled).toHaveLength(2);
+        expect(styled[0]).toBe(home[0]);
+        const pageCss = await fs.readFile(path.join(client, styled[1]!), "utf8");
+        expect(pageCss).toContain(".styled-rule");
+        expect(pageCss).not.toContain(".shared-rule");
+
+        const executablePath = await resolveInstalledChromiumExecutable();
+        if (!executablePath) return;
+        const browser = await chromium.launch({ headless: true, executablePath });
+        try {
+          // Styled by the HTML alone, before any script runs.
+          const noScript = await browser.newPage({ javaScriptEnabled: false });
+          await noScript.goto(`${production.origin}/styled`);
+          expect(
+            await noScript.locator("#styled").evaluate((el) => getComputedStyle(el).color),
+          ).toBe("rgb(3, 3, 3)");
+
+          // A client navigation adds the page's stylesheet once, and the app's not again.
+          const page = await browser.newPage();
+          const documents: string[] = [];
+          page.on("request", (request) => {
+            if (request.isNavigationRequest()) documents.push(request.url());
+          });
+          await page.goto(`${production.origin}/`, { waitUntil: "networkidle" });
+          await page.locator("#to-styled").click();
+          await expect
+            .poll(() =>
+              page
+                .locator("#styled")
+                .evaluate((el) => getComputedStyle(el).color)
+                .catch(() => null),
+            )
+            .toBe("rgb(3, 3, 3)");
+          expect(documents).toEqual([`${production.origin}/`]);
+          const linked = await page.evaluate(() =>
+            [...document.querySelectorAll('link[rel="stylesheet"]')].map(
+              (link) => new URL((link as HTMLLinkElement).href).pathname,
+            ),
+          );
+          expect(linked).toEqual(styled);
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await production.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
 
   it("keeps a Tailwind CSS 4 app's stylesheet at Tailwind's browser floor unless the app sets a target", async () => {
     const roots: string[] = [];

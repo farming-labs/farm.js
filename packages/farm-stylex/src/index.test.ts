@@ -190,6 +190,66 @@ describe("stylex plugin", () => {
     expect(await readFile(cssFiles[0]!, "utf8")).toContain("#5b11cb");
   });
 
+  it("adds its rules to farm-client.css, keeping the name, when the client splits CSS by page", async () => {
+    const root = await mkdtemp(path.join(process.cwd(), ".stylex-test-"));
+    roots.push(root);
+    await writeFile(path.join(root, "entry.ts"), 'import "./base.css";\nimport("./page");\n');
+    await writeFile(path.join(root, "base.css"), "html { color-scheme: light; }\n");
+    await writeFile(path.join(root, "page.ts"), 'import "./page.css";\nexport {};\n');
+    await writeFile(path.join(root, "page.css"), ".page { color: red; }\n");
+
+    const plugin = stylex();
+    const configured = await plugin.configure?.({ root, plugins: [plugin] }, {
+      config: {} as never,
+      isDev: false,
+      isProd: true,
+    } as never);
+    const vitePlugin = (configured as any).vite.plugins[0];
+    await vitePlugin.transform.call(
+      {},
+      [
+        'import * as stylex from "@stylexjs/stylex";',
+        "const styles = stylex.create({ marker: { color: 'rgb(91, 17, 203)' } });",
+        "export const className = stylex.props(styles.marker).className;",
+      ].join("\n"),
+      path.join(root, "server-only.tsx"),
+    );
+
+    // Farm.js's web client build: CSS split by chunk, the entry's stylesheet named farm-client.css.
+    await viteBuild({
+      configFile: false,
+      root,
+      logLevel: "silent",
+      plugins: (configured as any).vite.plugins,
+      css: { postcss: { plugins: [] } },
+      build: {
+        outDir: "dist",
+        cssCodeSplit: true,
+        rollupOptions: {
+          input: { "farm-client": path.join(root, "entry.ts") },
+          output: {
+            assetFileNames: (asset: { name?: string }) =>
+              asset.name === "farm-client.css"
+                ? "farm-client.css"
+                : "assets/[name]-h[hash][extname]",
+          },
+        },
+      },
+    });
+
+    // Forward slashes on Windows too, as the bundle names files.
+    const cssFiles = (await findCssFiles(path.join(root, "dist"))).map((file) =>
+      path.relative(path.join(root, "dist"), file).split(path.sep).join("/"),
+    );
+    expect(cssFiles).toContain("farm-client.css");
+    expect(cssFiles.filter((file) => file.startsWith("farm-client"))).toEqual(["farm-client.css"]);
+    const appCss = await readFile(path.join(root, "dist", "farm-client.css"), "utf8");
+    expect(appCss).toContain("color-scheme");
+    expect(appCss).toContain("#5b11cb");
+    const pageCss = cssFiles.find((file) => file.startsWith("assets/page-"))!;
+    expect(await readFile(path.join(root, "dist", pageCss), "utf8")).not.toContain("#5b11cb");
+  });
+
   it("rejects duplicate StyleX instances", async () => {
     const plugin = stylex();
     const other = stylex();

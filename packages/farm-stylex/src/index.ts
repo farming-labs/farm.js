@@ -39,6 +39,10 @@ export function stylex(options: StyleXOptions = {}) {
         externalPackages: [...resolved.externalPackages],
         dev: context.isDev,
         devMode: context.isDev ? "full" : "off",
+        // Every page links farm-client.css. A production build splits other CSS per page, and
+        // StyleX would otherwise append its rules to whichever stylesheet the bundle lists first.
+        cssInjectionTarget:
+          resolved.cssInjectionTarget ?? ((fileName: string) => fileName === "farm-client.css"),
       };
       const basePathPlugin =
         context.isDev && hasBasePath(configuredBasePath)
@@ -119,9 +123,27 @@ function createStylexVitePlugin(
     configureServer: undefined,
     handleHotUpdate: undefined,
     transformIndexHtml: undefined,
+    ...(typeof plugin.generateBundle === "function"
+      ? { generateBundle: appendToAppStylesheetOnWrite(plugin.generateBundle as BundleHook) }
+      : {}),
   });
 
   return Array.isArray(plugins)
     ? plugins.map((plugin) => keepProductionTransforms(plugin as Record<string, unknown>))
     : keepProductionTransforms(plugins as Record<string, unknown>);
+}
+
+type BundleHook = (this: unknown, options: unknown, bundle: Record<string, unknown>) => unknown;
+
+/**
+ * StyleX adds its rules in `generateBundle` by re-emitting the stylesheet it picks under a new
+ * name, or, when the bundle has none yet, by appending to it on disk in `writeBundle`. The web
+ * client's `farm-client.css` must keep its name, which documents link, so StyleX appends to it
+ * in `writeBundle` there, as it does when the client build keeps CSS in one file.
+ */
+function appendToAppStylesheetOnWrite(generateBundle: BundleHook): BundleHook {
+  return function (this: unknown, options, bundle) {
+    if (Object.prototype.hasOwnProperty.call(bundle, "farm-client.css")) return;
+    return generateBundle.call(this, options, bundle);
+  };
 }

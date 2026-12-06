@@ -63,6 +63,13 @@ export interface FarmClientModulePreloadManifest {
    * `entry`, by the module id the client loads it with (`/src/app/page.tsx`).
    */
   modules: Record<string, number[]>;
+  /**
+   * When the build splits CSS by chunk, the stylesheets (indexes into `files`) of each module's
+   * chunk and its static imports outside `entry`, by the same keys as `modules`. A document whose
+   * page or markup loads the module links them, so its HTML is styled before any script runs. The
+   * entry's own CSS is in `farm-client.css` (createFarmClientEntryStylesheetPlugin).
+   */
+  styles?: Record<string, number[]>;
 }
 
 /** Replaced in the server bundle once the client build has written the manifest. */
@@ -83,6 +90,7 @@ interface ClientBundleChunk {
   moduleIds?: string[];
   imports?: string[];
   dynamicImports?: string[];
+  viteMetadata?: { importedCss?: Set<string> };
 }
 
 /**
@@ -142,7 +150,27 @@ export function collectFarmClientModulePreloads(
     if (ids.length === 1 && ids[0] === ROLLDOWN_RUNTIME_MODULE) return true;
     return stubEntry && ids.some((id) => id === entryModule || id === ROLLDOWN_RUNTIME_MODULE);
   });
+  // The stylesheets Vite's CSS plugin split out of a chunk and its static imports outside `entry`,
+  // in cascade order: a chunk's imports run before it, so their CSS comes first.
+  const stylesOf = (chunk: ClientBundleChunk) => {
+    const styles: string[] = [];
+    const visited = new Set(entryLoaded);
+    const visit = (current: ClientBundleChunk) => {
+      if (visited.has(current.fileName)) return;
+      visited.add(current.fileName);
+      for (const fileName of current.imports ?? []) {
+        const imported = byFile.get(fileName);
+        if (imported) visit(imported);
+      }
+      for (const style of current.viteMetadata?.importedCss ?? []) {
+        if (!styles.includes(style)) styles.push(style);
+      }
+    };
+    visit(chunk);
+    return styles;
+  };
   const modules: Record<string, number[]> = {};
+  const moduleStyles: Record<string, number[]> = {};
   const addModule = (id: string, chunk: ClientBundleChunk) => {
     const moduleId = id.split("?")[0]!;
     if (!path.isAbsolute(moduleId)) return;
@@ -150,6 +178,8 @@ export function collectFarmClientModulePreloads(
     if (modules[key]) return;
     const loaded = new Set([...entryLoaded, chunk.fileName]);
     modules[key] = [chunk.fileName, ...staticImports(chunk, loaded, [])].map(index);
+    const styles = stylesOf(chunk);
+    if (styles.length > 0) moduleStyles[key] = styles.map(index);
   };
   for (const chunk of chunks) {
     if (!chunk.isDynamicEntry || !chunk.facadeModuleId || entryLoaded.has(chunk.fileName)) {
@@ -208,6 +238,7 @@ export function collectFarmClientModulePreloads(
     ...(actionFiles.length > 0 ? { actions: actionFiles.map(index) } : {}),
     ...(serverTreeFiles.length > 0 ? { serverTrees: serverTreeFiles.map(index) } : {}),
     modules,
+    ...(Object.keys(moduleStyles).length > 0 ? { styles: moduleStyles } : {}),
   };
 }
 
@@ -217,8 +248,8 @@ export function collectFarmClientModulePreloads(
  * manifest.
  *
  * It runs after Vite's CSS plugin, whose `generateBundle` deletes the chunks that hold
- * only stylesheets (their CSS goes into `farm-client.css`) and drops them from every
- * chunk's `imports`. Read before that, the manifest listed those chunks, and documents
+ * only stylesheets (their CSS moves to the stylesheets of the chunks that import them) and drops
+ * them from every chunk's `imports`. Read before that, the manifest listed those chunks, and documents
  * preloaded files the build never wrote.
  */
 export function createFarmClientModulePreloadPlugin(options: {
