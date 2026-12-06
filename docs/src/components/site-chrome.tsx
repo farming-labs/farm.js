@@ -17,7 +17,7 @@ import type { LucideIcon } from "lucide-react";
 import githubIconUrl from "simple-icons/icons/github.svg?url";
 import xIconUrl from "simple-icons/icons/x.svg?url";
 import farmingLabsLogoUrl from "../assets/farming-labs-logo-dark.svg?url";
-import { releasePreviewPost } from "../lib/blog";
+import { ANNOUNCED_POST_HREF } from "../lib/announcement";
 import { formatCount, NO_READING, useScrambledText, useSiteStats } from "./site-stats";
 
 // Matches .farm-nav-link, so the stars read as one more nav cell.
@@ -226,7 +226,7 @@ export function AnnouncementBar() {
       <span>Farm.js 0.2 is out</span>
       <a
         className="inline-flex min-h-7 shrink-0 items-center text-white/80 underline decoration-white/40 underline-offset-2 hover:text-white hover:decoration-white active:text-white/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-        href={releasePreviewPost.href}
+        href={ANNOUNCED_POST_HREF}
       >
         Read the post
       </a>
