@@ -133,4 +133,26 @@ the manifest declares, then grants that page `getUserMedia` or geolocation; othe
 refused. The other permissions declare what native code and modules ask for themselves. On
 Android, file inputs do nothing yet (no file chooser).
 
+## Device keys
+
+`biometrics` also builds `native.DeviceKey` into both shells: P-256 keys that never leave the
+phone and sign only after Face ID, Touch ID or a fingerprint, for a passkey-style sign-in from web
+screens. Without `biometrics`, neither project has its code.
+
+```ts
+import { native } from "@farm.js/core/native";
+
+// Once: the server saves this public key (base64url DER SubjectPublicKeyInfo).
+const publicKey = await native.DeviceKey.create("sign-in");
+// Each sign-in: Face ID, then a DER ECDSA SHA-256 signature over the server's challenge.
+const signature = await native.DeviceKey.sign("sign-in", challenge, "Sign in to Notes.");
+```
+
+iOS makes the key in the Secure Enclave (`.privateKeyUsage`, `.biometryCurrentSet`,
+`WhenUnlockedThisDeviceOnly`); a Simulator build, which can't bind a Secure Enclave key to Face
+ID, asks for Face ID before signing instead. Android uses the Keystore (StrongBox when there is
+one) with a strong biometric for every use, invalidated by a new enrollment, and adds
+`androidx.biometric` for `BiometricPrompt`. Rejection codes are `canceled`, `unavailable`,
+`locked_out`, `no_key` and `invalid_args`. Dev builds log these calls without their values.
+
 See the [Mobile Apps](https://farmjs.dev/docs/mobile) docs.

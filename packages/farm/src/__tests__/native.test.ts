@@ -116,6 +116,50 @@ describe("@farm.js/core/native", () => {
     await expect(native.Device.pick("photo")).rejects.toMatchObject({ code: "native_error" });
   });
 
+  it("says mobile.permissions.biometrics turns DeviceKey on when it is unavailable", async () => {
+    expect(native.DeviceKey.available()).toBe(false);
+    const error = await native.DeviceKey.sign("session", "AQID", "Sign in to Notes.").catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(NativeUnavailableError);
+    expect((error as Error).message).toBe(
+      "native.DeviceKey.sign() is not available here. Web screens reach a native module only inside the mobile shell, when mobile.permissions.biometrics is set in farm.config.ts. Check native.DeviceKey.available() first, and show the web alternative when it is false.",
+    );
+  });
+
+  it("calls DeviceKey through the bridge and keeps its rejection codes", async () => {
+    const calls = installBridge(["DeviceKey"], async (_plugin, method, args) => {
+      if (method === "status") return { biometry: "faceID", enrolled: true };
+      if (method === "create") return "MFkwEwYHKoZIzj0CAQ";
+      if (method === "sign" && args[0] === "session") return "MEUCIQ";
+      if (method === "sign") throw bridgeError("no_key", "There is no key with that name.");
+      throw bridgeError("canceled", "Face ID or Touch ID was canceled or did not match.");
+    });
+    expect(native.DeviceKey.available()).toBe(true);
+    await expect(native.DeviceKey.status()).resolves.toEqual({
+      biometry: "faceID",
+      enrolled: true,
+    });
+    await expect(native.DeviceKey.create("session")).resolves.toBe("MFkwEwYHKoZIzj0CAQ");
+    await expect(native.DeviceKey.sign("session", "AQID", "Sign in to Notes.")).resolves.toBe(
+      "MEUCIQ",
+    );
+    await expect(native.DeviceKey.sign("old", "AQID", "Sign in to Notes.")).rejects.toMatchObject({
+      name: "NativeCallError",
+      code: "no_key",
+      module: "DeviceKey",
+      method: "sign",
+    });
+    await expect(native.DeviceKey.remove("session")).rejects.toMatchObject({ code: "canceled" });
+    expect(calls).toEqual([
+      ["DeviceKey", "status", []],
+      ["DeviceKey", "create", ["session"]],
+      ["DeviceKey", "sign", ["session", "AQID", "Sign in to Notes."]],
+      ["DeviceKey", "sign", ["old", "AQID", "Sign in to Notes."]],
+      ["DeviceKey", "remove", ["session"]],
+    ]);
+  });
+
   it("is not a thenable, so awaiting a module does not call native", async () => {
     const calls = installBridge(["Device"], async () => null);
     expect(await Promise.resolve(native.Device)).toBe(native.Device);

@@ -23,9 +23,9 @@ const GENERATED =
   "the modules mobile.modules opts in for web screens. Do not edit.";
 
 const MAIN_ACTIVITY = "app/src/main/java/dev/farmjs/mobile/shell/MainActivity.kt";
-const PLUGINS_FROM = `        // Device plugins reachable as native.<name>; none ship yet, so calls reject as unavailable.
+export const PLUGINS_FROM = `        // Device plugins reachable as native.<name>; none in this app, so calls reject as unavailable.
         val plugins = emptyMap<String, FarmPlugin>()`;
-const PLUGINS_TO = `        // App native modules web screens call as native.<name> (mobile.modules.<name>.web).
+export const PLUGINS_TO = `        // App native modules web screens call as native.<name> (mobile.modules.<name>.web).
         val plugins = farmWebModules()`;
 
 const NATIVE_ENGINE = "app/src/main/java/dev/farmjs/mobile/shell/NativeEngine.kt";

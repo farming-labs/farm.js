@@ -18,6 +18,13 @@ import org.json.JSONObject
 interface FarmPlugin {
     val name: String
 
+    /**
+     * Whether `farm dev --mobile` builds log this plugin's arguments and results. False for a
+     * plugin that handles keys or signatures, such as DeviceKey.
+     */
+    val logsValues: Boolean
+        get() = true
+
     /** Runs on the main thread. Return the resolved value or throw to reject. */
     fun call(method: String, args: JSONObject, webView: WebView): Any? =
         throw FarmCallException("unknown_method", "$name has no method \"$method\".")
@@ -166,6 +173,8 @@ class FarmBridge(
         // one this WebView loads, whose call ids start again at 1.
         val doc = message.optString("doc").takeIf { DOCUMENT_ID.matches(it) }
         val started = System.nanoTime()
+        val plugin = plugins[pluginName]
+        val logged = plugin?.logsValues != false
         val result = object : FarmCallResult {
             private val answered = AtomicBoolean(false)
 
@@ -177,13 +186,12 @@ class FarmBridge(
             private fun answer(ok: Boolean, value: Any?) {
                 if (!answered.compareAndSet(false, true)) return
                 if (Looper.myLooper() == Looper.getMainLooper()) {
-                    respond(id, doc, "$pluginName.$method", args, started, ok, value)
+                    respond(id, doc, "$pluginName.$method", args, logged, started, ok, value)
                 } else {
-                    main.post { respond(id, doc, "$pluginName.$method", args, started, ok, value) }
+                    main.post { respond(id, doc, "$pluginName.$method", args, logged, started, ok, value) }
                 }
             }
         }
-        val plugin = plugins[pluginName]
         if (plugin == null) {
             result.reject("native_unavailable", "No native plugin \"$pluginName\".")
             return
@@ -198,11 +206,21 @@ class FarmBridge(
         }
     }
 
-    private fun respond(id: Int, doc: String?, call: String, args: Any?, started: Long, ok: Boolean, answer: Any?) {
+    private fun respond(
+        id: Int,
+        doc: String?,
+        call: String,
+        args: Any?,
+        logged: Boolean,
+        started: Long,
+        ok: Boolean,
+        answer: Any?,
+    ) {
         val ms = (System.nanoTime() - started) / 1e6
         // A file:// URI in farm-files reaches the page as a /__farm/files/<id> reference.
         val value = if (ok) files.share(answer) else answer
-        if (dev) Log.i(TAG, "call #$id $call($args) ok=$ok -> $value (${"%.2f".format(ms)} ms native)")
+        val shown = if (logged) "$call($args) ok=$ok -> $value" else "$call(<not logged>) ok=$ok"
+        if (dev) Log.i(TAG, "call #$id $shown (${"%.2f".format(ms)} ms native)")
         val payload = when (value) {
             null -> "null"
             is JSONObject, is JSONArray -> value.toString()

@@ -39,5 +39,10 @@ export default defineConfig({
     modules: {
       Device: { permissions: ["android.permission.VIBRATE"], web: true },
     },
+    // The Face ID usage string, which also builds the shell's own native.DeviceKey: signing keys
+    // that never leave the phone, used after Face ID or a fingerprint (/settings).
+    permissions: {
+      biometrics: "Signs you in to Field Notes.",
+    },
   }),
 });

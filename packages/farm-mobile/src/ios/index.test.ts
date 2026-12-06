@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createPublicKey, generateKeyPairSync, sign as signData, verify } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +15,8 @@ import {
 // Core resolves mobile.permissions before a shell runs; the tests do the same.
 import { resolveFarmMobileConfig } from "../../../farm/src/mobile/config";
 import { IOS_PERMISSIONS } from "./templates";
+import { createIosShellPlugins } from "./shell-plugins";
+import { PLUGINS_FROM, PLUGINS_TO } from "./web-modules";
 import shell, {
   createIosProject,
   IOS_DEPLOYMENT_TARGET,
@@ -1091,6 +1094,231 @@ async function uikitSdk(): Promise<string[] | undefined> {
 
 const sdkFlags = await uikitSdk();
 
+const DEVICE_KEY = fileURLToPath(
+  new URL("../../templates/ios-plugins/DeviceKeyPlugin.swift", import.meta.url),
+);
+
+/** `ctx` with `mobile.permissions.biometrics`, which turns DeviceKey on. */
+function withBiometrics(ctx: MobileShellContext): MobileShellContext {
+  return {
+    ...ctx,
+    mobile: { ...ctx.mobile, permissions: declared({ biometrics: "Signs you in to Notes." }) },
+  };
+}
+
+describe("DeviceKey", () => {
+  it("adds nothing without mobile.permissions.biometrics", async () => {
+    for (const ctx of [
+      context(),
+      {
+        ...context(),
+        mobile: { ...context().mobile, permissions: declared({ camera: "Scans." }) },
+      },
+    ]) {
+      const files = await generated(ctx);
+      expect(Object.keys(files).filter((file) => /DeviceKey/.test(file))).toEqual([]);
+      expect(files["App/SceneDelegate.swift"]).toContain("let plugins: [String: FarmPlugin] = [:]");
+      expect(files["App.xcodeproj/project.pbxproj"]).not.toContain("DeviceKey");
+      expect(files["App/Info.plist"]).not.toContain("NSFaceIDUsageDescription");
+    }
+  });
+
+  it("builds and registers native.DeviceKey with mobile.permissions.biometrics", async () => {
+    const files = await generated(withBiometrics(buildContext()));
+    expect(files["App/DeviceKeyPlugin.swift"]).toBe(await readFile(DEVICE_KEY, "utf8"));
+    expect(files["App/SceneDelegate.swift"]).toContain(
+      'let plugins: [String: FarmPlugin] = ["DeviceKey": DeviceKeyPlugin()]',
+    );
+    expect(files["App/SceneDelegate.swift"]).not.toContain("[String: FarmPlugin] = [:]");
+    // The sentence is the Face ID usage string, which iOS needs before LocalAuthentication runs.
+    expect(files["App/Info.plist"]).toContain(
+      "<key>NSFaceIDUsageDescription</key>\n\t<string>Signs you in to Notes.</string>",
+    );
+    const { objects, ofType } = parseProject(files);
+    const [[, target]] = ofType("PBXNativeTarget") as [[string, PbxObject]];
+    const sources = target.buildPhases
+      .map((id: string) => objects[id])
+      .find((object: PbxObject) => object.isa === "PBXSourcesBuildPhase")
+      .files.map((id: string) => objects[objects[id]!.fileRef]!.path);
+    expect(sources).toContain("DeviceKeyPlugin.swift");
+  });
+
+  it("registers DeviceKey next to the app's modules for web screens", async () => {
+    const scene = (
+      await readFile(
+        fileURLToPath(new URL("../../templates/ios/App/SceneDelegate.swift", import.meta.url)),
+        "utf8",
+      )
+    ).replace(PLUGINS_FROM, PLUGINS_TO);
+    const files = await createIosShellPlugins(withBiometrics(buildContext()), [
+      { path: "App/SceneDelegate.swift", contents: scene },
+    ]);
+    expect(files.map((file) => file.path)).toEqual([
+      "App/DeviceKeyPlugin.swift",
+      "App/SceneDelegate.swift",
+    ]);
+    expect(files[1]!.contents).toContain(
+      'let plugins = farmWebModules().merging(["DeviceKey": DeviceKeyPlugin()] as [String: FarmPlugin]) { module, _ in module }',
+    );
+  });
+
+  it("refuses an app module for web screens named DeviceKey", async () => {
+    const ctx = withBiometrics(buildContext());
+    ctx.appModules = {
+      dir: "/app/src/native",
+      specs: [
+        {
+          name: "DeviceKey",
+          file: "/app/src/native/NativeDeviceKey.ts",
+          web: { methods: [], unsupported: [] },
+        },
+      ],
+      android: [],
+      ios: [],
+    } as unknown as MobileShellContext["appModules"];
+    await expect(createIosProject(ctx)).rejects.toThrow(
+      "mobile.modules.DeviceKey.web: DeviceKey is the shell's own module, which mobile.permissions.biometrics turns on. Rename the app's module, or remove web.",
+    );
+  });
+
+  it("keeps the private key in the Secure Enclave, usable only after the enrolled biometric", async () => {
+    const swift = await readFile(DEVICE_KEY, "utf8");
+    // A P-256 key made in the Secure Enclave, kept on this device and bound to today's enrollment.
+    expect(swift).toContain("kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave");
+    expect(swift).toContain("kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom");
+    expect(swift).toContain("kSecAttrKeySizeInBits as String: 256");
+    expect(swift).toContain(
+      "kSecAttrAccessibleWhenUnlockedThisDeviceOnly,\n            keyAccess,",
+    );
+    expect(swift).toContain(
+      "        #if targetEnvironment(simulator)\n        // The Simulator refuses a Secure Enclave key bound to biometrics; `sign` asks for Face ID.\n        [.privateKeyUsage]\n        #else\n        [.privateKeyUsage, .biometryCurrentSet]\n        #endif",
+    );
+    expect(swift).not.toMatch(
+      /kSecAttrAccessibleAfterFirstUnlock|kSecAttrAccessibleAlways|\.devicePasscode|\.userPresence|\.biometryAny|deviceOwnerAuthentication\b/,
+    );
+    // The prompt shows the page's reason, then signs ECDSA over SHA-256, DER encoded. Only a
+    // Simulator build asks for Face ID apart from the key.
+    expect(swift).toMatch(
+      /#if targetEnvironment\(simulator\)\n        context\.evaluatePolicy\(\.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason\)[\s\S]*?#else[\s\S]*?context\.evaluateAccessControl\(access, operation: \.useKeySign, localizedReason: reason\)[\s\S]*?#endif/,
+    );
+    expect(swift.match(/evaluatePolicy\(/g)).toHaveLength(1);
+    expect(swift.match(/targetEnvironment\(simulator\)/g)).toHaveLength(2);
+    expect(swift).toContain(".ecdsaSignatureMessageX962SHA256");
+    // Keys are named per app, so apps never share one.
+    expect(swift).toContain('prefix = "\\(bundleIdentifier ?? "app").farm.devicekey."');
+    // Every rejection code the page reads.
+    for (const code of ["canceled", "unavailable", "locked_out", "no_key", "invalid_args"]) {
+      expect(swift).toContain(`code: "${code}"`);
+    }
+  });
+
+  it("never logs keys, data, or signatures", async () => {
+    const swift = await readFile(DEVICE_KEY, "utf8");
+    expect(swift).not.toMatch(/\b(?:print|NSLog|os_log|debugPrint|dump)\(|Logger\(|\.log\./);
+    expect(swift).toContain("let logsValues = false");
+    const bridge = (await generated(context()))["App/FarmBridge.swift"]!;
+    expect(bridge).toContain(
+      'let shown = plugins[pluginName]?.logsValues == false ? "<not logged>" : payload',
+    );
+    expect(bridge).toContain("-> \\(shown, privacy: .public)");
+    expect(bridge).not.toContain("-> \\(payload, privacy: .public)");
+  });
+
+  it("encodes the public key as the DER SubjectPublicKeyInfo of a P-256 key", async () => {
+    const swift = await readFile(DEVICE_KEY, "utf8");
+    const header = /publicKeyHeader = Data\(\[([\s\S]*?)\]\)/.exec(swift)![1]!;
+    const bytes = Buffer.from(header.match(/0x[0-9A-F]{2}/g)!.map((byte) => Number(byte)));
+    const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const jwk = publicKey.export({ format: "jwk" });
+    // What SecKeyCopyExternalRepresentation returns for a P-256 public key: 0x04 || X || Y.
+    const point = Buffer.concat([
+      Buffer.from([4]),
+      Buffer.from(jwk.x!, "base64url"),
+      Buffer.from(jwk.y!, "base64url"),
+    ]);
+    const spki = Buffer.concat([bytes, point]);
+    expect(spki).toEqual(publicKey.export({ format: "der", type: "spki" }));
+    // A server reads it, and checks a DER signature with it.
+    const key = createPublicKey({ key: spki, format: "der", type: "spki" });
+    const challenge = Buffer.from("challenge");
+    expect(verify("sha256", challenge, key, signData("sha256", challenge, privateKey))).toBe(true);
+  });
+
+  it.skipIf(!hasSwiftc || process.platform !== "darwin")(
+    "checks names and base64url the way the plugin does, before any key is touched",
+    async () => {
+      const swift = await readFile(DEVICE_KEY, "utf8");
+      const extract = (signature: string) =>
+        new RegExp(`    nonisolated static func ${signature}[\\s\\S]*?\\n    \\}\\n`)
+          .exec(swift)![0]
+          .replace("nonisolated ", "");
+      const names = [
+        "session",
+        "a",
+        "Sophie.sign-in_v2",
+        "k".repeat(64),
+        "",
+        "k".repeat(65),
+        "a b",
+        "a/b",
+        "../x",
+        "caf\u00e9",
+        "a\n",
+      ];
+      const encoded = [
+        "AQID",
+        "AQI",
+        "AQ",
+        "AQ==",
+        "AQI=",
+        "-_8",
+        "",
+        "A",
+        "AQ=",
+        "AQ===",
+        "AQID=",
+        "AQ+/",
+        "AQ ID",
+      ];
+      const dir = await tempDir();
+      const main = `import Foundation
+enum Check {
+${extract("isName\\(")}${extract("base64url\\(decoding")}${extract("base64url\\(_ data")}}
+let names: [String] = [${names.map((name) => JSON.stringify(name)).join(", ")}]
+print(names.map { Check.isName($0) ? "1" : "0" }.joined())
+let encoded: [String] = [${encoded.map((text) => JSON.stringify(text)).join(", ")}]
+for text in encoded {
+    print(Check.base64url(decoding: text).map { $0.map { String(format: "%02x", $0) }.joined() } ?? "nil")
+}
+print(Check.base64url(Data([0xfb, 0xff])), Check.base64url(Data([1, 2, 3])))
+`;
+      await writeFile(path.join(dir, "main.swift"), main);
+      await execFileAsync("swiftc", ["-o", path.join(dir, "check"), path.join(dir, "main.swift")], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      const { stdout } = await execFileAsync(path.join(dir, "check"));
+      expect(stdout.trim().split("\n")).toEqual([
+        "11110000000",
+        "010203",
+        "0102",
+        "01",
+        "01",
+        "0102",
+        "fbff",
+        "",
+        "nil",
+        "nil",
+        "nil",
+        "nil",
+        "nil",
+        "nil",
+        "-_8 AQID",
+      ]);
+    },
+    120_000,
+  );
+});
+
 describe("page shells", () => {
   const html =
     "<!DOCTYPE html><html data-farm-page-shell><head><style>p{color:red}</style></head><body><p>Loading</p></body></html>";
@@ -1281,7 +1509,7 @@ print(cases.map { Check.isAuthRoute($0.0, authBasePath: $0.1) ? "1" : "0" }.join
   it.skipIf(!sdkFlags)(
     "type-checks the Swift shell against UIKit and WebKit in Swift 5 and Swift 6 modes",
     async () => {
-      for (const ctx of [context(), buildContext()]) {
+      for (const ctx of [context(), buildContext(), withBiometrics(buildContext())]) {
         const dir = await writeProject(ctx);
         const sources = swiftFiles(await generated(ctx)).map(([file]) => path.join(dir, file));
         for (const [version, defines] of [
@@ -1307,6 +1535,56 @@ print(cases.map { Check.isAuthRoute($0.0, authBasePath: $0.1) ? "1" : "0" }.join
           // A delegate method that only "nearly matches" its requirement is never called.
           expect(stderr).not.toMatch(/error:|warning:/);
         }
+      }
+    },
+    300_000,
+  );
+
+  it.skipIf(!sdkFlags)(
+    "type-checks DeviceKey registered next to the app's modules for web screens",
+    async () => {
+      const ctx = withBiometrics(buildContext());
+      const dir = await writeProject(ctx);
+      const files = await generated(ctx);
+      // SceneDelegate as the web modules step leaves it, then DeviceKey added; the dispatcher
+      // itself needs React Native, so a stand-in returns the same type.
+      const [, scene] = await createIosShellPlugins(ctx, [
+        {
+          path: "App/SceneDelegate.swift",
+          contents: (
+            await readFile(
+              fileURLToPath(
+                new URL("../../templates/ios/App/SceneDelegate.swift", import.meta.url),
+              ),
+              "utf8",
+            )
+          ).replace(PLUGINS_FROM, PLUGINS_TO),
+        },
+      ]);
+      await writeFile(path.join(dir, "App/SceneDelegate.swift"), scene!.contents);
+      await writeFile(
+        path.join(dir, "App/FarmWebModules.swift"),
+        "@MainActor\nfunc farmWebModules() -> [String: FarmPlugin] { [:] }\n",
+      );
+      const sources = [...swiftFiles(files).map(([file]) => file), "App/FarmWebModules.swift"].map(
+        (file) => path.join(dir, file),
+      );
+      for (const version of ["5", "6"]) {
+        const { stderr } = await execFileAsync(
+          "swiftc",
+          [
+            "-typecheck",
+            "-swift-version",
+            version,
+            ...sdkFlags!,
+            "-module-name",
+            "App",
+            "-parse-as-library",
+            ...sources,
+          ],
+          { maxBuffer: 16 * 1024 * 1024 },
+        );
+        expect(stderr).not.toMatch(/error:|warning:/);
       }
     },
     300_000,

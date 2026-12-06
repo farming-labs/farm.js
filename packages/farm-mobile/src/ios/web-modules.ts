@@ -26,9 +26,9 @@ const GENERATED =
   "the modules mobile.modules opts in for web screens. Do not edit.";
 
 const SCENE_DELEGATE = "App/SceneDelegate.swift";
-const PLUGINS_FROM = `        // Device plugins reachable as native.<name>; none ship yet, so calls reject as unavailable.
+export const PLUGINS_FROM = `        // Device plugins reachable as native.<name>; none in this app, so calls reject as unavailable.
         let plugins: [String: FarmPlugin] = [:]`;
-const PLUGINS_TO = `        // App native modules web screens call as native.<name> (mobile.modules.<name>.web).
+export const PLUGINS_TO = `        // App native modules web screens call as native.<name> (mobile.modules.<name>.web).
         let plugins = farmWebModules()`;
 
 /** The runtime description of a spec type, which `convert` checks JSON against. */

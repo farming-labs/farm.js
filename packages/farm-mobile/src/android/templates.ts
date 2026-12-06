@@ -12,10 +12,12 @@ import {
   createAutolinkingConfig,
   resolveAndroidAutolinking,
 } from "./autolinking.js";
+import { createAndroidShellPlugins } from "./shell-plugins.js";
 import { createAndroidWebModules } from "./web-modules.js";
 import { createBundledAssetFiles } from "../shared/assets.js";
 import { createNativeAssetFiles } from "../shared/native-assets.js";
 import { createBridgeScript } from "../shared/bridge.js";
+import { enabledShellPlugins } from "../shared/plugins.js";
 import { createPageShellFiles } from "../shared/shells.js";
 
 /** The Kotlin package of the shell's code. The app's `mobile.id` is only its application ID. */
@@ -223,6 +225,12 @@ export function createAppBuildGradle(
     implementation("com.facebook.react:react-android:${native.reactNativeVersion}")
     implementation("com.facebook.hermes:hermes-android:${native.hermesVersion}")`
     : "";
+  // DeviceKey's prompt (mobile.permissions.biometrics): BiometricPrompt and BiometricManager back
+  // to Android 8, on the AppCompat activity the shell already has.
+  const biometric = enabledShellPlugins(context).includes("DeviceKey")
+    ? `
+    implementation("androidx.biometric:biometric:1.1.0")`
+    : "";
   const reactPlugin = linking
     ? `
     id("com.facebook.react")`
@@ -281,7 +289,7 @@ dependencies {
     implementation("androidx.browser:browser:1.8.0")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     implementation("androidx.webkit:webkit:1.12.1")
-    implementation("com.google.android.material:material:1.12.0")${reactNative}
+    implementation("com.google.android.material:material:1.12.0")${biometric}${reactNative}
 }
 `;
 }
@@ -740,6 +748,9 @@ export async function createAndroidProject(
   }
   // Web screens' calls to app modules with mobile.modules.<name>.web; nothing without one.
   createAndroidWebModules(context, byPath).forEach(add);
+  // The shell's own device plugins, such as DeviceKey with mobile.permissions.biometrics; none
+  // without their permission.
+  (await createAndroidShellPlugins(context, byPath)).forEach(add);
   const manifest = byPath.get(ANDROID_MANIFEST);
   if (manifest) add(addManifestPermissions(manifest, context));
   const files = [...byPath.values()];
