@@ -1313,14 +1313,18 @@ function createExternalSSRBundlePlugin(
   nitroEntryPath: string,
   ssrOutputDir: string,
   ssrEntryFile: string,
+  extraImporters: string[] = [],
 ): Rollup.Plugin {
-  const resolvedNitroEntry = path.resolve(nitroEntryPath);
+  const allowedImporters = new Set([
+    path.resolve(nitroEntryPath),
+    ...extraImporters.map((entry) => path.resolve(entry)),
+  ]);
   const resolvedSSREntry = path.resolve(ssrOutputDir, ssrEntryFile);
 
   return {
     name: "farm-externalize-prebuilt-ssr",
     resolveId(source, importer) {
-      if (!importer || path.resolve(importer) !== resolvedNitroEntry) {
+      if (!importer || !allowedImporters.has(path.resolve(importer))) {
         return null;
       }
 
@@ -16327,11 +16331,12 @@ async function buildNitroUniversal(
   const hasPrerenderedPages = prerenderRoutes.length > 0;
   const usesNitroResponseHook = hasNitroCacheRouteRules || hasPrerenderedPages;
 
-  const nitroEntryCode = `
-// Farm.js Nitro Entry
-// This file adapts Farm's Web fetch handler to Nitro's event handler contract.
+  const directRuntimePath = path.join(ssrOutputDir, "farm-direct-runtime.mjs");
+  const directRuntimeCode = `
+// Farm.js Shared Direct SSR Runtime
+// Keeps SSR adapter helpers decoupled from Nitro's H3 runtime so direct Node requests
+// do not load Nitro's router or hooks on cold start.
 
-import { useNitroHooks } from '#nitro/runtime/app'
 import handler, { farmPrepareNativeRoutes, farmProductionLifecycle, createFarmNodeRequestAbortSignal${imageRuntime === "node" && !needsSharpRuntime ? ", disableFarmImageHandler" : ""}${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
     imageRuntime === "node" && !needsSharpRuntime ? "\ndisableFarmImageHandler()" : ""
   }${
@@ -16343,7 +16348,158 @@ useFarmNodePageResponse(FastResponse)`
       : ""
   }
 
-export { farmPrepareNativeRoutes, farmProductionLifecycle }
+export {
+  createFarmNodeRequestAbortSignal,
+  farmPrepareNativeRoutes,
+  farmProductionLifecycle,
+  handler,
+}
+
+export function createResponseFinishedHook(event) {
+  return createNodeResponseFinishedHook(event.node?.res)
+}
+
+function createNodeResponseFinishedHook(nodeResponse) {
+  if (!nodeResponse || typeof nodeResponse.once !== 'function') return undefined
+
+  return (callback) => {
+    // Node emits neither event again for a response that already ended, or whose client
+    // disconnected (destroyed): its 'close' fired while the handler was still running.
+    if (nodeResponse.writableEnded || nodeResponse.writableFinished || nodeResponse.destroyed) {
+      queueMicrotask(callback)
+      return
+    }
+
+    let finished = false
+    const finish = () => {
+      if (finished) return
+      finished = true
+      nodeResponse.off('finish', finish)
+      nodeResponse.off('close', finish)
+      callback()
+    }
+    nodeResponse.once('finish', finish)
+    nodeResponse.once('close', finish)
+  }
+}
+
+// The peer address the server adapter already knows.
+const farmSocketOriginCache = new WeakMap()
+export function resolveTrustedLocalOriginFromSocket(socket, nodeReq, request) {
+  if (!socket) return undefined
+  let cached = farmSocketOriginCache.get(socket)
+  const hostHeader = nodeReq?.headers?.host
+  if (cached && typeof hostHeader === 'string' && cached.lastHost === hostHeader) {
+    return cached.lastResult
+  }
+  if (!cached) {
+    const port = socket.localPort
+    let rawAddress = socket.localAddress
+    if (!rawAddress || !Number.isInteger(port) || port <= 0) return undefined
+    let address = rawAddress
+    if (address.startsWith('::ffff:')) address = address.slice('::ffff:'.length)
+    const hostname = address.includes(':') ? '[' + address + ']' : address
+    const protocol = socket.encrypted ? 'https:' : 'http:'
+    let origin
+    try {
+      origin = new URL(protocol + '//' + hostname + ':' + port).origin
+    } catch {
+      return undefined
+    }
+    cached = {
+      rawAddress,
+      address,
+      port,
+      protocol,
+      encrypted: Boolean(socket.encrypted),
+      origin,
+      lastHost: undefined,
+      lastResult: undefined,
+    }
+    farmSocketOriginCache.set(socket, cached)
+  }
+  const requestURL = new URL(request.url)
+  let result
+  if (requestURL.origin === cached.origin) {
+    result = cached.origin
+  } else {
+    const requestPort = Number(requestURL.port || (requestURL.protocol === 'https:' ? 443 : 80))
+    const normalizedRequestHostname =
+      requestURL.hostname.startsWith('[') && requestURL.hostname.endsWith(']')
+        ? requestURL.hostname.slice(1, -1)
+        : requestURL.hostname
+    const isLoopback = (value) =>
+      value === 'localhost' || value === '::1' || /^127(?:[.][0-9]{1,3}){3}$/.test(value)
+    if (
+      requestURL.protocol === cached.protocol &&
+      requestPort === cached.port &&
+      isLoopback(cached.address) &&
+      isLoopback(normalizedRequestHostname)
+    ) {
+      result = requestURL.origin
+    } else {
+      result = cached.encrypted ? undefined : cached.origin
+    }
+  }
+  if (typeof hostHeader === 'string') {
+    cached.lastHost = hostHeader
+    cached.lastResult = result
+  }
+  return result
+}${
+    nodeAdapterModule
+      ? `
+
+export async function farmDirectFetch(request, nodeReq, nodeRes, waitUntil) {
+  const response = await handler.fetch(request, {
+    waitUntil,
+    onResponseFinished: createNodeResponseFinishedHook(nodeRes),
+    trustedLocalOrigin: ${
+      imageRuntime === "none"
+        ? "undefined"
+        : "resolveTrustedLocalOriginFromSocket(nodeReq?.socket, nodeReq, request)"
+    },
+    clientAddress: nodeReq?.socket?.remoteAddress || undefined,
+  })
+  return toFarmNodeResponse(request, response)
+}
+
+// A page Farm still holds as one complete string is sent in a single write with
+// Content-Length, instead of srvx reading the Web stream chunk by chunk. Any
+// step that read, cloned or replaced the body made a new stream, so its lookup
+// misses and that response is sent as it is.
+export function toFarmNodeResponse(request, response) {
+  if (request.method === 'HEAD') return response
+  // Already a FastResponse (a buffered page built as one): srvx sends it as is.
+  if (typeof response._toNodeResponse === 'function') return response
+  const html = getFarmOwnedBufferedHtml(response)
+  if (html === undefined) return response
+  return new FastResponse(html, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  })
+}`
+      : ""
+  }
+  `.trim();
+
+  const nitroEntryCode = `
+// Farm.js Nitro Entry
+// This file adapts Farm's Web fetch handler to Nitro's event handler contract.
+
+import { useNitroHooks } from '#nitro/runtime/app'
+import {
+  createFarmNodeRequestAbortSignal,
+  createResponseFinishedHook,
+  ${nodeAdapterModule ? "farmDirectFetch,\n  " : ""}farmPrepareNativeRoutes,
+  farmProductionLifecycle,
+  handler,
+  resolveTrustedLocalOriginFromSocket,
+  ${nodeAdapterModule ? "toFarmNodeResponse," : ""}
+} from './${path.basename(directRuntimePath)}'
+
+export { ${nodeAdapterModule ? "farmDirectFetch, " : ""}farmPrepareNativeRoutes, farmProductionLifecycle }
 
 let farmCloseHookRegistered = false
 function registerFarmCloseHook() {
@@ -16448,34 +16604,6 @@ function mergeVaryHeaders(target, source) {
   if (values.size > 0) target.set('Vary', Array.from(values).join(', '))
 }
 
-function createResponseFinishedHook(event) {
-  return createNodeResponseFinishedHook(event.node?.res)
-}
-
-function createNodeResponseFinishedHook(nodeResponse) {
-  if (!nodeResponse || typeof nodeResponse.once !== 'function') return undefined
-
-  return (callback) => {
-    // Node emits neither event again for a response that already ended, or whose client
-    // disconnected (destroyed): its 'close' fired while the handler was still running.
-    if (nodeResponse.writableEnded || nodeResponse.writableFinished || nodeResponse.destroyed) {
-      queueMicrotask(callback)
-      return
-    }
-
-    let finished = false
-    const finish = () => {
-      if (finished) return
-      finished = true
-      nodeResponse.off('finish', finish)
-      nodeResponse.off('close', finish)
-      callback()
-    }
-    nodeResponse.once('finish', finish)
-    nodeResponse.once('close', finish)
-  }
-}
-
 // The peer address the server adapter already knows. The Request handed to
 // Farm is rebuilt below and has no socket, so without this a built app cannot
 // tell its visitors apart even though its development server can. Mirrors h3's
@@ -16487,70 +16615,6 @@ function resolveFarmClientAddress(event) {
   } catch {
     return undefined
   }
-}
-
-const farmSocketOriginCache = new WeakMap()
-function resolveTrustedLocalOriginFromSocket(socket, nodeReq, request) {
-  if (!socket) return undefined
-  let cached = farmSocketOriginCache.get(socket)
-  const hostHeader = nodeReq?.headers?.host
-  if (cached && typeof hostHeader === 'string' && cached.lastHost === hostHeader) {
-    return cached.lastResult
-  }
-  if (!cached) {
-    const port = socket.localPort
-    let rawAddress = socket.localAddress
-    if (!rawAddress || !Number.isInteger(port) || port <= 0) return undefined
-    let address = rawAddress
-    if (address.startsWith('::ffff:')) address = address.slice('::ffff:'.length)
-    const hostname = address.includes(':') ? '[' + address + ']' : address
-    const protocol = socket.encrypted ? 'https:' : 'http:'
-    let origin
-    try {
-      origin = new URL(protocol + '//' + hostname + ':' + port).origin
-    } catch {
-      return undefined
-    }
-    cached = {
-      rawAddress,
-      address,
-      port,
-      protocol,
-      encrypted: Boolean(socket.encrypted),
-      origin,
-      lastHost: undefined,
-      lastResult: undefined,
-    }
-    farmSocketOriginCache.set(socket, cached)
-  }
-  const requestURL = new URL(request.url)
-  let result
-  if (requestURL.origin === cached.origin) {
-    result = cached.origin
-  } else {
-    const requestPort = Number(requestURL.port || (requestURL.protocol === 'https:' ? 443 : 80))
-    const normalizedRequestHostname =
-      requestURL.hostname.startsWith('[') && requestURL.hostname.endsWith(']')
-        ? requestURL.hostname.slice(1, -1)
-        : requestURL.hostname
-    const isLoopback = (value) =>
-      value === 'localhost' || value === '::1' || /^127(?:[.][0-9]{1,3}){3}$/.test(value)
-    if (
-      requestURL.protocol === cached.protocol &&
-      requestPort === cached.port &&
-      isLoopback(cached.address) &&
-      isLoopback(normalizedRequestHostname)
-    ) {
-      result = requestURL.origin
-    } else {
-      result = cached.encrypted ? undefined : cached.origin
-    }
-  }
-  if (typeof hostHeader === 'string') {
-    cached.lastHost = hostHeader
-    cached.lastResult = result
-  }
-  return result
 }
 
 function resolveTrustedLocalOrigin(event, request) {
@@ -16614,44 +16678,10 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       : ""
   }
   return ${nodeAdapterModule ? "toFarmNodeResponse(request, response)" : "response"}
-}${
-    nodeAdapterModule
-      ? `
-
-export async function farmDirectFetch(request, nodeReq, nodeRes, waitUntil) {
-  const response = await handler.fetch(request, {
-    waitUntil,
-    onResponseFinished: createNodeResponseFinishedHook(nodeRes),
-    trustedLocalOrigin: ${
-      imageRuntime === "none"
-        ? "undefined"
-        : "resolveTrustedLocalOriginFromSocket(nodeReq?.socket, nodeReq, request)"
-    },
-    clientAddress: nodeReq?.socket?.remoteAddress || undefined,
-  })
-  return toFarmNodeResponse(request, response)
 }
-
-// A page Farm still holds as one complete string is sent in a single write with
-// Content-Length, instead of srvx reading the Web stream chunk by chunk. Any
-// step that read, cloned or replaced the body made a new stream, so its lookup
-// misses and that response is sent as it is.
-function toFarmNodeResponse(request, response) {
-  if (request.method === 'HEAD') return response
-  // Already a FastResponse (a buffered page built as one): srvx sends it as is.
-  if (typeof response._toNodeResponse === 'function') return response
-  const html = getFarmOwnedBufferedHtml(response)
-  if (html === undefined) return response
-  return new FastResponse(html, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: response.headers,
-  })
-}`
-      : ""
-  }
   `.trim();
 
+  await fs.writeFile(directRuntimePath, directRuntimeCode);
   await fs.writeFile(nitroEntryPath, nitroEntryCode);
   // `farm build --desktop`: the entry exports start() for the shell and guards every request.
   const desktopServerEntry = config.desktop
@@ -16734,6 +16764,7 @@ function toFarmNodeResponse(request, response) {
     nitroEntryPath,
     ssrOutputDir,
     ssrEntryFile,
+    [directRuntimePath],
   );
   const configuredNitroRouteRules = nitroRouteRulesBelowBasePath(
     varyFarmNitroCacheRules(routeRulesToNitroRouteRules(config.routeRules), [
@@ -16964,9 +16995,11 @@ function toFarmNodeResponse(request, response) {
       farmNodeServerEntryPath,
       createFarmNodeServerEntry({
         nitroEntryFile: path.basename(nitroEntryPath),
+        directEntryFile: path.basename(directRuntimePath),
         nodeAdapterModule,
         server: config.server,
         websocketAdapterModule: resolveNitroRuntimeDependency(root, "crossws/adapters/node"),
+        basePath: config.basePath || "/",
         desktop: desktopServerEntry,
         directFetch: true,
       }),
