@@ -13,11 +13,7 @@ import { createFarmApp } from "../app";
 import { APIRouteManager } from "../api/route-manager";
 import { resolveFarmAPIServerBasePath } from "../api/server-path";
 import { getFarmAppDirectories } from "../layers";
-import { loadFarmDocsEngine } from "../docs/engine";
 import { resolveFarmImageProviderForRuntime } from "../image-runtime";
-import { buildUniversal } from "../nitro/universal-build";
-import { getFarmDocsRouteTypeEntries } from "../docs";
-import { generateFarmTypeArtifacts } from "../type-artifacts";
 import { hasPolyroutePlugin } from "../api/route-files";
 import { PluginManager } from "../plugin";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
@@ -109,6 +105,8 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
     options.universal === false
       ? undefined
       : Promise.allSettled([Promise.resolve(options.productionVite ?? loadFarmProductionVite())]);
+  const universalBuildModulePromise =
+    options.universal === false ? undefined : import("../nitro/universal-build");
 
   const pluginManager = new PluginManager({
     config,
@@ -149,7 +147,10 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
         preset: targets.preset,
       })!,
     };
-    if (config.docs?.enabled) await loadFarmDocsEngine();
+    if (config.docs?.enabled) {
+      const { loadFarmDocsEngine } = await import("../docs/engine");
+      await loadFarmDocsEngine();
+    }
     pluginManager.updateContext({ config });
     const { root, preset, srcDir, distDir, deployOutputDir } = targets;
     usePackageClientBoundaryCacheFile(resolvePackageClientBoundaryCacheFile(root, distDir));
@@ -189,23 +190,29 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
     const routeManager = farmApp.getRouteManager();
     const serverRenderer = farmApp.getServerRenderer();
 
-    const typeArtifacts = generateFarmTypeArtifacts({
-      root,
-      srcDir,
-      layers: config.layers,
-      storage: config.storage,
-      plugins: config.plugins,
-      extraRoutes: [
-        ...(config.openapi?.enabled && config.openapi.route ? [config.openapi.route] : []),
-        ...getFarmDocsRouteTypeEntries(config.docs),
-      ],
-      suppressLintOnLink: config.suppressLintOnLink,
-      componentExtensions: config.renderer.componentExtensions,
-      renderer: config.renderer,
-      i18nConfig: config.i18n,
-      // Match the routes the API route manager below discovers through this server.
-      polyroute: hasPolyroutePlugin(projectModuleServer.config.plugins),
-    }).catch((error: unknown) => {
+    const typeArtifacts = (async () => {
+      const { generateFarmTypeArtifacts } = await import("../type-artifacts");
+      const extraDocsRoutes = config.docs?.enabled
+        ? (await import("../docs")).getFarmDocsRouteTypeEntries(config.docs)
+        : [];
+      await generateFarmTypeArtifacts({
+        root,
+        srcDir,
+        layers: config.layers,
+        storage: config.storage,
+        plugins: config.plugins,
+        extraRoutes: [
+          ...(config.openapi?.enabled && config.openapi.route ? [config.openapi.route] : []),
+          ...extraDocsRoutes,
+        ],
+        suppressLintOnLink: config.suppressLintOnLink,
+        componentExtensions: config.renderer.componentExtensions,
+        renderer: config.renderer,
+        i18nConfig: config.i18n,
+        // Match the routes the API route manager below discovers through this server.
+        polyroute: hasPolyroutePlugin(projectModuleServer.config.plugins),
+      });
+    })().catch((error: unknown) => {
       // Non-fatal; type generation is for DX only. But say so: a silently
       // skipped run leaves src/farm.d.ts describing routes that no longer
       // exist, which reads as the framework having gone stale.
@@ -213,8 +220,8 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
       logger.warn(`Route type generation failed (farm.d.ts may be stale): ${message}`);
     });
 
-    // Type artifacts and API discovery scan independent inputs, so keep them
-    // off the critical path by running both after app initialization.
+    // Type artifacts and API discovery scan independent inputs. Run API discovery before
+    // bundling and overlap type-artifact generation with bundling until buildEnd.
     const apiRouteManager = new APIRouteManager(
       getFarmAppDirectories(config),
       projectModuleServer,
@@ -226,14 +233,11 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
         basePath: resolveFarmAPIServerBasePath(config.api),
       },
     );
-    const [, apiDiscovery] = await Promise.allSettled([
-      typeArtifacts,
-      apiRouteManager.discoverRoutes(),
-    ]);
-    if (apiDiscovery.status === "rejected") throw apiDiscovery.reason;
+    await apiRouteManager.discoverRoutes();
 
     // Use universal build pattern if enabled
     if (options.universal !== false) {
+      const { buildUniversal } = await universalBuildModulePromise!;
       // Default to universal build (new pattern)
       await buildUniversal(config, routeManager, apiRouteManager, serverRenderer, {
         preset,
@@ -267,6 +271,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
       );
     }
 
+    await typeArtifacts;
     await pluginManager.runHookParallel("buildEnd");
     await pluginManager.runHookParallel("afterBundle", {
       root,
