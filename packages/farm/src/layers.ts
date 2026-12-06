@@ -7,11 +7,7 @@ import { createRequire, isBuiltin } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Plugin } from "rolldown";
-import {
-  bundleNodeModule,
-  isDeclarationFile,
-  resolvePackageWithoutTsconfig,
-} from "./build/node-module-bundle";
+import { init as initModuleLexer, parse as lexModule } from "es-module-lexer";
 
 type OxcTransform = (typeof import("rolldown/utils"))["transform"];
 
@@ -57,6 +53,10 @@ const FARM_CONFIG_HELPER_IMPORT_RE =
   /(?:^|\n)[\t ]*import[\t ]*\{([^{}]*)\}[\t ]*from[\t ]*(["'])@farm.js\/core\2[\t ]*;?[\t ]*(?:\n|$)/g;
 const FARM_CONFIG_HELPER_SPECIFIER_RE =
   /^(?:defineConfig|defineFarmConfig)(?:\s+as\s+[$A-Z_a-z][$\w]*)?$/;
+const FARM_SINGLE_HELPER_IMPORT_STATEMENT_RE =
+  /^import[\t ]*\{([^{}]*)\}[\t ]*from[\t ]*(["'])@farm\.js\/core(?:\/config)?\2[\t ]*;?$/;
+const FARM_UNSAFE_FAST_CONFIG_TOKEN_RE =
+  /\b(?:require|import\.meta|__dirname|__filename|module|exports)\b/;
 
 const CONFIG_FILENAMES = [
   "farm.config.ts",
@@ -269,6 +269,8 @@ export function createFarmConfigResolutionPlugin(options: { transform: OxcTransf
       // A tsconfig `paths` entry that points at a declaration file is for the
       // editor only (esbuild ignored those matches); Node loads the package.
       const resolveRuntimePath = async (specifier: string): Promise<string | undefined> => {
+        const { isDeclarationFile, resolvePackageWithoutTsconfig } =
+          await import("./build/node-module-bundle");
         const resolved = await this.resolve(specifier, importer, {
           kind: extraOptions.kind,
           skipSelf: true,
@@ -310,29 +312,159 @@ export function createFarmConfigResolutionPlugin(options: { transform: OxcTransf
  */
 const FARM_CONFIG_ROOT = Symbol.for("farm.configRoot");
 
+function resolveCoreConfigEntryFromFile(configPath: string): string | null {
+  try {
+    const req = createRequire(configPath);
+    const resolved = req.resolve(FARM_CONFIG_ENTRY);
+    if (!resolved || resolved.endsWith(".d.ts") || resolved.endsWith(".d.mts")) {
+      return null;
+    }
+    let dir = path.dirname(resolved);
+    while (dir !== path.dirname(dir)) {
+      const manifestPath = path.join(dir, "package.json");
+      if (existsSync(manifestPath)) {
+        const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+          name?: string;
+          exports?: Record<string, unknown>;
+        };
+        if (manifest.name === FARM_CORE_PACKAGE) {
+          const configExport = manifest.exports?.["./config"];
+          const importTarget =
+            typeof configExport === "string"
+              ? configExport
+              : typeof configExport === "object" &&
+                  configExport !== null &&
+                  "import" in configExport &&
+                  typeof (configExport as { import?: unknown }).import === "string"
+                ? (configExport as { import: string }).import
+                : null;
+          if (importTarget) {
+            const candidate = path.resolve(dir, importTarget);
+            if (existsSync(candidate)) return candidate;
+          }
+        }
+        break;
+      }
+      dir = path.dirname(dir);
+    }
+    return resolved;
+  } catch {
+    return null;
+  }
+}
+
+async function tryTransformSimpleFarmConfig(
+  resolvedConfigPath: string,
+  transform: OxcTransform,
+): Promise<string | null> {
+  const ext = path.extname(resolvedConfigPath);
+  if (ext !== ".ts" && ext !== ".mts" && ext !== ".tsx" && ext !== ".js" && ext !== ".mjs") {
+    return null;
+  }
+  let source: string;
+  try {
+    source = readFileSync(resolvedConfigPath, "utf8");
+  } catch {
+    return null;
+  }
+  if (FARM_UNSAFE_FAST_CONFIG_TOKEN_RE.test(source)) {
+    return null;
+  }
+
+  let transformedCode: string;
+  try {
+    const transformed = await transform(resolvedConfigPath, source, {
+      lang: getSourceLang(resolvedConfigPath),
+      sourceType: "module",
+      jsx: { runtime: "automatic" },
+    });
+    if (transformed.errors.length > 0) return null;
+    transformedCode = transformed.code;
+  } catch {
+    return null;
+  }
+
+  await initModuleLexer;
+  let imports: ReturnType<typeof lexModule>[0];
+  try {
+    [imports] = lexModule(transformedCode);
+  } catch {
+    return null;
+  }
+
+  if (imports.length === 0) {
+    return transformedCode;
+  }
+
+  const configEntry = resolveCoreConfigEntryFromFile(resolvedConfigPath);
+  if (!configEntry) return null;
+  const externalSpecifier = JSON.stringify(toExternalSpecifier(configEntry));
+
+  let rewritten = "";
+  let cursor = 0;
+  for (const entry of imports) {
+    if (entry.d !== -1 || (entry.n !== FARM_CORE_PACKAGE && entry.n !== FARM_CONFIG_ENTRY)) {
+      return null;
+    }
+    const statement = transformedCode.slice(entry.ss, entry.se).trim();
+    const match = FARM_SINGLE_HELPER_IMPORT_STATEMENT_RE.exec(statement);
+    if (!match) return null;
+    const specifiers = match[1]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (
+      specifiers.length === 0 ||
+      !specifiers.every((specifier) => FARM_CONFIG_HELPER_SPECIFIER_RE.test(specifier))
+    ) {
+      return null;
+    }
+    const openQuote = transformedCode[entry.s - 1];
+    if ((openQuote !== '"' && openQuote !== "'") || transformedCode[entry.e] !== openQuote) {
+      return null;
+    }
+    rewritten += transformedCode.slice(cursor, entry.s - 1) + externalSpecifier;
+    cursor = entry.e + 1;
+  }
+  rewritten += transformedCode.slice(cursor);
+  return rewritten;
+}
+
+let fastConfigLoadSeq = 0;
+
 export async function loadFarmConfigFile<TConfig = Record<string, any>>(
   configPath: string,
   options: { root: string; cacheRoot?: string },
 ): Promise<TConfig> {
   const { transform } = await import("rolldown/utils");
   const cacheRoot = path.resolve(options.cacheRoot || options.root);
-  const configCacheDir = path.join(cacheRoot, ".farm", ".config-loader");
-  await mkdir(configCacheDir, { recursive: true });
+  const resolvedEntry = path.resolve(configPath);
+  const fastCode = await tryTransformSimpleFarmConfig(resolvedEntry, transform);
 
-  const modulePath = path.join(
-    configCacheDir,
-    `farm-config-${Date.now()}-${Math.random().toString(36).slice(2)}.mjs`,
-  );
+  let modulePath: string | null = null;
+  let moduleUrl: string;
+  if (fastCode !== null) {
+    // Bust Node's ESM module cache across .env or config reloads, matching ?t=... on temp files.
+    const taggedCode = `${fastCode}\n// ${++fastConfigLoadSeq}`;
+    moduleUrl = `data:text/javascript;base64,${Buffer.from(taggedCode, "utf8").toString("base64")}`;
+  } else {
+    const configCacheDir = path.join(cacheRoot, ".farm", ".config-loader");
+    await mkdir(configCacheDir, { recursive: true });
+    modulePath = path.join(
+      configCacheDir,
+      `farm-config-${Date.now()}-${Math.random().toString(36).slice(2)}.mjs`,
+    );
+    const { bundleNodeModule } = await import("./build/node-module-bundle");
+    await bundleNodeModule({
+      root: path.resolve(options.root),
+      entry: resolvedEntry,
+      outfile: modulePath,
+      target: `node${process.versions.node.split(".")[0]}`,
+      plugins: [createFarmConfigResolutionPlugin({ transform })],
+    });
+    moduleUrl = `${pathToFileURL(modulePath).href}?t=${Date.now()}`;
+  }
 
-  await bundleNodeModule({
-    root: path.resolve(options.root),
-    entry: path.resolve(configPath),
-    outfile: modulePath,
-    target: `node${process.versions.node.split(".")[0]}`,
-    plugins: [createFarmConfigResolutionPlugin({ transform })],
-  });
-
-  const moduleUrl = `${pathToFileURL(modulePath).href}?t=${Date.now()}`;
   const configRootState = globalThis as typeof globalThis & { [FARM_CONFIG_ROOT]?: string };
   const previousConfigRoot = configRootState[FARM_CONFIG_ROOT];
   configRootState[FARM_CONFIG_ROOT] = cacheRoot;
@@ -345,7 +477,7 @@ export async function loadFarmConfigFile<TConfig = Record<string, any>>(
     return config as TConfig;
   } finally {
     configRootState[FARM_CONFIG_ROOT] = previousConfigRoot;
-    await unlink(modulePath).catch(() => undefined);
+    if (modulePath) await unlink(modulePath).catch(() => undefined);
   }
 }
 
