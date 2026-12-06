@@ -1,6 +1,7 @@
 export { loadConfig, resolveConfig, resolveDeployConfig } from "./config";
 export { loadFarmProductionVite } from "./build/production-vite";
 export type { FarmProductionViteRuntime } from "./build/production-vite";
+export { checkFarmCliBuildCacheHit, finalizeFarmCliBuildCache } from "./build/build-cache";
 export { logger } from "./utils";
 export {
   createFarmDesktopContext,

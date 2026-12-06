@@ -7,7 +7,7 @@ import {
 } from "../config";
 import type { ViteDevServer } from "vite";
 import path from "path";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { logger } from "../utils";
 import { createFarmApp } from "../app";
 import { APIRouteManager } from "../api/route-manager";
@@ -23,6 +23,11 @@ import { getFarmRendererComponentExtensions, loadFarmRendererVitePlugins } from 
 import { loadFarmProductionVite, type FarmProductionViteRuntime } from "./production-vite";
 import { withProductionNodeEnv } from "./production-node-env";
 import { createFarmProjectModuleSsrEnvironment } from "./project-module-runner";
+import {
+  checkFarmBuildCacheHit,
+  resolveFarmBuildCacheFile,
+  writeFarmBuildCacheManifest,
+} from "./build-cache";
 import {
   resolvePackageClientBoundaryCacheFile,
   usePackageClientBoundaryCacheFile,
@@ -101,12 +106,11 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
   let config = inputConfig;
   const targetBaseline = createBuildTargetBaseline(config);
   let targets: ReturnType<typeof resolveBuildTargets> | undefined;
-  const productionViteResultPromise =
-    options.universal === false
+  let productionViteResultPromise =
+    options.universal === false || !options.productionVite
       ? undefined
-      : Promise.allSettled([Promise.resolve(options.productionVite ?? loadFarmProductionVite())]);
-  const universalBuildModulePromise =
-    options.universal === false ? undefined : import("../nitro/universal-build");
+      : Promise.allSettled([Promise.resolve(options.productionVite)]);
+  let universalBuildModulePromise: Promise<typeof import("../nitro/universal-build")> | undefined;
 
   const pluginManager = new PluginManager({
     config,
@@ -153,6 +157,23 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
     }
     pluginManager.updateContext({ config });
     const { root, preset, srcDir, distDir, deployOutputDir } = targets;
+    const buildCacheContext = {
+      config,
+      targets,
+      universal: options.universal !== false,
+    };
+    if (await checkFarmBuildCacheHit(buildCacheContext)) {
+      logger.info(`⚡ Build cache hit — inputs and outputs unchanged (preset: ${preset})`);
+      logger.success(`✅ Build completed successfully! (preset: ${preset})`);
+      logger.info(`📁 Output directory: ${deployOutputDir}`);
+      return;
+    }
+    if (options.universal !== false) {
+      if (!productionViteResultPromise) {
+        productionViteResultPromise = Promise.allSettled([loadFarmProductionVite()]);
+      }
+      universalBuildModulePromise = import("../nitro/universal-build");
+    }
     usePackageClientBoundaryCacheFile(resolvePackageClientBoundaryCacheFile(root, distDir));
 
     logger.info(`🚜 Building Farm.js application with preset: ${preset}...`);
@@ -282,6 +303,16 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
       success: true,
     });
 
+    if (options.universal !== false && !hasDynamicStaticPathGenerator(routeManager)) {
+      await writeFarmBuildCacheManifest(buildCacheContext);
+    } else {
+      try {
+        rmSync(resolveFarmBuildCacheFile(root, distDir), { force: true });
+      } catch {
+        // Ignore cleanup failure.
+      }
+    }
+
     // The one completion summary for the whole pipeline: inner stages and the
     // CLI stay quiet so success is reported exactly once, and the line that
     // names the output directory also names the preset that chose it.
@@ -315,6 +346,29 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
       rendererBuild.abort();
     }
   }
+}
+
+function hasDynamicStaticPathGenerator(
+  routeManager: ReturnType<ReturnType<typeof createFarmApp>["getRouteManager"]>,
+): boolean {
+  for (const [, entry] of routeManager.getRoutes()) {
+    if (
+      !entry.pattern.includes(":") &&
+      !entry.pattern.includes("*") &&
+      !entry.pattern.includes("[")
+    ) {
+      continue;
+    }
+    try {
+      const source = readFileSync(entry.modulePath, "utf8");
+      if (/\b(?:getStaticPaths|generateStaticParams)\b/.test(source)) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 async function createProjectModuleServer(

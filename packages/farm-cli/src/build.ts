@@ -1,4 +1,6 @@
 import {
+  checkFarmCliBuildCacheHit,
+  finalizeFarmCliBuildCache,
   loadConfig,
   loadFarmProductionVite,
   logger,
@@ -27,6 +29,19 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
 
   try {
     await withProductionNodeEnv(async () => {
+      const fastHit = checkFarmCliBuildCacheHit(root, {
+        preset: options.preset,
+        target: options.target,
+      });
+      if (fastHit) {
+        logger.info(
+          `⚡ Build cache hit — inputs and outputs unchanged (preset: ${fastHit.preset})`,
+        );
+        logger.success(`✅ Build completed successfully! (preset: ${fastHit.preset})`);
+        logger.info(`📁 Output directory: ${fastHit.deployOutputDir}`);
+        return;
+      }
+
       const mode = "production";
       const productionVitePromise = loadFarmProductionVite();
       const [userConfigResult, buildRuntimeResult, productionViteResult] = await Promise.allSettled(
@@ -98,6 +113,10 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
       // for output `farm start` must not serve.
       const { writeFarmStartManifest } = await import("@farm.js/core/internal/start-manifest");
       await writeFarmStartManifest(root, config.deploy);
+      await finalizeFarmCliBuildCache(root, config.distDir || ".farm", {
+        preset: options.preset,
+        target: options.target,
+      });
     });
   } catch (error: any) {
     logger.error(`❌ Build failed: ${error.message}`);
