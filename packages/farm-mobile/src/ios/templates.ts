@@ -207,15 +207,51 @@ export function createTransportSecurity(
 }
 
 /**
- * The usage strings `mobile.modules` sets, such as `NSCameraUsageDescription`. Core rejects two
- * modules that set one key to different strings.
+ * The `Info.plist` usage-description keys each `mobile.permissions` key sets. iOS ends an app that
+ * reaches one of these without its key (or WebKit refuses the page), so web screens need them too.
+ */
+export const IOS_PERMISSION_KEYS: Readonly<Record<string, readonly string[]>> = {
+  microphone: ["NSMicrophoneUsageDescription"],
+  camera: ["NSCameraUsageDescription"],
+  // WebKit's geolocation uses the app's own Core Location authorization, while the app is open.
+  location: ["NSLocationWhenInUseUsageDescription"],
+  photos: ["NSPhotoLibraryUsageDescription"],
+  // The image menu's Save to Photos.
+  savePhotos: ["NSPhotoLibraryAddUsageDescription"],
+};
+
+/**
+ * The usage strings `mobile.permissions` and `mobile.modules` set, such as
+ * `NSCameraUsageDescription`. Core rejects two modules that set one key to different strings;
+ * a module and `mobile.permissions` that do are rejected here, since `Info.plist` has one per key.
  */
 export function createUsageDescriptions(context: MobileShellContext): Record<string, string> {
+  const usage: Record<string, string> = {};
+  const owners = new Map<string, string>();
+  // A core from before `mobile.permissions` resolves none.
+  const permissions = (context.mobile.permissions ?? {}) as Record<string, string | undefined>;
+  for (const [key, names] of Object.entries(IOS_PERMISSION_KEYS)) {
+    const sentence = permissions[key];
+    if (!sentence) continue;
+    for (const name of names) {
+      usage[name] = sentence;
+      owners.set(name, `permissions.${key}`);
+    }
+  }
   // A core from before `mobile.modules` resolves no `modules` entry.
-  return Object.assign(
-    {},
-    ...Object.values(context.mobile.modules ?? {}).map((module) => module.usage),
-  );
+  for (const [module, config] of Object.entries(context.mobile.modules ?? {})) {
+    for (const [name, sentence] of Object.entries(config.usage)) {
+      const owner = owners.get(name);
+      if (owner && usage[name] !== sentence) {
+        throw new Error(
+          `mobile (os: ios): ${owner} and modules[${JSON.stringify(module)}].usage.${name} set ` +
+            "different strings, and Info.plist has one per key. Keep one of them.",
+        );
+      }
+      usage[name] = sentence;
+    }
+  }
+  return usage;
 }
 
 export function createInfoPlist(context: MobileShellContext): string {

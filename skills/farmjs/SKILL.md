@@ -182,6 +182,11 @@ Common config fields:
   `INTERNET`) and `usage` (`NS...UsageDescription` keys into `Info.plist`); every problem reported
   at once with the key and fix; no permission table, community modules merge their own manifests;
   `web: true` (app modules only, a community module is an error) lets web screens call the module
+- `mobile.permissions`: what web screens may ask for (`microphone`, `camera`, `location`,
+  `photos`, `savePhotos`), each the sentence iOS shows; iOS gets the `NS...UsageDescription`
+  keys, Android the manifest permissions, and the Android shell asks at runtime, then grants
+  `getUserMedia` and geolocation to `mobile.server` pages only; a module's `usage` for the same
+  key must have the same sentence
 - Web screens calling app modules: `import { native, NativeUnavailableError, NativeCallError } from
 "@farm.js/core/native"`; `native.<Name>.available()` first, then `native.<Name>.<method>(...args)`
   for the spec's Promise methods only; Android and iOS (each needs a React Native screen in the

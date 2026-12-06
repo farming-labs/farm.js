@@ -72,6 +72,35 @@ export default defineConfig({
   build than the app's shells were made for, the app stops showing them until the versions match.
 - Not yet: shells in `farm dev --mobile`, and shells for server components apps.
 
+## Permissions
+
+A page that records audio or video, reads the location, or picks or saves photos needs the app to
+declare it. Without the sentence iOS shows when it asks, iOS refuses the page or ends the app;
+Android refuses what the manifest doesn't list.
+
+```ts
+// farm.config.ts
+mobile: {
+  permissions: {
+    microphone: "Talk to Notes by voice.",
+    camera: "Take a photo for a note.",
+  },
+},
+```
+
+| Key          | For                                             | iOS `Info.plist`                      | Android manifest                                 |
+| ------------ | ----------------------------------------------- | ------------------------------------- | ------------------------------------------------ |
+| `microphone` | `getUserMedia({ audio: true })`                 | `NSMicrophoneUsageDescription`        | `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`          |
+| `camera`     | `getUserMedia({ video: true })`, taking a photo | `NSCameraUsageDescription`            | `CAMERA`                                         |
+| `location`   | `navigator.geolocation`                         | `NSLocationWhenInUseUsageDescription` | `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION` |
+| `photos`     | choosing from the photo library in a file input | `NSPhotoLibraryUsageDescription`      | none                                             |
+| `savePhotos` | Save to Photos in an image's menu               | `NSPhotoLibraryAddUsageDescription`   | none                                             |
+
+Each value is the sentence iOS shows; Android shows its own. Nobody is asked until a page uses
+it. On Android the shell asks the user the first time a page needs a permission, then grants
+`getUserMedia` and geolocation to pages on `mobile.server` and refuses other origins. A key that a
+[module's `usage`](/docs/mobile/modules#mobile-modules) also sets must have the same sentence.
+
 ## The bridge
 
 Pages from `mobile.server` get `window.__farmBridge`, which talks to the shell over a message
@@ -123,3 +152,4 @@ so does a pooled page while it waits, so listen for `farm:screenshow` for moves 
   `platform()` reports `"web"`.
 - A document the WebView loads on its own (not through the shell) gets the web client until the
   next navigation.
+- On Android, `<input type="file">` does nothing yet: the shell has no file chooser.

@@ -486,32 +486,60 @@ export const LAUNCHER_ICON = "app/src/main/res/drawable-nodpi/ic_launcher.png";
 const INTERNET_PERMISSION = '    <uses-permission android:name="android.permission.INTERNET" />\n';
 
 /**
- * The manifest with the permissions `mobile.modules` lists, after the shell's own `INTERNET`.
- * Community modules merge their own manifest's permissions; these are the app's extra ones.
- * Without any, the manifest is the template unchanged.
+ * The Android permissions each `mobile.permissions` key declares. The shell asks for the ones
+ * Android asks the user about when a page first needs them (`WebPermissions.kt`). `photos` and
+ * `savePhotos` are iOS strings: Android needs no permission for either.
+ */
+export const ANDROID_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
+  // MODIFY_AUDIO_SETTINGS lets WebRTC route a call's audio; Android grants it without asking.
+  microphone: ["android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS"],
+  camera: ["android.permission.CAMERA"],
+  location: [
+    "android.permission.ACCESS_COARSE_LOCATION",
+    "android.permission.ACCESS_FINE_LOCATION",
+  ],
+  photos: [],
+  savePhotos: [],
+};
+
+/**
+ * The manifest with the permissions `mobile.permissions` and `mobile.modules` list, after the
+ * shell's own `INTERNET`. Community modules merge their own manifest's permissions; these are the
+ * app's extra ones. Without any, the manifest is the template unchanged.
  */
 function addManifestPermissions(
   manifest: MobileGeneratedFile,
   context: MobileShellContext,
 ): MobileGeneratedFile {
+  // A core from before `mobile.permissions` resolves none.
+  const declared = (context.mobile.permissions ?? {}) as Record<string, string | undefined>;
+  const app = [
+    ...new Set(
+      Object.entries(ANDROID_PERMISSIONS).flatMap(([key, names]) => (declared[key] ? names : [])),
+    ),
+  ].sort();
   // A core from before `mobile.modules` resolves no `modules` entry.
   const modules = Object.values(context.mobile.modules ?? {});
   const permissions = [...new Set(modules.flatMap((module) => module.permissions))]
-    .filter((permission) => permission !== "android.permission.INTERNET")
+    .filter(
+      (permission) => permission !== "android.permission.INTERNET" && !app.includes(permission),
+    )
     .sort();
-  if (permissions.length === 0) return manifest;
+  if (app.length === 0 && permissions.length === 0) return manifest;
   const source = String(manifest.contents);
   if (!source.includes(INTERNET_PERMISSION)) {
     throw new Error(`AndroidManifest.xml no longer contains "${INTERNET_PERMISSION.trim()}".`);
   }
-  const lines = permissions
-    .map((permission) => `    <uses-permission android:name="${permission}" />\n`)
-    .join("");
+  const block = (comment: string, names: string[]) =>
+    names.length === 0
+      ? ""
+      : `    <!-- ${comment} -->\n` +
+        names.map((name) => `    <uses-permission android:name="${name}" />\n`).join("");
   return {
     ...manifest,
     contents: source.replace(
       INTERNET_PERMISSION,
-      `${INTERNET_PERMISSION}    <!-- mobile.modules -->\n${lines}`,
+      `${INTERNET_PERMISSION}${block("mobile.permissions", app)}${block("mobile.modules", permissions)}`,
     ),
   };
 }

@@ -105,4 +105,13 @@ JavaScript over the page until it paints, iOS with `loadHTMLString` (stylesheets
 the document. A warm push never shows one, and shells turn off while documents load another client
 build. Not yet run on an emulator or simulator.
 
+## Permissions for web screens
+
+`mobile.permissions` declares what pages may ask for, each value the sentence iOS shows:
+`microphone`, `camera`, `location`, `photos` and `savePhotos`. The iOS shell writes the matching
+`NS...UsageDescription` keys into `Info.plist`, and the Android shell adds the manifest
+permissions. Android's `WebChromeClient` asks for a runtime permission the first time a page on
+the server's origin needs it, then grants that page `getUserMedia` or geolocation; other origins are
+refused. On Android, file inputs do nothing yet (no file chooser).
+
 See the [Mobile Apps](https://farmjs.dev/docs/mobile) docs.
