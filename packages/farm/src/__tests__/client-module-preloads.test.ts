@@ -65,6 +65,36 @@ describe("client module preloads", () => {
     expect(manifest.router).toEqual([]);
   });
 
+  it("lists each module's stylesheets, its imports' first, leaving out the entry's", () => {
+    const withCss = (output: object, ...css: string[]) => ({
+      ...output,
+      viteMetadata: { importedCss: new Set(css) },
+    });
+    const manifest = collectFarmClientModulePreloads(
+      {
+        ...bundle,
+        "chunks/util.js": withCss(bundle["chunks/util.js"], "assets/util-h1.css"),
+        "chunks/page.js": withCss(bundle["chunks/page.js"], "assets/page-h1.css"),
+        "chunks/chart.js": withCss(bundle["chunks/chart.js"], "assets/chart-h1.css"),
+        "chunks/icons.js": withCss(bundle["chunks/icons.js"], "assets/icons-h1.css"),
+      },
+      { root, entryName: "farm-client" },
+    )!;
+    const files = (indexes: number[]) => indexes.map((index) => manifest.files[index]);
+    // util.js is one of the entry's chunks: its CSS is in farm-client.css.
+    expect(files(manifest.styles!["/src/app/page.tsx"]!)).toEqual([
+      "assets/icons-h1.css",
+      "assets/chart-h1.css",
+      "assets/page-h1.css",
+    ]);
+    expect(files(manifest.styles!["/src/counter.tsx"]!)).toEqual(["assets/icons-h1.css"]);
+  });
+
+  it("records no stylesheets when the build keeps CSS in one file", () => {
+    const manifest = collectFarmClientModulePreloads(bundle, { root, entryName: "farm-client" })!;
+    expect(manifest.styles).toBeUndefined();
+  });
+
   it("lists the router modules' chunks and their static imports outside the entry's", () => {
     const router = path.join(root, ".farm/tmp/client-entry-1/farm-client-router.tsx");
     const routes = path.join(root, ".farm/tmp/client-entry-1/farm-client-routes.tsx");

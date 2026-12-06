@@ -85,6 +85,27 @@ export default defineConfig({
 
 `farm dev` is unchanged: Vite serves modules with its own caching.
 
+### Stylesheets per page
+
+A production build gives each page the CSS of the modules it loads, not every route's. The CSS
+that `globals.css`, the root layout and the client entry import, including CSS they share with
+routes, goes into the app's stylesheet (`/assets/farm-client-h<hash>.css`), which every page links.
+A page that hydrates, a layout below the root that hydrates, and an island get their own
+content-hashed stylesheets under `/assets/`:
+
+- **On a first load:** the server-rendered HTML links them after the app's stylesheet, so the
+  page is styled before any script runs. That includes islands that load later (`visible`,
+  `idle`, `interaction`).
+- **On a client navigation:** the browser adds a page's stylesheets before it renders the page,
+  and keeps those it already has. The stylesheets of earlier pages stay in the document.
+  Two routes whose CSS sets the same property with selectors of equal specificity can therefore
+  resolve differently after a navigation than on a first load. Scope route CSS with a class or
+  a CSS module to avoid this.
+
+Islands mode (`serverComponents: true`) puts the CSS that server pages and layouts import in the
+app's stylesheet, so only its islands' CSS is split. The mobile client keeps one stylesheet, and
+the RSC pipeline (`serverComponents: { mode: "rsc" }`) builds its CSS separately.
+
 ### Prerendered pages on Cloudflare
 
 Cloudflare's asset server answers a directory index such as `about/index.html` at the

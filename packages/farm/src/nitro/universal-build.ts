@@ -218,6 +218,7 @@ import {
   FARM_CLIENT_MODULE_PRELOADS_PLACEHOLDER,
   readFarmClientModulePreloads,
 } from "./client-module-preloads";
+import { createFarmClientEntryStylesheetPlugin } from "./client-entry-stylesheet";
 import { createFarmRouter, matchFarmRoute } from "../router";
 import {
   createFarmClientRouteTable,
@@ -2840,17 +2841,26 @@ async function buildClient(
           // Never public: see resolveFarmClientSourcemap.
           sourcemap: resolveFarmClientSourcemap(config.vite?.build?.sourcemap),
           assetsInlineLimit: 0,
-          cssCodeSplit: false, // Bundle all CSS into one file
+          // A page gets the CSS of the modules it loads, not every route's: the server links a
+          // document's stylesheets from client-module-preloads.json, and Vite's preload helper adds
+          // a module's stylesheets before a client navigation runs it. The mobile client reads one
+          // stylesheet for its offline shells and native tree, so it keeps one.
+          cssCodeSplit: platform !== "mobile",
           rollupOptions: {
             input: clientInput,
             output: {
               entryFileNames: "[name]-h[hash].js",
               chunkFileNames: "chunks/[name]-h[hash].js",
               hashCharacters: "hex",
-              // Use predictable name for CSS so we can reference it in SSR HTML
+              // The mobile client's one stylesheet has a predictable name. The web client's are
+              // content-hashed, and createFarmClientEntryStylesheetPlugin merges the entry's into
+              // farm-client.css, which the server links.
               assetFileNames: (assetInfo) => {
                 if (assetInfo.name?.endsWith(".css")) {
-                  return `${entryName}.css`;
+                  // farm-client.css keeps its name when a plugin re-emits it with more CSS (StyleX).
+                  return platform === "mobile" || assetInfo.name === `${entryName}.css`
+                    ? `${entryName}.css`
+                    : "assets/[name]-h[hash][extname]";
                 }
                 return "assets/[name]-h[hash][extname]";
               },
@@ -2876,6 +2886,13 @@ async function buildClient(
                 : FARM_CLIENT_SOURCEMAPS_DIR,
             ),
           }),
+          // The entry's CSS stays one stylesheet when the web client splits CSS by chunk.
+          platform === "mobile"
+            ? null
+            : createFarmClientEntryStylesheetPlugin({
+                entryName,
+                entryModule: path.resolve(clientEntryPath),
+              }),
           // The web client's preload manifests; the mobile client records its files instead.
           platform === "mobile"
             ? createFarmMobileClientManifestPlugin({
@@ -11105,7 +11122,7 @@ function createFarmErrorDocument(html, title, routePathname) {
       '  <meta name="viewport" content="width=device-width, initial-scale=1">\\n' +
       '  <link rel="icon" href="data:,">\\n' +
       '  <title>' + escapedTitle + '</title>\\n' +
-      '  ' + renderFarmClientStylesheet() + renderFarmClientModulePreloads(html) + '\\n' +
+      '  ' + renderFarmClientStylesheet(html) + renderFarmClientModulePreloads(html) + '\\n' +
       renderFarmRendererHydrationScript() + '\\n' +
       '</head>\\n<body>\\n' +
       '  <div id="root">' + html + '</div>\\n' +
@@ -11116,7 +11133,7 @@ function createFarmErrorDocument(html, title, routePathname) {
 
   let fullHtml = ensureFarmDocumentRoot(ensureFarmDocumentHead(fullDocument));
   fullHtml = fullHtml
-    .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet() + renderFarmClientModulePreloads(fullDocument); })
+    .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet(fullDocument) + renderFarmClientModulePreloads(fullDocument); })
     // Function replacements: dynamic markup may contain $-sequences ($&, $', $$)
     // that a string replacement would expand, corrupting the document.
     .replace(/<\\/head>/i, function() { return renderFarmRendererHydrationScript() + '\\n</head>'; })
@@ -11151,10 +11168,37 @@ const farmClientStylesheetHref = (() => {
   }
 })();
 
-function renderFarmClientStylesheet() {
-  return farmClientStylesheetHref
+// The document's stylesheets: the entry's, then, when the build splits CSS by chunk, those of the
+// modules its hydrating page (a module id, or the ids of its layouts and page) and its markup load. Islands with a deferred strategy count: their HTML shows before
+// their module loads. Linked in the HTML, so it is styled before any script runs; a client
+// navigation gets a module's stylesheets from Vite's preload helper, which skips those linked here.
+function renderFarmClientStylesheet(markup, pageModule) {
+  const tags = farmClientStylesheetHref
     ? '<link rel="stylesheet" href="' + farmClientStylesheetHref + '">'
     : "";
+  const styles = farmClientModulePreloads && farmClientModulePreloads.styles;
+  if (!styles) return tags;
+  const listed = new Set();
+  const indexes = [];
+  const add = (list) => {
+    for (const index of list || []) {
+      if (listed.has(index)) continue;
+      listed.add(index);
+      indexes.push(index);
+    }
+  };
+  const addModule = (moduleId) => {
+    if (moduleId && Object.prototype.hasOwnProperty.call(styles, moduleId)) add(styles[moduleId]);
+  };
+  for (const moduleId of [].concat(pageModule || [])) addModule(moduleId);
+  if (typeof markup === "string") {
+    for (const match of markup.matchAll(FARM_CLIENT_MODULE_REFERENCE_PATTERN)) {
+      addModule(match[1] || match[3]);
+    }
+  }
+  return tags + indexes.map((index) =>
+    '<link rel="stylesheet" href="/' + escapeFarmHtmlAttribute(farmClientModulePreloads.files[index]) + '">'
+  ).join("");
 }
 
 // The client modules a page needs before it hydrates, filled in from the client
@@ -14168,7 +14212,7 @@ ${
           if (closeHeadIdx !== -1) {
             let headPart = addFarmFallbackIcon(headTarget.slice(0, closeHeadIdx + 7), hasFavicon);
             const tailPart = ensureFarmDocumentRoot(headTarget.slice(closeHeadIdx + 7));
-            const headInject = renderFarmClientStylesheet() +
+            const headInject = renderFarmClientStylesheet(markup, farmRouteClientModules) +
               (farmBootsClient ? "" : renderFarmClientModulePreloads(markup, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot));
             const headCloseAssets = renderFarmRendererHydrationScript() + "\\n" + renderFarmPreHydrationHoldScript();
             headPart = headPart
@@ -14199,7 +14243,7 @@ ${
             hasFavicon,
           );
           composed = composed
-            .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet() + (farmBootsClient ? "" : renderFarmClientModulePreloads(composed, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot)); })
+            .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet(composed, farmRouteClientModules) + (farmBootsClient ? "" : renderFarmClientModulePreloads(composed, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot)); })
             .replace(/<\\/head>/i, () => renderFarmRendererHydrationScript() + '\\n' + renderFarmPreHydrationHoldScript() + '</head>')
             .replace(/<head([^>]*)>([\\s\\S]*?)<\\/head>/i, (match, attrs, headContent) => {
               const hasAuthoritativeTitle = renderedMetadata.hasExplicitTitle || rendererHasTitle;
@@ -14267,7 +14311,7 @@ ${
             (hasFavicon ? '' : '  <link rel="icon" href="data:,">\\n') +
             (suppressDefaultTitle ? '' : '  <title>' + title + '</title>') + metaTags +
             (rendererHead ? '\\n  ' + rendererHead : '') + '\\n' +
-            '  ' + renderFarmClientStylesheet() + '\\n' +
+            '  ' + renderFarmClientStylesheet(null, farmRouteClientModules) + '\\n' +
             '  <link rel="modulepreload" href="/__farm_client_js_src__">' + renderFarmClientModulePreloads(null, farmRouteClientModules, false, farmHydratesRoot) + '\\n' +
             renderFarmRendererHydrationScript() + '\\n' +
             renderFarmPreHydrationHoldScript() +
@@ -14424,7 +14468,7 @@ ${
   \${viewportTags}
   \${hasFavicon ? "" : '<link rel="icon" href="data:,">'}
   \${suppressDefaultTitle ? "" : "<title>" + title + "</title>"}\${metaTags}\${rendererHead ? "\\n  " + rendererHead : ""}
-  \${renderFarmClientStylesheet()}\${farmBootsClient ? "" : renderFarmClientModulePreloads(html, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot)}
+  \${renderFarmClientStylesheet(html, farmRouteClientModules)}\${farmBootsClient ? "" : renderFarmClientModulePreloads(html, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot)}
   \${renderFarmRendererHydrationScript()}
 \${renderFarmPreHydrationHoldScript()}</head>
 <body>
@@ -14846,7 +14890,7 @@ ${
           "<head" + attrs + ">" +
           headContent.replace(/<title\\b[^>]*>[\\s\\S]*?<\\/title>\\s*/gi, "") +
           "\\n  <title>" + notFoundMetadata.title + "</title>" + notFoundMetadata.tags + "\\n</head>")
-        .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet() + renderFarmClientModulePreloads(fullDocument); })
+        .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet(fullDocument) + renderFarmClientModulePreloads(fullDocument); })
         .replace(/<\\/head>/i, () => renderFarmRendererHydrationScript() + '\\n</head>')
         .replace(
           /<\\/body>/i,
@@ -14864,7 +14908,7 @@ ${
   <meta charset="UTF-8">
   \${notFoundMetadata.viewport}
   \${notFoundMetadata.hasFavicon ? "" : '<link rel="icon" href="data:,">'}
-  \${renderFarmClientStylesheet()}\${renderFarmClientModulePreloads(html)}
+  \${renderFarmClientStylesheet(html)}\${renderFarmClientModulePreloads(html)}
   <title>\${notFoundMetadata.title}</title>\${notFoundMetadata.tags}
   \${renderFarmRendererHydrationScript()}
 </head>
