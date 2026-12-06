@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -15,6 +16,7 @@ const {
   listFarmCronJobs,
   runFarmCronJob,
   startFarmCronScheduler,
+  startFarmDevCronScheduler,
 } = require("../dist/index.js");
 const execFileAsync = promisify(execFile);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -183,6 +185,57 @@ test("prevents one cron job's schedules from overlapping", async () => {
     assert.equal(calls, 2);
     scheduler.stop();
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("`farm dev --cron` moves the schedule to the server a config edit starts", async () => {
+  const root = await createTempProject();
+  const devServer = (port) => {
+    const httpServer = new EventEmitter();
+    httpServer.address = () => ({ port });
+    return { httpServer };
+  };
+  const calls = [];
+  const first = devServer(4101);
+  const cron = await startFarmDevCronScheduler(first, {
+    root,
+    fetch: async (url) => {
+      calls.push(String(url));
+      return Response.json({ ok: true });
+    },
+  });
+
+  try {
+    const initial = cron.scheduler;
+    await initial.entries[0].timer.trigger();
+    assert.equal(calls.at(-1), "http://localhost:4101/api/maintenance/cleanup");
+
+    // The edit moves the job and the port; the old server closes as part of the restart.
+    const config = path.join(root, "farm.config.mjs");
+    const { readFile } = await import("node:fs/promises");
+    await writeFile(
+      config,
+      (await readFile(config, "utf8")).replace(
+        "/api/maintenance/cleanup",
+        "/api/maintenance/purge",
+      ),
+    );
+    first.__farmRestarting = true;
+    first.httpServer.emit("close");
+    const second = devServer(4102);
+    await cron.follow(second);
+
+    assert.equal(initial.entries[0].timer.isStopped(), true);
+    assert.notEqual(cron.scheduler, initial);
+    await cron.scheduler.entries[0].timer.trigger();
+    assert.equal(calls.at(-1), "http://localhost:4102/api/maintenance/purge");
+
+    // Closing the server outside a restart ends `farm dev`, and the schedule with it.
+    second.httpServer.emit("close");
+    assert.equal(cron.scheduler.entries[0].timer.isStopped(), true);
+  } finally {
+    cron.stop();
     await rm(root, { recursive: true, force: true });
   }
 });
