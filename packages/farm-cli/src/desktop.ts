@@ -231,16 +231,70 @@ export async function devFarmDesktop(options: FarmDesktopCommandOptions = {}): P
     command: "dev",
     profile: options.profile,
   });
-  const context = createShellContext(root, config, runtime);
-  const shell = await loadFarmDesktopShell(context.desktop, root);
+  let context = createShellContext(root, config, runtime);
+  let shell = await loadFarmDesktopShell(context.desktop, root);
 
   const dataDir = path.resolve(root, runtime.getFarmDesktopOutputDirs(config.distDir).devData);
   process.env.FARM_DESKTOP_DATA_DIR = dataDir;
   const session = { secret: createSecret(), handshakeToken: createSecret() };
   runtime.setFarmDesktopDevSession(session);
 
-  const { startDevServer } = await import("@farm.js/core/server");
+  let shellSession: DesktopDevSession | undefined;
   let devUrl: string | undefined;
+  let stopping: Promise<void> | undefined;
+  let finish: () => void = () => {};
+  const openWindow = async (url: string) => {
+    await writeShellFiles(context.shellDir, await shell.generateMain(context));
+    const opened = await shell.dev({
+      ...context,
+      devUrl: url,
+      dataDir,
+      ...session,
+      env: {
+        ...process.env,
+        FARM_DESKTOP_DEV_URL: url,
+        FARM_DESKTOP_SECRET: session.secret,
+        FARM_DESKTOP_HANDSHAKE_TOKEN: session.handshakeToken,
+        FARM_DESKTOP_DATA_DIR: dataDir,
+      },
+    });
+    shellSession = opened;
+    // Only the open window ends the session; one a `desktop` edit closed does not.
+    const exited = () => {
+      if (shellSession === opened) finish();
+    };
+    opened.exited.then(exited, exited);
+  };
+  // An edit to the `desktop` block (window, name, shell) reopens the window with it, on the same
+  // server URL and session. Other edits leave the window open.
+  let relaunching: Promise<void> = Promise.resolve();
+  const relaunch = (nextConfig: ResolvedConfig) =>
+    (relaunching = relaunching.then(async () => {
+      if (stopping || !devUrl) return;
+      const nextContext = createShellContext(root, nextConfig, runtime);
+      if (JSON.stringify(nextContext) === JSON.stringify(context)) return;
+      try {
+        const nextShell =
+          nextContext.desktop.shellPackage === context.desktop.shellPackage
+            ? shell
+            : await loadFarmDesktopShell(nextContext.desktop, root);
+        const previous = shellSession;
+        shellSession = undefined;
+        await previous?.close();
+        context = nextContext;
+        shell = nextShell;
+        if (stopping) return;
+        runtime.logger.info("The desktop block changed. Reopening the desktop window...");
+        await openWindow(devUrl);
+      } catch (error) {
+        runtime.logger.error(
+          `The desktop window did not reopen after the desktop block changed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        if (!shellSession) finish();
+      }
+    }));
+
+  const { startDevServer } = await import("@farm.js/core/server");
   // A config edit starts a new server on the same port, so the window keeps its URL and session.
   let server: Awaited<ReturnType<typeof startDevServer>> = await startDevServer(
     { root },
@@ -257,13 +311,14 @@ export async function devFarmDesktop(options: FarmDesktopCommandOptions = {}): P
             `The dev server moved to ${url}, but the desktop window still opens ${devUrl}. Restart \`farm dev --desktop\` to follow it.`,
           );
         }
+        const nextConfig = (next as { __farmResolvedConfig?: ResolvedConfig }).__farmResolvedConfig;
+        if (nextConfig) void relaunch(nextConfig);
       },
     },
   );
-  let shellSession: DesktopDevSession | undefined;
-  let stopping: Promise<void> | undefined;
   const stop = () =>
     (stopping ||= (async () => {
+      await relaunching;
       await shellSession?.close().catch((error: unknown) => {
         runtime.logger.error(`Failed to stop the desktop shell: ${String(error)}`);
       });
@@ -271,42 +326,29 @@ export async function devFarmDesktop(options: FarmDesktopCommandOptions = {}): P
       runtime.setFarmDesktopDevSession(undefined);
     })());
 
+  const closed = new Promise<void>((resolve) => {
+    finish = () => {
+      process.off("SIGINT", finish);
+      process.off("SIGTERM", finish);
+      void stop().then(resolve, resolve);
+    };
+  });
   try {
     const address = server.httpServer?.address();
     if (!address || typeof address !== "object") {
       throw new FarmDesktopError("server-address", "The dev server did not report its port.");
     }
     devUrl = `http://localhost:${address.port}`;
-    await writeShellFiles(context.shellDir, await shell.generateMain(context));
-    shellSession = await shell.dev({
-      ...context,
-      devUrl,
-      dataDir,
-      ...session,
-      env: {
-        ...process.env,
-        FARM_DESKTOP_DEV_URL: devUrl,
-        FARM_DESKTOP_SECRET: session.secret,
-        FARM_DESKTOP_HANDSHAKE_TOKEN: session.handshakeToken,
-        FARM_DESKTOP_DATA_DIR: dataDir,
-      },
-    });
+    await openWindow(devUrl);
     runtime.logger.info(`Desktop window (${shell.name}) on ${devUrl}; app data in ${dataDir}`);
   } catch (error) {
     await stop();
     throw error;
   }
 
-  await new Promise<void>((resolve) => {
-    const finish = () => {
-      process.off("SIGINT", finish);
-      process.off("SIGTERM", finish);
-      void stop().then(resolve, resolve);
-    };
-    process.once("SIGINT", finish);
-    process.once("SIGTERM", finish);
-    shellSession?.exited.then(finish, finish);
-  });
+  process.once("SIGINT", finish);
+  process.once("SIGTERM", finish);
+  await closed;
 }
 
 function formatSize(bytes: number): string {

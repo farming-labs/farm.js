@@ -56,6 +56,27 @@ export default {
     ];
   },
   async dev(context) {
+    const launches = path.join(context.root, "launches.json");
+    const seen = JSON.parse(await readFile(launches, "utf8").catch(() => "[]"));
+    seen.push({
+      name: context.desktop.name,
+      devUrl: context.devUrl,
+      generated: JSON.parse(await readFile(path.join(context.shellDir, "main.json"), "utf8")).name,
+    });
+    await writeFile(launches, JSON.stringify(seen));
+    // The first window stays open while the desktop block is renamed; the edit closes it.
+    if (process.env.FAKE_SHELL_RENAME && seen.length === 1) {
+      await writeFile(path.join(context.root, "farm.config.ts"), process.env.FAKE_SHELL_RENAME);
+      let exit;
+      const exited = new Promise((resolve) => (exit = resolve));
+      return {
+        exited,
+        close: async () => {
+          await writeFile(path.join(context.root, "first-closed.txt"), "closed");
+          exit(0);
+        },
+      };
+    }
     const anonymous = await get(context.devUrl + "/");
     const handshake = await get(context.devUrl + "/__farm/desktop/handshake?t=" + context.handshakeToken);
     const cookie = String([handshake.headers["set-cookie"]].flat()[0]).split(";")[0];
@@ -346,6 +367,31 @@ test("farm dev --desktop applies a config edit while the window is open", async 
   assert.equal(dev.home, 200);
   // The restarted server answers the window's session at the same URL.
   assert.equal(dev.edited, 307);
+});
+
+test("farm dev --desktop reopens the window when the desktop block changes", async (t) => {
+  const root = await createApp(t);
+  const result = await runFarm(
+    ["dev", "--desktop", "--root", root, "--port", String(await freePort())],
+    {
+      FAKE_SHELL_RENAME: `export default { telemetry: false, desktop: { name: "Journal", shell: "fake" } };`,
+    },
+  );
+  assert.equal(result.code, 0, result.output);
+  assert.match(result.output, /Reopening the desktop window/);
+  assert.equal(await readFile(path.join(root, "first-closed.txt"), "utf8"), "closed");
+  const launches = JSON.parse(await readFile(path.join(root, "launches.json"), "utf8"));
+  assert.deepEqual(
+    launches.map(({ name, generated }) => ({ name, generated })),
+    [
+      { name: "Notes", generated: "Notes" },
+      { name: "Journal", generated: "Journal" },
+    ],
+  );
+  // The reopened window uses the same dev server URL.
+  assert.equal(launches[1].devUrl, launches[0].devUrl);
+  const dev = JSON.parse(await readFile(path.join(root, "dev-result.json"), "utf8"));
+  assert.equal(dev.home, 200);
 });
 
 test("a web build never calls a function-valued block and fails on a malformed static one", async (t) => {
