@@ -2625,7 +2625,9 @@ async function buildClient(
               ? { serverTree: true as const }
               : {}),
           });
-          logger.info(`📱 Found hydratable route: ${route.pattern} -> ${route.modulePath}`);
+          if (process.env.FARM_VERBOSE) {
+            logger.info(`📱 Found hydratable route: ${route.pattern} -> ${route.modulePath}`);
+          }
         }
       } catch (error) {
         logger.warn(`⚠️  Could not inspect route file ${route.modulePath}: ${error}`);
@@ -2725,6 +2727,23 @@ async function buildClient(
   const hydratingPageModules = new Set(
     clientPages.filter((page) => page.pageShouldHydrate).map((page) => page.modulePath),
   );
+  const serverStylesheets = plan(() =>
+    collectFarmServerStylesheets(
+      [
+        ...clientLayouts
+          .filter((layout) => islandsMode || !layout.shouldHydrate)
+          .map((layout) => layout.modulePath),
+        ...pageRoutes
+          .filter(
+            (route) =>
+              !isAdapterDocsRoute(route.pattern) &&
+              (islandsMode || !hydratingPageModules.has(route.modulePath)),
+          )
+          .map((route) => route.modulePath),
+      ],
+      root,
+    ),
+  );
   const buildTarget = async (platform: "web" | "mobile") => {
     // Generate client hydration entry code
     // Keep generated entries under the project so bare imports resolve through the
@@ -2756,21 +2775,7 @@ async function buildClient(
       adapterOwnsDocsRuntime ? getFarmDocsAdapterConfigModule(config.docs) : undefined,
       resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands",
       platform,
-      collectFarmServerStylesheets(
-        [
-          ...clientLayouts
-            .filter((layout) => islandsMode || !layout.shouldHydrate)
-            .map((layout) => layout.modulePath),
-          ...pageRoutes
-            .filter(
-              (route) =>
-                !isAdapterDocsRoute(route.pattern) &&
-                (islandsMode || !hydratingPageModules.has(route.modulePath)),
-            )
-            .map((route) => route.modulePath),
-        ],
-        root,
-      ),
+      serverStylesheets,
     );
     const entryName = platform === "mobile" ? FARM_MOBILE_CLIENT_ENTRY_NAME : "farm-client";
 
@@ -7532,6 +7537,7 @@ async function buildSSRInMemory(
     hydrationPlanCache,
     mobileShellLoadingRoutes,
     farmDocsAnalyticsPages,
+    sourceSnapshot,
   );
 
   // Find a temporary file path for the virtual entry
@@ -8400,6 +8406,7 @@ function generateVirtualEntryCode(
   hydrationPlanCache: Map<string, ClientModuleHydrationPlan>,
   mobileShellLoadingRoutes: UniversalBoundaryRoute[] = [],
   farmDocsAnalyticsPages: readonly string[] = [],
+  sourceSnapshot?: FarmSourceSnapshotStore,
 ): string {
   // `renderer: false`: no pages, so every miss answers JSON rather than a rendered page.
   const farmRendererDisabled = isFarmRendererDisabled(config.renderer);
@@ -8612,9 +8619,20 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
     serverOwners:
       resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands",
   };
-  // One source snapshot for every plan, as in buildClient. These plans fill the cache the client
-  // build shares when the SSR build plans first or alone (`renderer: false` has no client build).
-  const { layoutHydrationPlans, pageHydrationPlans } = withFarmSourceSnapshot(() => {
+  // One source snapshot for every plan and analysis in the virtual SSR entry, starting from
+  // what the route manager's plan already read, parsed, and resolved.
+  const runWithEntrySnapshot = <T>(operation: () => T) =>
+    sourceSnapshot
+      ? withFarmSourceSnapshotOf(sourceSnapshot, operation)
+      : withFarmSourceSnapshot(operation);
+  const {
+    layoutHydrationPlans,
+    pageHydrationPlans,
+    orderedPageRoutes,
+    pageRootStrategies,
+    layoutSkipKeptRender,
+    slotHydrates,
+  } = runWithEntrySnapshot(() => {
     const layoutHydrationPlans = layoutRoutes.map((layout) => ({
       ...layout,
       hydration: getCachedClientModuleHydrationPlan(
@@ -8645,7 +8663,57 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
             ),
       ]),
     );
-    return { layoutHydrationPlans, pageHydrationPlans };
+    // Order with the shared route-specificity contract, not a local score. An
+    // additive per-segment score is not equivalent to the segment-wise comparison
+    // the route manager and the generated client matcher use, so the two ranked
+    // some patterns differently and the same build could serve one page on first
+    // load and another after a client navigation.
+    const orderedPageRoutes = pageRoutes
+      .map((route, index) => ({ route, index }))
+      .sort((left, right) => {
+        const order = compareRoutePatternSpecificity(left.route.pattern, right.route.pattern);
+        return order || left.index - right.index;
+      })
+      .map(({ route }) => route);
+    const layoutHydrationEntries = layoutHydrationPlans.map((layout) => ({
+      ...layout,
+      ...layout.hydration,
+    }));
+    const pageRootStrategies = new Map<string, string>();
+    for (const route of orderedPageRoutes) {
+      if (isFarmMarkdownPageFile(route.modulePath)) continue;
+      const clientMetadata = pageHydrationPlans.get(route.modulePath)!;
+      const rootStrategy = resolveFarmRouteRootStrategy(
+        route,
+        clientMetadata,
+        layoutHydrationEntries,
+        config.root,
+        pageHydrationPlanOptions.serverOwners,
+      );
+      if (rootStrategy !== "load") {
+        pageRootStrategies.set(route.modulePath, rootStrategy);
+      }
+    }
+    const layoutSkipKeptRender = new Set<string>();
+    if (farmIslandsMode) {
+      for (const layout of layoutHydrationPlans) {
+        if (canFarmSkipKeptLayoutRender(layout.modulePath, config.root)) {
+          layoutSkipKeptRender.add(layout.modulePath);
+        }
+      }
+    }
+    const slotHydrates = routeSlots.map(
+      (slot) =>
+        !farmIslandsMode || getClientModuleMetadata(slot.modulePath, config.root).isClientComponent,
+    );
+    return {
+      layoutHydrationPlans,
+      pageHydrationPlans,
+      orderedPageRoutes,
+      pageRootStrategies,
+      layoutSkipKeptRender,
+      slotHydrates,
+    };
   });
 
   enforceFarmIsolatedHydrationRouteBudget(
@@ -8698,18 +8766,6 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   const pageImports: string[] = [];
   const pageRegistrations: string[] = [];
   const hasMarkdownPages = pageRoutes.some((route) => route.source !== undefined);
-  // Order with the shared route-specificity contract, not a local score. An
-  // additive per-segment score is not equivalent to the segment-wise comparison
-  // the route manager and the generated client matcher use, so the two ranked
-  // some patterns differently and the same build could serve one page on first
-  // load and another after a client navigation.
-  const orderedPageRoutes = pageRoutes
-    .map((route, index) => ({ route, index }))
-    .sort((left, right) => {
-      const order = compareRoutePatternSpecificity(left.route.pattern, right.route.pattern);
-      return order || left.index - right.index;
-    })
-    .map(({ route }) => route);
 
   orderedPageRoutes.forEach((route, index) => {
     const varName = `pageRoute${index}`;
@@ -8755,6 +8811,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
     // module exports, so the parsed form must ride the registration for
     // \"use ssg; 60\" routes to keep their ISR cache headers in production.
     const renderingDirective = readRouteRenderingDirectiveFromFile(route.modulePath);
+    const rootStrategy = pageRootStrategies.get(route.modulePath);
     pageRegistrations.push(`
   {
     pattern: ${JSON.stringify(route.pattern)},${
@@ -8768,17 +8825,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
     }
     islandStrategy: ${JSON.stringify(clientMetadata.islandStrategy)},${
       usesFarmServerTree(clientMetadata) ? "\n    serverTree: true," : ""
-    }${(() => {
-      // The root waits: the page may still start with the boot entry (RFC 0003, section 11).
-      const rootStrategy = resolveFarmRouteRootStrategy(
-        route,
-        clientMetadata,
-        layoutHydrationPlans.map((layout) => ({ ...layout, ...layout.hydration })),
-        config.root,
-        pageHydrationPlanOptions.serverOwners,
-      );
-      return rootStrategy === "load" ? "" : `\n    rootStrategy: ${JSON.stringify(rootStrategy)},`;
-    })()}${renderingDirective ? `\n    rendering: ${JSON.stringify(renderingDirective)},` : ""}
+    }${rootStrategy ? `\n    rootStrategy: ${JSON.stringify(rootStrategy)},` : ""}${renderingDirective ? `\n    rendering: ${JSON.stringify(renderingDirective)},` : ""}
     ${
       route.source !== undefined
         ? `markdownSource: {
@@ -8817,11 +8864,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
     shouldHydrate: ${JSON.stringify(clientMetadata.shouldHydrate)},
     islandStrategy: ${JSON.stringify(clientMetadata.islandStrategy)},${
       treeLayoutPatterns.has(layout.pattern) ? "\n    serverTree: true," : ""
-    }${
-      farmIslandsMode && canFarmSkipKeptLayoutRender(layout.modulePath, config.root)
-        ? "\n    skipKeptRender: true,"
-        : ""
-    }${
+    }${layoutSkipKeptRender.has(layout.modulePath) ? "\n    skipKeptRender: true," : ""}${
       // A layout whose client components hydrate as islands of their own (islands mode,
       // isolatedClientHydration, or an async layout): it wraps a docs page as an app page.
       clientMetadata.hasIsolatedClientBoundaries ? "\n    islands: true," : ""
@@ -8858,7 +8901,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
     containerId: ${JSON.stringify(slot.containerId)},
     interception: ${JSON.stringify(slot.interception)},
     fallback: ${JSON.stringify(slot.fallback)},
-    hydrates: ${!farmIslandsMode || getClientModuleMetadata(slot.modulePath, config.root).isClientComponent},
+    hydrates: ${slotHydrates[index]},
     module: ${varName},
   }`);
   });
@@ -15349,32 +15392,57 @@ interface ManifestPageMatcher {
 
 const manifestPageMatchers = new WeakMap<
   readonly FarmRouteRuntimeManifestEntry[],
-  ManifestPageMatcher[]
+  {
+    staticPages: Map<string, FarmRouteRuntimeManifestEntry>;
+    dynamicPages: ManifestPageMatcher[];
+  }
 >();
+
+function isExactStaticPagePattern(pattern: string): boolean {
+  return !pattern.includes(":") && !pattern.includes("*") && !pattern.includes("[");
+}
 
 /** @internal The runtime manifest's page entry that answers `pathname`: the most specific one. */
 export function getManifestPageEntry(
   manifest: FarmRouteRuntimeManifest,
   pathname: string,
 ): FarmRouteRuntimeManifestEntry | undefined {
-  // The build asks once per prerendered page, so the page patterns are compiled and ordered once
-  // per manifest: per call, a 1,000-page app compiled a million patterns.
-  let pages = manifestPageMatchers.get(manifest.routes);
-  if (!pages) {
-    pages = manifest.routes
-      .filter((entry) => entry.kind === "page")
-      .map((entry) => ({
-        entry,
-        matches: createMiddlewarePatternMatcher(entry.pattern),
-        specificity: getRoutePatternSpecificity(entry.pattern),
-      }))
-      // Page patterns, so this uses the shared file-route ordering contract too. The sort is
-      // stable, so the first match is the most specific one, first in manifest order among equals.
-      .sort((left, right) => compareRouteSpecificity(left.specificity, right.specificity))
-      .map(({ entry, matches }) => ({ entry, matches }));
-    manifestPageMatchers.set(manifest.routes, pages);
+  // The build asks once per prerendered page, so static routes index in a Map for O(1) lookup
+  // and dynamic patterns compile and sort once per manifest.
+  let indexed = manifestPageMatchers.get(manifest.routes);
+  if (!indexed) {
+    const staticPages = new Map<string, FarmRouteRuntimeManifestEntry>();
+    const dynamicPages: Array<{
+      entry: FarmRouteRuntimeManifestEntry;
+      matches: (pathname: string) => boolean;
+      specificity: ReturnType<typeof getRoutePatternSpecificity>;
+    }> = [];
+    for (const entry of manifest.routes) {
+      if (entry.kind !== "page") continue;
+      if (isExactStaticPagePattern(entry.pattern)) {
+        const normalized = entry.pattern.replace(/\/+$/, "") || "/";
+        if (!staticPages.has(normalized)) staticPages.set(normalized, entry);
+      } else {
+        dynamicPages.push({
+          entry,
+          matches: createMiddlewarePatternMatcher(entry.pattern),
+          specificity: getRoutePatternSpecificity(entry.pattern),
+        });
+      }
+    }
+    dynamicPages.sort((left, right) =>
+      compareRouteSpecificity(left.specificity, right.specificity),
+    );
+    indexed = {
+      staticPages,
+      dynamicPages: dynamicPages.map(({ entry, matches }) => ({ entry, matches })),
+    };
+    manifestPageMatchers.set(manifest.routes, indexed);
   }
-  return pages.find((page) => page.matches(pathname))?.entry;
+  const normalizedPath = pathname.replace(/\/+$/, "") || "/";
+  const exact = indexed.staticPages.get(normalizedPath);
+  if (exact) return exact;
+  return indexed.dynamicPages.find((page) => page.matches(pathname))?.entry;
 }
 
 /**
@@ -15955,6 +16023,7 @@ async function buildNitroUniversal(
   ];
   const rewriteSources = configuredRewrites.map((route: RewriteConfig) => route.source);
   const prerenderRoutes: string[] = [];
+  const prerenderRouteSet = new Set<string>();
   const skippedPrerenderRoutes: Array<{ pathname: string; reason: string }> = [];
   // Each middleware file's own literal `config.matcher`: a page none of them can match still
   // prerenders.
@@ -15981,6 +16050,7 @@ async function buildNitroUniversal(
   const edgeGuardedPrerenderRoutes: string[] = [];
   const addPrerenderRoute = (pathname: string) => {
     prerenderRoutes.push(pathname);
+    prerenderRouteSet.add(pathname);
     if (appMiddlewareMayHandlePath(edgeMiddlewareRoutes, pathname)) {
       edgeGuardedPrerenderRoutes.push(pathname);
     }
@@ -15990,7 +16060,7 @@ async function buildNitroUniversal(
     // behavior. Emitting them as public files would prevent the server from
     // ever regenerating them.
     if (page.revalidate !== undefined) continue;
-    if (prerenderRoutes.includes(page.urlPath)) continue;
+    if (prerenderRouteSet.has(page.urlPath)) continue;
 
     const reason = getPhysicalPrerenderBypassReason({
       config,
@@ -16019,7 +16089,7 @@ async function buildNitroUniversal(
       ? await loadFarmDocsAdapterPageDataPath(config.docs, { root })
       : null;
   for (const pathname of docsPrerenderPages) {
-    if (prerenderRoutes.includes(pathname)) continue;
+    if (prerenderRouteSet.has(pathname)) continue;
     const reason = getPhysicalPrerenderBypassReason({
       config,
       middlewareRoutes: serverMiddlewareRoutes,
@@ -16038,7 +16108,7 @@ async function buildNitroUniversal(
     const dataPath = docsPageDataPath?.(pathname);
     if (
       dataPath &&
-      !prerenderRoutes.includes(dataPath) &&
+      !prerenderRouteSet.has(dataPath) &&
       !getPhysicalPrerenderBypassReason({
         config,
         middlewareRoutes: serverMiddlewareRoutes,
@@ -16066,7 +16136,7 @@ async function buildNitroUniversal(
     .filter((slot) => slot.interception)
     .map((slot) => slot.pattern);
   for (const page of staticPageCandidates) {
-    if (prerenderRoutes.includes(page.urlPath)) continue;
+    if (prerenderRouteSet.has(page.urlPath)) continue;
     const reason = interceptionPatterns.some(
       (pattern) => matchFarmRoute(pattern, page.urlPath) !== null,
     )

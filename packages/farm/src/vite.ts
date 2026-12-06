@@ -182,6 +182,7 @@ import {
   dropLatestPackageClientBoundaryCache,
   resolvePackageClientBoundaryCacheFile,
 } from "./utils/package-client-boundary-cache";
+import { resolveRouteHydrationPlanCacheFile } from "./utils/route-hydration-plan-cache";
 import {
   dispatchIntegrationRequest,
   getFarmIntegrationPluginOwner,
@@ -280,8 +281,10 @@ import {
   invalidateFarmClientOnlyScan,
   farmRelativeImportFiles,
   persistPackageScanCache,
+  resolveFarmClientOnlyScanCacheFile,
   rewriteFarmReactServerClientModuleImports,
   rewriteFarmReactServerImports,
+  useFarmClientOnlyScanCacheFile,
   usePackageScanCacheFile,
 } from "./islands-react-server-exports";
 import {
@@ -2385,6 +2388,15 @@ export function farmPlugin(
             options.distDir || ".farm",
           ),
         );
+      farmApp
+        .getRouteManager()
+        .useHydrationPlanCacheFile(
+          resolveRouteHydrationPlanCacheFile(farmApp.getConfig().root, options.distDir || ".farm"),
+        );
+      useFarmClientOnlyScanCacheFile(
+        resolveFarmClientOnlyScanCacheFile(farmApp.getConfig().root, options.distDir || ".farm"),
+        true,
+      );
       // A replan after an edit reuses the plans of route modules that read no edited file.
       farmApp.getRouteManager().trackSourceChanges();
 

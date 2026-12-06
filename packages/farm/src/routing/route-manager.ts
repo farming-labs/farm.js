@@ -76,6 +76,10 @@ import {
   type ClientModuleHydrationPlan,
   type IsolatedClientBoundaryReference,
 } from "../utils/client-component";
+import {
+  RouteHydrationPlanDiskCache,
+  computeRouteHydrationPlanEnvHash,
+} from "../utils/route-hydration-plan-cache";
 import { getIntegrationProviders, providerSupportsIslands } from "../integrations";
 import type { MetadataImageKind } from "../metadata";
 import type { FarmIslandStrategy } from "../island";
@@ -382,6 +386,9 @@ export class RouteManager {
   private staticRouteConfigExtraction = false;
   private staticRouteConfigCache = new Map<string, StaticRouteModuleConfigResult>();
   private routeConfigSourceCache = new Map<string, string | undefined>();
+  private hydrationPlanCacheFile?: string;
+  private hydrationPlanDiskCache?: RouteHydrationPlanDiskCache;
+  private restoredPlanFileStamps = new Map<string, string>();
 
   constructor(config: FarmRendererResolvedConfig, viteServer?: ViteDevServer) {
     this.config = config;
@@ -1136,7 +1143,28 @@ export class RouteManager {
   ): ClientModuleHydrationPlan {
     const previous = this.ownerPlans.get(key);
     if (previous && edited && ![...edited].some((file) => previous.files.has(file))) {
-      return { ...previous.plan };
+      return {
+        ...previous.plan,
+        isolatedBoundaries: previous.plan.isolatedBoundaries.map((boundary) => ({ ...boundary })),
+      };
+    }
+    if (!edited && planKey && this.hydrationPlanDiskCache) {
+      const restored = this.hydrationPlanDiskCache.restore(key, planKey);
+      if (restored) {
+        const stampTarget = this.sourceChangeTracking
+          ? this.restoredPlanFileStamps
+          : this.planStamps;
+        for (const source of restored.files) {
+          if (!stampTarget.has(source)) {
+            stampTarget.set(source, getFarmSourceStamp(source));
+          }
+        }
+        this.ownerPlans.set(key, restored);
+        return {
+          ...restored.plan,
+          isolatedBoundaries: restored.plan.isolatedBoundaries.map((boundary) => ({ ...boundary })),
+        };
+      }
     }
     const { result, files, groups } = traceFarmSourceReadGroups(compute);
     // Installed packages do not change while the dev server runs (an install restarts it or
@@ -1154,9 +1182,17 @@ export class RouteManager {
       for (const source of sources) {
         if (!this.planStamps.has(source)) this.planStamps.set(source, getFarmSourceStamp(source));
       }
+    } else {
+      for (const source of sources) {
+        this.restoredPlanFileStamps.delete(source);
+      }
     }
+    this.hydrationPlanDiskCache?.markDirty();
     this.ownerPlans.set(key, { plan: result, files: sources, planKey });
-    return { ...result };
+    return {
+      ...result,
+      isolatedBoundaries: result.isolatedBoundaries.map((boundary) => ({ ...boundary })),
+    };
   }
 
   /**
@@ -1237,6 +1273,14 @@ export class RouteManager {
   }
 
   /**
+   * @internal Persist stamped route hydration plans in `file` across `farm dev` and `farm build`
+   * restarts so unchanged routes skip re-walking their import graphs on startup.
+   */
+  useHydrationPlanCacheFile(file: string): void {
+    this.hydrationPlanCacheFile = file;
+  }
+
+  /**
    * @internal Run `operation` (synchronous) with the package inspections of the latest plan, as
    * the dev server's transforms and renders inspect the packages a module imports. Without a cache
    * file (outside the dev server), it runs as it is.
@@ -1286,6 +1330,10 @@ export class RouteManager {
     );
     const islandsMode =
       resolveFarmServerComponentsMode(readFarmServerComponentsConfig(this.config)) === "islands";
+    const markdownComponentsPath = resolveFarmMdxComponentsModulePath(
+      resolveMdxConfig(this.config.mdx),
+      normalizedProjectRoot,
+    );
     // Reuse the plans of route modules that read no file edited since the last plan: the edits the
     // watcher reported, and any file whose size or mtime changed (one outside its watch, such as
     // a workspace package module no request has loaded yet).
@@ -1300,10 +1348,36 @@ export class RouteManager {
         const source = this.planSourcePath(file);
         if (source) edited.add(source);
       }
+      if (this.restoredPlanFileStamps.size > 0) {
+        for (const [file, stamp] of this.restoredPlanFileStamps) {
+          if (getFarmSourceStamp(file) !== stamp) {
+            this.restoredPlanFileStamps.delete(file);
+            edited.add(file);
+          }
+        }
+      }
     }
     if (!edited) {
       this.ownerPlans.clear();
       this.planStamps.clear();
+      this.restoredPlanFileStamps.clear();
+      if (this.hydrationPlanCacheFile) {
+        const contextKey = JSON.stringify({
+          root: normalizedProjectRoot,
+          isolatedMode,
+          islandsMode,
+          renderer: this.config.renderer.name,
+          unsupportedIntegrationProvider: Boolean(unsupportedIntegrationProvider),
+          markdownComponentsPath: markdownComponentsPath ?? null,
+          srcDir: this.config.srcDir,
+          layers: this.config.layers ?? null,
+        });
+        const envHash = computeRouteHydrationPlanEnvHash(normalizedProjectRoot, contextKey);
+        this.hydrationPlanDiskCache = new RouteHydrationPlanDiskCache(this.hydrationPlanCacheFile);
+        this.hydrationPlanDiskCache.load(envHash);
+      } else {
+        this.hydrationPlanDiskCache = undefined;
+      }
     }
     const layoutPlanOptions = islandsMode
       ? { ...planOptions, serverTreeLayouts: true }
@@ -1331,16 +1405,26 @@ export class RouteManager {
 
     // A Markdown page's client components come from the configured MDX components module.
     const markdownComponentsPlan = createMarkdownPageHydrationPlanner(
-      resolveFarmMdxComponentsModulePath(resolveMdxConfig(this.config.mdx), normalizedProjectRoot),
+      markdownComponentsPath,
       normalizedProjectRoot,
       isolatedMode,
       { ...planOptions, packageReferences: islandsMode },
     );
+    const markdownPlanKey = `markdown:${markdownComponentsPath ?? "none"}:${normalizedProjectRoot}:${isolatedMode}:${islandsMode}`;
     // Planned once for every Markdown page; each page gets its own copy for the route budget.
     let markdownPlan: ClientModuleHydrationPlan | undefined;
-    const markdownPagePlan = () => ({
-      ...(markdownPlan ??= this.planRouteModule("markdown", edited, markdownComponentsPlan)),
-    });
+    const markdownPagePlan = () => {
+      const base = (markdownPlan ??= this.planRouteModule(
+        "markdown",
+        edited,
+        markdownComponentsPlan,
+        markdownPlanKey,
+      ));
+      return {
+        ...base,
+        isolatedBoundaries: base.isolatedBoundaries.map((boundary) => ({ ...boundary })),
+      };
+    };
     const pagePlanOptions = { ...planOptions, serverOwners: islandsMode };
     const routeEntries = Array.from(this.routes.values()).map((entry) => ({
       entry,
@@ -1549,6 +1633,10 @@ export class RouteManager {
     }
 
     const manifest = { routes, layouts, slots };
+    if (this.hydrationPlanDiskCache) {
+      if (edited && edited.size > 0) this.hydrationPlanDiskCache.markDirty();
+      this.hydrationPlanDiskCache.persistSync(this.ownerPlans);
+    }
     // The next replan starts from this one.
     this.editedSources = this.sourceChangeTracking ? new Set() : null;
     this.clientManifestCache = {

@@ -21,9 +21,13 @@ let base: SnapshotEntries | undefined;
 // Entries of the active snapshot that only hold for the current plan (a file that was missing).
 let volatile: Array<[scope: string, key: string]> | undefined;
 
+const EMPTY_FILES: readonly string[] = [];
+
 // The source files read while `traceFarmSourceReads` runs, so a result can say what it depends on.
+let traceActive = false;
 let trace: Set<string> | undefined;
 // Lists of files noted whole while `traceFarmSourceReadGroups` runs (see `noteFarmSourceReads`).
+let traceGrouped = false;
 let traceGroups: Set<readonly string[]> | undefined;
 
 /**
@@ -60,8 +64,8 @@ export function isNormalizedPosixPath(file: string): boolean {
 /** @internal A file's size and mtime, or `"missing"`: what tells an edit apart between two reads. */
 export function getFarmSourceStamp(file: string): string {
   try {
-    const stat = fs.statSync(file);
-    return `${stat.mtimeMs}:${stat.size}`;
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    return stat ? `${stat.mtimeMs}:${stat.size}` : "missing";
   } catch {
     return "missing";
   }
@@ -158,6 +162,11 @@ export function withFarmSourceSnapshot<T>(operation: () => T, store?: FarmSource
   }
 }
 
+/** @internal Whether a source snapshot is currently active on this call stack. */
+export function hasActiveFarmSourceSnapshot(): boolean {
+  return snapshot !== undefined;
+}
+
 /**
  * @internal `withFarmSourceSnapshot` on top of what `store` holds: `operation` reuses its entries,
  * and what it learns besides lasts only until it returns, so the store does not grow with each
@@ -183,12 +192,13 @@ export function withFarmSourceSnapshotAside<T>(
   store: FarmSourceSnapshotStore | undefined,
   operation: () => T,
 ): T {
-  const saved = { snapshot, base, volatile, trace, traceGroups };
+  const saved = { snapshot, base, volatile, traceActive, trace, traceGrouped, traceGroups };
   snapshot = base = volatile = trace = traceGroups = undefined;
+  traceActive = traceGrouped = false;
   try {
     return store ? withFarmSourceSnapshotOf(store, operation) : withFarmSourceSnapshot(operation);
   } finally {
-    ({ snapshot, base, volatile, trace, traceGroups } = saved);
+    ({ snapshot, base, volatile, traceActive, trace, traceGrouped, traceGroups } = saved);
   }
 }
 
@@ -210,11 +220,14 @@ export function memoizeInFarmSourceSnapshot<T>(
   if (!entries) snapshot.set(scope, (entries = new Map()));
   const memoized = entries.get(key) ?? base?.get(scope)?.get(key);
   if (memoized) {
-    if (trace) for (const file of memoized.files) trace.add(file);
+    if (traceActive && memoized.files.length > 0) {
+      noteFarmSourceReads(memoized.files);
+    }
     return memoized.value as T;
   }
-  const { result, files } = traceFarmSourceReads(compute);
-  entries.set(key, { value: result, files });
+  const { result, files } = traceReads(compute, false);
+  const recordedFiles = files ? [...files] : EMPTY_FILES;
+  entries.set(key, { value: result, files: recordedFiles });
   if (lasting && !lasting(result)) volatile?.push([scope, key]);
   return result;
 }
@@ -254,7 +267,9 @@ export function readFarmPackageManifest(file: string): Record<string, any> | nul
 
 /** @internal Reports a source file an analysis read to the active trace. */
 export function noteFarmSourceRead(file: string): void {
-  trace?.add(file);
+  if (!traceActive) return;
+  if (!trace) trace = new Set();
+  trace.add(file);
 }
 
 /**
@@ -263,8 +278,14 @@ export function noteFarmSourceRead(file: string): void {
  * package notes the same list of the package's files, an icon barrel's thousands of them.
  */
 export function noteFarmSourceReads(files: readonly string[]): void {
-  if (traceGroups) traceGroups.add(files);
-  else if (trace) for (const file of files) trace.add(file);
+  if (!traceActive || files.length === 0) return;
+  if (traceGrouped) {
+    if (!traceGroups) traceGroups = new Set();
+    traceGroups.add(files);
+  } else {
+    if (!trace) trace = new Set();
+    for (const file of files) trace.add(file);
+  }
 }
 
 /**
@@ -273,7 +294,7 @@ export function noteFarmSourceReads(files: readonly string[]): void {
  */
 export function traceFarmSourceReads<T>(operation: () => T): { result: T; files: string[] } {
   const { result, files } = traceReads(operation, false);
-  return { result, files: [...files] };
+  return { result, files: files ? [...files] : [] };
 }
 
 /**
@@ -287,27 +308,45 @@ export function traceFarmSourceReadGroups<T>(operation: () => T): {
   groups: Array<readonly string[]>;
 } {
   const { result, files, groups } = traceReads(operation, true);
-  return { result, files: [...files], groups: [...groups!] };
+  return {
+    result,
+    files: files ? [...files] : [],
+    groups: groups ? [...groups] : [],
+  };
 }
 
 function traceReads<T>(
   operation: () => T,
   grouped: boolean,
-): { result: T; files: Set<string>; groups: Set<readonly string[]> | undefined } {
+): { result: T; files: Set<string> | undefined; groups: Set<readonly string[]> | undefined } {
+  const outerActive = traceActive;
   const outer = trace;
+  const outerGrouped = traceGrouped;
   const outerGroups = traceGroups;
-  const files = new Set<string>();
-  const groups = grouped ? new Set<readonly string[]>() : undefined;
-  trace = files;
-  traceGroups = groups;
+  traceActive = true;
+  trace = undefined;
+  traceGrouped = grouped;
+  traceGroups = undefined;
+  let files: Set<string> | undefined;
+  let groups: Set<readonly string[]> | undefined;
   try {
-    return { result: operation(), files, groups };
+    const result = operation();
+    files = trace;
+    groups = traceGroups;
+    return { result, files, groups };
   } finally {
+    traceActive = outerActive;
     trace = outer;
+    traceGrouped = outerGrouped;
     traceGroups = outerGroups;
-    if (outer) {
-      for (const file of files) outer.add(file);
-      if (groups) for (const group of groups) noteFarmSourceReads(group);
+    if (outerActive) {
+      if (files) {
+        if (!trace) trace = new Set();
+        for (const file of files) trace.add(file);
+      }
+      if (groups) {
+        for (const group of groups) noteFarmSourceReads(group);
+      }
     }
   }
 }
