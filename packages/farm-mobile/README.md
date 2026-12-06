@@ -67,6 +67,9 @@ origin only; its `WKScriptMessageHandler` drops messages that are not from the m
 origin. Server-screen rules render the page's server tree with UIKit; React Native and platform
 rules still show a placeholder on iOS. Server-screen and image requests use the WebView's
 cookies only when their host, domain, path, Secure flag and expiry allow the requested URL.
+`getUserMedia` from the main frame of the server's origin is granted without WebKit's prompt on
+every load (iOS still asks once for the app); other origins and iframes are denied. The app needs
+the matching usage string in `Info.plist`, such as `NSMicrophoneUsageDescription`, or iOS ends it.
 
 The generated project builds and launches in the Mobile iOS CI workflow. The smoke check requires
 a native home route, its content-ready log marker and no web fallback. Swift is also type-checked

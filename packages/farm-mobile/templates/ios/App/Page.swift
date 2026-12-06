@@ -333,6 +333,23 @@ final class Page: NSObject, BridgeListener, WKNavigationDelegate, WKUIDelegate {
 
     // MARK: WKUIDelegate
 
+    /// getUserMedia from the app's own pages (main frame of the server's origin): granted, so iOS
+    /// asks once for the app (with its `NSMicrophoneUsageDescription` / `NSCameraUsageDescription`)
+    /// instead of WebKit prompting again on every page load. Other origins and iframes are denied.
+    /// The selector is explicit so WebKit finds it whatever concurrency annotations the SDK puts on
+    /// the decision handler.
+    @objc(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:)
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping @MainActor @Sendable (WKPermissionDecision) -> Void
+    ) {
+        let own = frame.isMainFrame && FarmBridge.origin(of: origin) == config.origin
+        decisionHandler(own ? .grant : .deny)
+    }
+
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,

@@ -658,6 +658,18 @@ describe("@farm.js/mobile/ios", () => {
     );
   });
 
+  it("grants getUserMedia to the app's own pages, without a WebKit prompt per load", async () => {
+    const page = (await generated(context()))["App/Page.swift"]!;
+    expect(page).toContain(
+      "@objc(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:)",
+    );
+    const method = page.slice(page.indexOf("requestMediaCapturePermissionFor origin"));
+    expect(method).toMatch(
+      /let own = frame\.isMainFrame && FarmBridge\.origin\(of: origin\) == config\.origin\n\s+decisionHandler\(own \? \.grant : \.deny\)/,
+    );
+    expect(page.match(/requestMediaCapturePermissionFor origin/g)).toHaveLength(1);
+  });
+
   it("loads every app document with the shell header, so it keeps the mobile client", async () => {
     // WKWebView cannot answer https requests from the app, so the iOS project bundles no client
     // files: the mobile client loads from the server and stays in WebKit's cache.
