@@ -34,7 +34,7 @@ describe("collectDevStylesheetUrls", () => {
     expect(urls).toEqual(["/src/styles/app.scss", "/src/styles/vendor.css"]);
   });
 
-  it("excludes CSS modules and non-rooted or missing urls", () => {
+  it("excludes CSS modules unless asked, and non-rooted or missing urls", () => {
     const urls = collectDevStylesheetUrls([
       { id: "/src/button.module.css", url: "/src/button.module.css" },
       { id: "virtual:whatever.css", url: null },
@@ -43,7 +43,20 @@ describe("collectDevStylesheetUrls", () => {
     expect(urls).toEqual([]);
   });
 
-  it("links an islands-mode server component's CSS module as its compiled stylesheet", () => {
+  it("leaves a component's style blocks to the component", () => {
+    const urls = collectDevStylesheetUrls(
+      [
+        "/src/App.vue?vue&type=style&index=0&lang.css",
+        "/src/App.vue?vue&type=style&index=1&lang.module.css",
+        "/src/App.svelte?svelte&type=style&lang.css",
+      ].map((id) => ({ id, url: id })),
+      undefined,
+      { cssModules: true },
+    );
+    expect(urls).toEqual([]);
+  });
+
+  it("links a CSS module as its compiled stylesheet", () => {
     const urls = collectDevStylesheetUrls(
       [
         { id: "/src/badge.module.css", url: "/src/badge.module.css" },

@@ -995,7 +995,7 @@ export class ServerRenderer {
     const graph = this.viteServer?.moduleGraph;
     if (!graph) return [];
     return collectDevStylesheetUrls(graph.idToModuleMap.values(), globalHref ?? undefined, {
-      cssModules: this.islandValues(),
+      cssModules: true,
     });
   }
 

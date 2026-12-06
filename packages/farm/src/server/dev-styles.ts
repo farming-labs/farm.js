@@ -28,7 +28,9 @@ export function resolveDevGlobalStylesheetHref(root: string, srcDir = "src"): st
   return `/${path.relative(root, file).split(path.sep).join("/")}`;
 }
 
-const STYLE_EXTENSIONS = /\.(css|scss|sass|less|styl|stylus)(?:$|\?)/;
+/** A stylesheet file, matched on the path before any query: a component's style block (a `.vue` or
+ * `.svelte` file with a `lang.css` query) comes with the component's own JavaScript. */
+const STYLE_EXTENSIONS = /\.(css|scss|sass|less|styl|stylus)$/;
 
 /** The stylesheet link the shell already emits by default; its own `@import`s
  * resolve inside that response, so neither it nor its query variants repeat here. */
@@ -36,11 +38,11 @@ const ALREADY_LINKED = "/src/app/globals.css";
 
 /**
  * Stylesheet URLs from the module graph that the document should link,
- * deduped and sorted for a deterministic head. CSS modules (`.module.css`)
- * are left out: their stylesheet comes with the client module that imports
- * them. In islands mode a server component's CSS module has no client module,
- * so `cssModules` links it as `?direct`, which Vite answers with the compiled
- * stylesheet, hashed classes included.
+ * deduped and sorted for a deterministic head. With `cssModules`, a CSS module
+ * (`.module.css`) is linked as `?direct`, which Vite answers with the compiled
+ * stylesheet, hashed classes included: a server-only page or server component
+ * that imports one has no client module to bring it. A client module's copy and
+ * the link are the same rules, and Vite updates both on an edit.
  */
 export function collectDevStylesheetUrls(
   modules: Iterable<DevStyleModule>,
@@ -49,9 +51,9 @@ export function collectDevStylesheetUrls(
 ): string[] {
   const seen = new Set<string>();
   for (const mod of modules) {
-    const id = mod.id ?? mod.file ?? "";
-    if (!STYLE_EXTENSIONS.test(id)) continue;
-    const cssModule = id.includes(".module.");
+    const file = (mod.id ?? mod.file ?? "").split("?")[0]!;
+    if (!STYLE_EXTENSIONS.test(file)) continue;
+    const cssModule = file.includes(".module.");
     if (cssModule && !options.cssModules) continue;
     const url = mod.url;
     if (!url || !url.startsWith("/")) continue;
