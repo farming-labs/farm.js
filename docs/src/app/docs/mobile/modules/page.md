@@ -161,8 +161,10 @@ mobile: {
 
 A runtime permission such as `android.permission.CAMERA` is only declared: the module or screen
 still asks the user (React Native's `PermissionsAndroid`). Every problem in `modules` is reported
-at once, each with its key and the fix. Web pages that use the microphone, camera, or location
-without a module declare them with [`mobile.permissions`](/docs/mobile/shell#permissions).
+at once, each with its key and the fix. The common permissions, from the microphone and location to
+Bluetooth, contacts and notifications, have typed names and options in
+[`mobile.permissions`](/docs/mobile/shell#permissions), which write both platforms' keys from one
+entry.
 
 ## Not yet
 

@@ -10,6 +10,19 @@ import {
   type PlatformBlockCache,
   type PlatformBlockChecker,
 } from "../platform-blocks";
+import {
+  checkPermissions,
+  resolvePermissions,
+  type FarmBluetoothPermissionOptions,
+  type FarmCalendarsPermissionOptions,
+  type FarmContactsPermissionOptions,
+  type FarmLocalNetworkPermissionOptions,
+  type FarmLocationPermissionOptions,
+  type FarmPermissionOptions,
+  type FarmPhotosPermissionOptions,
+  type PermissionSpecs,
+  type ResolvedPermission,
+} from "../platform-permissions";
 import { getRoutePatternShape } from "../routing/specificity";
 import { FARM_MOBILE_PERMISSIONS } from "./permissions";
 import {
@@ -125,32 +138,110 @@ export interface FarmMobilePageConfig {
 }
 
 /**
- * What web screens may ask the OS for. Each value is the sentence iOS shows when it asks the user,
- * such as `"Notes records voice memos."`; Android shows its own. Declaring one doesn't prompt
- * anyone: the OS asks the first time a page uses it. Only pages on `mobile.server` get it.
+ * What the app may ask the OS for. Each value is the sentence iOS shows when it asks the user,
+ * such as `"Notes records voice memos."`, or an object with that sentence as `description` and
+ * the permission's options. Android shows its own text. Declaring one doesn't prompt anyone: the
+ * OS asks the first time the app uses it.
+ *
+ * Pages on `mobile.server` can use `microphone`, `camera` and `location` through web APIs, and on
+ * iOS `photos` and `savePhotos` through file inputs and an image's menu. The rest have no web API
+ * in the WebView: they declare the permission for native code and modules, which ask the user
+ * themselves.
  */
 export interface FarmMobilePermissionsConfig {
   /**
    * Microphone, for `navigator.mediaDevices.getUserMedia({ audio: true })`. iOS:
    * `NSMicrophoneUsageDescription`. Android: `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS`.
    */
-  microphone?: string;
+  microphone?: string | FarmPermissionOptions;
   /**
    * Camera, for `getUserMedia({ video: true })` and file inputs that take a photo. iOS:
    * `NSCameraUsageDescription`. Android: `CAMERA`.
    */
-  camera?: string;
+  camera?: string | FarmPermissionOptions;
   /**
-   * Location while the app is open, for `navigator.geolocation`. iOS:
-   * `NSLocationWhenInUseUsageDescription`. Android: `ACCESS_COARSE_LOCATION` and
-   * `ACCESS_FINE_LOCATION`.
+   * Location, for `navigator.geolocation`. iOS: `NSLocationWhenInUseUsageDescription`. Android:
+   * `ACCESS_COARSE_LOCATION` and `ACCESS_FINE_LOCATION`. Options: `background`, `precision`.
    */
-  location?: string;
-  /** Choosing from the photo library in a file input. iOS: `NSPhotoLibraryUsageDescription`. */
-  photos?: string;
+  location?: string | FarmLocationPermissionOptions;
+  /**
+   * The photo library: choosing from it in a file input, or reading it from native code. iOS:
+   * `NSPhotoLibraryUsageDescription`. Android: none, unless `media` lists what native code reads.
+   */
+  photos?: string | FarmPhotosPermissionOptions;
   /** Saving an image to Photos from a page's image menu. iOS: `NSPhotoLibraryAddUsageDescription`. */
-  savePhotos?: string;
+  savePhotos?: string | FarmPermissionOptions;
+  /**
+   * Speech recognition, for native code (live audio also needs `microphone`). iOS:
+   * `NSSpeechRecognitionUsageDescription`. Android: none; recognizers use `microphone`'s
+   * `RECORD_AUDIO`.
+   */
+  speechRecognition?: string | FarmPermissionOptions;
+  /**
+   * Bluetooth, for native code. iOS: `NSBluetoothAlwaysUsageDescription`. Android:
+   * `BLUETOOTH_SCAN` and `BLUETOOTH_CONNECT`, plus `BLUETOOTH`, `BLUETOOTH_ADMIN` and
+   * `ACCESS_FINE_LOCATION` for Android 11 and lower. Options: `scan`, `connect`, `advertise`,
+   * `neverForLocation`.
+   */
+  bluetooth?: string | FarmBluetoothPermissionOptions;
+  /**
+   * Contacts, for native code. iOS: `NSContactsUsageDescription`. Android: `READ_CONTACTS`.
+   * Option: `write`.
+   */
+  contacts?: string | FarmContactsPermissionOptions;
+  /**
+   * Calendar events, for native code. iOS: `NSCalendarsFullAccessUsageDescription` and, for iOS
+   * 16, `NSCalendarsUsageDescription`. Android: `READ_CALENDAR` and `WRITE_CALENDAR`. Option:
+   * `access`.
+   */
+  calendars?: string | FarmCalendarsPermissionOptions;
+  /**
+   * Reminders, for native code. iOS: `NSRemindersFullAccessUsageDescription` and, for iOS 16,
+   * `NSRemindersUsageDescription`. Android has no reminders store, so none.
+   */
+  reminders?: string | FarmPermissionOptions;
+  /**
+   * The music library, for native code. iOS: `NSAppleMusicUsageDescription`. Android:
+   * `READ_MEDIA_AUDIO`, and `READ_EXTERNAL_STORAGE` up to Android 12L.
+   */
+  music?: string | FarmPermissionOptions;
+  /**
+   * Motion and fitness activity, such as steps, for native code. iOS: `NSMotionUsageDescription`.
+   * Android: `ACTIVITY_RECOGNITION`. Pages' `devicemotion` events need neither.
+   */
+  motion?: string | FarmPermissionOptions;
+  /**
+   * Notifications, for native code. Android: `POST_NOTIFICATIONS`. iOS has no key and shows its
+   * own text, so the sentence only records why the app asks.
+   */
+  notifications?: string | FarmPermissionOptions;
+  /**
+   * Face ID and fingerprint unlock, for native code. iOS: `NSFaceIDUsageDescription` (Touch ID
+   * needs none). Android: `USE_BIOMETRIC`, and `USE_FINGERPRINT` up to Android 8.1.
+   */
+  biometrics?: string | FarmPermissionOptions;
+  /**
+   * Devices on the local network, for native code. iOS: `NSLocalNetworkUsageDescription`, which
+   * replaces the dev build's own. Android: `ACCESS_LOCAL_NETWORK`, which Android 17 enforces for
+   * apps that target it. Option: `bonjour`.
+   */
+  localNetwork?: string | FarmLocalNetworkPermissionOptions;
+  /**
+   * Tracking across other companies' apps and sites, for native code such as an ads SDK. iOS:
+   * `NSUserTrackingUsageDescription`. Android: `com.google.android.gms.permission.AD_ID`.
+   */
+  tracking?: string | FarmPermissionOptions;
 }
+
+/** A name `mobile.permissions` accepts, such as `"microphone"`. */
+export type FarmMobilePermission = keyof FarmMobilePermissionsConfig;
+
+/** `mobile.permissions`, resolved: each declared permission with every option filled in. */
+export type ResolvedFarmMobilePermissions = {
+  [Name in FarmMobilePermission]?: ResolvedPermission<
+    Exclude<FarmMobilePermissionsConfig[Name], string | undefined>
+  >;
+};
 
 export interface FarmMobileUserConfig {
   /** Display name of the app. Defaults to the package.json `productName` or `name`. */
@@ -193,10 +284,11 @@ export interface FarmMobileUserConfig {
    */
   modules?: Record<string, FarmMobileModuleConfig>;
   /**
-   * What web screens may ask for, such as `{ microphone: "Notes records voice memos." }`: the
-   * sentences go into the iOS `Info.plist` and the permissions into the Android manifest, and the
-   * Android shell grants `getUserMedia` and geolocation to the app's own pages once Android has.
-   * For native modules, use `modules` instead.
+   * What the app may ask for, such as `{ microphone: "Notes records voice memos." }` or
+   * `{ location: { description: "Finds notes near you.", precision: "approximate" } }`: the
+   * sentences and options go into the iOS `Info.plist` and the Android manifest, and the Android
+   * shell grants `getUserMedia` and geolocation to the app's own pages once Android has. For a
+   * permission not listed here, use `modules`.
    */
   permissions?: FarmMobilePermissionsConfig;
 }
@@ -245,8 +337,8 @@ export interface ResolvedFarmMobileConfig {
   shells: boolean;
   /** `mobile.modules`, checked: permissions deduplicated per module, usage strings trimmed. */
   modules: Record<string, ResolvedFarmMobileModuleConfig>;
-  /** The declared permissions with their trimmed sentences, or undefined when there are none. */
-  permissions?: FarmMobilePermissionsConfig;
+  /** The declared permissions with every option filled in, or undefined when there are none. */
+  permissions?: ResolvedFarmMobilePermissions;
 }
 
 const MOBILE_KEYS = new Set([
@@ -262,12 +354,60 @@ const MOBILE_KEYS = new Set([
   "permissions",
 ]);
 const ROUTE_KEYS = new Set(["presentation"]);
-const PERMISSION_KEYS = new Set<string>(FARM_MOBILE_PERMISSIONS);
 const TAB_KEYS = new Set(["path", "title", "icon"]);
 const NATIVE_KEYS = new Set(["engine", "auto", "routes", "islands", "prefetch", "budgets"]);
 const NATIVE_ROUTE_KEYS = new Set(["screen", "android", "ios", "presentation"]);
 const BUDGET_KEYS = new Set(["appSizeMb", "screenOpenMs", "droppedFrames"]);
 const PAGE_KEYS = new Set(["presentation", "prefetch", "native"]);
+
+/** The options each `mobile.permissions` entry takes, and their defaults. */
+const PERMISSION_SPECS: PermissionSpecs<FarmMobilePermissionsConfig> = {
+  microphone: {},
+  camera: {},
+  location: {
+    background: { kind: "boolean", default: false },
+    precision: { kind: "choice", values: ["precise", "approximate"], default: "precise" },
+  },
+  photos: { media: { kind: "list", values: ["images", "video"], default: [] } },
+  savePhotos: {},
+  speechRecognition: {},
+  bluetooth: {
+    scan: { kind: "boolean", default: true },
+    connect: { kind: "boolean", default: true },
+    advertise: { kind: "boolean", default: false },
+    neverForLocation: { kind: "boolean", default: false },
+  },
+  contacts: { write: { kind: "boolean", default: false } },
+  calendars: { access: { kind: "choice", values: ["full", "writeOnly"], default: "full" } },
+  reminders: {},
+  music: {},
+  motion: {},
+  notifications: {},
+  biometrics: {},
+  localNetwork: {
+    // A Bonjour service type: "_", a name of up to 15 letters, digits and inner hyphens, then the
+    // protocol.
+    bonjour: {
+      kind: "names",
+      label: "Bonjour service type",
+      pattern: /^_[a-z0-9](?:[a-z0-9-]{0,13}[a-z0-9])?\._(?:tcp|udp)$/i,
+      example: "_http._tcp",
+      default: [],
+    },
+  },
+  tracking: {},
+};
+
+function checkPermissionRules(name: string, entry: Record<string, unknown>): string | undefined {
+  if (name !== "bluetooth") return undefined;
+  if (entry.scan === false && entry.connect === false && entry.advertise !== true) {
+    return "scan, connect and advertise are all off, so it declares nothing. Turn one on or leave bluetooth out.";
+  }
+  if (entry.neverForLocation === true && entry.scan === false) {
+    return "neverForLocation marks the scan permission, so it needs scan.";
+  }
+  return undefined;
+}
 const PRESENTATIONS = new Set(["push", "modal", "replace"]);
 const SCREENS = new Set(["web", "native", "platform"]);
 const ENGINES = new Set(["react-native", "platform"]);
@@ -574,21 +714,7 @@ export function validateFarmMobileConfig(
         '{ Device: { permissions: ["android.permission.VIBRATE"] } }.',
     );
   }
-  if (input.permissions !== undefined) {
-    if (!isPlainObject(input.permissions)) {
-      fail('permissions must be an object, such as { microphone: "Notes records voice memos." }.');
-    }
-    checkKeys(input.permissions, PERMISSION_KEYS, "permissions.");
-    for (const key of PERMISSION_KEYS) {
-      const value = input.permissions[key];
-      if (value !== undefined && (typeof value !== "string" || !value.trim())) {
-        fail(
-          `permissions.${key} must be the sentence iOS shows when it asks for access, such as ` +
-            '"Notes records voice memos.", or left out for no access.',
-        );
-      }
-    }
-  }
+  checkPermissions(input.permissions, PERMISSION_SPECS, check, "iOS", checkPermissionRules);
   // One presentation per route: mobile.routes and mobile.native.routes share the field.
   if (isPlainObject(input.routes) && isPlainObject(input.native)) {
     const nativeRoutes = isPlainObject(input.native.routes) ? input.native.routes : {};
@@ -743,11 +869,10 @@ export function resolveFarmMobileConfig(
     ) as unknown as FarmMobileNativeRouteConfig;
   }
 
-  const permissions: FarmMobilePermissionsConfig = {};
-  for (const key of FARM_MOBILE_PERMISSIONS) {
-    const sentence = config.permissions?.[key]?.trim();
-    if (sentence) permissions[key] = sentence;
-  }
+  const permissions = resolvePermissions<
+    FarmMobilePermissionsConfig,
+    ResolvedFarmMobilePermissions
+  >(config.permissions, PERMISSION_SPECS, FARM_MOBILE_PERMISSIONS);
 
   const pkg = readAppPackageJson(options.root);
   const name = config.name?.trim() || resolveAppPackageName(options.root, pkg) || "Farm App";
@@ -781,7 +906,7 @@ export function resolveFarmMobileConfig(
     },
     shells: config.shells === true,
     modules: resolveFarmMobileModules(config.modules, options, fail),
-    ...(Object.keys(permissions).length ? { permissions } : {}),
+    ...(permissions ? { permissions } : {}),
   };
 }
 

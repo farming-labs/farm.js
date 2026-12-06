@@ -372,5 +372,19 @@ export type {
   FarmMarkdownResolvedConfig,
   FarmMarkdownUserConfig,
 } from "./config";
+// `mobile.permissions` and `desktop.permissions`, for apps that build them outside defineConfig.
+export type {
+  FarmBluetoothPermissionOptions,
+  FarmCalendarsPermissionOptions,
+  FarmContactsPermissionOptions,
+  FarmDesktopPermission,
+  FarmDesktopPermissionsConfig,
+  FarmLocalNetworkPermissionOptions,
+  FarmLocationPermissionOptions,
+  FarmMobilePermission,
+  FarmMobilePermissionsConfig,
+  FarmPermissionOptions,
+  FarmPhotosPermissionOptions,
+} from "./config";
 
 export type { ComponentType, ReactNode, ReactElement, FC, PropsWithChildren } from "react";

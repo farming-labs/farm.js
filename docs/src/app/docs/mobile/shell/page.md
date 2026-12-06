@@ -74,32 +74,81 @@ export default defineConfig({
 
 ## Permissions
 
-A page that records audio or video, reads the location, or picks or saves photos needs the app to
-declare it. Without the sentence iOS shows when it asks, iOS refuses the page or ends the app;
-Android refuses what the manifest doesn't list.
+What the app may ask the OS for goes under `permissions`. Each entry is the sentence iOS shows when
+it asks, or an object with that sentence as `description` plus the permission's options. Android
+shows its own text. Nobody is asked until the app uses a permission.
 
 ```ts
 // farm.config.ts
 mobile: {
   permissions: {
     microphone: "Talk to Notes by voice.",
-    camera: "Take a photo for a note.",
+    camera: { description: "Take a photo for a note." },
+    location: {
+      description: "Finds notes written near you.",
+      precision: "approximate",
+    },
   },
 },
 ```
 
-| Key          | For                                             | iOS `Info.plist`                      | Android manifest                                 |
-| ------------ | ----------------------------------------------- | ------------------------------------- | ------------------------------------------------ |
-| `microphone` | `getUserMedia({ audio: true })`                 | `NSMicrophoneUsageDescription`        | `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`          |
-| `camera`     | `getUserMedia({ video: true })`, taking a photo | `NSCameraUsageDescription`            | `CAMERA`                                         |
-| `location`   | `navigator.geolocation`                         | `NSLocationWhenInUseUsageDescription` | `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION` |
-| `photos`     | choosing from the photo library in a file input | `NSPhotoLibraryUsageDescription`      | none                                             |
-| `savePhotos` | Save to Photos in an image's menu               | `NSPhotoLibraryAddUsageDescription`   | none                                             |
+Pages on `mobile.server` use `microphone`, `camera` and `location` through web APIs
+(`getUserMedia`, `navigator.geolocation`), and on iOS `photos` and `savePhotos` through file inputs
+and an image's menu. Without the key, iOS refuses the page or ends the app, and Android refuses what the
+manifest doesn't list. The other permissions have no web API in a WebView: they declare the
+permission for native code and [modules](/docs/mobile/modules), which ask the user themselves.
 
-Each value is the sentence iOS shows; Android shows its own. Nobody is asked until a page uses
-it. On Android the shell asks the user the first time a page needs a permission, then grants
-`getUserMedia` and geolocation to pages on `mobile.server` and refuses other origins. A key that a
-[module's `usage`](/docs/mobile/modules#mobile-modules) also sets must have the same sentence.
+| Name                | iOS `Info.plist`                                                       | Android manifest                                                                                               | Options                                            |
+| ------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `microphone`        | `NSMicrophoneUsageDescription`                                         | `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`                                                                        |                                                    |
+| `camera`            | `NSCameraUsageDescription`                                             | `CAMERA`                                                                                                       |                                                    |
+| `location`          | `NSLocationWhenInUseUsageDescription`                                  | `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`                                                               | `background`, `precision`                          |
+| `photos`            | `NSPhotoLibraryUsageDescription`                                       | none                                                                                                           | `media`                                            |
+| `savePhotos`        | `NSPhotoLibraryAddUsageDescription`                                    | none                                                                                                           |                                                    |
+| `speechRecognition` | `NSSpeechRecognitionUsageDescription`                                  | none: recognizers use `microphone`'s `RECORD_AUDIO`                                                            |                                                    |
+| `bluetooth`         | `NSBluetoothAlwaysUsageDescription`                                    | `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`, `ACCESS_FINE_LOCATION`; up to Android 11 `BLUETOOTH`, `BLUETOOTH_ADMIN` | `scan`, `connect`, `advertise`, `neverForLocation` |
+| `contacts`          | `NSContactsUsageDescription`                                           | `READ_CONTACTS`                                                                                                | `write`                                            |
+| `calendars`         | `NSCalendarsFullAccessUsageDescription`, `NSCalendarsUsageDescription` | `READ_CALENDAR`, `WRITE_CALENDAR`                                                                              | `access`                                           |
+| `reminders`         | `NSRemindersFullAccessUsageDescription`, `NSRemindersUsageDescription` | none                                                                                                           |                                                    |
+| `music`             | `NSAppleMusicUsageDescription`                                         | `READ_MEDIA_AUDIO`; up to Android 12L `READ_EXTERNAL_STORAGE`                                                  |                                                    |
+| `motion`            | `NSMotionUsageDescription`                                             | `ACTIVITY_RECOGNITION`                                                                                         |                                                    |
+| `notifications`     | none                                                                   | `POST_NOTIFICATIONS`                                                                                           |                                                    |
+| `biometrics`        | `NSFaceIDUsageDescription`                                             | `USE_BIOMETRIC`; up to Android 8.1 `USE_FINGERPRINT`                                                           |                                                    |
+| `localNetwork`      | `NSLocalNetworkUsageDescription`                                       | `ACCESS_LOCAL_NETWORK`                                                                                         | `bonjour`                                          |
+| `tracking`          | `NSUserTrackingUsageDescription`                                       | `com.google.android.gms.permission.AD_ID`                                                                      |                                                    |
+
+Android permissions are in `android.permission.` unless they show another prefix. None of these
+needs an iOS entitlement, so the shell writes none. `calendars` and `reminders` write both keys
+because iOS 16, the shell's minimum, reads the older one and iOS 17 the access-level one. iOS has
+no key for `notifications`, so that sentence only records why the app asks. `localNetwork`
+replaces the sentence `farm dev --mobile` writes for reaching the dev server.
+
+| Option                       | Default     | What it changes                                                                                                                                                                                                                               |
+| ---------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `location.background`        | `false`     | `true` adds `NSLocationAlwaysAndWhenInUseUsageDescription` (the same sentence) and `ACCESS_BACKGROUND_LOCATION`, for native code. Pages never need it                                                                                         |
+| `location.precision`         | `"precise"` | `"approximate"` sets `NSLocationDefaultAccuracyReduced` and declares `ACCESS_COARSE_LOCATION` alone, so pages get approximate location on both                                                                                                |
+| `photos.media`               | none        | `["images"]`, `["video"]` or both declare `READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO`, with `READ_MEDIA_VISUAL_USER_SELECTED` and, up to Android 12L, `READ_EXTERNAL_STORAGE`, for native code that reads the library. A file input needs none |
+| `bluetooth.scan`             | `true`      | `BLUETOOTH_SCAN`, and `ACCESS_FINE_LOCATION`, which scan results need                                                                                                                                                                         |
+| `bluetooth.connect`          | `true`      | `BLUETOOTH_CONNECT`                                                                                                                                                                                                                           |
+| `bluetooth.advertise`        | `false`     | `BLUETOOTH_ADVERTISE`                                                                                                                                                                                                                         |
+| `bluetooth.neverForLocation` | `false`     | `true` marks `BLUETOOTH_SCAN` with `neverForLocation` and keeps `ACCESS_FINE_LOCATION` to Android 11 and lower, unless `location` declares it. Android then leaves some beacons out of scan results                                           |
+| `contacts.write`             | `false`     | `true` adds `WRITE_CONTACTS`                                                                                                                                                                                                                  |
+| `calendars.access`           | `"full"`    | `"writeOnly"` writes `NSCalendarsWriteOnlyAccessUsageDescription` instead of the full-access key and declares `WRITE_CALENDAR` alone                                                                                                          |
+| `localNetwork.bonjour`       | none        | The Bonjour service types the app browses for, such as `["_http._tcp"]`, as `NSBonjourServices`. iOS finds nothing for a type that isn't listed                                                                                               |
+
+Google Play allows `photos.media` only for apps whose core feature needs the whole library, and
+reviews background location; leave them out unless the app needs them.
+
+On Android the shell asks the user the first time a page needs a permission, then grants
+`getUserMedia` and geolocation to pages on `mobile.server` and refuses other origins. It asks only
+for what the manifest declares, so `precision: "approximate"` gets pages approximate location. A key
+that a [module's `usage`](/docs/mobile/modules#mobile-modules) also sets must have the same
+sentence. For a permission that isn't listed here, use the module's `permissions` and `usage`.
+
+The types are exported from `@farm.js/core` and `@farm.js/core/mobile`:
+`FarmMobilePermissionsConfig` for the block, `FarmMobilePermission` for the names, and one type per
+object form, such as `FarmLocationPermissionOptions`. Inside `defineConfig`, TypeScript checks each
+value, and an unknown option name fails when the config loads, with the supported ones listed.
 
 ## The bridge
 

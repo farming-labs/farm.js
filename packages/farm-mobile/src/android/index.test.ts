@@ -6,7 +6,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
-import { FARM_MOBILE_PERMISSIONS, type MobileShellContext } from "@farm.js/core/mobile";
+import {
+  FARM_MOBILE_PERMISSIONS,
+  type FarmMobilePermissionsConfig,
+  type MobileShellContext,
+} from "@farm.js/core/mobile";
+// Core resolves mobile.permissions before a shell runs; the tests do the same.
+import { resolveFarmMobileConfig } from "../../../farm/src/mobile/config";
 // Core reads opted-in specs with Codegen before a shell runs; the tests do the same.
 import { readFarmNativeWebSpec } from "../../../farm/src/mobile/native-specs";
 import shell, {
@@ -125,6 +131,17 @@ function context(overrides: Partial<MobileShellContext> = {}): MobileShellContex
     },
     ...overrides,
   };
+}
+
+/** `mobile.permissions` as core resolves it. */
+function declared(
+  permissions: FarmMobilePermissionsConfig,
+): MobileShellContext["mobile"]["permissions"] {
+  return resolveFarmMobileConfig(
+    { permissions },
+    { root: os.tmpdir(), routes: [] },
+    { os: "android", command: "build" },
+  ).permissions;
 }
 
 async function generated(ctx: MobileShellContext): Promise<Record<string, string>> {
@@ -2110,12 +2127,12 @@ describe("mobile.modules", () => {
       context({
         mobile: {
           ...base.mobile,
-          permissions: {
+          permissions: declared({
             microphone: "Talk to Notes by voice.",
             location: "Tags notes with where you are.",
             // iOS only: no Android permission.
             savePhotos: "Save images to your photos.",
-          },
+          }),
           modules: {
             Device: {
               permissions: ["android.permission.VIBRATE", "android.permission.RECORD_AUDIO"],
@@ -2139,6 +2156,136 @@ describe("mobile.modules", () => {
     expect(files[MANIFEST]!.match(/RECORD_AUDIO/g)).toHaveLength(1);
   });
 
+  it("declares each permission's Android permissions, and what its options change", async () => {
+    const base = context();
+    const manifestFor = async (
+      permissions: FarmMobilePermissionsConfig,
+      modules: MobileShellContext["mobile"]["modules"] = {},
+    ) => {
+      const manifest = (
+        await generated(
+          context({ mobile: { ...base.mobile, permissions: declared(permissions), modules } }),
+        )
+      )[MANIFEST]!;
+      return manifest.slice(
+        manifest.indexOf("    <!-- mobile.permissions -->\n"),
+        manifest.indexOf("\n    <application"),
+      );
+    };
+    const uses = (name: string, attributes = "") =>
+      `    <uses-permission android:name="${name.includes(".") ? name : `android.permission.${name}`}"${attributes} />\n`;
+
+    const sentences = Object.fromEntries(
+      FARM_MOBILE_PERMISSIONS.map((name) => [name, `Needs ${name}.`]),
+    );
+    expect(await manifestFor(sentences)).toBe(
+      "    <!-- mobile.permissions -->\n" +
+        uses("ACCESS_COARSE_LOCATION") +
+        // Location wants it on every version; scanning without neverForLocation does too.
+        uses("ACCESS_FINE_LOCATION") +
+        uses("ACCESS_LOCAL_NETWORK") +
+        uses("ACTIVITY_RECOGNITION") +
+        uses("BLUETOOTH", ' android:maxSdkVersion="30"') +
+        uses("BLUETOOTH_ADMIN", ' android:maxSdkVersion="30"') +
+        uses("BLUETOOTH_CONNECT") +
+        uses("BLUETOOTH_SCAN") +
+        uses("CAMERA") +
+        uses("MODIFY_AUDIO_SETTINGS") +
+        uses("POST_NOTIFICATIONS") +
+        uses("READ_CALENDAR") +
+        uses("READ_CONTACTS") +
+        uses("READ_EXTERNAL_STORAGE", ' android:maxSdkVersion="32"') +
+        uses("READ_MEDIA_AUDIO") +
+        uses("RECORD_AUDIO") +
+        uses("USE_BIOMETRIC") +
+        uses("USE_FINGERPRINT", ' android:maxSdkVersion="27"') +
+        uses("WRITE_CALENDAR") +
+        uses("com.google.android.gms.permission.AD_ID"),
+    );
+    // The object form declares the same.
+    expect(
+      await manifestFor(
+        Object.fromEntries(
+          FARM_MOBILE_PERMISSIONS.map((name) => [name, { description: `Needs ${name}.` }]),
+        ),
+      ),
+    ).toBe(await manifestFor(sentences));
+
+    expect(
+      await manifestFor({
+        location: { description: "Near you.", background: true, precision: "approximate" },
+        photos: { description: "Backs up photos.", media: ["images", "video"] },
+        bluetooth: {
+          description: "Scale.",
+          connect: false,
+          advertise: true,
+          neverForLocation: true,
+        },
+        contacts: { description: "Shares a note.", write: true },
+        calendars: { description: "Adds due dates.", access: "writeOnly" },
+      }),
+    ).toBe(
+      "    <!-- mobile.permissions -->\n" +
+        uses("ACCESS_BACKGROUND_LOCATION") +
+        uses("ACCESS_COARSE_LOCATION") +
+        // Approximate location declares no fine location; only legacy Bluetooth scanning does.
+        uses("ACCESS_FINE_LOCATION", ' android:maxSdkVersion="30"') +
+        uses("BLUETOOTH", ' android:maxSdkVersion="30"') +
+        uses("BLUETOOTH_ADMIN", ' android:maxSdkVersion="30"') +
+        uses("BLUETOOTH_ADVERTISE") +
+        uses("BLUETOOTH_SCAN", ' android:usesPermissionFlags="neverForLocation"') +
+        uses("READ_CONTACTS") +
+        uses("READ_EXTERNAL_STORAGE", ' android:maxSdkVersion="32"') +
+        uses("READ_MEDIA_IMAGES") +
+        uses("READ_MEDIA_VIDEO") +
+        uses("READ_MEDIA_VISUAL_USER_SELECTED") +
+        uses("WRITE_CALENDAR") +
+        uses("WRITE_CONTACTS"),
+    );
+    expect(
+      await manifestFor({ location: { description: "Near you.", precision: "approximate" } }),
+    ).toBe("    <!-- mobile.permissions -->\n" + uses("ACCESS_COARSE_LOCATION"));
+
+    // One entry per name: precise location keeps fine location on every version, and a module
+    // that lists a limited permission lifts its limit.
+    expect(
+      await manifestFor(
+        {
+          location: "Near you.",
+          bluetooth: { description: "Scale.", neverForLocation: true },
+          music: "Plays your songs.",
+        },
+        { Files: { permissions: ["android.permission.READ_EXTERNAL_STORAGE"], usage: {} } },
+      ),
+    ).toBe(
+      "    <!-- mobile.permissions -->\n" +
+        uses("ACCESS_COARSE_LOCATION") +
+        uses("ACCESS_FINE_LOCATION") +
+        uses("BLUETOOTH", ' android:maxSdkVersion="30"') +
+        uses("BLUETOOTH_ADMIN", ' android:maxSdkVersion="30"') +
+        uses("BLUETOOTH_CONNECT") +
+        uses("BLUETOOTH_SCAN", ' android:usesPermissionFlags="neverForLocation"') +
+        uses("READ_EXTERNAL_STORAGE") +
+        uses("READ_MEDIA_AUDIO"),
+    );
+    // A file input needs no Android permission, and some permissions are iOS only.
+    const template = (await generated(context()))[MANIFEST];
+    for (const permissions of [
+      { photos: "Attach photos." },
+      { savePhotos: "Save images." },
+      { speechRecognition: "Dictate notes." },
+      { reminders: "Adds reminders." },
+    ]) {
+      expect(
+        (
+          await generated(
+            context({ mobile: { ...base.mobile, permissions: declared(permissions) } }),
+          )
+        )[MANIFEST],
+      ).toBe(template);
+    }
+  });
+
   it("grants getUserMedia and geolocation only to the app's own pages, once Android has", async () => {
     const files = await generated(context());
     const page = files["app/src/main/java/dev/farmjs/mobile/shell/Page.kt"]!;
@@ -2159,6 +2306,12 @@ describe("mobile.modules", () => {
     expect(permissions).toContain(
       "PermissionRequest.RESOURCE_VIDEO_CAPTURE to Manifest.permission.CAMERA",
     );
+    // Approximate location declares only the coarse permission, so only that one is asked for;
+    // background location never is.
+    expect(permissions).toMatch(
+      /val LOCATION = listOf\(\s*Manifest\.permission\.ACCESS_FINE_LOCATION,\s*Manifest\.permission\.ACCESS_COARSE_LOCATION,\s*\)/,
+    );
+    expect(permissions).not.toContain("ACCESS_BACKGROUND_LOCATION");
     expect(files["app/src/main/java/dev/farmjs/mobile/shell/MainActivity.kt"]).toContain(
       "Page(this, config, plugins, script, ::openExternal, bundle, shells, permissions)",
     );

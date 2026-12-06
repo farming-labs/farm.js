@@ -1,7 +1,12 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { MobileGeneratedFile, MobileShellContext } from "@farm.js/core/mobile";
+import type {
+  FarmMobilePermission,
+  MobileGeneratedFile,
+  MobileShellContext,
+  ResolvedFarmMobilePermissions,
+} from "@farm.js/core/mobile";
 import {
   type AndroidAutolinking,
   createAutolinkingConfig,
@@ -485,22 +490,137 @@ const LAUNCHER_VECTOR = "app/src/main/res/drawable/ic_launcher.xml";
 export const LAUNCHER_ICON = "app/src/main/res/drawable-nodpi/ic_launcher.png";
 const INTERNET_PERMISSION = '    <uses-permission android:name="android.permission.INTERNET" />\n';
 
+/** One `<uses-permission>` in the manifest. */
+export interface AndroidPermission {
+  /** The full name, such as `"android.permission.CAMERA"`. */
+  name: string;
+  /** The last Android version (API level) that needs it, for a permission newer ones replaced. */
+  maxSdkVersion?: number;
+  /** `"neverForLocation"` on `BLUETOOTH_SCAN`, when scan results never locate the user. */
+  usesPermissionFlags?: "neverForLocation";
+}
+
+function android(
+  name: string,
+  attributes: Omit<AndroidPermission, "name"> = {},
+): AndroidPermission {
+  return { name: `android.permission.${name}`, ...attributes };
+}
+
 /**
- * The Android permissions each `mobile.permissions` key declares. The shell asks for the ones
- * Android asks the user about when a page first needs them (`WebPermissions.kt`). `photos` and
- * `savePhotos` are iOS strings: Android needs no permission for either.
+ * The Android permissions each `mobile.permissions` entry declares. The shell asks for the ones
+ * pages need, when a page first needs them (`WebPermissions.kt`); native code asks for the rest.
  */
-export const ANDROID_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
+export const ANDROID_PERMISSIONS: {
+  readonly [Name in FarmMobilePermission]-?: (
+    permission: NonNullable<ResolvedFarmMobilePermissions[Name]>,
+  ) => AndroidPermission[];
+} = {
   // MODIFY_AUDIO_SETTINGS lets WebRTC route a call's audio; Android grants it without asking.
-  microphone: ["android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS"],
-  camera: ["android.permission.CAMERA"],
-  location: [
-    "android.permission.ACCESS_COARSE_LOCATION",
-    "android.permission.ACCESS_FINE_LOCATION",
+  microphone: () => [android("RECORD_AUDIO"), android("MODIFY_AUDIO_SETTINGS")],
+  camera: () => [android("CAMERA")],
+  // With both, Android 12 lets the user pick approximate. With coarse alone, pages get only
+  // that: WebPermissions.kt asks for the location permissions the manifest declares.
+  location: ({ background, precision }) => [
+    android("ACCESS_COARSE_LOCATION"),
+    ...(precision === "precise" ? [android("ACCESS_FINE_LOCATION")] : []),
+    ...(background ? [android("ACCESS_BACKGROUND_LOCATION")] : []),
   ],
-  photos: [],
-  savePhotos: [],
+  // A page's file input goes through the system picker, which needs no permission.
+  photos: ({ media }) =>
+    media.length === 0
+      ? []
+      : [
+          ...(media.includes("images") ? [android("READ_MEDIA_IMAGES")] : []),
+          ...(media.includes("video") ? [android("READ_MEDIA_VIDEO")] : []),
+          // Android 14 lets the user share some photos instead of the whole library.
+          android("READ_MEDIA_VISUAL_USER_SELECTED"),
+          // Before Android 13, one permission read every file.
+          android("READ_EXTERNAL_STORAGE", { maxSdkVersion: 32 }),
+        ],
+  // The WebView has no image menu to save from.
+  savePhotos: () => [],
+  // Speech recognizers record through `microphone`'s RECORD_AUDIO.
+  speechRecognition: () => [],
+  bluetooth: ({ scan, connect, advertise, neverForLocation }) => [
+    // Android 11 and lower have one permission for everything, and scanning needs location there.
+    android("BLUETOOTH", { maxSdkVersion: 30 }),
+    android("BLUETOOTH_ADMIN", { maxSdkVersion: 30 }),
+    ...(scan
+      ? [
+          android(
+            "BLUETOOTH_SCAN",
+            neverForLocation ? { usesPermissionFlags: "neverForLocation" } : {},
+          ),
+          android("ACCESS_FINE_LOCATION", neverForLocation ? { maxSdkVersion: 30 } : {}),
+        ]
+      : []),
+    ...(connect ? [android("BLUETOOTH_CONNECT")] : []),
+    ...(advertise ? [android("BLUETOOTH_ADVERTISE")] : []),
+  ],
+  contacts: ({ write }) => [
+    android("READ_CONTACTS"),
+    ...(write ? [android("WRITE_CONTACTS")] : []),
+  ],
+  calendars: ({ access }) => [
+    ...(access === "full" ? [android("READ_CALENDAR")] : []),
+    android("WRITE_CALENDAR"),
+  ],
+  // Android has no reminders store.
+  reminders: () => [],
+  music: () => [
+    android("READ_MEDIA_AUDIO"),
+    android("READ_EXTERNAL_STORAGE", { maxSdkVersion: 32 }),
+  ],
+  motion: () => [android("ACTIVITY_RECOGNITION")],
+  notifications: () => [android("POST_NOTIFICATIONS")],
+  // USE_FINGERPRINT is the API that Android 9 replaced; the shell runs from Android 8.
+  biometrics: () => [android("USE_BIOMETRIC"), android("USE_FINGERPRINT", { maxSdkVersion: 27 })],
+  // Android 17 enforces it for apps that target it; older targets hold it with INTERNET.
+  localNetwork: () => [android("ACCESS_LOCAL_NETWORK")],
+  // The advertising ID, from Android 13.
+  tracking: () => [{ name: "com.google.android.gms.permission.AD_ID" }],
 };
+
+/**
+ * What `mobile.permissions` declares, one entry per name: two permissions that need the same one
+ * share it, with the higher `maxSdkVersion` (or none when either has none).
+ */
+export function resolveAndroidPermissions(
+  context: MobileShellContext,
+): Map<string, AndroidPermission> {
+  // A core from before `mobile.permissions` resolves none.
+  const permissions: ResolvedFarmMobilePermissions = context.mobile.permissions ?? {};
+  const declared = new Map<string, AndroidPermission>();
+  for (const [name, declare] of Object.entries(ANDROID_PERMISSIONS)) {
+    const permission = permissions[name as FarmMobilePermission];
+    if (!permission) continue;
+    for (const entry of (declare as (p: typeof permission) => AndroidPermission[])(permission)) {
+      const seen = declared.get(entry.name);
+      if (!seen) {
+        declared.set(entry.name, entry);
+        continue;
+      }
+      const maxSdkVersion =
+        seen.maxSdkVersion === undefined || entry.maxSdkVersion === undefined
+          ? undefined
+          : Math.max(seen.maxSdkVersion, entry.maxSdkVersion);
+      const usesPermissionFlags = seen.usesPermissionFlags ?? entry.usesPermissionFlags;
+      declared.set(entry.name, {
+        name: entry.name,
+        ...(maxSdkVersion === undefined ? {} : { maxSdkVersion }),
+        ...(usesPermissionFlags ? { usesPermissionFlags } : {}),
+      });
+    }
+  }
+  return declared;
+}
+
+function usesPermission({ name, maxSdkVersion, usesPermissionFlags }: AndroidPermission): string {
+  const flags = usesPermissionFlags ? ` android:usesPermissionFlags="${usesPermissionFlags}"` : "";
+  const max = maxSdkVersion === undefined ? "" : ` android:maxSdkVersion="${maxSdkVersion}"`;
+  return `    <uses-permission android:name="${name}"${flags}${max} />\n`;
+}
 
 /**
  * The manifest with the permissions `mobile.permissions` and `mobile.modules` list, after the
@@ -511,35 +631,38 @@ function addManifestPermissions(
   manifest: MobileGeneratedFile,
   context: MobileShellContext,
 ): MobileGeneratedFile {
-  // A core from before `mobile.permissions` resolves none.
-  const declared = (context.mobile.permissions ?? {}) as Record<string, string | undefined>;
-  const app = [
-    ...new Set(
-      Object.entries(ANDROID_PERMISSIONS).flatMap(([key, names]) => (declared[key] ? names : [])),
-    ),
-  ].sort();
+  const app = resolveAndroidPermissions(context);
   // A core from before `mobile.modules` resolves no `modules` entry.
   const modules = Object.values(context.mobile.modules ?? {});
-  const permissions = [...new Set(modules.flatMap((module) => module.permissions))]
-    .filter(
-      (permission) => permission !== "android.permission.INTERNET" && !app.includes(permission),
-    )
-    .sort();
-  if (app.length === 0 && permissions.length === 0) return manifest;
+  const permissions: string[] = [];
+  for (const name of new Set(modules.flatMap((module) => module.permissions))) {
+    if (name === "android.permission.INTERNET") continue;
+    const own = app.get(name);
+    // A module that needs one on every Android version lifts the limit.
+    if (own) app.set(name, { ...own, maxSdkVersion: undefined });
+    else permissions.push(name);
+  }
+  if (app.size === 0 && permissions.length === 0) return manifest;
   const source = String(manifest.contents);
   if (!source.includes(INTERNET_PERMISSION)) {
     throw new Error(`AndroidManifest.xml no longer contains "${INTERNET_PERMISSION.trim()}".`);
   }
-  const block = (comment: string, names: string[]) =>
-    names.length === 0
+  const block = (comment: string, entries: AndroidPermission[]) =>
+    entries.length === 0
       ? ""
       : `    <!-- ${comment} -->\n` +
-        names.map((name) => `    <uses-permission android:name="${name}" />\n`).join("");
+        entries
+          .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
+          .map(usesPermission)
+          .join("");
   return {
     ...manifest,
     contents: source.replace(
       INTERNET_PERMISSION,
-      `${INTERNET_PERMISSION}${block("mobile.permissions", app)}${block("mobile.modules", permissions)}`,
+      `${INTERNET_PERMISSION}${block("mobile.permissions", [...app.values()])}${block(
+        "mobile.modules",
+        permissions.map((name) => ({ name })),
+      )}`,
     ),
   };
 }

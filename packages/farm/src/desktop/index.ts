@@ -9,11 +9,14 @@ export { FARM_DESKTOP_PERMISSIONS } from "./permissions";
 export type {
   FarmDesktopConfigInput,
   FarmDesktopContext,
+  FarmDesktopPermission,
   FarmDesktopPermissionsConfig,
   FarmDesktopUserConfig,
   FarmDesktopWindowConfig,
   ResolvedFarmDesktopConfig,
+  ResolvedFarmDesktopPermissions,
 } from "./config";
+export type { FarmPermissionOptions } from "../platform-permissions";
 
 /** The running Farm server, as the shell sees it. */
 export interface DesktopServerInfo {

@@ -1,6 +1,6 @@
 // The names `desktop.permissions` accepts. Kept apart from config.ts so `@farm.js/core/desktop`
 // can export them without loading the config code: shell adapters check their tables against it.
-import type { FarmDesktopPermissionsConfig } from "./config";
+import type { FarmDesktopPermission } from "./config";
 
 /** Every key `desktop.permissions` accepts, in the order configs and docs list them. */
 export const FARM_DESKTOP_PERMISSIONS = [
@@ -18,4 +18,4 @@ export const FARM_DESKTOP_PERMISSIONS = [
   "documents",
   "downloads",
   "desktop",
-] as const satisfies readonly (keyof FarmDesktopPermissionsConfig)[];
+] as const satisfies readonly FarmDesktopPermission[];

@@ -23,7 +23,8 @@ On every run Farm writes the Electrobun shell project to `.farm/output/desktop/s
 - `electrobun.config.ts`: app name, identifier, and version from `desktop`; the Farm server output
   copied into the app; the system WebView (no bundled Chromium); `desktop.permissions` as the macOS
   entitlements (microphone, camera, location and the rest), whose sentences Electrobun writes into
-  Info.plist.
+  Info.plist. Each permission is a sentence or `{ description }`; Electrobun 2.0.5 writes one fixed
+  key per entitlement, so none takes options yet.
 - `main.ts`: the Electrobun main process. It imports the server's `start()` in-process, binds
   `127.0.0.1` on a port the OS assigns, passes a per-launch secret and a one-time handshake token,
   sets `appDataDir()` to `Utils.paths.userData`, opens the window at the handshake URL, keeps it on

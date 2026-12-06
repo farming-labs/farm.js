@@ -6,8 +6,14 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import vm from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
-import { FARM_MOBILE_PERMISSIONS, type MobileShellContext } from "@farm.js/core/mobile";
-import { IOS_PERMISSION_KEYS } from "./templates";
+import {
+  FARM_MOBILE_PERMISSIONS,
+  type FarmMobilePermissionsConfig,
+  type MobileShellContext,
+} from "@farm.js/core/mobile";
+// Core resolves mobile.permissions before a shell runs; the tests do the same.
+import { resolveFarmMobileConfig } from "../../../farm/src/mobile/config";
+import { IOS_PERMISSIONS } from "./templates";
 import shell, {
   createIosProject,
   IOS_DEPLOYMENT_TARGET,
@@ -118,6 +124,17 @@ function buildContext(): MobileShellContext {
   const ctx = context({ command: "build" });
   ctx.manifest = { ...ctx.manifest, server: "https://notes.example.com" };
   return ctx;
+}
+
+/** `mobile.permissions` as core resolves it. */
+function declared(
+  permissions: FarmMobilePermissionsConfig,
+): MobileShellContext["mobile"]["permissions"] {
+  return resolveFarmMobileConfig(
+    { permissions },
+    { root: os.tmpdir(), routes: [] },
+    { os: "ios", command: "build" },
+  ).permissions;
 }
 
 async function generated(ctx: MobileShellContext): Promise<Record<string, string>> {
@@ -490,13 +507,15 @@ describe("@farm.js/mobile/ios", () => {
   });
 
   it("adds the usage strings mobile.permissions sets for web screens to Info.plist", async () => {
-    // One entry per permission core accepts.
-    expect(Object.keys(IOS_PERMISSION_KEYS)).toEqual([...FARM_MOBILE_PERMISSIONS]);
     const base = buildContext();
     const withPermissions = (
-      permissions: Record<string, string>,
+      permissions: FarmMobilePermissionsConfig,
       modules: MobileShellContext["mobile"]["modules"] = {},
-    ) => generated({ ...base, mobile: { ...base.mobile, permissions, modules } });
+    ) =>
+      generated({
+        ...base,
+        mobile: { ...base.mobile, permissions: declared(permissions), modules },
+      });
 
     const plist = (
       await withPermissions(
@@ -541,6 +560,111 @@ describe("@farm.js/mobile/ios", () => {
       'mobile (os: ios): permissions.camera and modules["Scanner"].usage.NSCameraUsageDescription ' +
         "set different strings, and Info.plist has one per key. Keep one of them.",
     );
+  });
+
+  it("writes each permission's Info.plist keys, and what its options change", async () => {
+    // One entry per permission core accepts.
+    expect(Object.keys(IOS_PERMISSIONS)).toEqual([...FARM_MOBILE_PERMISSIONS]);
+    const base = buildContext();
+    const plistFor = async (permissions: FarmMobilePermissionsConfig) =>
+      (
+        await generated({ ...base, mobile: { ...base.mobile, permissions: declared(permissions) } })
+      )["App/Info.plist"]!;
+    // A build's own Info.plist has no NS keys, so these all come from mobile.permissions.
+    const keys = (plist: string) => [...plist.matchAll(/<key>(NS\w+)<\/key>/g)].map((m) => m[1]);
+
+    const sentences = Object.fromEntries(
+      FARM_MOBILE_PERMISSIONS.map((name) => [name, `Needs ${name}.`]),
+    );
+    const every = await plistFor(sentences);
+    expect(keys(every).sort()).toEqual([
+      "NSAppleMusicUsageDescription",
+      "NSBluetoothAlwaysUsageDescription",
+      "NSCalendarsFullAccessUsageDescription",
+      "NSCalendarsUsageDescription",
+      "NSCameraUsageDescription",
+      "NSContactsUsageDescription",
+      "NSFaceIDUsageDescription",
+      "NSLocalNetworkUsageDescription",
+      "NSLocationWhenInUseUsageDescription",
+      "NSMicrophoneUsageDescription",
+      "NSMotionUsageDescription",
+      "NSPhotoLibraryAddUsageDescription",
+      "NSPhotoLibraryUsageDescription",
+      "NSRemindersFullAccessUsageDescription",
+      "NSRemindersUsageDescription",
+      "NSSpeechRecognitionUsageDescription",
+      "NSUserTrackingUsageDescription",
+    ]);
+    // iOS 16 reads the older calendar and reminder keys, iOS 17 the access-level ones.
+    expect(every).toContain(
+      "\t<key>NSCalendarsUsageDescription</key>\n\t<string>Needs calendars.</string>",
+    );
+    // The object form writes the same file.
+    expect(
+      await plistFor(
+        Object.fromEntries(
+          FARM_MOBILE_PERMISSIONS.map((name) => [name, { description: `Needs ${name}.` }]),
+        ),
+      ),
+    ).toBe(every);
+
+    const options = await plistFor({
+      location: {
+        description: "Finds notes near you.",
+        background: true,
+        precision: "approximate",
+      },
+      calendars: { description: "Adds due dates.", access: "writeOnly" },
+      localNetwork: { description: "Finds printers.", bonjour: ["_ipp._tcp", "_http._tcp"] },
+    });
+    expect(options).toContain(
+      "\t<key>NSLocationWhenInUseUsageDescription</key>\n\t<string>Finds notes near you.</string>",
+    );
+    expect(options).toContain(
+      "\t<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>\n\t<string>Finds notes near you.</string>",
+    );
+    expect(options).toContain("\t<key>NSLocationDefaultAccuracyReduced</key>\n\t<true/>");
+    expect(options).toContain(
+      "\t<key>NSCalendarsWriteOnlyAccessUsageDescription</key>\n\t<string>Adds due dates.</string>",
+    );
+    expect(options).not.toContain("NSCalendarsFullAccessUsageDescription");
+    expect(options).toContain(
+      "\t<key>NSBonjourServices</key>\n\t<array>\n\t\t<string>_ipp._tcp</string>\n" +
+        "\t\t<string>_http._tcp</string>\n\t</array>",
+    );
+    // Options that only change the Android manifest leave Info.plist alone.
+    expect(
+      await plistFor({
+        bluetooth: { description: "Finds your scale.", advertise: true, neverForLocation: true },
+        contacts: { description: "Shares a note.", write: true },
+        photos: { description: "Backs up photos.", media: ["video"] },
+      }),
+    ).toBe(
+      await plistFor({
+        bluetooth: "Finds your scale.",
+        contacts: "Shares a note.",
+        photos: "Backs up photos.",
+      }),
+    );
+    // Notifications have no key.
+    expect(keys(await plistFor({ notifications: "Tells you when a note is shared." }))).toEqual([]);
+  });
+
+  it("lets permissions.localNetwork replace the dev build's local network sentence", async () => {
+    const dev = context();
+    const shell = (await generated(dev))["App/Info.plist"]!;
+    expect(shell).toContain("<string>Connects to the Farm dev server on your network.</string>");
+    const plist = (
+      await generated({
+        ...dev,
+        mobile: { ...dev.mobile, permissions: declared({ localNetwork: "Finds printers." }) },
+      })
+    )["App/Info.plist"]!;
+    expect(plist).toContain(
+      "\t<key>NSLocalNetworkUsageDescription</key>\n\t<string>Finds printers.</string>",
+    );
+    expect(plist).not.toContain("Farm dev server");
   });
 
   it("copies the app's Swift module classes next to the project, outside the built target", async () => {

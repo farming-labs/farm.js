@@ -395,7 +395,7 @@ describe("mobile config", () => {
     ).toThrow(/--command must be dev or build/);
   });
 
-  it("resolves what web screens may ask for, one sentence per permission", async () => {
+  it("resolves what the app may ask for, one sentence per permission", async () => {
     const root = await createApp();
     const resolve = (permissions: unknown) =>
       resolveFarmMobileConfig({ permissions } as never, { root, routes: ROUTES }, build)
@@ -407,26 +407,184 @@ describe("mobile config", () => {
       "location",
       "photos",
       "savePhotos",
+      "speechRecognition",
+      "bluetooth",
+      "contacts",
+      "calendars",
+      "reminders",
+      "music",
+      "motion",
+      "notifications",
+      "biometrics",
+      "localNetwork",
+      "tracking",
     ]);
     expect(() => resolve({ microphone: "Talk.", photos: "" })).toThrow(
-      /^mobile \(os: android\): permissions\.photos must be the sentence iOS shows when it asks for access, such as "Notes records voice memos\.", or left out for no access\.$/,
+      /^mobile \(os: android\): permissions\.photos must be the sentence iOS shows when it asks for access, such as "Notes records voice memos\.", or an object such as \{ description: "Notes records voice memos\." \}\. Leave it out for no access\.$/,
     );
     expect(
       resolve({ microphone: "  Talk to Notes by voice. ", savePhotos: "Saves images." }),
-    ).toEqual({ microphone: "Talk to Notes by voice.", savePhotos: "Saves images." });
+    ).toEqual({
+      microphone: { description: "Talk to Notes by voice." },
+      savePhotos: { description: "Saves images." },
+    });
     // Without any, the resolved block has no permissions key.
     expect(resolveFarmMobileConfig({}, { root, routes: ROUTES }, build)).not.toHaveProperty(
       "permissions",
     );
+    expect(resolve({})).toBeUndefined();
     expect(() => validateFarmMobileConfig({ permissions: ["microphone"] })).toThrow(
       /^mobile: permissions must be an object, such as \{ microphone: "Notes records voice memos\." \}\.$/,
     );
     expect(() => validateFarmMobileConfig({ permissions: { mic: "Talk." } })).toThrow(
-      /^mobile: unknown option permissions\.mic\. Supported: microphone, camera, location, photos, savePhotos\.$/,
+      "mobile: unknown option permissions.mic. Supported: microphone, camera, location, photos, " +
+        "savePhotos, speechRecognition, bluetooth, contacts, calendars, reminders, music, motion, " +
+        "notifications, biometrics, localNetwork, tracking.",
     );
     expect(() => validateFarmMobileConfig({ permissions: { camera: 1 } } as never)).toThrow(
       /permissions\.camera must be the sentence iOS shows/,
     );
+  });
+
+  it("takes each permission as a sentence or as an object with its options", async () => {
+    const root = await createApp();
+    const resolve = (permissions: unknown) =>
+      resolveFarmMobileConfig({ permissions } as never, { root, routes: ROUTES }, build)
+        .permissions;
+
+    // The string is short for { description }, and both fill in every option's default.
+    const sentences = Object.fromEntries(
+      FARM_MOBILE_PERMISSIONS.map((name) => [name, ` Needs ${name}. `]),
+    );
+    const objects = Object.fromEntries(
+      FARM_MOBILE_PERMISSIONS.map((name) => [name, { description: ` Needs ${name}. ` }]),
+    );
+    const resolved = resolve(sentences)!;
+    expect(resolve(objects)).toEqual(resolved);
+    expect(Object.keys(resolved)).toEqual([...FARM_MOBILE_PERMISSIONS]);
+    expect(resolved).toMatchObject({
+      microphone: { description: "Needs microphone." },
+      location: { description: "Needs location.", background: false, precision: "precise" },
+      photos: { description: "Needs photos.", media: [] },
+      bluetooth: {
+        description: "Needs bluetooth.",
+        scan: true,
+        connect: true,
+        advertise: false,
+        neverForLocation: false,
+      },
+      contacts: { description: "Needs contacts.", write: false },
+      calendars: { description: "Needs calendars.", access: "full" },
+      localNetwork: { description: "Needs localNetwork.", bonjour: [] },
+    });
+    expect(resolved.microphone).toEqual({ description: "Needs microphone." });
+
+    expect(
+      resolve({
+        location: {
+          description: "Finds notes near you.",
+          background: true,
+          precision: "approximate",
+        },
+        photos: { description: "Backs up photos.", media: ["video", "images"] },
+        bluetooth: { description: "Finds your scale.", connect: false, neverForLocation: true },
+        contacts: { description: "Shares a note.", write: true },
+        calendars: { description: "Adds due dates.", access: "writeOnly" },
+        localNetwork: { description: "Finds printers.", bonjour: ["_ipp._tcp", "_http._tcp"] },
+      }),
+    ).toEqual({
+      location: {
+        description: "Finds notes near you.",
+        background: true,
+        precision: "approximate",
+      },
+      photos: { description: "Backs up photos.", media: ["video", "images"] },
+      bluetooth: {
+        description: "Finds your scale.",
+        scan: true,
+        connect: false,
+        advertise: false,
+        neverForLocation: true,
+      },
+      contacts: { description: "Shares a note.", write: true },
+      calendars: { description: "Adds due dates.", access: "writeOnly" },
+      localNetwork: { description: "Finds printers.", bonjour: ["_ipp._tcp", "_http._tcp"] },
+    });
+  });
+
+  it("rejects unknown options, wrong types and empty sentences in a permission", () => {
+    const check = (permissions: unknown) => () =>
+      validateFarmMobileConfig({ permissions }, { os: "ios", command: "build" });
+    const WHY =
+      'the sentence iOS shows when it asks for access, such as "Notes records voice memos."';
+
+    expect(check({ location: { description: "Near.", backgroud: true } })).toThrow(
+      "mobile (os: ios): unknown option permissions.location.backgroud. Supported: description, " +
+        "background, precision.",
+    );
+    // A permission without options takes only its description.
+    expect(check({ camera: { description: "Scans.", background: true } })).toThrow(
+      "mobile (os: ios): unknown option permissions.camera.background. Supported: description.",
+    );
+    expect(check({ location: { background: true } })).toThrow(
+      `mobile (os: ios): permissions.location.description must be ${WHY}`,
+    );
+    expect(check({ location: { description: " " } })).toThrow(
+      `permissions.location.description must be ${WHY}`,
+    );
+    expect(check({ microphone: true })).toThrow(/permissions\.microphone must be the sentence/);
+    expect(check({ microphone: null })).toThrow(/permissions\.microphone must be the sentence/);
+    expect(check({ microphone: ["Talk."] })).toThrow(
+      /permissions\.microphone must be the sentence/,
+    );
+    expect(check({ location: { description: "Near.", background: "yes" } })).toThrow(
+      "mobile (os: ios): permissions.location.background must be true or false.",
+    );
+    expect(check({ location: { description: "Near.", precision: "fine" } })).toThrow(
+      'mobile (os: ios): permissions.location.precision must be "precise" or "approximate", got "fine".',
+    );
+    expect(check({ calendars: { description: "Dates.", access: "read" } })).toThrow(
+      'permissions.calendars.access must be "full" or "writeOnly", got "read".',
+    );
+    expect(check({ contacts: { description: "Shares.", write: 1 } })).toThrow(
+      "permissions.contacts.write must be true or false.",
+    );
+    expect(check({ photos: { description: "Backs up.", media: "images" } })).toThrow(
+      'mobile (os: ios): permissions.photos.media must list one or more of "images" and "video", ' +
+        'such as ["images"]. Leave it out for none.',
+    );
+    expect(check({ photos: { description: "Backs up.", media: [] } })).toThrow(
+      /permissions\.photos\.media must list one or more/,
+    );
+    expect(check({ photos: { description: "Backs up.", media: ["audio"] } })).toThrow(
+      'permissions.photos.media[0] must be "images" or "video", got "audio".',
+    );
+    expect(check({ photos: { description: "Backs up.", media: ["images", "images"] } })).toThrow(
+      'permissions.photos.media lists "images" twice.',
+    );
+    expect(check({ localNetwork: { description: "Printers.", bonjour: ["http"] } })).toThrow(
+      'permissions.localNetwork.bonjour[0] must be a Bonjour service type such as "_http._tcp", ' +
+        'got "http".',
+    );
+    expect(check({ localNetwork: { description: "Printers.", bonjour: "_http._tcp" } })).toThrow(
+      'permissions.localNetwork.bonjour must list one or more Bonjour service types, such as ["_http._tcp"].',
+    );
+    expect(check({ bluetooth: { description: "Scale.", scan: false, connect: false } })).toThrow(
+      "mobile (os: ios): permissions.bluetooth: scan, connect and advertise are all off, so it " +
+        "declares nothing. Turn one on or leave bluetooth out.",
+    );
+    expect(
+      check({ bluetooth: { description: "Scale.", scan: false, neverForLocation: true } }),
+    ).toThrow(
+      "permissions.bluetooth: neverForLocation marks the scan permission, so it needs scan.",
+    );
+    // What passes.
+    expect(
+      check({
+        bluetooth: { description: "Beacon.", scan: false, connect: false, advertise: true },
+        localNetwork: { description: "Printers.", bonjour: ["_ipp._tcp", "_my-app._udp"] },
+      }),
+    ).not.toThrow();
   });
 
   it("calls a function once per OS and session, and names the OS when it returns bad values", async () => {

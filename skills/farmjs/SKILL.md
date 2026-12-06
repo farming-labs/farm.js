@@ -125,7 +125,7 @@ Common config fields:
 - `cron`: named portable UTC schedules mapped to GET API routes
 - `docs`, `md`, `mdx`: docs runtime, markdown mirrors, and MDX components
 - `deploy`: first-class target, Nitro preset, and output
-- `desktop`: native desktop app for `farm dev|build --desktop` (`name`, `id`, `icon`, `window`, `permissions`, `shell`; install `@farm.js/desktop electrobun`);
+- `desktop`: native desktop app for `farm dev|build --desktop` (`name`, `id`, `icon`, `window`, `permissions` as sentences or `{ description }`, no options on macOS yet, `shell`; install `@farm.js/desktop electrobun`);
   use `platform()` and `appDataDir()` from `@farm.js/core/platform` for platform-specific server code
 - `mobile`: preview (`name`, `id`, `icon`, `server`, `tabs`, `routes` with `presentation`, `native`
   with `engine`, `auto`, `routes` tiers, `islands`, `prefetch`, `budgets`); `icon` is a 1024×1024
@@ -182,11 +182,17 @@ Common config fields:
   `INTERNET`) and `usage` (`NS...UsageDescription` keys into `Info.plist`); every problem reported
   at once with the key and fix; no permission table, community modules merge their own manifests;
   `web: true` (app modules only, a community module is an error) lets web screens call the module
-- `mobile.permissions`: what web screens may ask for (`microphone`, `camera`, `location`,
-  `photos`, `savePhotos`), each the sentence iOS shows; iOS gets the `NS...UsageDescription`
-  keys, Android the manifest permissions, and the Android shell asks at runtime, then grants
-  `getUserMedia` and geolocation to `mobile.server` pages only; a module's `usage` for the same
-  key must have the same sentence
+- `mobile.permissions`: what the app may ask for (`microphone`, `camera`, `location`, `photos`,
+  `savePhotos`, `speechRecognition`, `bluetooth`, `contacts`, `calendars`, `reminders`, `music`,
+  `motion`, `notifications`, `biometrics`, `localNetwork`, `tracking`), each the sentence iOS shows
+  or `{ description, ...options }`; options only where a platform has a choice (`location.background`
+  and `.precision`, `photos.media`, `bluetooth.scan`/`.connect`/`.advertise`/`.neverForLocation`,
+  `contacts.write`, `calendars.access`, `localNetwork.bonjour`); iOS gets the `Info.plist` keys,
+  Android the manifest permissions (with `maxSdkVersion`/`usesPermissionFlags`); only microphone,
+  camera and location have web APIs, and the Android shell grants `getUserMedia` and geolocation to
+  `mobile.server` pages only, asking for what the manifest declares; the rest are for native code;
+  a module's `usage` for the same key must have the same sentence; types `FarmMobilePermission`,
+  `FarmMobilePermissionsConfig`, `Farm*PermissionOptions` from `@farm.js/core`
 - Web screens calling app modules: `import { native, NativeUnavailableError, NativeCallError } from
 "@farm.js/core/native"`; `native.<Name>.available()` first, then `native.<Name>.<method>(...args)`
   for the spec's Promise methods only; Android and iOS (each needs a React Native screen in the
