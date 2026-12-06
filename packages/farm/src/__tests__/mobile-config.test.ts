@@ -18,6 +18,7 @@ import {
   type FarmMobileContext,
   type ResolvedFarmMobileNativeConfig,
 } from "../mobile/config";
+import { FARM_MOBILE_PERMISSIONS } from "../mobile";
 import { scanFarmMobileAppModules } from "../mobile/modules";
 import { createFarmMobileRouteManifest, createFarmMobileRoutePattern } from "../mobile/routes";
 import { platform } from "../platform";
@@ -337,6 +338,40 @@ describe("mobile config", () => {
     expect(() =>
       createFarmMobileContext({ command: "serve" as never, root, mode: "production" }),
     ).toThrow(/--command must be dev or build/);
+  });
+
+  it("resolves what web screens may ask for, one sentence per permission", async () => {
+    const root = await createApp();
+    const resolve = (permissions: unknown) =>
+      resolveFarmMobileConfig({ permissions } as never, { root, routes: ROUTES }, build)
+        .permissions;
+
+    expect(FARM_MOBILE_PERMISSIONS).toEqual([
+      "microphone",
+      "camera",
+      "location",
+      "photos",
+      "savePhotos",
+    ]);
+    expect(() => resolve({ microphone: "Talk.", photos: "" })).toThrow(
+      /^mobile \(os: android\): permissions\.photos must be the sentence iOS shows when it asks for access, such as "Notes records voice memos\.", or left out for no access\.$/,
+    );
+    expect(
+      resolve({ microphone: "  Talk to Notes by voice. ", savePhotos: "Saves images." }),
+    ).toEqual({ microphone: "Talk to Notes by voice.", savePhotos: "Saves images." });
+    // Without any, the resolved block has no permissions key.
+    expect(resolveFarmMobileConfig({}, { root, routes: ROUTES }, build)).not.toHaveProperty(
+      "permissions",
+    );
+    expect(() => validateFarmMobileConfig({ permissions: ["microphone"] })).toThrow(
+      /^mobile: permissions must be an object, such as \{ microphone: "Notes records voice memos\." \}\.$/,
+    );
+    expect(() => validateFarmMobileConfig({ permissions: { mic: "Talk." } })).toThrow(
+      /^mobile: unknown option permissions\.mic\. Supported: microphone, camera, location, photos, savePhotos\.$/,
+    );
+    expect(() => validateFarmMobileConfig({ permissions: { camera: 1 } } as never)).toThrow(
+      /permissions\.camera must be the sentence iOS shows/,
+    );
   });
 
   it("calls a function once per OS and session, and names the OS when it returns bad values", async () => {

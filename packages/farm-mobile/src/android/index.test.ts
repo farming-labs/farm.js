@@ -6,10 +6,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
-import type { MobileShellContext } from "@farm.js/core/mobile";
+import { FARM_MOBILE_PERMISSIONS, type MobileShellContext } from "@farm.js/core/mobile";
 // Core reads opted-in specs with Codegen before a shell runs; the tests do the same.
 import { readFarmNativeWebSpec } from "../../../farm/src/mobile/native-specs";
 import shell, {
+  ANDROID_PERMISSIONS,
   BUNDLED_ASSETS_DIR,
   BUNDLED_ASSETS_MANIFEST,
   createAndroidProject,
@@ -161,6 +162,7 @@ describe("@farm.js/mobile/android", () => {
       "app/src/main/java/dev/farmjs/mobile/shell/RouteConfig.kt",
       "app/src/main/java/dev/farmjs/mobile/shell/Screen.kt",
       "app/src/main/java/dev/farmjs/mobile/shell/ServerScreens.kt",
+      "app/src/main/java/dev/farmjs/mobile/shell/WebPermissions.kt",
       "app/src/main/java/dev/farmjs/mobile/shell/WebViewPool.kt",
       "app/src/main/res/drawable/ic_back.xml",
       "app/src/main/res/drawable/ic_close.xml",
@@ -1986,6 +1988,68 @@ describe("mobile.modules", () => {
         "    <application",
     );
     expect(files[MANIFEST]!.match(/android\.permission\.INTERNET/g)).toHaveLength(1);
+  });
+
+  it("declares what mobile.permissions lets web screens ask for, before the modules' own", async () => {
+    // One entry per permission core accepts.
+    expect(Object.keys(ANDROID_PERMISSIONS)).toEqual([...FARM_MOBILE_PERMISSIONS]);
+    const base = context();
+    const files = await generated(
+      context({
+        mobile: {
+          ...base.mobile,
+          permissions: {
+            microphone: "Talk to Notes by voice.",
+            location: "Tags notes with where you are.",
+            // iOS only: no Android permission.
+            savePhotos: "Save images to your photos.",
+          },
+          modules: {
+            Device: {
+              permissions: ["android.permission.VIBRATE", "android.permission.RECORD_AUDIO"],
+              usage: {},
+            },
+          },
+        },
+      }),
+    );
+    expect(files[MANIFEST]).toContain(
+      '    <uses-permission android:name="android.permission.INTERNET" />\n' +
+        "    <!-- mobile.permissions -->\n" +
+        '    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n' +
+        '    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n' +
+        '    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n' +
+        '    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n' +
+        "    <!-- mobile.modules -->\n" +
+        '    <uses-permission android:name="android.permission.VIBRATE" />\n\n' +
+        "    <application",
+    );
+    expect(files[MANIFEST]!.match(/RECORD_AUDIO/g)).toHaveLength(1);
+  });
+
+  it("grants getUserMedia and geolocation only to the app's own pages, once Android has", async () => {
+    const files = await generated(context());
+    const page = files["app/src/main/java/dev/farmjs/mobile/shell/Page.kt"]!;
+    const permissions = files["app/src/main/java/dev/farmjs/mobile/shell/WebPermissions.kt"]!;
+    // Without a WebChromeClient, WebView denies every getUserMedia and geolocation request.
+    expect(page).toContain("webView.webChromeClient = object : WebChromeClient()");
+    expect(page).toMatch(
+      /override fun onPermissionRequest\(request: PermissionRequest\) \{[\s\S]*?if \(asked == null \|\| wanted\.isEmpty\(\) \|\| !config\.isAppUrl\(request\.origin\)\) \{\s*request\.deny\(\)/,
+    );
+    expect(page).toMatch(
+      /onGeolocationPermissionsShowPrompt[\s\S]*?!config\.isAppUrl\(Uri\.parse\(origin\)\)\) \{\s*callback\.invoke\(origin, false, false\)/,
+    );
+    // Only what the manifest declares is asked for; the rest is refused without a dialog.
+    expect(permissions).toContain("Pending(permissions.filter { it in declared }, done)");
+    expect(permissions).toContain(
+      "PermissionRequest.RESOURCE_AUDIO_CAPTURE to Manifest.permission.RECORD_AUDIO",
+    );
+    expect(permissions).toContain(
+      "PermissionRequest.RESOURCE_VIDEO_CAPTURE to Manifest.permission.CAMERA",
+    );
+    expect(files["app/src/main/java/dev/farmjs/mobile/shell/MainActivity.kt"]).toContain(
+      "Page(this, config, plugins, script, ::openExternal, bundle, shells, permissions)",
+    );
   });
 
   it("leaves the manifest as the template without permissions to add", async () => {

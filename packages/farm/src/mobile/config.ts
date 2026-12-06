@@ -9,6 +9,7 @@ import {
   type PlatformBlockChecker,
 } from "../platform-blocks";
 import { getRoutePatternShape } from "../routing/specificity";
+import { FARM_MOBILE_PERMISSIONS } from "./permissions";
 import {
   resolveFarmMobileModules,
   type FarmMobileModuleConfig,
@@ -121,6 +122,34 @@ export interface FarmMobilePageConfig {
   native?: boolean;
 }
 
+/**
+ * What web screens may ask the OS for. Each value is the sentence iOS shows when it asks the user,
+ * such as `"Notes records voice memos."`; Android shows its own. Declaring one doesn't prompt
+ * anyone: the OS asks the first time a page uses it. Only pages on `mobile.server` get it.
+ */
+export interface FarmMobilePermissionsConfig {
+  /**
+   * Microphone, for `navigator.mediaDevices.getUserMedia({ audio: true })`. iOS:
+   * `NSMicrophoneUsageDescription`. Android: `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS`.
+   */
+  microphone?: string;
+  /**
+   * Camera, for `getUserMedia({ video: true })` and file inputs that take a photo. iOS:
+   * `NSCameraUsageDescription`. Android: `CAMERA`.
+   */
+  camera?: string;
+  /**
+   * Location while the app is open, for `navigator.geolocation`. iOS:
+   * `NSLocationWhenInUseUsageDescription`. Android: `ACCESS_COARSE_LOCATION` and
+   * `ACCESS_FINE_LOCATION`.
+   */
+  location?: string;
+  /** Choosing from the photo library in a file input. iOS: `NSPhotoLibraryUsageDescription`. */
+  photos?: string;
+  /** Saving an image to Photos from a page's image menu. iOS: `NSPhotoLibraryAddUsageDescription`. */
+  savePhotos?: string;
+}
+
 export interface FarmMobileUserConfig {
   /** Display name of the app. Defaults to the package.json `productName` or `name`. */
   name?: string;
@@ -154,6 +183,13 @@ export interface FarmMobileUserConfig {
    * strings into the iOS `Info.plist`.
    */
   modules?: Record<string, FarmMobileModuleConfig>;
+  /**
+   * What web screens may ask for, such as `{ microphone: "Notes records voice memos." }`: the
+   * sentences go into the iOS `Info.plist` and the permissions into the Android manifest, and the
+   * Android shell grants `getUserMedia` and geolocation to the app's own pages once Android has.
+   * For native modules, use `modules` instead.
+   */
+  permissions?: FarmMobilePermissionsConfig;
 }
 
 /** What a function-valued `mobile` block receives. Resolved once per OS per dev start or build. */
@@ -198,6 +234,8 @@ export interface ResolvedFarmMobileConfig {
   shells: boolean;
   /** `mobile.modules`, checked: permissions deduplicated per module, usage strings trimmed. */
   modules: Record<string, ResolvedFarmMobileModuleConfig>;
+  /** The declared permissions with their trimmed sentences, or undefined when there are none. */
+  permissions?: FarmMobilePermissionsConfig;
 }
 
 const MOBILE_KEYS = new Set([
@@ -209,8 +247,10 @@ const MOBILE_KEYS = new Set([
   "native",
   "shells",
   "modules",
+  "permissions",
 ]);
 const ROUTE_KEYS = new Set(["presentation"]);
+const PERMISSION_KEYS = new Set<string>(FARM_MOBILE_PERMISSIONS);
 const TAB_KEYS = new Set(["path", "title", "icon"]);
 const NATIVE_KEYS = new Set(["engine", "auto", "routes", "islands", "prefetch", "budgets"]);
 const NATIVE_ROUTE_KEYS = new Set(["screen", "android", "ios", "presentation"]);
@@ -515,6 +555,21 @@ export function validateFarmMobileConfig(
         '{ Device: { permissions: ["android.permission.VIBRATE"] } }.',
     );
   }
+  if (input.permissions !== undefined) {
+    if (!isPlainObject(input.permissions)) {
+      fail('permissions must be an object, such as { microphone: "Notes records voice memos." }.');
+    }
+    checkKeys(input.permissions, PERMISSION_KEYS, "permissions.");
+    for (const key of PERMISSION_KEYS) {
+      const value = input.permissions[key];
+      if (value !== undefined && (typeof value !== "string" || !value.trim())) {
+        fail(
+          `permissions.${key} must be the sentence iOS shows when it asks for access, such as ` +
+            '"Notes records voice memos.", or left out for no access.',
+        );
+      }
+    }
+  }
   // One presentation per route: mobile.routes and mobile.native.routes share the field.
   if (isPlainObject(input.routes) && isPlainObject(input.native)) {
     const nativeRoutes = isPlainObject(input.native.routes) ? input.native.routes : {};
@@ -634,6 +689,12 @@ export function resolveFarmMobileConfig(
     ) as unknown as FarmMobileNativeRouteConfig;
   }
 
+  const permissions: FarmMobilePermissionsConfig = {};
+  for (const key of FARM_MOBILE_PERMISSIONS) {
+    const sentence = config.permissions?.[key]?.trim();
+    if (sentence) permissions[key] = sentence;
+  }
+
   const pkg = readAppPackageJson(options.root);
   const name = config.name?.trim() || resolveAppPackageName(options.root, pkg) || "Farm App";
   const idName = name.replace(/[^A-Za-z0-9]+/g, "").replace(/^[^A-Za-z]+/, "") || "app";
@@ -664,6 +725,7 @@ export function resolveFarmMobileConfig(
     },
     shells: config.shells === true,
     modules: resolveFarmMobileModules(config.modules, options, fail),
+    ...(Object.keys(permissions).length ? { permissions } : {}),
   };
 }
 

@@ -64,6 +64,9 @@ farm build                    # the web build, unchanged
 | `shells`  | `true` bundles [page shells](/docs/mobile/shell#page-shells) for instant, offline-safe opens      |
 | `modules` | Permissions and usage strings for device modules ([Device Features](/docs/mobile/modules))        |
 
+Web pages that use the microphone, camera, location, or photos declare them with `permissions`
+([Permissions](/docs/mobile/shell#permissions)).
+
 The block can be an object or a function of `{ os, mode, command, profile, env, root }`, as
 [`desktop`](/docs/desktop#function-valued-blocks) is. A web build never calls it and strips it from
 the server. `farm config inspect --mobile` prints the resolved block and each route's screen.

@@ -16,6 +16,7 @@ app/src/main/java/dev/farmjs/mobile/shell/PageShells.kt
 app/src/main/java/dev/farmjs/mobile/shell/RouteConfig.kt
 app/src/main/java/dev/farmjs/mobile/shell/Screen.kt
 app/src/main/java/dev/farmjs/mobile/shell/ServerScreens.kt
+app/src/main/java/dev/farmjs/mobile/shell/WebPermissions.kt
 app/src/main/java/dev/farmjs/mobile/shell/WebViewPool.kt
 app/src/main/res/drawable/ic_back.xml
 app/src/main/res/drawable/ic_close.xml

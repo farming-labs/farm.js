@@ -1,11 +1,13 @@
 /**
  * `@farm.js/core/mobile`: the interface mobile shell packages (`@farm.js/mobile/android`, `/ios`)
- * implement, and the types a page's `export const mobile` and a `mobile` block use. Types and an
- * identity helper only; nothing here runs in a web build.
+ * implement, and the types a page's `export const mobile` and a `mobile` block use. Types, an
+ * identity helper, and the `mobile.permissions` names; nothing here runs in a web build.
  */
 import type { FarmMobileOS, ResolvedFarmMobileConfig } from "./config";
 import type { FarmMobileAppModules } from "./modules";
 import type { FarmMobileRouteManifest } from "./routes";
+
+export { FARM_MOBILE_PERMISSIONS } from "./permissions";
 
 export type {
   FarmMobileBudgets,
@@ -17,6 +19,7 @@ export type {
   FarmMobileNativeRouteConfig,
   FarmMobileOS,
   FarmMobilePageConfig,
+  FarmMobilePermissionsConfig,
   FarmMobilePrefetch,
   FarmMobilePresentation,
   FarmMobileRouteConfig,

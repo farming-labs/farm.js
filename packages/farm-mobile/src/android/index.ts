@@ -8,6 +8,7 @@ import { createSpawnCommand } from "../shared/windows-command.js";
 import { createAndroidProject, MAIN_ACTIVITY } from "./templates.js";
 
 export {
+  ANDROID_PERMISSIONS,
   BUNDLED_ASSETS_DIR,
   BUNDLED_ASSETS_MANIFEST,
   createAndroidProject,

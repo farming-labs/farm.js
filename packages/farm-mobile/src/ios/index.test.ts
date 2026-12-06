@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import vm from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
-import type { MobileShellContext } from "@farm.js/core/mobile";
+import { FARM_MOBILE_PERMISSIONS, type MobileShellContext } from "@farm.js/core/mobile";
+import { IOS_PERMISSION_KEYS } from "./templates";
 import shell, {
   createIosProject,
   IOS_DEPLOYMENT_TARGET,
@@ -412,6 +413,60 @@ describe("@farm.js/mobile/ios", () => {
     expect(plist).not.toContain("VIBRATE");
     // Without mobile.modules, no usage strings.
     expect((await generated(base))["App/Info.plist"]).not.toContain("UsageDescription");
+  });
+
+  it("adds the usage strings mobile.permissions sets for web screens to Info.plist", async () => {
+    // One entry per permission core accepts.
+    expect(Object.keys(IOS_PERMISSION_KEYS)).toEqual([...FARM_MOBILE_PERMISSIONS]);
+    const base = buildContext();
+    const withPermissions = (
+      permissions: Record<string, string>,
+      modules: MobileShellContext["mobile"]["modules"] = {},
+    ) => generated({ ...base, mobile: { ...base.mobile, permissions, modules } });
+
+    const plist = (
+      await withPermissions(
+        {
+          microphone: "Talk to Notes by voice.",
+          camera: "Take a photo for a note.",
+          location: "Tags notes with where you are.",
+          photos: "Attach photos to notes.",
+          savePhotos: "Save images to your photos.",
+        },
+        {
+          // The same string for the same key is fine.
+          "react-native-camera-kit": {
+            permissions: [],
+            usage: { NSCameraUsageDescription: "Take a photo for a note." },
+          },
+        },
+      )
+    )["App/Info.plist"]!;
+    for (const [key, sentence] of [
+      ["NSMicrophoneUsageDescription", "Talk to Notes by voice."],
+      ["NSCameraUsageDescription", "Take a photo for a note."],
+      ["NSLocationWhenInUseUsageDescription", "Tags notes with where you are."],
+      ["NSPhotoLibraryUsageDescription", "Attach photos to notes."],
+      ["NSPhotoLibraryAddUsageDescription", "Save images to your photos."],
+    ]) {
+      expect(plist).toContain(`\t<key>${key}</key>\n\t<string>${sentence}</string>`);
+    }
+    expect(plist.match(/NSCameraUsageDescription/g)).toHaveLength(1);
+    expect(
+      (await withPermissions({ microphone: "Talk." }))["App/Info.plist"]!.match(
+        /UsageDescription<\/key>/g,
+      ),
+    ).toHaveLength(1);
+
+    await expect(
+      withPermissions(
+        { camera: "Take a photo for a note." },
+        { Scanner: { permissions: [], usage: { NSCameraUsageDescription: "Scans receipts." } } },
+      ),
+    ).rejects.toThrow(
+      'mobile (os: ios): permissions.camera and modules["Scanner"].usage.NSCameraUsageDescription ' +
+        "set different strings, and Info.plist has one per key. Keep one of them.",
+    );
   });
 
   it("copies the app's Swift module classes next to the project, outside the built target", async () => {

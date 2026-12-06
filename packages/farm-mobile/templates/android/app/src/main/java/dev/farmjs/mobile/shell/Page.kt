@@ -6,6 +6,9 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
 import android.view.ViewGroup
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -37,6 +40,8 @@ class Page(
     private val bundle: BundledAssets? = null,
     /** The page shells from the APK; null under farm dev --mobile or without mobile.shells. */
     private val shells: PageShells? = null,
+    /** What the app's own pages may ask for (mobile.permissions); null refuses them all. */
+    private val permissions: WebPermissions? = null,
 ) : BridgeListener {
     val webView = WebView(context)
     val bridge: FarmBridge
@@ -111,6 +116,37 @@ class Page(
                 // Plain <a href> taps, location assignments, links to other origins.
                 host?.onVisit(this@Page, url, false) ?: return false
                 return true
+            }
+        }
+        // getUserMedia and geolocation: pages on the app's own origin get what the app holds,
+        // once Android has asked for it. Without a WebChromeClient, WebView refuses them all.
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val asked = permissions
+                val wanted = request.resources.filter { it in WebPermissions.CAPTURE }
+                if (asked == null || wanted.isEmpty() || !config.isAppUrl(request.origin)) {
+                    request.deny()
+                    return
+                }
+                asked.request(wanted.map { WebPermissions.CAPTURE.getValue(it) }) { granted ->
+                    val resources = wanted.filter { WebPermissions.CAPTURE.getValue(it) in granted }
+                    if (resources.isEmpty()) request.deny() else request.grant(resources.toTypedArray())
+                }
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String,
+                callback: GeolocationPermissions.Callback,
+            ) {
+                val asked = permissions
+                if (asked == null || !config.isAppUrl(Uri.parse(origin))) {
+                    callback.invoke(origin, false, false)
+                    return
+                }
+                // Not retained: a permission revoked in Settings applies to the next request.
+                asked.request(WebPermissions.LOCATION) { granted ->
+                    callback.invoke(origin, granted.isNotEmpty(), false)
+                }
             }
         }
     }

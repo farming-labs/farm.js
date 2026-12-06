@@ -85,7 +85,9 @@ class MainActivity : AppCompatActivity() {
         val bundle = BundledAssets.load(assets, config)
         // Page shells, bundled by farm build --mobile with mobile.shells.
         val shells = PageShells.load(this, config)
-        val newPage = { Page(this, config, plugins, script, ::openExternal, bundle, shells) }
+        // The microphone, camera, and location for web screens, as mobile.permissions declares them.
+        val permissions = WebPermissions(this)
+        val newPage = { Page(this, config, plugins, script, ::openExternal, bundle, shells, permissions) }
         val warmPath = config.tabs.firstOrNull()?.path ?: startPath
         val pool = if (poolSize > 0) WebViewPool(config, poolHolder, poolSize, warmPath, newPage) else null
         // React Native when the app has page.native.tsx screens; started after the first screen shows.
