@@ -226,6 +226,12 @@ import {
   readFarmClientModulePreloads,
 } from "./client-module-preloads";
 import { createFarmClientEntryStylesheetPlugin } from "./client-entry-stylesheet";
+import {
+  createPrerenderGzipQueue,
+  filterPrerenderOnlyFarmRouteRules,
+  isGzipOnlyCompressPublicAssets,
+  prunePrerenderOnlyFarmRouteRules,
+} from "./prerender-optimization";
 import { createFarmRouter, matchFarmRoute } from "../router";
 import {
   createFarmClientRouteTable,
@@ -16759,22 +16765,28 @@ function toFarmNodeResponse(request, response) {
   const prerenderNitroRouteRules = Object.fromEntries(
     prerenderRoutes.map((route) => {
       const configuredRule = configuredNitroRouteRules[route] || {};
+      const { headers: configuredHeaders, ...restConfiguredRule } = configuredRule;
+      const headers = withFarmEdgeGuardedPrerenderHeaders(
+        {
+          ...getPrerenderRouteHeaders(route, configuredHeaderRoutes),
+          ...configuredHeaders,
+        },
+        edgeGuardedPrerenderRoutes.includes(route),
+      );
       return [
         toPrerenderPublicPath(route),
         {
-          ...configuredRule,
+          ...restConfiguredRule,
           prerender: true,
-          headers: withFarmEdgeGuardedPrerenderHeaders(
-            {
-              ...getPrerenderRouteHeaders(route, configuredHeaderRoutes),
-              ...configuredRule.headers,
-            },
-            edgeGuardedPrerenderRoutes.includes(route),
-          ),
+          ...(Object.keys(headers).length > 0 ? { headers } : {}),
         },
       ];
     }),
   );
+  const farmPrerenderRouteRulePaths = new Set<string>([
+    ...Object.keys(prerenderNitroRouteRules),
+    ...(staticNotFoundPrerenderPath ? [staticNotFoundPrerenderPath] : []),
+  ]);
 
   // The client output is final here: the hashed stylesheet copy and the farm-client.js shim are
   // its last writes, so each brotli copy is of the bytes the server sends.
@@ -17212,6 +17224,31 @@ function toFarmNodeResponse(request, response) {
       delete prerendererConfig.entry;
     });
   }
+  if (farmPrerenderRouteRulePaths.size > 0) {
+    // Only the parent Nitro instance checks `{ prerender: true }` via `canPrerender()`.
+    // Stripping prerender-only rules from a cloned config keeps the temporary prerender
+    // server from compiling and bundling hundreds of no-op route rules.
+    nitroInstance.hooks.hook("prerender:config", (prerendererConfig) => {
+      if (prerendererConfig.routeRules) {
+        prerendererConfig.routeRules = filterPrerenderOnlyFarmRouteRules(
+          prerendererConfig.routeRules,
+          farmPrerenderRouteRulePaths,
+        );
+      }
+    });
+  }
+  if (
+    (prerenderRoutes.length > 0 || staticNotFoundPrerenderPath) &&
+    isGzipOnlyCompressPublicAssets(nitroInstance.options.compressPublicAssets)
+  ) {
+    const prerenderGzipQueue = createPrerenderGzipQueue(nitroInstance.options.output.publicDir);
+    nitroInstance.hooks.hook("prerender:route", (route) => {
+      prerenderGzipQueue.enqueue(route);
+    });
+    nitroInstance.hooks.hook("prerender:done", async () => {
+      await prerenderGzipQueue.flush();
+    });
+  }
   nitroInstance.hooks.hook("prerender:init", (prerenderer) => {
     prerenderer.hooks.hook("rollup:before", (_prerenderNitro, rollupConfig) => {
       nameCodeSplittingGroups(rollupConfig);
@@ -17353,6 +17390,17 @@ function toFarmNodeResponse(request, response) {
     } finally {
       if (previousPrerender === undefined) delete process.env[FARM_PRERENDER_ENV];
       else process.env[FARM_PRERENDER_ENV] = previousPrerender;
+    }
+    // Prerendering has finished and per-page hooks (Markdown Link headers, CSP hashes)
+    // have attached any runtime headers. Drop `{ prerender: true }`-only entries so the
+    // final server bundle does not compile or ship dead route rules.
+    if (
+      prunePrerenderOnlyFarmRouteRules(
+        nitroInstance.options.routeRules,
+        farmPrerenderRouteRulePaths,
+      )
+    ) {
+      nitroInstance.routing.sync();
     }
   }
   if (staticPagesMode !== "off") {
