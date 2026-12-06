@@ -175,6 +175,80 @@ export async function startFarmCronScheduler(
   };
 }
 
+/** The parts of a development server `farm dev --cron` follows. */
+export interface FarmDevCronServer {
+  httpServer?: {
+    address(): unknown;
+    once(event: "close", listener: () => void): unknown;
+  } | null;
+  /** Set while a config edit replaces the server. */
+  __farmRestarting?: boolean;
+}
+
+export interface FarmDevCronScheduler {
+  /** The running schedule. */
+  readonly scheduler: FarmCronScheduler;
+  /**
+   * Moves the schedule to the server a config edit started: the edited config's jobs, at the
+   * port the server listens on. Resolves once the new schedule runs, or the change was logged.
+   */
+  follow(server: FarmDevCronServer): Promise<void>;
+  stop(): void;
+}
+
+/**
+ * @internal `farm dev --cron`: a schedule that calls the development server and stops with it.
+ * The server a config edit starts gets a schedule loaded from the edited config.
+ */
+export async function startFarmDevCronScheduler(
+  server: FarmDevCronServer,
+  options: Omit<RunFarmCronOptions, "url" | "host" | "port"> = {},
+): Promise<FarmDevCronScheduler> {
+  const urlOf = (next: FarmDevCronServer) => {
+    const address = next.httpServer?.address();
+    const port = typeof address === "object" && address && "port" in address ? address.port : 3000;
+    return `http://localhost:${port}`;
+  };
+  let scheduler = await startFarmCronScheduler({ ...options, url: urlOf(server) });
+  let current = server;
+  let stopped = false;
+  let pending = Promise.resolve();
+  const stop = () => {
+    stopped = true;
+    scheduler.stop();
+  };
+  // A restart closes the old server too; only a close that ends `farm dev` stops the schedule.
+  const stopWith = (next: FarmDevCronServer) => {
+    next.httpServer?.once("close", () => {
+      if (!next.__farmRestarting) stop();
+    });
+  };
+  stopWith(server);
+
+  return {
+    get scheduler() {
+      return scheduler;
+    },
+    follow(next) {
+      current = next;
+      stopWith(next);
+      pending = pending
+        .then(async () => {
+          // A later edit's server is already waiting: that one gets the schedule.
+          if (stopped || current !== next) return;
+          scheduler.stop();
+          scheduler = await startFarmCronScheduler({ ...options, url: urlOf(next) });
+          if (stopped) scheduler.stop();
+        })
+        .catch((error: unknown) => {
+          logger.error(`The cron scheduler did not restart: ${formatError(error)}`);
+        });
+      return pending;
+    },
+    stop,
+  };
+}
+
 async function invokeFarmCronJob(
   job: FarmCronJob,
   cron: FarmCronResolvedConfig,

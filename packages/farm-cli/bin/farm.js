@@ -164,14 +164,9 @@ program
       // The flag alone picks the platform; a stale FARM_PLATFORM never turns a web build desktop.
       delete process.env.FARM_PLATFORM;
       const { startDevServer } = require("../dist/dev.js");
-      let scheduler;
-      // The scheduler stops with the server, unless a config edit is replacing the server.
-      const stopSchedulerWith = (server) => {
-        server.__farmCronScheduler = scheduler;
-        server.httpServer?.once("close", () => {
-          if (!server.__farmRestarting) scheduler.stop();
-        });
-      };
+      let cron;
+      // The server the last config edit started, if one did.
+      let restarted;
       const server = await startDevServer(
         {
           root: options.root,
@@ -179,20 +174,18 @@ program
         options.port === undefined ? undefined : parsePortOption(options.port),
         options.host,
         {
+          // A config edit starts a new server: the schedule moves to it with the edited jobs.
           onRestart(next) {
-            if (scheduler) stopSchedulerWith(next);
+            restarted = next;
+            if (cron) void cron.follow(next);
           },
         },
       );
       if (options.cron) {
-        const { startFarmCronScheduler } = require("../dist/index.js");
-        const address = server.httpServer?.address();
-        const port = typeof address === "object" && address ? address.port : 3000;
-        scheduler = await startFarmCronScheduler({
-          root: options.root,
-          url: `http://localhost:${port}`,
-        });
-        stopSchedulerWith(server);
+        const { startFarmDevCronScheduler } = require("../dist/index.js");
+        cron = await startFarmDevCronScheduler(server, { root: options.root });
+        // An edit saved while the schedule started replaced the server it was given.
+        if (restarted) void cron.follow(restarted);
       }
     } catch (error) {
       console.error("Failed to start development server:", formatCommandError(error));
