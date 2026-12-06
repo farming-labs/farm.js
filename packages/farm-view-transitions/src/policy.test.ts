@@ -150,8 +150,8 @@ describe("isRouteExcluded", () => {
     const patterns = ["/users/[id]"];
     expect(isRouteExcluded(patterns, "/users/123")).toBe(true);
     expect(isRouteExcluded(patterns, "/users/123", null)).toBe(true);
-    // Without a route pattern the pathname is matched as shown in the
-    // address bar, base path and locale prefix included.
+    // Without a route pattern the pathname is matched as given; the
+    // runtime passes it with the base path and locale prefix removed.
     expect(isRouteExcluded(patterns, "/base/fr/users/123")).toBe(false);
     expect(isRouteExcluded(["/base/fr/users/[id]"], "/base/fr/users/123")).toBe(true);
   });

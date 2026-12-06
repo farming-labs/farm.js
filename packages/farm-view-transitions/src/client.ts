@@ -1,5 +1,6 @@
 "use client";
 
+import { stripFarmLocaleFromPathname } from "@farm.js/core/i18n";
 import { isRouteExcluded, prefersReducedMotion, supportsViewTransitions } from "./policy.js";
 import type {
   ResolvedViewTransitionsOptions,
@@ -75,9 +76,12 @@ export function startViewTransitionsRuntime(
     const doc = runtimeWindow.document as unknown as ViewTransitionDocument | undefined;
     if (!supportsViewTransitions(doc)) return Promise.resolve();
     if (prefersReducedMotion(runtimeWindow)) return Promise.resolve();
-    if (
-      isRouteExcluded(options.exclude, event.to.pathname, event.route?.pattern, event.route?.params)
-    ) {
+    // Without a route from the router, match the path below the base path and locale prefix, as a
+    // route pattern is.
+    const pathname = options.paths
+      ? stripFarmLocaleFromPathname(event.to.pathname, options.paths)
+      : event.to.pathname;
+    if (isRouteExcluded(options.exclude, pathname, event.route?.pattern, event.route?.params)) {
       return Promise.resolve();
     }
 

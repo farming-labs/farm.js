@@ -38,6 +38,33 @@ describe("viewTransitions Farm plugin", () => {
     );
   });
 
+  it("sends the app's base path and locale routing to the browser", () => {
+    const plugin = viewTransitions({ exclude: ["/checkout"] });
+    plugin.configure?.(
+      {
+        plugins: [plugin],
+        basePath: "/console",
+        i18n: {
+          enabled: true,
+          locales: ["en", "fr"],
+          defaultLocale: "en",
+          routing: "prefix-always",
+        },
+      } as never,
+      {} as never,
+    );
+
+    expect(plugin.client?.public).toEqual({
+      exclude: ["/checkout"],
+      paths: {
+        basePath: "/console",
+        locales: ["en", "fr"],
+        defaultLocale: "en",
+        routing: "prefix-always",
+      },
+    });
+  });
+
   it("delegates the navigation hooks to the runtime", () => {
     const plugin = viewTransitions();
     const state = {

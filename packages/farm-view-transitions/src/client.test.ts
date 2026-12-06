@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { startViewTransitionsRuntime } from "./client.js";
-import type { ViewTransitionsNavigationEvent } from "./types.js";
+import type { ResolvedViewTransitionsOptions, ViewTransitionsNavigationEvent } from "./types.js";
 
 let sequence = 0;
 
@@ -77,9 +77,9 @@ function createBrowser({
   return {
     started,
     startViewTransition,
-    start(exclude: string[] = []) {
+    start(exclude: string[] = [], paths?: ResolvedViewTransitionsOptions["paths"]) {
       return startViewTransitionsRuntime(
-        { exclude },
+        { exclude, ...(paths ? { paths } : {}) },
         fakeWindow as unknown as Window & typeof globalThis,
       );
     },
@@ -190,6 +190,30 @@ describe("startViewTransitionsRuntime", () => {
     const loaded = runtime.beginForNavigation(
       navigation("/settings", { route: { pattern: "/settings", params: {} } }),
     );
+    browser.started[0]!.invoke();
+    await loaded;
+    expect(browser.startViewTransition).toHaveBeenCalledTimes(1);
+  });
+
+  it("matches the app-relative path where the router supplies no route", async () => {
+    // The development router and a production app without client components pass only the URL.
+    // The patterns match what the routers that do pass a route match: the path below the base
+    // path and the locale prefix.
+    const browser = createBrowser();
+    const runtime = browser.start(["/checkout"], {
+      basePath: "/console",
+      locales: ["en", "fr"],
+      defaultLocale: "en",
+      routing: "prefix-except-default",
+    });
+
+    // An excluded navigation resolves at once; one that animates waits for the browser.
+    void runtime.beginForNavigation(navigation("/console/checkout"));
+    void runtime.beginForNavigation(navigation("/console/fr/checkout"));
+    await flush();
+    expect(browser.startViewTransition).not.toHaveBeenCalled();
+
+    const loaded = runtime.beginForNavigation(navigation("/console/fr/cart"));
     browser.started[0]!.invoke();
     await loaded;
     expect(browser.startViewTransition).toHaveBeenCalledTimes(1);
