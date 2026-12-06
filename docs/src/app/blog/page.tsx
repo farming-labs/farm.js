@@ -46,7 +46,9 @@ export default function BlogPage() {
             <article className="blog-featured" aria-labelledby="featured-title">
               <div className="blog-featured-copy">
                 <div className="blog-post-meta">
-                  <span className="blog-category">{featured.category}</span>
+                  <span className="blog-category" data-category={featured.category}>
+                    {featured.category}
+                  </span>
                   <time dateTime={featured.dateTime}>{featured.date}</time>
                 </div>
                 <h3 id="featured-title">

@@ -137,6 +137,10 @@
   height: 5px;
   background: #d0d0d0;
 }
+/* Integration posts name a partner, so their label reads as plain text. */
+.blog-category[data-category="Integration"]::before {
+  content: none;
+}
 .blog-post-meta time {
   padding-left: 14px;
   border-left: 1px solid #353535;
