@@ -165,6 +165,7 @@ export {
 export {
   configureFarmObservability,
   emitFarmEvent,
+  hasActiveFarmEvents,
   runWithFarmRequestSpan,
 } from "../observability";
 export {

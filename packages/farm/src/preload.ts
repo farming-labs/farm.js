@@ -448,10 +448,12 @@ const RAW_TEXT_TAG_LOOKAHEAD = 16;
 const PRELOAD_TOKEN_SOURCE = String.raw`(?<=[\s"'=])preload(?=[\s"'>]|$)`;
 const PRELOAD_TOKEN = new RegExp(PRELOAD_TOKEN_SOURCE, "gi");
 const ANY_PRELOAD_TOKEN = new RegExp(PRELOAD_TOKEN_SOURCE, "i");
+// Match preload only after a token boundary so "modulepreload" links skip the lookbehind regex.
+const HAS_PRELOAD_TOKEN_BOUNDARY = /[\s"'=]preload/i;
 
 /** @internal Whether `html` can hold a preload link the budget counts. */
 export function hasFarmHtmlPreloadToken(html: string): boolean {
-  return ANY_PRELOAD_TOKEN.test(html);
+  return HAS_PRELOAD_TOKEN_BOUNDARY.test(html) && ANY_PRELOAD_TOKEN.test(html);
 }
 
 function findLastPreloadToken(html: string): number {

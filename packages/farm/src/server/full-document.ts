@@ -252,19 +252,62 @@ export interface FarmFullDocumentAssets {
  * color-scheme tag of its own). The charset comes first because browsers only look for it in the
  * document's first 1024 bytes. The production server uses this same function.
  */
+const parsedViewportMetaCache = new Map<string, ReadonlyArray<{ tag: string; name?: string }>>();
+
+function parseViewportMetaTags(viewport: string): ReadonlyArray<{ tag: string; name?: string }> {
+  let cached = parsedViewportMetaCache.get(viewport);
+  if (cached) return cached;
+  const parsed = (viewport.match(/<meta\b[^>]*>/gi) ?? []).map((tag) => ({
+    tag,
+    name: /\bname="([\w-]+)"/.exec(tag)?.[1],
+  }));
+  if (parsedViewportMetaCache.size >= 64) {
+    parsedViewportMetaCache.clear();
+  }
+  parsedViewportMetaCache.set(viewport, parsed);
+  return parsed;
+}
+
+function findHeadInnerHtml(markup: string): string {
+  const openStart = markup.indexOf("<head");
+  if (openStart !== -1) {
+    const openEnd = markup.indexOf(">", openStart + 5);
+    const closeStart = openEnd !== -1 ? markup.indexOf("</head>", openEnd + 1) : -1;
+    if (closeStart !== -1) return markup.slice(openEnd + 1, closeStart);
+  }
+  return /<head\b[^>]*>([\s\S]*?)<\/head>/i.exec(markup)?.[1] ?? "";
+}
+
 export function ensureFarmDocumentMeta(markup: string, viewport = ""): string {
-  const head = /<head\b[^>]*>([\s\S]*?)<\/head>/i.exec(markup)?.[1] ?? "";
-  const hasNamedMeta = (name: string) =>
-    new RegExp(`<meta\\b[^>]*\\bname=["']?${name}(?=["'\\s/>])`, "i").test(head);
-  const tags = [
-    /<meta\b[^>]*\bcharset\s*=/i.test(head) ? "" : '<meta charset="utf-8">',
-    ...(viewport.match(/<meta\b[^>]*>/gi) ?? []).filter((tag) => {
-      const name = /\bname="([\w-]+)"/.exec(tag)?.[1];
-      return !name || !hasNamedMeta(name);
-    }),
-  ].filter(Boolean);
+  const head = findHeadInnerHtml(markup);
+  const headHasMeta = head.includes("<meta") || head.includes("<META") || /<meta\b/i.test(head);
+  const hasNamedMeta = headHasMeta
+    ? (name: string) => new RegExp(`<meta\\b[^>]*\\bname=["']?${name}(?=["'\\s/>])`, "i").test(head)
+    : () => false;
+  const tags: string[] = [];
+  if (!headHasMeta || !/<meta\b[^>]*\bcharset\s*=/i.test(head)) {
+    tags.push('<meta charset="utf-8">');
+  }
+  if (viewport) {
+    for (const entry of parseViewportMetaTags(viewport)) {
+      if (!entry.name || !hasNamedMeta(entry.name)) {
+        tags.push(entry.tag);
+      }
+    }
+  }
   if (tags.length === 0) return markup;
-  return markup.replace(/<head\b[^>]*>/i, (open) => `${open}${tags.join("")}`);
+  const tagString = tags.join("");
+  const openStart = markup.indexOf("<head");
+  if (openStart !== -1) {
+    const ch = markup.charCodeAt(openStart + 5);
+    if (ch === 62 || ch === 32 || ch === 9 || ch === 10 || ch === 13) {
+      const openEnd = markup.indexOf(">", openStart + 5);
+      if (openEnd !== -1) {
+        return markup.slice(0, openEnd + 1) + tagString + markup.slice(openEnd + 1);
+      }
+    }
+  }
+  return markup.replace(/<head\b[^>]*>/i, (open) => `${open}${tagString}`);
 }
 
 /**

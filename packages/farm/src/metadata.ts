@@ -134,10 +134,18 @@ const VIEWPORT_CONTENT_KEYS = [
  * carry FARM_METADATA_ATTRIBUTE, so client navigation replaces them but never a viewport tag the
  * app wrote into its own document.
  */
+const DEFAULT_VIEWPORT_HEAD = `<meta name="viewport" content="width=device-width, initial-scale=1" ${FARM_METADATA_ATTRIBUTE}>`;
+
 export function renderViewportHead(viewport: unknown): string {
+  if (viewport === undefined || viewport === null) {
+    return DEFAULT_VIEWPORT_HEAD;
+  }
   const marker = ` ${FARM_METADATA_ATTRIBUTE}`;
   if (typeof viewport === "string") {
     return `<meta name="viewport" content="${escapeAttribute(viewport)}"${marker}>`;
+  }
+  if (isRecord(viewport) && Object.keys(viewport).length === 0) {
+    return DEFAULT_VIEWPORT_HEAD;
   }
   const resolved: Record<string, unknown> = {
     ...DEFAULT_VIEWPORT,
