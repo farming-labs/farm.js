@@ -315,6 +315,7 @@ import {
   precompileFarmMarkdownPages,
   type FarmMarkdownPrecompile,
 } from "../build/markdown-precompile";
+import { resolveFarmImageConfig, type ResolvedFarmImageConfig } from "../image-config";
 import { resolveFarmImageServerRuntime, SHARP_INSTALL_HINT } from "../image-runtime";
 import { VERCEL_OG_INSTALL_HINT } from "../optional-peer";
 import { mergeFarmFontCss } from "../font-vite";
@@ -1198,7 +1199,62 @@ export default new WebAssembly.Module(bytes);
   };
 }
 
-function collectSSRExternalPackages(ssrBundle: OutputBundle): Set<string> {
+const DEFAULT_AUTO_IMAGE_CONFIG = resolveFarmImageConfig(undefined);
+const FARM_IMAGE_ENTRY_MODULE_PATTERN =
+  /(?:^|[\\/])(?:@farm\.js[\\/]core[\\/](?:dist|src)|packages[\\/]farm[\\/](?:dist|src))[\\/]image(?:\.(?:m?js|cjs|tsx?))?$/;
+const FARM_CORE_INTERNAL_MODULE_PATTERN =
+  /(?:^|[\\/])(?:@farm\.js[\\/]core[\\/](?:dist|src)|packages[\\/]farm[\\/](?:dist|src))[\\/]/;
+const FARM_LAZY_IMAGE_SHARP_MODULE_PATTERN =
+  /(?:^|[\\/])(?:@farm\.js[\\/]core[\\/](?:dist|src)|packages[\\/]farm[\\/](?:dist|src))[\\/](?:image[\\/]sharp|image-sharp)(?:\.(?:m?js|cjs|tsx?))?$/;
+const FARM_IMAGE_ATTRIBUTES_MARKER =
+  "Farm Image requires width and height unless src is a static import or fill is enabled";
+
+function hasExplicitFarmImageConfig(images: ResolvedFarmImageConfig): boolean {
+  return (
+    images.provider === "node" ||
+    images.provider === "cloudflare" ||
+    !isDeepStrictEqual(images, DEFAULT_AUTO_IMAGE_CONFIG)
+  );
+}
+
+function bundleUsesFarmImage(
+  bundle: OutputBundle | Rollup.RollupOutput | Rollup.RollupOutput[] | null | undefined,
+): boolean {
+  if (!bundle) return false;
+  const entries = Array.isArray(bundle)
+    ? bundle.flatMap((entry) => entry.output)
+    : "output" in bundle && Array.isArray(bundle.output)
+      ? bundle.output
+      : Object.values(bundle as OutputBundle);
+  for (const output of entries) {
+    if (output.type !== "chunk") continue;
+    for (const moduleId of Object.keys(output.modules)) {
+      const cleanId = moduleId.split("?", 1)[0]!;
+      if (FARM_IMAGE_ENTRY_MODULE_PATTERN.test(cleanId)) return true;
+    }
+    if (typeof output.code === "string" && output.code.includes(FARM_IMAGE_ATTRIBUTES_MARKER)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isFarmLazyImageOnlyChunk(chunk: { modules: Record<string, unknown> }): boolean {
+  const moduleIds = Object.keys(chunk.modules);
+  if (moduleIds.length === 0) return false;
+  let hasLazySharpModule = false;
+  for (const id of moduleIds) {
+    const cleanId = id.split("?", 1)[0]!;
+    if (!FARM_CORE_INTERNAL_MODULE_PATTERN.test(cleanId)) return false;
+    if (FARM_LAZY_IMAGE_SHARP_MODULE_PATTERN.test(cleanId)) hasLazySharpModule = true;
+  }
+  return hasLazySharpModule;
+}
+
+function collectSSRExternalPackages(
+  ssrBundle: OutputBundle,
+  options?: { ignoreLazyImageSharp?: boolean },
+): Set<string> {
   const emittedFiles = new Set(
     Object.keys(ssrBundle).map((fileName) => fileName.replace(/^\.\//, "")),
   );
@@ -1206,8 +1262,11 @@ function collectSSRExternalPackages(ssrBundle: OutputBundle): Set<string> {
 
   for (const [fileName, output] of Object.entries(ssrBundle)) {
     if (output.type !== "chunk") continue;
+    const skipLazySharp =
+      options?.ignoreLazyImageSharp === true && isFarmLazyImageOnlyChunk(output);
 
     for (const importId of [...output.imports, ...output.dynamicImports]) {
+      if (skipLazySharp && importId === "sharp") continue;
       const normalizedImportId = importId.replace(/\\/g, "/");
       const normalizedId = normalizedImportId.replace(/^\.\//, "");
       const resolvedRelativeId =
@@ -1888,7 +1947,7 @@ export async function buildUniversal(
       // only; one sequential retry stays as a safety net for an invalid result.
       logger.warn("Client bundle was incomplete; retrying after the SSR build...");
       try {
-        await buildClient(
+        const retriedClient = await buildClient(
           productionVite,
           config,
           root,
@@ -1904,6 +1963,7 @@ export async function buildUniversal(
           mobileClient,
           sourceSnapshot,
         );
+        clientBuildResult = { status: "fulfilled", value: retriedClient };
       } catch (retryError) {
         if (!(retryError instanceof IncompleteClientBuildOutputError)) throw retryError;
 
@@ -1921,6 +1981,9 @@ export async function buildUniversal(
     sourceSnapshot?.clear();
     const ssrResult = ssrBuildResult.value;
     const routeRuntimeManifest = routeRuntimeManifestResult.value;
+    const usesFarmImage =
+      Boolean(clientBuildResult.status === "fulfilled" && clientBuildResult.value?.usesFarmImage) ||
+      bundleUsesFarmImage(ssrResult.bundle);
 
     const runtimeValidation = validateFarmRouteRuntimeDeployment(routeRuntimeManifest, preset);
     for (const warning of runtimeValidation.warnings) {
@@ -1961,6 +2024,7 @@ export async function buildUniversal(
       nitroBuilderResultPromise,
       lifecyclePluginManager,
       markdownPrecompile?.pages,
+      usesFarmImage,
     );
 
     const runtimeManifestPath = await writeFarmRouteRuntimeManifest(
@@ -2639,6 +2703,7 @@ async function buildClient(
   // The web client, then (for an app with a `mobile` block) the mobile client: the same entry
   // and graph with `platform()` as "mobile" and the shell's navigation delegate, written next to
   // the web client. Shared chunks get the same content-hashed name and are written once.
+  let clientUsesFarmImage = false;
   const buildTarget = async (platform: "web" | "mobile") => {
     // Generate client hydration entry code
     // Keep generated entries under the project so bare imports resolve through the
@@ -2986,9 +3051,12 @@ async function buildClient(
       };
       // The app's `vite` block applies to production as it does in development, including
       // its client output options (chunking) under the file names Farm owns.
-      await viteBuild(
+      const clientBuildOutput = await viteBuild(
         mergeFarmProductionViteConfig(clientViteConfig, config.vite, { clientOutput: true }),
       );
+      if (bundleUsesFarmImage(clientBuildOutput as Rollup.RollupOutput | Rollup.RollupOutput[])) {
+        clientUsesFarmImage = true;
+      }
       if (platform === "mobile") {
         // Documents keep the web stylesheet: CSS does not depend on platform().
         await fs.rm(path.join(outputDir, `${entryName}.css`), { force: true });
@@ -3012,6 +3080,7 @@ async function buildClient(
   };
   await buildTarget("web");
   if (mobile) await buildTarget("mobile");
+  return { usesFarmImage: clientUsesFarmImage };
 }
 
 /**
@@ -9190,13 +9259,10 @@ ${nativeServerFns.flatMap((module, index) => module.exports.map((entry) => `  ${
 `;
   const imageRuntime = resolveFarmImageServerRuntime(config.images, preset);
   const imageRuntimeImport =
-    imageRuntime === "none"
-      ? ""
-      : `import { _withFarmImageSourceClientAddress, createCloudflareImageTransformer, createFarmImageHandler } from "@farm.js/core/image/server";`;
-  const imageNodeRuntimeImport =
-    imageRuntime === "node"
-      ? `import { createNodeImageFetcher, createNodeImageUrlValidator, createSharpImageTransformer } from "@farm.js/core/image/sharp";`
+    imageRuntime === "cloudflare"
+      ? `import { _withFarmImageSourceClientAddress, createCloudflareImageTransformer, createFarmImageHandler } from "@farm.js/core/image/server";`
       : "";
+  const imageNodeRuntimeImport = "";
   const apiHandlerCode =
     apiRoutes.length > 0
       ? `
@@ -9614,6 +9680,12 @@ const farmPluginRuntimeKeepsResponsesPrivate = farmPluginRuntime
 const hasFarmPluginHTMLTransforms = configuredPlugins.some(
   (plugin) => plugin.render?.html || plugin.afterRender || plugin.transformHTML,
 );
+let farmImageEnabled = ${imageRuntime === "node" ? "true" : "false"};
+let farmImageHandlerPromise = null;
+let applyFarmImageSourceClientAddress = null;
+export function disableFarmImageHandler() {
+  farmImageEnabled = false;
+}
 const farmImageHandler = ${
     imageRuntime === "none"
       ? "null"
@@ -9622,12 +9694,24 @@ const farmImageHandler = ${
   transform: createCloudflareImageTransformer(),
   onError(error) { console.error("[Farm Image]", error); },
 })`
-        : `createFarmImageHandler(${JSON.stringify(config.images)}, {
-  transform: createSharpImageTransformer(),
-  fetchRemote: createNodeImageFetcher(${JSON.stringify(config.images)}),
-  validateRemoteUrl: createNodeImageUrlValidator(${JSON.stringify(config.images)}),
-  onError(error) { console.error("[Farm Image]", error); },
-})`
+        : `(request, options) => {
+  if (!farmImageEnabled) return null;
+  if (!farmImageHandlerPromise) {
+    farmImageHandlerPromise = Promise.all([
+      import("@farm.js/core/image/server"),
+      import("@farm.js/core/image/sharp"),
+    ]).then(([serverMod, sharpMod]) => {
+      applyFarmImageSourceClientAddress = serverMod._withFarmImageSourceClientAddress;
+      return serverMod.createFarmImageHandler(${JSON.stringify(config.images)}, {
+        transform: sharpMod.createSharpImageTransformer(),
+        fetchRemote: sharpMod.createNodeImageFetcher(${JSON.stringify(config.images)}),
+        validateRemoteUrl: sharpMod.createNodeImageUrlValidator(${JSON.stringify(config.images)}),
+        onError(error) { console.error("[Farm Image]", error); },
+      });
+    });
+  }
+  return farmImageHandlerPromise.then((handler) => handler(request, options));
+}`
   };
 const farmMarkdownConfig = ${JSON.stringify(config.md)};${
     config.md?.enabled || hasMarkdownPages
@@ -14701,9 +14785,13 @@ function createFarmRuntimeHookErrorResponse(request, error) {
 export async function fetch(request, context) {${
     imageRuntime === "none"
       ? ""
-      : `
+      : imageRuntime === "cloudflare"
+        ? `
   // The image optimizer's fetch of a local source is not a loopback visitor.
   context = _withFarmImageSourceClientAddress(request, context);`
+        : `
+  // The image optimizer's fetch of a local source is not a loopback visitor.
+  if (applyFarmImageSourceClientAddress) context = applyFarmImageSourceClientAddress(request, context);`
   }
   ${config.agent?.noindexPreviews ? "const response = await" : "return"} _runWithAPIRequestRuntime({
     basePath: farmLocalAPIBasePath,
@@ -15482,6 +15570,7 @@ async function buildNitroUniversal(
   nitroBuilderResultPromise: Promise<PromiseSettledResult<FarmNitroBuilder>>,
   pluginManager?: PluginManager,
   markdownPrecompiledPages?: Promise<Map<string, string>>,
+  usesFarmImage = false,
 ) {
   // Nitro is only needed while producing the deployment artifact. Keeping the
   // import lazy prevents this build-only dependency from leaking into an
@@ -15501,10 +15590,15 @@ async function buildNitroUniversal(
     : path.join(outputDir, "server");
   const ssrOutputDir = path.join(root, distDir, "ssr");
   const imageRuntime = resolveFarmImageServerRuntime(config.images, preset);
+  const needsSharpRuntime =
+    imageRuntime === "node" &&
+    (hasExplicitFarmImageConfig(config.images) || usesFarmImage || bundleUsesFarmImage(ssrBundle));
   const hasGeneratedMetadataImages = Array.from(routeManager.getMetadataImages().values()).some(
     (image) => image.sourceType === "module",
   );
-  const ssrExternalPackages = collectSSRExternalPackages(ssrBundle);
+  const ssrExternalPackages = collectSSRExternalPackages(ssrBundle, {
+    ignoreLazyImageSharp: imageRuntime === "node" && !needsSharpRuntime,
+  });
   const useExternalMetadataImageRuntime = shouldUseExternalMetadataImageRuntime(
     preset,
     hasGeneratedMetadataImages || ssrExternalPackages.has("@vercel/og"),
@@ -15513,7 +15607,7 @@ async function buildNitroUniversal(
     (useExternalMetadataImageRuntime && id === "@vercel/og") ||
     (isNitroRollupExternal(id) && !(isCloudflareWorker && NITRO_REACT_RUNTIME_MODULES.has(id)));
   const copiedRuntimePackages = new Set([
-    ...(imageRuntime === "node" ? ["sharp"] : []),
+    ...(needsSharpRuntime ? ["sharp"] : []),
     ...(useExternalMetadataImageRuntime ? ["@vercel/og"] : []),
   ]);
   // Nitro normally rebundles the Vite SSR graph so its bare dependencies are
@@ -15865,7 +15959,9 @@ async function buildNitroUniversal(
 // This file adapts Farm's Web fetch handler to Nitro's event handler contract.
 
 import { useNitroHooks } from '#nitro/runtime/app'
-import handler, { farmPrepareNativeRoutes, farmProductionLifecycle, createFarmNodeRequestAbortSignal${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
+import handler, { farmPrepareNativeRoutes, farmProductionLifecycle, createFarmNodeRequestAbortSignal${imageRuntime === "node" && !needsSharpRuntime ? ", disableFarmImageHandler" : ""}${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
+    imageRuntime === "node" && !needsSharpRuntime ? "\ndisableFarmImageHandler()" : ""
+  }${
     nodeAdapterModule
       ? `
 import { FastResponse } from ${JSON.stringify(nodeAdapterModule)}
@@ -16821,10 +16917,9 @@ function toFarmNodeResponse(request, response) {
       staticPageBypasses,
     );
   }
-  const sharpRuntimeStagePromise =
-    imageRuntime === "node"
-      ? stageSharpRuntime(config, root, distDir, fs, preset)
-      : Promise.resolve<StagedSharpRuntime | null>(null);
+  const sharpRuntimeStagePromise = needsSharpRuntime
+    ? stageSharpRuntime(config, root, distDir, fs, preset)
+    : Promise.resolve<StagedSharpRuntime | null>(null);
   // Minifying the prebuilt SSR bundle does not depend on Nitro's output, so do it
   // alongside the Nitro build; the files are written once Nitro has finished
   // preparing the server directory.
@@ -16858,7 +16953,7 @@ function toFarmNodeResponse(request, response) {
   }
   const stagedSharpRuntime =
     sharpRuntimeStageResult.value ??
-    (imageRuntime === "node" ? await stageSharpRuntime(config, root, distDir, fs, preset) : null);
+    (needsSharpRuntime ? await stageSharpRuntime(config, root, distDir, fs, preset) : null);
 
   const runtimeCopyPromise = (async () => {
     if (stagedSharpRuntime) {

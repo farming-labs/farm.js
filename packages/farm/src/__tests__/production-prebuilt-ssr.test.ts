@@ -7490,6 +7490,50 @@ export default function Page() {
     }
   }, 120_000);
 
+  it("omits Sharp runtime and reuses prebuilt SSR when no Image optimization is used", async () => {
+    const root = await createProductionFixture();
+    try {
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          generateBuildId: () => "prebuilt-ssr-no-sharp-test",
+        },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+
+      const serverDir = path.join(root, ".farm", ".output", "server");
+      const serverPackage = JSON.parse(
+        await fs.readFile(path.join(serverDir, "package.json"), "utf8"),
+      ) as { dependencies?: Record<string, string> };
+      expect(serverPackage.dependencies?.sharp).toBeUndefined();
+      await expect(
+        fs.access(path.join(serverDir, "node_modules", "sharp", "package.json")),
+      ).rejects.toThrow();
+      await expect(
+        fs.access(path.join(serverDir, "farm-ssr", "_virtual_farm-ssr-entry.js")),
+      ).resolves.toBeUndefined();
+
+      await runProductionRequest(
+        serverDir,
+        async (response) => {
+          expect(response.status).toBe(200);
+        },
+        "/",
+      );
+      await runProductionRequest(
+        serverDir,
+        async (response) => {
+          expect(response.status).toBe(404);
+        },
+        "/_farm/image?url=/logo.png&w=64&q=75",
+      );
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("retains Nitro's bundle path when a build plugin customizes Rollup", async () => {
     const root = await createProductionFixture();
     let configureCalls = 0;
