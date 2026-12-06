@@ -8148,6 +8148,7 @@ export function generatePreloadResponseRuntimeSource(): string {
 // the same stream through and keep the entry; anything that changes the body
 // (plugins, CSP nonces, clone/tee) creates a new stream and falls back to
 // reading it, so a changed body is never paired with a stale string.
+const farmOwnedResponses = (globalThis[Symbol.for("farm.ownedResponses")] ??= new WeakSet());
 const farmBufferedHtml = new WeakMap();
 
 // A Response Farm creates for this request. Later header steps edit it in place
@@ -8155,7 +8156,7 @@ const farmBufferedHtml = new WeakMap();
 // as core's owned-response.ts (RFC 0002).
 function farmOwnedResponse(body, init) {
   const response = new Response(body, init);
-  (globalThis[Symbol.for("farm.ownedResponses")] ??= new WeakSet()).add(response);
+  farmOwnedResponses.add(response);
   return response;
 }
 
@@ -8171,6 +8172,10 @@ function useFarmNodePageResponse(ResponseClass) {
 // its body always comes from this string, and looking it up never creates the
 // Web body the way reading response.body would.
 const farmLazyBufferedHtml = new WeakMap();
+
+// Complete HTML documents proved preload-free at creation time when no Link
+// header was configured, letting applyFarmPreloadBudget skip header parsing.
+const farmNoPreloadResponses = new WeakSet();
 
 // Only the response built from a stored shell can reuse its preload scan and
 // compressed bytes. Replacing the body creates a new response.
@@ -8195,13 +8200,13 @@ function farmOwnedHtmlResponse(html, init) {
     return rememberFarmBufferedHtml(farmOwnedResponse(html, init), html);
   }
   const response = new FarmNodePageResponse(html, init);
-  (globalThis[Symbol.for("farm.ownedResponses")] ??= new WeakSet()).add(response);
+  farmOwnedResponses.add(response);
   farmLazyBufferedHtml.set(response, html);
   return response;
 }
 
 function isFarmOwnedResponseForPreload(response) {
-  return (globalThis[Symbol.for("farm.ownedResponses")] ??= new WeakSet()).has(response);
+  return farmOwnedResponses.has(response);
 }
 
 // Header-only rebuild: in place for an owned response, otherwise a copy Farm owns.
@@ -8245,6 +8250,7 @@ function getFarmBufferedPreloadMarker(html) {
 }
 
 async function applyFarmPreloadBudget(response, pathname, request) {
+  if (farmNoPreloadResponses.has(response)) return response;
   let headers = response.headers;
   const linkHeader = headers.get("Link") || "";
   const isHtml = headers.get("Content-Type")?.toLowerCase().includes("text/html");
@@ -9035,6 +9041,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   _withFarmTrustedProxyOrigin,
   fetchFarmExternalRewrite,
   runWithFarmRequestSpan,
+  hasActiveFarmEvents,
   createFarmSearchParams,
   searchParamsToObject,
   setFarmBasePath,
@@ -10171,34 +10178,64 @@ function serializeFarmInlineValue(value) {
     .replace(/\\u2029/g, "\\\\u2029");
 }
 
+const farmBootRoutesJsonCache = new Map();
+let farmCachedSerializedDeploymentId;
+const farmStaticIntegrationManifestJson = ${hasRuntimeIntegrationConfig ? "null" : '"{}"'};
+let farmCachedRawHydrationScript;
+
+function serializePlainEmptyOrValue(value, emptyFallback) {
+  if (!value) return emptyFallback;
+  if (Array.isArray(value)) return value.length === 0 ? "[]" : serializeFarmInlineValue(value);
+  if (typeof value === "object") {
+    for (const _ in value) return serializeFarmInlineValue(value);
+    return "{}";
+  }
+  return serializeFarmInlineValue(value);
+}
+
 // \`statusDocument\`: the not-found or error page, which renders without the route's layout
 // boundaries and page segment. It names no route for its URL, so the client hydrates none over it
 // (development writes no hydration flags for it either); its links still navigate.
 function renderFarmClientBootstrapScript(canonicalPath, selectedRouteSlots, pageProps, routePathname, statusDocument) {
-  const integrationManifest = ${
-    hasRuntimeIntegrationConfig ? "getRegisteredIntegrationAPIManifest()" : "{}"
-  };
-  const serializedRouteSlots = serializeFarmInlineValue(selectedRouteSlots || []);
-  const serializedPageProps = serializeFarmInlineValue(pageProps || {});
+  const integrationManifestJson = farmStaticIntegrationManifestJson ??
+    serializeFarmInlineValue(${hasRuntimeIntegrationConfig ? "getRegisteredIntegrationAPIManifest()" : "{}"});
+  const serializedRouteSlots = serializePlainEmptyOrValue(selectedRouteSlots, "[]");
+  const serializedPageProps = serializePlainEmptyOrValue(pageProps, "{}");
+  const serializedDeploymentId =
+    farmCachedSerializedDeploymentId ?? (farmCachedSerializedDeploymentId = serializeFarmInlineValue(farmDeploymentId));
   let source = 'window.__FARM_PROPS__=' + serializedPageProps +
     ';window.__FARM_INTEGRATION_API_MANIFEST__=' +
-    serializeFarmInlineValue(integrationManifest) +
+    integrationManifestJson +
     ';window.__FARM_ROUTE_SLOTS__=' + serializedRouteSlots +
-    ';window.__FARM_DEPLOYMENT_ID__=' + serializeFarmInlineValue(farmDeploymentId) + ';'${
+    ';window.__FARM_DEPLOYMENT_ID__=' + serializedDeploymentId + ';'${
       searchPreserveRoutesSource
         ? ` +
     'window[Symbol.for("farm.searchPreserveRoutes")]=' + serializeFarmInlineValue(farmSearchPreserveRoutes) + ';'`
         : ""
     };
   // The client boots at the canonical path when the script below moves it there.
-  const bootRoutes = statusDocument
-    ? typeof routePathname === "string" ? getFarmClientStatusBootRoutes(routePathname) : undefined
-    : getFarmClientBootRoutes(
+  const bootCacheKey = statusDocument
+    ? (typeof routePathname === "string" ? "s:" + routePathname : "")
+    : "p:" + (
         typeof canonicalPath === "string" && canonicalPath.startsWith("/")
           ? getFarmRoutePathname(canonicalPath.split(/[?#]/)[0])
           : routePathname
       );
-  if (bootRoutes) source += 'window.__FARM_CLIENT_ROUTES__=' + serializeFarmInlineValue(bootRoutes) + ';';
+  let serializedBootRoutes = bootCacheKey ? farmBootRoutesJsonCache.get(bootCacheKey) : undefined;
+  if (serializedBootRoutes === undefined) {
+    const bootRoutes = statusDocument
+      ? typeof routePathname === "string" ? getFarmClientStatusBootRoutes(routePathname) : undefined
+      : getFarmClientBootRoutes(
+          typeof canonicalPath === "string" && canonicalPath.startsWith("/")
+            ? getFarmRoutePathname(canonicalPath.split(/[?#]/)[0])
+            : routePathname
+        );
+    serializedBootRoutes = bootRoutes ? 'window.__FARM_CLIENT_ROUTES__=' + serializeFarmInlineValue(bootRoutes) + ';' : "";
+    if (bootCacheKey && farmBootRoutesJsonCache.size < 512) {
+      farmBootRoutesJsonCache.set(bootCacheKey, serializedBootRoutes);
+    }
+  }
+  if (serializedBootRoutes) source += serializedBootRoutes;
   if (typeof canonicalPath === "string" && canonicalPath.startsWith("/")) {
     const serializedPath = serializeFarmInlineValue(canonicalPath);
     source += 'if(location.pathname+location.search!==' + serializedPath + '){' +
@@ -10222,9 +10259,11 @@ function renderFarmDeferredDataScript(records) {
 }
 
 function renderFarmRendererHydrationScript() {
-  return typeof ReactDOMServer.generateHydrationScript === "function"
-    ? stampFarmCspNonce(ReactDOMServer.generateHydrationScript())
-    : "";
+  if (typeof ReactDOMServer.generateHydrationScript !== "function") return "";
+  if (farmCachedRawHydrationScript === undefined) {
+    farmCachedRawHydrationScript = ReactDOMServer.generateHydrationScript();
+  }
+  return stampFarmCspNonce(farmCachedRawHydrationScript);
 }
 
 function renderFarmClientEntryScript(early) {
@@ -10863,8 +10902,16 @@ function peelFarmDocumentPrefix(markup) {
   let hoisted = "";
   const wrapper = /^<div\\b[^>]*style=["']display\\s*:\\s*contents;?\\s*["'][^>]*>/i;
   const hoistable = /${HOISTED_HEAD_ELEMENT.source}/i;
-  let match;
-  while ((match = wrapper.exec(inner) || hoistable.exec(inner))) {
+  while (inner.length > 0) {
+    if (
+      inner.startsWith("<html") ||
+      inner.startsWith("<!DOCTYPE") ||
+      inner.startsWith("<!doctype")
+    ) {
+      break;
+    }
+    const match = wrapper.exec(inner) || hoistable.exec(inner);
+    if (!match) break;
     if (!/^<div/i.test(match[0])) hoisted += match[0];
     inner = inner.slice(match[0].length).replace(/^\\s+/, "");
   }
@@ -10931,18 +10978,21 @@ function takeFarmRenderedHead(rendered) {
 }
 
 function extractFarmFullDocument(markup) {
-  if (!opensFarmFullDocument(markup)) return null;
-  const hoisted = peelFarmDocumentPrefix(markup).hoisted;
-  const start = markup.search(/<!doctype|<html[\\s>]/i);
-  const lower = markup.toLowerCase();
-  let closeIndex = lower.lastIndexOf("</html>");
-  // Case conversion can expand Unicode. Recover original offsets only then;
-  // ordinary documents retain the existing closing-tag search.
-  if (lower.length !== markup.length) {
-    closeIndex = -1;
-    const closing = /<\\/html>/gi;
-    let match;
-    while ((match = closing.exec(markup))) closeIndex = match.index;
+  const peeled = peelFarmDocumentPrefix(markup);
+  const inner = peeled.inner;
+  if (!/^<!doctype/i.test(inner) && !/^<html[\\s>]/i.test(inner)) return null;
+  const hoisted = peeled.hoisted;
+  const start = markup.length - inner.length;
+  let closeIndex = markup.endsWith("</html>") ? markup.length - 7 : -1;
+  if (closeIndex === -1) {
+    const lower = markup.toLowerCase();
+    closeIndex = lower.lastIndexOf("</html>");
+    if (lower.length !== markup.length) {
+      closeIndex = -1;
+      const closing = /<\\/html>/gi;
+      let match;
+      while ((match = closing.exec(markup))) closeIndex = match.index;
+    }
   }
   if (start < 0 || closeIndex < 0) return null;
   const closeEnd = closeIndex + "</html>".length;
@@ -10964,6 +11014,11 @@ function extractFarmFullDocument(markup) {
 }
 
 function ensureFarmDocumentHead(markup) {
+  const headOpenIdx = markup.indexOf("<head");
+  if (headOpenIdx !== -1) {
+    const ch = markup.charCodeAt(headOpenIdx + 5);
+    if (ch === 62 || ch === 32 || ch === 9 || ch === 10 || ch === 13) return markup;
+  }
   if (/<head[\\s>]/i.test(markup)) return markup;
   return markup.replace(/<html([^>]*)>/i, function(_match, attributes) {
     return "<html" + attributes + "><head></head>";
@@ -10972,6 +11027,37 @@ function ensureFarmDocumentHead(markup) {
 
 function ensureFarmDocumentRoot(markup) {
   // Only a #root that opens the body is the container; page content can have id="root" too.
+  let bodyTagEnd = -1;
+  const bodyIdx = markup.indexOf("<body");
+  if (bodyIdx !== -1) {
+    const ch = markup.charCodeAt(bodyIdx + 5);
+    if (ch === 62 || ch === 32 || ch === 9 || ch === 10 || ch === 13) {
+      bodyTagEnd = markup.indexOf(">", bodyIdx + 5);
+    }
+  }
+  if (bodyTagEnd === -1) {
+    const bodyMatch = /<body\\b[^>]*>/i.exec(markup);
+    if (bodyMatch) bodyTagEnd = bodyMatch.index + bodyMatch[0].length - 1;
+  }
+  if (bodyTagEnd !== -1) {
+    const preview = markup.slice(bodyTagEnd + 1, bodyTagEnd + 256);
+    if (/^\\s*<div\\b[^>]*\\sid=["']root["']/i.test(preview)) return markup;
+    const isInBodyRoot =
+      /^\\s*<div\\b/.test(preview) &&
+      preview.indexOf(">") === -1 &&
+      /<body\\b[^>]*>\\s*<div\\b[^>]*\\sid=["']root["']/i.test(markup);
+    if (isInBodyRoot) return markup;
+    const bodyCloseIdx = markup.lastIndexOf("</body>");
+    if (bodyCloseIdx > bodyTagEnd) {
+      return (
+        markup.slice(0, bodyTagEnd + 1) +
+        '<div id="root">' +
+        markup.slice(bodyTagEnd + 1, bodyCloseIdx) +
+        "</div>" +
+        markup.slice(bodyCloseIdx)
+      );
+    }
+  }
   if (/<body\\b[^>]*>\\s*<div\\b[^>]*\\sid=["']root["']/i.test(markup)) return markup;
   return markup
     .replace(/<body\\b([^>]*)>/i, function(_match, attributes) {
@@ -10981,11 +11067,20 @@ function ensureFarmDocumentRoot(markup) {
 }
 
 function hasFarmDocumentIcon(markup) {
-  return /<link\\b[^>]*\\brel=["']?(?:shortcut )?icon\\b/i.test(markup);
+  const headEnd = markup.indexOf("</head>");
+  const scope = headEnd !== -1 ? markup.slice(0, headEnd) : markup;
+  if (scope.indexOf("icon") === -1 && scope.indexOf("ICON") === -1 && !/icon/i.test(scope)) {
+    return false;
+  }
+  return /<link\\b[^>]*\\brel=["']?(?:shortcut )?icon\\b/i.test(scope);
 }
 
 function addFarmFallbackIcon(markup, hasFavicon) {
   if (hasFavicon || hasFarmDocumentIcon(markup)) return markup;
+  const headEnd = markup.indexOf("</head>");
+  if (headEnd !== -1) {
+    return markup.slice(0, headEnd) + '  <link rel="icon" href="data:,">\\n' + markup.slice(headEnd);
+  }
   return markup.replace(/<\\/head>/i, function() { return '  <link rel="icon" href="data:,">\\n</head>'; });
 }
 
@@ -11114,8 +11209,12 @@ function collectFarmClientDocumentModules(markup, pageModule, listed) {
       indexes.push(index);
     }
   };
-  for (const moduleId of [].concat(pageModule)) add(moduleId);
-  if (typeof markup === "string") {
+  if (Array.isArray(pageModule)) {
+    for (let i = 0; i < pageModule.length; i++) add(pageModule[i]);
+  } else if (pageModule) {
+    add(pageModule);
+  }
+  if (typeof markup === "string" && (markup.includes('<f-island src="') || markup.includes('"r":"/'))) {
     for (const match of markup.matchAll(FARM_CLIENT_MODULE_REFERENCE_PATTERN)) {
       if (match[1] && FARM_DEFERRED_ISLAND_STRATEGY.test(match[2])) continue;
       add(match[1] || match[3]);
@@ -11141,6 +11240,13 @@ function collectFarmClientServerTreeModules(markup, listed) {
   return trees.filter((index) => !listed.has(index) && listed.add(index));
 }
 
+const farmStaticPreloadBaseCache = [
+  farmClientEntryPreloadTags + farmClientRendererPreloadTags,
+  farmClientEntryPreloadTags,
+  farmClientEntryPreloadTags + farmClientRendererPreloadTags + farmClientRootPreloadTags,
+  farmClientEntryPreloadTags,
+];
+
 // The modulepreload links for a document: the entry's static imports and, unless it answers a
 // client navigation, the renderer and, when a page or layout root hydrates in it (\`hydratesRoot\`),
 // the code that renders it; then the modules its hydrating page and its markup load.
@@ -11149,14 +11255,27 @@ function renderFarmClientModulePreloads(markup, pageModule, navigation, hydrates
   // response filter manages nonces on script elements only, so CSP nonce mode
   // keeps the documents it had.
   if (!farmClientModulePreloads || (farmSecurityConfig.csp && farmSecurityConfig.csp.nonce)) return "";
+  const hasPageModules = Array.isArray(pageModule) ? pageModule.length > 0 : Boolean(pageModule);
+  const hasMarkupRefs =
+    typeof markup === "string" &&
+    (markup.includes('<f-island src="') ||
+      markup.includes('"r":"/') ||
+      (farmClientModulePreloads.actions && FARM_ACTION_REFERENCE_PATTERN.test(markup)) ||
+      (farmClientModulePreloads.serverTrees && FARM_SERVER_TREE_PATTERN.test(markup)));
+  const baseTags = farmStaticPreloadBaseCache[(hydratesRoot ? 2 : 0) + (navigation ? 1 : 0)];
+  if (!hasPageModules && !hasMarkupRefs) return baseTags;
   const listed = new Set();
-  return farmClientEntryPreloadTags + (navigation ? "" : farmClientRendererPreloadTags) +
-    (hydratesRoot && !navigation ? farmClientRootPreloadTags : "") +
-    collectFarmClientDocumentModules(markup, pageModule, listed)
-      .concat(collectFarmClientActionModules(markup, listed))
-      .concat(collectFarmClientServerTreeModules(markup, listed))
-      .map(renderFarmClientModulePreload)
-      .join("");
+  const extraIndexes = collectFarmClientDocumentModules(markup, pageModule, listed);
+  const actionIndexes = collectFarmClientActionModules(markup, listed);
+  const treeIndexes = collectFarmClientServerTreeModules(markup, listed);
+  if (extraIndexes.length === 0 && actionIndexes.length === 0 && treeIndexes.length === 0) {
+    return baseTags;
+  }
+  let extra = "";
+  for (let i = 0; i < extraIndexes.length; i++) extra += renderFarmClientModulePreload(extraIndexes[i]);
+  for (let i = 0; i < actionIndexes.length; i++) extra += renderFarmClientModulePreload(actionIndexes[i]);
+  for (let i = 0; i < treeIndexes.length; i++) extra += renderFarmClientModulePreload(treeIndexes[i]);
+  return baseTags + extra;
 }
 
 // What a boot document's runtime fetches as it starts, for the boot to request with it rather
@@ -12466,7 +12585,7 @@ async function handleFarmRequestInContext(
     adapterContext,
     requestUrl,
   );
-  if (farmCacheGuard.deploymentPage) {
+  if (farmCacheGuard.deploymentPage && !farmCacheGuard.deploymentHeaderWritten) {
     response = _withFarmResponseHeaders(response, (headers) =>
       headers.set(FARM_DEPLOYMENT_ID_HEADER, farmDeploymentId)
     );
@@ -13112,7 +13231,7 @@ ${
   }
 
   // Handle page routes (SSR)
-  emitFarmEvent({ type: "render.start", route: pathname, pathname });
+  if (hasActiveFarmEvents()) emitFarmEvent({ type: "render.start", route: pathname, pathname });
   const matchedRoute = matchPageRoute(routePathname);
   if (matchedRoute) {
     // A browser holding another deployment's page names it: a navigation fetch in its header, a
@@ -13176,7 +13295,7 @@ ${
       : matchedRoute`
         : "matchedRoute"
     };
-    emitFarmEvent({ type: "route.matched", pathname, route: route.pattern, params });
+    if (hasActiveFarmEvents()) emitFarmEvent({ type: "route.matched", pathname, route: route.pattern, params });
     // A shell started before the page reads its data: revalidatePath() during the render
     // leaves the stored shell stale (see FarmDataCache.startWriteAsync).
     let pprShellWrite = null;
@@ -13220,10 +13339,12 @@ ${
           ) + (farmKeptLayouts ? ":segment:" + farmKeptLayouts : "")
         : null;
       if (pprConfig.enabled && pprBypassReason) {
-        emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: pprBypassReason });
-        emitFarmEvent({ type: "cache.bypass", route: pathname, reason: pprBypassReason });
-        if (pprBypassReason === "refresh") {
-          emitFarmEvent({ type: "ppr.refresh.start", route: pathname });
+        if (hasActiveFarmEvents()) {
+          emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: pprBypassReason });
+          emitFarmEvent({ type: "cache.bypass", route: pathname, reason: pprBypassReason });
+          if (pprBypassReason === "refresh") {
+            emitFarmEvent({ type: "ppr.refresh.start", route: pathname });
+          }
         }
       }
       const cachedPPRShellEntry = pprCacheKey ? await getCachedPPRShell(pprCacheKey) : null;
@@ -13233,20 +13354,24 @@ ${
         // without them sees: this visitor's page renders on its own and is not stored.
         pprCanCache = false;
         pprCacheKey = null;
-        emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "cookie" });
-        emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "cookie" });
+        if (hasActiveFarmEvents()) {
+          emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "cookie" });
+          emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "cookie" });
+        }
       }
       if (pprCacheKey) {
         const cachedPPRShell = cachedPPRShellEntry?.html;
         if (cachedPPRShell) {
-          emitFarmEvent({ type: "ppr.shell.hit", route: pathname, key: pprCacheKey });
-          emitFarmEvent({
-            type: "render.complete",
-            route: pathname,
-            pathname,
-            status: 200,
-            durationMs: Date.now() - requestStartTime,
-          });
+          if (hasActiveFarmEvents()) {
+            emitFarmEvent({ type: "ppr.shell.hit", route: pathname, key: pprCacheKey });
+            emitFarmEvent({
+              type: "render.complete",
+              route: pathname,
+              pathname,
+              status: 200,
+              durationMs: Date.now() - requestStartTime,
+            });
+          }
           const response = rememberFarmBufferedHtml(applyProductionMiddlewareHeaders(farmOwnedHtmlResponse(cachedPPRShell, {
             status: 200,
             headers: {
@@ -13272,7 +13397,7 @@ ${
           farmResponseShells.set(response, cachedPPRShellEntry);
           return response;
         }
-        emitFarmEvent({ type: "ppr.shell.miss", route: pathname, key: pprCacheKey });
+        if (hasActiveFarmEvents()) emitFarmEvent({ type: "ppr.shell.miss", route: pathname, key: pprCacheKey });
         if (request.method.toUpperCase() !== "HEAD") {
           pprShellWrite = await pprShellCache.startWriteAsync({
             // revalidatePath() takes the route path ("/pricing"), as the docs show, while the
@@ -13763,71 +13888,113 @@ ${
         let shouldCachePPRShell = Boolean(pprCacheKey && !renderedPage.stream);
         if (!shouldCachePPRShell && pprCacheKey) {
           pprCanCache = false;
-          emitFarmEvent({
-            type: "ppr.shell.bypass",
-            route: pathname,
-            reason: "suspense-stream",
-          });
-          emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "suspense-stream" });
+          if (hasActiveFarmEvents()) {
+            emitFarmEvent({
+              type: "ppr.shell.bypass",
+              route: pathname,
+              reason: "suspense-stream",
+            });
+            emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "suspense-stream" });
+          }
         }
         
         // Collect static and generated metadata from layouts and page.
         // Later entries override earlier entries, matching the development renderer.
-        let mergedMetadata = {};
-        for (const layout of applicableLayouts) {
-          mergedMetadata = mergeMetadata(mergedMetadata, layout.module.metadata);
-          if (typeof layout.module.generateMetadata === "function") {
-            mergedMetadata = mergeMetadata(
-              mergedMetadata,
-              await layout.module.generateMetadata({ params: pageProps.params }),
-            );
-          }
-          mergedMetadata = await mergeModuleViewport(mergedMetadata, layout.module, {
-            params: pageProps.params,
-          });
-        }
-        mergedMetadata = mergeMetadata(mergedMetadata, pageMetadata);
-        if (!routeStateRejected && typeof route.module.generateMetadata === "function") {
-          mergedMetadata = mergeMetadata(
-            mergedMetadata,
-            await route.module.generateMetadata(pageProps),
+        const canCacheStaticRouteMetadata =
+          !routeStateRejected &&
+          applicableLayouts.length <= 8 &&
+          typeof route.module.generateMetadata !== "function" &&
+          typeof route.module.generateViewport !== "function" &&
+          applicableLayouts.every(
+            (layout) =>
+              typeof layout.module.generateMetadata !== "function" &&
+              typeof layout.module.generateViewport !== "function",
           );
-        }
-        mergedMetadata = await mergeModuleViewport(
-          mergedMetadata,
-          routeStateRejected ? { viewport: route.module.viewport } : route.module,
-          pageProps,
-        );
-
-        if (!mergedMetadata.manifest) {
-          const manifestMatch = getMatchingApplicationMetadataRoute(routePathname, "manifest");
-          if (manifestMatch) {
-            mergedMetadata.manifest = createApplicationMetadataHref(
-              manifestMatch,
-              farmLocaleResolution?.locale,
-            );
-          }
-        }
-
-        for (const kind of ["opengraph", "twitter"]) {
-          const imageMatch = getMatchingMetadataImage(routePathname, kind);
-          if (imageMatch) {
-            mergedMetadata = addMetadataImageReference(
+        let mergedMetadata =
+          canCacheStaticRouteMetadata && route.__farmStaticMergedMetadata;
+        let renderedMetadata =
+          canCacheStaticRouteMetadata &&
+          route.pattern === pathname &&
+          !farmLocaleResolution?.locale &&
+          route.__farmStaticRenderedMetadata;
+        if (!renderedMetadata) {
+          if (!mergedMetadata) {
+            mergedMetadata = {};
+            for (const layout of applicableLayouts) {
+              mergedMetadata = mergeMetadata(mergedMetadata, layout.module.metadata);
+              if (typeof layout.module.generateMetadata === "function") {
+                mergedMetadata = mergeMetadata(
+                  mergedMetadata,
+                  await layout.module.generateMetadata({ params: pageProps.params }),
+                );
+              }
+              mergedMetadata = await mergeModuleViewport(mergedMetadata, layout.module, {
+                params: pageProps.params,
+              });
+            }
+            mergedMetadata = mergeMetadata(mergedMetadata, pageMetadata);
+            if (!routeStateRejected && typeof route.module.generateMetadata === "function") {
+              mergedMetadata = mergeMetadata(
+                mergedMetadata,
+                await route.module.generateMetadata(pageProps),
+              );
+            }
+            mergedMetadata = await mergeModuleViewport(
               mergedMetadata,
-              createMetadataImageReference(imageMatch, farmLocaleResolution?.locale),
+              routeStateRejected ? { viewport: route.module.viewport } : route.module,
+              pageProps,
             );
+            if (canCacheStaticRouteMetadata) {
+              route.__farmStaticMergedMetadata = mergedMetadata;
+            }
           }
-        }
-        ${
-          config.md?.enabled
-            ? `
-        // Advertise the Markdown mirror in the head as well as the Link header,
-        // using the public path the .md request will be resolved against.
-        mergedMetadata = addMetadataMarkdownAlternate(
-          mergedMetadata,
-          getFarmMarkdownAlternatePath(farmMarkdownConfig, pathname, { routePathname: getFarmRoutePathname }),
-        );`
-            : ""
+
+          let hasDynamicHeadEntries = false;
+          if (!mergedMetadata.manifest) {
+            const manifestMatch = getMatchingApplicationMetadataRoute(routePathname, "manifest");
+            if (manifestMatch) {
+              hasDynamicHeadEntries = true;
+              mergedMetadata = {
+                ...mergedMetadata,
+                manifest: createApplicationMetadataHref(
+                  manifestMatch,
+                  farmLocaleResolution?.locale,
+                ),
+              };
+            }
+          }
+
+          for (const kind of ["opengraph", "twitter"]) {
+            const imageMatch = getMatchingMetadataImage(routePathname, kind);
+            if (imageMatch) {
+              if (!hasDynamicHeadEntries) mergedMetadata = { ...mergedMetadata };
+              hasDynamicHeadEntries = true;
+              mergedMetadata = addMetadataImageReference(
+                mergedMetadata,
+                createMetadataImageReference(imageMatch, farmLocaleResolution?.locale),
+              );
+            }
+          }
+          ${
+            config.md?.enabled
+              ? `
+          if (!hasDynamicHeadEntries) mergedMetadata = { ...mergedMetadata };
+          mergedMetadata = addMetadataMarkdownAlternate(
+            mergedMetadata,
+            getFarmMarkdownAlternatePath(farmMarkdownConfig, pathname, { routePathname: getFarmRoutePathname }),
+          );`
+              : ""
+          }
+          renderedMetadata = renderMetadataHead(mergedMetadata, { pathname, jsonLd: ${JSON.stringify(config.agent?.jsonLd ?? false)} });
+          if (
+            canCacheStaticRouteMetadata &&
+            !hasDynamicHeadEntries &&
+            !mergedMetadata.metadataBase &&
+            route.pattern === pathname &&
+            !farmLocaleResolution?.locale
+          ) {
+            route.__farmStaticRenderedMetadata = renderedMetadata;
+          }
         }
 
         // headers(), cookies(), or getCurrentRequest() read during the render,
@@ -13837,8 +14004,10 @@ ${
         if (renderReadRequest && shouldCachePPRShell) {
           shouldCachePPRShell = false;
           pprCanCache = false;
-          emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "request-read" });
-          emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "request-read" });
+          if (hasActiveFarmEvents()) {
+            emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "request-read" });
+            emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "request-read" });
+          }
         }
         // An auth helper or integration client read this visitor's cookies: the shell a later
         // visitor gets must come from one without them.
@@ -13847,11 +14016,12 @@ ${
         if (shouldCachePPRShell && pprVisitorCookies && renderReadCookies()) {
           shouldCachePPRShell = false;
           pprCanCache = false;
-          emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "cookie" });
-          emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "cookie" });
+          if (hasActiveFarmEvents()) {
+            emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "cookie" });
+            emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "cookie" });
+          }
         }
 
-        const renderedMetadata = renderMetadataHead(mergedMetadata, { pathname, jsonLd: ${JSON.stringify(config.agent?.jsonLd ?? false)} });
         const title = renderedMetadata.title;
         const metaTags = renderedMetadata.tags;
         const hasFavicon = renderedMetadata.hasFavicon;
@@ -13983,16 +14153,44 @@ ${
         // A layout's own <html> document with Farm's head assets merged in and the #root the client
         // hydrates opening its body: the whole document, or a streamed one's opening.
         const composeFarmFullDocument = function(markup) {
+          let headTarget = ensureFarmDocumentHead(markup);
+          const closeHeadIdx = headTarget.indexOf("</head>");
+          if (closeHeadIdx !== -1) {
+            let headPart = addFarmFallbackIcon(headTarget.slice(0, closeHeadIdx + 7), hasFavicon);
+            const tailPart = ensureFarmDocumentRoot(headTarget.slice(closeHeadIdx + 7));
+            const headInject = renderFarmClientStylesheet() +
+              (farmBootsClient ? "" : renderFarmClientModulePreloads(markup, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot));
+            const headCloseAssets = renderFarmRendererHydrationScript() + "\\n" + renderFarmPreHydrationHoldScript();
+            headPart = headPart
+              .replace(/<head([^>]*)>([\\s\\S]*?)<\\/head>/i, (match, attrs, headContent) => {
+                const hasAuthoritativeTitle = renderedMetadata.hasExplicitTitle || rendererHasTitle;
+                const strippedContent = "\\n  " + headInject + headContent + headCloseAssets;
+                let nextHeadContent = hasAuthoritativeTitle
+                  ? strippedContent.replace(/<title\\b[^>]*>[\\s\\S]*?<\\/title>\\s*/gi, "")
+                  : strippedContent;
+                if (renderedMetadata.hasExplicitTitle) {
+                  nextHeadContent += "\\n  <title>" + title + "</title>";
+                }
+                if (metaTags) nextHeadContent += metaTags;
+                const effectiveRendererHead = renderedMetadata.hasExplicitTitle
+                  ? rendererHead.replace(/<title\\b[^>]*>[\\s\\S]*?<\\/title>\\s*/gi, "")
+                  : rendererHead;
+                if (effectiveRendererHead) nextHeadContent += "\\n  " + effectiveRendererHead;
+                return "<head" + attrs + ">" + nextHeadContent + (nextHeadContent === strippedContent ? "" : "\\n") + "</head>";
+              });
+            headPart = ensureFarmDocumentMeta(headPart, viewportTags);
+            if (!headPart.trimStart().startsWith("<!DOCTYPE") && !/^\\s*<!doctype/i.test(headPart)) {
+              headPart = "<!DOCTYPE html>\\n" + headPart;
+            }
+            return headPart + tailPart;
+          }
           let composed = addFarmFallbackIcon(
-            ensureFarmDocumentRoot(ensureFarmDocumentHead(markup)),
+            ensureFarmDocumentRoot(headTarget),
             hasFavicon,
           );
           composed = composed
-            // Inject CSS link after opening head tag or first meta tag
             .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet() + (farmBootsClient ? "" : renderFarmClientModulePreloads(composed, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot)); })
             .replace(/<\\/head>/i, () => renderFarmRendererHydrationScript() + '\\n' + renderFarmPreHydrationHoldScript() + '</head>')
-            // Explicit metadata wins over renderer and layout titles. Without
-            // explicit metadata, a renderer title wins over the layout title.
             .replace(/<head([^>]*)>([\\s\\S]*?)<\\/head>/i, (match, attrs, headContent) => {
               const hasAuthoritativeTitle = renderedMetadata.hasExplicitTitle || rendererHasTitle;
               let nextHeadContent = hasAuthoritativeTitle
@@ -14002,8 +14200,6 @@ ${
                 nextHeadContent += "\\n  <title>" + title + "</title>";
               }
               if (metaTags) nextHeadContent += metaTags;
-              // Renderer-emitted head markup (e.g. <svelte:head>). Function
-              // replacement below keeps $-sequences literal.
               const effectiveRendererHead = renderedMetadata.hasExplicitTitle
                 ? rendererHead.replace(/<title\\b[^>]*>[\\s\\S]*?<\\/title>\\s*/gi, "")
                 : rendererHead;
@@ -14012,7 +14208,6 @@ ${
                 ? match
                 : "<head" + attrs + ">" + nextHeadContent + "\\n</head>";
             });
-          // Last, so the charset (and the viewport, unless the layout wrote one) open the head.
           composed = ensureFarmDocumentMeta(composed, viewportTags);
           if (!composed.trim().startsWith('<!DOCTYPE')) {
             composed = '<!DOCTYPE html>\\n' + composed;
@@ -14195,20 +14390,20 @@ ${
         let fullHtml;
         if (hasFullDocument) {
           // Layout provides full HTML structure - inject CSS and client script
-          fullHtml = composeFarmFullDocument(extractFarmFullDocument(html) || html)
-            // Inject client script before closing body tag. Function replacement:
-            // serialized page props may contain $-sequences ($&, $', $$) that a
-            // string replacement would expand into surrounding document markup,
-            // corrupting the inline bootstrap script.
-            .replace(
-              /<\\/body>/i,
-              () => '  ' + renderFarmClientBootstrapScript(
-                pageProps.__farmCanonicalPath,
-                farmDeferredData.data.slots,
-                farmDeferredData.data.page,
-                routePathname
-              ) + renderFarmDeferredDataScript(farmDeferredData.records) + '\\n' +
-                '  ' + farmEntryScript + '\\n</body>',
+          fullHtml = composeFarmFullDocument(extractFarmFullDocument(html) || html);
+          const bodyInjection = '  ' + renderFarmClientBootstrapScript(
+            pageProps.__farmCanonicalPath,
+            farmDeferredData.data.slots,
+            farmDeferredData.data.page,
+            routePathname
+          ) + renderFarmDeferredDataScript(farmDeferredData.records) + '\\n' +
+            '  ' + farmEntryScript + '\\n';
+          const bodyCloseIdx = fullHtml.lastIndexOf("</body>");
+          fullHtml = bodyCloseIdx !== -1
+            ? fullHtml.slice(0, bodyCloseIdx) + bodyInjection + fullHtml.slice(bodyCloseIdx)
+            : fullHtml.replace(
+                /<\\/body>/i,
+                () => bodyInjection + '</body>'
             );
         } else {
           // No layout with full document - wrap in HTML structure
@@ -14236,12 +14431,14 @@ ${
           request,
           mergedMetadata
         );
-        fullHtml = applyFarmThemeDocument(
-          fullHtml,
-          farmThemeConfig,
-          farmResolvedRuntimeConfig.basePath,
-          getFarmTheme(request)
-        );
+        if (farmThemeConfig && farmThemeConfig.enabled !== false) {
+          fullHtml = applyFarmThemeDocument(
+            fullHtml,
+            farmThemeConfig,
+            farmResolvedRuntimeConfig.basePath,
+            getFarmTheme(request)
+          );
+        }
 
         if (
           pageStatus === 200 &&
@@ -14253,23 +14450,27 @@ ${
           // stores what a visitor without them sees, and only from such a visitor.
           const shellReadCookies = renderReadCookies();
           if (shellReadCookies && pprVisitorCookies) {
-            emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "cookie" });
-            emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "cookie" });
+            if (hasActiveFarmEvents()) {
+              emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "cookie" });
+              emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "cookie" });
+            }
           } else {
             await pprShellWrite?.commit(pprCacheKey, {
               html: fullHtml,
               ...(shellReadCookies ? {} : { cookieIndependent: true }),
             });
-            emitFarmEvent({
-              type: "ppr.shell.cached",
-              route: pathname,
-              key: pprCacheKey,
-              revalidate: pprConfig.revalidate,
-            });
+            if (hasActiveFarmEvents()) {
+              emitFarmEvent({
+                type: "ppr.shell.cached",
+                route: pathname,
+                key: pprCacheKey,
+                revalidate: pprConfig.revalidate,
+              });
+            }
           }
         }
 
-        if (pprBypassReason === "refresh") {
+        if (pprBypassReason === "refresh" && hasActiveFarmEvents()) {
           emitFarmEvent({
             type: "ppr.refresh.complete",
             route: pathname,
@@ -14277,21 +14478,43 @@ ${
           });
         }
 
-        emitFarmEvent({
-          type: "render.complete",
-          route: pathname,
-          pathname,
-          status: pageStatus,
-          durationMs: Date.now() - requestStartTime,
-        });
-
-        return rememberFarmBufferedHtml(applyProductionMiddlewareHeaders(farmOwnedHtmlResponse(
-          fullHtml,
-          { 
+        if (hasActiveFarmEvents()) {
+          emitFarmEvent({
+            type: "render.complete",
+            route: pathname,
+            pathname,
             status: pageStatus,
-            headers: { ...responseHeaders, "x-farm-preload-buffered": getFarmBufferedPreloadMarker(fullHtml) }
+            durationMs: Date.now() - requestStartTime,
+          });
+        }
+
+        const preloadMarker = getFarmBufferedPreloadMarker(fullHtml);
+        const canSkipPreloadHeader =
+          preloadMarker === "none" &&
+          !farmFontPreloadHeader &&
+          !middlewareHeaders &&
+          configuredHeaderRoutes.length === 0 &&
+          !farmPluginRuntime;
+        const pageResponseHeaders = canSkipPreloadHeader
+          ? {
+              ...responseHeaders,
+              ...(farmCacheGuard.deploymentPage ? { [FARM_DEPLOYMENT_ID_HEADER]: farmDeploymentId } : {}),
+            }
+          : {
+              ...responseHeaders,
+              "x-farm-preload-buffered": preloadMarker,
+              ...(farmCacheGuard.deploymentPage ? { [FARM_DEPLOYMENT_ID_HEADER]: farmDeploymentId } : {}),
+            };
+        if (farmCacheGuard.deploymentPage) farmCacheGuard.deploymentHeaderWritten = true;
+        const pageResponse = farmOwnedHtmlResponse(
+          fullHtml,
+          {
+            status: pageStatus,
+            headers: pageResponseHeaders,
           }
-        ), middlewareHeaders), fullHtml);
+        );
+        if (canSkipPreloadHeader) farmNoPreloadResponses.add(pageResponse);
+        return rememberFarmBufferedHtml(applyProductionMiddlewareHeaders(pageResponse, middlewareHeaders), fullHtml);
       }
     } catch (error) {
       // A Response the page, a layout, or generateMetadata throws answers the request as it is
@@ -14863,24 +15086,22 @@ async function handleFarmFetch(request, context) {${
           const routePathname = configuredHeaderRoutes.length > 0
             ? getFarmRoutePathname(new URL(runtimeRequest.url).pathname)
             : undefined;
-          const configured = applyConfiguredResponseHeaders(response, routePathname);
+          const configured = configuredHeaderRoutes.length > 0
+            ? applyConfiguredResponseHeaders(response, routePathname)
+            : response;
           // Configured headers may edit the response in place, so check it either way.
           const guarded = farmGuardedResponse ? _withFarmGuardedResponseCache(configured) : configured;
-          // The deployment cookie goes on once the response's cache policy is final.
-          return applyFarmPreloadBudget(
-            applyFarmCspNonceToResponse(
-              _withFarmDeploymentCookie(
-                runtimeRequest,
-                applyFarmMobileShellResponse(runtimeRequest, guarded, context),
-                farmDeploymentId,
-                farmDeploymentCookiePath,
-              ),
-              farmSecurityConfig,
-              cspNonce,
-            ),
-            routePathname,
+          const mobileApplied = applyFarmMobileShellResponse(runtimeRequest, guarded, context);
+          const cookieApplied = _withFarmDeploymentCookie(
             runtimeRequest,
+            mobileApplied,
+            farmDeploymentId,
+            farmDeploymentCookiePath,
           );
+          const nonceApplied = cspNonce
+            ? applyFarmCspNonceToResponse(cookieApplied, farmSecurityConfig, cspNonce)
+            : cookieApplied;
+          return applyFarmPreloadBudget(nonceApplied, routePathname, runtimeRequest);
         };
         const runRequest = () => farmPluginRuntime
           ? farmPluginRuntime.runRuntimeRequest(
@@ -14921,7 +15142,9 @@ async function handleFarmFetch(request, context) {${
           }prepareResponse(request, handleFarmRequest(request, context));
 
         const response = await _runWithCurrentRequest(request, () =>
-          _runWithFarmCspNonce(cspNonce, () => _runWithAfterRequest(request, runRequest, context)),
+          cspNonce
+            ? _runWithFarmCspNonce(cspNonce, () => _runWithAfterRequest(request, runRequest, context))
+            : _runWithAfterRequest(request, runRequest, context),
         );
         // A Nitro cache rule stores the response and strips its Content-Encoding, so a
         // response it caches is sent as it is, with no Vary on an encoding it never saw.
@@ -15530,6 +15753,18 @@ async function listFarmDocsAnalyticsPages(
  * Whether a route rule makes Nitro write cache headers over Farm's response: a `swr` or raw
  * `cache` rule caches through Nitro, and a `headers` rule sets its headers after Farm answered.
  */
+function hasFarmNitroRuntimeRouteRule(routeRules: ResolvedFarmConfig["routeRules"]): boolean {
+  for (const rule of Object.values(routeRules || {})) {
+    if (!rule || typeof rule !== "object") continue;
+    for (const [key, value] of Object.entries(rule)) {
+      if (key === "render") continue;
+      if (key === "prerender" && value === false) continue;
+      if (value !== undefined && value !== false) return true;
+    }
+  }
+  return false;
+}
+
 function hasFarmNitroCacheRouteRule(routeRules: ResolvedFarmConfig["routeRules"]): boolean {
   return Object.values(routeRules || {}).some((rule) => {
     const swr = rule?.swr;
@@ -16076,7 +16311,10 @@ function mergeVaryHeaders(target, source) {
 }
 
 function createResponseFinishedHook(event) {
-  const nodeResponse = event.node?.res
+  return createNodeResponseFinishedHook(event.node?.res)
+}
+
+function createNodeResponseFinishedHook(nodeResponse) {
   if (!nodeResponse || typeof nodeResponse.once !== 'function') return undefined
 
   return (callback) => {
@@ -16113,62 +16351,91 @@ function resolveFarmClientAddress(event) {
   }
 }
 
-function resolveTrustedLocalOrigin(event, request) {
-  const socket = event.node?.req?.socket
-  const port = socket?.localPort
-  let address = socket?.localAddress
-  if (!address || !Number.isInteger(port) || port <= 0) return undefined
-  if (address.startsWith('::ffff:')) address = address.slice('::ffff:'.length)
-  const hostname = address.includes(':') ? '[' + address + ']' : address
-  const protocol = socket.encrypted ? 'https:' : 'http:'
+const farmSocketOriginCache = new WeakMap()
+function resolveTrustedLocalOriginFromSocket(socket, nodeReq, request) {
+  if (!socket) return undefined
+  let cached = farmSocketOriginCache.get(socket)
+  const hostHeader = nodeReq?.headers?.host
+  if (cached && typeof hostHeader === 'string' && cached.lastHost === hostHeader) {
+    return cached.lastResult
+  }
+  if (!cached) {
+    const port = socket.localPort
+    let rawAddress = socket.localAddress
+    if (!rawAddress || !Number.isInteger(port) || port <= 0) return undefined
+    let address = rawAddress
+    if (address.startsWith('::ffff:')) address = address.slice('::ffff:'.length)
+    const hostname = address.includes(':') ? '[' + address + ']' : address
+    const protocol = socket.encrypted ? 'https:' : 'http:'
+    let origin
+    try {
+      origin = new URL(protocol + '//' + hostname + ':' + port).origin
+    } catch {
+      return undefined
+    }
+    cached = {
+      rawAddress,
+      address,
+      port,
+      protocol,
+      encrypted: Boolean(socket.encrypted),
+      origin,
+      lastHost: undefined,
+      lastResult: undefined,
+    }
+    farmSocketOriginCache.set(socket, cached)
+  }
   const requestURL = new URL(request.url)
-  let origin
-  try {
-    origin = new URL(protocol + '//' + hostname + ':' + port).origin
-  } catch {
-    return undefined
+  let result
+  if (requestURL.origin === cached.origin) {
+    result = cached.origin
+  } else {
+    const requestPort = Number(requestURL.port || (requestURL.protocol === 'https:' ? 443 : 80))
+    const normalizedRequestHostname =
+      requestURL.hostname.startsWith('[') && requestURL.hostname.endsWith(']')
+        ? requestURL.hostname.slice(1, -1)
+        : requestURL.hostname
+    const isLoopback = (value) =>
+      value === 'localhost' || value === '::1' || /^127(?:[.][0-9]{1,3}){3}$/.test(value)
+    if (
+      requestURL.protocol === cached.protocol &&
+      requestPort === cached.port &&
+      isLoopback(cached.address) &&
+      isLoopback(normalizedRequestHostname)
+    ) {
+      result = requestURL.origin
+    } else {
+      result = cached.encrypted ? undefined : cached.origin
+    }
   }
-  if (requestURL.origin === origin) return origin
+  if (typeof hostHeader === 'string') {
+    cached.lastHost = hostHeader
+    cached.lastResult = result
+  }
+  return result
+}
 
-  const requestPort = Number(requestURL.port || (requestURL.protocol === 'https:' ? 443 : 80))
-  const normalizedRequestHostname =
-    requestURL.hostname.startsWith('[') && requestURL.hostname.endsWith(']')
-      ? requestURL.hostname.slice(1, -1)
-      : requestURL.hostname
-  const isLoopback = (value) =>
-    value === 'localhost' || value === '::1' || /^127(?:[.][0-9]{1,3}){3}$/.test(value)
-  if (
-    requestURL.protocol === protocol &&
-    requestPort === port &&
-    isLoopback(address) &&
-    isLoopback(normalizedRequestHostname)
-  ) {
-    return requestURL.origin
-  }
-  // Any other Host is the client's to choose, so it must not decide where a local image is
-  // fetched from: the optimizer reads local sources from this server's own socket address, as the
-  // development server does. A TLS socket's certificate names the public host, not this address,
-  // so there the request origin still stands in.
-  return socket.encrypted ? undefined : origin
+function resolveTrustedLocalOrigin(event, request) {
+  return resolveTrustedLocalOriginFromSocket(event.node?.req?.socket, event.node?.req, request)
 }
 
 // Export the event handler for Nitro
 export default async function farmNitroEventHandler(event) {
   registerFarmCloseHook()
   // Abort only on an actual disconnect, the same events as Farm's development
-  // server. srvx's Request already aborts that way (on a response close before
-  // it ended, never on a normal IncomingMessage close), so use it as is. Other
-  // Node adapters get a copy with Farm's own signal.
+  // server. srvx's NodeRequest already aborts that way via ._request (a real Request;
+  // passing the NodeRequest wrapper itself fails undici's private #state check in new Request()).
+  // Other Node adapters get a copy with Farm's own signal.
   const node = event.node
   const srvxRequest = event.req?._request
   const webRequest = srvxRequest || event.req
-  const request = !srvxRequest && node?.req && node?.res
+  const request = !srvxRequest && !webRequest?.runtime?.node?.res && node?.req && node?.res
     ? new Request(webRequest, { signal: createFarmNodeRequestAbortSignal(node.req, node.res) })
     : webRequest
 ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const response = await handler.fetch(request, {
     waitUntil: (promise) => event.waitUntil(promise),
     onResponseFinished: createResponseFinishedHook(event),
-    trustedLocalOrigin: resolveTrustedLocalOrigin(event, request),
+    trustedLocalOrigin: ${imageRuntime === "none" ? "undefined" : "resolveTrustedLocalOrigin(event, request)"},
     clientAddress: resolveFarmClientAddress(event),${
       hasNitroCacheRouteRules
         ? `
@@ -16184,10 +16451,10 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
   // Farm's cache signals there so H3 preserves both sets of Vary values. Only
   // merge into a Vary Nitro set: any event header makes H3 rebuild the response
   // around its body, and without one H3 keeps Farm's Vary as it is.
-  const farmVary = response.headers.get('Vary')
-  if (farmVary) {
-    const nitroHeaders = event.res.headers
-    if (nitroHeaders.has('Vary')) mergeVaryHeaders(nitroHeaders, farmVary)
+  const nitroHeaders = event.res.headers
+  if (nitroHeaders.has('Vary')) {
+    const farmVary = response.headers.get('Vary')
+    if (farmVary) mergeVaryHeaders(nitroHeaders, farmVary)
   }${
     hasPrerenderedPages
       ? `
@@ -16212,6 +16479,20 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
 }${
     nodeAdapterModule
       ? `
+
+export async function farmDirectFetch(request, nodeReq, nodeRes, waitUntil) {
+  const response = await handler.fetch(request, {
+    waitUntil,
+    onResponseFinished: createNodeResponseFinishedHook(nodeRes),
+    trustedLocalOrigin: ${
+      imageRuntime === "none"
+        ? "undefined"
+        : "resolveTrustedLocalOriginFromSocket(nodeReq?.socket, nodeReq, request)"
+    },
+    clientAddress: nodeReq?.socket?.remoteAddress || undefined,
+  })
+  return toFarmNodeResponse(request, response)
+}
 
 // A page Farm still holds as one complete string is sent in a single write with
 // Content-Length, instead of srvx reading the Web stream chunk by chunk. Any
@@ -16511,6 +16792,7 @@ function toFarmNodeResponse(request, response) {
     minify: true,
     sourcemap: false, // Skip sourcemaps for faster build
   };
+  const baseNitroRouteRules = nitroConfig.routeRules;
   const initialSSRRebundleOptions = snapshotSSRRebundleOptions(nitroConfig);
 
   if (pluginManager) {
@@ -16526,6 +16808,32 @@ function toFarmNodeResponse(request, response) {
     Object.keys(nitroConfig.hooks || {}).length > 0 ||
     (Array.isArray(nitroConfig.modules) ? nitroConfig.modules.some(Boolean) : nitroConfig.modules),
   );
+  const isDirectNodeFetchEligible =
+    farmNodeServerEntryPath !== null &&
+    Boolean(nodeAdapterModule) &&
+    !desktopServerEntry &&
+    !hasNitroCacheRouteRules &&
+    !hasPrerenderedPages &&
+    staticNotFoundPrerenderPath === null &&
+    !hasFarmNitroRuntimeRouteRule(configuredNitroRouteRules) &&
+    !hasLateBuildMutationConfig &&
+    (!nitroConfig.plugins || nitroConfig.plugins.length === 0) &&
+    (nitroConfig.handlers?.length ?? 0) === 1 &&
+    path.resolve(nitroConfig.handlers?.[0]?.handler || "") === nitroEntryPath &&
+    isDeepStrictEqual(nitroConfig.routeRules, baseNitroRouteRules);
+  if (farmNodeServerEntryPath && nodeAdapterModule && isDirectNodeFetchEligible) {
+    await fs.writeFile(
+      farmNodeServerEntryPath,
+      createFarmNodeServerEntry({
+        nitroEntryFile: path.basename(nitroEntryPath),
+        nodeAdapterModule,
+        server: config.server,
+        websocketAdapterModule: resolveNitroRuntimeDependency(root, "crossws/adapters/node"),
+        desktop: desktopServerEntry,
+        directFetch: true,
+      }),
+    );
+  }
   const hasUnsupportedSSRRebundleOverrides = !isDeepStrictEqual(
     initialSSRRebundleOptions,
     snapshotSSRRebundleOptions(nitroConfig),

@@ -18,6 +18,7 @@ export interface FarmNodeServerEntryOptions {
   server: ResolvedFarmServerConfig;
   websocketAdapterModule: string;
   desktop?: FarmDesktopServerEntryOptions;
+  directFetch?: boolean;
 }
 
 export interface FarmBunServerEntryOptions {
@@ -93,7 +94,10 @@ export default farmServer.default;
 /** The line a desktop entry run as its own process prints once it listens. */
 export const FARM_DESKTOP_READY_PREFIX = "farm:ready ";
 
-const nodeServerSource = (desktop: boolean) => `const socketPath = process.env.NITRO_UNIX_SOCKET;
+const nodeServerSource = (
+  desktop: boolean,
+  directFetch: boolean,
+) => `const socketPath = process.env.NITRO_UNIX_SOCKET;
 const server = serve({
   manual: true,
   silent: true,
@@ -112,12 +116,72 @@ nodeServer.headersTimeout = farmServerConfig.headersTimeout;
 nodeServer.requestTimeout = farmServerConfig.requestTimeout;
 nodeServer.keepAliveTimeout = farmServerConfig.keepAliveTimeout;
 
-let isShuttingDown = false;
+let isShuttingDown = false;${
+  directFetch && !desktop
+    ? `
+const activeResponses = new Set();
+const srvxRequestListener = server.node.handler;
+const farmPublicPaths = collectFarmPublicAssetPaths();
+if (srvxRequestListener && tracingSrvxPlugins.length === 0) {
+  nodeServer.off("request", srvxRequestListener);
+  nodeServer.on("request", (req, res) => {
+    if (isShuttingDown) {
+      res.once("finish", () => nodeServer.closeIdleConnections?.());
+    }
+    const rawUrl = req.url || "/";
+    if (rawUrl.charCodeAt(0) !== 47 || req.headers.upgrade) {
+      return srvxRequestListener(req, res);
+    }
+    const qIdx = rawUrl.indexOf("?");
+    const rawPathname = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx);
+    if (
+      rawPathname.indexOf("%") !== -1 ||
+      farmPublicPaths.has(rawPathname) ||
+      (rawPathname.length > 1 &&
+        rawPathname.charCodeAt(rawPathname.length - 1) === 47 &&
+        farmPublicPaths.has(rawPathname.slice(0, -1)))
+    ) {
+      return srvxRequestListener(req, res);
+    }
+    activeResponses.add(res);
+    const srvxReq = new NodeRequest({ req, res });
+    const request = srvxReq._request || srvxReq;
+    let pending;
+    try {
+      pending = farmDirectFetch(request, req, res, server.waitUntil);
+    } catch (error) {
+      activeResponses.delete(res);
+      sendFarmDirectErrorResponse(res, error);
+      return;
+    }
+    if (typeof pending?.then === "function") {
+      pending.then(
+        (response) =>
+          sendFarmDirectResponse(
+            req,
+            res,
+            response,
+            activeResponses,
+            nodeServer,
+            () => isShuttingDown,
+          ),
+        (error) => {
+          activeResponses.delete(res);
+          sendFarmDirectErrorResponse(res, error);
+        },
+      );
+    } else {
+      sendFarmDirectResponse(req, res, pending, activeResponses, nodeServer, () => isShuttingDown);
+    }
+  });
+}`
+    : `
 nodeServer.on("request", (_request, response) => {
   response.once("finish", () => {
     if (isShuttingDown) nodeServer.closeIdleConnections?.();
   });
-});
+});`
+}
 
 if (import.meta._websocket) {
   const { handleUpgrade } = wsAdapter({ resolve: resolveWebsocketHooks });
@@ -216,11 +280,13 @@ function createFarmServerEntry(options: {
   server: ResolvedFarmServerConfig;
   websocketAdapterModule: string;
   desktop?: FarmDesktopServerEntryOptions;
+  directFetch?: boolean;
 }): string {
   const serverConfig = JSON.stringify(options.server);
   const nitroEntryImport = `./${options.nitroEntryFile.replace(/^\.\//, "")}`;
   const node = options.runtime === "node";
   const desktop = options.desktop;
+  const directFetch = node && !desktop && options.directFetch === true;
   const envModule = desktop
     ? `import "./${FARM_DESKTOP_ENV_MODULE_FILE}";\n`
     : node
@@ -237,7 +303,146 @@ import { trapUnhandledErrors } from "#nitro/runtime/error/hooks";
 import { setupCloseHooks } from "#nitro/runtime/shutdown";
 import { startScheduleRunner } from "#nitro/runtime/task";
 import { tracingSrvxPlugins } from "#nitro/virtual/tracing";
-import { farmPrepareNativeRoutes, farmProductionLifecycle } from ${JSON.stringify(nitroEntryImport)};${
+import { ${directFetch ? "farmDirectFetch, " : ""}farmPrepareNativeRoutes, farmProductionLifecycle } from ${JSON.stringify(nitroEntryImport)};${
+    directFetch
+      ? `
+import { existsSync as farmExistsSync, readdirSync as farmReaddirSync } from "node:fs";
+import { dirname as farmDirname, join as farmJoin } from "node:path";
+import { fileURLToPath as farmFileURLToPath } from "node:url";
+
+function collectFarmPublicAssetPaths() {
+  const paths = new Set();
+  const publicDir = farmJoin(farmDirname(farmFileURLToPath(import.meta.url)), "..", "public");
+  if (!farmExistsSync(publicDir)) return paths;
+  const visit = (dir, prefix) => {
+    for (const entry of farmReaddirSync(dir, { withFileTypes: true })) {
+      const fullPath = farmJoin(dir, entry.name);
+      if (entry.isDirectory()) {
+        visit(fullPath, prefix + "/" + entry.name);
+      } else if (entry.isFile() || entry.isSymbolicLink()) {
+        let name = entry.name;
+        if (name.endsWith(".gz") || name.endsWith(".br")) name = name.slice(0, -3);
+        else if (name.endsWith(".zst")) name = name.slice(0, -4);
+        const assetPath = prefix + "/" + name;
+        paths.add(assetPath);
+        if (name === "index.html") {
+          paths.add(prefix || "/");
+          if (prefix) paths.add(prefix + "/");
+        }
+      }
+    }
+  };
+  visit(publicDir, "");
+  return paths;
+}
+
+const UNSAFE_STATUS_TEXT_RE = /[^\\t\\u0020-\\u007E\\u0080-\\u00FF]/g;
+function sendFarmDirectErrorResponse(res, error) {
+  console.error("[Farm] Unhandled error in fetch handler:", error);
+  if (!res.writableEnded) {
+    if (res.headersSent) res.destroy();
+    else {
+      res.statusCode = 500;
+      if (res.req?.httpVersion !== "2.0") res.statusMessage = "";
+      res.end();
+    }
+  }
+}
+
+function writeFarmDirectHead(res, status, statusText, headers) {
+  if (res.headersSent) return;
+  if (res.req?.httpVersion === "2.0") {
+    res.writeHead(status, headers);
+  } else {
+    const safeText =
+      typeof statusText === "string" && statusText
+        ? statusText.replace(UNSAFE_STATUS_TEXT_RE, "")
+        : statusText;
+    res.writeHead(status, safeText, headers);
+  }
+}
+
+function sendFarmDirectResponse(req, res, response, activeResponses, nodeServer, getShuttingDown) {
+  if (!response) {
+    activeResponses.delete(res);
+    res.statusCode = 500;
+    res.end();
+    if (getShuttingDown()) nodeServer.closeIdleConnections?.();
+    return;
+  }
+  try {
+    if (typeof response._toNodeResponse === "function") {
+      const nodeRes = response._toNodeResponse();
+      if (nodeRes.body != null) {
+        if (nodeRes.body instanceof ReadableStream) {
+          writeFarmDirectHead(res, nodeRes.status, nodeRes.statusText, nodeRes.headers);
+          streamFarmDirectBody(nodeRes.body, res, activeResponses, nodeServer, getShuttingDown);
+          return;
+        }
+        if (typeof nodeRes.body.pipe === "function") {
+          writeFarmDirectHead(res, nodeRes.status, nodeRes.statusText, nodeRes.headers);
+          nodeRes.body.pipe(res);
+          res.once("close", () => {
+            activeResponses.delete(res);
+            if (getShuttingDown()) nodeServer.closeIdleConnections?.();
+          });
+          return;
+        }
+        writeFarmDirectHead(res, nodeRes.status, nodeRes.statusText, nodeRes.headers);
+        if (req.method === "HEAD") res.end();
+        else res.end(nodeRes.body);
+      } else {
+        writeFarmDirectHead(res, nodeRes.status, nodeRes.statusText, nodeRes.headers);
+        res.end();
+      }
+      activeResponses.delete(res);
+      if (getShuttingDown()) nodeServer.closeIdleConnections?.();
+      return;
+    }
+    const headerPairs = [];
+    for (const [k, v] of response.headers) headerPairs.push(k, v);
+    writeFarmDirectHead(res, response.status, response.statusText, headerPairs);
+    if (req.method === "HEAD" || !response.body) {
+      res.end();
+      activeResponses.delete(res);
+      if (getShuttingDown()) nodeServer.closeIdleConnections?.();
+      return;
+    }
+    streamFarmDirectBody(response.body, res, activeResponses, nodeServer, getShuttingDown);
+  } catch (error) {
+    activeResponses.delete(res);
+    sendFarmDirectErrorResponse(res, error);
+  }
+}
+
+async function streamFarmDirectBody(body, res, activeResponses, nodeServer, getShuttingDown) {
+  const reader = body.getReader();
+  let aborted = false;
+  const onClose = () => {
+    aborted = true;
+    reader.cancel().catch(() => {});
+  };
+  res.once("close", onClose);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done || aborted || res.destroyed) break;
+      if (value && value.byteLength > 0 && !res.write(value)) {
+        await new Promise((resolve) => res.once("drain", resolve));
+      }
+    }
+  } catch (error) {
+    if (!aborted) sendFarmDirectErrorResponse(res, error);
+  } finally {
+    res.off("close", onClose);
+    activeResponses.delete(res);
+    if (!res.writableEnded && !res.destroyed) res.end();
+    if (getShuttingDown()) nodeServer.closeIdleConnections?.();
+  }
+}
+`
+      : ""
+  }${
     desktop
       ? `
 import { realpathSync } from "node:fs";
@@ -385,13 +590,20 @@ const configuredPort = Number(process.env.NITRO_PORT || process.env.PORT);
 const port = Number.isFinite(configuredPort) && configuredPort > 0 ? configuredPort : 3000;
 const host = process.env.NITRO_HOST || process.env.HOST;`
 }
-${node ? nodeServerSource(Boolean(desktop)) : bunServerSource(Boolean(desktop))}
+${node ? nodeServerSource(Boolean(desktop), directFetch) : bunServerSource(Boolean(desktop))}
 setupCloseHooks(server);
 trapUnhandledErrors();
 
 let shutdownPromise;
 async function shutdown(signal${desktop ? ", exitProcess = true" : ""}) {
-  isShuttingDown = true;
+  isShuttingDown = true;${
+    directFetch && !desktop
+      ? `
+  for (const activeRes of activeResponses) {
+    activeRes.once("finish", () => nodeServer.closeIdleConnections?.());
+  }`
+      : ""
+  }
   farmProductionLifecycle.beginDrain(signal);
 
   const gracefulClose = server.close().then(
