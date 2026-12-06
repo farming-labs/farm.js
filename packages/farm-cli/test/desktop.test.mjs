@@ -60,7 +60,18 @@ export default {
     const handshake = await get(context.devUrl + "/__farm/desktop/handshake?t=" + context.handshakeToken);
     const cookie = String([handshake.headers["set-cookie"]].flat()[0]).split(";")[0];
     const home = await get(context.devUrl + "/", { cookie });
+    // The window stays open while the config gains a redirect; the server restarts behind it.
+    let edited;
+    if (process.env.FAKE_SHELL_EDIT_CONFIG) {
+      await writeFile(path.join(context.root, "farm.config.ts"), process.env.FAKE_SHELL_EDIT_CONFIG);
+      for (let attempt = 0; attempt < 300; attempt++) {
+        edited = await get(context.devUrl + "/old", { cookie }).catch(() => undefined);
+        if (edited?.status === 307) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
     await writeFile(path.join(context.root, "dev-result.json"), JSON.stringify({
+      edited: edited?.status,
       anonymous: anonymous.status,
       handshake: handshake.status,
       home: home.status,
@@ -315,6 +326,26 @@ test("farm dev --desktop calls a function-valued block once per start", async (t
   const dev = JSON.parse(await readFile(path.join(root, "dev-result.json"), "utf8"));
   assert.equal(dev.home, 200);
   assert.equal(dev.generated.name, "Notes production");
+});
+
+test("farm dev --desktop applies a config edit while the window is open", async (t) => {
+  const root = await createApp(t);
+  const result = await runFarm(
+    ["dev", "--desktop", "--root", root, "--port", String(await freePort())],
+    {
+      FAKE_SHELL_EDIT_CONFIG: `export default {
+        telemetry: false,
+        desktop: { name: "Notes", shell: "fake" },
+        redirects: async () => [{ source: "/old", destination: "/", permanent: false }],
+      };`,
+    },
+  );
+  assert.equal(result.code, 0, result.output);
+  assert.match(result.output, /Restarting the dev server/);
+  const dev = JSON.parse(await readFile(path.join(root, "dev-result.json"), "utf8"));
+  assert.equal(dev.home, 200);
+  // The restarted server answers the window's session at the same URL.
+  assert.equal(dev.edited, 307);
 });
 
 test("a web build never calls a function-valued block and fails on a malformed static one", async (t) => {
