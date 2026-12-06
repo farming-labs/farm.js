@@ -1566,8 +1566,6 @@ export async function loadConfig(
   loadEnvironment?: (typeof import("vite"))["loadEnv"],
 ): Promise<FarmUserConfig | undefined> {
   const { existsSync } = await import("fs");
-  const loadEnv = loadEnvironment || (await import("vite")).loadEnv;
-
   const root = rootDir || process.cwd();
   // A value an earlier load took from a .env file gives way to the file's current one, or goes
   // with it: `farm dev` loads the config again after a .env edit. Vite's loadEnv prefers
@@ -1576,11 +1574,20 @@ export async function loadConfig(
     if (process.env[key] === value) delete process.env[key];
     loadedEnvFileValues.delete(key);
   }
-  const loadedEnv = loadEnv(mode, root, "");
-  for (const [key, value] of Object.entries(loadedEnv)) {
-    if (process.env[key] === undefined) {
-      process.env[key] = value;
-      loadedEnvFileValues.set(key, value);
+  const hasDotEnvFile =
+    loadEnvironment !== undefined ||
+    existsSync(path.join(root, ".env")) ||
+    existsSync(path.join(root, ".env.local")) ||
+    existsSync(path.join(root, `.env.${mode}`)) ||
+    existsSync(path.join(root, `.env.${mode}.local`));
+  if (hasDotEnvFile) {
+    const loadEnv = loadEnvironment || (await import("vite")).loadEnv;
+    const loadedEnv = loadEnv(mode, root, "");
+    for (const [key, value] of Object.entries(loadedEnv)) {
+      if (process.env[key] === undefined) {
+        process.env[key] = value;
+        loadedEnvFileValues.set(key, value);
+      }
     }
   }
   // An explicitly supplied config path must resolve — silently falling back
