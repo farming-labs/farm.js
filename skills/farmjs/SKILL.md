@@ -127,8 +127,10 @@ Common config fields:
 - `deploy`: first-class target, Nitro preset, and output
 - `desktop`: native desktop app for `farm dev|build --desktop` (`name`, `id`, `icon`, `window`, `permissions`, `shell`; install `@farm.js/desktop electrobun`);
   use `platform()` and `appDataDir()` from `@farm.js/core/platform` for platform-specific server code
-- `mobile`: preview (`name`, `id`, `server`, `tabs`, `routes` with `presentation`, `native` with
-  `engine`, `auto`, `routes` tiers, `islands`, `prefetch`, `budgets`); a route is native with
+- `mobile`: preview (`name`, `id`, `icon`, `server`, `tabs`, `routes` with `presentation`, `native`
+  with `engine`, `auto`, `routes` tiers, `islands`, `prefetch`, `budgets`); `icon` is a 1024×1024
+  PNG for the iOS app icon and Android launcher icon (iOS drops an all-opaque alpha channel and
+  fails on transparent pixels); a route is native with
   `page.native.tsx` (or `page.ios.tsx`/`page.android.tsx`, `page.kt`/`page.swift`) next to its
   required `page.tsx`; precedence: `page.tsx` `export const mobile` > `native.routes` > native
   files > analyzer > web; `farm config inspect --mobile` prints each route's screen and source plus

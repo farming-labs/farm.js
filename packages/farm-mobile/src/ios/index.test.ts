@@ -14,6 +14,7 @@ import shell, {
   listBootedSimulators,
   resolveTabSymbol,
 } from "./index";
+import { decodePngRows, encodePng, PNG_RGBA, readPngChunks } from "../shared/png";
 
 const execFileAsync = promisify(execFile);
 const roots: string[] = [];
@@ -270,6 +271,52 @@ describe("@farm.js/mobile/ios", () => {
       if (file.endsWith(".json")) expect(() => JSON.parse(source)).not.toThrow();
     }
   });
+
+  it("makes mobile.icon the app icon without its alpha channel, and refuses transparency", async () => {
+    const root = await tempDir();
+    await mkdir(path.join(root, "assets"));
+    const size = 1024;
+    // RGBA as design tools export it, every pixel opaque, with a stripe per row to compare.
+    const icon = (alpha: (x: number, y: number) => number) =>
+      encodePng(
+        { width: size, height: size, bitDepth: 8, colorType: PNG_RGBA },
+        Array.from({ length: size }, (_, y) => {
+          const row = Buffer.alloc(size * 4, 0x80);
+          for (let x = 0; x < size; x += 1) row[x * 4 + 3] = alpha(x, y);
+          row[0] = y & 0xff;
+          return row;
+        }),
+      );
+    await writeFile(
+      path.join(root, "assets/icon.png"),
+      icon(() => 0xff),
+    );
+    await writeFile(
+      path.join(root, "assets/clear.png"),
+      icon((x, y) => (x === 0 && y === 0 ? 0 : 0xff)),
+    );
+    const withIcon = (file: string) =>
+      createIosProject(
+        context({ root, mobile: { ...context().mobile, icon: path.join(root, "assets", file) } }),
+      );
+
+    const files = await withIcon("icon.png");
+    const png = files.find((file) => file.path.endsWith("AppIcon.png"))!.contents as Uint8Array;
+    const chunks = readPngChunks(png);
+    // RGB, no alpha (the App Store rejects icons with alpha), with the icon's pixels.
+    expect(Buffer.from(png).readUInt32BE(16)).toBe(size);
+    expect(chunks[0]!.data[9]).toBe(2);
+    const rows = decodePngRows(chunks);
+    expect(rows[5]!.subarray(0, 6)).toEqual(Buffer.from([5, 0x80, 0x80, 0x80, 0x80, 0x80]));
+    expect(rows[5]!.length).toBe(size * 3);
+
+    await expect(withIcon("clear.png")).rejects.toThrow(
+      "mobile (os: ios): icon assets/clear.png cannot be the iOS app icon: 1 of its 1048576 " +
+        "pixels are not opaque. iOS app icons are opaque. Fill the icon's background and export " +
+        "it again, or give iOS its own icon from a function-valued mobile block: " +
+        'icon: os === "ios" ? "assets/icon-ios.png" : "assets/icon.png".',
+    );
+  }, 30_000);
 
   it("consumes the manifest: bundle ID, routes, app name, start path, and tab icons", async () => {
     const files = await generated(context());

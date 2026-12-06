@@ -3,10 +3,10 @@ import { readdir, readFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { crc32, deflateSync } from "node:zlib";
 import type { MobileGeneratedFile, MobileShellContext } from "@farm.js/core/mobile";
 import { createBridgeScript } from "../shared/bridge.js";
 import { createNativeAssetFiles } from "../shared/native-assets.js";
+import { encodePng, PNG_RGB, PngTransparencyError, removeOpaqueAlpha } from "../shared/png.js";
 import { createPageShellFiles } from "../shared/shells.js";
 import { IOS_MODULES_DIR, IOS_SWIFT_HEADERS_DIR, resolveIosAutolinking } from "./autolinking.js";
 import { createIosWebModules } from "./web-modules.js";
@@ -927,30 +927,36 @@ export function createAppIcon(
   rgb: readonly [number, number, number] = [0x2f, 0x6f, 0x4f],
 ): Uint8Array {
   const size = 1024;
-  const row = Buffer.alloc(1 + size * 3);
-  for (let x = 0; x < size; x += 1) row.set(rgb, 1 + x * 3);
-  const raw = Buffer.concat(Array.from({ length: size }, () => row));
-  const chunk = (type: string, data: Buffer) => {
-    const length = Buffer.alloc(4);
-    length.writeUInt32BE(data.length);
-    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
-    const crc = Buffer.alloc(4);
-    crc.writeUInt32BE(crc32(body));
-    return Buffer.concat([length, body, crc]);
-  };
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(size, 0);
-  header.writeUInt32BE(size, 4);
-  header[8] = 8; // bit depth
-  header[9] = 2; // RGB, no alpha
-  return new Uint8Array(
-    Buffer.concat([
-      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      chunk("IHDR", header),
-      chunk("IDAT", deflateSync(raw, { level: 9 })),
-      chunk("IEND", Buffer.alloc(0)),
-    ]),
+  const row = Buffer.alloc(size * 3);
+  for (let x = 0; x < size; x += 1) row.set(rgb, x * 3);
+  return encodePng(
+    { width: size, height: size, bitDepth: 8, colorType: PNG_RGB },
+    Array.from({ length: size }, () => row),
   );
+}
+
+/**
+ * The asset catalog's 1024 x 1024 icon: `mobile.icon` (checked by core to be a PNG of that
+ * size), without an alpha channel, since iOS rejects app icons that have one; or the placeholder.
+ * An icon with pixels that are not opaque fails, since dropping their alpha would change it.
+ */
+export async function createIosAppIcon(context: MobileShellContext): Promise<Uint8Array> {
+  // A core from before `mobile.icon` resolves none.
+  const icon = context.mobile.icon;
+  if (!icon) return createAppIcon();
+  const shown = path.relative(context.root, icon).split(path.sep).join("/");
+  try {
+    return removeOpaqueAlpha(new Uint8Array(await readFile(icon)));
+  } catch (error) {
+    if (!(error instanceof PngTransparencyError)) throw error;
+    throw new Error(
+      `mobile (os: ios): icon ${shown} cannot be the iOS app icon: ${error.message}. iOS app ` +
+        "icons are opaque. Fill the icon's background and export it again, or give iOS its own " +
+        'icon from a function-valued mobile block: icon: os === "ios" ? "assets/icon-ios.png" ' +
+        ': "assets/icon.png".',
+      { cause: error },
+    );
+  }
 }
 
 async function readTemplateFiles(dir: string, prefix = ""): Promise<MobileGeneratedFile[]> {
@@ -1025,7 +1031,7 @@ export async function createIosProject(
     },
     {
       path: `${IOS_TARGET}/Assets.xcassets/AppIcon.appiconset/AppIcon.png`,
-      contents: createAppIcon(),
+      contents: await createIosAppIcon(context),
     },
     {
       path: `${IOS_PROJECT}/xcshareddata/xcschemes/${IOS_TARGET}.xcscheme`,

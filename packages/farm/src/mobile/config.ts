@@ -1,3 +1,5 @@
+import { closeSync, openSync, readSync } from "node:fs";
+import * as path from "node:path";
 import {
   createPlatformBlockChecker,
   isPlainObject,
@@ -130,6 +132,13 @@ export interface FarmMobileUserConfig {
    */
   id?: string;
   /**
+   * App icon: a 1024×1024 PNG, relative to the app root, such as `"assets/icon.png"`. It is the
+   * iOS app icon and the Android launcher icon. iOS icons are opaque: an alpha channel whose
+   * pixels are all opaque is dropped, and transparent pixels fail an iOS build. Defaults to a
+   * placeholder.
+   */
+  icon?: string;
+  /**
    * Origin of the web deployment whose pages the app shows, such as `"https://notes.example.com"`.
    * `http://` is allowed only for loopback and LAN hosts in dev.
    */
@@ -189,6 +198,8 @@ export interface ResolvedFarmMobileNativeConfig {
 export interface ResolvedFarmMobileConfig {
   name: string;
   id: string;
+  /** Absolute path of the app's 1024×1024 icon PNG, or undefined for the shell's placeholder. */
+  icon?: string;
   /** Origin, without a trailing slash. Undefined only when the CLI supplies one (dev). */
   server?: string;
   tabs: FarmMobileTab[];
@@ -203,6 +214,7 @@ export interface ResolvedFarmMobileConfig {
 const MOBILE_KEYS = new Set([
   "name",
   "id",
+  "icon",
   "server",
   "tabs",
   "routes",
@@ -234,6 +246,9 @@ const JAVA_KEYWORDS = new Set(
   ).split(" "),
 );
 const ICON_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** The size of iOS's single app icon, which Android also scales down from. */
+const APP_ICON_SIZE = 1024;
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const ISLAND_NAME = /^[A-Z][A-Za-z0-9]*$/;
 
 function mobileChecker(context?: Pick<FarmMobileContext, "os">): PlatformBlockChecker {
@@ -446,6 +461,10 @@ export function validateFarmMobileConfig(
   optionalString(input.name, "name");
   const id = optionalString(input.id, "id");
   if (id !== undefined) checkAppId(id, check);
+  const icon = optionalString(input.icon, "icon");
+  if (icon !== undefined && !/\.png$/i.test(icon)) {
+    fail(`icon must be a PNG file, such as "assets/icon.png", got "${icon}".`);
+  }
   const server = optionalString(input.server, "server");
   if (server !== undefined) resolveFarmMobileServer(server, context ?? { command: "build" }, check);
 
@@ -534,6 +553,41 @@ export function validateFarmMobileConfig(
     }
   }
   return input as FarmMobileUserConfig;
+}
+
+/**
+ * The app icon's absolute path, after checking that it is a 1024×1024 PNG. Only the header is
+ * read: transparency is the iOS shell's to handle, since Android launcher icons may have it.
+ */
+function resolveAppIcon(icon: string, root: string, { fail }: PlatformBlockChecker): string {
+  const file = path.resolve(root, icon);
+  const header = Buffer.alloc(24);
+  let read = 0;
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, "r");
+    read = readSync(fd, header, 0, header.length, 0);
+  } catch {
+    fail(`icon ${icon} was not found in ${root}.`);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  if (
+    read < header.length ||
+    !PNG_SIGNATURE.every((byte, index) => header[index] === byte) ||
+    header.toString("latin1", 12, 16) !== "IHDR"
+  ) {
+    fail(`icon ${icon} is not a PNG file.`);
+  }
+  const width = header.readUInt32BE(16);
+  const height = header.readUInt32BE(20);
+  if (width !== APP_ICON_SIZE || height !== APP_ICON_SIZE) {
+    fail(
+      `icon ${icon} is ${width}×${height} pixels; it must be ${APP_ICON_SIZE}×${APP_ICON_SIZE}, ` +
+        "the size of the iOS app icon, which Android scales down.",
+    );
+  }
+  return file;
 }
 
 function stripRouteGroupsFromPattern(pattern: string): string {
@@ -648,9 +702,11 @@ export function resolveFarmMobileConfig(
         ),
     });
   }
+  const icon = config.icon?.trim();
   return {
     name,
     id,
+    ...(icon ? { icon: resolveAppIcon(icon, options.root, check) } : {}),
     ...(config.server ? { server: resolveFarmMobileServer(config.server, context) } : {}),
     tabs,
     routes,

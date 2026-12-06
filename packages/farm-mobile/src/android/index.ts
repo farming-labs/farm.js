@@ -18,6 +18,7 @@ export {
   createStrings,
   createTabIcons,
   DEBUG_CA_RESOURCE,
+  LAUNCHER_ICON,
   readDebugCa,
   resolveTabIcon,
   MAIN_ACTIVITY,

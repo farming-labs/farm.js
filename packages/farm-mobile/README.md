@@ -75,6 +75,13 @@ newer SDK and an iOS simulator runtime. When `xcodebuild` and
 `xcrun simctl` are missing, as with the Command Line Tools alone, `farm dev|build --mobile --os ios`
 still writes the project and prints what to install and the commands to run.
 
+## App icon
+
+`mobile.icon` is a 1024×1024 PNG, relative to the app root, that becomes the iOS app icon and the
+Android launcher icon (`res/drawable-nodpi/ic_launcher.png`, in place of the vector placeholder).
+Core checks that it is a PNG of that size. iOS rejects app icons with an alpha channel, so the iOS
+shell drops one whose pixels are all opaque and fails, naming the count, when some are not.
+
 ## Page shells
 
 With `mobile.shells: true`, `farm build --mobile` passes each route's page shell (its layouts

@@ -96,7 +96,7 @@ describe("mobile config", () => {
   it("rejects malformed blocks with the option name", () => {
     expect(() => validateFarmMobileConfig("Notes")).toThrow(/^mobile: must be an object/);
     expect(() => validateFarmMobileConfig({ shell: "x" })).toThrow(
-      /unknown option shell\. Supported: name, id, server, tabs, routes, native/,
+      /unknown option shell\. Supported: name, id, icon, server, tabs, routes, native/,
     );
     expect(() => validateFarmMobileConfig({ id: "notes" })).toThrow(/id must be a reverse-DNS/);
     expect(() => validateFarmMobileConfig({ id: "com.my-app.notes" })).toThrow(
@@ -309,6 +309,61 @@ describe("mobile config", () => {
       prefetch: "off",
       budgets: { screenOpenMs: 300 },
     });
+  });
+
+  it("resolves the app icon: a 1024×1024 PNG under the app root", async () => {
+    /** A PNG's signature and IHDR, which is all the config reads. */
+    const png = (width: number, height: number) => {
+      const header = Buffer.alloc(33);
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
+      header.writeUInt32BE(13, 8);
+      header.write("IHDR", 12, "latin1");
+      header.writeUInt32BE(width, 16);
+      header.writeUInt32BE(height, 20);
+      header[24] = 8;
+      header[25] = 6;
+      return header.toString("latin1");
+    };
+    const root = await createApp({
+      "assets/icon.png": png(1024, 1024),
+      "assets/small.png": png(512, 512),
+      "assets/wide.png": png(1024, 512),
+      "assets/fake.png": "not an image, just named like one",
+    });
+    // createApp writes text; these must be the exact bytes.
+    for (const [file, size] of [
+      ["icon", [1024, 1024]],
+      ["small", [512, 512]],
+      ["wide", [1024, 512]],
+    ] as const) {
+      await fs.writeFile(
+        path.join(root, `assets/${file}.png`),
+        Buffer.from(png(size[0], size[1]), "latin1"),
+      );
+    }
+    const resolve = (icon: string) =>
+      resolveFarmMobileConfig({ icon }, { root, routes: ROUTES }, { os: "ios", command: "build" });
+
+    expect(resolve("assets/icon.png").icon).toBe(path.join(root, "assets/icon.png"));
+    expect(resolve(" ./assets/icon.png ").icon).toBe(path.join(root, "assets/icon.png"));
+    expect(resolveFarmMobileConfig({}, { root, routes: ROUTES }, build)).not.toHaveProperty("icon");
+    expect(() => validateFarmMobileConfig({ icon: "assets/icon.svg" })).toThrow(
+      /^mobile: icon must be a PNG file, such as "assets\/icon\.png", got "assets\/icon\.svg"\.$/,
+    );
+    expect(() => validateFarmMobileConfig({ icon: 1024 } as never)).toThrow(
+      /^mobile: icon must be/,
+    );
+    expect(() => resolve("assets/missing.png")).toThrow(
+      `mobile (os: ios): icon assets/missing.png was not found in ${root}.`,
+    );
+    expect(() => resolve("assets/fake.png")).toThrow(
+      "mobile (os: ios): icon assets/fake.png is not a PNG file.",
+    );
+    expect(() => resolve("assets/small.png")).toThrow(
+      "mobile (os: ios): icon assets/small.png is 512×512 pixels; it must be 1024×1024, the size " +
+        "of the iOS app icon, which Android scales down.",
+    );
+    expect(() => resolve("assets/wide.png")).toThrow(/icon assets\/wide\.png is 1024×512 pixels/);
   });
 
   it("resolves a static block, a sync function, and an async function", async () => {

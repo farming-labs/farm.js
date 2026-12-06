@@ -58,6 +58,7 @@ farm build                    # the web build, unchanged
 | `id`      | Android application ID and iOS bundle ID, such as `com.example.notes`                             |
 | `server`  | Your web deployment's origin. `https://`; `http://` only for loopback and LAN hosts in dev        |
 | `name`    | Defaults to package.json `productName` or `name`                                                  |
+| `icon`    | A 1024×1024 PNG: the iOS app icon and the Android launcher icon ([App icon](#app-icon))           |
 | `tabs`    | At most 5. Each `path` is a static page route                                                     |
 | `routes`  | Per route: `presentation` (`push`, `modal`, `replace`)                                            |
 | `native`  | Which routes get native screens ([Native Screens](/docs/mobile/native-screens#choosing-a-screen)) |
@@ -143,6 +144,32 @@ Mac's network), writes the Xcode project into `.farm/output/mobile/ios`, and bui
 opens it on a booted simulator. Farm.js builds simulator apps only: for an iPhone, open
 `App.xcodeproj` in Xcode, set a signing team, and run it from there. The same signing team archives
 for the App Store.
+
+## App icon
+
+`icon` is a 1024×1024 PNG, relative to the app root:
+
+```ts
+mobile: {
+  icon: "assets/icon.png",
+}
+```
+
+iOS uses it as the app icon, and Android as the launcher icon. It is not an adaptive icon, so
+launchers that draw every icon in one shape may show it smaller on a plain background. Without
+`icon`, both shells use a placeholder. The build stops when the file is missing, is not a PNG, or is
+not 1024×1024.
+
+iOS app icons are opaque, and the App Store rejects one with an alpha channel. When every pixel is
+opaque, as design tools often export icons, the iOS project gets the same pixels without the alpha
+channel. An icon with transparent pixels, such as one with rounded corners, fails the iOS build; give
+iOS an opaque one from a function-valued block:
+
+```ts
+mobile: ({ os }) => ({
+  icon: os === "ios" ? "assets/icon-ios.png" : "assets/icon.png",
+}),
+```
 
 ## In your pages
 
