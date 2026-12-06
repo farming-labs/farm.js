@@ -13,6 +13,7 @@ export {
   createAppIcon,
   createFarmBuild,
   createInfoPlist,
+  createIosAppIcon,
   createIosProject,
   createProjectFile,
   createReactNativeBuild,

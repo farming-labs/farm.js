@@ -14,6 +14,7 @@ import shell, {
   BUNDLED_ASSETS_MANIFEST,
   createAndroidProject,
   DEBUG_CA_RESOURCE,
+  LAUNCHER_ICON,
   listAndroidDevices,
   MAIN_ACTIVITY,
   NATIVE_BUNDLE_ASSET,
@@ -191,6 +192,28 @@ describe("@farm.js/mobile/android", () => {
     // A zip archive.
     expect([...(jar as Uint8Array).subarray(0, 2)]).toEqual([0x50, 0x4b]);
     expect(await generated(context())).toEqual(await generated(context()));
+  });
+
+  it("makes mobile.icon the launcher icon in place of the shell's vector", async () => {
+    const root = await tempDir();
+    // Any bytes: core checked the PNG, and Android launcher icons may be transparent.
+    const icon = path.join(root, "icon.png");
+    await writeFile(icon, Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
+    const files = await createAndroidProject(
+      context({ root, mobile: { ...context().mobile, icon } }),
+    );
+    const paths = files.map((file) => file.path);
+    expect(paths).toContain(LAUNCHER_ICON);
+    expect(paths).not.toContain("app/src/main/res/drawable/ic_launcher.xml");
+    expect(files.find((file) => file.path === LAUNCHER_ICON)!.contents).toEqual(
+      new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]),
+    );
+    // The manifest names the icon, wherever its file is.
+    const manifest = files.find((file) => file.path.endsWith("AndroidManifest.xml"))!.contents;
+    expect(manifest).toContain('android:icon="@drawable/ic_launcher"');
+    expect((await createAndroidProject(context())).map((file) => file.path)).not.toContain(
+      LAUNCHER_ICON,
+    );
   });
 
   it("consumes the manifest: application ID, routes, app name, and tab icons", async () => {

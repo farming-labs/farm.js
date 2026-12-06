@@ -475,6 +475,14 @@ function linkPackageList(engine: MobileGeneratedFile): MobileGeneratedFile {
 }
 
 const ANDROID_MANIFEST = "app/src/main/AndroidManifest.xml";
+
+/** The shell's own launcher icon, a vector in the accent color. */
+const LAUNCHER_VECTOR = "app/src/main/res/drawable/ic_launcher.xml";
+/**
+ * `mobile.icon` as the launcher icon, under the same name the manifest uses. One 1024 x 1024
+ * image the launcher scales down; Android launcher icons may be transparent.
+ */
+export const LAUNCHER_ICON = "app/src/main/res/drawable-nodpi/ic_launcher.png";
 const INTERNET_PERMISSION = '    <uses-permission android:name="android.permission.INTERNET" />\n';
 
 /**
@@ -535,6 +543,11 @@ export async function createAndroidProject(
   const byPath = new Map<string, MobileGeneratedFile>();
   const add = (file: MobileGeneratedFile) => byPath.set(file.path, file);
   (await readTemplateFiles(TEMPLATE_DIR)).forEach(add);
+  // A core from before `mobile.icon` resolves none.
+  if (context.mobile.icon) {
+    byPath.delete(LAUNCHER_VECTOR);
+    add({ path: LAUNCHER_ICON, contents: new Uint8Array(await readFile(context.mobile.icon)) });
+  }
   // React Native, its engine, and the screens' bytecode only when a route has a native screen.
   const linking = await resolveAndroidAutolinking(context);
   if (context.native) {
