@@ -2618,9 +2618,7 @@ export function farmPlugin(
               devServer.onConfigChange(displayPath);
               return;
             }
-            logger.warn(
-              `Farm config changed (${displayPath}). Restart the dev server to apply the change.`,
-            );
+            logger.warn(`${displayPath} changed. Restart the dev server to apply the change.`);
           }
           const programmaticRouteChanged =
             isProgrammaticRouteFile(file) ||

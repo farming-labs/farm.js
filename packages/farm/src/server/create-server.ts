@@ -281,7 +281,7 @@ export async function createServer(
      */
     deferSetup?: boolean;
     /**
-     * @internal A Farm config file changed. `startDevServer` passes it when it restarts the
+     * @internal A Farm.js config file changed. `startDevServer` passes it when it restarts the
      * server for such an edit; without it, the server logs that a restart is needed.
      */
     onConfigChange?: (file: string) => void;
@@ -653,7 +653,7 @@ type FarmDevServerCreateOptions = Omit<
 /** Options of `startDevServer`. */
 export interface FarmStartDevServerOptions extends FarmDevServerCreateOptions {
   /**
-   * Start a new dev server, on the same port, when a Farm config file (`farm.config.*` or a
+   * Start a new dev server, on the same port, when a Farm.js config file (`farm.config.*` or a
    * layer's config) changes, so the edit applies. An edit whose config fails to load keeps the
    * running server. The server `startDevServer` returned is closed by a restart: `onRestart`
    * receives each new one.
@@ -833,11 +833,11 @@ export async function startDevServer(
         if (current) {
           rejected = before;
           logger.error(
-            `Farm config changed (${file}) but failed to load, so the dev server keeps the previous config: ${formatRestartError(error)}`,
+            `${file} changed, but the config failed to load, so the dev server keeps the previous config: ${formatRestartError(error)}`,
           );
         } else {
           logger.error(
-            `Farm config (${file}) failed to load: ${formatRestartError(error)}. Fix the error and save the config again.`,
+            `The config failed to load after ${file} changed: ${formatRestartError(error)}. Fix the error and save the file again.`,
           );
           await waitForEdit(before);
         }
@@ -845,7 +845,7 @@ export async function startDevServer(
       }
       rejected = null;
       if (current) {
-        logger.info(`Farm config changed (${file}). Restarting the dev server...`);
+        logger.info(`${file} changed. Restarting the dev server...`);
         const closing = current as FarmDevServer & { __farmRestarting?: boolean };
         closing.__farmRestarting = true;
         current = null;
@@ -859,7 +859,7 @@ export async function startDevServer(
         current = await start(preloadedConfig);
       } catch (error) {
         logger.error(
-          `The dev server did not restart after a Farm config change: ${formatRestartError(error)}. Fix the error and save the config again.`,
+          `The dev server did not restart after ${file} changed: ${formatRestartError(error)}. Fix the error and save the file again.`,
         );
         await waitForEdit(before);
         continue;
@@ -879,7 +879,7 @@ export async function startDevServer(
     loop = run()
       .catch((error: unknown) => {
         logger.error(
-          `The dev server did not restart after a Farm config change: ${formatRestartError(error)}`,
+          `The dev server did not restart after a Farm.js config change: ${formatRestartError(error)}`,
         );
       })
       .finally(() => {
