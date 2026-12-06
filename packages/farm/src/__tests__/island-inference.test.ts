@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   inferFarmIslandStrategy,
+  inferFarmRouteRootStrategy,
   invalidateFarmRouteRootInferences,
   resolveFarmRouteRootStrategy,
 } from "../island-inference";
@@ -370,5 +371,64 @@ export default function Page() { return <AddButton />; }`;
 export function AddButton() { return <button onClick={() => {}}>Add</button>; }`),
     });
     expect(strategy()).toBe("load");
+  });
+
+  it("reuses a shared layout owner inference across distinct pages and preserves multi-owner precedence", () => {
+    const dir = path.join(root, `app-${count++}`);
+    const files: Record<string, string> = {
+      "components/provider.tsx": client(
+        `export function Provider({ children }: { children: React.ReactNode }) { return <div onClick={() => {}}>{children}</div>; }`,
+      ),
+      "components/add.tsx": client(
+        `export function AddButton() { const [n, setN] = useState(0); return <button onClick={() => setN(n + 1)}>{n}</button>; }`,
+      ),
+      "components/effect.tsx": client(
+        `export function EffectWidget() { useEffect(() => {}); return null; }`,
+      ),
+      "components/declared.tsx": client(
+        `export const island = "visible";\nexport function DeclaredWidget() { return <button onClick={() => {}}>ok</button>; }`,
+      ),
+      "app/layout.tsx": provider,
+      "app/page-a/page.tsx": `import { AddButton } from "../../components/add";\nexport default function PageA() { return <AddButton />; }`,
+      "app/page-b/page.tsx": `import { AddButton } from "../../components/add";\nexport default function PageB() { return <AddButton />; }`,
+      "app/effect-page/page.tsx": `import { EffectWidget } from "../../components/effect";\nexport default function EffectPage() { return <EffectWidget />; }`,
+      "app/declared-layout.tsx": `import { DeclaredWidget } from "../components/declared";\nexport default function DeclaredLayout({ children }: { children: React.ReactNode }) { return <div><DeclaredWidget />{children}</div>; }`,
+    };
+    for (const [relative, source] of Object.entries(files)) {
+      const target = path.join(dir, "src", relative);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, source);
+    }
+
+    const layoutPath = path.join(dir, "src", "app", "layout.tsx");
+    const pageAPath = path.join(dir, "src", "app", "page-a", "page.tsx");
+    const pageBPath = path.join(dir, "src", "app", "page-b", "page.tsx");
+    const effectPagePath = path.join(dir, "src", "app", "effect-page", "page.tsx");
+    const declaredLayoutPath = path.join(dir, "src", "app", "declared-layout.tsx");
+    const providerPath = path.join(dir, "src", "components", "provider.tsx");
+
+    expect(inferFarmRouteRootStrategy([pageAPath, layoutPath], dir).strategy).toBe("interaction");
+
+    // Second page sharing the same layout must not re-read the layout or its provider.
+    const reads = vi.spyOn(fs, "readFileSync");
+    try {
+      expect(inferFarmRouteRootStrategy([pageBPath, layoutPath], dir).strategy).toBe("interaction");
+      const readPaths = reads.mock.calls.map(([target]) => String(target));
+      expect(readPaths).not.toContain(layoutPath);
+      expect(readPaths).not.toContain(providerPath);
+    } finally {
+      reads.mockRestore();
+    }
+
+    // Precedence: a declared strategy on a later owner wins over a load-forcing component on an earlier owner.
+    const declaredOverLoad = inferFarmRouteRootStrategy([effectPagePath, declaredLayoutPath], dir);
+    expect(declaredOverLoad.declared).toBe(true);
+    expect(declaredOverLoad.strategy).toBeNull();
+
+    // Precedence: a missing owner wins over a declared owner.
+    const missingPath = path.join(dir, "src", "app", "missing", "page.tsx");
+    const missingOverDeclared = inferFarmRouteRootStrategy([declaredLayoutPath, missingPath], dir);
+    expect(missingOverDeclared.declared).toBeUndefined();
+    expect(missingOverDeclared.reason).toContain("could not be listed");
   });
 });

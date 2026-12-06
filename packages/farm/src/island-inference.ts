@@ -8,8 +8,14 @@ import {
   collectFarmRenderedClientModules,
   getIslandStrategyExport,
   resolveImportedModule,
-  traceFarmSourceReads,
 } from "./utils/client-component";
+import {
+  farmSourceSnapshotPathKey,
+  hasActiveFarmSourceSnapshot,
+  memoizeInFarmSourceSnapshot,
+  noteFarmSourceReads,
+  traceFarmSourceReadGroups,
+} from "./utils/source-snapshot";
 
 /**
  * Islands mode: the hydration an island gets when its module sets no `island` export (RFC 0003,
@@ -59,14 +65,10 @@ const inferences = new Map<
   { stamps: Array<[string, number]>; result: FarmIslandInference }
 >();
 
-/**
- * Infers the hydration of the islands `filePath` exports (a `"use client"` module) with islx's
- * checks (`inferStrategy`), resolving the app's imports, aliases included, as Farm does.
- */
-export function inferFarmIslandStrategy(filePath: string, root?: string): FarmIslandInference {
-  const file = path.resolve(filePath);
+function inferStampedIslandStrategy(file: string, root?: string): FarmIslandInference {
   const cached = inferences.get(file);
   if (cached && cached.stamps.every(([read, stamp]) => modifiedAt(read) === stamp)) {
+    noteFarmSourceReads(cached.result.files);
     return cached.result;
   }
   let code: string;
@@ -82,6 +84,7 @@ export function inferFarmIslandStrategy(filePath: string, root?: string): FarmIs
       return resolved.local ? resolved.path : null;
     },
   });
+  noteFarmSourceReads(result.files);
   inferences.set(file, {
     stamps: result.files.map((read) => [read, modifiedAt(read)]),
     result,
@@ -89,14 +92,60 @@ export function inferFarmIslandStrategy(filePath: string, root?: string): FarmIs
   return result;
 }
 
-// Route roots by root and owners, valid while none of the files they read changes. Every document
-// and navigation render of a route below a hydrating layout asks again, and listing its client
-// components walks the import graph of its page and layouts, packages included: without this,
-// each request read and parsed that graph again.
-const routeRootInferences = new Map<
-  string,
-  { stamps: Array<[string, number]>; result: FarmIslandInference }
->();
+/**
+ * Infers the hydration of the islands `filePath` exports (a `"use client"` module) with islx's
+ * checks (`inferStrategy`), resolving the app's imports, aliases included, as Farm does.
+ */
+export function inferFarmIslandStrategy(filePath: string, root?: string): FarmIslandInference {
+  const file = farmSourceSnapshotPathKey(filePath);
+  if (hasActiveFarmSourceSnapshot()) {
+    return memoizeInFarmSourceSnapshot(
+      "island-strategy",
+      `${root ? farmSourceSnapshotPathKey(root) : ""}\0${file}`,
+      () => inferStampedIslandStrategy(file, root),
+      () => false,
+    );
+  }
+  return inferStampedIslandStrategy(file, root);
+}
+
+interface RouteOwnerInference {
+  missingReason?: string;
+  declared?: boolean;
+  cannotWait?: boolean;
+  loadReason?: string;
+  files: string[];
+}
+
+interface RouteOwnerCacheEntry {
+  stamps: Array<[string, number]>;
+  tracedFiles: readonly string[];
+  tracedGroups: ReadonlyArray<readonly string[]>;
+  result: RouteOwnerInference;
+}
+
+// Per-owner inferences by root and owner module, valid while none of the files they read changes.
+// Caching per owner instead of per full route tuple lets every route sharing a hydrating layout
+// reuse that layout's inference, stamps, and package-barrel analysis.
+const routeOwnerInferences = new Map<string, RouteOwnerCacheEntry>();
+
+// Non-node_modules subset of each immutable read-group array returned by traceFarmSourceReadGroups,
+// so large package barrels are filtered once per group rather than once per route owner.
+const nonInstalledGroupFiles = new WeakMap<readonly string[], readonly string[]>();
+
+function getNonInstalledGroupFiles(group: readonly string[]): readonly string[] {
+  let filtered = nonInstalledGroupFiles.get(group);
+  if (filtered === undefined) {
+    const kept: string[] = [];
+    for (let i = 0; i < group.length; i++) {
+      const file = group[i]!;
+      if (!isInstalledPackageFile(file)) kept.push(file);
+    }
+    filtered = kept;
+    nonInstalledGroupFiles.set(group, filtered);
+  }
+  return filtered;
+}
 
 /**
  * @internal Forget the route root inferences a watched change can alter, as the dev server does
@@ -111,11 +160,11 @@ export function invalidateFarmRouteRootInferences(
 ): void {
   const updated = file && event === "update" ? updatedSourcePaths(file) : null;
   if (!updated) {
-    routeRootInferences.clear();
+    routeOwnerInferences.clear();
     return;
   }
-  for (const [key, inference] of routeRootInferences) {
-    if (inference.stamps.some(([read]) => updated.has(read))) routeRootInferences.delete(key);
+  for (const [key, inference] of routeOwnerInferences) {
+    if (inference.stamps.some(([read]) => updated.has(read))) routeOwnerInferences.delete(key);
   }
 }
 
@@ -131,6 +180,66 @@ function updatedSourcePaths(file: string): Set<string> | null {
   }
 }
 
+function getStampedRouteOwnerInference(
+  resolvedOwner: string,
+  cacheKey: string,
+  root?: string,
+): RouteOwnerInference {
+  const cached = routeOwnerInferences.get(cacheKey);
+  if (cached && cached.stamps.every(([read, stamp]) => modifiedAt(read) === stamp)) {
+    if (cached.tracedFiles.length > 0) noteFarmSourceReads(cached.tracedFiles);
+    for (let i = 0; i < cached.tracedGroups.length; i++) {
+      noteFarmSourceReads(cached.tracedGroups[i]!);
+    }
+    return cached.result;
+  }
+  const { result, files, groups } = traceFarmSourceReadGroups(() =>
+    inferRouteOwner(resolvedOwner, root),
+  );
+  // Installed packages do not change while the app runs; stamping each file of an icon barrel
+  // would make every check stat thousands of files.
+  const read = new Set<string>();
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i]!;
+    if (!isInstalledPackageFile(file)) read.add(file);
+  }
+  for (let i = 0; i < groups.length; i++) {
+    const kept = getNonInstalledGroupFiles(groups[i]!);
+    for (let j = 0; j < kept.length; j++) read.add(kept[j]!);
+  }
+  for (let i = 0; i < result.files.length; i++) {
+    const file = result.files[i]!;
+    if (!isInstalledPackageFile(file)) read.add(file);
+  }
+  const stamps: Array<[string, number]> = [];
+  for (const file of read) stamps.push([file, modifiedAt(file)]);
+  routeOwnerInferences.set(cacheKey, {
+    stamps,
+    tracedFiles: files,
+    tracedGroups: groups,
+    result,
+  });
+  return result;
+}
+
+function getRouteOwnerInference(
+  owner: string,
+  resolvedRoot: string,
+  root?: string,
+): RouteOwnerInference {
+  const resolvedOwner = farmSourceSnapshotPathKey(owner);
+  const cacheKey = `${resolvedRoot}\n${resolvedOwner}`;
+  if (hasActiveFarmSourceSnapshot()) {
+    return memoizeInFarmSourceSnapshot(
+      "route-owner-inference",
+      cacheKey,
+      () => getStampedRouteOwnerInference(resolvedOwner, cacheKey, root),
+      () => false,
+    );
+  }
+  return getStampedRouteOwnerInference(resolvedOwner, cacheKey, root);
+}
+
 /**
  * Islands mode: whether a route that hydrates as one root (a layout around a client provider, or a
  * client page) can wait for an interaction. `owners` are the route modules inside that root, the
@@ -138,20 +247,28 @@ function updatedSourcePaths(file: string): Set<string> | null {
  * output is the root's own, so the slot rule for islands does not apply.
  */
 export function inferFarmRouteRootStrategy(owners: string[], root?: string): FarmIslandInference {
-  const key = [root ?? "", ...owners.map((owner) => path.resolve(owner))].join("\n");
-  const cached = routeRootInferences.get(key);
-  if (cached && cached.stamps.every(([read, stamp]) => modifiedAt(read) === stamp)) {
-    return cached.result;
+  const resolvedRoot = root ? farmSourceSnapshotPathKey(root) : "";
+  const ownerResults: RouteOwnerInference[] = [];
+  for (const owner of owners) {
+    const result = getRouteOwnerInference(owner, resolvedRoot, root);
+    if (result.missingReason !== undefined) {
+      return { strategy: null, files: [], reason: result.missingReason };
+    }
+    ownerResults.push(result);
   }
-  const { result, files } = traceFarmSourceReads(() => inferRouteRoot(owners, root));
-  // Installed packages do not change while the app runs; stamping each file of an icon barrel
-  // would make every check stat thousands of files.
-  const read = new Set([...files, ...result.files].filter((file) => !isInstalledPackageFile(file)));
-  routeRootInferences.set(key, {
-    stamps: [...read].map((file) => [file, modifiedAt(file)]),
-    result,
-  });
-  return result;
+  for (const result of ownerResults) {
+    if (result.declared) {
+      return { strategy: null, files: [], declared: true };
+    }
+  }
+  const files: string[] = [];
+  for (const result of ownerResults) {
+    files.push(...result.files);
+    if (result.cannotWait) {
+      return { strategy: null, files, reason: result.loadReason };
+    }
+  }
+  return { strategy: "interaction", files };
 }
 
 const NODE_MODULES = "node_modules";
@@ -170,34 +287,29 @@ function isInstalledPackageFile(file: string): boolean {
   );
 }
 
-function inferRouteRoot(owners: string[], root?: string): FarmIslandInference {
-  const files: string[] = [];
-  const modules: string[] = [];
-  for (const owner of owners) {
-    const rendered = collectFarmRenderedClientModules(owner, root);
-    if (!rendered) {
-      return {
-        strategy: null,
-        files,
-        reason: `${path.basename(owner)}: its client components could not be listed`,
-      };
-    }
-    modules.push(...rendered);
+function inferRouteOwner(owner: string, root?: string): RouteOwnerInference {
+  const rendered = collectFarmRenderedClientModules(owner, root);
+  if (!rendered) {
+    return {
+      missingReason: `${path.basename(owner)}: its client components could not be listed`,
+      files: [],
+    };
   }
   // A module that declares its strategy decides it, as it does for an island.
-  for (const module of modules) {
+  for (const module of rendered) {
     let source: string | null = null;
     try {
       source = fs.readFileSync(module, "utf8");
     } catch {}
-    if (getIslandStrategyExport(source) !== null) return { strategy: null, files, declared: true };
+    if (getIslandStrategyExport(source) !== null) return { declared: true, files: [] };
   }
-  for (const module of modules) {
+  const files: string[] = [];
+  for (const module of rendered) {
     const result = inferFarmIslandStrategy(module, root);
     files.push(...result.files);
-    if (!result.strategy) return { strategy: null, files, reason: result.reason };
+    if (!result.strategy) return { cannotWait: true, loadReason: result.reason, files };
   }
-  return { strategy: "interaction", files };
+  return { files };
 }
 
 /**

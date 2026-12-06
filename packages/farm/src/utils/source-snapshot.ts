@@ -3,8 +3,10 @@ import path from "node:path";
 
 interface SnapshotEntry {
   value: unknown;
-  /** The source files computing the value read. */
+  /** The source files computing the value read directly. */
   files: readonly string[];
+  /** Immutable file lists reported via `noteFarmSourceReads` while computing the value. */
+  groups?: ReadonlyArray<readonly string[]>;
 }
 
 type SnapshotEntries = Map<string, Map<string, SnapshotEntry>>;
@@ -49,16 +51,26 @@ export function farmSourceSnapshotPathKey(
  * segment and no trailing slash.
  */
 export function isNormalizedPosixPath(file: string): boolean {
-  if (file.charCodeAt(0) !== 47) return false;
-  if (file.length === 1) return true;
-  return (
-    !file.endsWith("/") &&
-    !file.endsWith("/.") &&
-    !file.endsWith("/..") &&
-    !file.includes("//") &&
-    !file.includes("/./") &&
-    !file.includes("/../")
-  );
+  const len = file.length;
+  if (len === 0 || file.charCodeAt(0) !== 47) return false;
+  if (len === 1) return true;
+  if (file.charCodeAt(len - 1) === 47) return false;
+  let idx = 0;
+  while (idx !== -1) {
+    const next = idx + 1;
+    const c1 = file.charCodeAt(next);
+    if (c1 === 47) return false;
+    if (c1 === 46) {
+      if (next + 1 === len) return false;
+      const c2 = file.charCodeAt(next + 1);
+      if (c2 === 47) return false;
+      if (c2 === 46 && (next + 2 === len || file.charCodeAt(next + 2) === 47)) {
+        return false;
+      }
+    }
+    idx = file.indexOf("/", next);
+  }
+  return true;
 }
 
 /** @internal A file's size and mtime, or `"missing"`: what tells an edit apart between two reads. */
@@ -101,9 +113,31 @@ export class FarmSourceSnapshotStore {
     }
     if (changed.size === 0) return changed;
     const replaced = new Set<string>();
+    const groupChanged = new Map<readonly string[], boolean>();
+    const hasChangedGroup = (groups: ReadonlyArray<readonly string[]> | undefined): boolean => {
+      if (!groups) return false;
+      for (let i = 0; i < groups.length; i++) {
+        const group = groups[i]!;
+        let hit = groupChanged.get(group);
+        if (hit === undefined) {
+          hit = false;
+          for (let j = 0; j < group.length; j++) {
+            if (changed.has(group[j]!)) {
+              hit = true;
+              break;
+            }
+          }
+          groupChanged.set(group, hit);
+        }
+        if (hit) return true;
+      }
+      return false;
+    };
     for (const [scope, entries] of this.entries) {
       for (const [key, entry] of entries) {
-        if (!entry.files.some((file) => changed.has(file))) continue;
+        if (!entry.files.some((file) => changed.has(file)) && !hasChangedGroup(entry.groups)) {
+          continue;
+        }
         entries.delete(key);
         if (scope !== "source" || typeof entry.value !== "string") continue;
         replaced.add(entry.value);
@@ -126,10 +160,23 @@ export class FarmSourceSnapshotStore {
   /** Records the stamp of every file an entry read that has none yet. */
   stamp(): void {
     if (!this.tracked) return;
+    const stampedGroups = new Set<readonly string[]>();
     for (const entries of this.entries.values()) {
       for (const entry of entries.values()) {
-        for (const file of entry.files) {
+        for (let i = 0; i < entry.files.length; i++) {
+          const file = entry.files[i]!;
           if (!this.stamps.has(file)) this.stamps.set(file, getFarmSourceStamp(file));
+        }
+        if (entry.groups) {
+          for (let i = 0; i < entry.groups.length; i++) {
+            const group = entry.groups[i]!;
+            if (stampedGroups.has(group)) continue;
+            stampedGroups.add(group);
+            for (let j = 0; j < group.length; j++) {
+              const file = group[j]!;
+              if (!this.stamps.has(file)) this.stamps.set(file, getFarmSourceStamp(file));
+            }
+          }
         }
       }
     }
@@ -214,21 +261,42 @@ export function memoizeInFarmSourceSnapshot<T>(
   key: string,
   compute: () => T,
   lasting?: (value: T) => boolean,
+  shouldCache?: (value: T) => boolean,
 ): T {
-  if (!snapshot) return compute();
-  let entries = snapshot.get(scope);
-  if (!entries) snapshot.set(scope, (entries = new Map()));
-  const memoized = entries.get(key) ?? base?.get(scope)?.get(key);
-  if (memoized) {
-    if (traceActive && memoized.files.length > 0) {
-      noteFarmSourceReads(memoized.files);
+  const currentSnapshot = snapshot;
+  if (!currentSnapshot) return compute();
+  let entries = currentSnapshot.get(scope);
+  let memoized = entries?.get(key);
+  if (memoized === undefined && base !== undefined) {
+    memoized = base.get(scope)?.get(key);
+  }
+  if (memoized !== undefined) {
+    if (traceActive) {
+      if (memoized.files.length > 0) noteFarmSourceReads(memoized.files);
+      if (memoized.groups) {
+        for (let i = 0; i < memoized.groups.length; i++) {
+          noteFarmSourceReads(memoized.groups[i]!);
+        }
+      }
     }
     return memoized.value as T;
   }
-  const { result, files } = traceReads(compute, false);
-  const recordedFiles = files ? [...files] : EMPTY_FILES;
-  entries.set(key, { value: result, files: recordedFiles });
-  if (lasting && !lasting(result)) volatile?.push([scope, key]);
+  const { result, files, groups } = traceReads(compute, true);
+  if (!shouldCache || shouldCache(result)) {
+    if (!entries) {
+      entries = new Map();
+      currentSnapshot.set(scope, entries);
+    }
+    const recordedFiles = files ? [...files] : EMPTY_FILES;
+    const recordedGroups = groups && groups.size > 0 ? [...groups] : undefined;
+    entries.set(
+      key,
+      recordedGroups
+        ? { value: result, files: recordedFiles, groups: recordedGroups }
+        : { value: result, files: recordedFiles },
+    );
+    if (lasting && !lasting(result)) volatile?.push([scope, key]);
+  }
   return result;
 }
 
@@ -284,7 +352,7 @@ export function noteFarmSourceReads(files: readonly string[]): void {
     traceGroups.add(files);
   } else {
     if (!trace) trace = new Set();
-    for (const file of files) trace.add(file);
+    for (let i = 0; i < files.length; i++) trace.add(files[i]!);
   }
 }
 

@@ -208,3 +208,121 @@ describe("client-only node_modules scan disk cache", () => {
     }
   });
 });
+
+describe("source snapshot helpers and isolated boundary subtree memoization", () => {
+  it("validates isNormalizedPosixPath across edge cases and honors shouldCache in memoizeInFarmSourceSnapshot", async () => {
+    const { isNormalizedPosixPath, memoizeInFarmSourceSnapshot, withFarmSourceSnapshot } =
+      await import("../utils/source-snapshot");
+
+    for (const valid of ["/", "/a", "/a/b/c.tsx", "/a/.env", "/a/..foo", "/a/..."]) {
+      expect(isNormalizedPosixPath(valid), valid).toBe(true);
+    }
+    for (const invalid of [
+      "",
+      "a/b",
+      "/a/",
+      "//",
+      "//a",
+      "/a//b",
+      "/.",
+      "/a/.",
+      "/./a",
+      "/a/./b",
+      "/..",
+      "/a/..",
+      "/../a",
+      "/a/../b",
+    ]) {
+      expect(isNormalizedPosixPath(invalid), invalid).toBe(false);
+    }
+
+    let calls = 0;
+    withFarmSourceSnapshot(() => {
+      const first = memoizeInFarmSourceSnapshot(
+        "test-conditional",
+        "k",
+        () => ({ count: ++calls, ok: false }),
+        undefined,
+        (value) => value.ok,
+      );
+      const second = memoizeInFarmSourceSnapshot(
+        "test-conditional",
+        "k",
+        () => ({ count: ++calls, ok: true }),
+        undefined,
+        (value) => value.ok,
+      );
+      const third = memoizeInFarmSourceSnapshot(
+        "test-conditional",
+        "k",
+        () => ({ count: ++calls, ok: true }),
+        undefined,
+        (value) => value.ok,
+      );
+      expect(first.count).toBe(1);
+      expect(second.count).toBe(2);
+      expect(third.count).toBe(2);
+    });
+  });
+
+  it("does not leak partial cyclic subtree results across entry points inside withFarmSourceSnapshot", async () => {
+    const { getClientModuleHydrationPlan, traceFarmSourceReadGroups, withFarmSourceSnapshot } =
+      await import("../utils/client-component");
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-isolated-cycle-"));
+    try {
+      const srcDir = path.join(tmpRoot, "src");
+      await fs.mkdir(path.join(srcDir, "components"), { recursive: true });
+      await fs.mkdir(path.join(srcDir, "app", "a"), { recursive: true });
+      await fs.mkdir(path.join(srcDir, "app", "b"), { recursive: true });
+
+      const counterFile = path.join(srcDir, "components", "counter.tsx");
+      const modA = path.join(srcDir, "components", "a.tsx");
+      const modB = path.join(srcDir, "components", "b.tsx");
+      const pageA = path.join(srcDir, "app", "a", "page.tsx");
+      const pageB = path.join(srcDir, "app", "b", "page.tsx");
+
+      await fs.writeFile(
+        counterFile,
+        '"use client";\nexport function Counter() { return <button>1</button>; }\n',
+        "utf8",
+      );
+      await fs.writeFile(
+        modA,
+        'import { Counter } from "./counter";\nimport { HelperB } from "./b";\nexport function CompA() { return <div><Counter /><HelperB /></div>; }\n',
+        "utf8",
+      );
+      await fs.writeFile(
+        modB,
+        'import { CompA } from "./a";\nexport function HelperB() { return <span>ok</span>; }\nexport function CompB() { return <CompA />; }\n',
+        "utf8",
+      );
+      await fs.writeFile(
+        pageA,
+        'import { CompA } from "../../components/a";\nexport default function PageA() { return <CompA />; }\n',
+        "utf8",
+      );
+      await fs.writeFile(
+        pageB,
+        'import { CompB } from "../../components/b";\nexport default function PageB() { return <CompB />; }\n',
+        "utf8",
+      );
+
+      withFarmSourceSnapshot(() => {
+        const planA = traceFarmSourceReadGroups(() =>
+          getClientModuleHydrationPlan(pageA, tmpRoot, "isolated", {
+            serverOwners: true,
+          }),
+        );
+        const planB = traceFarmSourceReadGroups(() =>
+          getClientModuleHydrationPlan(pageB, tmpRoot, "isolated", {
+            serverOwners: true,
+          }),
+        );
+        expect(planA.result.isolatedBoundaries.map((b) => b.modulePath)).toEqual([counterFile]);
+        expect(planB.result.isolatedBoundaries.map((b) => b.modulePath)).toEqual([counterFile]);
+      });
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});
