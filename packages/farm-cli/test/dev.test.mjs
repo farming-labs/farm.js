@@ -36,7 +36,7 @@ test("`farm dev` still checks React Server Components packages when core asks", 
   await fs.writeFile(
     hooks,
     `export async function resolve(specifier, context, next) {\n` +
-      `  if (specifier === "@farm.js/core/server") {\n` +
+      `  if (specifier === "@farm.js/core/internal/dev-server" || specifier === "@farm.js/core/server") {\n` +
       `    return { url: ${JSON.stringify(pathToFileURL(server).href)}, shortCircuit: true };\n` +
       `  }\n` +
       `  return next(specifier, context);\n` +

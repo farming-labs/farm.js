@@ -33,9 +33,8 @@ import type {
 import type { FarmConfig, FarmRequest } from "./types";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { FarmApp } from "./app";
+import type { FarmApp } from "./app";
 import { logger, toPosixPath, toViteModuleId } from "./utils";
-import { loadTailwindVitePlugin } from "./build/tailwind";
 import { resolveFarmImageProviderForRuntime } from "./image-runtime";
 import { isOptionalPeerInstalled, VERCEL_OG_INSTALL_HINT } from "./optional-peer";
 import { builtinModules, isBuiltin } from "node:module";
@@ -69,8 +68,8 @@ export {
   resolveFarmClientCacheAdapterEntry,
 } from "./client-cache-persistence-build";
 export type { ClientCachePersistenceEntryCode } from "./client-cache-persistence-build";
-import { APIRouteManager } from "./api/route-manager";
-import { createFarmDevServerDispatch } from "./api/dev-dispatch";
+import type { APIRouteManager } from "./api/route-manager";
+import type { createFarmDevServerDispatch as FarmDevServerDispatchFactory } from "./api/dev-dispatch";
 import { DEFAULT_FARM_API_BASE_PATH } from "./api/config";
 import { resolveFarmAPIServerBasePath } from "./api/server-path";
 import {
@@ -79,9 +78,9 @@ import {
   isFarmAPIPathname,
 } from "./api/runtime";
 import type { OpenAPIManager } from "./openapi/manager";
-import { MiddlewareManager } from "./middleware/manager";
+import type { MiddlewareManager } from "./middleware/manager";
 import { _runWithMiddlewareContext, _runWithMiddlewareData } from "./middleware/server";
-import { generateFarmTypeArtifacts, type GenerateFarmTypeArtifactsOptions } from "./type-artifacts";
+import type { GenerateFarmTypeArtifactsOptions } from "./type-artifacts";
 import {
   isProgrammaticRoutesFileName,
   isTestSourceFile,
@@ -2176,6 +2175,7 @@ export function farmPlugin(
   let pendingClientSetup: Promise<void> | null = null;
   const farmSetupContext = new AsyncLocalStorage<true>();
   let apiRouteManager: APIRouteManager;
+  let createFarmDevServerDispatch!: typeof FarmDevServerDispatchFactory;
   let openAPIManager: OpenAPIManager | null = null;
   let middlewareManager: MiddlewareManager;
   let refreshRouteDiscovery: ((reason: string) => Promise<void>) | null = null;
@@ -2362,6 +2362,7 @@ export function farmPlugin(
         }
       };
 
+      const { FarmApp } = await import("./app");
       farmApp = new FarmApp(
         {
           ...options,
@@ -2464,6 +2465,7 @@ export function farmPlugin(
         log = false,
       ) => {
         try {
+          const { generateFarmTypeArtifacts } = await import("./type-artifacts");
           const result = await generateFarmTypeArtifacts({
             root: farmConfig.root,
             srcDir: farmConfig.srcDir,
@@ -2719,6 +2721,16 @@ export function farmPlugin(
         });
       }
 
+      const [
+        { createFarmDevServerDispatch: loadDevServerDispatch },
+        { APIRouteManager },
+        { MiddlewareManager },
+      ] = await Promise.all([
+        import("./api/dev-dispatch"),
+        import("./api/route-manager"),
+        import("./middleware/manager"),
+      ]);
+      createFarmDevServerDispatch = loadDevServerDispatch;
       const dispatchToDevServer = createFarmDevServerDispatch(server);
       if (options.mobileClient) {
         // Server functions that native screens call load where API routes load theirs.
@@ -9475,6 +9487,7 @@ function generateClientManifest(bundle: any): Record<string, any> {
 }
 
 export async function defineConfig(config: FarmVitePluginOptions = {}): Promise<UserConfig> {
+  const { loadTailwindVitePlugin } = await import("./build/tailwind");
   const tailwindVitePlugin = await loadTailwindVitePlugin();
   const appRoot = path.resolve(config.root || process.cwd());
   if (config.extends?.length) {

@@ -4,7 +4,6 @@ import {
 } from "../server-components-mode";
 import type { ViteDevServer } from "vite";
 import { resolveFarmPlatform, validateFarmDesktopConfig } from "../desktop/config";
-import { farmDesktopDevGuardPlugin } from "../desktop/dev-guard-plugin";
 import type { FarmConfig } from "../types";
 import {
   farmI18nClientBridgePlugin,
@@ -34,16 +33,6 @@ import fs from "fs";
 import path from "path";
 import { farmDevServerStylesheetsPlugin } from "./dev-styles";
 import {
-  createRedirectsPlugin,
-  createHeadersPlugin,
-  createRewritesPlugin,
-  createCompressionPlugin,
-} from "../plugins";
-import {
-  _farmWebMCPReportsEnabled,
-  createFarmInfraAnalyticsPlugin,
-} from "../plugins/infra-analytics";
-import {
   createFarmClientOptimizeDepsConfig,
   createFarmClientOptimizeDepsEntries,
   mergeFarmViteConfig,
@@ -52,16 +41,8 @@ import { FARM_VERSION } from "../version";
 import { hasPolyroutePlugin, isPolyrouteRouteFileName } from "../api/route-files";
 import { getFarmAppDirectories } from "../layers";
 import { createCliColors } from "../cli-colors";
-import { createFarmThemeCssPlugin } from "../theme/vite";
-import { loadTailwindVitePlugin } from "../build/tailwind";
-import { loadFarmDocsEngine } from "../docs/engine";
 import { resolveFarmImageProviderForRuntime } from "../image-runtime";
-import {
-  createFarmInstrumentationLifecycle,
-  loadFarmInstrumentation,
-  resolveFarmInstrumentationFile,
-  type FarmInstrumentationLifecycle,
-} from "../instrumentation";
+import type { FarmInstrumentationLifecycle } from "../instrumentation";
 import { isReactRenderer, loadFarmRendererVitePlugins, resolveFarmRenderer } from "../renderer";
 import { createFarmReactRefreshPlugins } from "../react-refresh";
 import { createFarmDevLoopbackPlugin } from "./dev-loopback";
@@ -336,6 +317,11 @@ export async function createServer(
         ? await resolveConfig(userConfig, mode)
         : await resolveInlineConfig(config, mode));
     const instrumentationRoot = resolvedConfig.root;
+    const {
+      createFarmInstrumentationLifecycle,
+      loadFarmInstrumentation,
+      resolveFarmInstrumentationFile,
+    } = await import("../instrumentation");
     const instrumentationFile = resolveFarmInstrumentationFile(
       instrumentationRoot,
       resolvedConfig.srcDir,
@@ -364,38 +350,53 @@ export async function createServer(
     const rewrites = await resolvedConfig.rewrites();
 
     const configRouteOptions = { i18n: resolvedConfig.i18n, basePath: resolvedConfig.basePath };
+    const needsCompressionPlugin = resolvedConfig.compress && mode === "production";
 
-    if (redirects.length > 0) {
-      pluginManager.addPlugin(createRedirectsPlugin(redirects, configRouteOptions));
-    }
+    if (
+      redirects.length > 0 ||
+      headers.length > 0 ||
+      rewrites.length > 0 ||
+      needsCompressionPlugin
+    ) {
+      const {
+        createCompressionPlugin,
+        createHeadersPlugin,
+        createRedirectsPlugin,
+        createRewritesPlugin,
+      } = await import("../plugins");
+      if (redirects.length > 0) {
+        pluginManager.addPlugin(createRedirectsPlugin(redirects, configRouteOptions));
+      }
 
-    if (headers.length > 0) {
-      pluginManager.addPlugin(createHeadersPlugin(headers, configRouteOptions));
-    }
+      if (headers.length > 0) {
+        pluginManager.addPlugin(createHeadersPlugin(headers, configRouteOptions));
+      }
 
-    if (rewrites.length > 0) {
-      pluginManager.addPlugin(createRewritesPlugin(rewrites, configRouteOptions));
-    }
+      if (rewrites.length > 0) {
+        pluginManager.addPlugin(createRewritesPlugin(rewrites, configRouteOptions));
+      }
 
-    // Compression is applied by production adapters. Its hook is a no-op in
-    // development, so do not put every dev response through that lifecycle.
-    if (resolvedConfig.compress && mode === "production") {
-      pluginManager.addPlugin(createCompressionPlugin());
+      // Compression is applied by production adapters. Its hook is a no-op in
+      // development, so do not put every dev response through that lifecycle.
+      if (needsCompressionPlugin) {
+        pluginManager.addPlugin(createCompressionPlugin());
+      }
     }
 
     pluginManager.addPlugins(resolvedConfig.plugins);
 
     // Only an app whose environment links it to a Farm Infra project gets this plugin.
     // The Vite plugin gives it the route matcher for WebMCP reports once the routes are known.
-    const infraAnalytics =
-      resolvedConfig.analytics !== false
-        ? createFarmInfraAnalyticsPlugin(
-            undefined,
-            undefined,
-            _farmWebMCPReportsEnabled(resolvedConfig.plugins) ? { webmcp: {} } : undefined,
-          )
-        : null;
-    if (infraAnalytics) pluginManager.addPlugin(infraAnalytics);
+    if (resolvedConfig.analytics !== false) {
+      const { _farmWebMCPReportsEnabled, createFarmInfraAnalyticsPlugin } =
+        await import("../plugins/infra-analytics");
+      const infraAnalytics = createFarmInfraAnalyticsPlugin(
+        undefined,
+        undefined,
+        _farmWebMCPReportsEnabled(resolvedConfig.plugins) ? { webmcp: {} } : undefined,
+      );
+      if (infraAnalytics) pluginManager.addPlugin(infraAnalytics);
+    }
 
     // Run config hooks
     await pluginManager.runHookParallel("init");
@@ -409,6 +410,7 @@ export async function createServer(
       dev: true,
     });
     if (finalConfig.docs && (finalConfig.docs === true || finalConfig.docs.enabled !== false)) {
+      const { loadFarmDocsEngine } = await import("../docs/engine");
       await loadFarmDocsEngine();
     }
     const rendererVitePlugins = await loadFarmRendererVitePlugins(
@@ -426,8 +428,14 @@ export async function createServer(
     if (shouldUseProjectPostcss) {
       logger.info("📦 Using project PostCSS/Tailwind configuration");
     } else {
+      const { loadTailwindVitePlugin } = await import("../build/tailwind");
       tailwindVitePlugin = await loadTailwindVitePlugin();
     }
+
+    const [{ farmDesktopDevGuardPlugin }, { createFarmThemeCssPlugin }] = await Promise.all([
+      import("../desktop/dev-guard-plugin"),
+      import("../theme/vite"),
+    ]);
 
     server = await createViteDevServer(
       mergeFarmViteConfig(

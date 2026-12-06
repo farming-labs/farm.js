@@ -238,7 +238,14 @@ export type {
 } from "./image-config";
 export { generateRouteTypes } from "./routing/generate-route-types";
 export type { GenerateRouteTypesOptions } from "./routing/generate-route-types";
-export * from "./build/index";
+export type * from "./build/index";
+
+export async function build(
+  ...args: Parameters<typeof import("./build/index").build>
+): Promise<ReturnType<typeof import("./build/index").build>> {
+  const { build: runBuild } = await import("./build/index");
+  return runBuild(...args);
+}
 export * from "./client";
 export * from "./ssg";
 export * from "./cache";

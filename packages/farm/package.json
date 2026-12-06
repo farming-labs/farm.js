@@ -854,6 +854,11 @@
       "import": "./dist/internal/production-node-env.mjs",
       "require": "./dist/internal/production-node-env.cjs"
     },
+    "./internal/dev-server": {
+      "types": "./dist/internal/dev-server.d.ts",
+      "import": "./dist/internal/dev-server.mjs",
+      "require": "./dist/internal/dev-server.cjs"
+    },
     "./internal/cli-runtime": {
       "types": "./dist/internal/cli-runtime.d.ts",
       "import": "./dist/internal/cli-runtime.mjs",
