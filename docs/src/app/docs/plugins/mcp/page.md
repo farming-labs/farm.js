@@ -221,8 +221,9 @@ directly; a function without an input schema takes `{}`.
 true`). Set the hints in `mcp` when the function is safe to repeat or only reads.
 - Input that fails the schema returns the validator's message, which describes the agent's own
   arguments.
-- A failure declared in `errors` returns `{ "error": { "code", "status", "message", "data" } }`, and
-  `redirect()` returns `{ "redirect": { "url", "status" } }`, both as tool errors.
+- A failure declared in `errors` returns `{ "error": { "code", "status", "message", "data" } }`,
+  `notFound()` returns `{ "error": { "code": "not_found", "status": 404, "message": "Not Found" } }`,
+  and `redirect()` returns `{ "redirect": { "url", "status" } }`, all as tool errors.
 - Any other error returns `Server function failed.`, the same sanitized message the browser gets.
   That includes an exception thrown inside an input refinement or transform. The error itself is
   logged on the server.

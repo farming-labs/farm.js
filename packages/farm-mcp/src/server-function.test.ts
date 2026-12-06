@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { invokeAPIRouteEndpoint, mergePluginAPIRoutes } from "@farm.js/core/api/runtime";
-import { redirect } from "@farm.js/core/navigation";
+import { notFound, redirect } from "@farm.js/core/navigation";
 import { createServerFn, createServerMiddleware } from "@farm.js/core/server-fn";
 import { createServerQuery } from "@farm.js/core/server-query";
 import type { FarmMCPConfig } from "@farm.js/core";
@@ -157,7 +157,7 @@ describe("server functions as MCP tools", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it("returns declared failures and redirects, and hides undeclared errors", async () => {
+  it("returns declared failures, redirects and notFound(), and hides undeclared errors", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const book = createServerFn({
       input: z.object({ seat: z.string() }),
@@ -166,6 +166,7 @@ describe("server functions as MCP tools", () => {
       handler: ({ input, error }) => {
         if (input.seat === "taken") error("SOLD_OUT", { seat: input.seat });
         if (input.seat === "moved") redirect("/seats/new");
+        if (input.seat === "gone") notFound();
         throw new Error("database password is hunter2");
       },
     });
@@ -188,6 +189,12 @@ describe("server functions as MCP tools", () => {
     expect(moved.isError).toBe(true);
     expect(JSON.parse(moved.content[0].text)).toEqual({
       redirect: { url: "/seats/new", status: 307 },
+    });
+
+    const gone = await run("gone");
+    expect(gone.isError).toBe(true);
+    expect(JSON.parse(gone.content[0].text)).toEqual({
+      error: { code: "not_found", status: 404, message: "Not Found" },
     });
 
     const hidden = await run("other");
