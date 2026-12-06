@@ -686,7 +686,8 @@ export async function startDevServer(
     FARM_CONFIG_FILE_NAME.test(name) || envFileNames.includes(name);
   // The running server; null after a restart closed it and the next one did not start.
   let current: FarmDevServer | null = null;
-  // The port the server listens on, kept across a failed restart (an ephemeral `0` included).
+  // The port a caller asked for, kept across a failed restart (an ephemeral `0` included).
+  // Without one, each server takes the port its config names, so an edit can move it.
   let listenPort = port;
   // The layer config files the last resolved config named. With the app root's config files,
   // they are every file a config load reads that an edit can change.
@@ -748,7 +749,7 @@ export async function startDevServer(
       preloadedConfig,
     });
     const address = server.httpServer?.address();
-    if (typeof address === "object" && address) listenPort = address.port;
+    if (port !== undefined && typeof address === "object" && address) listenPort = address.port;
     // An app with `serverComponents` runs without Farm's resolved config: keep the loaded one's.
     noteLayers(
       (server as { __farmResolvedConfig?: ResolvedFarmConfig }).__farmResolvedConfig ??
