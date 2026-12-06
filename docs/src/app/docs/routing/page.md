@@ -1719,8 +1719,10 @@ export default function DashboardError({ error, reset }: ErrorProps) {
 ### redirect() and notFound()
 
 Import `redirect()`, `permanentRedirect()`, and `notFound()` from `@farm.js/core` or
-`@farm.js/core/navigation`. They work in pages, layouts, server components, route data hooks, and
-[middleware](/docs/middleware), and a page that hydrates can import them like any other module.
+`@farm.js/core/navigation`. They work in pages, layouts, server components, route data hooks,
+[middleware](/docs/middleware), and [API routes](/docs/api-routes), and a page that hydrates can
+import them like any other module. In an API route, `redirect()` answers with its status and
+`Location`, and `notFound()` with the JSON `404` an API path that matches no route gets.
 
 ```tsx
 import { notFound, type PageProps } from "@farm.js/core";

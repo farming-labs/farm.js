@@ -15,6 +15,7 @@ import { DEFAULT_FARM_API_BASE_PATH, normalizeFarmAPIBasePath } from "./config";
 import { resolveFarmAPICanonicalPathname } from "./server-path";
 import { parseRouteSchema, toPublicValidationIssues } from "./route-schema";
 import { omitFarmResponseBody } from "../response-body";
+import { getFarmRedirectError, isFarmNotFoundError } from "../navigation-errors";
 
 export { registerAPIRouteShape, type APIRouteShapeSource } from "./route-shape";
 export { parseRouteSchema } from "./route-schema";
@@ -142,6 +143,13 @@ export async function invokeAPIRouteEndpoint(
       // A handler, or a helper it calls such as auth.user({ required: true }), may end the request
       // by throwing a Response. It is the answer, as it is for a page, not a failure.
       if (isWebResponse(error)) return error;
+      // redirect() and notFound() end it too, as they do in a page or middleware. An API route
+      // answers notFound() like an API path that matches no route.
+      const redirect = getFarmRedirectError(error);
+      if (redirect) {
+        return new Response(null, { status: redirect.status, headers: { Location: redirect.url } });
+      }
+      if (isFarmNotFoundError(error)) return Response.json({ error: "Not Found" }, { status: 404 });
       throw error;
     }
   });

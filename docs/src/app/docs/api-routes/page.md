@@ -57,7 +57,9 @@ from. There it defaults to `GET`.
 
 A handler, or a helper it calls, can end the request by throwing a `Response`, as
 `auth.user({ required: true })` does with a `401`. Farm.js sends that `Response` as the answer, in
-development and production. Any other thrown value is logged and answered with a `500`.
+development and production. `redirect()` and `notFound()` from `@farm.js/core/navigation` end it
+too: a redirect answers with its status and `Location`, and `notFound()` with a JSON `404`. Any
+other thrown value is logged and answered with a `500`.
 
 Use [`createApiClients()`](/docs/api-client) in one shared `src/lib/api.ts` to return `{ api, apiClient }`
 from the generated router. Both callers reuse this route definition: `api` dispatches locally on
