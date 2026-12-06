@@ -35,7 +35,8 @@ farm build --mobile --os ios  # mobile client build and Xcode project (and the s
 On every run Farm writes a Gradle project to `.farm/output/mobile/android`: a Kotlin + Views
 shell (AppCompat, Material, androidx.webkit, Custom Tabs) whose navigator reads
 `farm-routes.json`. Tabs keep their own stacks, routes push, present as a modal, or replace by
-rule, back is predictive, two pre-warmed WebViews back pushes, and links to other origins open in
+rule (a visit to a tab's path shows its URL, query included, in the tab's root page), back is
+predictive, two pre-warmed WebViews back pushes, and links to other origins open in
 Custom Tabs. A small bridge script, injected only into pages on the server's origin, receives the
 navigations a `--mobile` client hands over with `delegateNavigation`.
 
@@ -60,7 +61,8 @@ devices).
 `--os ios` writes an Xcode project to `.farm/output/mobile/ios`: `App.xcodeproj` (written by Farm,
 no XcodeGen or CocoaPods) and a Swift + UIKit shell for iOS 16 and newer that reads the same
 `farm-routes.json`. A tab bar holds a navigation stack per tab, routes push, present as a sheet, or
-replace by rule, back is the system swipe, two pre-warmed WKWebViews back pushes, and links to
+replace by rule (a visit to a tab's path shows its URL in the tab's root page, as on Android), back
+is the system swipe, two pre-warmed WKWebViews back pushes, and links to
 other origins open in `SFSafariViewController`. The bridge script is the Android one
 (`templates/shared/farm-bridge.js`), installed as a document-start `WKUserScript` on the server's
 origin only; its `WKScriptMessageHandler` drops messages that are not from the main frame of that

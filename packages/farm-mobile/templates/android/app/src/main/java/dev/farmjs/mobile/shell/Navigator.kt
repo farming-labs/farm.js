@@ -107,8 +107,12 @@ class Navigator(
         when {
             rule.presentation == "tab" && rule.tab != null && rule.tab < stackCount -> {
                 if (modal != null) dismissModal(refresh = false)
-                selectTab(rule.tab)
+                // The tab shows this URL, query included: a tab this visit opens starts at it, and
+                // one already open shows it in its root page.
+                val open = stacks[rule.tab].isNotEmpty()
+                selectTab(rule.tab, url)
                 popToRoot(rule.tab, animated = false)
+                if (open) showInRoot(url, rule.tab)
             }
             rule.presentation == "modal" -> presentModal(url, rule)
             (replace || rule.presentation == "replace") && !rule.native && from.page != null -> from.render(url.toString())
@@ -150,17 +154,18 @@ class Navigator(
 
     // ---- tabs ---------------------------------------------------------------
 
-    fun selectTab(index: Int) {
+    /** [url]: the URL a visit to the tab's path asked for, which a tab opened now starts at. */
+    fun selectTab(index: Int, url: Uri? = null) {
         if (index != current || stacks[index].isEmpty()) {
             if (stacks[index].isEmpty()) {
                 // A tab root is a screen like any other: its rule may be native or platform.
-                val root = Uri.parse(config.url(rootPath(index)))
+                val root = url ?: Uri.parse(config.url(rootPath(index)))
                 val screen = newScreen(modal = false, rule = config.match(root), url = root)
                 stacks[index] += screen
                 containers[index].addView(screen.view)
                 show(
                     screen,
-                    config.url(rootPath(index)),
+                    root.toString(),
                     "tab ${rootPath(index)}",
                     onContent = { if (index == 0) onFirstReady?.let { onFirstReady = null; it() } },
                 ) {}
@@ -195,6 +200,19 @@ class Navigator(
             visibility = View.VISIBLE
         }
         updateBack()
+    }
+
+    /**
+     * A visit to an open tab's path, such as `/talk?id=abc`: its root page shows that URL. It
+     * renders in place, as a replace does, or loads the URL while its document is still loading.
+     * A native root keeps the URL it opened at.
+     */
+    private fun showInRoot(url: Uri, tab: Int) {
+        val root = stacks[tab].firstOrNull() ?: return
+        val page = root.page ?: return
+        val shown = page.webView.url?.let(Uri::parse)
+        if (shown != null && shown.path == url.path && shown.query == url.query) return
+        if (page.routerReady) root.render(url.toString()) else root.load(url.toString())
     }
 
     // ---- push / pop ---------------------------------------------------------

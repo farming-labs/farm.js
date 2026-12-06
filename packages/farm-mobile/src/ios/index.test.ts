@@ -312,6 +312,32 @@ describe("@farm.js/mobile/ios", () => {
     );
   });
 
+  it("shows a visit to a tab's path in that tab, query included", async () => {
+    const files = await generated(context());
+    const navigator = files["App/Navigator.swift"]!;
+    const body = (signature: string) =>
+      navigator.slice(
+        navigator.indexOf(signature),
+        navigator.indexOf("\n    }\n", navigator.indexOf(signature)),
+      );
+    // A tab the visit opens starts at the visited URL; a tab already open shows it in its root.
+    expect(body("func visit(from:")).toMatch(
+      /let open = !stacks\[tab\]\.viewControllers\.isEmpty\n\s+selectTab\(tab, url: url\)\n\s+stacks\[tab\]\.popToRootViewController\(animated: false\)\n\s+if open \{ showInRoot\(url, tab: tab\) \}/,
+    );
+    expect(body("private func ensureRoot(")).toContain("let url = visited ?? config.url(path)");
+    // The root page renders the URL in place, or loads it while its document is still loading,
+    // and does nothing when it already shows it.
+    const show = body("private func showInRoot(");
+    expect(show).toContain("if shown?.path == url.path && shown?.query == url.query { return }");
+    expect(show).toMatch(
+      /if page\.routerReady \{\n\s+root\.render\(url\)\n\s+\} else \{\n\s+root\.load\(url\)/,
+    );
+    // Tapping a tab in the tab bar opens it at its path, as before.
+    expect(navigator).toContain(
+      "if let index = stacks.firstIndex(where: { $0 === viewController }) { ensureRoot(index) }",
+    );
+  });
+
   it("writes a project file whose objects all resolve, with every source and resource built", async () => {
     const files = await generated(context());
     const { project, objects, ofType } = parseProject(files);

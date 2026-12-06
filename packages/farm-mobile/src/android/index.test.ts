@@ -233,6 +233,34 @@ describe("@farm.js/mobile/android", () => {
     );
   });
 
+  it("shows a visit to a tab's path in that tab, query included", async () => {
+    const files = await generated(context());
+    const navigator = files["app/src/main/java/dev/farmjs/mobile/shell/Navigator.kt"]!;
+    const body = (signature: string) =>
+      navigator.slice(
+        navigator.indexOf(signature),
+        navigator.indexOf("\n    }\n", navigator.indexOf(signature)),
+      );
+    // A tab the visit opens starts at the visited URL; a tab already open shows it in its root.
+    expect(body("fun visit(")).toMatch(
+      /val open = stacks\[rule\.tab\]\.isNotEmpty\(\)\n\s+selectTab\(rule\.tab, url\)\n\s+popToRoot\(rule\.tab, animated = false\)\n\s+if \(open\) showInRoot\(url, rule\.tab\)/,
+    );
+    const select = body("fun selectTab(");
+    expect(select).toContain("val root = url ?: Uri.parse(config.url(rootPath(index)))");
+    expect(select).toMatch(/show\(\n\s+screen,\n\s+root\.toString\(\),/);
+    // The root page renders the URL in place, or loads it while its document is still loading,
+    // and does nothing when it already shows it.
+    const show = body("private fun showInRoot(");
+    expect(show).toContain(
+      "if (shown != null && shown.path == url.path && shown.query == url.query) return",
+    );
+    expect(show).toContain(
+      "if (page.routerReady) root.render(url.toString()) else root.load(url.toString())",
+    );
+    // Tapping a tab in the bottom bar opens it at its path, as before.
+    expect(navigator).toContain("if (!selectingTab) selectTab(index)");
+  });
+
   it("allows cleartext only for the dev server and loopback under farm dev", async () => {
     const dev = (await generated(context()))["app/src/main/res/xml/network_security_config.xml"];
     expect(dev).toContain('<base-config cleartextTrafficPermitted="false" />');
