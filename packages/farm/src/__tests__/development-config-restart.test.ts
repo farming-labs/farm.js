@@ -279,4 +279,32 @@ describe("development server on a Farm config edit", () => {
     expect(await theme()).toBe("light");
     expect(process.env.FARM_RESTART_THEME).toBe("light");
   }, 90_000);
+  it("moves to the port an edited config names when no port was passed", async () => {
+    const root = await createProject();
+    const [first, second] = [await getAvailablePort(), await getAvailablePort()];
+    const withPort = (port: number) =>
+      config("dark").replace(
+        "export default {",
+        `export default {\n  vite: { server: { port: ${port} } },`,
+      );
+    const file = path.join(root, "farm.config.ts");
+    await fs.writeFile(file, withPort(first));
+    const restarts: DevServer[] = [];
+    const server = await startDevServer({ root }, undefined, {
+      restartOnConfigChange: true,
+      onRestart: (next) => restarts.push(next),
+    });
+    cleanups.push(() => (restarts.at(-1) ?? server).close());
+    const portOf = (next: DevServer) => {
+      const address = next.httpServer?.address();
+      return typeof address === "object" && address ? address.port : undefined;
+    };
+    expect(portOf(server)).toBe(first);
+
+    await fs.writeFile(file, withPort(second));
+    server.watcher.emit("change", file);
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(portOf(restarts[0]!)).toBe(second);
+    expect((await fetch(`http://localhost:${second}/`)).status).toBe(200);
+  }, 90_000);
 });

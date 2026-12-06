@@ -72,7 +72,8 @@ supported. Config callbacks resolve during creation, not on each Vite restart. T
 same plugin runtime survives a restart; final `server.close()` owns cleanup.
 
 `farm dev` applies an edit to the app's or a layer's `farm.config.ts` by starting a new
-development server on the same port; open pages reload when they reconnect. If the edited
+development server on the same port, or on the port an edited `vite.server.port` names when
+`--port` was not passed; open pages on the same port reload when they reconnect. If the edited
 config fails to load, the running server keeps the previous config and logs the error, and
 the next save tries again. An edit to the app root's `.env`, `.env.local`, `.env.development`,
 or `.env.development.local` restarts the server too, so the config, its `env` parsers, and server
