@@ -27,7 +27,10 @@ it.each([false, true])(
       await fs.writeFile(path.join(root, "src", "app", "globals.css"), "body { margin: 0; }");
       await fs.writeFile(
         path.join(root, "src", "app", "page.tsx"),
-        "export default function Page() { return <main>watcher fixture</main>; }",
+        [
+          'export const dynamic = (() => "force-dynamic" as const)();',
+          "export default function Page() { return <main>watcher fixture</main>; }",
+        ].join("\n"),
       );
       const config = await resolveConfig(
         {
@@ -82,3 +85,41 @@ it.each([false, true])(
   },
   120_000,
 );
+
+it("skips creating a production discovery server when all route configs are static", async () => {
+  const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const root = await fs.mkdtemp(path.join(packageRoot, ".tmp-discovery-lazy-"));
+  let injectedServerCalls = 0;
+  try {
+    await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
+    await fs.symlink(packageRoot, path.join(root, "node_modules", "@farm.js", "core"), "junction");
+    await fs.mkdir(path.join(root, "src", "app"), { recursive: true });
+    await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ type: "module" }));
+    await fs.writeFile(
+      path.join(root, "src", "app", "page.tsx"),
+      "export default function Page() { return <main>static config fixture</main>; }",
+    );
+    const config = await resolveConfig(
+      { root, srcDir: "src", images: { provider: "none" } },
+      "production",
+    );
+    const runtime = await loadFarmProductionVite();
+    await build(config, {
+      root,
+      preset: "node-server",
+      productionVite: {
+        ...runtime,
+        createServer: async (inlineConfig) => {
+          injectedServerCalls++;
+          return runtime.createServer(inlineConfig);
+        },
+      },
+    });
+    expect(injectedServerCalls).toBe(0);
+    expect(
+      await fs.readFile(path.join(root, ".farm", ".output", "server", "index.mjs"), "utf8"),
+    ).not.toBe("");
+  } finally {
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}, 120_000);

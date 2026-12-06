@@ -10,6 +10,7 @@ import {
   normalizeFarmRouteRuntimeConfig,
   resolveFarmRouteRuleRuntimeConfig,
   resolveFarmRouteRuntimeConfig,
+  type FarmRouteRuntimeConfig,
   type FarmRouteRuntimeManifest,
   type FarmRouteRuntimeManifestEntry,
 } from "./route-runtime";
@@ -31,11 +32,22 @@ export async function createFarmRouteRuntimeManifest(options: {
 }): Promise<FarmRouteRuntimeManifest> {
   const root = path.resolve(options.root || options.config.root || process.cwd());
   const routes: FarmRouteRuntimeManifestEntry[] = [];
+  const layoutConfigCache = new Map<string, FarmRouteRuntimeConfig>();
 
   for (const [pattern, entry] of options.routeManager.getRoutes()) {
-    const routeModule = await options.routeManager.loadRouteModule(entry.modulePath);
-    const rendering = await resolveRouteRenderingConfigFromFile(routeModule, entry.modulePath);
-    const runtimeConfig = await options.routeManager.resolveRouteRuntimeConfig(pattern);
+    const { module: routeModule, source } = await options.routeManager.loadRouteConfigModule(
+      entry.modulePath,
+    );
+    const rendering = await resolveRouteRenderingConfigFromFile(
+      routeModule,
+      entry.modulePath,
+      undefined,
+      source,
+    );
+    const runtimeConfig = await options.routeManager.resolveRouteRuntimeConfig(pattern, {
+      routeModule,
+      layoutConfigCache,
+    });
 
     routes.push({
       kind: "page",
@@ -70,7 +82,9 @@ export async function createFarmRouteRuntimeManifest(options: {
   }
 
   for (const entry of options.routeManager.getMetadataRoutes().values()) {
-    const routeModule = await options.routeManager.loadRouteModule(entry.modulePath);
+    const { module: routeModule } = await options.routeManager.loadRouteConfigModule(
+      entry.modulePath,
+    );
     const pattern =
       entry.pattern === "/" ? `/${entry.outputName}` : `${entry.pattern}/${entry.outputName}`;
     const inherited = resolveFarmRouteRuleRuntimeConfig(pattern, options.config.routeRules);

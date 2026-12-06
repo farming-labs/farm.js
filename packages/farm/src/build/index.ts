@@ -14,7 +14,7 @@ import { APIRouteManager } from "../api/route-manager";
 import { resolveFarmAPIServerBasePath } from "../api/server-path";
 import { getFarmAppDirectories } from "../layers";
 import { resolveFarmImageProviderForRuntime } from "../image-runtime";
-import { hasPolyroutePlugin } from "../api/route-files";
+import { hasPolyroutePluginOption } from "../api/route-files";
 import { PluginManager } from "../plugin";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import { farmFontImportsPlugin, isFarmLayoutModule } from "../font-vite";
@@ -23,6 +23,7 @@ import { getFarmRendererComponentExtensions, loadFarmRendererVitePlugins } from 
 import { loadFarmProductionVite, type FarmProductionViteRuntime } from "./production-vite";
 import { withProductionNodeEnv } from "./production-node-env";
 import { createFarmProjectModuleSsrEnvironment } from "./project-module-runner";
+import { createLazyFarmDevModuleServer, getLoadedFarmDevModuleServer } from "../dev-module";
 import {
   checkFarmBuildCacheHit,
   resolveFarmBuildCacheFile,
@@ -197,15 +198,20 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
     const createViteServer = productionVite
       ? productionVite.createServer
       : (await import("vite")).createServer;
-    projectModuleServer = await createProjectModuleServer(
-      createViteServer,
-      config,
-      root,
-      rendererBuild.signal,
-    );
+    const hasConfiguredPolyroute = await hasPolyroutePluginOption(config.vite?.plugins);
+    projectModuleServer =
+      options.universal !== false
+        ? createLazyFarmDevModuleServer(
+            () => createProjectModuleServer(createViteServer, config, root, rendererBuild.signal),
+            { root },
+          )
+        : await createProjectModuleServer(createViteServer, config, root, rendererBuild.signal);
     const farmApp = createFarmApp(config, projectModuleServer);
     // The universal build's later analyses start from what the plan as the app initializes learns.
-    if (options.universal !== false) farmApp.getRouteManager().keepBuildSourceSnapshot();
+    if (options.universal !== false) {
+      farmApp.getRouteManager().keepBuildSourceSnapshot();
+      farmApp.getRouteManager().enableStaticRouteConfigExtraction();
+    }
     await farmApp.initialize();
 
     const routeManager = farmApp.getRouteManager();
@@ -231,7 +237,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
         renderer: config.renderer,
         i18nConfig: config.i18n,
         // Match the routes the API route manager below discovers through this server.
-        polyroute: hasPolyroutePlugin(projectModuleServer.config.plugins),
+        polyroute: hasConfiguredPolyroute,
       });
     })().catch((error: unknown) => {
       // Non-fatal; type generation is for DX only. But say so: a silently
@@ -252,6 +258,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
         i18n: farmApp.getI18nRuntime(),
         bodySizeLimit: config.server.bodySizeLimit,
         basePath: resolveFarmAPIServerBasePath(config.api),
+        polyroute: hasConfiguredPolyroute,
       },
     );
     await apiRouteManager.discoverRoutes();
@@ -341,7 +348,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
     throw error;
   } finally {
     try {
-      await projectModuleServer?.close();
+      await getLoadedFarmDevModuleServer(projectModuleServer)?.close();
     } finally {
       rendererBuild.abort();
     }

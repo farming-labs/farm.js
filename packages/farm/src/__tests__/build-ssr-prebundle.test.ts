@@ -62,6 +62,7 @@ export default function Icon${index}() {
     "src/app/layout.tsx":
       "export default function RootLayout({ children }) { return <html><body>{children}</body></html>; }",
     "src/app/page.tsx": `import { Icon3 } from "icon-kit";
+export const dynamic = (() => "force-dynamic" as const)();
 export default function Page() { return <main><Icon3 /></main>; }
 `,
   });

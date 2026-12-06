@@ -1,11 +1,74 @@
-import type { EnvironmentModuleNode, RunnableDevEnvironment } from "vite";
+import type { EnvironmentModuleNode, RunnableDevEnvironment, ViteDevServer } from "vite";
+
+const LAZY_FARM_DEV_SERVER = Symbol.for("farm.lazyDevModuleServer");
+
+interface LazyFarmDevServerState {
+  load(): Promise<ViteDevServer>;
+  getLoaded(): ViteDevServer | undefined;
+}
 
 /** @internal The environment registry is owned and closed by Vite. */
 export interface FarmDevModuleServer {
   // Environment classes contain private fields. Keep this boundary structural
   // so a plugin's Vite peer can differ from core's installed Vite instance.
   environments: Record<string, unknown>;
-  config?: { experimental?: { bundledDev?: boolean } };
+  config?: { root?: string; experimental?: { bundledDev?: boolean } };
+  [LAZY_FARM_DEV_SERVER]?: LazyFarmDevServerState;
+}
+
+/**
+ * @internal Wraps a Vite server factory so production builds only boot `projectModuleServer`
+ * if a module actually requires runtime evaluation (API routes, programmatic routes, dynamic
+ * `getStaticPaths`, non-literal route configs, or non-React server renderers).
+ */
+export function createLazyFarmDevModuleServer(
+  factory: () => Promise<ViteDevServer>,
+  options?: { root?: string },
+): ViteDevServer {
+  let loaded: ViteDevServer | undefined;
+  let pending: Promise<ViteDevServer> | undefined;
+
+  const state: LazyFarmDevServerState = {
+    load() {
+      if (loaded) return Promise.resolve(loaded);
+      pending ??= factory()
+        .then((server) => {
+          loaded = server;
+          return server;
+        })
+        .catch((error) => {
+          pending = undefined;
+          throw error;
+        });
+      return pending;
+    },
+    getLoaded() {
+      return loaded;
+    },
+  };
+
+  return {
+    environments: {},
+    config: { root: options?.root },
+    [LAZY_FARM_DEV_SERVER]: state,
+  } as unknown as ViteDevServer;
+}
+
+/** @internal Returns the already-instantiated ViteDevServer if lazy, or the server itself. */
+export function getLoadedFarmDevModuleServer(
+  server: FarmDevModuleServer | ViteDevServer | undefined,
+): ViteDevServer | undefined {
+  if (!server) return undefined;
+  const lazy = (server as FarmDevModuleServer)[LAZY_FARM_DEV_SERVER];
+  return lazy ? lazy.getLoaded() : (server as ViteDevServer);
+}
+
+/** @internal Resolves a lazy ViteDevServer on first actual module evaluation. */
+export async function resolveFarmDevModuleServer(
+  server: FarmDevModuleServer,
+): Promise<FarmDevModuleServer> {
+  const lazy = server[LAZY_FARM_DEV_SERVER];
+  return lazy ? await lazy.load() : server;
 }
 
 const failedModules = new WeakMap<object, Map<string, Promise<unknown>>>();
@@ -42,8 +105,10 @@ export function createFarmDevModuleCheck(
   exports: unknown,
   environmentName: "ssr" | "rsc" = "ssr",
 ): () => boolean {
-  const modules = (server.environments[environmentName] as RunnableDevEnvironment | undefined)
-    ?.runner?.evaluatedModules;
+  const resolved = getLoadedFarmDevModuleServer(server) ?? server;
+  const environments = resolved.environments as Record<string, unknown>;
+  const modules = (environments[environmentName] as RunnableDevEnvironment | undefined)?.runner
+    ?.evaluatedModules;
   // The runner keys a module by its resolved id and URL, not by the specifier it was imported by.
   const node = modules
     ? Array.from(modules.idToModuleMap.values()).find((module) => module.exports === exports)
@@ -61,7 +126,8 @@ export async function loadFarmDevModule<T = Record<string, any>>(
   id: string,
   environmentName: "ssr" | "rsc" = "ssr",
 ): Promise<T> {
-  const environment = server.environments[environmentName] as RunnableDevEnvironment | undefined;
+  const resolved = await resolveFarmDevModuleServer(server);
+  const environment = resolved.environments[environmentName] as RunnableDevEnvironment | undefined;
   // Use the runner capability rather than instanceof: plugins can provide an
   // environment from a separate Vite installation. Do not create a second runner
   // or silently execute a remote runtime's modules inside Node.
@@ -72,7 +138,7 @@ export async function loadFarmDevModule<T = Record<string, any>>(
     );
   }
   try {
-    await startPluginContainer(server);
+    await startPluginContainer(resolved);
     return await runner.import<T>(id);
   } catch (error) {
     // The runner no longer writes the legacy graph's ssrError field. Remember

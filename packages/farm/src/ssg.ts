@@ -145,8 +145,12 @@ export async function resolveRouteRenderingConfigFromFile(
   mod: RouteModule | null | undefined,
   filePath: string,
   options?: RouteRenderingOptions,
+  preloadedSource?: string,
 ): Promise<RouteRenderingConfig> {
-  const source = await readFile(filePath, "utf8").catch(() => undefined);
+  const source =
+    preloadedSource !== undefined
+      ? preloadedSource
+      : await readFile(filePath, "utf8").catch(() => undefined);
   return resolveRouteRenderingConfig(mod, source, options);
 }
 
@@ -466,9 +470,10 @@ export function parseRouteRenderingDirective(
  */
 export function readRouteRenderingDirectiveFromFile(
   modulePath: string,
+  preloadedSource?: string,
 ): DirectiveRenderingConfig | undefined {
   try {
-    const source = readFileSync(modulePath, "utf8");
+    const source = preloadedSource ?? readFileSync(modulePath, "utf8");
     const directive = parseRouteRenderingDirective(source);
     // Without requestBound the runtime merge happily resolves ssg for a route the build already
     // demoted to per-request rendering, and stamps a shared cache-control on it.
@@ -620,7 +625,7 @@ function skipHorizontalWhitespace(source: string, start: number): number {
  */
 export async function collectSSGPages(
   routes: RouteEntry[],
-  loadModule: (filePath: string) => Promise<RouteModule>,
+  loadModule: (filePath: string, route: RouteEntry) => Promise<RouteModule>,
   options: {
     suggestStaticRendering?: boolean;
     /**
@@ -634,6 +639,8 @@ export async function collectSSGPages(
      * writes only those whose render read no request state. They take the hint's place.
      */
     staticCandidates?: boolean;
+    /** Optional cached source reader to avoid re-reading route files from disk. */
+    readSource?: (filePath: string) => Promise<string | undefined>;
   } = {},
 ): Promise<SSGCollectionResult> {
   const ssgPages: SSGPage[] = [];
@@ -644,14 +651,16 @@ export async function collectSSGPages(
 
   for (const route of routes) {
     try {
-      const mod = await loadModule(route.filePath);
+      const mod = await loadModule(route.filePath, route);
 
       if (!mod) {
         ssrRoutes.push(route.path);
         continue;
       }
 
-      const source = await readFile(route.filePath, "utf8").catch(() => undefined);
+      const source = options.readSource
+        ? await options.readSource(route.filePath)
+        : await readFile(route.filePath, "utf8").catch(() => undefined);
       // The docs runtime answers its Markdown pages before any page route, so their route config
       // does not apply to them: `docs.prerender` decides whether they are written as files.
       if (options.docsAdapterRoutes?.owns(route.path) && isFarmMarkdownPageFile(route.filePath)) {
