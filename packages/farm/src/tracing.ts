@@ -165,6 +165,10 @@ export function getFarmTracingConfig(): FarmResolvedTracingConfig {
   return tracingState;
 }
 
+export function hasActiveFarmTracing(): boolean {
+  return tracingState.enabled;
+}
+
 export function resetFarmTracing(): void {
   Object.assign(tracingState, normalizeFarmTracingConfig(false));
 }

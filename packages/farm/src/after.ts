@@ -28,16 +28,26 @@ interface AfterRequestState {
   tasks: AfterTask[];
 }
 
+interface LazyAfterScope {
+  kind: "lazy";
+  context?: FarmAfterPlatformContext;
+  state?: AfterRequestState;
+  hasResponseHook?: boolean;
+  handlerSettled: boolean;
+}
+
+type AfterScope = AfterRequestState | LazyAfterScope;
+
 const AFTER_STORAGE = Symbol.for("@farm.js/core/after-storage");
 
-function getAfterStorage(): AsyncLocalStorage<AfterRequestState> {
+function getAfterStorage(): AsyncLocalStorage<AfterScope> {
   const runtime = globalThis as typeof globalThis & Record<PropertyKey, unknown>;
   const existing = runtime[AFTER_STORAGE];
   if (existing instanceof AsyncLocalStorage) {
-    return existing as AsyncLocalStorage<AfterRequestState>;
+    return existing as AsyncLocalStorage<AfterScope>;
   }
 
-  const storage = new AsyncLocalStorage<AfterRequestState>();
+  const storage = new AsyncLocalStorage<AfterScope>();
   runtime[AFTER_STORAGE] = storage;
   return storage;
 }
@@ -58,12 +68,13 @@ function reportAfterError(state: AfterRequestState, error: unknown): void {
 
 function createAfterRequestState(
   reportError: (error: unknown) => void = defaultAfterErrorReporter,
+  initialHandlers = 1,
 ): AfterRequestState {
   // Callbacks start once the response has finished and every handler of the request has
   // settled. A Node response closes when the client disconnects, possibly while its handler is
   // still running; that handler may still call after(). The handler that creates the lifecycle
   // counts from the start, so a hook that fires early cannot start the queue under it.
-  let runningHandlers = 1;
+  let runningHandlers = initialHandlers;
   let responseFinished = false;
   let startCallbacks!: () => void;
   const callbacksStarted = new Promise<void>((resolve) => {
@@ -152,12 +163,27 @@ async function runRequestHandler<T>(
   }
 }
 
+function materializeAfterState(scope: LazyAfterScope): AfterRequestState {
+  if (scope.state) return scope.state;
+  const state = createAfterRequestState(defaultAfterErrorReporter, scope.handlerSettled ? 0 : 1);
+  scope.state = state;
+  registerPlatformLifetime(state, scope.context);
+  scope.hasResponseHook = registerResponseFinishedHook(state, scope.context);
+  return state;
+}
+
+function getActiveAfterState(): AfterRequestState | undefined {
+  const store = afterStorage.getStore();
+  if (!store) return undefined;
+  return "kind" in store ? materializeAfterState(store) : store;
+}
+
 /**
  * Run a handler nested in a request that is already tracked, such as a dev middleware reached
  * through next(), in that request's queue. A request whose queue has completed gets its own.
  */
 function runNestedRequestHandler<T>(handler: () => T | Promise<T>): Promise<T> | undefined {
-  const state = afterStorage.getStore();
+  const state = getActiveAfterState();
   if (!state || state.phase === "closed") return undefined;
   state.enterHandler();
   return runRequestHandler(state, handler);
@@ -239,7 +265,7 @@ export function after(callback: AfterCallback): void {
     throw new TypeError("after() expects a callback function.");
   }
 
-  const state = afterStorage.getStore();
+  const state = getActiveAfterState();
   if (!state) {
     throw new Error("after() can only be used while Farm is handling a server request.");
   }
@@ -267,21 +293,40 @@ export async function _runWithAfterRequest(
   const nested = runNestedRequestHandler(handler);
   if (nested) return await nested;
 
-  const state = createAfterRequestState();
-  registerPlatformLifetime(state, context);
-  const hasResponseHook = registerResponseFinishedHook(state, context);
+  const scope: LazyAfterScope = {
+    kind: "lazy",
+    context,
+    handlerSettled: false,
+  };
 
   try {
-    const response = await runRequestHandler(state, handler);
-    return hasResponseHook ? response : wrapResponseBody(response, request, state);
+    const response = await afterStorage.run(scope, handler);
+    scope.handlerSettled = true;
+    const state = scope.state;
+    if (!state) {
+      if (
+        context?.onResponseFinished ||
+        request.method === "HEAD" ||
+        response.status < 200 ||
+        response.status > 599 ||
+        !response.body ||
+        response.bodyUsed ||
+        response.body.locked
+      ) {
+        return response;
+      }
+      const streamState = materializeAfterState(scope);
+      return wrapResponseBody(response, request, streamState);
+    }
+    state.leaveHandler();
+    return scope.hasResponseHook ? response : wrapResponseBody(response, request, state);
   } catch (error) {
-    // The handler threw, so there is no successful response for a
-    // response-finished hook to fire on. Run the after-lifecycle now regardless
-    // of the hook; otherwise a spec-compliant adapter (whose hook only fires on
-    // a real response) never runs the registered after() callbacks and
-    // waitUntil(state.completion) hangs forever. finishResponse is idempotent,
-    // so a later hook firing (e.g. a Node error response's close) is a no-op.
-    finishSoon(state);
+    scope.handlerSettled = true;
+    const state = scope.state;
+    if (state) {
+      state.leaveHandler();
+      finishSoon(state);
+    }
     throw error;
   }
 }

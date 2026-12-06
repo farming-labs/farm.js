@@ -3,6 +3,7 @@ import {
   _runWithFarmRequestSpan,
   configureFarmTracing,
   getFarmTraceContext,
+  hasActiveFarmTracing,
   hashFarmCacheKey,
   normalizeFarmTracingConfig,
   recordFarmEventTrace,
@@ -443,7 +444,25 @@ export function resetFarmObservability(): void {
   resetFarmTracing();
 }
 
+export function hasActiveFarmEvents(): boolean {
+  return (
+    observabilityState.logs ||
+    observabilityState.handlers.length > 0 ||
+    runtimeHandlers.size > 0 ||
+    unfilteredRuntimeHandlers.size > 0 ||
+    hasActiveFarmTracing()
+  );
+}
+
 export function emitFarmEvent(input: FarmEventInput): FarmEvent {
+  if (!hasActiveFarmEvents()) {
+    return {
+      timestamp: Date.now(),
+      level: inferFarmEventLevel(input.type),
+      ...input,
+    } as FarmEvent;
+  }
+
   const event = {
     timestamp: Date.now(),
     level: inferFarmEventLevel(input.type),
@@ -493,6 +512,10 @@ export async function runWithFarmRequestSpan<T>(
   handler: () => T | Promise<T>,
   options: FarmRequestSpanOptions = {},
 ): Promise<T> {
+  if (!hasActiveFarmEvents() && !options.onStart && !options.onComplete && !options.onError) {
+    return await handler();
+  }
+
   const url = new URL(request.url);
   const method = request.method || "GET";
   return await _runWithFarmRequestSpan(request, handler, {

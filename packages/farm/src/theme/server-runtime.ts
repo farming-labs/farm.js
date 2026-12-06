@@ -21,13 +21,18 @@ export interface FarmThemeDocumentParts {
   head: string;
 }
 
+const EMPTY_THEME_DOCUMENT_PARTS: FarmThemeDocumentParts = { attributes: "", head: "" };
+
 export function createFarmThemeDocumentParts(
   input: FarmThemeConfig | ResolvedFarmThemeConfig | false | undefined,
   basePath = "/",
   serverTheme?: FarmThemePreference,
 ): FarmThemeDocumentParts {
+  if (!input || (typeof input === "object" && "enabled" in input && !input.enabled)) {
+    return EMPTY_THEME_DOCUMENT_PARTS;
+  }
   const config = resolveFarmThemeConfig(input, basePath);
-  if (!config.enabled) return { attributes: "", head: "" };
+  if (!config.enabled) return EMPTY_THEME_DOCUMENT_PARTS;
 
   const hydrationTheme = serverTheme ?? config.default;
   const initialTheme = hydrationTheme === "system" ? "light" : hydrationTheme;
