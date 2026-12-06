@@ -8410,6 +8410,31 @@ function generateVirtualEntryCode(
   // registerFarmMCPServer, which a docs runtime or app code does when the server starts,
   // so the build cannot tell whether any will be. With none, it answers nothing.
   const servesAiCatalog = config.agent?.aiCatalog !== false;
+  const hasApplicationMetadataRoutes = applicationMetadataRoutes.length > 0;
+  const hasAppLlmsRoute = applicationMetadataRoutes.some(
+    (metadata) => metadata.kind === "llms" || metadata.kind === "llms-full",
+  );
+  const hasLlmsTxtRuntime = Boolean(config.agent?.llmsTxt?.enabled) || hasAppLlmsRoute;
+  const hasAgentListedPages = servesAgentSitemap || servesDefaultMCP || hasLlmsTxtRuntime;
+  const hasMetadataRouteResponse =
+    hasApplicationMetadataRoutes ||
+    servesAgentRobotsTxt ||
+    servesAgentSitemap ||
+    Boolean(config.agent?.llmsTxt?.enabled);
+  const hasAgentManifest = config.agent?.manifest !== false;
+  const hasAgentApiCatalog = Boolean(config.agent?.apiCatalog);
+  const hasThemeRuntime = Boolean(config.theme && config.theme.enabled !== false);
+  const hasI18nRuntime = Boolean(config.i18n?.enabled);
+  const hasInstrumentation = Boolean(instrumentationPath);
+  const hasGroupScopedErrorRoutes = errorRoutes.some((route) =>
+    Boolean(getRouteGroupScope(route.pattern)),
+  );
+  const needsGroupScopeCheck =
+    hasGroupScopedErrorRoutes ||
+    Boolean(
+      farmMobileShells &&
+      mobileShellLoadingRoutes.some((route) => Boolean(getRouteGroupScope(route.pattern))),
+    );
   const hasPluginRuntime = hasRuntimeIntegrationConfig || hasServerRuntimePlugins;
   // Decided when the server starts, from its environment; see createFarmInfraAnalyticsPlugin.
   const hasInfraAnalyticsRuntime =
@@ -8945,7 +8970,6 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   _runWithAPIRequestRuntime,
   _runWithMiddlewareContext,
   _runWithMiddlewareData,
-  _setDefaultFarmThemeConfig,
   addMetadataImageReference,
   addMetadataMarkdownAlternate,
   appendFarmRedirectQuery,
@@ -8958,64 +8982,65 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   prepareDeferredData,
   snapshotDeferredData,
   applyFarmPreviewRobotsTag,
-  applyFarmThemeDocument,
   appendFarmLinkHeader,
   applyProductionMiddlewareHeaders,
   configureFarmCache,
   configureFarmObservability,
   cloneFarmRequestWithContext,
   createDefaultErrorMarkup,
-  createFarmInstrumentationLifecycle,
   createFarmLayoutSelector,
   createFarmLayoutBoundary,${
     config.docs?.enabled
-      ? "\n  createFarmDocsLayoutTree,\n  farmDocsLayoutsWrapPage,\n  placeFarmDocsLayoutRoot,"
+      ? "\n  createFarmDocsLayoutTree,\n  farmDocsLayoutsWrapPage,\n  placeFarmDocsLayoutRoot,\n  registerFarmMCPServer,\n  _listFarmRegisteredMCPServerTools,\n  _observeFarmRegisteredMCPResponse,\n  _readFarmRegisteredMCPCalls,"
+      : ""
+  }${needsGroupScopeCheck ? "\n  isInFarmRouteGroupScope," : ""}
+  routeBoundaryCoversDirectory,
+  createFarmCacheKey,${hasMetadataRouteResponse ? "\n  createFarmMetadataRouteResponse," : ""}${
+    servesAgentRobotsTxt ? "\n  createFarmAgentRobots," : ""
+  }${servesAgentSitemap ? "\n  createFarmDefaultSitemap," : ""}${
+    servesDefaultMCP
+      ? "\n  collectFarmDefaultMCPPages,\n  resolveFarmDefaultMCPServer,\n  handleFarmDefaultMCPRequest,"
+      : ""
+  }${servesAiCatalog ? "\n  createFarmAiCatalogResponse," : ""}${
+    Boolean(config.agent?.llmsTxt?.enabled) && servesAiCatalog ? "\n  listFarmMCPLlmsTxtLinks," : ""
+  }${hasAgentApiCatalog ? "\n  createFarmApiCatalogResponse," : ""}${
+    hasAgentManifest ? "\n  createFarmAppManifestResponse," : ""
+  }${hasAgentManifest ? "\n  farmPathGuardCoversEndpoint," : ""}${
+    hasAgentListedPages ||
+    Boolean(config.docs?.enabled && farmDocsAdapterServesGuardedPages(config.docs))
+      ? "\n  farmPathGuardCoversPage,"
+      : ""
+  }${
+    hasLlmsTxtRuntime
+      ? "\n  collectFarmLlmsTxtPages,\n  createFarmDefaultLlmsTxt,\n  readFarmLlmsMarkdownFrom,\n  renderFarmLlmsFullTxt,\n  resolveFarmAgentOrigin,\n  createFarmLlmsFullRenderer,"
+      : ""
+  }${
+    hasLlmsTxtRuntime || servesDefaultMCP ? "\n  createFarmLlmsMarkdownReader," : ""
+  }${hasAgentListedPages ? "\n  isFarmPageNoIndex," : ""}${
+    hasThemeRuntime
+      ? "\n  _setDefaultFarmThemeConfig,\n  applyFarmThemeDocument,\n  createFarmThemeDocumentParts,\n  getTheme as getFarmTheme,"
+      : ""
+  }${
+    hasI18nRuntime
+      ? "\n  createFarmLocaleCookie,\n  getFarmLocaleVaryHeaders,\n  localizeFarmHref,\n  renderFarmLocaleAlternateLinks,\n  stripFarmLocaleFromPathname,"
+      : ""
+  }${
+    hasInstrumentation
+      ? "\n  createFarmInstrumentationLifecycle,\n  resolveFarmInstrumentationRuntime,"
       : ""
   }
-  isInFarmRouteGroupScope,
-  routeBoundaryCoversDirectory,
-  createFarmCacheKey,
-  createFarmMetadataRouteResponse,
-  createFarmAgentRobots,
-  createFarmDefaultSitemap,
-  collectFarmDefaultMCPPages,
-  resolveFarmDefaultMCPServer,
-  handleFarmDefaultMCPRequest,
-  createFarmAiCatalogResponse,
-  createFarmApiCatalogResponse,
-  createFarmAppManifestResponse,
-  farmPathGuardCoversEndpoint,
-  farmPathGuardCoversPage,
-  collectFarmLlmsTxtPages,
-  createFarmDefaultLlmsTxt,
-  createFarmLlmsMarkdownReader,
-  isFarmPageNoIndex,
-  listFarmMCPLlmsTxtLinks,
-  readFarmLlmsMarkdownFrom,
-  registerFarmMCPServer,
-  _listFarmRegisteredMCPServerTools,
-  _observeFarmRegisteredMCPResponse,
-  _readFarmRegisteredMCPCalls,
-  renderFarmLlmsFullTxt,
-  resolveFarmAgentOrigin,
-  createFarmLlmsFullRenderer,
-  createFarmThemeDocumentParts,
-  createFarmLocaleCookie,
   createFarmProductionLifecycle,
   createFarmNodeRequestAbortSignal,
   createProductionMiddlewareRunner,
   _hasPrivateFarmRequestHeaders,
   _withFarmGuardedResponseCache,
   _farmPluginsKeepResponsesPrivate,
-  getTheme as getFarmTheme,
   emitFarmEvent,
   getFarmDataCache,
-  getFarmLocaleVaryHeaders,
   getFarmRedirectError,
   getDefaultErrorStatusText,
   isFarmNotFoundError,
   isFarmRedirectError,
-  localizeFarmHref,
   hasFarmHtmlPreloadToken,
   manageFarmDocumentPreloads,
   mergeRouteRenderingDirectiveConfig,
@@ -9028,14 +9053,12 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   matchesFarmIfNoneMatch,
   normalizeRevalidatePath,
   reportFarmPreloadWarnings,
-  renderFarmLocaleAlternateLinks,
   renderMetadataHead,
   resolveFarmNotFoundMetadata,
   resolveFarmRouteContext,
   resolveFarmTrailingSlashRedirect,
   resolveDefaultErrorStatus,
   resolveFarmSecurityConfig,
-  resolveFarmInstrumentationRuntime,
   resolveFarmPreviewDeployment,
   resolveFarmWebRequestOrigin,
   _withFarmTrustedProxyOrigin,
@@ -9047,7 +9070,6 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   setFarmBasePath,
   setFarmTrailingSlashPreference,
   stripFarmBasePath,
-  stripFarmLocaleFromPathname,
   withFarmRouteContext,
   createLateNotFoundRecovery,
   createLateRedirectRecovery,
@@ -9768,20 +9790,24 @@ const farmI18nConfig = ${JSON.stringify(config.i18n)};
 const farmServerConfig = ${JSON.stringify(config.server)};
 const farmThemeConfig = ${JSON.stringify(config.theme)};
 const farmSecurityConfig = resolveFarmSecurityConfig(${JSON.stringify(config.security)});
-_setDefaultFarmThemeConfig(farmThemeConfig);
-const farmInstrumentationLifecycle = createFarmInstrumentationLifecycle(
-  ${instrumentationPath ? "FarmInstrumentationModule" : "null"},
+${hasThemeRuntime ? "_setDefaultFarmThemeConfig(farmThemeConfig);" : ""}
+${
+  hasInstrumentation
+    ? `const farmInstrumentationLifecycle = createFarmInstrumentationLifecycle(
+  FarmInstrumentationModule,
   {
     root:
       typeof globalThis.process?.cwd === "function" ? globalThis.process.cwd() : ".",
     mode: "production",
     runtime: resolveFarmInstrumentationRuntime(${JSON.stringify(preset)}),
   },
-);
+);`
+    : ""
+}
 export const farmProductionLifecycle = createFarmProductionLifecycle({
   server: farmServerConfig,
   start: async () => {
-    await farmInstrumentationLifecycle.start();
+    ${hasInstrumentation ? "await farmInstrumentationLifecycle.start();" : ""}
     try {${
       hasFarmServerStorageConfig(config.storage)
         ? `
@@ -9793,7 +9819,7 @@ export const farmProductionLifecycle = createFarmProductionLifecycle({
     } catch (error) {${
       hasFarmServerStorageConfig(config.storage) ? "\n      await disposeFarmStorage();" : ""
     }
-      await farmInstrumentationLifecycle.shutdown();
+      ${hasInstrumentation ? "await farmInstrumentationLifecycle.shutdown();" : ""}
       throw error;
     }
   },
@@ -9805,7 +9831,7 @@ export const farmProductionLifecycle = createFarmProductionLifecycle({
           : ""
       }
     } finally {${hasFarmServerStorageConfig(config.storage) ? "\n      await disposeFarmStorage();" : ""}
-      await farmInstrumentationLifecycle.shutdown();
+      ${hasInstrumentation ? "await farmInstrumentationLifecycle.shutdown();" : ""}
     }
   },
 });
@@ -10158,9 +10184,11 @@ function getFarmI18nSnapshot() {
 // well removed it twice, so /console/console/secret served /secret while
 // middleware and integration guards, which strip it once, saw /console/secret.
 function getFarmRoutePathname(pathname) {
-  return farmI18nRuntime
-    ? stripFarmLocaleFromPathname(pathname, farmI18nConfig)
-    : stripFarmBasePath(pathname);
+  return ${
+    hasI18nRuntime
+      ? "farmI18nRuntime ? stripFarmLocaleFromPathname(pathname, farmI18nConfig) : stripFarmBasePath(pathname)"
+      : "stripFarmBasePath(pathname)"
+  };
 }
 
 // The page an interception opens from, as a route pathname. The browser sends its URL, base path
@@ -11321,7 +11349,18 @@ function renderFarmClientBootPreloads(markup, pageModule, root, rootStrategy, na
     (waitsForClick ? attribute("data-farm-preload-root", rootModules) : "");
 }
 
-// The origin hreflang alternates resolve against when the route sets no
+function appendFarmVaryHeader(headers, value) {
+  const existing = headers.get("Vary");
+  const values = new Set(
+    (existing ? existing.split(",") : []).map(function(entry) { return entry.trim(); }).filter(Boolean)
+  );
+  values.add(value);
+  headers.set("Vary", Array.from(values).join(", "));
+}
+
+${
+  hasI18nRuntime
+    ? `// The origin hreflang alternates resolve against when the route sets no
 // metadataBase. Forwarded authority counts only under server.trustProxy, the
 // same rule the development server applies.
 function resolveFarmI18nAlternateOrigin(request) {
@@ -11363,12 +11402,7 @@ function applyFarmI18nDocument(html, requestPath, snapshot, request, metadata) {
 }
 
 function appendFarmVary(headers, value) {
-  const existing = headers.get("Vary");
-  const values = new Set(
-    (existing ? existing.split(",") : []).map(function(entry) { return entry.trim(); }).filter(Boolean)
-  );
-  values.add(value);
-  headers.set("Vary", Array.from(values).join(", "));
+  return appendFarmVaryHeader(headers, value);
 }
 
 function applyFarmI18nResponse(response, resolution) {
@@ -11378,7 +11412,7 @@ function applyFarmI18nResponse(response, resolution) {
     headers.append("Set-Cookie", createFarmLocaleCookie(resolution.locale, farmI18nConfig));
   }
   const varyHeaders = getFarmLocaleVaryHeaders(farmI18nConfig, resolution);
-  for (const header of varyHeaders) appendFarmVary(headers, header);
+  for (const header of varyHeaders) appendFarmVaryHeader(headers, header);
   if (varyHeaders.length > 0) {
     headers.set("Cache-Control", "private, no-store");
   }
@@ -11387,6 +11421,14 @@ function applyFarmI18nResponse(response, resolution) {
     statusText: response.statusText,
     headers,
   });
+}`
+    : `function applyFarmI18nDocument(html) {
+  return html;
+}
+
+function applyFarmI18nResponse(response) {
+  return response;
+}`
 }
 
 // Credentials or a visitor's cookie; the deployment cookie, and a lone valid locale cookie when
@@ -11504,7 +11546,9 @@ function createMetadataImageReference(match, locale) {
   const basePath = match.pagePath === "/" ? "" : match.pagePath;
   const version = image.sourceType === "static" ? "?v=" + image.staticInfo.hash : "";
   const href = basePath + "/" + image.fileName + version;
-  const localizedHref = locale ? localizeFarmHref(href, locale, farmI18nConfig) : href;
+  const localizedHref = ${
+    hasI18nRuntime ? "locale ? localizeFarmHref(href, locale, farmI18nConfig) : href" : "href"
+  };
 
   return {
     kind: image.kind,
@@ -11631,7 +11675,9 @@ function getMatchingApplicationMetadataRoute(pathname, kind) {
 function createApplicationMetadataHref(match, locale) {
   const basePath = match.routePath === "/" ? "" : match.routePath;
   const href = basePath + "/" + match.metadata.outputName;
-  const localizedHref = locale ? localizeFarmHref(href, locale, farmI18nConfig) : href;
+  const localizedHref = ${
+    hasI18nRuntime ? "locale ? localizeFarmHref(href, locale, farmI18nConfig) : href" : "href"
+  };
   return applyFarmBasePath(localizedHref);
 }
 
@@ -11669,21 +11715,23 @@ function createFarmAgentRobotsResponse(request) {
 // sitemap.xml, llms.txt and the default MCP server never list them, nor a page behind
 // a route guard, nor one that renders noindex through its own robots or, without one,
 // its nearest layout's.
-const farmAgentGuardedPages = new Set(${JSON.stringify(
-    pageRoutes
-      .map((route) => route.pattern)
-      .filter(
-        (pattern) =>
-          !pattern.includes("[") &&
-          farmPathGuardCoversPage(
-            {
-              config: { middleware: config.middleware, integrations: config.integrations },
-              middlewareRoutes,
-            },
-            pattern,
+${
+  hasAgentListedPages
+    ? `const farmAgentGuardedPages = new Set(${JSON.stringify(
+        pageRoutes
+          .map((route) => route.pattern)
+          .filter(
+            (pattern) =>
+              !pattern.includes("[") &&
+              farmPathGuardCoversPage(
+                {
+                  config: { middleware: config.middleware, integrations: config.integrations },
+                  middlewareRoutes,
+                },
+                pattern,
+              ),
           ),
-      ),
-  )});
+      )});
 function getFarmAgentListedPageRoutes() {
   return pageRoutes.filter(
     (route) =>
@@ -11697,6 +11745,8 @@ function getFarmAgentListedPageRoutes() {
         ),
       ),
   );
+}`
+    : ""
 }
 ${
   servesAgentSitemap
@@ -11778,7 +11828,9 @@ const farmDefaultMCPReadMarkdown = createFarmLlmsMarkdownReader((page) => fetch(
 `
     : ""
 }
-// The origin llms.txt, llms-full.txt and list_pages link to: the root layout's metadataBase,
+${
+  hasLlmsTxtRuntime
+    ? `// The origin llms.txt, llms-full.txt and list_pages link to: the root layout's metadataBase,
 // else the request's origin, as for the sitemap and in development.
 function getFarmAgentOrigin(request) {
   return resolveFarmAgentOrigin(getFarmRootMetadataBase(), new URL(request.url).origin);
@@ -11836,8 +11888,12 @@ function createFarmLlmsTxtContext(request, full) {
       : {}),
   };
 }
-
-async function handleApplicationMetadataRouteRequest(request, routePathname) {
+`
+    : ""
+}
+${
+  hasApplicationMetadataRoutes
+    ? `async function handleApplicationMetadataRouteRequest(request, routePathname) {
   const url = new URL(request.url);
   const match = matchApplicationMetadataRouteRequest(routePathname || url.pathname);
   if (!match) return null;
@@ -11876,6 +11932,8 @@ async function handleApplicationMetadataRouteRequest(request, routePathname) {
       headers: { "Content-Type": "text/plain; charset=utf-8" },
     });
   }
+}`
+    : ""
 }
 
 ${generateRedirectInterpolationSource()}
@@ -11888,9 +11946,13 @@ function matchRedirectRoute(pathname, locale, search) {
     // Sources match the app-relative path, so an internal destination is app-relative
     // too: send the browser to it inside the basePath, as a localized one already is.
     const localizedDestination =
-      locale && destination.startsWith("/") && !destination.startsWith("//")
+      ${
+        hasI18nRuntime
+          ? `locale && destination.startsWith("/") && !destination.startsWith("//")
         ? localizeFarmHref(destination, locale, farmI18nConfig)
-        : applyFarmBasePath(destination);
+        : applyFarmBasePath(destination)`
+          : "applyFarmBasePath(destination)"
+      };
     return {
       destination: appendFarmRedirectQuery(localizedDestination, search),
       statusCode: redirect.statusCode ?? (redirect.permanent ? 308 : 307),
@@ -11904,9 +11966,13 @@ function matchRewriteRoute(pathname, locale) {
     const params = matchRuntimePathPattern(rewrite.source, pathname);
     if (!params) continue;
     const destination = interpolateRedirectDestination(rewrite.destination, params);
-    return locale && destination.startsWith("/") && !destination.startsWith("//")
+    return ${
+      hasI18nRuntime
+        ? `locale && destination.startsWith("/") && !destination.startsWith("//")
       ? localizeFarmHref(destination, locale, farmI18nConfig)
-      : destination;
+      : destination`
+        : "destination"
+    };
   }
   return null;
 }
@@ -12920,7 +12986,7 @@ ${
         // The docs engine answers this URL with Markdown for an Accept that asks for it, so a
         // shared cache keys the page on Accept. An adapter's page does not always say so, and
         // only a page that is also an app route gets it from Markdown negotiation.
-        appendFarmVary(headers, "Accept");
+        appendFarmVaryHeader(headers, "Accept");
       });
       return applyProductionMiddlewareHeaders(bufferedDocsResponse, middlewareHeaders);
     }
@@ -14227,11 +14293,15 @@ ${
           !pprCacheKey &&
           !_isFarmMarkdownPageCheck(request.headers.get(FARM_MARKDOWN_PAGE_CHECK_HEADER))
         ) {
-          const farmThemeDocument = createFarmThemeDocumentParts(
+          const farmThemeDocument = ${
+            hasThemeRuntime
+              ? `createFarmThemeDocumentParts(
             farmThemeConfig,
             farmResolvedRuntimeConfig.basePath,
             getFarmTheme(request)
-          );
+          )`
+              : '{ attributes: "", head: "" }'
+          };
           // The page's client data and entry. Islands mode starts the client while the body streams
           // (an async entry right after <body>), so islands that arrive early hydrate before slow
           // Suspense content resolves; other modes keep them at the end.
@@ -14325,7 +14395,9 @@ ${
                   // Farm's wrappers and the head elements React hoisted ahead of the layout's <html>.
                   const peeled = peelFarmDocumentPrefix(opening);
                   const start = opening.search(/<!doctype|<html[\\s>]/i);
-                  return applyFarmThemeDocument(
+                  return ${
+                    hasThemeRuntime
+                      ? `applyFarmThemeDocument(
                     composeFarmFullDocument(
                       restoreFarmHoistedHead(opening.slice(Math.max(start, 0)), peeled.hoisted)
                     // The client entry arrives last: fetch it while the body streams.
@@ -14337,7 +14409,16 @@ ${
                     farmThemeConfig,
                     farmResolvedRuntimeConfig.basePath,
                     getFarmTheme(request)
-                  );
+                  )`
+                      : `composeFarmFullDocument(
+                    restoreFarmHoistedHead(opening.slice(Math.max(start, 0)), peeled.hoisted)
+                  // The client entry arrives last: fetch it while the body streams.
+                  ).replace(/<\\/head>/i, function() {
+                    return '  <link rel="modulepreload" href="/__farm_client_js_src__">\\n</head>';
+                  }).replace(/<body\\b[^>]*>/i, function(open) {
+                    return open + (farmEarlyClientScripts ? '\\n' + farmEarlyClientScripts : '');
+                  })`
+                  };
                 },
                 async function(rootOpened) {
                   return (await lateNavigationRecovery()) +
@@ -14533,7 +14614,9 @@ ${
       if (isFarmRedirectError(error)) {
         const redirect = getFarmRedirectError(error);
         const redirectUrl =
-          farmLocaleResolution?.locale &&
+          ${
+            hasI18nRuntime
+              ? `farmLocaleResolution?.locale &&
           redirect.url.startsWith("/") &&
           !redirect.url.startsWith("//")
             ? localizeFarmHref(
@@ -14541,7 +14624,9 @@ ${
                 farmLocaleResolution.locale,
                 farmI18nConfig
               )
-            : redirect.url;
+            : redirect.url`
+              : "redirect.url"
+          };
         emitFarmEvent({
           type: "route.redirect",
           from: pathname,
@@ -14648,17 +14733,22 @@ ${
         )`
             : "await renderErrorElement()"
         };
-        const errorDocument = applyFarmThemeDocument(
-          applyFarmI18nDocument(
-            createFarmErrorDocument(errorHtml, "Application Error", routePathname),
-            pathname,
-            getFarmI18nSnapshot(),
-            request
-          ),
+        const errorBaseDocument = applyFarmI18nDocument(
+          createFarmErrorDocument(errorHtml, "Application Error", routePathname),
+          pathname,
+          getFarmI18nSnapshot(),
+          request
+        );
+        const errorDocument = ${
+          hasThemeRuntime
+            ? `applyFarmThemeDocument(
+          errorBaseDocument,
           farmThemeConfig,
           farmResolvedRuntimeConfig.basePath,
           getFarmTheme(request)
-        );
+        )`
+            : "errorBaseDocument"
+        };
         emitFarmEvent({
           type: "render.complete",
           route: pathname,
@@ -14687,21 +14777,26 @@ ${
       development: false,
       mode: "production",
     }));
-    const fallbackDocument = applyFarmThemeDocument(
-      applyFarmI18nDocument(
-        createFarmErrorDocument(
-          fallbackHtml,
-          errorStatus + " - " + errorStatusText,
-          routePathname
-        ),
-        pathname,
-        getFarmI18nSnapshot(),
-        request
+    const fallbackBaseDocument = applyFarmI18nDocument(
+      createFarmErrorDocument(
+        fallbackHtml,
+        errorStatus + " - " + errorStatusText,
+        routePathname
       ),
+      pathname,
+      getFarmI18nSnapshot(),
+      request
+    );
+    const fallbackDocument = ${
+      hasThemeRuntime
+        ? `applyFarmThemeDocument(
+      fallbackBaseDocument,
       farmThemeConfig,
       farmResolvedRuntimeConfig.basePath,
       getFarmTheme(request)
-    );
+    )`
+        : "fallbackBaseDocument"
+    };
     return rememberFarmBufferedHtml(applyProductionMiddlewareHeaders(farmOwnedHtmlResponse(
       fallbackDocument,
       {
@@ -14866,12 +14961,16 @@ ${
 </html>\`;
     }
     fullHtml = applyFarmI18nDocument(fullHtml, pathname, getFarmI18nSnapshot(), request);
-    fullHtml = applyFarmThemeDocument(
+    ${
+      hasThemeRuntime
+        ? `fullHtml = applyFarmThemeDocument(
       fullHtml,
       farmThemeConfig,
       farmResolvedRuntimeConfig.basePath,
       getFarmTheme(request)
-    );
+    );`
+        : ""
+    }
     
     emitFarmEvent({
       type: "render.complete",
@@ -14898,12 +14997,17 @@ ${
     }`
         : ""
     }
-    const fallbackDocument = applyFarmThemeDocument(
-      \`<!DOCTYPE html><html><head><title>404</title></head><body><h1>404 - Page Not Found</h1><p>The page \${pathname} doesn't exist.</p><a href="\${escapeFarmHtmlAttribute(applyFarmBasePath("/", farmResolvedRuntimeConfig.basePath))}">Go Home</a></body></html>\`,
+    const fallbackRawDocument = \`<!DOCTYPE html><html><head><title>404</title></head><body><h1>404 - Page Not Found</h1><p>The page \${pathname} doesn't exist.</p><a href="\${escapeFarmHtmlAttribute(applyFarmBasePath("/", farmResolvedRuntimeConfig.basePath))}">Go Home</a></body></html>\`;
+    const fallbackDocument = ${
+      hasThemeRuntime
+        ? `applyFarmThemeDocument(
+      fallbackRawDocument,
       farmThemeConfig,
       farmResolvedRuntimeConfig.basePath,
       getFarmTheme(request)
-    );
+    )`
+        : "fallbackRawDocument"
+    };
     return rememberFarmBufferedHtml(applyProductionMiddlewareHeaders(farmOwnedHtmlResponse(
       fallbackDocument,
       {
