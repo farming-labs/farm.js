@@ -1,3 +1,5 @@
+import { ANNOUNCED_POST_HREF } from "./announcement";
+
 /** A post listed on /blog. Its body lives in `src/app/blog/<slug>/page.md`. */
 export interface BlogPost {
   href: string;
@@ -179,7 +181,7 @@ export const rendererSections = [
 ] as const satisfies BlogSections;
 
 export const releasePreviewPost: BlogPost = {
-  href: "/blog/0.2",
+  href: ANNOUNCED_POST_HREF,
   title: "Farm.js 0.2. From an API route to a native screen.",
   description:
     "What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra.",
