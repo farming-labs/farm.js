@@ -507,16 +507,10 @@ function walkTreeSnapshot(
   const files: FileStamp[] = [];
   const visitedRealDirs = new Set<string>();
 
-  const walk = (dirPath: string): boolean => {
-    const dirStat = fs.statSync(dirPath, { throwIfNoEntry: false });
+  const walk = (dirPath: string, realDir: string, precomputedStat?: fs.Stats): boolean => {
+    const dirStat = precomputedStat ?? fs.statSync(dirPath, { throwIfNoEntry: false });
     if (!dirStat || !dirStat.isDirectory()) return true;
 
-    let realDir: string;
-    try {
-      realDir = fs.realpathSync(dirPath);
-    } catch {
-      return true;
-    }
     if (visitedRealDirs.has(realDir)) return true;
     visitedRealDirs.add(realDir);
 
@@ -533,7 +527,7 @@ function walkTreeSnapshot(
       const fullPath = path.join(dirPath, entry.name);
       if (entry.isDirectory()) {
         if (options.skipDirs.has(entry.name)) continue;
-        if (!walk(fullPath)) return false;
+        if (!walk(fullPath, path.join(realDir, entry.name))) return false;
         continue;
       }
       if (entry.isFile()) {
@@ -557,7 +551,13 @@ function walkTreeSnapshot(
         if (!stat) continue;
         if (stat.isDirectory()) {
           if (options.skipDirs.has(entry.name)) continue;
-          if (!walk(fullPath)) return false;
+          let targetRealDir: string;
+          try {
+            targetRealDir = fs.realpathSync(fullPath);
+          } catch {
+            continue;
+          }
+          if (!walk(fullPath, targetRealDir, stat)) return false;
         } else if (stat.isFile()) {
           const sha256 =
             options.hashRecentBeforeMs !== undefined &&
@@ -577,8 +577,15 @@ function walkTreeSnapshot(
   };
 
   for (const dir of rootDirs) {
-    if (!fs.existsSync(dir)) continue;
-    if (!walk(dir)) return null;
+    const dirStat = fs.statSync(dir, { throwIfNoEntry: false });
+    if (!dirStat || !dirStat.isDirectory()) continue;
+    let realDir: string;
+    try {
+      realDir = fs.realpathSync(dir);
+    } catch {
+      continue;
+    }
+    if (!walk(dir, realDir, dirStat)) return null;
   }
 
   return { dirs, files };
