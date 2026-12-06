@@ -116,6 +116,7 @@ const entry = {
   "internal/docs-precompiled-runtime": "src/docs/precompiled-runtime.ts",
   "internal/compression-runtime": "src/plugins/compression.ts",
   "internal/vercel-edge-middleware": "src/middleware/vercel-edge.ts",
+  "internal/build-cache": "src/build/build-cache.ts",
   "internal/build-runtime": "src/nitro/build-runtime.ts",
   "internal/start-manifest": "src/build/start-manifest.ts",
   "internal/config-runtime": "src/config-runtime.ts",

@@ -26,12 +26,12 @@ export interface ResolvedFarmLayer {
   configFile?: string;
 }
 
-export interface FarmSourceRoot {
-  name: string;
-  root: string;
-  srcDir: string;
-  layer: boolean;
-}
+export {
+  getFarmAppDirectories,
+  getFarmLayerAliases,
+  getFarmSourceRoots,
+  type FarmSourceRoot,
+} from "./source-roots";
 
 export interface ResolveFarmLayersOptions {
   root: string;
@@ -188,44 +188,6 @@ export async function resolveFarmLayers<TConfig extends Record<string, any>>(
     } as unknown as FarmLayerResolution<TConfig>["config"],
     layers,
   };
-}
-
-export function getFarmSourceRoots(config: {
-  root?: string;
-  srcDir?: string;
-  layers?: readonly ResolvedFarmLayer[];
-}): FarmSourceRoot[] {
-  const roots: FarmSourceRoot[] = (config.layers ?? []).map((layer) => ({
-    name: layer.name,
-    root: layer.root,
-    srcDir: layer.srcDir,
-    layer: true,
-  }));
-
-  roots.push({
-    name: "project",
-    root: path.resolve(config.root || process.cwd()),
-    srcDir: config.srcDir || "src",
-    layer: false,
-  });
-
-  return roots;
-}
-
-export function getFarmAppDirectories(config: {
-  root?: string;
-  srcDir?: string;
-  layers?: readonly ResolvedFarmLayer[];
-}): string[] {
-  return getFarmSourceRoots(config).map((source) => path.join(source.root, source.srcDir, "app"));
-}
-
-export function getFarmLayerAliases(
-  layers: readonly ResolvedFarmLayer[] | undefined,
-): Record<string, string> {
-  return Object.fromEntries(
-    (layers ?? []).map((layer) => [`#layers/${layer.name}`, path.join(layer.root, layer.srcDir)]),
-  );
 }
 
 // Matches Windows drive-letter (`E:\`, `E:/`) and UNC (`\\server\share`) paths,
