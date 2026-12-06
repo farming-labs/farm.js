@@ -78,6 +78,30 @@ export async function hasXcode(): Promise<boolean> {
   );
 }
 
+/**
+ * An iOS simulator runtime is installed, from `xcrun simctl list runtimes --json`. Xcode 15 and
+ * newer download it separately (`xcodebuild -downloadPlatform iOS`), so Xcode can be installed
+ * without one, and then no build for the simulator can run.
+ */
+export async function hasSimulatorRuntime(): Promise<boolean> {
+  try {
+    const { code, stdout } = await exec("xcrun", ["simctl", "list", "runtimes", "--json"], {
+      capture: true,
+    });
+    if (code !== 0) return false;
+    const { runtimes } = JSON.parse(stdout) as {
+      runtimes?: Array<{ identifier?: string; platform?: string; isAvailable?: boolean }>;
+    };
+    return (runtimes ?? []).some(
+      (runtime) =>
+        runtime.isAvailable === true &&
+        (runtime.platform === "iOS" || /SimRuntime\.iOS-/i.test(runtime.identifier ?? "")),
+    );
+  } catch {
+    return false;
+  }
+}
+
 export interface IosSimulator {
   udid: string;
   name: string;
@@ -158,6 +182,20 @@ function setupInstructions(context: MobileShellContext): string {
   ].join("\n");
 }
 
+/**
+ * Xcode is installed but no iOS simulator runtime is, so nothing can be built for the simulator.
+ * The project is written; a device build needs only Xcode.
+ */
+function runtimeInstructions(context: MobileShellContext): string {
+  return [
+    "No iOS simulator runtime is installed, so the simulator app was not built. The Xcode " +
+      `project is ready: open ${shown(context, path.join(context.projectDir, IOS_PROJECT))} ` +
+      "in Xcode to run it on a device.",
+    "For the simulator, install a runtime and run this again:",
+    "  xcodebuild -downloadPlatform iOS",
+  ].join("\n");
+}
+
 async function xcodebuild(context: MobileShellContext, destination: string): Promise<string> {
   // React Native screens link React Native's prebuilt XCFrameworks from ReactNative/.
   if (context.native) {
@@ -188,6 +226,9 @@ export default defineMobileShell({
     }
     const simulators = await listBootedSimulators();
     if (simulators.length === 0) {
+      if (!(await hasSimulatorRuntime())) {
+        return { launched: false, message: runtimeInstructions(context) };
+      }
       return {
         launched: false,
         message: [
@@ -206,6 +247,8 @@ export default defineMobileShell({
 
   async package(context: MobilePackageContext) {
     if (!(await hasXcode())) return { files: [], message: setupInstructions(context) };
+    // Writing the project is the build's job; the simulator app is extra, and needs a runtime.
+    if (!(await hasSimulatorRuntime())) return { files: [], message: runtimeInstructions(context) };
     const app = await xcodebuild(context, "generic/platform=iOS Simulator");
     await mkdir(context.distDir, { recursive: true });
     const file = path.join(context.distDir, `${context.mobile.id}-simulator.app`);

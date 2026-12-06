@@ -106,12 +106,13 @@ functions and API routes from React Native screens in
 
 ## Requirements
 
-| For                  | You need                                                                                                    |
-| -------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Android              | JDK 17 or newer, and the Android SDK (platform 35, build-tools 35, platform-tools) with `ANDROID_HOME` set  |
-| Running on Android   | An emulator or device with Android 8.0 (API 26) or newer, listed by `adb devices`                           |
-| React Native screens | Also the Android NDK 27.1.12297006 and CMake 3.22.1, which Gradle installs on the first build               |
-| iOS                  | A Mac with Xcode, the iOS 16 SDK or newer, and a simulator runtime; Command Line Tools alone are not enough |
+| For                  | You need                                                                                                   |
+| -------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Android              | JDK 17 or newer, and the Android SDK (platform 35, build-tools 35, platform-tools) with `ANDROID_HOME` set |
+| Running on Android   | An emulator or device with Android 8.0 (API 26) or newer, listed by `adb devices`                          |
+| React Native screens | Also the Android NDK 27.1.12297006 and CMake 3.22.1, which Gradle installs on the first build              |
+| iOS                  | A Mac with Xcode and the iOS 16 SDK or newer; Command Line Tools alone are not enough                      |
+| Running on iOS       | An iOS simulator runtime (`xcodebuild -downloadPlatform iOS`), or a device from Xcode                      |
 
 ## Run on Android
 
@@ -140,9 +141,11 @@ farm build --mobile --os ios       # production Xcode project
 
 `farm dev --mobile --os ios` points the app at `http://localhost:<port>` (the simulator shares the
 Mac's network), writes the Xcode project into `.farm/output/mobile/ios`, and builds, installs and
-opens it on a booted simulator. Farm.js builds simulator apps only: for an iPhone, open
-`App.xcodeproj` in Xcode, set a signing team, and run it from there. The same signing team archives
-for the App Store.
+opens it on a booted simulator. `farm build --mobile --os ios` also builds the simulator app into
+`.farm/output/mobile/dist` when Xcode has an iOS simulator runtime; without one it writes the project,
+says how to install a runtime, and succeeds. Farm.js builds simulator apps only: for an iPhone, open
+`App.xcodeproj` in Xcode, set a signing team, and run it from there, with or without a simulator
+runtime. The same signing team archives for the App Store.
 
 ## In your pages
 

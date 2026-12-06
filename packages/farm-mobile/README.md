@@ -27,7 +27,7 @@ farm dev --mobile          # dev server, Android project, install and open on an
 farm build --mobile        # mobile client build and Android project
 farm build --mobile --apk  # also the debug APK
 farm dev --mobile --os ios    # dev server, Xcode project, build and open on a booted simulator
-farm build --mobile --os ios  # mobile client build and Xcode project (and the simulator app with Xcode)
+farm build --mobile --os ios  # mobile client build and Xcode project (and the simulator app with Xcode and a simulator runtime)
 ```
 
 ## Android
@@ -76,7 +76,10 @@ a native home route, its content-ready log marker and no web fallback. Swift is 
 against the Mac Catalyst SDK. Building locally needs Xcode with the iOS 16 or
 newer SDK and an iOS simulator runtime. When `xcodebuild` and
 `xcrun simctl` are missing, as with the Command Line Tools alone, `farm dev|build --mobile --os ios`
-still writes the project and prints what to install and the commands to run.
+still writes the project and prints what to install and the commands to run. With Xcode but no iOS
+simulator runtime (Xcode 15 and newer download it separately), `farm build --mobile --os ios`
+writes the project, skips the simulator app, and says how to install one; a device build from
+Xcode needs no runtime.
 
 ## Page shells
 
