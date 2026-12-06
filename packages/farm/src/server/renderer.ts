@@ -64,6 +64,7 @@ import {
   isFarmIntegrationProviderComponentReference,
 } from "../integrations";
 import {
+  _resolveCachedFarmRequestURL,
   _getRequestCookieReadCount,
   _getRequestReadCount,
   _runWithCurrentRequest,
@@ -84,7 +85,7 @@ import {
 } from "../cache";
 import { resolveFarmNotFoundComponentPath } from "../not-found";
 import { getFarmAppDirectories } from "../layers";
-import { emitFarmEvent } from "../observability";
+import { emitFarmEvent, hasActiveFarmEvents } from "../observability";
 import {
   getFarmRedirectError,
   isFarmNotFoundError,
@@ -486,8 +487,16 @@ const reportedRenderErrors = new WeakMap<object, unknown>();
 function emitFarmRenderError(req: object, route: string, error: unknown): void {
   if (reportedRenderErrors.has(req) && reportedRenderErrors.get(req) === error) return;
   reportedRenderErrors.set(req, error);
-  emitFarmEvent({ type: "render.error", route, error });
+  if (hasActiveFarmEvents()) emitFarmEvent({ type: "render.error", route, error });
 }
+
+function serializePlainEmptyOrJson(value: Record<string, unknown>): string {
+  for (const _ in value) return JSON.stringify(value);
+  return "{}";
+}
+
+const EMPTY_DEV_MAP = new Map<string, any>();
+const DEV_SUSPENSE_REVEAL_FALLBACK = `<script>(function(){function moveFragment(srcId,placeholderId){var src=document.getElementById(srcId),ph=document.getElementById(placeholderId);if(!src||!ph||!ph.parentNode)return false;while(src.firstChild)ph.parentNode.insertBefore(src.firstChild,ph);ph.parentNode.removeChild(ph);if(src.parentNode)src.parentNode.removeChild(src);return true}function revealBoundary(boundaryId,sectionId){var boundary=document.getElementById(boundaryId),section=document.getElementById(sectionId);if(!boundary||!section||!boundary.parentNode)return false;var start=boundary.previousSibling;if(!start||start.nodeType!==8)return false;var parent=boundary.parentNode;var node=boundary;var depth=0;while(node){if(node.nodeType===8){var data=node.data;if(data==="/$"||data==="/&"){if(depth===0)break;depth--;}else if(data==="$"||data==="$?"||data==="$~"||data==="$!"||data==="&"){depth++;}}var next=node.nextSibling;parent.removeChild(node);node=next;}while(section.firstChild)parent.insertBefore(section.firstChild,node);if(section.parentNode)section.parentNode.removeChild(section);start.data="$";return true}var tries=0;var timer=setInterval(function(){var changed=false;document.querySelectorAll('div[id^="S:"]').forEach(function(section){var suffix=section.id.slice(2);changed=moveFragment('S:'+suffix,'P:'+suffix)||changed;});document.querySelectorAll('template[id^="B:"]').forEach(function(boundary){var suffix=boundary.id.slice(2);changed=revealBoundary('B:'+suffix,'S:'+suffix)||changed;});tries++;if(tries>80||(!document.querySelector('template[id^="B:"]')&&!document.querySelector('template[id^="P:"]'))){clearInterval(timer);}},50);})();</script>`;
 
 function hasRequestHeader(req: FarmRequest, name: string): boolean {
   const value = req.headers[name.toLowerCase()];
@@ -804,6 +813,8 @@ export class ServerRenderer {
   private apiRouteExists?: (path: string) => boolean;
   private middlewareRoutes?: () => readonly { path: string }[];
   private defaultMCPServer?: ReturnType<typeof createFarmDefaultMCPServer>;
+  private cachedGlobalStylesheetHref?: string | null;
+  private globalStylesheetWatcherAttached = false;
 
   constructor(
     config: FarmRendererResolvedConfig,
@@ -943,38 +954,54 @@ export class ServerRenderer {
   /// production build imports it only when it exists. An app without one gets
   /// no stylesheet link rather than a failing request.
   private devGlobalStylesheetHref(): string | null {
-    return (
-      resolveDevGlobalStylesheetHref(this.config.root || process.cwd(), this.config.srcDir) ?? null
-    );
+    if (this.cachedGlobalStylesheetHref !== undefined) {
+      return this.cachedGlobalStylesheetHref;
+    }
+    const href =
+      resolveDevGlobalStylesheetHref(this.config.root || process.cwd(), this.config.srcDir) ?? null;
+    if (typeof this.viteServer?.watcher?.on === "function") {
+      this.cachedGlobalStylesheetHref = href;
+      if (!this.globalStylesheetWatcherAttached) {
+        this.globalStylesheetWatcherAttached = true;
+        const invalidate = (file: string) => {
+          if (file.endsWith("globals.css")) {
+            this.cachedGlobalStylesheetHref = undefined;
+          }
+        };
+        this.viteServer.watcher.on("add", invalidate);
+        this.viteServer.watcher.on("unlink", invalidate);
+      }
+    }
+    return href;
   }
 
-  private devGlobalStylesheetLink(selfClosing = false): string {
-    const href = this.devGlobalStylesheetHref();
+  private devGlobalStylesheetLink(
+    selfClosing = false,
+    href = this.devGlobalStylesheetHref(),
+  ): string {
     if (!href) return "";
     return `<link rel="stylesheet" href="${escapeHtmlAttribute(href)}"${selfClosing ? " /" : ""}>`;
   }
 
-  private devGlobalStylesheetAssets(): Array<{ tag: string; attrs: Record<string, string> }> {
-    const href = this.devGlobalStylesheetHref();
+  private devGlobalStylesheetAssets(
+    href = this.devGlobalStylesheetHref(),
+  ): Array<{ tag: string; attrs: Record<string, string> }> {
     return href ? [{ tag: "link", attrs: { rel: "stylesheet", href } }] : [];
   }
 
   /// Stylesheets the app imported through JS (fontsource packages, component
   /// CSS) that the document must link alongside globals.css — see #658.
-  private collectDevStyleHrefs(): string[] {
+  private collectDevStyleHrefs(globalHref = this.devGlobalStylesheetHref()): string[] {
     const graph = this.viteServer?.moduleGraph;
     if (!graph) return [];
-    return collectDevStylesheetUrls(
-      graph.idToModuleMap.values(),
-      this.devGlobalStylesheetHref() ?? undefined,
-      { cssModules: this.islandValues() },
-    );
+    return collectDevStylesheetUrls(graph.idToModuleMap.values(), globalHref ?? undefined, {
+      cssModules: this.islandValues(),
+    });
   }
 
-  private collectDevStyleLinks(): string[] {
-    return this.collectDevStyleHrefs().map(
-      (href) => `<link rel="stylesheet" href="${escapeHtmlAttribute(href)}">`,
-    );
+  private collectDevStyleLinks(styleHrefs = this.collectDevStyleHrefs()): string[] {
+    if (styleHrefs.length === 0) return [];
+    return styleHrefs.map((href) => `<link rel="stylesheet" href="${escapeHtmlAttribute(href)}">`);
   }
 
   /**
@@ -988,14 +1015,20 @@ export class ServerRenderer {
       routeManifest?: ReturnType<RouteManager["generateClientManifest"]>;
       clientRoutePattern?: string;
     },
+    styles?: {
+      globalHref: string | null;
+      styleHrefs: string[];
+    },
   ): FarmDevClientManifest {
     const layouts: Array<{ pattern?: unknown }> = (req as any).__FARM_LAYOUTS__ || [];
+    const globalHref = styles ? styles.globalHref : this.devGlobalStylesheetHref();
+    const styleHrefs = styles ? styles.styleHrefs : this.collectDevStyleHrefs(globalHref);
     return createFarmDevClientManifest(
       options.routeManifest ?? this.routeManager.generateClientManifest(this.config.root),
       {
         sharedAssets: [
-          ...this.devGlobalStylesheetAssets(),
-          ...this.collectDevStyleHrefs().map((href) => ({
+          ...this.devGlobalStylesheetAssets(globalHref),
+          ...styleHrefs.map((href) => ({
             tag: "link",
             attrs: { rel: "stylesheet", href },
           })),
@@ -1423,10 +1456,12 @@ export class ServerRenderer {
       // Islands mode: the browser rebuilds this layout from its tree, not its module.
       ...(shouldHydrateLayout && layout.serverTree ? { serverTree: true } : {}),
     }));
+    const globalHref = this.devGlobalStylesheetHref();
+    const styleHrefs = this.collectDevStyleHrefs(globalHref);
     const clientManifest = createFarmDevClientManifest(routeManifest, {
       sharedAssets: [
-        ...this.devGlobalStylesheetAssets(),
-        ...this.collectDevStyleHrefs().map((href) => ({
+        ...this.devGlobalStylesheetAssets(globalHref),
+        ...styleHrefs.map((href) => ({
           tag: "link",
           attrs: { rel: "stylesheet", href },
         })),
@@ -1608,12 +1643,14 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
       write ??
       (await this.dataCache.pprShellCache.startWriteAsync(this.getPPRShellWriteOptions(options)))
     ).commit(key, { html, ...(cookieIndependent ? { cookieIndependent: true } : {}) });
-    emitFarmEvent({
-      type: "ppr.shell.cached",
-      route: options.pathname,
-      key,
-      revalidate: options.revalidate,
-    });
+    if (hasActiveFarmEvents()) {
+      emitFarmEvent({
+        type: "ppr.shell.cached",
+        route: options.pathname,
+        key,
+        revalidate: options.revalidate,
+      });
+    }
   }
 
   private getPPRShellBypassReason(
@@ -1860,8 +1897,12 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
   }
 
   async renderPage(req: FarmRequest, res: FarmResponse): Promise<void> {
-    await this.initialize();
-    if (this.viteServer) await this.applyRendererAppSetup();
+    if (!this.rendererRuntime || !this.rendererServerModuleCurrent()) {
+      await this.initialize();
+    }
+    if (this.viteServer && this.config.renderer?.appSetup) {
+      await this.applyRendererAppSetup();
+    }
     setFarmBasePath(this.config.basePath);
     this.publishSearchPreserveRoutes();
     setFarmTrailingSlashPreference(this.config.trailingSlash);
@@ -1938,30 +1979,34 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
     let layouts: Array<{ modulePath: string; pattern: string }> = [];
     let routeSlots: MatchedRouteSlot[] = [];
     let searchParamsObject: Record<string, string | string[] | undefined> = {};
-    let middlewareMap = new Map<string, any>();
-    let middlewareContext = new Map<string, any>();
-    let pluginExposedContext = new Map<string, any>();
+    let middlewareMap: Map<string, any> = EMPTY_DEV_MAP;
+    let middlewareContext: Map<string, any> = EMPTY_DEV_MAP;
+    let pluginExposedContext: Map<string, any> = EMPTY_DEV_MAP;
     let errorBoundaryEntry: { modulePath: string; pattern: string } | null = null;
     let pprRefreshRoute: string | null = null;
 
     const completeRender = (status = res.statusCode || 200, route = pathname) => {
-      emitFarmEvent({
-        type: "render.complete",
-        route,
-        pathname,
-        status,
-        durationMs: Date.now() - renderStartTime,
-      });
+      if (hasActiveFarmEvents()) {
+        emitFarmEvent({
+          type: "render.complete",
+          route,
+          pathname,
+          status,
+          durationMs: Date.now() - renderStartTime,
+        });
+      }
     };
     // A shell started before the page reads its data: revalidatePath() during the render leaves
     // the stored shell stale (see FarmDataCache.startWriteAsync).
     let pprShellWrite: FarmCacheWrite | undefined;
 
     try {
-      const url = resolveFarmRequestURL(req, { trustProxy: this.config.server?.trustProxy });
+      const url = _resolveCachedFarmRequestURL(req, { trustProxy: this.config.server?.trustProxy });
       pathname = url.pathname;
-      emitFarmEvent({ type: "render.start", route: pathname, pathname });
-      searchParamsObject = searchParamsToObject(url.searchParams);
+      if (hasActiveFarmEvents()) {
+        emitFarmEvent({ type: "render.start", route: pathname, pathname });
+      }
+      searchParamsObject = url.search ? searchParamsToObject(url.searchParams) : {};
 
       const metadataRouteMatch = this.routeManager.matchMetadataRoute(pathname);
       if (metadataRouteMatch) {
@@ -2055,18 +2100,20 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           completeRender(res.statusCode || 200, pathname);
           return;
         }
-        emitFarmEvent({ type: "route.notFound", pathname });
+        if (hasActiveFarmEvents()) emitFarmEvent({ type: "route.notFound", pathname });
         await this.render404(req, res);
         completeRender(res.statusCode);
         return;
       }
 
-      emitFarmEvent({
-        type: "route.matched",
-        pathname,
-        route: route.pattern,
-        params,
-      });
+      if (hasActiveFarmEvents()) {
+        emitFarmEvent({
+          type: "route.matched",
+          pathname,
+          route: route.pattern,
+          params,
+        });
+      }
 
       // Islands mode, or a renderer other than React with server actions on: a form or client
       // component posting a server action to this page. Loading the page and its layouts registers
@@ -2217,20 +2264,22 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
         : undefined;
 
       if (renderingConfig.ppr && pprBypassReason) {
-        emitFarmEvent({
-          type: "ppr.shell.bypass",
-          route: pathname,
-          reason: pprBypassReason,
-        });
-        emitFarmEvent({
-          type: "cache.bypass",
-          route: pathname,
-          reason: pprBypassReason,
-        });
+        if (hasActiveFarmEvents()) {
+          emitFarmEvent({
+            type: "ppr.shell.bypass",
+            route: pathname,
+            reason: pprBypassReason,
+          });
+          emitFarmEvent({
+            type: "cache.bypass",
+            route: pathname,
+            reason: pprBypassReason,
+          });
+        }
 
         if (pprBypassReason === "refresh") {
           pprRefreshRoute = pathname;
-          emitFarmEvent({ type: "ppr.refresh.start", route: pathname });
+          if (hasActiveFarmEvents()) emitFarmEvent({ type: "ppr.refresh.start", route: pathname });
         }
       }
 
@@ -2254,23 +2303,29 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           // The shell's render read cookies (the theme, an auth helper), so it is what a visitor
           // without them sees: this visitor's page renders on its own and is not stored.
           pprShellOptions = undefined;
-          emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "cookie" });
-          emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "cookie" });
+          if (hasActiveFarmEvents()) {
+            emitFarmEvent({ type: "ppr.shell.bypass", route: pathname, reason: "cookie" });
+            emitFarmEvent({ type: "cache.bypass", route: pathname, reason: "cookie" });
+          }
         } else if (cachedPPRShell) {
-          emitFarmEvent({
-            type: "ppr.shell.hit",
-            route: pathname,
-            key: pprCacheKey,
-          });
+          if (hasActiveFarmEvents()) {
+            emitFarmEvent({
+              type: "ppr.shell.hit",
+              route: pathname,
+              key: pprCacheKey,
+            });
+          }
           this.serveCachedPPRShell(req, res, cachedPPRShell.value, renderingConfig.revalidate);
           completeRender(res.statusCode || 200, pathname);
           return;
         } else {
-          emitFarmEvent({
-            type: "ppr.shell.miss",
-            route: pathname,
-            key: pprCacheKey,
-          });
+          if (hasActiveFarmEvents()) {
+            emitFarmEvent({
+              type: "ppr.shell.miss",
+              route: pathname,
+              key: pprCacheKey,
+            });
+          }
           if (req.method !== "HEAD") {
             pprShellWrite = await this.dataCache.pprShellCache.startWriteAsync(
               this.getPPRShellWriteOptions(pprShellOptions),
@@ -2739,26 +2794,31 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
                 captureStaticShell: Boolean(pprShellOptions),
                 observabilityRoute: pathname,
                 onSuspenseHoleDetected: pprShellOptions
-                  ? () =>
-                      emitFarmEvent({
-                        type: "ppr.suspense.holeDetected",
-                        route: pathname,
-                      })
+                  ? () => {
+                      if (hasActiveFarmEvents()) {
+                        emitFarmEvent({
+                          type: "ppr.suspense.holeDetected",
+                          route: pathname,
+                        });
+                      }
+                    }
                   : undefined,
                 onComplete:
                   pprShellOptions && req.method !== "HEAD"
                     ? (html) => {
                         if (countRequestReads() !== requestReadsBeforeRender) {
-                          emitFarmEvent({
-                            type: "ppr.shell.bypass",
-                            route: pathname,
-                            reason: "request-read",
-                          });
-                          emitFarmEvent({
-                            type: "cache.bypass",
-                            route: pathname,
-                            reason: "request-read",
-                          });
+                          if (hasActiveFarmEvents()) {
+                            emitFarmEvent({
+                              type: "ppr.shell.bypass",
+                              route: pathname,
+                              reason: "request-read",
+                            });
+                            emitFarmEvent({
+                              type: "cache.bypass",
+                              route: pathname,
+                              reason: "request-read",
+                            });
+                          }
                           return;
                         }
                         // A render that read cookies stores what a visitor without them sees,
@@ -2766,16 +2826,18 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
                         const renderReadCookies =
                           countRequestCookieReads() !== requestCookieReadsBeforeRender;
                         if (renderReadCookies && pprVisitorCookies) {
-                          emitFarmEvent({
-                            type: "ppr.shell.bypass",
-                            route: pathname,
-                            reason: "cookie",
-                          });
-                          emitFarmEvent({
-                            type: "cache.bypass",
-                            route: pathname,
-                            reason: "cookie",
-                          });
+                          if (hasActiveFarmEvents()) {
+                            emitFarmEvent({
+                              type: "ppr.shell.bypass",
+                              route: pathname,
+                              reason: "cookie",
+                            });
+                            emitFarmEvent({
+                              type: "cache.bypass",
+                              route: pathname,
+                              reason: "cookie",
+                            });
+                          }
                           return;
                         }
                         return this.cachePPRShell(
@@ -2788,7 +2850,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
                     : undefined,
               },
             );
-            if (pprRefreshRoute) {
+            if (pprRefreshRoute && hasActiveFarmEvents()) {
               emitFarmEvent({
                 type: "ppr.refresh.complete",
                 route: pprRefreshRoute,
@@ -2819,12 +2881,14 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           snapshot && redirect.url.startsWith("/") && !redirect.url.startsWith("//")
             ? localizeFarmHref(redirect.url, snapshot.locale, snapshot)
             : redirect.url;
-        emitFarmEvent({
-          type: "route.redirect",
-          from: pathname,
-          to: redirectUrl,
-          status: redirect.status,
-        });
+        if (hasActiveFarmEvents()) {
+          emitFarmEvent({
+            type: "route.redirect",
+            from: pathname,
+            to: redirectUrl,
+            status: redirect.status,
+          });
+        }
         if (!res.headersSent && !(res as any).writableEnded) {
           res.statusCode = redirect.status;
           res.setHeader("Location", redirectUrl);
@@ -2837,7 +2901,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
       }
 
       if (isFarmNotFoundError(error)) {
-        emitFarmEvent({ type: "route.notFound", pathname });
+        if (hasActiveFarmEvents()) emitFarmEvent({ type: "route.notFound", pathname });
         if (!res.headersSent && !(res as any).writableEnded) {
           try {
             await this.render404(req, res);
@@ -2857,7 +2921,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
 
       emitFarmRenderError(req, pathname, error);
       const errorStatus = resolveDefaultErrorStatus(error);
-      if (pprRefreshRoute) {
+      if (pprRefreshRoute && hasActiveFarmEvents()) {
         emitFarmEvent({
           type: "ppr.refresh.error",
           route: pprRefreshRoute,
@@ -3833,24 +3897,31 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
   ): Promise<void> {
     const startedAt = Date.now();
     const route = options.observabilityRoute || (req as any).__FARM_ROUTE__ || req.url || "/";
-    emitFarmEvent({ type: "render.stream.start", route });
+    if (hasActiveFarmEvents()) emitFarmEvent({ type: "render.stream.start", route });
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     for (const [key, value] of Object.entries(options.responseHeaders || {})) {
       res.setHeader(key, value);
     }
 
     try {
-      const clientManifest = this.createDevBootClientManifest(req, options);
+      const globalHref = this.devGlobalStylesheetHref();
+      const styleHrefs = this.collectDevStyleHrefs(globalHref);
+      const clientManifest = this.createDevBootClientManifest(req, options, {
+        globalHref,
+        styleHrefs,
+      });
 
-      const routeSlots = ((req as any).__FARM_ROUTE_SLOTS__ || []).map(
-        (slot: Record<string, any>) => ({
-          ...slot,
-          modulePath:
-            typeof slot.modulePath === "string"
-              ? toViteModuleId(slot.modulePath, this.config.root)
-              : slot.modulePath,
-        }),
-      );
+      const rawRouteSlots = (req as any).__FARM_ROUTE_SLOTS__;
+      const routeSlots =
+        Array.isArray(rawRouteSlots) && rawRouteSlots.length > 0
+          ? rawRouteSlots.map((slot: Record<string, any>) => ({
+              ...slot,
+              modulePath:
+                typeof slot.modulePath === "string"
+                  ? toViteModuleId(slot.modulePath, this.config.root)
+                  : slot.modulePath,
+            }))
+          : [];
       const deferredProps = prepareDeferredData({
         page: (req as any).__FARM_PROPS__ || {},
         slots: routeSlots,
@@ -3860,26 +3931,28 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
         ? toViteModuleId(pagePath, this.config.root)
         : "/src/app/page.tsx";
       const deploymentId = this.getDeploymentId();
+      const i18nSnapshot = getFarmI18nClientSnapshot();
+      const serializedI18n = i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "null";
       const farmScripts = (markup: string) => this.stampFarmScripts(req, markup);
       const bootstrapScript = farmScripts(`<script data-farm-refresh-state>
 window.__FARM_PROPS__ = ${serializeInlineValue((deferredProps.data as any).page)};
 window.__FARM_ROUTE_SLOTS__ = ${serializeInlineValue((deferredProps.data as any).slots)};
 window.__FARM_DEPLOYMENT_ID__ = ${serializeInlineValue(deploymentId)};
 window.__FARM_PATH__ = ${JSON.stringify((req as any).__FARM_ROUTE__ || req.url || "/")};
-window.__FARM_IS_CLIENT__ = ${JSON.stringify((req as any).__FARM_IS_CLIENT_COMPONENT__ === true)};
-window.__FARM_PAGE_SHOULD_HYDRATE__ = ${JSON.stringify((req as any).__FARM_PAGE_SHOULD_HYDRATE__ === true)};
-window.__FARM_LAYOUT_SHOULD_HYDRATE__ = ${JSON.stringify((req as any).__FARM_LAYOUT_SHOULD_HYDRATE__ === true)};
+window.__FARM_IS_CLIENT__ = ${(req as any).__FARM_IS_CLIENT_COMPONENT__ === true ? "true" : "false"};
+window.__FARM_PAGE_SHOULD_HYDRATE__ = ${(req as any).__FARM_PAGE_SHOULD_HYDRATE__ === true ? "true" : "false"};
+window.__FARM_LAYOUT_SHOULD_HYDRATE__ = ${(req as any).__FARM_LAYOUT_SHOULD_HYDRATE__ === true ? "true" : "false"};
 window.__FARM_LAYOUTS__ = ${JSON.stringify((req as any).__FARM_LAYOUTS__ || [])};
-window.__FARM_SHOULD_HYDRATE__ = ${JSON.stringify((req as any).__FARM_SHOULD_HYDRATE__ === true)};
-window.__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ = ${JSON.stringify(
-        (req as any).__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ === true,
-      )};
+window.__FARM_SHOULD_HYDRATE__ = ${(req as any).__FARM_SHOULD_HYDRATE__ === true ? "true" : "false"};
+window.__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ = ${
+        (req as any).__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ === true ? "true" : "false"
+      };
 window.__FARM_ISLAND_STRATEGY__ = ${JSON.stringify((req as any).__FARM_ISLAND_STRATEGY__ || "load")};
 window.__FARM_PAGE_MODULE__ = ${JSON.stringify(relativePath)};
 window.__FARM_LOADING_MODULE__ = ${JSON.stringify((req as any).__FARM_LOADING_MODULE_PATH__ || null)};
 window.__FARM_MANIFEST__ = ${JSON.stringify(clientManifest)};
-window.__FARM_INTEGRATION_API_MANIFEST__ = ${JSON.stringify(getRegisteredIntegrationAPIManifest())};
-window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getFarmI18nClientSnapshot()) : "null"};
+window.__FARM_INTEGRATION_API_MANIFEST__ = ${serializePlainEmptyOrJson(getRegisteredIntegrationAPIManifest())};
+window.__FARM_I18N__ = ${serializedI18n};
 </script>`);
       const deferredScript = farmScripts(createDeferredHydrationScript(deferredProps.records));
       const rendererHydrationScript = farmScripts(
@@ -3916,7 +3989,6 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
       const documentTitleTag =
         !hasExplicitTitle && /<title[\s>]/i.test(rendererHead) ? "" : `<title>${title}</title>`;
       const rendererHasTitle = /<title[\s>]/i.test(rendererHead);
-      const i18nSnapshot = getFarmI18nClientSnapshot();
       const alternateTags = i18nSnapshot
         ? renderI18nAlternateLinks(
             (req as any).__FARM_ROUTE__ || req.url || "/",
@@ -3936,6 +4008,8 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
       // matching the production build and avoiding invalid nested documents.
       const fullDocument = extractFarmFullDocument(markFarmDocumentLayouts(content));
       let html: string;
+      const globalStylesheetLink = this.devGlobalStylesheetLink(false, globalHref);
+      const devStyleLinks = this.collectDevStyleLinks(styleHrefs);
       if (fullDocument) {
         const shouldReplaceLayoutTitle = hasExplicitTitle || rendererHasTitle;
         const documentHtml = shouldReplaceLayoutTitle
@@ -3964,8 +4038,8 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
             alternateTags,
             effectiveRendererHead,
             renderFarmFontDevHead(this.config.root || process.cwd()),
-            this.devGlobalStylesheetLink(),
-            ...this.collectDevStyleLinks(),
+            globalStylesheetLink,
+            ...devStyleLinks,
             viteClientScript,
             rendererHydrationScript,
             bootstrapScript,
@@ -3988,9 +4062,9 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
   ${hasFavicon ? "" : '<link rel="icon" href="data:,">'}
   ${documentTitleTag}${metaTags}${alternateTags}${rendererHead ? `\n  ${rendererHead}` : ""}
   ${renderFarmFontDevHead(this.config.root || process.cwd())}
-  ${this.devGlobalStylesheetLink()}${this.collectDevStyleLinks()
-    .map((l) => `\n  ${l}`)
-    .join("")}
+  ${globalStylesheetLink}${
+    devStyleLinks.length > 0 ? devStyleLinks.map((l) => `\n  ${l}`).join("") : ""
+  }
   ${viteClientScript}
   ${rendererHydrationScript}
   ${bootstrapScript}${holdScript ? `\n  ${holdScript}` : ""}
@@ -4003,11 +4077,13 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
 </html>`;
       }
 
-      emitFarmEvent({
-        type: "render.stream.shellReady",
-        route,
-        durationMs: Date.now() - startedAt,
-      });
+      if (hasActiveFarmEvents()) {
+        emitFarmEvent({
+          type: "render.stream.shellReady",
+          route,
+          durationMs: Date.now() - startedAt,
+        });
+      }
       const securedHtml = this.secureDocumentHTML(req, html);
       if ((req.method || "GET").toUpperCase() !== "HEAD") res.write(securedHtml);
       res.end();
@@ -4015,11 +4091,13 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
       // static boundary, so a shell capture must not store it: caching it
       // would serve this visitor's data to everyone until revalidation.
       if (!options.captureStaticShell) await options.onComplete?.(securedHtml);
-      emitFarmEvent({
-        type: "render.stream.complete",
-        route,
-        durationMs: Date.now() - startedAt,
-      });
+      if (hasActiveFarmEvents()) {
+        emitFarmEvent({
+          type: "render.stream.complete",
+          route,
+          durationMs: Date.now() - startedAt,
+        });
+      }
     } catch (error) {
       emitFarmRenderError(req, route, error);
       throw error;
@@ -4116,7 +4194,9 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
       const observabilityRoute =
         options.observabilityRoute || (req as any).__FARM_ROUTE__ || req.url || "/";
       const deploymentId = this.getDeploymentId();
-      emitFarmEvent({ type: "render.stream.start", route: observabilityRoute });
+      if (hasActiveFarmEvents()) {
+        emitFarmEvent({ type: "render.stream.start", route: observabilityRoute });
+      }
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       for (const [key, value] of Object.entries(options.responseHeaders || {})) {
         res.setHeader(key, value);
@@ -4166,47 +4246,56 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
 
       // The route entries this page boots with; the client imports the rest from
       // the manifest module when a navigation first needs another route.
-      const clientManifest = this.createDevBootClientManifest(req, options);
+      const globalHref = this.devGlobalStylesheetHref();
+      const styleHrefs = this.collectDevStyleHrefs(globalHref);
+      const clientManifest = this.createDevBootClientManifest(req, options, {
+        globalHref,
+        styleHrefs,
+      });
 
       // Inject page props, component info, and the boot manifest for client-side SPA
-      const routeSlotPayload = ((req as any).__FARM_ROUTE_SLOTS__ || []).map(
-        (slot: Record<string, any>) => ({
-          ...slot,
-          modulePath:
-            typeof slot.modulePath === "string"
-              ? toViteModuleId(slot.modulePath, this.config.root)
-              : slot.modulePath,
-        }),
-      );
+      const rawRouteSlots = (req as any).__FARM_ROUTE_SLOTS__;
+      const routeSlotPayload =
+        Array.isArray(rawRouteSlots) && rawRouteSlots.length > 0
+          ? rawRouteSlots.map((slot: Record<string, any>) => ({
+              ...slot,
+              modulePath:
+                typeof slot.modulePath === "string"
+                  ? toViteModuleId(slot.modulePath, this.config.root)
+                  : slot.modulePath,
+            }))
+          : [];
       const deferredProps = prepareDeferredData({
         page: (req as any).__FARM_PROPS__ || {},
         slots: routeSlotPayload,
       });
+      const i18nSnapshot = getFarmI18nClientSnapshot();
+      const serializedI18n = i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "null";
       const propsScript = `<script data-farm-refresh-state>
 window.__FARM_PROPS__ = ${serializeInlineValue((deferredProps.data as any).page)};
 window.__FARM_ROUTE_SLOTS__ = ${serializeInlineValue((deferredProps.data as any).slots)};
 window.__FARM_DEPLOYMENT_ID__ = ${serializeInlineValue(deploymentId)};
 window.__FARM_PATH__ = ${JSON.stringify((req as any).__FARM_ROUTE__ || req.url || "/")};
-window.__FARM_IS_CLIENT__ = ${JSON.stringify(isClientComponent)};
-window.__FARM_PAGE_SHOULD_HYDRATE__ = ${JSON.stringify(
-        (req as any).__FARM_PAGE_SHOULD_HYDRATE__ === true,
-      )};
-window.__FARM_LAYOUT_SHOULD_HYDRATE__ = ${JSON.stringify(
-        (req as any).__FARM_LAYOUT_SHOULD_HYDRATE__ === true,
-      )};
+window.__FARM_IS_CLIENT__ = ${isClientComponent ? "true" : "false"};
+window.__FARM_PAGE_SHOULD_HYDRATE__ = ${
+        (req as any).__FARM_PAGE_SHOULD_HYDRATE__ === true ? "true" : "false"
+      };
+window.__FARM_LAYOUT_SHOULD_HYDRATE__ = ${
+        (req as any).__FARM_LAYOUT_SHOULD_HYDRATE__ === true ? "true" : "false"
+      };
 window.__FARM_LAYOUTS__ = ${JSON.stringify((req as any).__FARM_LAYOUTS__ || [])};
-window.__FARM_SHOULD_HYDRATE__ = ${JSON.stringify((req as any).__FARM_SHOULD_HYDRATE__ === true)};
-window.__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ = ${JSON.stringify(
-        (req as any).__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ === true,
-      )};
+window.__FARM_SHOULD_HYDRATE__ = ${(req as any).__FARM_SHOULD_HYDRATE__ === true ? "true" : "false"};
+window.__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ = ${
+        (req as any).__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ === true ? "true" : "false"
+      };
 window.__FARM_ISLAND_STRATEGY__ = ${JSON.stringify((req as any).__FARM_ISLAND_STRATEGY__ || "load")};
 window.__FARM_PAGE_MODULE__ = ${JSON.stringify(relativePath)};
 window.__FARM_LOADING_MODULE__ = ${JSON.stringify(
         (req as any).__FARM_LOADING_MODULE_PATH__ || null,
       )};
 window.__FARM_MANIFEST__ = ${JSON.stringify(clientManifest)};
-window.__FARM_INTEGRATION_API_MANIFEST__ = ${JSON.stringify(getRegisteredIntegrationAPIManifest())};
-window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getFarmI18nClientSnapshot()) : "null"};
+window.__FARM_INTEGRATION_API_MANIFEST__ = ${serializePlainEmptyOrJson(getRegisteredIntegrationAPIManifest())};
+window.__FARM_I18N__ = ${serializedI18n};
 </script>${renderFarmFormStateScript()}`;
       // An islands-only page starts with the boot entry, as in production, unless the app runs
       // client code at load (RFC 0003, section 10).
@@ -4245,7 +4334,6 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
         pathname: getFarmMetadataPathname(req),
         jsonLd: this.config.agent?.jsonLd,
       });
-      const i18nSnapshot = getFarmI18nClientSnapshot();
       const i18nAlternateTags = i18nSnapshot
         ? renderI18nAlternateLinks(
             (req as any).__FARM_ROUTE__ || req.url || "/",
@@ -4267,8 +4355,8 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
         (req as any).__FARM_LAYOUT_SHOULD_HYDRATE__ === true
           ? element
           : this.rendererRuntime.createElement("div", { style: { display: "contents" } }, element);
-      const devStyleLinks = this.collectDevStyleLinks();
-      const globalStylesheetLink = this.devGlobalStylesheetLink(true);
+      const devStyleLinks = this.collectDevStyleLinks(styleHrefs);
+      const globalStylesheetLink = this.devGlobalStylesheetLink(true, globalHref);
       const cspNonce = this.getCspNonce(req);
       // The shell and footer are Farm's own markup. Renderer chunks and the
       // late not-found recovery hold app output, so they only keep nonces
@@ -4296,11 +4384,13 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
           }
           shellFlushed = true;
           const shellReadyMs = Date.now() - streamStartTime;
-          emitFarmEvent({
-            type: "render.stream.shellReady",
-            route: observabilityRoute,
-            durationMs: shellReadyMs,
-          });
+          if (hasActiveFarmEvents()) {
+            emitFarmEvent({
+              type: "render.stream.shellReady",
+              route: observabilityRoute,
+              durationMs: shellReadyMs,
+            });
+          }
           if (process.env.FARM_VERBOSE) {
             console.log(`[FARM STREAM] onShellReady at ${shellReadyMs}ms`);
           }
@@ -4316,7 +4406,9 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
   ${hasFavicon ? "" : '<link rel="icon" href="data:,">'}
   <title>${title}</title>${metaTags}${i18nAlternateTags}
   ${fontHead}
-  ${globalStylesheetLink}${devStyleLinks.map((l) => `\n  ${l}`).join("")}
+  ${globalStylesheetLink}${
+    devStyleLinks.length > 0 ? devStyleLinks.map((l) => `\n  ${l}`).join("") : ""
+  }
   <script type="module" src="/@vite/client"></script>${rendererHydrationScript ? `\n  ${rendererHydrationScript}` : ""}
   ${propsScript}
   ${hydrationClickQueueScript}
@@ -4544,10 +4636,9 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
               recordRenderedChunk(documentEnd.text, "");
               res.write(documentEnd.text);
             }
-            const suspenseRevealFallback = `<script>(function(){function moveFragment(srcId,placeholderId){var src=document.getElementById(srcId),ph=document.getElementById(placeholderId);if(!src||!ph||!ph.parentNode)return false;while(src.firstChild)ph.parentNode.insertBefore(src.firstChild,ph);ph.parentNode.removeChild(ph);if(src.parentNode)src.parentNode.removeChild(src);return true}function revealBoundary(boundaryId,sectionId){var boundary=document.getElementById(boundaryId),section=document.getElementById(sectionId);if(!boundary||!section||!boundary.parentNode)return false;var start=boundary.previousSibling;if(!start||start.nodeType!==8)return false;var parent=boundary.parentNode;var node=boundary;var depth=0;while(node){if(node.nodeType===8){var data=node.data;if(data==="/$"||data==="/&"){if(depth===0)break;depth--;}else if(data==="$"||data==="$?"||data==="$~"||data==="$!"||data==="&"){depth++;}}var next=node.nextSibling;parent.removeChild(node);node=next;}while(section.firstChild)parent.insertBefore(section.firstChild,node);if(section.parentNode)section.parentNode.removeChild(section);start.data="$";return true}var tries=0;var timer=setInterval(function(){var changed=false;document.querySelectorAll('div[id^="S:"]').forEach(function(section){var suffix=section.id.slice(2);changed=moveFragment('S:'+suffix,'P:'+suffix)||changed;});document.querySelectorAll('template[id^="B:"]').forEach(function(boundary){var suffix=boundary.id.slice(2);changed=revealBoundary('B:'+suffix,'S:'+suffix)||changed;});tries++;if(tries>80||(!document.querySelector('template[id^="B:"]')&&!document.querySelector('template[id^="P:"]'))){clearInterval(timer);}},50);})();</script>`;
             const footer = stampDocumentHTML(
               createDocumentFooter({
-                suspenseRevealFallback,
+                suspenseRevealFallback: DEV_SUSPENSE_REVEAL_FALLBACK,
                 deferredHydrationScript: createDeferredHydrationScript(deferredProps.records),
                 earlyClient,
                 // A full document: Farm's #root closes only where Farm opened it.
@@ -4573,7 +4664,7 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
               if (staticShellParts) {
                 staticShellParts.push(
                   createDocumentFooter({
-                    suspenseRevealFallback,
+                    suspenseRevealFallback: DEV_SUSPENSE_REVEAL_FALLBACK,
                     refreshPPR: staticShellClosed,
                     earlyClient,
                   }),
@@ -4585,11 +4676,13 @@ window.__FARM_I18N__ = ${getFarmI18nClientSnapshot() ? serializeInlineValue(getF
                 logger.warn(`Failed to cache PPR shell: ${error}`);
               });
             }
-            emitFarmEvent({
-              type: "render.stream.complete",
-              route: observabilityRoute,
-              durationMs: Date.now() - streamStartTime,
-            });
+            if (hasActiveFarmEvents()) {
+              emitFarmEvent({
+                type: "render.stream.complete",
+                route: observabilityRoute,
+                durationMs: Date.now() - streamStartTime,
+              });
+            }
             resolve();
           };
 
@@ -4986,6 +5079,9 @@ ${i18nSnapshot ? `window.__FARM_I18N__ = ${serializeInlineValue(i18nSnapshot)};`
     // The route metadata, when the caller has it, also carries the merged `viewport` exports.
     const viewportTags = renderViewportHead((alternates.metadata as Record<string, any>)?.viewport);
 
+    const globalHref = this.devGlobalStylesheetHref();
+    const globalStylesheetLink = this.devGlobalStylesheetLink(true, globalHref);
+    const devStyleLinks = this.collectDevStyleLinks(this.collectDevStyleHrefs(globalHref));
     // A layout that returns its own full `<html>` document must not be nested
     // inside this shell (that yields invalid nested `<html>`/`<head>`/`<body>`).
     // Compose Farm's managed assets into the layout's document instead, matching
@@ -5012,8 +5108,8 @@ ${i18nSnapshot ? `window.__FARM_I18N__ = ${serializeInlineValue(i18nSnapshot)};`
             metadataHead,
             alternateLinks,
             fontHead,
-            this.devGlobalStylesheetLink(true),
-            ...this.collectDevStyleLinks(),
+            globalStylesheetLink,
+            ...devStyleLinks,
             viteClientScript,
             rendererHydrationScript,
             integrationManifestScript,
@@ -5036,9 +5132,9 @@ ${i18nSnapshot ? `window.__FARM_I18N__ = ${serializeInlineValue(i18nSnapshot)};`
   <meta name="farm-deployment-id" content="${escapeHtmlAttribute(this.getDeploymentId())}">
   ${metadataHead ?? '<link rel="icon" href="data:,">\n  <title>Farm.js App</title>'}${alternateLinks}
   ${fontHead}
-  ${this.devGlobalStylesheetLink(true)}${this.collectDevStyleLinks()
-    .map((l) => `\n  ${l}`)
-    .join("")}
+  ${globalStylesheetLink}${
+    devStyleLinks.length > 0 ? devStyleLinks.map((l) => `\n  ${l}`).join("") : ""
+  }
   ${viteClientScript}
   ${rendererHydrationScript}
   ${integrationManifestScript}
@@ -5079,7 +5175,7 @@ ${clientScript}
 
     // A client-sent X-Forwarded-Proto counts only behind a trusted proxy, as in production.
     const isSecure =
-      resolveFarmRequestURL(req, { trustProxy: this.config.server?.trustProxy }).protocol ===
+      _resolveCachedFarmRequestURL(req, { trustProxy: this.config.server?.trustProxy }).protocol ===
       "https:";
     const cookie = createFarmDeploymentCookie(deploymentId, this.config.basePath || "/", isSecure);
     const existing = res.getHeader("Set-Cookie");
@@ -5094,11 +5190,17 @@ ${clientScript}
   }
 
   private getDeploymentMismatch(req: FarmRequest) {
+    const headerVal = req.headers[FARM_DEPLOYMENT_ID_HEADER];
+    const cookieVal = req.headers.cookie;
+    if (!headerVal && !cookieVal) return null;
     const headers = new Headers();
-    for (const name of [FARM_DEPLOYMENT_ID_HEADER, "cookie"]) {
-      const value = req.headers[name];
-      if (value) headers.set(name, Array.isArray(value) ? value.join("; ") : value);
-    }
+    if (headerVal)
+      headers.set(
+        FARM_DEPLOYMENT_ID_HEADER,
+        Array.isArray(headerVal) ? headerVal.join("; ") : headerVal,
+      );
+    if (cookieVal)
+      headers.set("cookie", Array.isArray(cookieVal) ? cookieVal.join("; ") : cookieVal);
     return getFarmDeploymentMismatch(
       { method: req.method || "GET", headers },
       this.getDeploymentId(),

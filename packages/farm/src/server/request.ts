@@ -281,6 +281,60 @@ export function _withFarmTrustedProxyOrigin(request: Request): Request {
   return new Request(`${origin}${url.pathname}${url.search}`, request);
 }
 
+interface CachedFarmRequestURL {
+  rawUrl: string;
+  host: string | string[] | undefined;
+  trustProxy: boolean;
+  forwardedHost: string | string[] | undefined;
+  forwardedProto: string | string[] | undefined;
+  encrypted: boolean;
+  url: URL;
+}
+
+const cachedFarmRequestURLs = new WeakMap<object, CachedFarmRequestURL>();
+
+/**
+ * Internal read-only cached variant of `resolveFarmRequestURL` for hot request dispatch paths.
+ * Returns a fresh URL whenever `req.url`, host/forwarded headers, `trustProxy`, or TLS state changes.
+ */
+export function _resolveCachedFarmRequestURL(
+  req: FarmRequest,
+  options: FarmRequestURLOptions = {},
+): URL {
+  if (options.origin) {
+    return parseFarmRequestTarget(req.url || "/", options.origin);
+  }
+  const rawUrl = req.url || "/";
+  const trustProxy = Boolean(options.trustProxy);
+  const host = req.headers.host;
+  const forwardedHost = trustProxy ? req.headers["x-forwarded-host"] : undefined;
+  const forwardedProto = trustProxy ? req.headers["x-forwarded-proto"] : undefined;
+  const encrypted = isEncryptedFarmRequest(req);
+  const existing = cachedFarmRequestURLs.get(req as object);
+  if (
+    existing &&
+    existing.rawUrl === rawUrl &&
+    existing.trustProxy === trustProxy &&
+    existing.host === host &&
+    existing.forwardedHost === forwardedHost &&
+    existing.forwardedProto === forwardedProto &&
+    existing.encrypted === encrypted
+  ) {
+    return existing.url;
+  }
+  const url = resolveFarmRequestURL(req, options);
+  cachedFarmRequestURLs.set(req as object, {
+    rawUrl,
+    host,
+    trustProxy,
+    forwardedHost,
+    forwardedProto,
+    encrypted,
+    url,
+  });
+  return url;
+}
+
 export function createWebRequestFromFarmRequest(
   req: FarmRequest,
   options: FarmRequestURLOptions & {
@@ -290,10 +344,11 @@ export function createWebRequestFromFarmRequest(
     body?: ReadableStream<Uint8Array>;
   } = {},
 ): Request {
-  const fullUrl = resolveFarmRequestURL(req, options).toString();
+  const fullUrl = _resolveCachedFarmRequestURL(req, options).toString();
 
   const headers = new Headers();
-  for (const [key, value] of Object.entries(req.headers)) {
+  for (const key in req.headers) {
+    const value = req.headers[key];
     if (value == null) {
       continue;
     }

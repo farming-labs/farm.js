@@ -318,7 +318,7 @@ import {
   searchParamsToObject,
   type FarmSearchParams,
 } from "./search-params";
-import { emitFarmEvent, runWithFarmRequestSpan } from "./observability";
+import { emitFarmEvent, hasActiveFarmEvents, runWithFarmRequestSpan } from "./observability";
 import {
   getFarmRendererCapabilities,
   isFarmRendererDisabled,
@@ -365,6 +365,7 @@ import { FARM_CONFIG_REWRITES_PLUGIN_NAME } from "./plugins/rewrites";
 import { isFarmPreviewDeploymentEnvironment } from "./deployment-environment";
 import { FARM_PREVIEW_ROBOTS_TAG } from "./preview-noindex";
 import {
+  _resolveCachedFarmRequestURL,
   _runWithCurrentRequest,
   parseFarmRequestTarget,
   resolveFarmRequestURL,
@@ -907,11 +908,15 @@ export function withFarmRequestTracing(
   const middleware = _withAfterNodeMiddleware(handler);
   return (req, res, next) => {
     const traceUrl = resolveTraceUrl(req);
-    const traceRequest = createRequestFromNodeRequest(req, traceUrl);
-    const run = () =>
-      runWithFarmRequestSpan(traceRequest, () => middleware(req, res, next), {
+    const run = () => {
+      if (!hasActiveFarmEvents()) {
+        return middleware(req, res, next);
+      }
+      const traceRequest = createRequestFromNodeRequest(req, traceUrl);
+      return runWithFarmRequestSpan(traceRequest, () => middleware(req, res, next), {
         getStatusCode: () => res.statusCode || 200,
       });
+    };
     const result = apiRuntime ? _runWithAPIRequestRuntime(apiRuntime, run) : run();
     // connect ignores returned promises, so a rejection from the handler
     // becomes an unhandled rejection and kills the dev server process. A
@@ -3094,6 +3099,16 @@ export function farmPlugin(
         console.log(log);
       };
 
+      let lastServerConfigInput = options.server;
+      let cachedServerConfig = resolveFarmServerConfig(options.server);
+      const getServerConfig = (serverInput: typeof options.server) => {
+        if (serverInput !== lastServerConfigInput) {
+          lastServerConfigInput = serverInput;
+          cachedServerConfig = resolveFarmServerConfig(serverInput);
+        }
+        return cachedServerConfig;
+      };
+
       // Register middleware directly (not in return function) to ensure it runs early
       const withAPIRequestTracing = (handler: Parameters<typeof withFarmRequestTracing>[0]) =>
         withFarmRequestTracing(
@@ -3110,8 +3125,8 @@ export function farmPlugin(
           },
           (request) => {
             const currentConfig = farmApp?.getConfig() ?? options;
-            const currentServerConfig = resolveFarmServerConfig(currentConfig.server);
-            return resolveFarmRequestURL(request as FarmRequest, {
+            const currentServerConfig = getServerConfig(currentConfig.server);
+            return _resolveCachedFarmRequestURL(request as FarmRequest, {
               trustProxy: currentServerConfig.trustProxy,
             });
           },
@@ -3131,8 +3146,8 @@ export function farmPlugin(
           const requestUrl = req.url || "/";
           const requestMethod = req.method || "GET";
           const currentConfig = farmApp?.getConfig() ?? options;
-          const currentServerConfig = resolveFarmServerConfig(currentConfig.server);
-          const parsedRequestUrl = resolveFarmRequestURL(req as FarmRequest, {
+          const currentServerConfig = getServerConfig(currentConfig.server);
+          const parsedRequestUrl = _resolveCachedFarmRequestURL(req as FarmRequest, {
             trustProxy: currentServerConfig.trustProxy,
           });
           const fullUrl = parsedRequestUrl.toString();
@@ -5270,7 +5285,7 @@ export function farmPlugin(
           const startTime = Date.now();
           const method = req.method || "GET";
           const urlPath = req.url || "/";
-          const requestedPathname = resolveFarmRequestURL(req as FarmRequest, {
+          const requestedPathname = _resolveCachedFarmRequestURL(req as FarmRequest, {
             trustProxy: currentServerConfig.trustProxy,
           }).pathname;
           const routeManager = farmApp.getRouteManager();
