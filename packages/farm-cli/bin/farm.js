@@ -98,16 +98,19 @@ function telemetryDeployTarget(commandPath, options) {
 }
 
 program.hook("preAction", (_command, actionCommand) => {
+  if (process.env.FARM_TELEMETRY_DISABLED === "1") return;
   const commandPath = telemetryCommandPath(actionCommand);
   if (commandPath.startsWith("telemetry") || commandPath === "agent:commands") return;
-  const { resolveFarmTelemetryCommand, trackFarmCommand } = require("../dist/telemetry.js");
-  const command = resolveFarmTelemetryCommand(commandPath);
-  if (!command) return;
   const options = actionCommand.opts();
-  void trackFarmCommand({
-    command,
-    packageVersion: version,
-    deployTarget: telemetryDeployTarget(commandPath, options),
+  queueMicrotask(() => {
+    const { resolveFarmTelemetryCommand, trackFarmCommand } = require("../dist/telemetry.js");
+    const command = resolveFarmTelemetryCommand(commandPath);
+    if (!command) return;
+    void trackFarmCommand({
+      command,
+      packageVersion: version,
+      deployTarget: telemetryDeployTarget(commandPath, options),
+    });
   });
 });
 

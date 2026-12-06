@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { FarmConfig } from "@farm.js/core";
 
-type CoreServerModule = typeof import("@farm.js/core/server");
+type CoreServerModule = typeof import("@farm.js/core/internal/dev-server");
 
 export async function startDevServer(
   config: FarmConfig = {},
@@ -51,7 +51,9 @@ async function importCoreServer(root: string): Promise<CoreServerModule> {
   const app = findInstalledCore(root);
   const own = findInstalledCore(moduleDirectory());
   if (app && own && app.directory !== own.directory) {
-    const entry = resolveImportEntry(app.manifest.exports?.["./server"]);
+    const entry =
+      resolveImportEntry(app.manifest.exports?.["./internal/dev-server"]) ??
+      resolveImportEntry(app.manifest.exports?.["./server"]);
     if (entry) {
       if (app.manifest.version !== own.manifest.version) {
         console.warn(
@@ -63,7 +65,7 @@ async function importCoreServer(root: string): Promise<CoreServerModule> {
       return import(pathToFileURL(path.join(app.directory, entry)).href);
     }
   }
-  return import("@farm.js/core/server");
+  return import("@farm.js/core/internal/dev-server");
 }
 
 /** This file's directory, in the CommonJS and the ES module build. */

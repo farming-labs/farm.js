@@ -120,6 +120,7 @@ const entry = {
   "internal/start-manifest": "src/build/start-manifest.ts",
   "internal/config-runtime": "src/config-runtime.ts",
   "internal/production-node-env": "src/build/production-node-env.ts",
+  "internal/dev-server": "src/dev/dev-server-entry.ts",
   "internal/cli-runtime": "src/cli-runtime.ts",
   "internal/request-cookies": "src/request-cookies.ts",
   config: "src/config-entry.ts",
