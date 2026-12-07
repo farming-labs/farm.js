@@ -657,6 +657,9 @@ server.close = (closeActiveConnections) =>
         ? loadNitroFallback().then((fb) => fb.useNitroHooks().callHook("close"))
         : closeFarmLifecycleOnce("production-server-closed")
     ).catch((error) => {
+      // A shutdown that failed (an instrumentation shutdown(), a storage flush) exits non-zero,
+      // as the Nitro close hook makes it, so a supervisor sees the failure.
+      process.exitCode = 1;
       console.error("[nitro] Error while calling \`close\` hooks:", error);
     });
     return directCloseHooksPromise;
