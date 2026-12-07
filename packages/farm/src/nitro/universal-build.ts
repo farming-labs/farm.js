@@ -343,7 +343,7 @@ import {
   FARM_CLIENT_SOURCEMAPS_DIR,
   resolveFarmClientSourcemap,
 } from "./client-sourcemaps";
-import { writeFarmClientBrotliAssets } from "./client-brotli-assets";
+import { startFarmClientBrotliAssets, writeFarmClientBrotliAssets } from "./client-brotli-assets";
 import { createFarmClientChunksPlugin } from "./client-chunks";
 import { resolveFarmInstrumentationFile } from "../instrumentation";
 import { getFarmPresetRuntime, resolveCloudflareProcessEnvFlags } from "../deployment";
@@ -16940,10 +16940,18 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
   ]);
 
   // The client output is final here: the hashed stylesheet copy and the farm-client.js shim are
-  // its last writes, so each brotli copy is of the bytes the server sends.
-  if (preset === "node-server" || preset === "bun") {
-    await writeFarmClientBrotliAssets(clientOutputDir);
-  }
+  // its last writes, so each brotli copy is of the bytes the server sends. Start compressing in
+  // the background (with a content-addressed cache) so Nitro setup, copyPublicAssets, and
+  // prerendering overlap with Brotli work; the `.br` files are flushed before the
+  // final Nitro server build scans `output.publicDir`.
+  const brotliCacheDir = path.join(root, distDir, "cache", "brotli");
+  const pendingClientBrotli =
+    preset === "node-server" || preset === "bun"
+      ? await startFarmClientBrotliAssets(clientOutputDir, undefined, {
+          cacheDir: brotliCacheDir,
+          concurrency: 2,
+        })
+      : null;
 
   // Content-hashed client files never change, so they are cached for a year. Vercel gets the same
   // policy from the immutable route postProcessVercelOutput writes, which replaces Nitro's routes.
@@ -16951,7 +16959,9 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     ? { publicAssets: [], routeRules: {} }
     : planFarmImmutableAssets({
         clientOutputDir,
-        files: await listFarmClientOutputFiles(clientOutputDir),
+        files: pendingClientBrotli
+          ? pendingClientBrotli.outputUrlPaths
+          : await listFarmClientOutputFiles(clientOutputDir),
         routeRules: configuredNitroRouteRules,
         routePaths: [
           ...[...routeManager.getRoutes().keys()].map((pattern) =>
@@ -17564,6 +17574,12 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       staticPageBypasses,
     );
   }
+  if (pendingClientBrotli) {
+    const brotliTargets = nitroInstance.options.noPublicDir
+      ? [clientOutputDir]
+      : [clientOutputDir, nitroInstance.options.output.publicDir];
+    await pendingClientBrotli.writeTo(brotliTargets);
+  }
   const sharpRuntimeStagePromise = needsSharpRuntime
     ? stageSharpRuntime(config, root, distDir, fs, preset)
     : Promise.resolve<StagedSharpRuntime | null>(null);
@@ -17987,7 +18003,9 @@ async function postProcessVercelOutput(
   // itself at a lower quality. The routes serve the copies that exist. Quality 8 keeps the vast
   // majority of max-quality savings at a small fraction of the build CPU.
   const brotliPaths = (
-    await writeFarmClientBrotliAssets(staticDir).catch((error) => {
+    await writeFarmClientBrotliAssets(staticDir, undefined, {
+      cacheDir: path.join(edgeMiddleware.buildDir, "cache", "brotli"),
+    }).catch((error) => {
       if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return [];
       throw error;
     })

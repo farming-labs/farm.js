@@ -147,6 +147,21 @@ describe("whole-build disk cache", () => {
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
   });
 
+  it("handles symlink directory cycles safely while tracking nested subdirectories", async () => {
+    const { root, context } = await makeTempProject();
+    const nestedDir = path.join(root, "src", "components", "nested");
+    const nestedFile = path.join(nestedDir, "card.tsx");
+    await fs.mkdir(nestedDir, { recursive: true });
+    await fs.writeFile(nestedFile, "export const card = 'v1';\n", "utf8");
+    await fs.symlink(path.join(root, "src"), path.join(nestedDir, "loop"), "junction");
+
+    await writeFarmBuildCacheManifest(context);
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+
+    await fs.writeFile(nestedFile, "export const card = 'v2-changed';\n", "utf8");
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
   it("enforces fail-closed eligibility gates for plugins, docs, mobile, desktop, and non-universal builds", async () => {
     const { context } = await makeTempProject();
     expect(isFarmBuildCacheEligible(context)).toBe(true);
