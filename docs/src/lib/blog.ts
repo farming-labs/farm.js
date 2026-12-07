@@ -393,7 +393,7 @@ export const mcpfsPost: BlogPost = {
   href: "/blog/mcpfs-and-farm-mcp",
   title: "Mount any Farm.js app as a filesystem.",
   description:
-    "Every Farm.js site and @farm.js/mcp app now supports mcpfs-style progressive discovery: 0-RTT search and --help, SHA-256 verified skill:// resources, TTL caching, and a cross-platform farm mcp CLI.",
+    "Every Farm.js site and @farm.js/mcp app now supports mcpfs-style progressive discovery: 0-RTT search and --help, SHA-256 verified skill:// resources, TTL caching, and cross-platform mounts from the Farm.js CLI.",
   ...AUTHOR,
   date: "Dec 2026",
   dateTime: "2026-12-07",
@@ -402,7 +402,11 @@ export const mcpfsPost: BlogPost = {
 
 export const mcpfsSections = [
   ["why-a-filesystem-beats-a-wall-of-schemas", "Why a filesystem"],
-  ["progressive-discovery-with-farm-mcp", "Using farm mcp"],
+  [
+    "progressive-discovery-with-farm-mcp",
+    "Farm.js CLI",
+    "Progressive discovery with the Farm.js CLI",
+  ],
   ["every-capability-source-in-one-tree", "All tool sources"],
   ["how-it-works-under-the-hood", "Internals"],
   ["customizing-skills-caching-and-access", "Customization"],
