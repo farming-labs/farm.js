@@ -1,3 +1,5 @@
+import { toNativeWebRequest } from "../web-request";
+
 /**
  * Mobile session tokens (RFC 0004, 7.14): signed-in native screens.
  *
@@ -635,7 +637,7 @@ export function createFarmMobileSessionPlugin(options: FarmMobileSessionOptions)
       key: token.key,
       accessHash: record.accessHash,
     } satisfies BearerState);
-    return new Request(request, { headers });
+    return new Request(toNativeWebRequest(request), { headers });
   }
 
   async function after(

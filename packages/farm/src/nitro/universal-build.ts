@@ -10133,7 +10133,7 @@ const apiRoutes = ${apiRoutes.length > 0 ? "mergePluginAPIRoutes(" : ""}[${apiRe
 function dispatchFarmPluginAPIRequest(request) {
   const url = new URL(request.url);
   url.pathname = applyFarmBasePath(url.pathname);
-  return fetchFarmInnerRequest(url.href === request.url ? request : new Request(url, request));
+  return fetchFarmInnerRequest(url.href === request.url ? request : new Request(url, request._request || request));
 }
 // A request the app makes to itself (a Markdown page check, a plugin's endpoint call) enters
 // through this module's outer \`fetch\`, as a direct request does: plugin runtime hooks run and
@@ -10144,7 +10144,7 @@ function fetchFarmInnerRequest(request, context) {
   if (!request.headers.has("accept-encoding")) return fetch(request, context);
   const headers = new Headers(request.headers);
   headers.delete("accept-encoding");
-  return fetch(new Request(request, { headers }), context);
+  return fetch(new Request(request._request || request, { headers }), context);
 }
 const farmLocalAPIBasePath = ${JSON.stringify(resolveFarmAPIServerBasePath(config.api))};
 // Deployment skew protection (see the deployment docs): documents embed this ID, page responses
@@ -12106,7 +12106,7 @@ function createRewrittenRequest(request, destination) {
   if (!destinationUrl.search && sourceUrl.search) {
     destinationUrl.search = sourceUrl.search;
   }
-  const rewritten = new Request(destinationUrl, request);
+  const rewritten = new Request(destinationUrl, request._request || request);
   farmRequestedUrls.set(rewritten, farmRequestedUrls.get(request) || request.url);
   return rewritten;
 }
@@ -16734,14 +16734,12 @@ function resolveTrustedLocalOrigin(event, request) {
 export default async function farmNitroEventHandler(event) {
   registerFarmCloseHook()
   // Abort only on an actual disconnect, the same events as Farm's development
-  // server. srvx's NodeRequest already aborts that way via ._request (a real Request;
-  // passing the NodeRequest wrapper itself fails undici's private #state check in new Request()).
-  // Other Node adapters get a copy with Farm's own signal.
+  // server. srvx's NodeRequest already handles .signal lazily via _abortController;
+  // other Node adapters without a wrapped res get a copy with Farm's own signal.
   const node = event.node
-  const srvxRequest = event.req?._request
-  const webRequest = srvxRequest || event.req
-  const request = !srvxRequest && !webRequest?.runtime?.node?.res && node?.req && node?.res
-    ? new Request(webRequest, { signal: createFarmNodeRequestAbortSignal(node.req, node.res) })
+  const webRequest = event.req
+  const request = !webRequest?.runtime?.node?.res && node?.req && node?.res
+    ? new Request(webRequest?._request || webRequest, { signal: createFarmNodeRequestAbortSignal(node.req, node.res) })
     : webRequest
 ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const response = await handler.fetch(request, {
     waitUntil: (promise) => event.waitUntil(promise),

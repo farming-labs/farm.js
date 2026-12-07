@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { toNativeWebRequest } from "../web-request";
 import { Readable } from "node:stream";
 import type { FarmRequest } from "../types";
 import {
@@ -126,7 +127,7 @@ function getAppRequestView(request: Request): Request {
       // A frozen request cannot carry the guard; it is still counted.
     }
   } else {
-    view = new Request(request);
+    view = new Request(toNativeWebRequest(request));
     // The rendered request's own signal, so aborting it reaches the handler unchanged.
     Object.defineProperty(view, "signal", { configurable: true, get: () => request.signal });
     guardRequestReads(view, request, request.headers, request.clone);
@@ -278,7 +279,7 @@ export function _withFarmTrustedProxyOrigin(request: Request): Request {
   const origin = resolveFarmWebRequestOrigin(request, { trustProxy: true });
   if (origin === url.origin) return request;
   // The method, headers, body, and abort signal carry over from the adapter's request.
-  return new Request(`${origin}${url.pathname}${url.search}`, request);
+  return new Request(`${origin}${url.pathname}${url.search}`, toNativeWebRequest(request));
 }
 
 interface CachedFarmRequestURL {

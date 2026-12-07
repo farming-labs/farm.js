@@ -1,5 +1,6 @@
 import { assertBrowserStableRoutePath } from "./routing/specificity";
 import { copyRequestContext } from "./request-context";
+import { toNativeWebRequest } from "./web-request";
 
 interface FarmNodeAbortRequest {
   aborted?: boolean;
@@ -402,7 +403,7 @@ export async function bufferFarmRequestBody(request: Request, limit: number): Pr
   const bytes = await readFarmRequestBody(request, limit);
   const body = new Uint8Array(bytes.byteLength);
   body.set(bytes);
-  const buffered = new Request(request, {
+  const buffered = new Request(toNativeWebRequest(request), {
     // oxlint-disable-next-line unicorn/no-invalid-fetch-options -- GET and HEAD return above.
     body: body.buffer,
   });
