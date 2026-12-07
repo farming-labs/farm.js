@@ -55,6 +55,10 @@
       "import": "./dist/ui-registry.mjs",
       "require": "./dist/ui-registry.js"
     },
+    "./mcp": {
+      "import": "./dist/mcp.mjs",
+      "require": "./dist/mcp.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

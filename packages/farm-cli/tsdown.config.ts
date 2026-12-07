@@ -11,6 +11,7 @@ export default defineConfig({
     "add-integration": "src/add-integration.ts",
     telemetry: "src/telemetry.ts",
     "ui-registry": "src/ui-registry.ts",
+    mcp: "src/mcp.ts",
   },
   format: ["cjs", "esm"],
   // DTS generation is disabled here due a rolldown dts runtime-symbol failure.

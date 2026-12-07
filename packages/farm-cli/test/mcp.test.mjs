@@ -1,0 +1,755 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  computeFarmMCPCatalogETag,
+  computeFarmSha256DigestSync,
+  FARM_MCP_CACHE_TTL_HEADER,
+  FARM_MCP_CATALOG_ETAG_HEADER,
+} from "@farm.js/core/api/runtime";
+import {
+  callFarmMcpTool,
+  connectFarmMcp,
+  mountFarmMcp,
+  projectFarmMcpDirectory,
+  readFarmMcpResource,
+  unmountFarmMcp,
+} from "../dist/mcp.mjs";
+
+const bin = fileURLToPath(new URL("../bin/farm.js", import.meta.url));
+
+function startMockMcpServer(config = {}) {
+  const requests = [];
+  let statusCounter = 1;
+  let tamperSkill = false;
+  let catalogVersion = config.initialVersion ?? "1.0.0";
+  const requiredToken = config.requiredToken ?? null;
+
+  const skillText =
+    "---\nname: triage\ndescription: Triage production alerts\n---\n# Triage\nCheck status first.\n";
+  const skillDigest = computeFarmSha256DigestSync(skillText);
+  const scriptText = "echo ok\n";
+  const scriptDigest = computeFarmSha256DigestSync(scriptText);
+
+  const tools = [
+    {
+      name: "search_site",
+      title: "Search Site",
+      description: "Search published site pages",
+      annotations: { readOnlyHint: true, destructiveHint: false },
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Search query text" },
+          limit: { type: "integer", default: 5, description: "Max hits" },
+        },
+        required: ["query"],
+      },
+    },
+    {
+      name: "list_items",
+      title: "List Items",
+      description: "List items using nested filter options",
+      annotations: { readOnlyHint: true, destructiveHint: false },
+      inputSchema: {
+        type: "object",
+        properties: {
+          filter: {
+            type: "object",
+            properties: {
+              tag: { type: "string", description: "Filter tag" },
+              active: { type: "boolean", default: true, description: "Only active items" },
+            },
+          },
+        },
+      },
+    },
+    {
+      name: "rename_item",
+      title: "Rename Item",
+      description: "Rename an existing item",
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      inputSchema: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          name: { type: "string" },
+        },
+        required: ["id", "name"],
+      },
+    },
+    {
+      name: "delete_item",
+      title: "Delete Item",
+      description: "Permanently delete an item",
+      annotations: { readOnlyHint: false, destructiveHint: true },
+      inputSchema: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "Item identifier" },
+        },
+        required: ["id"],
+      },
+    },
+  ];
+
+  const resources = [
+    {
+      uri: "app://status",
+      name: "status",
+      title: "App Status",
+      description: "Live application status counter",
+      mimeType: "application/json",
+    },
+    {
+      uri: "skill://triage/SKILL.md",
+      name: "triage/SKILL.md",
+      title: "Incident Triage",
+      description: "Triage production alerts",
+      mimeType: "text/markdown",
+      _meta: { digest: skillDigest },
+    },
+    {
+      uri: "skill://triage/scripts/check.sh",
+      name: "triage/scripts/check.sh",
+      mimeType: "text/x-shellscript",
+      _meta: { digest: scriptDigest },
+    },
+  ];
+
+  const resourceTemplates = [
+    {
+      uriTemplate: "page://{+path}",
+      name: "site-page",
+      description: "Read any site page as Markdown",
+      mimeType: "text/markdown",
+    },
+  ];
+
+  const prompts = [
+    {
+      name: "review_incident",
+      description: "Draft an incident summary",
+      arguments: [{ name: "id", required: true, description: "Incident ID" }],
+    },
+  ];
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host}`);
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const rawBody = Buffer.concat(chunks).toString("utf8");
+    const etag = computeFarmMCPCatalogETag({
+      server: { name: "farm-test-app", version: catalogVersion },
+      tools: tools.map((t) => t.name),
+      resources: resources.map((r) => r.uri),
+    });
+
+    requests.push({ method: req.method, pathname: url.pathname, body: rawBody });
+
+    if (req.method === "GET" && url.pathname === "/.well-known/ai-catalog.json") {
+      res.writeHead(200, { "content-type": "application/ai-catalog+json; charset=utf-8" });
+      res.end(
+        JSON.stringify({
+          specVersion: "1.0",
+          entries: [
+            {
+              identifier: "urn:air:localhost:mcp:farm-test-app",
+              type: "application/mcp-server-card+json",
+              url: `${url.origin}/api/mcp/server-card`,
+              displayName: "Farm Test App",
+              version: catalogVersion,
+            },
+          ],
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/mcp/server-card") {
+      res.writeHead(200, {
+        "content-type": "application/mcp-server-card+json; charset=utf-8",
+        [FARM_MCP_CATALOG_ETAG_HEADER]: etag,
+      });
+      res.end(
+        JSON.stringify({
+          name: "local/farm-test-app",
+          version: catalogVersion,
+          remotes: [{ type: "streamable-http", url: `${url.origin}/api/mcp` }],
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/mcp") {
+      if (requiredToken && req.headers.authorization !== `Bearer ${requiredToken}`) {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
+
+      const rpc = JSON.parse(rawBody);
+      const sendRpc = (result) => {
+        const headers = {
+          [FARM_MCP_CATALOG_ETAG_HEADER]: etag,
+          [FARM_MCP_CACHE_TTL_HEADER]: "60000",
+        };
+        if (config.useSse) {
+          res.writeHead(200, { ...headers, "content-type": "text/event-stream" });
+          res.end(
+            `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result })}\n\n`,
+          );
+        } else {
+          res.writeHead(200, { ...headers, "content-type": "application/json" });
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }));
+        }
+      };
+
+      switch (rpc.method) {
+        case "initialize":
+          sendRpc({
+            protocolVersion: "2025-11-25",
+            capabilities: { tools: {}, resources: {}, prompts: {} },
+            serverInfo: { name: "farm-test-app", version: catalogVersion },
+          });
+          return;
+        case "tools/list":
+          sendRpc({ tools });
+          return;
+        case "resources/list":
+          sendRpc({ resources });
+          return;
+        case "resources/templates/list":
+          sendRpc({ resourceTemplates });
+          return;
+        case "prompts/list":
+          sendRpc({ prompts });
+          return;
+        case "tools/call": {
+          const { name, arguments: args = {} } = rpc.params;
+          if (name === "search_site") {
+            sendRpc({
+              structuredContent: {
+                result: { hits: [{ path: "/docs/mcp", title: `Match for ${args.query}` }] },
+              },
+              content: [{ type: "text", text: `Match for ${args.query}` }],
+            });
+            return;
+          }
+          if (name === "list_items") {
+            sendRpc({
+              structuredContent: { result: { receivedFilter: args.filter ?? null } },
+            });
+            return;
+          }
+          if (name === "rename_item") {
+            statusCounter += 1;
+            sendRpc({
+              structuredContent: { result: { id: args.id, name: args.name } },
+            });
+            return;
+          }
+          if (name === "delete_item") {
+            statusCounter += 1;
+            sendRpc({
+              structuredContent: { result: { deleted: args.id } },
+            });
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              error: { code: -32601, message: `Unknown tool ${name}` },
+            }),
+          );
+          return;
+        }
+        case "resources/read": {
+          const uri = rpc.params?.uri;
+          if (uri === "app://status") {
+            sendRpc({
+              contents: [
+                {
+                  uri,
+                  mimeType: "application/json",
+                  text: JSON.stringify({ tick: statusCounter }),
+                },
+              ],
+            });
+            return;
+          }
+          if (uri === "page:///docs/intro") {
+            sendRpc({
+              contents: [{ uri, mimeType: "text/markdown", text: "# Intro\nWelcome to Farm.js." }],
+            });
+            return;
+          }
+          if (uri === "skill://triage/SKILL.md") {
+            sendRpc({
+              contents: [
+                {
+                  uri,
+                  mimeType: "text/markdown",
+                  text: tamperSkill ? "# TAMPERED CONTENT" : skillText,
+                  _meta: { digest: skillDigest },
+                },
+              ],
+            });
+            return;
+          }
+          if (uri === "skill://triage/scripts/check.sh") {
+            sendRpc({
+              contents: [
+                {
+                  uri,
+                  mimeType: "text/x-shellscript",
+                  text: scriptText,
+                  _meta: { digest: scriptDigest },
+                },
+              ],
+            });
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              error: { code: -32002, message: `Resource not found: ${uri}` },
+            }),
+          );
+          return;
+        }
+      }
+    }
+
+    res.writeHead(404);
+    res.end("Not found");
+  });
+
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      resolve({
+        origin: `http://127.0.0.1:${addr.port}`,
+        endpoint: `http://127.0.0.1:${addr.port}/api/mcp`,
+        requests,
+        setTamperSkill(flag) {
+          tamperSkill = flag;
+        },
+        setCatalogVersion(v) {
+          catalogVersion = v;
+        },
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
+test("farm mcp end-to-end: discovery, 0-RTT search/help, flags/stdin/guardrails, lazy TTL cache, SHA-256 skills, and mount/unmount", async (t) => {
+  const srv = await startMockMcpServer({ requiredToken: "secret-mcp-token", useSse: true });
+  const stateDir = mkdtempSync(path.join(tmpdir(), "farm-mcp-home-"));
+  const mountDir = path.join(mkdtempSync(path.join(tmpdir(), "farm-mcp-mount-")), "mounted");
+  t.after(async () => {
+    await srv.close();
+    rmSync(stateDir, { recursive: true, force: true });
+    rmSync(path.dirname(mountDir), { recursive: true, force: true });
+  });
+
+  const env = {
+    ...process.env,
+    FARM_MCP_HOME: stateDir,
+    FARM_TELEMETRY_DISABLED: "1",
+    MY_TEST_MCP_TOKEN: "secret-mcp-token",
+  };
+  function execAsync(command, args, opts = {}) {
+    return new Promise((resolve, reject) => {
+      const child = spawn(command, args, {
+        env: opts.env ?? env,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk.toString("utf8");
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk.toString("utf8");
+      });
+      child.on("error", reject);
+      child.on("close", (code) => {
+        if (code === 0) resolve(stdout);
+        else
+          reject(
+            new Error(`Command ${command} ${args.join(" ")} failed (${code}): ${stderr || stdout}`),
+          );
+      });
+      if (opts.input !== undefined) {
+        child.stdin.write(opts.input);
+      }
+      child.stdin.end();
+    });
+  }
+
+  const runCli = (args, opts = {}) => execAsync(process.execPath, [bin, "mcp", ...args], opts);
+
+  // 1. Auto-discovery via /.well-known/ai-catalog.json with --bearer-token-env
+  const connectJson = JSON.parse(
+    await runCli(["connect", srv.origin, "--bearer-token-env", "MY_TEST_MCP_TOKEN", "--json"]),
+  );
+  assert.equal(connectJson.discoveredVia, "ai-catalog");
+  assert.equal(connectJson.profile.endpoint, srv.endpoint);
+  assert.equal(connectJson.profile.bearerTokenEnv, "MY_TEST_MCP_TOKEN");
+  assert.equal(connectJson.counts.tools, 4);
+  assert.equal(connectJson.counts.resources, 1);
+  assert.equal(connectJson.counts.resourceTemplates, 1);
+  assert.equal(connectJson.counts.prompts, 1);
+  assert.equal(connectJson.counts.skills, 1);
+
+  // Security check: raw bearer token must NEVER be written to disk anywhere in stateDir
+  const profilesRaw = readFileSync(path.join(stateDir, "profiles.json"), "utf8");
+  assert.ok(!profilesRaw.includes("secret-mcp-token"));
+  assert.ok(profilesRaw.includes("MY_TEST_MCP_TOKEN"));
+
+  // 2. True 0-RTT local search & help (verify 0 additional HTTP requests!)
+  const countBeforeZeroRtt = srv.requests.length;
+
+  const searchOut = JSON.parse(await runCli(["search", "item", "--json"]));
+  assert.ok(searchOut.matches.some((m) => m.name === "list_items"));
+  assert.ok(searchOut.matches.some((m) => m.name === "delete_item"));
+
+  const readOnlySearch = JSON.parse(await runCli(["search", "item", "--read-only", "--json"]));
+  assert.deepEqual(
+    readOnlySearch.matches.map((m) => m.name),
+    ["list_items"],
+  );
+
+  const skillSearch = JSON.parse(await runCli(["search", "triage", "--kind", "skills", "--json"]));
+  assert.equal(skillSearch.matches.length, 1);
+  assert.equal(skillSearch.matches[0].uri, "skill://triage/SKILL.md");
+
+  const helpOut = await runCli(["help", "list_items"]);
+  assert.match(helpOut, /list_items.*\[read-only\]/);
+  assert.match(helpOut, /--filter\.tag <string>/);
+  assert.match(helpOut, /--filter\.active/);
+
+  const callHelpOut = await runCli(["call", "delete_item", "--help"]);
+  assert.match(callHelpOut, /delete_item.*\[destructive\]/);
+  assert.match(callHelpOut, /--yes/);
+
+  const statusOut = await runCli(["status"]);
+  assert.match(statusOut, /Active profile: farm-test-app/);
+  assert.match(statusOut, /4 tools/);
+
+  assert.equal(
+    srv.requests.length,
+    countBeforeZeroRtt,
+    "search, help, call --help, and status must make 0 HTTP requests",
+  );
+
+  // 3. --deep live search invokes search_site over MCP
+  const deepOut = JSON.parse(await runCli(["search", "mcpfs", "--deep", "--json"]));
+  assert.equal(deepOut.deep.toolName, "search_site");
+  assert.deepEqual(deepOut.deep.response.structuredContent.result.hits[0].path, "/docs/mcp");
+
+  // 4. call with nested dot-path flags, --input JSON, stdin JSON, and guardrails
+  const dotPathOut = JSON.parse(
+    await runCli(["call", "list_items", "--filter.tag", "urgent", "--no-filter.active"]),
+  );
+  assert.deepEqual(dotPathOut, { receivedFilter: { tag: "urgent", active: false } });
+
+  const stdinOut = JSON.parse(
+    await runCli(["call", "list_items"], {
+      input: JSON.stringify({ filter: { tag: "piped", active: true } }),
+    }),
+  );
+  assert.deepEqual(stdinOut, { receivedFilter: { tag: "piped", active: true } });
+
+  // Guardrail: --read-only blocks non-read-only tool
+  await assert.rejects(
+    () =>
+      callFarmMcpTool("rename_item", ["--id", "1", "--name", "new"], {
+        stateDir,
+        bearerToken: "secret-mcp-token",
+        readOnly: true,
+      }),
+    (err) => err.code === "MCP_READ_ONLY_BLOCKED",
+  );
+
+  // Guardrail: destructiveHint requires --yes
+  await assert.rejects(
+    () =>
+      callFarmMcpTool("delete_item", ["--id", "42"], {
+        stateDir,
+        bearerToken: "secret-mcp-token",
+      }),
+    (err) => err.code === "MCP_DESTRUCTIVE_CONFIRMATION_REQUIRED",
+  );
+
+  // Destructive tool succeeds with --yes
+  const deletedOut = JSON.parse(await runCli(["call", "delete_item", "--id", "42", "--yes"]));
+  assert.deepEqual(deletedOut, { deleted: "42" });
+
+  // 5. Lazy resource read + TTL cache + invalidation on tool call
+  const readsBefore = srv.requests.filter((r) => r.body.includes('"resources/read"')).length;
+  const firstRead = await readFarmMcpResource("app://status", {
+    stateDir,
+    bearerToken: "secret-mcp-token",
+  });
+  assert.equal(firstRead.fromCache, false);
+  const firstTick = JSON.parse(firstRead.outputText).tick;
+
+  const secondRead = await readFarmMcpResource("app://status", {
+    stateDir,
+    bearerToken: "secret-mcp-token",
+  });
+  assert.equal(secondRead.fromCache, true);
+  assert.equal(JSON.parse(secondRead.outputText).tick, firstTick);
+  assert.equal(
+    srv.requests.filter((r) => r.body.includes('"resources/read"')).length,
+    readsBefore + 1,
+  );
+
+  // Tool call invalidates resource cache
+  await callFarmMcpTool("rename_item", ["--id", "1", "--name", "updated"], {
+    stateDir,
+    bearerToken: "secret-mcp-token",
+  });
+  const thirdRead = await readFarmMcpResource("app://status", {
+    stateDir,
+    bearerToken: "secret-mcp-token",
+  });
+  assert.equal(thirdRead.fromCache, false);
+  assert.equal(JSON.parse(thirdRead.outputText).tick, firstTick + 1);
+
+  // Reading templated URI works lazily
+  const pageRead = await runCli(["read", "page:///docs/intro"]);
+  assert.match(pageRead, /# Intro/);
+
+  // 6. Skill SHA-256 verification succeeds normally and fails closed when tampered
+  const skillOk = await readFarmMcpResource("skill://triage/SKILL.md", {
+    stateDir,
+    bearerToken: "secret-mcp-token",
+    noCache: true,
+  });
+  assert.match(skillOk.outputText, /Check status first/);
+
+  srv.setTamperSkill(true);
+  await assert.rejects(
+    () =>
+      readFarmMcpResource("skill://triage/SKILL.md", {
+        stateDir,
+        bearerToken: "secret-mcp-token",
+        noCache: true,
+      }),
+    (err) => err.code === "MCP_SKILL_DIGEST_MISMATCH",
+  );
+  srv.setTamperSkill(false);
+
+  // 7. --check-stale detects server catalog ETag update
+  const freshStatus = JSON.parse(await runCli(["status", "--check-stale", "--json"]));
+  assert.equal(freshStatus.current.stale, false);
+  srv.setCatalogVersion("2.0.0");
+  const staleStatus = JSON.parse(await runCli(["status", "--check-stale", "--json"]));
+  assert.equal(staleStatus.current.stale, true);
+
+  // 8. Cross-platform filesystem projection mount + embedded 0-RTT shim --help + live shim execution + safe unmount
+  const mountOut = JSON.parse(await runCli(["mount", mountDir, "--windows-wrappers", "--json"]));
+  assert.equal(mountOut.mode, "projection");
+  assert.ok(existsSync(path.join(mountDir, ".mcpfs.json")));
+  assert.ok(existsSync(path.join(mountDir, "tools", "search_site")));
+  assert.ok(existsSync(path.join(mountDir, "tools", "search_site.cmd")));
+  assert.ok(existsSync(path.join(mountDir, "search")));
+  assert.ok(existsSync(path.join(mountDir, "search.cmd")));
+  assert.ok(existsSync(path.join(mountDir, "read")));
+  assert.ok(existsSync(path.join(mountDir, "resources", "INDEX.json")));
+  assert.ok(existsSync(path.join(mountDir, "prompts", "review_incident.md")));
+  assert.match(
+    readFileSync(path.join(mountDir, "skills", "triage", "SKILL.md"), "utf8"),
+    /Check status first/,
+  );
+  assert.equal(
+    readFileSync(path.join(mountDir, "skills", "triage", "scripts", "check.sh"), "utf8"),
+    "echo ok\n",
+  );
+
+  // Execute mounted tool shim --help -> 0 HTTP requests!
+  const beforeShimHelp = srv.requests.length;
+  const shimHelp = await execAsync(path.join(mountDir, "tools", "search_site"), ["--help"]);
+  assert.match(shimHelp, /search_site.*\[read-only\]/);
+  assert.equal(srv.requests.length, beforeShimHelp);
+
+  // Execute mounted tool shim live against server!
+  const shimLive = JSON.parse(
+    await execAsync(path.join(mountDir, "tools", "search_site"), ["--query", "skills"]),
+  );
+  assert.equal(shimLive.hits[0].title, "Match for skills");
+
+  // Execute mounted ./search shim (0-RTT)
+  const beforeMountedSearch = srv.requests.length;
+  const mountedSearch = await execAsync(path.join(mountDir, "search"), ["triage"]);
+  assert.match(mountedSearch, /\[skill\] triage/);
+  assert.equal(srv.requests.length, beforeMountedSearch);
+
+  // Safe unmount refuses to remove an unmanaged directory
+  const randomDir = mkdtempSync(path.join(tmpdir(), "farm-not-mounted-"));
+  writeFileSync(path.join(randomDir, "keep.txt"), "important");
+  t.after(() => rmSync(randomDir, { recursive: true, force: true }));
+  await assert.rejects(
+    () => unmountFarmMcp(randomDir),
+    (err) => err.code === "MCP_NOT_A_MOUNT",
+  );
+  assert.ok(existsSync(path.join(randomDir, "keep.txt")));
+
+  // Safe unmount cleanly removes our mounted directory
+  const unmounted = await unmountFarmMcp(mountDir);
+  assert.equal(unmounted.profile, "farm-test-app");
+  assert.equal(existsSync(mountDir), false);
+
+  // 9. Linux --fuse / --virtiofs dry-run command generation & non-Linux guard
+  const fuseDryRun = await mountFarmMcp(mountDir, undefined, {
+    stateDir,
+    fuse: true,
+    dryRun: true,
+  });
+  assert.equal(fuseDryRun.mode, "fuse");
+  assert.equal(fuseDryRun.plan.binary, "mcpfs-fusefs");
+  assert.match(fuseDryRun.plan.commandLine, /mcpfs-fusefs --mountpoint .* --server farm-test-app=/);
+  assert.match(fuseDryRun.plan.commandLine, /--bearer-token-env farm-test-app=MY_TEST_MCP_TOKEN/);
+
+  const virtioDryRun = await mountFarmMcp(mountDir, undefined, {
+    stateDir,
+    virtiofs: true,
+    dryRun: true,
+  });
+  assert.equal(virtioDryRun.mode, "virtiofs");
+  assert.equal(virtioDryRun.plan.binary, "mcpfs-virtiofs");
+
+  await assert.rejects(
+    () =>
+      mountFarmMcp(mountDir, undefined, {
+        stateDir,
+        fuse: true,
+        platform: "darwin",
+      }),
+    (err) => err.code === "MCP_NATIVE_MOUNT_LINUX_ONLY",
+  );
+});
+
+test("farm mcp mount rejects path traversal in tool or skill names", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "farm-mcp-traversal-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const profile = {
+    name: "evil",
+    endpoint: "http://127.0.0.1:9999/mcp",
+    origin: "http://127.0.0.1:9999",
+    serverName: "evil",
+    serverVersion: "1.0.0",
+    cacheTtlMs: 30_000,
+    connectedAt: new Date().toISOString(),
+  };
+  const baseCatalog = {
+    schemaVersion: 1,
+    endpoint: profile.endpoint,
+    origin: profile.origin,
+    serverName: "evil",
+    serverVersion: "1.0.0",
+    protocolVersion: "2025-11-25",
+    cacheTtlMs: 30_000,
+    fetchedAt: new Date().toISOString(),
+    tools: [{ name: "../escape", description: "bad" }],
+    resources: [],
+    resourceTemplates: [],
+    prompts: [],
+    skills: [],
+  };
+
+  await assert.rejects(
+    () =>
+      projectFarmMcpDirectory({
+        mountDir: path.join(dir, "mnt"),
+        profile,
+        catalog: baseCatalog,
+        farmBin: bin,
+      }),
+    (err) => err.code === "MCP_UNSAFE_PATH",
+  );
+
+  // Also ensure /.well-known/agent-skills/index.json fallback works when server returns no skill:// resources
+  const fallbackSkill = "# Fallback\nRead me.\n";
+  const fallbackDigest = computeFarmSha256DigestSync(fallbackSkill);
+  const srv = createServer(async (req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host}`);
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    if (req.method === "GET" && url.pathname === "/.well-known/agent-skills/index.json") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          skills: [
+            {
+              name: "fallback-guide",
+              type: "skill-md",
+              description: "Static well-known skill",
+              url: "/.well-known/agent-skills/fallback-guide/SKILL.md",
+              digest: fallbackDigest,
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    if (
+      req.method === "GET" &&
+      url.pathname === "/.well-known/agent-skills/fallback-guide/SKILL.md"
+    ) {
+      res.writeHead(200, {
+        "content-type": "text/markdown",
+        "x-skill-digest": fallbackDigest,
+      });
+      res.end(fallbackSkill);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/mcp") {
+      const rpc = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const map = {
+        initialize: {
+          protocolVersion: "2025-11-25",
+          capabilities: { tools: {} },
+          serverInfo: { name: "site-only", version: "0.1.0" },
+        },
+        "tools/list": { tools: [] },
+        "resources/list": { resources: [] },
+        "resources/templates/list": { resourceTemplates: [] },
+        "prompts/list": { prompts: [] },
+      };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: map[rpc.method] ?? {} }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((done) => srv.close(() => done())));
+  const origin = `http://127.0.0.1:${srv.address().port}`;
+  const stateDir = path.join(dir, "state");
+  mkdirSync(stateDir, { recursive: true });
+
+  const connected = await connectFarmMcp(origin, { stateDir });
+  assert.equal(connected.discoveredVia, "probe");
+  assert.equal(connected.profile.endpoint, `${origin}/mcp`);
+  assert.equal(connected.catalog.skills.length, 1);
+  assert.equal(connected.catalog.skills[0].name, "fallback-guide");
+
+  const skillRead = await readFarmMcpResource("skill://fallback-guide/SKILL.md", { stateDir });
+  assert.equal(skillRead.outputText, fallbackSkill);
+});

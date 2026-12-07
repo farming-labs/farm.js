@@ -58,7 +58,9 @@ function parsePortOption(value) {
 
 // Expected platform failures (missing config or shell package) carry their own fix; skip the stack.
 function formatCommandError(error) {
-  return error?.name === "FarmDesktopError" || error?.name === "FarmMobileError"
+  return error?.name === "FarmDesktopError" ||
+    error?.name === "FarmMobileError" ||
+    error?.name === "FarmMcpError"
     ? error.message
     : error;
 }
@@ -1063,6 +1065,294 @@ program
       const code = error?.name === "FarmDeployError" ? ` [${error.code}]` : "";
       const message = error instanceof Error ? error.message : String(error);
       console.error(`Failed to deploy${code}: ${message}`);
+      process.exitCode = 1;
+    }
+  });
+
+async function readPipedStdin() {
+  if (process.stdin.isTTY) return undefined;
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  return text.trim().length > 0 ? text : undefined;
+}
+
+const mcpCommand = program
+  .command("mcp")
+  .description("Connect, search, call, read, and mount Farm.js & standard MCP servers");
+
+mcpCommand
+  .command("connect [target]")
+  .description("Discover an MCP server, cache its catalog locally, and set it as active")
+  .option("--profile <name>", "Save connection under a custom profile name")
+  .option("--server <name>", "Select a specific server from /.well-known/ai-catalog.json")
+  .option(
+    "--bearer-token-env <envVar>",
+    "Environment variable holding the Bearer token (never persisted to disk)",
+  )
+  .option("--json", "Print connection details as JSON")
+  .action(async (target, options) => {
+    try {
+      const { connectFarmMcp } = require("../dist/mcp.js");
+      const result = await connectFarmMcp(target, {
+        profile: options.profile,
+        server: options.server,
+        bearerTokenEnv: options.bearerTokenEnv,
+      });
+      if (options.json) {
+        console.log(
+          JSON.stringify(
+            {
+              profile: result.profile,
+              discoveredVia: result.discoveredVia,
+              counts: {
+                tools: result.catalog.tools.length,
+                resources: result.catalog.resources.length,
+                resourceTemplates: result.catalog.resourceTemplates.length,
+                prompts: result.catalog.prompts.length,
+                skills: result.catalog.skills.length,
+              },
+            },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+      console.log(
+        `Connected "${result.profile.name}" -> ${result.profile.endpoint} (${result.discoveredVia})`,
+      );
+      console.log(
+        `Catalog cached: ${result.catalog.tools.length} tools, ${result.catalog.resources.length} resources, ${result.catalog.resourceTemplates.length} templates, ${result.catalog.prompts.length} prompts, ${result.catalog.skills.length} skills`,
+      );
+      if (result.profile.catalogEtag) {
+        console.log(`Catalog ETag: ${result.profile.catalogEtag}`);
+      }
+      console.log(`Resource cache TTL: ${result.profile.cacheTtlMs}ms`);
+    } catch (error) {
+      console.error("Failed to connect to MCP server:", formatCommandError(error));
+      process.exitCode = 1;
+    }
+  });
+
+mcpCommand
+  .command("status")
+  .description("Show active MCP profile, cached catalog counts, and ETag status")
+  .option("--profile <name>", "Inspect a specific saved profile")
+  .option("--check-stale", "Contact the server to check whether the cached catalog ETag changed")
+  .option("--bearer-token-env <envVar>", "Environment variable holding the Bearer token")
+  .option("--json", "Print status as JSON")
+  .action(async (options) => {
+    try {
+      const { getFarmMcpStatus } = require("../dist/mcp.js");
+      const status = await getFarmMcpStatus({
+        profile: options.profile,
+        checkStale: Boolean(options.checkStale),
+        bearerTokenEnv: options.bearerTokenEnv,
+      });
+      if (options.json) {
+        console.log(JSON.stringify(status, null, 2));
+        return;
+      }
+      if (!status.current) {
+        console.log("No active MCP connection. Run `farm mcp connect [url]` to connect.");
+        return;
+      }
+      const { profile } = status.current;
+      console.log(`Active profile: ${profile.name}`);
+      console.log(`Endpoint: ${profile.endpoint}`);
+      console.log(`Server: ${profile.serverName} v${profile.serverVersion}`);
+      console.log(
+        `Cached: ${status.current.toolsCount} tools, ${status.current.resourcesCount} resources, ${status.current.resourceTemplatesCount} templates, ${status.current.promptsCount} prompts, ${status.current.skillsCount} skills`,
+      );
+      if (profile.catalogEtag) {
+        console.log(`Catalog ETag: ${profile.catalogEtag}`);
+      }
+      if (status.current.stale !== undefined) {
+        console.log(`Catalog status: ${status.current.stale ? "stale (re-run connect)" : "fresh"}`);
+      }
+      console.log(`Resource cache TTL: ${profile.cacheTtlMs}ms`);
+      console.log(`Fetched at: ${status.current.fetchedAt}`);
+    } catch (error) {
+      console.error("Failed to read MCP status:", formatCommandError(error));
+      process.exitCode = 1;
+    }
+  });
+
+mcpCommand
+  .command("search [query...]")
+  .description("Search tools, resources, prompts, and skills locally (0-RTT) or live (--deep)")
+  .option("--profile <name>", "Use a specific saved profile")
+  .option("--kind <kind>", "Filter by kind: all, tools, resources, prompts, skills", "all")
+  .option("--read-only", "Only return read-only tools")
+  .option("--limit <n>", "Maximum number of matches to return")
+  .option("--deep", "Also run the server's live search tool against the query")
+  .option("--bearer-token-env <envVar>", "Environment variable holding the Bearer token")
+  .option("--json", "Print search results as JSON")
+  .action(async (queryParts, options) => {
+    try {
+      const { formatSearchMatches, searchFarmMcp } = require("../dist/mcp.js");
+      const query = Array.isArray(queryParts) ? queryParts.join(" ") : "";
+      const limit = options.limit !== undefined ? Number.parseInt(options.limit, 10) : undefined;
+      const result = await searchFarmMcp(query, {
+        profile: options.profile,
+        kind: options.kind,
+        readOnly: Boolean(options.readOnly),
+        limit: Number.isFinite(limit) ? limit : undefined,
+        deep: Boolean(options.deep),
+        bearerTokenEnv: options.bearerTokenEnv,
+      });
+      console.log(formatSearchMatches(result, Boolean(options.json)));
+    } catch (error) {
+      console.error("Failed to search MCP catalog:", formatCommandError(error));
+      process.exitCode = 1;
+    }
+  });
+
+mcpCommand
+  .command("help <tool>")
+  .description("Show 0-RTT local usage and parameter flags for an MCP tool")
+  .option("--profile <name>", "Use a specific saved profile")
+  .option("--json", "Print tool schema and generated flags as JSON")
+  .action(async (tool, options) => {
+    try {
+      const { helpFarmMcpTool } = require("../dist/mcp.js");
+      const result = await helpFarmMcpTool(tool, {
+        profile: options.profile,
+        json: Boolean(options.json),
+      });
+      console.log(result.text);
+    } catch (error) {
+      console.error("Failed to show MCP tool help:", formatCommandError(error));
+      process.exitCode = 1;
+    }
+  });
+
+mcpCommand
+  .command("call <tool> [args...]")
+  .description("Invoke an MCP tool with --flags, --input JSON, or piped stdin")
+  .option("--profile <name>", "Use a specific saved profile")
+  .option("--input <json>", "Pass full JSON arguments object")
+  .option("--read-only", "Refuse to call tools not marked readOnlyHint")
+  .option("-y, --yes", "Confirm calling tools marked destructiveHint")
+  .option("--bearer-token-env <envVar>", "Environment variable holding the Bearer token")
+  .option("--json", "Print raw MCP tool response as JSON")
+  .allowUnknownOption(true)
+  .helpOption(false)
+  .action(async (tool, extraArgs, options) => {
+    try {
+      const { callFarmMcpTool } = require("../dist/mcp.js");
+      const forwarded = Array.isArray(extraArgs) ? [...extraArgs] : [];
+      if (options.input !== undefined) {
+        forwarded.unshift("--input", options.input);
+      }
+      const wantsHelp = forwarded.includes("--help") || forwarded.includes("-h");
+      const stdinJson = wantsHelp ? undefined : await readPipedStdin();
+      const result = await callFarmMcpTool(tool, forwarded, {
+        profile: options.profile,
+        readOnly: Boolean(options.readOnly),
+        yes: Boolean(options.yes),
+        json: Boolean(options.json),
+        bearerTokenEnv: options.bearerTokenEnv,
+        stdinJson,
+      });
+      if (result.mode === "help") {
+        console.log(result.helpText);
+        return;
+      }
+      if (result.outputText) {
+        console.log(result.outputText);
+      }
+      if (result.response?.isError) {
+        process.exitCode = 1;
+      }
+    } catch (error) {
+      console.error("Failed to call MCP tool:", formatCommandError(error));
+      process.exitCode = 1;
+    }
+  });
+
+mcpCommand
+  .command("read <uri>")
+  .description("Lazily read an MCP resource or skill:// URI with local TTL caching")
+  .option("--profile <name>", "Use a specific saved profile")
+  .option("--no-cache", "Bypass the local TTL cache and fetch live")
+  .option("--bearer-token-env <envVar>", "Environment variable holding the Bearer token")
+  .option("--json", "Print raw MCP resource contents as JSON")
+  .action(async (uri, options) => {
+    try {
+      const { readFarmMcpResource } = require("../dist/mcp.js");
+      const result = await readFarmMcpResource(uri, {
+        profile: options.profile,
+        noCache: options.cache === false,
+        bearerTokenEnv: options.bearerTokenEnv,
+        json: Boolean(options.json),
+      });
+      console.log(result.outputText);
+    } catch (error) {
+      console.error("Failed to read MCP resource:", formatCommandError(error));
+      process.exitCode = 1;
+    }
+  });
+
+mcpCommand
+  .command("mount <targetOrDir> [dir]")
+  .description("Project an MCP server into a Unix-native directory (or hand off to mcpfs on Linux)")
+  .option("--profile <name>", "Save or select a specific profile name")
+  .option("--server <name>", "Select a specific server from /.well-known/ai-catalog.json")
+  .option("--bearer-token-env <envVar>", "Environment variable holding the Bearer token")
+  .option("--fuse", "Hand off to Linux mcpfs-fusefs instead of cross-platform projection")
+  .option("--virtiofs", "Hand off to Linux mcpfs-virtiofs instead of cross-platform projection")
+  .option("--dry-run", "With --fuse or --virtiofs, print the command without executing it")
+  .option("--windows-wrappers", "Also emit .cmd wrapper scripts on non-Windows platforms")
+  .option("--json", "Print mount metadata as JSON")
+  .action(async (targetOrDir, dir, options) => {
+    try {
+      const { mountFarmMcp } = require("../dist/mcp.js");
+      const result = await mountFarmMcp(targetOrDir, dir, {
+        profile: options.profile,
+        server: options.server,
+        bearerTokenEnv: options.bearerTokenEnv,
+        fuse: Boolean(options.fuse),
+        virtiofs: Boolean(options.virtiofs),
+        dryRun: Boolean(options.dryRun),
+        windowsWrappers: options.windowsWrappers ? true : undefined,
+        farmBin: __filename,
+      });
+      if (options.json) {
+        console.log(JSON.stringify(result, null, 2));
+        return;
+      }
+      if (result.mode === "fuse" || result.mode === "virtiofs") {
+        if (result.dryRun) {
+          console.log(result.plan.commandLine);
+        } else {
+          console.log(`Mounted "${result.profile.name}" via ${result.plan.binary}`);
+        }
+        return;
+      }
+      console.log(`Mounted "${result.profile.name}" at ${result.mountDir}`);
+      console.log(
+        `Projected ${result.tools.length} tools, ${result.resourcesCount} resources (${result.resourceTemplatesCount} templates), ${result.skills.length} skills, ${result.prompts.length} prompts`,
+      );
+    } catch (error) {
+      console.error("Failed to mount MCP server:", formatCommandError(error));
+      process.exitCode = 1;
+    }
+  });
+
+mcpCommand
+  .command("unmount <dir>")
+  .description("Safely remove a directory previously created by `farm mcp mount`")
+  .action(async (dir) => {
+    try {
+      const { unmountFarmMcp } = require("../dist/mcp.js");
+      const result = await unmountFarmMcp(dir);
+      console.log(`Unmounted "${result.profile}" from ${result.mountDir}`);
+    } catch (error) {
+      console.error("Failed to unmount MCP directory:", formatCommandError(error));
       process.exitCode = 1;
     }
   });

@@ -26,5 +26,7 @@ test("agents discover installed commands and options without loading the app", (
   assert.equal(find("agent check").arguments[0].required, false);
   assert.equal(find("dev").options.find((option) => option.short === "-H").value, "optional");
   assert.equal(find("dev").options.find((option) => option.short === "-p").value, "required");
+  assert.ok(find("mcp connect").options.some((option) => option.long === "--bearer-token-env"));
+  assert.ok(find("mcp mount").options.some((option) => option.long === "--fuse"));
   assert.match(run(), /farm schema migrate/);
 });
