@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -757,4 +766,90 @@ test("farm mcp mount rejects path traversal in tool or skill names", async (t) =
 
   const skillRead = await readFarmMcpResource("skill://fallback-guide/SKILL.md", { stateDir });
   assert.equal(skillRead.outputText, fallbackSkill);
+});
+
+function localMountFixture(dir) {
+  const profile = {
+    name: "local",
+    endpoint: "http://127.0.0.1:9/mcp",
+    origin: "http://127.0.0.1:9",
+    serverName: "local",
+    serverVersion: "1.0.0",
+    cacheTtlMs: 30_000,
+    connectedAt: new Date().toISOString(),
+  };
+  return {
+    profile,
+    farmBin: bin,
+    stateDir: path.join(dir, "state"),
+    windowsWrappers: false,
+    catalog: {
+      schemaVersion: 1,
+      endpoint: profile.endpoint,
+      origin: profile.origin,
+      serverName: "local",
+      serverVersion: "1.0.0",
+      protocolVersion: "2025-11-25",
+      cacheTtlMs: 30_000,
+      fetchedAt: new Date().toISOString(),
+      tools: [{ name: "lookup", description: "Look something up." }],
+      resources: [],
+      resourceTemplates: [],
+      prompts: [],
+      skills: [],
+    },
+  };
+}
+
+test("farm mcp mount refuses a non-empty directory it did not create", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "farm-mcp-project-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const project = path.join(dir, "my-project");
+  mkdirSync(path.join(project, "src"), { recursive: true });
+  writeFileSync(path.join(project, "README.md"), "# My project\n");
+  writeFileSync(path.join(project, "src", "work.ts"), "export const work = 1;\n");
+
+  await assert.rejects(
+    () => projectFarmMcpDirectory({ ...localMountFixture(dir), mountDir: project }),
+    (err) => err.code === "MCP_MOUNT_DIR_NOT_EMPTY",
+  );
+  assert.equal(readFileSync(path.join(project, "README.md"), "utf8"), "# My project\n");
+  assert.deepEqual(readdirSync(project).sort(), ["README.md", "src"]);
+});
+
+test("farm mcp unmount removes what mount wrote and keeps files added next to it", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "farm-mcp-unmount-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const mountDir = path.join(dir, "mnt");
+  await projectFarmMcpDirectory({ ...localMountFixture(dir), mountDir });
+  writeFileSync(path.join(mountDir, "notes.md"), "mine\n");
+
+  await unmountFarmMcp(mountDir);
+  assert.deepEqual(readdirSync(mountDir), ["notes.md"]);
+
+  rmSync(path.join(mountDir, "notes.md"));
+  await projectFarmMcpDirectory({ ...localMountFixture(dir), mountDir });
+  await unmountFarmMcp(mountDir);
+  assert.equal(existsSync(mountDir), false);
+});
+
+test("farm mcp mount refuses to write through a symlink inside the mount directory", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "farm-mcp-symlink-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const mountDir = path.join(dir, "mnt");
+  const outside = path.join(dir, "outside");
+  mkdirSync(outside);
+  await projectFarmMcpDirectory({ ...localMountFixture(dir), mountDir });
+  rmSync(path.join(mountDir, "tools"), { recursive: true });
+  symlinkSync(
+    outside,
+    path.join(mountDir, "tools"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+
+  await assert.rejects(
+    () => projectFarmMcpDirectory({ ...localMountFixture(dir), mountDir }),
+    (err) => err.code === "MCP_UNSAFE_PATH",
+  );
+  assert.deepEqual(readdirSync(outside), []);
 });
