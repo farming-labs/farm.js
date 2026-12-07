@@ -5,6 +5,7 @@ const LAZY_FARM_DEV_SERVER = Symbol.for("farm.lazyDevModuleServer");
 interface LazyFarmDevServerState {
   load(): Promise<ViteDevServer>;
   getLoaded(): ViteDevServer | undefined;
+  close(): Promise<void>;
 }
 
 /** @internal The environment registry is owned and closed by Vite. */
@@ -27,9 +28,11 @@ export function createLazyFarmDevModuleServer(
 ): ViteDevServer {
   let loaded: ViteDevServer | undefined;
   let pending: Promise<ViteDevServer> | undefined;
+  let closed = false;
 
   const state: LazyFarmDevServerState = {
     load() {
+      if (closed) return Promise.reject(new Error("The project module server is closed."));
       if (loaded) return Promise.resolve(loaded);
       pending ??= factory()
         .then((server) => {
@@ -44,6 +47,13 @@ export function createLazyFarmDevModuleServer(
     },
     getLoaded() {
       return loaded;
+    },
+    async close() {
+      closed = true;
+      // A server still booting (a failed build's route manifest was loading a module) is closed
+      // once it is up; otherwise nothing would close it.
+      const server = loaded ?? (await pending?.catch(() => undefined));
+      await server?.close();
     },
   };
 
@@ -61,6 +71,19 @@ export function getLoadedFarmDevModuleServer(
   if (!server) return undefined;
   const lazy = (server as FarmDevModuleServer)[LAZY_FARM_DEV_SERVER];
   return lazy ? lazy.getLoaded() : (server as ViteDevServer);
+}
+
+/**
+ * @internal Closes `server`: a lazy one's server whether it is up or still booting, and no later
+ * module evaluation boots it again.
+ */
+export async function closeFarmDevModuleServer(
+  server: FarmDevModuleServer | ViteDevServer | undefined,
+): Promise<void> {
+  if (!server) return;
+  const lazy = (server as FarmDevModuleServer)[LAZY_FARM_DEV_SERVER];
+  if (lazy) await lazy.close();
+  else await (server as ViteDevServer).close();
 }
 
 /** @internal Resolves a lazy ViteDevServer on first actual module evaluation. */

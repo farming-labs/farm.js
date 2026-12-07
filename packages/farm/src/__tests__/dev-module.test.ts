@@ -5,8 +5,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type ViteDevServer, type RunnableDevEnvironment } from "vite";
 import {
+  closeFarmDevModuleServer,
   createFarmDevModuleCheck,
+  createLazyFarmDevModuleServer,
   loadFarmDevModule,
+  resolveFarmDevModuleServer,
   invalidateFailedFarmDevModules,
   invalidateFarmDevDependents,
 } from "../dev-module";
@@ -250,5 +253,35 @@ describe("createFarmDevModuleCheck", () => {
   it("stays true for exports the runner didn't evaluate", async () => {
     const { server } = await unwatchedProject({});
     expect(createFarmDevModuleCheck(server, await import("../dev-module"))()).toBe(true);
+  });
+});
+
+describe("closeFarmDevModuleServer", () => {
+  it("closes a lazy server that is still booting, and boots it no more", async () => {
+    let finishBoot!: () => void;
+    const booted = new Promise<void>((resolve) => (finishBoot = resolve));
+    const close = vi.fn(async () => {});
+    const factory = vi.fn(async () => {
+      await booted;
+      return { environments: {}, close } as unknown as ViteDevServer;
+    });
+    const lazy = createLazyFarmDevModuleServer(factory);
+
+    // A module evaluation starts the boot, then the build ends before the server is up.
+    const loading = resolveFarmDevModuleServer(lazy);
+    const closing = closeFarmDevModuleServer(lazy);
+    finishBoot();
+    await loading;
+    await closing;
+    expect(close).toHaveBeenCalledOnce();
+
+    await expect(resolveFarmDevModuleServer(lazy)).rejects.toThrow(/closed/);
+    expect(factory).toHaveBeenCalledOnce();
+  });
+
+  it("closes a lazy server that never booted without booting it", async () => {
+    const factory = vi.fn(async () => ({ environments: {} }) as unknown as ViteDevServer);
+    await closeFarmDevModuleServer(createLazyFarmDevModuleServer(factory));
+    expect(factory).not.toHaveBeenCalled();
   });
 });
