@@ -23,7 +23,7 @@ import { getFarmRendererComponentExtensions, loadFarmRendererVitePlugins } from 
 import { loadFarmProductionVite, type FarmProductionViteRuntime } from "./production-vite";
 import { withProductionNodeEnv } from "./production-node-env";
 import { createFarmProjectModuleSsrEnvironment } from "./project-module-runner";
-import { createLazyFarmDevModuleServer, getLoadedFarmDevModuleServer } from "../dev-module";
+import { closeFarmDevModuleServer, createLazyFarmDevModuleServer } from "../dev-module";
 import {
   checkFarmBuildCacheHit,
   resolveFarmBuildCacheFile,
@@ -368,7 +368,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
     try {
       const persistPromise = persistFarmClientOnlyScanCache().catch(() => {});
       try {
-        await getLoadedFarmDevModuleServer(projectModuleServer)?.close();
+        await closeFarmDevModuleServer(projectModuleServer);
       } finally {
         await persistPromise;
       }
