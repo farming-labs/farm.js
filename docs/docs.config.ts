@@ -415,6 +415,7 @@ const sidebar = [
     children: [
       { label: "Docs Engine", slug: "docs-engine", icon: "book" },
       { label: "Markdown Mirrors", slug: "markdown", icon: "file" },
+      { label: "SEO and AI Visibility", slug: "seo", icon: "search" },
       { label: "OpenAPI Reference", slug: "openapi", icon: "braces" },
     ],
   },

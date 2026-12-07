@@ -79,6 +79,7 @@ Docs runtime, markdown mirrors, and OpenAPI.
 
 - [Docs Engine](/docs/docs-engine): Serve a @farming-labs/docs-inspired docs runtime from Farm.js config, including human pages and agent-readable API routes.
 - [Markdown Mirrors](/docs/markdown): Expose markdown versions of app pages so agents, crawlers, docs tools, and support workflows can read rendered content as text.
+- [SEO and AI Visibility](/docs/seo): Make a site readable to search engines and AI agents, then measure it with Search Console, OpenSEO, and an AI-answer tracker.
 - [OpenAPI Reference](/docs/openapi): Generate and publish API reference docs from Farm.js API route metadata, with Scalar-style presentation.
 
 ### Plugin ecosystem
