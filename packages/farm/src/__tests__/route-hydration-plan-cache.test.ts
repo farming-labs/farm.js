@@ -239,6 +239,33 @@ describe("RouteHydrationPlanDiskCache", () => {
       await fs.rm(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it("keeps the envHash when a tool cache appears in node_modules, not when a package does", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-hydration-plan-env-"));
+    try {
+      await fs.writeFile(path.join(tmpRoot, "package.json"), '{"name":"demo"}\n', "utf8");
+      const modules = path.join(tmpRoot, "node_modules");
+      await fs.mkdir(path.join(modules, "react"), { recursive: true });
+      const envHash = computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1");
+
+      // The first dev server run creates Vite's dependency cache after the caches were loaded.
+      await fs.mkdir(path.join(modules, ".vite", "deps"), { recursive: true });
+      expect(computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1")).toBe(envHash);
+
+      await fs.mkdir(path.join(modules, "lucide-react"));
+      const installed = computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1");
+      expect(installed).not.toBe(envHash);
+
+      // `npm link lucide-react`: the package directory becomes a link to a local checkout.
+      const checkout = path.join(tmpRoot, "lucide-checkout");
+      await fs.mkdir(checkout);
+      await fs.rm(path.join(modules, "lucide-react"), { recursive: true });
+      await fs.symlink(checkout, path.join(modules, "lucide-react"), "junction");
+      expect(computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1")).not.toBe(installed);
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("client-only node_modules scan disk cache", () => {
