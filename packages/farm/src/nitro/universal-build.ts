@@ -1804,7 +1804,9 @@ export async function buildUniversal(
       const markdownSource = markdownSourcePath
         ? readFileSync(markdownSourcePath, "utf8")
         : undefined;
-      if (markdownSource !== undefined) {
+      // Only when the Markdown file is the route module: a `page.md` beside a `page.tsx` renders
+      // the Markdown, but the route config, `"use ssg"` and data hooks still come from `page.tsx`.
+      if (markdownSource !== undefined && markdownSourcePath === entry.modulePath) {
         routeManager.seedRouteConfigSource(entry.modulePath, markdownSource);
       }
       pageRoutes.push({
