@@ -181,19 +181,31 @@ export function computeFarmSha256DigestSync(content: string | Uint8Array): strin
   return `sha256:${hex}`;
 }
 
-/** Computes a `sha256:<hex>` digest over UTF-8 text or raw bytes using Web Crypto. */
+/**
+ * Computes a `sha256:<hex>` digest over UTF-8 text or raw bytes using Web Crypto,
+ * falling back to {@link computeFarmSha256DigestSync} when `crypto.subtle.digest`
+ * is unavailable or rejects cross-realm ArrayBuffers (e.g. jsdom on Node 22).
+ */
 export async function computeFarmSha256Digest(content: string | Uint8Array): Promise<string> {
   const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
-  // Copy into a plain ArrayBuffer so crypto.subtle accepts any Uint8Array view.
-  const buffer = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(buffer).set(bytes);
-  const hashBuffer = await crypto.subtle.digest("SHA-256", buffer);
-  const hashBytes = new Uint8Array(hashBuffer);
-  let hex = "";
-  for (let i = 0; i < hashBytes.length; i++) {
-    hex += hashBytes[i]!.toString(16).padStart(2, "0");
+  const subtle = typeof crypto !== "undefined" ? crypto.subtle : undefined;
+  if (subtle && typeof subtle.digest === "function") {
+    try {
+      // Copy into a plain ArrayBuffer so crypto.subtle accepts any Uint8Array view.
+      const buffer = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(buffer).set(bytes);
+      const hashBuffer = await subtle.digest("SHA-256", buffer);
+      const hashBytes = new Uint8Array(hashBuffer);
+      let hex = "";
+      for (let i = 0; i < hashBytes.length; i++) {
+        hex += hashBytes[i]!.toString(16).padStart(2, "0");
+      }
+      return `sha256:${hex}`;
+    } catch {
+      // Fall back to pure-JS SHA-256 when subtle.digest rejects cross-realm buffers.
+    }
   }
-  return `sha256:${hex}`;
+  return computeFarmSha256DigestSync(bytes);
 }
 
 /** Verifies content against an expected `sha256:<hex>` digest. */
