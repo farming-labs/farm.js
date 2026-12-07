@@ -158,6 +158,87 @@ describe("RouteHydrationPlanDiskCache", () => {
       await fs.rm(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it("persists entries referencing freshly generated client references, rejects racing user edits without leaving orphaned paths, and returns verified fileStamps", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-hydration-plan-exempt-"));
+    try {
+      const oldTime = new Date(Date.now() - 60_000);
+      const pageFile = path.join(tmpRoot, "src", "app", "page.tsx");
+      const racingPageFile = path.join(tmpRoot, "src", "app", "racing", "page.tsx");
+      const generatedRef = path.join(tmpRoot, ".farm", "client-references", "ui", "Button.tsx");
+      await fs.mkdir(path.dirname(pageFile), { recursive: true });
+      await fs.mkdir(path.dirname(racingPageFile), { recursive: true });
+      await fs.mkdir(path.dirname(generatedRef), { recursive: true });
+      await fs.writeFile(path.join(tmpRoot, "package.json"), '{"name":"demo"}\n', "utf8");
+      await fs.writeFile(pageFile, "export default function Page() { return null; }\n", "utf8");
+      await fs.utimes(pageFile, oldTime, oldTime);
+
+      const plannedAt = Date.now();
+      // Both files are written during the plan; only `generatedRef` is exempt.
+      await fs.writeFile(
+        generatedRef,
+        '"use client";\nexport const Button = () => null;\n',
+        "utf8",
+      );
+      await fs.writeFile(
+        racingPageFile,
+        "export default function Racing() { return null; }\n",
+        "utf8",
+      );
+
+      const cacheFile = resolveRouteHydrationPlanCacheFile(tmpRoot, ".farm");
+      const envHash = computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-exempt");
+
+      const writer = new RouteHydrationPlanDiskCache(cacheFile);
+      writer.load(envHash);
+      writer.persistSync(
+        new Map([
+          [
+            `page:${pageFile}`,
+            {
+              plan: makePlan(),
+              files: new Set([pageFile, generatedRef]),
+              planKey: "k-gen",
+              plannedAt,
+            },
+          ],
+          [
+            `page:${racingPageFile}`,
+            {
+              plan: makePlan(),
+              files: new Set([racingPageFile]),
+              planKey: "k-race",
+              plannedAt,
+            },
+          ],
+        ]),
+        { exemptRecentFiles: new Set([generatedRef]) },
+      );
+
+      const stored = JSON.parse(await fs.readFile(cacheFile, "utf8")) as {
+        paths: Array<[string, number, number, number]>;
+        entries: Record<string, { files: number[]; directories: number[] }>;
+      };
+      expect(Object.keys(stored.entries)).toEqual([`page:${pageFile}`]);
+      // No orphaned paths from the rejected racing entry.
+      expect(stored.paths.some(([p]) => p === racingPageFile)).toBe(false);
+
+      const reader = new RouteHydrationPlanDiskCache(cacheFile);
+      reader.load(envHash);
+      const restored = reader.restore(`page:${pageFile}`, "k-gen");
+      expect(restored).toBeDefined();
+      expect(restored!.fileStamps.has(pageFile)).toBe(true);
+      expect(restored!.fileStamps.has(generatedRef)).toBe(true);
+
+      // Deleting the generated client reference invalidates the restored entry so it is recreated.
+      await fs.rm(generatedRef);
+      const afterDelete = new RouteHydrationPlanDiskCache(cacheFile);
+      afterDelete.load(envHash);
+      expect(afterDelete.restore(`page:${pageFile}`, "k-gen")).toBeUndefined();
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("client-only node_modules scan disk cache", () => {
