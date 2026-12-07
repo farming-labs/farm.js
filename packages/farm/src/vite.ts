@@ -674,6 +674,11 @@ export function farmIslandContainersPlugin(config: {
  * without the optional `@vercel/og` peer fails with the install command.
  * A Node builtin in a browser graph resolves to Farm's browser module for it.
  */
+const serverBundledPackagesBySnapshot = new WeakMap<
+  FarmSourceSnapshotStore,
+  Map<string, FarmServerBundledPackage[]>
+>();
+
 export function farmServerOnlyEntriesPlugin(
   options: {
     /** The browser graph's platform; a web build's mobile client passes `"mobile"`. */
@@ -688,6 +693,8 @@ export function farmServerOnlyEntriesPlugin(
      * packages are unchanged; without it each process scans them again.
      */
     distDir?: string;
+    /** @internal Build-scoped source snapshot shared across the client and SSR Vite configs. */
+    sourceSnapshot?: FarmSourceSnapshotStore;
   } = {},
 ): Plugin {
   let root = process.cwd();
@@ -702,11 +709,30 @@ export function farmServerOnlyEntriesPlugin(
           path.resolve(appRoot, options.distDir, "cache", "package-scans.json"),
         );
       }
-      const bundledPackages = collectFarmServerBundledPackageInfo(appRoot);
+      let bundledPackages: FarmServerBundledPackage[];
+      if (options.sourceSnapshot) {
+        let byRoot = serverBundledPackagesBySnapshot.get(options.sourceSnapshot);
+        if (!byRoot) {
+          byRoot = new Map();
+          serverBundledPackagesBySnapshot.set(options.sourceSnapshot, byRoot);
+        }
+        const cached = byRoot.get(appRoot);
+        if (cached) {
+          bundledPackages = cached;
+        } else {
+          bundledPackages = withFarmSourceSnapshotOf(options.sourceSnapshot, () =>
+            collectFarmServerBundledPackageInfo(appRoot),
+          );
+          byRoot.set(appRoot, bundledPackages);
+          persistPackageScanCache();
+        }
+      } else {
+        bundledPackages = collectFarmServerBundledPackageInfo(appRoot);
+        persistPackageScanCache();
+      }
       const prebundle = options.prebundleServerPackages
         ? createFarmServerPrebundleConfig(bundledPackages)
         : {};
-      persistPackageScanCache();
       return {
         optimizeDeps: {
           // A package that defines fonts is served unbundled, so Farm's font compiler sees it.
@@ -2192,6 +2218,9 @@ export function farmPlugin(
   const pendingRouteReloads = new Set<Set<string>>();
   let workflowHandler: ((request: Request) => Promise<Response | null>) | null = null;
   let isBuild = false;
+  let buildClientReachableModules:
+    | { srcDir: string; projectRoot: string; modules: Set<string> }
+    | undefined;
   // Whether this dev server turned Vite's `server.cors` off (see the `config` hook).
   let farmOwnsDevCors = false;
   // MCP servers the docs runtime lists in the AI catalog, removed when the dev server closes.
@@ -2306,6 +2335,7 @@ export function farmPlugin(
     },
 
     async configResolved(config) {
+      buildClientReachableModules = undefined;
       if (typeof fontImports.configResolved === "function") {
         await fontImports.configResolved.call(this, config);
       }
@@ -5854,12 +5884,25 @@ export { manifest };
             }
             // A module client code also reaches stays client code, as it is in React Server
             // Components' client graph: its packages keep their default build.
+            const srcDir = actionConfig.srcDir || "src";
+            const clientReachable =
+              isBuild &&
+              buildClientReachableModules &&
+              buildClientReachableModules.srcDir === srcDir &&
+              buildClientReachableModules.projectRoot === projectRoot
+                ? buildClientReachableModules.modules
+                : (() => {
+                    const modules = getFarmClientReachableModules(
+                      path.resolve(projectRoot, srcDir),
+                      projectRoot,
+                    );
+                    if (isBuild) {
+                      buildClientReachableModules = { srcDir, projectRoot, modules };
+                    }
+                    return modules;
+                  })();
             const serverModule =
-              farmReactServerFiles.has(file) ||
-              !getFarmClientReachableModules(
-                path.resolve(projectRoot, actionConfig.srcDir || "src"),
-                projectRoot,
-              ).has(path.resolve(file));
+              farmReactServerFiles.has(file) || !clientReachable.has(path.resolve(file));
             const reactServer = !serverModule
               ? null
               : rewriteFarmReactServerImports({

@@ -116,6 +116,28 @@ describe("client-only reached from islands server code", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("allows an unscanned client module even when an earlier transform strips its directive", async () => {
+    const stripDirective: Plugin = {
+      name: "strip-use-client",
+      transform(code, id) {
+        if (id.includes(".shared/client.ts")) {
+          return code.replace(/^["']use client["'];?\s*/, "");
+        }
+        return null;
+      },
+    };
+    await expect(
+      buildIslands(
+        'import { label } from "../.shared/client";\nexport default label;\n',
+        {
+          ".shared/client.ts":
+            '"use client";\nimport { Button } from "aria-kit";\nexport const label = Button;\n',
+        },
+        [stripDirective],
+      ),
+    ).resolves.toBeUndefined();
+  });
+
   it("still fails for server code outside srcDir", async () => {
     await expect(
       buildIslands('import { label } from "../lib/server";\nexport default label;\n', {

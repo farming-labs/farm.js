@@ -457,6 +457,38 @@ describe("react-server builds in islands mode", () => {
           expect(readsDuring(leaf, check), file).toBeGreaterThan(0);
         }
       });
+
+      it("skips node_modules lookups for @/ path aliases and caches unresolved bare specifiers", () => {
+        const root = project({
+          "src/page.tsx": "export default function Page() {}\n",
+        });
+        const page = path.join(root, "src/page.tsx");
+        invalidateFarmClientOnlyScan();
+        const exists = vi.spyOn(fs, "existsSync");
+        try {
+          expect(
+            findFarmClientOnlyImport('import { Card } from "@/components/Card";\n', page),
+          ).toBeNull();
+          expect(
+            exists.mock.calls.some(([target]) => String(target).includes("node_modules")),
+          ).toBe(false);
+
+          exists.mockClear();
+          expect(findFarmClientOnlyImport('import { util } from "~/lib/util";\n', page)).toBeNull();
+          const firstProbeCount = exists.mock.calls.length;
+          expect(firstProbeCount).toBeGreaterThan(0);
+
+          exists.mockClear();
+          expect(findFarmClientOnlyImport('import { util } from "~/lib/util";\n', page)).toBeNull();
+          expect(exists.mock.calls.length).toBe(0);
+
+          invalidateFarmClientOnlyScan();
+          expect(findFarmClientOnlyImport('import { util } from "~/lib/util";\n', page)).toBeNull();
+          expect(exists.mock.calls.length).toBeGreaterThan(0);
+        } finally {
+          exists.mockRestore();
+        }
+      });
     });
   });
 });
