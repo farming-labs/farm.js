@@ -1004,13 +1004,24 @@ export function _withFarmGuardedResponseCache(response: Response): Response {
  *
  * @internal
  */
+function isHttpsRequestUrl(url: string): boolean {
+  if (url.startsWith("https:") || url.startsWith("HTTPS:")) return true;
+  if (url.startsWith("http:") || url.startsWith("HTTP:")) return false;
+  try {
+    return new URL(url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export function _withFarmDeploymentCookie(
   request: Request,
   response: Response,
   deploymentId: string,
   cookiePath: string,
 ): Response {
-  if (request.method.toUpperCase() !== "GET") return response;
+  const method = request.method;
+  if (method !== "GET" && method.toUpperCase() !== "GET") return response;
   if (response.headers.get(FARM_DEPLOYMENT_ID_HEADER) !== deploymentId) return response;
   if (!PRIVATE_CACHE_DIRECTIVE.test(response.headers.get("cache-control") ?? "")) return response;
   if (CDN_CACHE_CONTROL_HEADERS.some((name) => response.headers.has(name))) return response;
@@ -1019,11 +1030,7 @@ export function _withFarmDeploymentCookie(
   return _withFarmResponseHeaders(response, (headers) => {
     headers.append(
       "Set-Cookie",
-      createFarmDeploymentCookie(
-        deploymentId,
-        cookiePath,
-        new URL(request.url).protocol === "https:",
-      ),
+      createFarmDeploymentCookie(deploymentId, cookiePath, isHttpsRequestUrl(request.url)),
     );
   });
 }
