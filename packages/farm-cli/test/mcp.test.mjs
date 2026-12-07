@@ -804,6 +804,7 @@ test("farm mcp mount --fuse plans name the token variable but never include its 
   });
   assert.ok(plan.args.includes("private=FARM_MCP_PLAN_TEST_TOKEN"));
   assert.equal(JSON.stringify(plan).includes("plan-secret-token-value"), false);
+});
 
 test("farm mcp mount keeps a tool description from ending the help heredoc in the tool script", async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "farm-mcp-heredoc-"));
