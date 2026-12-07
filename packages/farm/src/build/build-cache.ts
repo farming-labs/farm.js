@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ResolvedFarmConfig } from "../config";
 import { createBundledEnv } from "../env";
-import { getFarmSourceRoots } from "../layers";
+import { getFarmSourceRoots } from "../source-roots";
 import { FARM_VERSION } from "../version";
 
 const SCHEMA_VERSION = 2;

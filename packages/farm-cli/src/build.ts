@@ -1,15 +1,5 @@
-import {
-  checkFarmCliBuildCacheHit,
-  finalizeFarmCliBuildCache,
-  loadConfig,
-  loadFarmProductionVite,
-  logger,
-  resolveConfig,
-  resolveDeployConfig,
-  validateFarmDesktopConfig,
-} from "@farm.js/core/internal/config-runtime";
+import { checkFarmCliBuildCacheHit } from "@farm.js/core/internal/build-cache";
 import { withProductionNodeEnv } from "@farm.js/core/internal/production-node-env";
-import { ensureFarmRscPackages } from "./rsc-packages";
 
 export { withProductionNodeEnv };
 
@@ -26,6 +16,7 @@ export interface BuildFarmOptions {
 export async function buildFarm(options: BuildFarmOptions = {}) {
   const root = options.root || process.cwd();
   const hasDeployOverride = options.preset !== undefined || options.target !== undefined;
+  let logError: ((message: string) => void) | undefined;
 
   try {
     await withProductionNodeEnv(async () => {
@@ -34,27 +25,39 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
         target: options.target,
       });
       if (fastHit) {
-        logger.info(
-          `⚡ Build cache hit — inputs and outputs unchanged (preset: ${fastHit.preset})`,
+        console.log(
+          `[info] ⚡ Build cache hit — inputs and outputs unchanged (preset: ${fastHit.preset})`,
         );
-        logger.success(`✅ Build completed successfully! (preset: ${fastHit.preset})`);
-        logger.info(`📁 Output directory: ${fastHit.deployOutputDir}`);
+        console.log(`[success] ✅ Build completed successfully! (preset: ${fastHit.preset})`);
+        console.log(`[info] 📁 Output directory: ${fastHit.deployOutputDir}`);
         return;
       }
 
+      const {
+        finalizeFarmCliBuildCache,
+        loadConfig,
+        loadFarmProductionVite,
+        logger,
+        resolveConfig,
+        resolveDeployConfig,
+        validateFarmDesktopConfig,
+      } = await import("@farm.js/core/internal/config-runtime");
+      logError = logger.error;
+
       const mode = "production";
       const productionVitePromise = loadFarmProductionVite();
-      const [userConfigResult, buildRuntimeResult, productionViteResult] = await Promise.allSettled(
-        [
+      const [userConfigResult, buildRuntimeResult, productionViteResult, rscPackagesResult] =
+        await Promise.allSettled([
           loadConfig(root, undefined, mode),
           import("@farm.js/core/internal/build-runtime"),
           productionVitePromise,
-        ],
-      );
+          import("./rsc-packages"),
+        ]);
 
       if (userConfigResult.status === "rejected") throw userConfigResult.reason;
       if (buildRuntimeResult.status === "rejected") throw buildRuntimeResult.reason;
       if (productionViteResult.status === "rejected") throw productionViteResult.reason;
+      if (rscPackagesResult.status === "rejected") throw rscPackagesResult.reason;
 
       const userConfig = userConfigResult.value;
 
@@ -67,7 +70,7 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
       if (typeof userConfig.desktop !== "function") validateFarmDesktopConfig(userConfig.desktop);
 
       // serverComponents: the RSC pipeline builds the app for the deploy preset.
-      await ensureFarmRscPackages(userConfig, root);
+      await rscPackagesResult.value.ensureFarmRscPackages(userConfig, root);
       const buildRuntime = buildRuntimeResult.value;
       if (
         buildRuntime.farmAppUsesRscPipeline(
@@ -119,7 +122,12 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
       });
     });
   } catch (error: any) {
-    logger.error(`❌ Build failed: ${error.message}`);
+    const message = `❌ Build failed: ${error.message}`;
+    if (logError) {
+      logError(message);
+    } else {
+      console.error(`❌ ${message}`);
+    }
     if (error.stack) {
       console.error(error.stack);
     }

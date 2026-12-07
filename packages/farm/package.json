@@ -217,6 +217,9 @@
       "internal/server-tree": [
         "./dist/internal/server-tree.d.ts"
       ],
+      "internal/build-cache": [
+        "./dist/internal/build-cache.d.ts"
+      ],
       "internal/build-runtime": [
         "./dist/internal/build-runtime.d.ts"
       ],
@@ -833,6 +836,11 @@
       "types": "./dist/internal/form-actions-client.d.ts",
       "import": "./dist/internal/form-actions-client.mjs",
       "require": "./dist/internal/form-actions-client.cjs"
+    },
+    "./internal/build-cache": {
+      "types": "./dist/internal/build-cache.d.ts",
+      "import": "./dist/internal/build-cache.mjs",
+      "require": "./dist/internal/build-cache.cjs"
     },
     "./internal/build-runtime": {
       "types": "./dist/internal/build-runtime.d.ts",
