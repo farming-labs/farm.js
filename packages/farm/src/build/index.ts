@@ -118,6 +118,9 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
       ? undefined
       : Promise.allSettled([Promise.resolve(options.productionVite)]);
   let universalBuildModulePromise: Promise<typeof import("../nitro/universal-build")> | undefined;
+  let nitroBuilderResultPromise:
+    | Promise<PromiseSettledResult<typeof import("nitro/builder")>>
+    | undefined;
 
   const pluginManager = new PluginManager({
     config,
@@ -179,6 +182,10 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
       if (!productionViteResultPromise) {
         productionViteResultPromise = Promise.allSettled([loadFarmProductionVite()]);
       }
+      nitroBuilderResultPromise = import("nitro/builder").then(
+        (value) => ({ status: "fulfilled" as const, value }),
+        (reason) => ({ status: "rejected" as const, reason }),
+      );
       universalBuildModulePromise = import("../nitro/universal-build");
     }
     usePackageClientBoundaryCacheFile(resolvePackageClientBoundaryCacheFile(root, distDir));
@@ -282,6 +289,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
         root,
         pluginManager,
         productionVite,
+        nitroBuilderResult: nitroBuilderResultPromise,
         rendererBuildLifetime: rendererBuild.signal,
       });
     } else {

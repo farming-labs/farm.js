@@ -1756,6 +1756,8 @@ export async function buildUniversal(
     pluginManager?: PluginManager;
     routeRuntimeManifest?: FarmRouteRuntimeManifest;
     productionVite?: FarmProductionViteRuntime | Promise<FarmProductionViteRuntime>;
+    /** @internal Settled `nitro/builder` preload started by the outer build. */
+    nitroBuilderResult?: Promise<PromiseSettledResult<FarmNitroBuilder>>;
     /** @internal Lifetime owned by the outer build, including discovery. */
     rendererBuildLifetime?: AbortSignal;
   } = {},
@@ -1774,7 +1776,7 @@ export async function buildUniversal(
   // Nitro is guaranteed to be needed for every universal production build.
   // Start resolving it while route metadata and the client/SSR bundles are
   // prepared, then consume the settled result at the adapter stage.
-  const nitroBuilderResultPromise = preloadFarmNitroBuilder();
+  const nitroBuilderResultPromise = options.nitroBuilderResult ?? preloadFarmNitroBuilder();
 
   logger.info(`🚜 Building Farm.js application (universal) with preset: ${preset}...`);
 
