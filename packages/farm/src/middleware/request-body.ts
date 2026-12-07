@@ -1,3 +1,4 @@
+import { toNativeWebRequest } from "../web-request";
 import type { IncomingMessage } from "node:http";
 import { createWebRequestFromFarmRequest } from "../server/request";
 import {
@@ -58,7 +59,9 @@ function withOwnProperties(copy: Request, original: Request): Request {
 
 function copyRequest(request: Request, body: ReadableStream<Uint8Array>): Request {
   return withOwnProperties(
-    new Request(request, { body, duplex: "half" } as RequestInit & { duplex: "half" }),
+    new Request(toNativeWebRequest(request), { body, duplex: "half" } as RequestInit & {
+      duplex: "half";
+    }),
     request,
   );
 }

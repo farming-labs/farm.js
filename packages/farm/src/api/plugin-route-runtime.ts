@@ -1,3 +1,4 @@
+import { toNativeWebRequest } from "../web-request";
 import {
   resolvePluginRoutes,
   type PluginLocalAPI,
@@ -127,7 +128,7 @@ function createPluginLocalAPI(
           // reads the body itself, so it must not arrive compressed.
           const headers = new Headers(request.headers);
           for (const name of DISPATCH_DROPPED_HEADERS) headers.delete(name);
-          return dispatch(new Request(request, { headers }));
+          return dispatch(new Request(toNativeWebRequest(request), { headers }));
         },
       });
       endpoints.set(`${normalizedMethod} ${route.path}`, descriptor);

@@ -1,3 +1,5 @@
+import { toNativeWebRequest } from "./web-request";
+
 const FARM_TRAILING_SLASH_PREFERENCE = Symbol.for("farm.trailingSlashPreference");
 
 function getFarmGlobalState(): Record<PropertyKey, unknown> {
@@ -29,7 +31,7 @@ export function toFarmTrailingSlashPageRequest(request: Request, enabled: boolea
   const pathname = normalizeFarmTrailingSlashPathname(url.pathname, enabled);
   if (pathname === url.pathname) return request;
   url.pathname = pathname;
-  return new Request(url, request);
+  return new Request(url, toNativeWebRequest(request));
 }
 
 export function resolveFarmTrailingSlashRedirect(url: URL, enabled: boolean): string | null {

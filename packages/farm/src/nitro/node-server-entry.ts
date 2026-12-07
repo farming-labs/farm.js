@@ -153,8 +153,7 @@ if (srvxRequestListener && tracingSrvxPlugins.length === 0) {
       return srvxRequestListener(req, res);
     }
     activeResponses.add(res);
-    const srvxReq = new NodeRequest({ req, res });
-    const request = srvxReq._request || srvxReq;
+    const request = new NodeRequest({ req, res });
     let pending;
     try {
       pending = farmDirectFetch(request, req, res, server.waitUntil);

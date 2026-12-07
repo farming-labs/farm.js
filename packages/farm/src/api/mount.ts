@@ -1,3 +1,4 @@
+import { toNativeWebRequest } from "../web-request";
 import type { APIRouteParams } from "./route-pattern";
 import { API_ROUTE_METHODS } from "./runtime";
 
@@ -72,5 +73,5 @@ async function stripMountPath(
   if (trailingSlash) segments.pop();
   const kept = rest?.length ? segments.slice(-rest.length) : [];
   url.pathname = `/${kept.join("/")}${trailingSlash && kept.length > 0 ? "/" : ""}`;
-  return new Request(url, request);
+  return new Request(url, toNativeWebRequest(request));
 }

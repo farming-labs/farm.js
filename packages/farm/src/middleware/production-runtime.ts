@@ -1,3 +1,4 @@
+import { toNativeWebRequest } from "../web-request";
 import {
   createFarmDeploymentCookie,
   FARM_DEPLOYMENT_ID_HEADER,
@@ -435,7 +436,7 @@ function createWebMiddlewareContext(
       syncRequest();
       const nextUrl = new URL(rewriteUrl, currentRequest.url);
       currentRequest = withFarmRequestClientAddress(
-        new Request(nextUrl, currentRequest),
+        new Request(nextUrl, toNativeWebRequest(currentRequest)),
         trustProxy,
         clientAddress,
       );

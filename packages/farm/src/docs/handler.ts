@@ -1,3 +1,4 @@
+import { toNativeWebRequest } from "../web-request";
 import {
   type Dirent,
   existsSync,
@@ -595,7 +596,7 @@ export function toFarmDocsRouteRequest(request: Request, basePath: string): Requ
   const routePathname = stripFarmBasePath(url.pathname, basePath);
   if (routePathname === url.pathname) return request;
   url.pathname = routePathname;
-  return new Request(url, request);
+  return new Request(url, toNativeWebRequest(request));
 }
 
 /**
