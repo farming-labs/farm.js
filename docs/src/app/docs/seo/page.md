@@ -1,132 +1,135 @@
 ---
-title: "SEO and AI visibility"
-description: "Prepare a Farm.js site for search engines and AI agents, then use external keyword research, Search Console, and AI-visibility measurement tools."
+title: "SEO and AI Visibility"
+description: "Make a Farm.js site readable to search engines and AI agents, then measure it with Google Search Console, OpenSEO, and an AI-answer tracker."
 section: "Content"
 ---
 
-# SEO and AI visibility
+# SEO and AI Visibility
 
-Farm.js handles the on-site publishing surface: page metadata, canonical URLs, sitemaps, robots rules, Markdown mirrors, `llms.txt`, JSON-LD, and read-only agent access. Keyword databases, rank tracking, backlink history, and answer-citation monitoring belong in external tools rather than in your application.
+Farm.js serves what crawlers and agents read: metadata, the sitemap, robots rules, Markdown
+mirrors, `llms.txt`, JSON-LD, and a read-only MCP server. Keyword research, rankings, backlinks,
+and AI-answer citations need outside data, so they come from external tools. This page covers
+both, and ends with a launch checklist.
 
-This guide connects those two halves. It is a workflow, not a guarantee of rankings or AI citations.
+## Set the site metadata
 
-## 1. Make the public site easy to crawl
-
-Set the canonical site origin in the root layout so generated sitemaps, `llms.txt`, and alternate links use absolute URLs:
+Set `metadataBase` in the root layout. The sitemap, `llms.txt`, the MCP server, and the
+`robots.txt` `Sitemap:` line build their absolute URLs from it. Without it they use the request's
+origin, which on a preview URL or behind a proxy is not your canonical host, and `robots.txt` has
+no `Sitemap:` line.
 
 ```tsx title="src/app/layout.tsx"
 import type { Metadata } from "@farm.js/core";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://acme.test"),
-  title: {
-    default: "Acme",
-    template: "%s · Acme",
-  },
-  description: "Billing operations for small teams.",
+  title: { default: "Acme", template: "%s · Acme" },
+  description: "Billing for small teams.",
 };
 ```
 
-Give each public page a specific title and description. Use `generateMetadata()` for dynamic routes and add structured data that agrees with the visible page. The [metadata and JSON-LD guide](/docs/configuration#agent-readiness) shows the available fields and typed schema.org builders.
+Give each public page its own title and description, with `generateMetadata()` for dynamic
+routes. [Metadata and OG images](/docs/routing#metadata-and-og-images) lists the fields, and
+[Agent readiness](/docs/configuration#agent-readiness) covers JSON-LD and its typed builders.
 
-For a public static site, the default agent readiness features provide:
+## What Farm.js serves
 
-| Surface | URL | Purpose |
-| --- | --- | --- |
-| Sitemap | `/sitemap.xml` | Lists indexable static pages and their last-modified times. |
-| Robots rules | `/robots.txt` | Controls crawler groups and can advertise the sitemap. |
-| LLM index | `/llms.txt` | Gives agents a Markdown index of public pages. |
-| Full LLM context | `/llms-full.txt` | Includes exposed page bodies when enabled. |
-| Markdown mirror | `.md` URL or `Accept: text/markdown` | Lets agents read the same content without parsing page chrome. |
-| Read-only MCP | `/mcp` | Exposes public-page search and reading when the default server is enabled. |
+| Surface       | URL                                    | Default                                      |
+| ------------- | -------------------------------------- | -------------------------------------------- |
+| Sitemap       | `/sitemap.xml`                         | On: static pages, with `<lastmod>`           |
+| LLM index     | `/llms.txt`                            | On                                           |
+| Full LLM text | `/llms-full.txt`                       | Off; `agent.llmsTxt: true` turns it on       |
+| Markdown      | `<page>.md` or `Accept: text/markdown` | On for every page                            |
+| JSON-LD       | `<script type="application/ld+json">`  | On: a `WebSite` built from the metadata      |
+| MCP server    | `/mcp`                                 | On: read-only search and reading of pages    |
+| Robots rules  | `/robots.txt`                          | Off; set `agent.crawlers` or add `robots.ts` |
 
-The exact output depends on your configuration. For example, the docs engine owns these routes on documentation sites, and `llmsTxt`, `sitemap`, `mcp`, or `crawlers` can be disabled:
+With the [docs engine](/docs/docs-engine) enabled, it serves the sitemap, `llms.txt`, and `/mcp`
+itself. A typical public site sets:
 
 ```ts title="farm.config.ts"
 import { defineConfig } from "@farm.js/core";
 
 export default defineConfig({
   agent: {
-    llmsTxt: true,
     sitemap: { exclude: ["/admin/[...path]", "/settings"] },
-    jsonLd: true,
+    crawlers: { search: "allow", training: "block" },
+    noindexPreviews: true,
   },
 });
 ```
 
-Pages behind guards and pages marked `robots: { index: false }` are left out of the generated sitemap. Check the [sitemap rules](/docs/configuration#sitemap) before relying on a route that renders different content to signed-in users. Use `noindexPreviews: true` for preview deployments and keep private API or customer data out of public Markdown and structured data.
+- The sitemap leaves out dynamic routes, pages with `robots: { index: false }`, and pages behind a
+  guard. List dynamic pages with a root
+  [`sitemap.ts`](/docs/routing#application-metadata-routes).
+- `crawlers` sets AI search and training crawlers separately. Blocking `training` does not affect
+  Googlebot. See [AI crawlers](/docs/configuration#ai-crawlers).
+- `noindexPreviews` sends `X-Robots-Tag: noindex, nofollow` from preview deployments.
 
-If you want to distinguish AI search crawlers from model-training crawlers, configure [`agent.crawlers`](/docs/configuration#ai-crawlers). Leaving a category unset does not create a rule for it, and blocking training is separate from allowing search and ordinary indexing.
-
-## 2. Check the deployed site
-
-Run the built-in readiness probe against a running development server or production URL:
+## Check the deployed site
 
 ```bash
 farm agent check https://acme.test
 ```
 
-The report covers metadata, readable HTML, heading structure, Markdown negotiation, `llms.txt`, crawler rules, and MCP discovery. Use `--json` in CI when you want to fail a deployment on a broken advertised surface. See the [CLI checks](/docs/cli#check-agent-readiness) for the complete pass/fail behavior.
+It checks metadata, server-rendered text, headings, the Markdown mirror, `llms.txt`, `robots.txt`
+and the sitemap, and MCP discovery. A surface that is advertised but broken fails with exit code 1;
+add `--json` in CI. [Check agent readiness](/docs/cli#check-agent-readiness) lists every check.
 
-Then check the URLs themselves in a browser or HTTP client:
+Then open the files themselves on the production host:
 
-1. Open `/sitemap.xml` and confirm that it contains the canonical public host and only intended pages.
-2. Open `/robots.txt` and verify that no accidental rule blocks search or AI discovery.
-3. Request `/llms.txt` and, when enabled, `/llms-full.txt`; confirm that private content is absent.
-4. Open a representative page's Markdown mirror and structured data.
-5. Test dynamic detail pages, canonical URLs, and localized URLs separately; generated static-page indexes do not enumerate every dynamic route.
+- `/sitemap.xml` uses the canonical host and lists only pages meant to be indexed.
+- `/robots.txt` does not block search engines or AI search crawlers by accident.
+- `/llms.txt` and `/llms-full.txt` contain no private content.
+- A dynamic page, such as a post or product, has the right canonical URL and JSON-LD.
 
-For dynamic routes that are not in the generated sitemap, add a root `sitemap.ts` where supported. The [metadata route documentation](/docs/routing#application-metadata-routes) covers the override and its runtime constraints.
+## Google Search Console
 
-## 3. Measure search performance in Google Search Console
+[Search Console](https://search.google.com/search-console) reports what Google indexed, the
+canonical it chose, and the queries, impressions, and clicks for each page.
 
-[Google Search Console](https://search.google.com/search-console) supplies verified-property data that Farm.js cannot collect itself: indexing status, canonical selection, search queries, impressions, clicks, and crawling errors.
-
-A practical setup is:
-
-1. Verify the production property and select the correct canonical host and protocol.
+1. Verify the production domain.
 2. Submit `https://acme.test/sitemap.xml`.
-3. Inspect important pages with the URL Inspection tool and request indexing after a major content release when appropriate.
-4. Review pages that Google reports as crawled but not indexed, duplicate canonical variants, and mobile or structured-data errors.
-5. Compare query and landing-page trends after releases. Search Console data is delayed and aggregated, so avoid attributing every short-term change to one deploy.
+3. Inspect key pages with URL Inspection, and request indexing after a large release.
+4. Review pages reported as crawled but not indexed, duplicate canonicals, and structured-data
+   errors.
 
-Submitting a sitemap does not guarantee indexing, and an indexing issue is not the same as an AI-citation issue.
+Its data is delayed by a few days, so compare weeks rather than single deploys.
 
-## 4. Use OpenSEO for keyword and backlink research
+## Keyword and backlink research with OpenSEO
 
-[OpenSEO](https://github.com/every-app/open-seo) is an optional external source for keyword, backlink, and competitor research. Its MCP server and agent skills can also make that data available to a coding or content agent; follow the current project README for setup and credentials.
+[OpenSEO](https://github.com/every-app/open-seo) is an open-source alternative to Semrush and
+Ahrefs, backed by a [DataForSEO](https://dataforseo.com) API key. Its
+[MCP server](https://openseo.so/docs/mcp) and [agent skills](https://openseo.so/docs/skills/setup)
+let a coding agent query keywords, backlinks, and competitors while it writes a page.
 
-A lightweight workflow is:
+- Group keywords by intent, and give each group one page.
+- Write a brief from the gaps: the question the page answers, its examples, and its internal
+  links. Avoid near-duplicate pages per keyword.
+- Run `farm agent check` on the new page before publishing.
 
-1. Export or query a small set of topics where your product already has relevant evidence.
-2. Group keywords by intent and map each group to one canonical page.
-3. Use backlink and competitor gaps to prioritize content or outreach, not to generate doorway pages.
-4. Turn the research into a content brief: search intent, questions to answer, original examples, internal links, and the page's existing metadata.
-5. Implement the page in Farm.js and validate its metadata, internal links, and Markdown output before publishing.
+Keep the DataForSEO and OpenSEO keys in the agent's configuration. The app does not need them.
 
-Keep research-service credentials in the external tool or your local agent configuration, not in `farm.config.ts`, client components, or a public repository. Farm.js does not need an OpenSEO integration to serve the resulting pages.
+## Track AI answers
 
-## 5. Track AI answers separately
+AI visibility trackers send a fixed set of prompts to assistants and record whether they mention or
+cite your site. Answers vary by model, date, location, and account, so keep runs comparable:
 
-AI-answer visibility tools sample prompts and record whether a product or domain is mentioned or cited. They are useful for spotting changes, but results vary by model, date, account, location, and personalization.
+- Use the same prompts each run: category, problem, comparison, and support questions.
+- Record the model, date, locale, and whether web search was on.
+- Save the cited URLs, not only whether the product was mentioned.
+- Compare citations with Search Console and with the `Claude-User`, `ChatGPT-User`, and
+  `Perplexity-User` requests in your server logs.
 
-Keep the measurement comparable:
-
-- Maintain a fixed prompt set covering product category, problem, comparison, and support questions.
-- Record the model or product, date, locale, and whether the run used web search.
-- Save cited URLs and the answer's framing, not only a mention yes/no.
-- Repeat the same samples over time and distinguish a new crawl from a model or ranking change.
-- Cross-check citations against server logs, Search Console, and the actual content that agents can read.
-
-A site can be crawlable and still receive no citations. Conversely, a cited page may receive no referral click. Use the data to improve clarity, evidence, internal links, and original material rather than to mass-produce pages for every prompt.
+A crawlable page can still go uncited, and a cited page may send no clicks.
 
 ## Launch checklist
 
-- [ ] `metadataBase` is set, and important pages have unique titles and descriptions.
-- [ ] Canonical, Open Graph, alternate-language, and JSON-LD output matches the page.
-- [ ] `/sitemap.xml`, `/robots.txt`, `/llms.txt`, and enabled Markdown/MCP surfaces return the intended public content.
-- [ ] Preview deployments and private routes are excluded from indexing and agent-readable output.
-- [ ] `farm agent check` passes for the production URL, or every reported gap is understood.
-- [ ] Google Search Console is verified and the production sitemap is submitted.
-- [ ] Keyword and backlink research has a named target page and search intent.
-- [ ] A fixed prompt set and measurement date are recorded before an AI-visibility campaign.
+- [ ] `metadataBase` is set, and each public page has its own title and description.
+- [ ] Canonical, Open Graph, and JSON-LD match the visible page.
+- [ ] `/sitemap.xml`, `/robots.txt`, and `/llms.txt` list only public pages.
+- [ ] Preview deployments send `noindex`, and private routes are excluded.
+- [ ] `farm agent check` passes on the production URL, or each warning is understood.
+- [ ] Search Console is verified and the sitemap submitted.
+- [ ] Each target keyword group has one page.
+- [ ] The AI-answer prompt set and its first run date are recorded.
