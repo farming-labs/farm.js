@@ -46,18 +46,17 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
 
       const mode = "production";
       const productionVitePromise = loadFarmProductionVite();
-      const [userConfigResult, buildRuntimeResult, productionViteResult, rscPackagesResult] =
-        await Promise.allSettled([
+      const [userConfigResult, buildRuntimeResult, productionViteResult] = await Promise.allSettled(
+        [
           loadConfig(root, undefined, mode),
           import("@farm.js/core/internal/build-runtime"),
           productionVitePromise,
-          import("./rsc-packages"),
-        ]);
+        ],
+      );
 
       if (userConfigResult.status === "rejected") throw userConfigResult.reason;
       if (buildRuntimeResult.status === "rejected") throw buildRuntimeResult.reason;
       if (productionViteResult.status === "rejected") throw productionViteResult.reason;
-      if (rscPackagesResult.status === "rejected") throw rscPackagesResult.reason;
 
       const userConfig = userConfigResult.value;
 
@@ -69,8 +68,15 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
       // is only called by --desktop.
       if (typeof userConfig.desktop !== "function") validateFarmDesktopConfig(userConfig.desktop);
 
-      // serverComponents: the RSC pipeline builds the app for the deploy preset.
-      await rscPackagesResult.value.ensureFarmRscPackages(userConfig, root);
+      // serverComponents: load package installer only when an RSC option is present.
+      if (
+        process.env.FARM_SKIP_RSC_INSTALL !== "1" &&
+        (userConfig.serverComponents !== undefined ||
+          userConfig.experimental?.serverComponents !== undefined)
+      ) {
+        const { ensureFarmRscPackages } = await import("./rsc-packages");
+        await ensureFarmRscPackages(userConfig, root);
+      }
       const buildRuntime = buildRuntimeResult.value;
       if (
         buildRuntime.farmAppUsesRscPipeline(
