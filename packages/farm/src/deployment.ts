@@ -180,21 +180,26 @@ export function createFarmDeploymentMismatchError(
   );
 }
 
+const deploymentCookieCache = new Map<string, string>();
+const MAX_DEPLOYMENT_COOKIE_CACHE_ENTRIES = 64;
+
 export function createFarmDeploymentCookie(
   deploymentId: string,
   path = "/",
   secure = false,
 ): string {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  return [
-    `${FARM_DEPLOYMENT_COOKIE}=${encodeURIComponent(deploymentId)}`,
-    `Path=${normalizedPath}`,
-    "HttpOnly",
-    "SameSite=Lax",
-    secure ? "Secure" : "",
-  ]
-    .filter(Boolean)
-    .join("; ");
+  const cacheKey = `${deploymentId}\0${normalizedPath}\0${secure ? "1" : "0"}`;
+  const cached = deploymentCookieCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const base = `${FARM_DEPLOYMENT_COOKIE}=${encodeURIComponent(deploymentId)}; Path=${normalizedPath}; HttpOnly; SameSite=Lax`;
+  const value = secure ? `${base}; Secure` : base;
+  if (deploymentCookieCache.size >= MAX_DEPLOYMENT_COOKIE_CACHE_ENTRIES) {
+    deploymentCookieCache.clear();
+  }
+  deploymentCookieCache.set(cacheKey, value);
+  return value;
 }
 
 /**
