@@ -363,6 +363,8 @@ export class RouteManager {
       files: ReadonlySet<string>;
       /** The getClientModuleHydrationPlanKey of a page or layout plan. */
       planKey?: string;
+      /** When the plan began reading its files (`Date.now()`), for a computed plan. */
+      plannedAt?: number;
     }
   >();
   // Outside the dev server: the size and mtime each source file the last plan read had when it was
@@ -1159,13 +1161,15 @@ export class RouteManager {
             stampTarget.set(source, getFarmSourceStamp(source));
           }
         }
-        this.ownerPlans.set(key, restored);
+        // Its stamps matched just now; a later save must keep it out of the next persist.
+        this.ownerPlans.set(key, { ...restored, plannedAt: Date.now() });
         return {
           ...restored.plan,
           isolatedBoundaries: restored.plan.isolatedBoundaries.map((boundary) => ({ ...boundary })),
         };
       }
     }
+    const plannedAt = Date.now();
     const { result, files, groups } = traceFarmSourceReadGroups(compute);
     // Installed packages do not change while the dev server runs (an install restarts it or
     // changes a package.json, which replans everything), and an icon barrel alone is thousands of
@@ -1188,7 +1192,7 @@ export class RouteManager {
       }
     }
     this.hydrationPlanDiskCache?.markDirty();
-    this.ownerPlans.set(key, { plan: result, files: sources, planKey });
+    this.ownerPlans.set(key, { plan: result, files: sources, planKey, plannedAt });
     return {
       ...result,
       isolatedBoundaries: result.isolatedBoundaries.map((boundary) => ({ ...boundary })),
