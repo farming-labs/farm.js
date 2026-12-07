@@ -14,9 +14,11 @@ export interface FarmDesktopServerEntryOptions {
 
 export interface FarmNodeServerEntryOptions {
   nitroEntryFile: string;
+  directEntryFile?: string;
   nodeAdapterModule: string;
   server: ResolvedFarmServerConfig;
   websocketAdapterModule: string;
+  basePath?: string;
   desktop?: FarmDesktopServerEntryOptions;
   directFetch?: boolean;
 }
@@ -97,6 +99,7 @@ export const FARM_DESKTOP_READY_PREFIX = "farm:ready ";
 const nodeServerSource = (
   desktop: boolean,
   directFetch: boolean,
+  websocketAdapterModule: string,
 ) => `const socketPath = process.env.NITRO_UNIX_SOCKET;
 const server = serve({
   manual: true,
@@ -106,7 +109,13 @@ const server = serve({
   hostname: host,
   node: socketPath ? { path: socketPath } : undefined,
   tls: cert && key ? { cert, key } : undefined,
-  fetch: ${desktop ? "(request) => farmDesktopGuard(request) ?? nitroApp.fetch(request)" : "nitroApp.fetch"},
+  fetch: ${
+    directFetch
+      ? "(request) => loadNitroFallback().then((fb) => fb.nitroApp.fetch(request))"
+      : desktop
+        ? "(request) => farmDesktopGuard(request) ?? nitroApp.fetch(request)"
+        : "nitroApp.fetch"
+  },
   plugins: [...tracingSrvxPlugins],
 });
 const nodeServer = server.node?.server;
@@ -184,6 +193,7 @@ nodeServer.on("request", (_request, response) => {
 }
 
 if (import.meta._websocket) {
+  ${directFetch ? `const [{ default: wsAdapter }, { resolveWebsocketHooks }] = await Promise.all([\n    import(${JSON.stringify(websocketAdapterModule)}),\n    loadNitroFallback(),\n  ]);` : ""}
   const { handleUpgrade } = wsAdapter({ resolve: resolveWebsocketHooks });
   nodeServer.on("upgrade", (request, socket, head) => {${
     desktop
@@ -277,16 +287,22 @@ function createFarmServerEntry(options: {
   runtime: "node" | "bun";
   adapterModule: string;
   nitroEntryFile: string;
+  directEntryFile?: string;
   server: ResolvedFarmServerConfig;
   websocketAdapterModule: string;
+  basePath?: string;
   desktop?: FarmDesktopServerEntryOptions;
   directFetch?: boolean;
 }): string {
   const serverConfig = JSON.stringify(options.server);
   const nitroEntryImport = `./${options.nitroEntryFile.replace(/^\.\//, "")}`;
+  const directEntryImport = options.directEntryFile
+    ? `./${options.directEntryFile.replace(/^\.\//, "")}`
+    : nitroEntryImport;
   const node = options.runtime === "node";
   const desktop = options.desktop;
   const directFetch = node && !desktop && options.directFetch === true;
+  const basePathLiteral = JSON.stringify(options.basePath || "/");
   const envModule = desktop
     ? `import "./${FARM_DESKTOP_ENV_MODULE_FILE}";\n`
     : node
@@ -296,14 +312,19 @@ function createFarmServerEntry(options: {
   return `
 ${envModule}import "#nitro/virtual/polyfills";
 import { ${node ? "NodeRequest, " : ""}serve } from ${JSON.stringify(options.adapterModule)};
-import wsAdapter from ${JSON.stringify(options.websocketAdapterModule)};
+${
+  directFetch
+    ? `import { tracingSrvxPlugins } from "#nitro/virtual/tracing";
+import { farmDirectFetch, farmPrepareNativeRoutes, farmProductionLifecycle } from ${JSON.stringify(directEntryImport)};`
+    : `import wsAdapter from ${JSON.stringify(options.websocketAdapterModule)};
 import { resolveWebsocketHooks, useNitroApp, useNitroHooks } from "#nitro/runtime/app";
 import { useRuntimeConfig } from "#nitro/runtime/runtime-config";
 import { trapUnhandledErrors } from "#nitro/runtime/error/hooks";
 import { setupCloseHooks } from "#nitro/runtime/shutdown";
 import { startScheduleRunner } from "#nitro/runtime/task";
 import { tracingSrvxPlugins } from "#nitro/virtual/tracing";
-import { ${directFetch ? "farmDirectFetch, " : ""}farmPrepareNativeRoutes, farmProductionLifecycle } from ${JSON.stringify(nitroEntryImport)};${
+import { farmPrepareNativeRoutes, farmProductionLifecycle } from ${JSON.stringify(nitroEntryImport)};`
+}${
     directFetch
       ? `
 import { existsSync as farmExistsSync, readdirSync as farmReaddirSync } from "node:fs";
@@ -478,7 +499,41 @@ const shutdownConfig = {
   forceExit: !process.env.NITRO_SHUTDOWN_NO_FORCE_EXIT,
 };
 
-const nitroApp = useNitroApp();
+${
+  directFetch
+    ? `let farmLifecycleClosePromise;
+function closeFarmLifecycleOnce(reason) {
+  return (farmLifecycleClosePromise ||= Promise.resolve().then(() => farmProductionLifecycle.close(reason)));
+}
+let nitroFallbackPromise;
+let nitroFallbackLoaded;
+function loadNitroFallback() {
+  return (nitroFallbackPromise ||= Promise.all([
+    import("#nitro/runtime/app"),
+    import("#nitro/runtime/runtime-config"),
+  ]).then(([appMod, rcMod]) => {
+    const nitroApp = appMod.useNitroApp();
+    appMod.useNitroHooks().hook("close", async () => {
+      try {
+        await closeFarmLifecycleOnce("production-server-closed");
+      } catch (error) {
+        process.exitCode = 1;
+        throw error;
+      }
+    });
+    nitroFallbackLoaded = {
+      resolveWebsocketHooks: appMod.resolveWebsocketHooks,
+      useNitroHooks: appMod.useNitroHooks,
+      useRuntimeConfig: rcMod.useRuntimeConfig,
+      nitroApp,
+    };
+    return nitroFallbackLoaded;
+  }));
+}
+if (tracingSrvxPlugins.length > 0) {
+  await loadNitroFallback();
+}`
+    : `const nitroApp = useNitroApp();
 useNitroHooks().hook("close", async () => {
   try {
     await farmProductionLifecycle.close("production-server-closed");
@@ -486,7 +541,8 @@ useNitroHooks().hook("close", async () => {
     process.exitCode = 1;
     throw error;
   }
-});
+});`
+}
 
 let startupSignal;
 let resolveStartupSignal;
@@ -590,9 +646,31 @@ const configuredPort = Number(process.env.NITRO_PORT || process.env.PORT);
 const port = Number.isFinite(configuredPort) && configuredPort > 0 ? configuredPort : 3000;
 const host = process.env.NITRO_HOST || process.env.HOST;`
 }
-${node ? nodeServerSource(Boolean(desktop), directFetch) : bunServerSource(Boolean(desktop))}
-setupCloseHooks(server);
-trapUnhandledErrors();
+${node ? nodeServerSource(Boolean(desktop), directFetch, options.websocketAdapterModule) : bunServerSource(Boolean(desktop))}
+${
+  directFetch
+    ? `let directCloseHooksPromise;
+const closeDirectServer = server.close.bind(server);
+server.close = (closeActiveConnections) =>
+  closeDirectServer(closeActiveConnections).finally(() => {
+    directCloseHooksPromise ||= (
+      nitroFallbackPromise
+        ? loadNitroFallback().then((fb) => fb.useNitroHooks().callHook("close"))
+        : closeFarmLifecycleOnce("production-server-closed")
+    ).catch((error) => {
+      console.error("[nitro] Error while calling \`close\` hooks:", error);
+    });
+    return directCloseHooksPromise;
+  });
+const captureUnhandledDirectError = (error, type) => {
+  console.error(\`[\${type}]\`, error);
+  nitroFallbackLoaded?.nitroApp?.captureError?.(error, { tags: [type] });
+};
+process.on("unhandledRejection", (error) => captureUnhandledDirectError(error, "unhandledRejection"));
+process.on("uncaughtException", (error) => captureUnhandledDirectError(error, "uncaughtException"));`
+    : `setupCloseHooks(server);
+trapUnhandledErrors();`
+}
 
 let shutdownPromise;
 async function shutdown(signal${desktop ? ", exitProcess = true" : ""}) {
@@ -677,7 +755,11 @@ try {
   if (typeof addressInfo === "string") {
     console.log(\`Listening on unix socket \${addressInfo}\`);
   } else if (addressInfo) {
-    const configuredBaseURL = useRuntimeConfig().app.baseURL || "";
+    const configuredBaseURL = ${
+      directFetch
+        ? `nitroFallbackLoaded ? (nitroFallbackLoaded.useRuntimeConfig().app.baseURL || "") : (process.env.NITRO_APP_BASE_URL ?? ${basePathLiteral})`
+        : 'useRuntimeConfig().app.baseURL || ""'
+    };
     const baseURL = configuredBaseURL.endsWith("/")
       ? configuredBaseURL.slice(0, -1)
       : configuredBaseURL;
@@ -696,7 +778,7 @@ try {
 }
 
 if (import.meta._tasks) {
-  startScheduleRunner({ waitUntil: server.waitUntil });
+  ${directFetch ? `const [{ startScheduleRunner }] = await Promise.all([\n    import("#nitro/runtime/task"),\n    loadNitroFallback(),\n  ]);\n  startScheduleRunner({ waitUntil: server.waitUntil });` : "startScheduleRunner({ waitUntil: server.waitUntil });"}
 }
 ${
   desktop

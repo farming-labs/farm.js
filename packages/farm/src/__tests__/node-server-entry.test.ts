@@ -64,6 +64,32 @@ describe("Farm production Node entry", () => {
     expect(source).toContain('from "./nitro-entry.mjs"');
   });
 
+  it("defers Nitro router and hook imports until fallback when directFetch is enabled", async () => {
+    const source = createFarmNodeServerEntry({
+      nitroEntryFile: "nitro-entry.mjs",
+      directEntryFile: "farm-direct-runtime.mjs",
+      nodeAdapterModule: "srvx/node",
+      server: resolveFarmServerConfig({}),
+      websocketAdapterModule: "crossws/adapters/node",
+      basePath: "/app",
+      directFetch: true,
+    });
+
+    await expect(transform(source, { loader: "js", format: "esm" })).resolves.toBeDefined();
+    expect(source).toContain('from "./farm-direct-runtime.mjs"');
+    expect(source).not.toContain('from "./nitro-entry.mjs"');
+    expect(source).not.toContain('from "#nitro/runtime/app"');
+    expect(source).not.toContain('from "#nitro/runtime/runtime-config"');
+    expect(source).not.toContain('from "#nitro/runtime/error/hooks"');
+    expect(source).not.toContain('from "#nitro/runtime/shutdown"');
+    expect(source).not.toContain('from "#nitro/runtime/task"');
+    expect(source).toContain('import("#nitro/runtime/app")');
+    expect(source).toContain('import("#nitro/runtime/runtime-config")');
+    expect(source).toContain('import("crossws/adapters/node")');
+    expect(source).toContain('process.env.NITRO_APP_BASE_URL ?? "/app"');
+    expect(source).toContain("farmDirectFetch(request, req, res, server.waitUntil)");
+  });
+
   it("gives the Bun entry Farm's startup and shutdown instead of srvx's", async () => {
     const source = createFarmBunServerEntry({
       nitroEntryFile: "nitro-entry.mjs",

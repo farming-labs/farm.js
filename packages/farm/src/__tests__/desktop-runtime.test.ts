@@ -495,7 +495,10 @@ async function outputManifest(dir: string): Promise<Record<string, string>> {
     // built server sits beside the compile-cache launcher that `node-server` makes `index.mjs`.
     if (relative === "nitro.json") {
       contents = Buffer.from(contents.toString("utf8").replace(/"date": "[^"]+"/, '"date": ""'));
-    } else if (relative === path.join("server", "farm-server.mjs")) {
+    } else if (
+      relative === path.join("server", "farm-server.mjs") ||
+      relative === path.join("server", "_chunks", "app.mjs")
+    ) {
       const lines = contents.toString("utf8").split("\n");
       contents = Buffer.from(
         lines
