@@ -149,6 +149,48 @@ export const dynamic = "force-dynamic";
     }
   });
 
+  it("falls back for exports whose value only loading the module gives", () => {
+    const sources = [
+      // TypeScript import-equals, namespace and enum exports.
+      "namespace P { export const v = 30 }\nexport import revalidate = P.v;\nexport default () => null;",
+      "namespace P { export const list = () => [] }\nexport import getStaticPaths = P.list;\nexport default () => null;",
+      "export namespace dynamic { export const mode = 1 }\nexport default () => null;",
+      "export enum ssg { On }\nexport default () => null;",
+      // A const read before its declaration throws when the module loads.
+      "export const revalidate = X;\nconst X = 5;\nexport default () => null;",
+    ];
+    for (const source of sources) {
+      expect(extractStaticRouteModuleConfig("/app/src/app/page.tsx", source), source).toEqual({
+        status: "fallback",
+      });
+    }
+  });
+
+  it("reads export names spelled with escapes", () => {
+    for (const [source, config] of [
+      ['const x = 0;\nexport { x as "re\\x76alidate" };', { revalidate: 0 }],
+      ['const x = "force-static";\nexport { x as "dyn\\\namic" };', { dynamic: "force-static" }],
+      ['const x = "force-static";\nexport { x as "dyn\\amic" };', { dynamic: "force-static" }],
+    ] as const) {
+      expect(
+        extractStaticRouteModuleConfig(
+          "/app/src/app/page.ts",
+          `${source}\nexport default () => null;`,
+        ),
+        source,
+      ).toEqual({ status: "resolved", config, hasStaticPathsExport: false });
+    }
+  });
+
+  it("reads a module's own undefined", () => {
+    expect(
+      extractStaticRouteModuleConfig(
+        "/app/src/app/page.ts",
+        "const undefined = 5;\nexport const revalidate = undefined;\nexport default () => null;",
+      ),
+    ).toEqual({ status: "resolved", config: { revalidate: 5 }, hasStaticPathsExport: false });
+  });
+
   it("falls back for unsupported file extensions and syntax errors", () => {
     expect(
       extractStaticRouteModuleConfig("/app/src/app/page.vue", `<template><div/></template>`),

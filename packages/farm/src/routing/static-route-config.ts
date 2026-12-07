@@ -40,7 +40,7 @@ const STATIC_PATH_EXPORT_NAMES = new Set(["getStaticPaths", "generateStaticParam
 const SCRIPT_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"]);
 
 const CONFIG_OR_DYNAMIC_EXPORT_HINT =
-  /\b(?:runtime|regions|maxDuration|ssg|ppr|experimental_ppr|revalidate|dynamic|getStaticPaths|generateStaticParams)\b|export\s*\*|\bmodule\.exports\b|\bexports\s*[[.]|\\u(?:\{[0-9a-fA-F]+\}|[0-9a-fA-F]{4})/;
+  /\b(?:runtime|regions|maxDuration|ssg|ppr|experimental_ppr|revalidate|dynamic|getStaticPaths|generateStaticParams)\b|export\s*\*|\bmodule\.exports\b|\bexports\s*[[.]|\\u(?:\{[0-9a-fA-F]+\}|[0-9a-fA-F]{4})|\bas\s*["']/;
 
 const COMMONJS_EXPORT_HINT = /\bmodule\.exports\b|\bexports\s*[[.]/;
 
@@ -116,11 +116,21 @@ function evaluatePrimitiveLiteral(
   }
 
   if (expr.type === "Identifier") {
-    if (expr.name === "undefined") {
+    const target = localConsts.get(expr.name);
+    // A module may declare its own `undefined`.
+    if (!target && expr.name === "undefined") {
       return { ok: true, value: undefined };
     }
-    const target = localConsts.get(expr.name);
     if (!target || seen.has(expr.name)) return { ok: false };
+    // Top-level initializers run in source order: a const read before its declaration has run
+    // throws when the module loads, so only the module itself can say what happens.
+    if (
+      typeof target.end !== "number" ||
+      typeof expr.start !== "number" ||
+      target.end > expr.start
+    ) {
+      return { ok: false };
+    }
     seen.add(expr.name);
     return evaluatePrimitiveLiteral(target, localConsts, seen);
   }
@@ -270,6 +280,18 @@ export function extractStaticRouteModuleConfig(
   let hasStaticPathsExport = false;
 
   for (const stmt of body) {
+    // `export import revalidate = Config.value`, `export namespace`, `export enum`: TypeScript
+    // exports whose value only running the module gives.
+    if (
+      (stmt.type === "TSImportEqualsDeclaration" && stmt.isExport) ||
+      (stmt.type === "ExportNamedDeclaration" &&
+        (stmt.declaration?.type === "TSImportEqualsDeclaration" ||
+          stmt.declaration?.type === "TSModuleDeclaration" ||
+          stmt.declaration?.type === "TSEnumDeclaration") &&
+        stmt.declaration.declare !== true)
+    ) {
+      return { status: "fallback" };
+    }
     if (stmt.type === "ExportAllDeclaration") {
       if (stmt.exportKind === "type") continue;
       return { status: "fallback" };
