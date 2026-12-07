@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { redirect } from "../navigation";
+import { notFound, redirect } from "../navigation";
 import {
   _describeServerFunction,
   _invokeServerFunction,
@@ -46,6 +46,7 @@ describe("server functions invoked outside the action transport", () => {
     const handler = vi.fn(({ input, error }) => {
       if (input.seat === "taken") error("SOLD_OUT", { seat: input.seat });
       if (input.seat === "moved") redirect("/seats/new");
+      if (input.seat === "gone") notFound();
       if (input.seat === "boom") throw new Error("private detail");
       return { booked: input.seat };
     });
@@ -78,6 +79,11 @@ describe("server functions invoked outside the action transport", () => {
       reason: "redirect",
       url: "/seats/new",
       status: 307,
+    });
+
+    expect(await _invokeServerFunction(book, { seat: "gone" }, request())).toEqual({
+      ok: false,
+      reason: "notFound",
     });
 
     const error = await _invokeServerFunction(book, { seat: "boom" }, request());

@@ -126,6 +126,8 @@ export async function handleFarmNativeServerFnRequest(
     }
     case "redirect":
       return json(200, { redirect: { url: outcome.url, status: outcome.status } });
+    case "notFound":
+      return refuse(404, "not_found", "Not Found");
     default:
       // Anything else can hold private data: it is reported on the server only.
       console.error("[Farm] A server function called from a native screen failed:", outcome.error);

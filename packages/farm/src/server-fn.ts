@@ -6,7 +6,7 @@ import {
 import { _resolveCurrentRequestForApp, _toAppRequestView } from "./server/request-bridge";
 import { applyFarmCacheInvalidationTargets, type FarmCacheInvalidationTarget } from "./cache";
 import { ServerActionError, ServerFnFailure, isServerFnFailure } from "./server-fn-error";
-import { getFarmRedirectError } from "./navigation-errors";
+import { getFarmRedirectError, isFarmNotFoundError } from "./navigation-errors";
 import { wrapZodArrayFieldValues } from "./zod-schema";
 import type { EndpointMCPMetadata } from "./api/endpoint";
 
@@ -350,6 +350,8 @@ export type ServerFunctionInvocation =
       readonly url: string;
       readonly status: number;
     }
+  /** The handler called `notFound()`. */
+  | { readonly ok: false; readonly reason: "notFound" }
   /** Anything else. Can contain private data, so callers must not expose it. */
   | { readonly ok: false; readonly reason: "error"; readonly error: unknown };
 
@@ -380,6 +382,7 @@ export async function _invokeServerFunction(
     if (redirect) {
       return { ok: false, reason: "redirect", url: redirect.url, status: redirect.status };
     }
+    if (isFarmNotFoundError(error)) return { ok: false, reason: "notFound" };
     return { ok: false, reason: "error", error };
   }
 }

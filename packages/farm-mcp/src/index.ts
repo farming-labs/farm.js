@@ -566,6 +566,10 @@ async function invokeServerFunctionTool(
     }
     case "redirect":
       return toolError(JSON.stringify({ redirect: { url: outcome.url, status: outcome.status } }));
+    case "notFound":
+      return toolError(
+        JSON.stringify({ error: { code: "not_found", status: 404, message: "Not Found" } }),
+      );
     default:
       // Undeclared errors can carry private data: log them, return a generic message.
       console.error(

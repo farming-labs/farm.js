@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { notFound } from "../navigation";
 import { createServerFn } from "../server-fn";
 import { handleFarmNativeServerFnRequest } from "../mobile/native-server-fn-handler";
 import {
@@ -27,6 +28,9 @@ const archived = createServerFn({
   errors: { archived: { status: 409, data: z.object({ id: z.string() }), message: "Archived" } },
   handler: async ({ error }) => error("archived", { id: "7" }),
 });
+const missing = createServerFn({
+  handler: async () => notFound(),
+});
 const broken = createServerFn({
   handler: async () => {
     throw new Error("database password is hunter2");
@@ -39,7 +43,13 @@ const cyclic = createServerFn({
     return value;
   },
 });
-const functions: Record<string, unknown> = { create: createNote, archived, broken, cyclic };
+const functions: Record<string, unknown> = {
+  create: createNote,
+  archived,
+  missing,
+  broken,
+  cyclic,
+};
 
 function call(body: unknown, headers: Record<string, string> = { "x-farm-mobile": "notes" }) {
   return handleFarmNativeServerFnRequest(
@@ -75,12 +85,15 @@ describe("the native server function endpoint", () => {
     }
   });
 
-  it("answers declared failures, and hides everything else", async () => {
+  it("answers declared failures and notFound(), and hides everything else", async () => {
     const failure = await call({ id: "archived", input: null });
     expect(failure.status).toBe(409);
     expect(await failure.json()).toEqual({
       error: { code: "archived", status: 409, message: "Archived", data: { id: "7" } },
     });
+    const gone = await call({ id: "missing" });
+    expect(gone.status).toBe(404);
+    expect(await gone.json()).toEqual({ error: { code: "not_found", message: "Not Found" } });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const crash = await call({ id: "broken" });
     expect(crash.status).toBe(500);
