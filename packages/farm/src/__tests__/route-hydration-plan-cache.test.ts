@@ -3,7 +3,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   findFarmClientOnlyImport,
   invalidateFarmClientOnlyScan,
@@ -205,6 +205,68 @@ describe("client-only node_modules scan disk cache", () => {
     } finally {
       invalidateFarmClientOnlyScan();
       await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("client-only scan disk cache across installs", () => {
+  it("drops persisted verdicts when a reinstall relinks a package's dependency", async () => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "farm-client-only-relink-")),
+    );
+    const write = async (file: string, text: string) => {
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, text, "utf8");
+    };
+    const freshScanner = async () => {
+      vi.resetModules();
+      return await import("../islands-react-server-exports");
+    };
+    try {
+      // pnpm layout: node_modules/pkg -> .pnpm/pkg@1.0.0, whose `dep` links to dep@1.0.0.
+      const store = path.join(root, "node_modules", ".pnpm");
+      const pkgDir = path.join(store, "pkg@1.0.0", "node_modules", "pkg");
+      await write(path.join(pkgDir, "package.json"), '{"name":"pkg","main":"index.js"}');
+      await write(path.join(pkgDir, "index.js"), 'import { b } from "dep";\nexport const a = b;\n');
+      const dep1 = path.join(store, "dep@1.0.0", "node_modules", "dep");
+      await write(path.join(dep1, "package.json"), '{"name":"dep","main":"index.js"}');
+      await write(path.join(dep1, "index.js"), "export const b = 1;\n");
+      const dep2 = path.join(store, "dep@2.0.0", "node_modules", "dep");
+      await write(path.join(dep2, "package.json"), '{"name":"dep","main":"index.js"}');
+      await write(path.join(dep2, "index.js"), 'import "client-only";\nexport const b = 2;\n');
+      const clientOnly = path.join(store, "dep@2.0.0", "node_modules", "client-only");
+      await write(
+        path.join(clientOnly, "package.json"),
+        '{"name":"client-only","main":"index.js"}',
+      );
+      await write(path.join(clientOnly, "index.js"), "\n");
+      await fs.symlink(pkgDir, path.join(root, "node_modules", "pkg"), "junction");
+      const depLink = path.join(store, "pkg@1.0.0", "node_modules", "dep");
+      await fs.symlink(dep1, depLink, "junction");
+      await write(path.join(root, "pnpm-lock.yaml"), "dep: 1.0.0\n");
+      await write(path.join(root, "node_modules", ".modules.yaml"), "dep: 1.0.0\n");
+      const page = path.join(root, "src", "page.tsx");
+      const code = 'import { a } from "pkg";\nexport default function Page() { return a; }\n';
+      await write(page, code);
+      const cacheFile = path.join(root, ".farm", "cache", "client-only-scan.json");
+
+      let scanner = await freshScanner();
+      scanner.useFarmClientOnlyScanCacheFile(cacheFile, false, root);
+      expect(scanner.findFarmClientOnlyImport(code, page)).toBeNull();
+      scanner.persistFarmClientOnlyScanCacheSync();
+
+      // `pnpm up dep`: the lockfile changes and pkg's `dep` now links to dep@2.0.0.
+      await fs.unlink(depLink);
+      await fs.symlink(dep2, depLink, "junction");
+      await write(path.join(root, "pnpm-lock.yaml"), "dep: 2.0.0\n");
+      await write(path.join(root, "node_modules", ".modules.yaml"), "dep: 2.0.0\n");
+
+      scanner = await freshScanner();
+      scanner.useFarmClientOnlyScanCacheFile(cacheFile, false, root);
+      expect(scanner.findFarmClientOnlyImport(code, page)).toMatchObject({ specifier: "pkg" });
+    } finally {
+      vi.resetModules();
+      await fs.rm(root, { recursive: true, force: true });
     }
   });
 });

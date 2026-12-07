@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseAst } from "rolldown/parseAst";
 import { parseSync } from "rolldown/utils";
+import { computeRouteHydrationPlanEnvHash } from "./utils/route-hydration-plan-cache";
 import { FARM_VERSION } from "./version";
 import {
   farmSourceSnapshotPathKey,
@@ -825,6 +826,8 @@ interface StoredClientOnlyScanEntry {
 interface StoredClientOnlyScanCache {
   schema: number;
   farm: string;
+  /** Lockfiles, `node_modules` markers and config: a reinstall can relink a package's dependency. */
+  env?: string;
   paths: ClientOnlyPathStamp[];
   entries: Record<string, StoredClientOnlyScanEntry>;
 }
@@ -832,6 +835,7 @@ interface StoredClientOnlyScanCache {
 const CLIENT_ONLY_SCAN_CACHE_SCHEMA = 1;
 
 let clientOnlyScanCacheFile: string | undefined;
+let clientOnlyScanCacheEnv: string | undefined;
 let clientOnlyScanCacheAutoPersist = false;
 let clientOnlyScanCacheDirty = false;
 let storedClientOnlyPaths: ClientOnlyPathStamp[] = [];
@@ -861,12 +865,22 @@ export function resolveFarmClientOnlyScanCacheFile(root: string, distDir: string
   return path.resolve(root, distDir, "cache", "client-only-scan.json");
 }
 
-/** @internal Load persisted node_modules client-only scan verdicts from `file`. */
-export function useFarmClientOnlyScanCacheFile(file: string, autoPersist = false): void {
+/**
+ * @internal Load persisted node_modules client-only scan verdicts from `file`. An entry records the
+ * files a scan read, not the pnpm links it followed to reach them, so the cache also records the
+ * install of the app at `root` and is dropped when a lockfile or `node_modules` changes.
+ */
+export function useFarmClientOnlyScanCacheFile(
+  file: string,
+  autoPersist = false,
+  root = path.dirname(path.dirname(path.dirname(path.resolve(file)))),
+): void {
   const resolved = path.resolve(file);
   clientOnlyScanCacheAutoPersist = autoPersist;
-  if (clientOnlyScanCacheFile === resolved) return;
+  const env = computeRouteHydrationPlanEnvHash(root, "client-only-scan");
+  if (clientOnlyScanCacheFile === resolved && clientOnlyScanCacheEnv === env) return;
   clientOnlyScanCacheFile = resolved;
+  clientOnlyScanCacheEnv = env;
   clientOnlyScanCacheDirty = false;
   storedClientOnlyPaths = [];
   storedClientOnlyEntries = new Map();
@@ -878,7 +892,8 @@ export function useFarmClientOnlyScanCacheFile(file: string, autoPersist = false
       !raw ||
       typeof raw !== "object" ||
       (raw as StoredClientOnlyScanCache).schema !== CLIENT_ONLY_SCAN_CACHE_SCHEMA ||
-      (raw as StoredClientOnlyScanCache).farm !== FARM_VERSION
+      (raw as StoredClientOnlyScanCache).farm !== FARM_VERSION ||
+      (raw as StoredClientOnlyScanCache).env !== env
     ) {
       return;
     }
@@ -994,6 +1009,7 @@ function serializeClientOnlyScanCache(): { file: string; contents: string } | nu
     contents: JSON.stringify({
       schema: CLIENT_ONLY_SCAN_CACHE_SCHEMA,
       farm: FARM_VERSION,
+      env: clientOnlyScanCacheEnv,
       paths,
       entries,
     } satisfies StoredClientOnlyScanCache),

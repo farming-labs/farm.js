@@ -182,7 +182,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
       universalBuildModulePromise = import("../nitro/universal-build");
     }
     usePackageClientBoundaryCacheFile(resolvePackageClientBoundaryCacheFile(root, distDir));
-    useFarmClientOnlyScanCacheFile(resolveFarmClientOnlyScanCacheFile(root, distDir));
+    useFarmClientOnlyScanCacheFile(resolveFarmClientOnlyScanCacheFile(root, distDir), false, root);
 
     logger.info(`🚜 Building Farm.js application with preset: ${preset}...`);
 
