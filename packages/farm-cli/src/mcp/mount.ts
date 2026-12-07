@@ -143,7 +143,6 @@ export interface NativeMcpfsCommandPlan {
   mode: "fuse" | "virtiofs";
   binary: "mcpfs-fusefs" | "mcpfs-virtiofs";
   args: string[];
-  env: Record<string, string>;
   commandLine: string;
 }
 
@@ -155,15 +154,13 @@ export function buildNativeMcpfsCommand(options: {
   const binary = options.mode === "virtiofs" ? "mcpfs-virtiofs" : "mcpfs-fusefs";
   const serverSpec = `${options.profile.name}=${options.profile.endpoint}`;
   const args = ["--mountpoint", path.resolve(options.mountDir), "--server", serverSpec];
-  const env: Record<string, string> = {};
   if (options.profile.bearerTokenEnv) {
+    // Pass the variable's name only. The child inherits the environment, so the token
+    // value never appears in the plan that `--dry-run --json` prints.
     args.push("--bearer-token-env", `${options.profile.name}=${options.profile.bearerTokenEnv}`);
-    if (process.env[options.profile.bearerTokenEnv]) {
-      env[options.profile.bearerTokenEnv] = process.env[options.profile.bearerTokenEnv]!;
-    }
   }
   const commandLine = [binary, ...args.map((a) => (/\s/.test(a) ? `"${a}"` : a))].join(" ");
-  return { mode: options.mode, binary, args, env, commandLine };
+  return { mode: options.mode, binary, args, commandLine };
 }
 
 export async function runNativeMcpfsMount(
@@ -181,10 +178,7 @@ export async function runNativeMcpfsMount(
     );
   }
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(plan.binary, plan.args, {
-      stdio: "inherit",
-      env: { ...process.env, ...plan.env },
-    });
+    const child = spawn(plan.binary, plan.args, { stdio: "inherit" });
     child.on("error", (err) => {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") {
         reject(
