@@ -4,6 +4,7 @@ import {
   McpServer,
   SUPPORTED_PROTOCOL_VERSIONS,
   type AuthInfo,
+  type CacheHint,
   type ToolAnnotations,
 } from "@modelcontextprotocol/server";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
@@ -18,17 +19,24 @@ import {
 import type {
   FarmMCPAuthorization,
   FarmMCPAuthorizeContext,
+  FarmMCPCacheConfig,
   FarmMCPConfig,
   FarmMCPTool,
   FarmMCPStandaloneTool,
   FarmMCPExecuteContext,
   FarmMCPServerFunction,
+  FarmMCPSkill,
+  FarmMCPSkillFile,
   FarmMCPPrompt,
   FarmMCPResource,
   FarmMCPServer,
 } from "@farm.js/core";
 import {
   _publishFarmMCPCatalog,
+  computeFarmMCPCatalogETag,
+  createFarmAgentSkillsResponse,
+  FARM_MCP_CACHE_TTL_HEADER,
+  FARM_MCP_CATALOG_ETAG_HEADER,
   isEndpointFailure,
   parseRouteSchema,
   type FarmMCPCatalogDetails,
@@ -42,16 +50,26 @@ import {
 import { _withFarmToolCallPayload, emitFarmEvent } from "@farm.js/core/observability";
 import {
   bindPrompts,
+  normalizeCacheHint,
   registerResourcesAndPrompts,
   validateResources,
   type BoundPrompt,
 } from "./resources.js";
+import {
+  loadSkillsFromDirectory,
+  loadSkillsFromIndex,
+  registerSkills,
+  toStaticSkills,
+  validateSkills,
+  type BoundSkill,
+} from "./skills.js";
 import { toJSONSchema } from "zod";
 
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 const PROTECTED_HEADER =
   /^(authorization|cookie|set-cookie|proxy-authorization|x-api-key|x-auth-token|x-.*(?:token|secret|key)|connection|keep-alive|te|trailer|transfer-encoding|upgrade|host|origin|referer|forwarded|via|x-forwarded-.+|x-real-ip|x-client-ip|x-cluster-client-ip|x-original-.+|x-rewrite-url|cf-.+|true-client-ip|fastly-.+|x-vercel-.+|sec-fetch-.+|access-control-request-.+)$/i;
 const schemaValidator = new CfWorkerJsonSchemaValidator();
+const DEFAULT_RESOURCE_CACHE_TTL_MS = 30_000;
 
 type JSONSchema = Record<string, unknown>;
 type JSONRecord = Record<string, unknown>;
@@ -90,13 +108,23 @@ type BoundTool = BoundToolBase &
 export type { FarmMCPStandaloneTool, FarmMCPExecuteContext } from "@farm.js/core";
 
 export type {
+  FarmMCPCacheConfig,
   FarmMCPPrompt,
   FarmMCPPromptMessage,
   FarmMCPResource,
   FarmMCPResourceContent,
   FarmMCPResourceContext,
   FarmMCPResourceListing,
+  FarmMCPSkill,
+  FarmMCPSkillFile,
 } from "@farm.js/core";
+
+export { loadSkillsFromDirectory, loadSkillsFromIndex };
+
+/** Define an Agent Skill exposed via the MCP Skills extension (`skill://<name>/SKILL.md`) with SHA-256 verification. */
+export function defineSkill(definition: FarmMCPSkill): FarmMCPSkill {
+  return definition;
+}
 
 /** Define a server-only MCP resource: read-only context at a fixed URI or a URI template. */
 export function defineResource(definition: FarmMCPResource): FarmMCPResource {
@@ -122,14 +150,18 @@ export function defineTool<
 }
 
 /**
- * Mount an experimental Streamable HTTP MCP server with API routes and standalone tools.
- * API endpoints retain their validation and middleware; standalone tools own their schema and execute.
+ * Mount a Streamable HTTP MCP server with API routes, server functions, standalone tools,
+ * resources, prompts, and Agent Skills.
  */
 export function apiMcp(options: APIMCPOptions): FarmPlugin {
   const normalized = validateOptions(options);
   const resources = validateResources(normalized.resources);
   const prompts = bindPrompts(normalized.prompts);
+  const skills = validateSkills(normalized.skills);
+  const publicStaticSkills = !normalized.authorize ? toStaticSkills(skills) : [];
   let unpublishCatalog: (() => void) | undefined;
+
+  const needsRuntimeBefore = Boolean(normalized.oauth || publicStaticSkills.length > 0);
 
   return {
     name: "farm:api-mcp",
@@ -142,6 +174,7 @@ export function apiMcp(options: APIMCPOptions): FarmPlugin {
         tools,
         resources,
         prompts,
+        skills,
         (server, catalog, details) => {
           unpublishCatalog?.();
           unpublishCatalog = _publishFarmMCPCatalog(server, catalog, details);
@@ -161,14 +194,25 @@ export function apiMcp(options: APIMCPOptions): FarmPlugin {
         }),
       ] as const;
     },
-    // Only an oauth endpoint has metadata to serve, so others add no runtime hooks:
+    // Only an oauth or public-skills endpoint has metadata to serve, so others add no runtime hooks:
     // any runtime hook makes the production build bundle the plugin runtime.
-    ...(normalized.oauth
+    ...(needsRuntimeBefore
       ? {
           runtime: {
-            // before only answers the metadata endpoint; other responses pass through.
+            // before only answers OAuth protected-resource metadata and public /.well-known/agent-skills/*;
+            // all other requests pass through untouched.
             cache: "public" as const,
-            before: ({ request }) => protectedResourceMetadata(request, normalized),
+            before: ({ request }) => {
+              if (normalized.oauth) {
+                const metadata = protectedResourceMetadata(request, normalized);
+                if (metadata) return metadata;
+              }
+              if (publicStaticSkills.length > 0) {
+                const skillResponse = createFarmAgentSkillsResponse(request, publicStaticSkills);
+                if (skillResponse) return skillResponse;
+              }
+              return undefined;
+            },
           },
         }
       : {}),
@@ -180,6 +224,7 @@ function createHandler(
   tools: readonly BoundTool[],
   resources: readonly FarmMCPResource[],
   prompts: readonly BoundPrompt[],
+  skills: readonly BoundSkill[],
   publish: (
     server: FarmMCPServer,
     catalog: readonly FarmMCPTool[],
@@ -206,49 +251,88 @@ function createHandler(
     ...(options.description ? { description: options.description } : {}),
   };
   const serverIdentity = Object.freeze({ ...serverInfo, path: options.path });
+  const schemas = Object.fromEntries(
+    tools.map((tool) => [
+      tool.config.name,
+      {
+        input: tool.inputSchema,
+        ...(tool.outputSchema === undefined ? {} : { output: tool.outputSchema }),
+      },
+    ]),
+  );
+  const publishedResources = resources.map(
+    ({ name, title, description, mimeType, uri, uriTemplate }) =>
+      Object.fromEntries(
+        Object.entries({ name, title, description, mimeType, uri, uriTemplate }).filter(
+          ([, value]) => value !== undefined,
+        ),
+      ) as { name: string },
+  );
+  const publishedPrompts = prompts.map(
+    ({ definition, argsJSONSchema }) =>
+      Object.fromEntries(
+        Object.entries({
+          name: definition.name,
+          title: definition.title,
+          description: definition.description,
+          arguments: argsJSONSchema,
+        }).filter(([, value]) => value !== undefined),
+      ) as { name: string },
+  );
+  const publishedSkills = skills.map((skill) => ({
+    name: skill.name,
+    ...(skill.title ? { title: skill.title } : {}),
+    description: skill.description,
+    uri: skill.uri,
+    digest: skill.digest ?? "",
+  }));
+  const catalogEtag = computeFarmMCPCatalogETag({
+    server: serverIdentity,
+    tools: catalog,
+    schemas,
+    resources: publishedResources,
+    prompts: publishedPrompts,
+    skills: publishedSkills,
+    ...(options.cacheHint ? { cache: options.cacheHint } : {}),
+  });
+  const advertisedTtlMs = options.cacheHint?.ttlMs ?? DEFAULT_RESOURCE_CACHE_TTL_MS;
+
   // The app manifest (/.well-known/farmjs.json) lists schemas, resources and prompts too,
-  // and the server card core serves for /.well-known/ai-catalog.json uses the versions.
+  // and the server card core serves for /.well-known/ai-catalog.json uses the versions and ETag.
   publish(serverIdentity, catalog, {
     // Without authorize, any client lists the catalog, so the public manifest may too.
     public: !options.authorize,
     protocolVersions: [...SUPPORTED_PROTOCOL_VERSIONS],
-    schemas: Object.fromEntries(
-      tools.map((tool) => [
-        tool.config.name,
-        {
-          input: tool.inputSchema,
-          ...(tool.outputSchema === undefined ? {} : { output: tool.outputSchema }),
-        },
-      ]),
-    ),
-    resources: resources.map(
-      ({ name, title, description, mimeType, uri, uriTemplate }) =>
-        Object.fromEntries(
-          Object.entries({ name, title, description, mimeType, uri, uriTemplate }).filter(
-            ([, value]) => value !== undefined,
-          ),
-        ) as { name: string },
-    ),
-    prompts: prompts.map(
-      ({ definition, argsJSONSchema }) =>
-        Object.fromEntries(
-          Object.entries({
-            name: definition.name,
-            title: definition.title,
-            description: definition.description,
-            arguments: argsJSONSchema,
-          }).filter(([, value]) => value !== undefined),
-        ) as { name: string },
-    ),
+    schemas,
+    resources: publishedResources,
+    prompts: publishedPrompts,
+    ...(publishedSkills.length > 0 ? { skills: publishedSkills } : {}),
+    ...(options.cacheHint ? { cache: options.cacheHint } : {}),
+    etag: catalogEtag,
   });
   const toolNames = new Set(catalog.map(({ name }) => name));
   const resourceNames = new Set(resources.map(({ name }) => name));
   const promptNames = new Set(prompts.map(({ definition }) => definition.name));
+  const skillNames = new Set(skills.map(({ name }) => name));
+  const serverCacheHints = options.cacheHint
+    ? {
+        "tools/list": options.cacheHint,
+        "prompts/list": options.cacheHint,
+        "resources/list": options.cacheHint,
+        "resources/templates/list": options.cacheHint,
+        "resources/read": options.cacheHint,
+      }
+    : undefined;
   const mcp = createMcpHandler(({ requestInfo, authInfo }) => {
     const server = new McpServer(serverInfo, {
-      capabilities: { tools: {} },
+      capabilities: {
+        tools: {},
+        ...(resources.length > 0 || skills.length > 0 ? { resources: {} } : {}),
+        ...(prompts.length > 0 ? { prompts: {} } : {}),
+      },
       // Bounds the work of validating one call's arguments; the SDK sets no limit.
       maxToolInputElements: options.maxToolInputElements,
+      ...(serverCacheHints ? { cacheHints: serverCacheHints } : {}),
     });
     const allowed = authInfo?.extra?.farmAllowedTools as readonly string[] | undefined;
     const allowedNames = allowed === undefined ? undefined : new Set(allowed);
@@ -320,6 +404,13 @@ function createHandler(
       authorization: authInfo?.extra?.farmAuthorization as FarmMCPAuthorization | undefined,
       allowedResources: toNameSet(authInfo?.extra?.farmAllowedResources),
       allowedPrompts: toNameSet(authInfo?.extra?.farmAllowedPrompts),
+      defaultCacheHint: options.cacheHint,
+    });
+    registerSkills(server, skills, {
+      request: requestInfo,
+      authorization: authInfo?.extra?.farmAuthorization as FarmMCPAuthorization | undefined,
+      allowedSkills: toNameSet(authInfo?.extra?.farmAllowedSkills),
+      defaultCacheHint: options.cacheHint,
     });
     return server;
   });
@@ -365,14 +456,26 @@ function createHandler(
       authorization = { subject: "anonymous" };
     }
 
-    return mcp.fetch(request, {
+    const response = await mcp.fetch(request, {
       parsedBody,
       authInfo: toMCPAuthInfo(authorization, {
         tools: resolveAllowedNames(authorization.tools, toolNames, "tool"),
         resources: resolveAllowedNames(authorization.resources, resourceNames, "resource"),
         prompts: resolveAllowedNames(authorization.prompts, promptNames, "prompt"),
+        skills: resolveAllowedNames(authorization.skills, skillNames, "skill"),
       }),
     });
+    if (response.status >= 200 && response.status < 300) {
+      const headers = new Headers(response.headers);
+      headers.set(FARM_MCP_CATALOG_ETAG_HEADER, catalogEtag);
+      headers.set(FARM_MCP_CACHE_TTL_HEADER, String(advertisedTtlMs));
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      });
+    }
+    return response;
   };
 }
 
@@ -678,8 +781,14 @@ function bindTools(api: PluginLocalAPI, options: NormalizedOptions): BoundTool[]
         selected.push(bindServerFunction(definition, _describeServerFunction(definition)!));
         continue;
       }
-      const { endpoint, ...metadata } =
-        typeof definition === "function" ? { endpoint: definition } : (definition ?? {});
+      const {
+        endpoint,
+        path: _routePath,
+        method: _routeMethod,
+        ...metadata
+      } = typeof definition === "function"
+        ? { endpoint: definition, path: undefined, method: undefined }
+        : (definition ?? {});
       if (
         typeof endpoint !== "function" ||
         !endpoint.__types ||
@@ -707,9 +816,14 @@ function bindTools(api: PluginLocalAPI, options: NormalizedOptions): BoundTool[]
     }
   }
 
-  if (selected.length === 0 && !options.resources?.length && !options.prompts?.length) {
+  if (
+    selected.length === 0 &&
+    !options.resources?.length &&
+    !options.prompts?.length &&
+    !options.skills?.length
+  ) {
     throw new TypeError(
-      "apiMcp needs at least one endpoint or standalone tool selected in tools, route-owned MCP metadata, or a resource or prompt.",
+      "apiMcp needs at least one endpoint or standalone tool selected in tools, route-owned MCP metadata, or a resource, prompt, or skill.",
     );
   }
 
@@ -1048,7 +1162,8 @@ function sameAuthorizationIdentity(left: APIMCPAuthorization, right: APIMCPAutho
     sameAuthorizationList(left.scopes, right.scopes) &&
     sameAuthorizationList(left.tools, right.tools) &&
     sameAuthorizationList(left.resources, right.resources) &&
-    sameAuthorizationList(left.prompts, right.prompts)
+    sameAuthorizationList(left.prompts, right.prompts) &&
+    sameAuthorizationList(left.skills, right.skills)
   );
 }
 
@@ -1065,7 +1180,7 @@ function sameAuthorizationList(left: unknown, right: unknown): boolean {
 function resolveAllowedNames(
   allowed: unknown,
   names: ReadonlySet<string>,
-  kind: "tool" | "resource" | "prompt",
+  kind: "tool" | "resource" | "prompt" | "skill",
 ): string[] | undefined {
   if (allowed === undefined) return undefined;
   if (
@@ -1083,6 +1198,7 @@ function toMCPAuthInfo(
     tools?: readonly string[];
     resources?: readonly string[];
     prompts?: readonly string[];
+    skills?: readonly string[];
   },
 ): AuthInfo {
   return {
@@ -1094,6 +1210,7 @@ function toMCPAuthInfo(
       farmAllowedTools: allowed.tools,
       farmAllowedResources: allowed.resources,
       farmAllowedPrompts: allowed.prompts,
+      farmAllowedSkills: allowed.skills,
     },
   };
 }
@@ -1182,6 +1299,7 @@ interface NormalizedOptions extends Omit<
   version: string;
   maxBatchSize: number;
   maxToolInputElements: number;
+  cacheHint?: CacheHint;
 }
 
 const DEFAULT_MAX_BATCH_SIZE = 25;
@@ -1221,6 +1339,7 @@ function validateOptions(options: APIMCPOptions): NormalizedOptions {
     );
   }
   if (options.oauth !== undefined) validateOAuth(options.oauth);
+  const cacheHint = normalizeCacheHint(options.cache, "apiMcp");
   for (const key of ["title", "description"] as const) {
     const value = options[key];
     if (value !== undefined && (typeof value !== "string" || !value.trim())) {
@@ -1249,5 +1368,6 @@ function validateOptions(options: APIMCPOptions): NormalizedOptions {
     maxToolInputElements,
     name: options.name ?? "farm-api",
     version: options.version ?? "1.0.0",
+    ...(cacheHint ? { cacheHint } : {}),
   };
 }

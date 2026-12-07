@@ -11,11 +11,22 @@
  */
 import { matchAPIRoute } from "./api/route-pattern";
 import { resolveFarmAPICanonicalPathname, resolveFarmAPIServerRoutePath } from "./api/server-path";
+import { createFarmWeakETag } from "./server-http";
 import type { FarmMCPServer, FarmMCPTool } from "./mcp-config";
 
 const CATALOGS = Symbol.for("farm.mcp.catalogs");
 
+/** HTTP header advertising a server's current MCP catalog ETag for CLI/mount freshness checks. */
+export const FARM_MCP_CATALOG_ETAG_HEADER = "X-Farm-MCP-Catalog-ETag";
+/** HTTP header advertising the server's recommended resource cache TTL in milliseconds. */
+export const FARM_MCP_CACHE_TTL_HEADER = "X-Farm-MCP-Cache-Ttl-Ms";
+
 type JSONSchema = Readonly<Record<string, unknown>>;
+
+/** Computes a deterministic weak ETag for a published MCP catalog snapshot. */
+export function computeFarmMCPCatalogETag(payload: unknown): string {
+  return createFarmWeakETag(JSON.stringify(payload));
+}
 
 /** What a server can say beyond its tool list, for the app manifest. All optional. */
 export interface FarmMCPCatalogDetails {
@@ -43,6 +54,21 @@ export interface FarmMCPCatalogDetails {
     /** The arguments' JSON Schema. */
     arguments?: JSONSchema;
   }[];
+  /** Agent Skills exposed via the MCP Skills extension (`skill://`) with SHA-256 digests. */
+  skills?: readonly {
+    name: string;
+    title?: string;
+    description: string;
+    uri: string;
+    digest: string;
+  }[];
+  /** Server-level cache policy for resources and catalog metadata. */
+  cache?: {
+    ttlMs?: number;
+    cacheScope?: "public" | "private";
+  };
+  /** Weak ETag summarizing the published catalog so mount/CLI clients can detect updates cleanly. */
+  etag?: string;
 }
 
 interface PublishedCatalog {

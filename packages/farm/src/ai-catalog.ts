@@ -21,6 +21,7 @@ import type { FarmLlmsTxtLink } from "./llms-txt";
 import {
   _listFarmMCPCatalogs,
   _listFarmRegisteredMCPServers,
+  FARM_MCP_CATALOG_ETAG_HEADER,
   type FarmMCPServerRegistration,
 } from "./mcp-catalog";
 import { createFarmWeakETag, matchesFarmIfNoneMatch } from "./server-http";
@@ -71,6 +72,8 @@ export interface FarmAiCatalogEntry {
 export interface FarmMCPServerListing {
   /** Public path of the server card when this app serves it; a remote server serves its own. */
   cardPath?: string;
+  /** Published catalog ETag when the local MCP server provides one. */
+  catalogEtag?: string;
   card: FarmMCPServerCard;
   entry: FarmAiCatalogEntry;
 }
@@ -81,6 +84,7 @@ interface FarmMCPServerSource {
   title?: string;
   description?: string;
   protocolVersions?: readonly string[];
+  catalogEtag?: string;
   /** A public path on this origin, or an absolute URL on another one. */
   endpoint: string;
   local: boolean;
@@ -98,6 +102,7 @@ function listFarmMCPServerSources(input: FarmAiCatalogInput): FarmMCPServerSourc
     sources.set(endpoint, {
       ...server,
       protocolVersions: details?.protocolVersions,
+      ...(details?.etag ? { catalogEtag: details.etag } : {}),
       endpoint,
       local: true,
     });
@@ -153,6 +158,7 @@ export function listFarmMCPServerCards(
     };
     return {
       ...(cardPath ? { cardPath } : {}),
+      ...(server.catalogEtag ? { catalogEtag: server.catalogEtag } : {}),
       card,
       entry: {
         identifier: `urn:air:${host}:mcp:${slug}`,
@@ -235,7 +241,7 @@ export function createFarmAiCatalogResponse(
     card ? card.card : { specVersion: "1.0", entries: servers.map(({ entry }) => entry) },
   );
   const etag = createFarmWeakETag(body);
-  const headers = {
+  const headers: Record<string, string> = {
     ...corsHeaders(),
     "Content-Type": card
       ? `${SERVER_CARD_TYPE}; charset=utf-8`
@@ -245,6 +251,7 @@ export function createFarmAiCatalogResponse(
     // The body names the request's origin, so caches revalidate rather than reuse it.
     "Cache-Control": "public, max-age=0, must-revalidate",
     ETag: etag,
+    ...(card?.catalogEtag ? { [FARM_MCP_CATALOG_ETAG_HEADER]: card.catalogEtag } : {}),
     "X-Content-Type-Options": "nosniff",
   };
   if (matchesFarmIfNoneMatch(request.headers.get("if-none-match"), etag)) {

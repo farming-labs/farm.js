@@ -173,6 +173,7 @@ import {
   isFarmDefaultMCPPathname,
   resolveFarmDefaultMCPServer,
 } from "../agent-mcp";
+import { loadFarmPublicAgentSkills } from "../agent-skills-fs";
 import {
   resolveFarmTrailingSlashRedirect,
   setFarmTrailingSlashPreference,
@@ -3488,6 +3489,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
         },
         // Pages are read through this server's own socket, with no cookies, as llms-full.txt does.
         readMarkdown: this.createDevMarkdownReader(req),
+        listSkills: () => loadFarmPublicAgentSkills(this.config.root),
       });
       await sendWebResponse(res as any, response);
     } catch (error) {

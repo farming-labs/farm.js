@@ -7,20 +7,36 @@
  * Kept free of Node built-ins: the production server runs on edge runtimes too.
  */
 import {
+  FARM_DEFAULT_MCP_CACHE_TTL_MS,
   FARM_DEFAULT_MCP_DESCRIPTION,
   FARM_DEFAULT_MCP_PROTOCOL_VERSIONS,
+  FARM_DEFAULT_MCP_RESOURCE_TEMPLATES,
   FARM_DEFAULT_MCP_TOOLS,
+  parseFarmPageResourceUri,
   resolveFarmDefaultMCPI18n,
+  toFarmPageResourceUri,
   type FarmDefaultMCPI18n,
   type FarmDefaultMCPPage,
 } from "./agent-mcp";
+import {
+  FARM_SKILL_URI_SCHEME,
+  inferFarmSkillMimeType,
+  parseFarmSkillResourceUri,
+  toFarmSkillResourceUri,
+  type FarmStaticSkill,
+} from "./agent-skills";
 import { stripFarmBasePath } from "./base-path";
 import { resolveFarmLocalePath, type FarmLocalePathConfig } from "./i18n/routing";
 import { resolveFarmAgentOrigin } from "./llms-txt";
+import {
+  computeFarmMCPCatalogETag,
+  FARM_MCP_CACHE_TTL_HEADER,
+  FARM_MCP_CATALOG_ETAG_HEADER,
+} from "./mcp-catalog";
 
 const INSTRUCTIONS =
-  "This server reads the site's public pages. Call list_pages or search_pages to find a page, " +
-  "then read_page with its path to get the page as Markdown. It cannot change anything.";
+  "This server reads the site's public pages and skills. Call list_pages or search_pages to find a page, " +
+  "then read_page (or read page:// and skill:// resources) to get Markdown content. It cannot change anything.";
 // Tool arguments are a path or a short query; anything larger is not a request for this server.
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_BATCH = 16;
@@ -30,6 +46,8 @@ export interface FarmDefaultMCPContext {
   server: { name: string; version: string; title?: string };
   /** The app's public pages for this request's origin. */
   listPages: () => FarmDefaultMCPPage[] | Promise<FarmDefaultMCPPage[]>;
+  /** Optional Agent Skills exposed via `skill://` resources with SHA-256 digests. */
+  listSkills?: () => FarmStaticSkill[] | Promise<FarmStaticSkill[]>;
   /** Reads a Markdown URL anonymously; null when the page does not answer with Markdown. */
   readMarkdown: (url: string) => Promise<string | null>;
   basePath?: string;
@@ -40,6 +58,8 @@ export interface FarmDefaultMCPContext {
    * URL on its origin. Only the path is read from it; pages are always read from this server.
    */
   metadataBase?: unknown;
+  /** Recommended client resource cache TTL in milliseconds (defaults to 30000). */
+  cacheTtlMs?: number;
 }
 
 type JSONRPCId = string | number | null;
@@ -63,8 +83,13 @@ const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 const INTERNAL_ERROR = -32603;
-// Transport-level failures, outside the JSON-RPC range, as the SDK's Streamable HTTP server sends them.
+// Transport-level and resource failures, as the MCP specification and SDK send them.
 const TRANSPORT_ERROR = -32000;
+const RESOURCE_NOT_FOUND = -32002;
+
+interface RequestMeta {
+  catalogEtag?: string;
+}
 
 /**
  * Answers one request to the default MCP endpoint: stateless Streamable HTTP, JSON
@@ -109,6 +134,14 @@ export async function handleFarmDefaultMCPRequest(
     return json(400, rpcError(null, { code: PARSE_ERROR, message: "Parse error." }));
   }
 
+  const ttlMs =
+    typeof context.cacheTtlMs === "number" &&
+    Number.isFinite(context.cacheTtlMs) &&
+    context.cacheTtlMs >= 0
+      ? Math.floor(context.cacheTtlMs)
+      : FARM_DEFAULT_MCP_CACHE_TTL_MS;
+  const meta: RequestMeta = {};
+
   if (Array.isArray(message)) {
     if (message.length === 0 || message.length > MAX_BATCH) {
       return json(
@@ -117,12 +150,23 @@ export async function handleFarmDefaultMCPRequest(
       );
     }
     const replies = (
-      await Promise.all(message.map((item) => answerMessage(item, request, context)))
+      await Promise.all(message.map((item) => answerMessage(item, request, context, meta)))
     ).filter((reply) => reply !== undefined);
-    return replies.length ? json(200, replies) : new Response(null, { status: 202 });
+    return replies.length
+      ? json(200, replies, mcpResponseHeaders(ttlMs, meta.catalogEtag))
+      : new Response(null, { status: 202 });
   }
-  const reply = await answerMessage(message, request, context);
-  return reply === undefined ? new Response(null, { status: 202 }) : json(200, reply);
+  const reply = await answerMessage(message, request, context, meta);
+  return reply === undefined
+    ? new Response(null, { status: 202 })
+    : json(200, reply, mcpResponseHeaders(ttlMs, meta.catalogEtag));
+}
+
+function mcpResponseHeaders(ttlMs: number, catalogEtag?: string): Record<string, string> {
+  return {
+    [FARM_MCP_CACHE_TTL_HEADER]: String(ttlMs),
+    ...(catalogEtag ? { [FARM_MCP_CATALOG_ETAG_HEADER]: catalogEtag } : {}),
+  };
 }
 
 /** One JSON-RPC message's reply, or undefined for a notification or a response. */
@@ -130,6 +174,7 @@ async function answerMessage(
   message: unknown,
   request: Request,
   context: FarmDefaultMCPContext,
+  meta: RequestMeta,
 ): Promise<unknown> {
   if (!isRecord(message) || message.jsonrpc !== "2.0") {
     return rpcError(readId(message), { code: INVALID_REQUEST, message: "Invalid Request." });
@@ -146,7 +191,7 @@ async function answerMessage(
     return rpcError(null, { code: INVALID_REQUEST, message: "Invalid Request id." });
   }
   try {
-    const result = await dispatch(message.method, message.params, request, context);
+    const result = await dispatch(message.method, message.params, request, context, meta);
     return { jsonrpc: "2.0", id, result };
   } catch (error) {
     if (error instanceof FarmMCPRequestError) {
@@ -161,6 +206,7 @@ async function dispatch(
   params: unknown,
   request: Request,
   context: FarmDefaultMCPContext,
+  meta: RequestMeta,
 ): Promise<unknown> {
   switch (method) {
     case "initialize": {
@@ -172,7 +218,10 @@ async function dispatch(
           : FARM_DEFAULT_MCP_PROTOCOL_VERSIONS[0];
       return {
         protocolVersion,
-        capabilities: { tools: { listChanged: false } },
+        capabilities: {
+          tools: { listChanged: false },
+          resources: { listChanged: false },
+        },
         serverInfo: {
           name: context.server.name,
           version: context.server.version,
@@ -188,9 +237,169 @@ async function dispatch(
       return { tools: FARM_DEFAULT_MCP_TOOLS };
     case "tools/call":
       return callTool(params, request, context);
+    case "resources/list":
+      return listResources(context, meta);
+    case "resources/templates/list":
+      return { resourceTemplates: FARM_DEFAULT_MCP_RESOURCE_TEMPLATES };
+    case "resources/read":
+      return readResource(params, request, context);
     default:
       throw new FarmMCPRequestError(METHOD_NOT_FOUND, `Method not found: ${method.slice(0, 64)}`);
   }
+}
+
+async function listResources(context: FarmDefaultMCPContext, meta: RequestMeta) {
+  const [pages, skills] = await Promise.all([
+    context.listPages(),
+    context.listSkills ? context.listSkills() : Promise.resolve<FarmStaticSkill[]>([]),
+  ]);
+  const resources: Array<Record<string, unknown>> = pages.map((page) => ({
+    uri: toFarmPageResourceUri(page.path),
+    name: page.path === "/" ? "index" : page.path.slice(1),
+    title: page.title,
+    ...(page.description ? { description: page.description } : {}),
+    mimeType: "text/markdown",
+  }));
+
+  for (const skill of skills) {
+    resources.push({
+      uri: toFarmSkillResourceUri(skill.name, "SKILL.md"),
+      name: `${skill.name}/SKILL.md`,
+      ...(skill.title ? { title: skill.title } : { title: skill.name }),
+      description: skill.description,
+      mimeType: "text/markdown",
+      _meta: {
+        digest: skill.digest,
+        skill: {
+          name: skill.name,
+          path: "SKILL.md",
+          digest: skill.digest,
+        },
+      },
+    });
+    for (const file of skill.files ?? []) {
+      resources.push({
+        uri: toFarmSkillResourceUri(skill.name, file.path),
+        name: `${skill.name}/${file.path}`,
+        description: `Supporting file ${file.path} for skill ${skill.name}`,
+        mimeType: file.mimeType ?? inferFarmSkillMimeType(file.path),
+        _meta: {
+          digest: file.digest,
+          skill: {
+            name: skill.name,
+            path: file.path,
+            digest: file.digest,
+          },
+        },
+      });
+    }
+  }
+
+  meta.catalogEtag = computeFarmMCPCatalogETag({
+    server: { name: context.server.name, version: context.server.version },
+    tools: FARM_DEFAULT_MCP_TOOLS.map((tool) => tool.name),
+    pages: pages.map((page) => [page.path, page.title]),
+    skills: skills.map((skill) => [
+      skill.name,
+      skill.digest,
+      ...(skill.files ?? []).map((file) => `${file.path}:${file.digest}`),
+    ]),
+  });
+
+  return { resources };
+}
+
+async function readResource(params: unknown, request: Request, context: FarmDefaultMCPContext) {
+  if (!isRecord(params) || typeof params.uri !== "string" || !params.uri.trim()) {
+    throw new FarmMCPRequestError(INVALID_PARAMS, "resources/read needs a resource uri.");
+  }
+  const uri = params.uri.trim();
+
+  if (uri.startsWith(FARM_SKILL_URI_SCHEME)) {
+    const parsed = parseFarmSkillResourceUri(uri);
+    if (!parsed) {
+      throw new FarmMCPRequestError(INVALID_PARAMS, `Invalid skill URI: ${uri.slice(0, 128)}`);
+    }
+    const skills = context.listSkills ? await context.listSkills() : [];
+    const skill = skills.find((entry) => entry.name === parsed.name);
+    if (!skill) {
+      throw new FarmMCPRequestError(RESOURCE_NOT_FOUND, `Resource not found: ${uri.slice(0, 128)}`);
+    }
+    if (parsed.path === "SKILL.md" || parsed.path === "skill.md") {
+      return {
+        contents: [
+          {
+            uri: toFarmSkillResourceUri(skill.name, "SKILL.md"),
+            mimeType: "text/markdown",
+            text: skill.content,
+            _meta: {
+              digest: skill.digest,
+              skill: {
+                name: skill.name,
+                path: "SKILL.md",
+                digest: skill.digest,
+              },
+            },
+          },
+        ],
+      };
+    }
+    const file = skill.files?.find((entry) => entry.path === parsed.path);
+    if (!file) {
+      throw new FarmMCPRequestError(RESOURCE_NOT_FOUND, `Resource not found: ${uri.slice(0, 128)}`);
+    }
+    const mimeType = file.mimeType ?? inferFarmSkillMimeType(file.path);
+    return {
+      contents: [
+        {
+          uri: toFarmSkillResourceUri(skill.name, file.path),
+          mimeType,
+          ...(typeof file.content === "string"
+            ? { text: file.content }
+            : { blob: bytesToBase64(file.content) }),
+          _meta: {
+            digest: file.digest,
+            skill: {
+              name: skill.name,
+              path: file.path,
+              digest: file.digest,
+            },
+          },
+        },
+      ],
+    };
+  }
+
+  const rawPagePath = parseFarmPageResourceUri(uri);
+  const candidate = rawPagePath ?? uri;
+  const pagePath = toPagePath(
+    candidate,
+    request.url,
+    context.metadataBase,
+    context.basePath,
+    resolveFarmDefaultMCPI18n(context.i18n, context.basePath),
+  );
+  const pages = await context.listPages();
+  const page = pagePath ? pages.find((entry) => entry.path === pagePath) : undefined;
+  if (!page) {
+    throw new FarmMCPRequestError(RESOURCE_NOT_FOUND, `Resource not found: ${uri.slice(0, 128)}`);
+  }
+  const markdown = await readWithTimeout(context.readMarkdown, page.markdownUrl);
+  if (markdown === null) {
+    throw new FarmMCPRequestError(
+      INTERNAL_ERROR,
+      `${page.path} did not answer with Markdown. Try again later.`,
+    );
+  }
+  return {
+    contents: [
+      {
+        uri: toFarmPageResourceUri(page.path),
+        mimeType: "text/markdown",
+        text: markdown,
+      },
+    ],
+  };
 }
 
 async function callTool(
@@ -406,13 +615,14 @@ function rpcError(id: JSONRPCId | undefined, error: JSONRPCError) {
   return { jsonrpc: "2.0", id: id ?? null, error };
 }
 
-function json(status: number, body: unknown): Response {
+function json(status: number, body: unknown, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
+      ...extraHeaders,
     },
   });
 }
@@ -425,6 +635,15 @@ function transportError(
   const response = json(status, rpcError(null, { code: TRANSPORT_ERROR, message }));
   for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
   return response;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

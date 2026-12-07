@@ -536,7 +536,32 @@ async function validateInput(
 export {
   _findFarmMCPEndpointTool,
   _publishFarmMCPCatalog,
+  computeFarmMCPCatalogETag,
+  FARM_MCP_CACHE_TTL_HEADER,
+  FARM_MCP_CATALOG_ETAG_HEADER,
   registerFarmMCPServer,
   type FarmMCPCatalogDetails,
   type FarmMCPServerRegistration,
 } from "../mcp-catalog";
+
+export {
+  buildFarmAgentSkillsIndex,
+  computeFarmSha256Digest,
+  computeFarmSha256DigestSync,
+  createFarmAgentSkillsResponse,
+  FARM_AGENT_SKILLS_INDEX_PATH,
+  FARM_AGENT_SKILLS_SCHEMA,
+  FARM_SKILL_URI_SCHEME,
+  inferFarmSkillMimeType,
+  parseFarmSkillMarkdown,
+  parseFarmSkillResourceUri,
+  toFarmSkillResourceUri,
+  validateFarmSha256Digest,
+  validateFarmSkillFilePath,
+  validateFarmSkillName,
+  verifyFarmSha256Digest,
+  type FarmAgentSkillIndexEntry,
+  type FarmAgentSkillsIndex,
+  type FarmStaticSkill,
+  type FarmStaticSkillFile,
+} from "../agent-skills";

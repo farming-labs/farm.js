@@ -32,6 +32,8 @@ import {
 import { normalizeFarmTrailingSlashPathname } from "./trailing-slash";
 
 export const FARM_DEFAULT_MCP_PATH = "/mcp";
+export const FARM_DEFAULT_MCP_PAGE_URI_PREFIX = "page://";
+export const FARM_DEFAULT_MCP_CACHE_TTL_MS = 30_000;
 
 /** MCP protocol versions the endpoint accepts, newest first. */
 export const FARM_DEFAULT_MCP_PROTOCOL_VERSIONS = [
@@ -131,6 +133,37 @@ export const FARM_DEFAULT_MCP_TOOLS = [
     annotations: READ_ONLY,
   },
 ] as const;
+
+/** Resource templates exposed by the default read-only `/mcp` server. */
+export const FARM_DEFAULT_MCP_RESOURCE_TEMPLATES = [
+  {
+    uriTemplate: "page://{+path}",
+    name: "page",
+    title: "Site page",
+    description:
+      'Read one of this site\'s public pages as Markdown by its path, such as "page:///about" or "page:///".',
+    mimeType: "text/markdown",
+  },
+] as const;
+
+/** Builds a canonical `page://` MCP resource URI for a site page path (e.g. `"/about"` -> `"page:///about"`). */
+export function toFarmPageResourceUri(path: string): string {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  return `${FARM_DEFAULT_MCP_PAGE_URI_PREFIX}${normalized}`;
+}
+
+/** Parses a `page://` resource URI back into a site path, or returns null for non-page URIs. */
+export function parseFarmPageResourceUri(uri: string): string | null {
+  if (typeof uri !== "string" || !uri.startsWith(FARM_DEFAULT_MCP_PAGE_URI_PREFIX)) return null;
+  const remainder = uri.slice(FARM_DEFAULT_MCP_PAGE_URI_PREFIX.length);
+  if (!remainder.startsWith("/")) return null;
+  try {
+    const decoded = decodeURI(remainder);
+    return decoded.length > 1 ? decoded.replace(/\/+$/, "") || "/" : decoded;
+  } catch {
+    return null;
+  }
+}
 
 export interface FarmDefaultMCPPage {
   /** The page's route path, such as `/about`. */

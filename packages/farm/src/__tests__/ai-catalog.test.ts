@@ -355,4 +355,15 @@ describe("ai catalog", () => {
     }
     expect(get("https://acme.test/.well-known/ai-catalog.json")).toBeNull();
   });
+
+  it("exposes X-Farm-MCP-Catalog-ETag on server-card responses when published", async () => {
+    publish(
+      { name: "projects", version: "1.0.0", path: "/api/mcp" },
+      { etag: 'W/"deadbeef12345678"' },
+    );
+
+    const card = get("https://acme.test/api/mcp/server-card")!;
+    expect(card.status).toBe(200);
+    expect(card.headers.get("x-farm-mcp-catalog-etag")).toBe('W/"deadbeef12345678"');
+  });
 });
