@@ -199,11 +199,26 @@ export function resetFarmTracing(): void {
   Object.assign(tracingState, normalizeFarmTracingConfig(false));
 }
 
+// Where @opentelemetry/api 1.x registers its globals, and the context key of the active span. Both
+// are Symbol.for keys so every copy of the API shares them.
+const OTEL_GLOBAL_API = Symbol.for("opentelemetry.js.api.1");
+const OTEL_SPAN_CONTEXT_KEY = Symbol.for("OpenTelemetry Context Key SPAN");
+
+/**
+ * The active OpenTelemetry span's IDs, for log correlation. It reads the app's own OpenTelemetry
+ * setup too, with Farm.js tracing off: then Farm.js has not loaded `@opentelemetry/api`, so the
+ * span is read through the context manager the app registered.
+ */
 export function getFarmTraceContext(): FarmTraceContext | undefined {
-  if (!tracingState.enabled) return undefined;
   const otel = getLoadedOtelApi();
-  if (!otel) return undefined;
-  return getSpanTraceContext(otel, otel.trace.getSpan(otel.context.active()));
+  if (otel) return getSpanTraceContext(otel, otel.trace.getSpan(otel.context.active()));
+  const contextManager = (
+    globalThis as typeof globalThis & {
+      [OTEL_GLOBAL_API]?: { context?: { active?: () => Context | undefined } };
+    }
+  )[OTEL_GLOBAL_API]?.context;
+  const span = contextManager?.active?.()?.getValue(OTEL_SPAN_CONTEXT_KEY) as Span | undefined;
+  return getSpanTraceContext(undefined, span);
 }
 
 export async function runWithFarmSpan<T>(
@@ -531,13 +546,19 @@ function resolveResultStatus<T>(result: T, options: FarmRequestSpanOptions): num
   return options.getStatusCode?.() ?? 200;
 }
 
+const VALID_TRACE_ID = /^(?!0{32}$)[0-9a-f]{32}$/i;
+const VALID_SPAN_ID = /^(?!0{16}$)[0-9a-f]{16}$/i;
+
 function getSpanTraceContext(
-  otel: OtelApiModule,
+  otel: OtelApiModule | undefined,
   span: Span | undefined,
 ): FarmTraceContext | undefined {
-  if (!span) return undefined;
+  if (typeof span?.spanContext !== "function") return undefined;
   const spanContext = span.spanContext();
-  if (!otel.isSpanContextValid(spanContext)) return undefined;
+  const valid = otel
+    ? otel.isSpanContextValid(spanContext)
+    : VALID_TRACE_ID.test(spanContext.traceId) && VALID_SPAN_ID.test(spanContext.spanId);
+  if (!valid) return undefined;
   return {
     traceId: spanContext.traceId,
     spanId: spanContext.spanId,
