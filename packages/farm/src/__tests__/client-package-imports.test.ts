@@ -149,6 +149,48 @@ describe("modules client code reaches", () => {
   });
 });
 
+describe("dev scans across Farm's own cache writes", () => {
+  it("keep a package's client-only scan, which an added source file drops", async () => {
+    const { farmPlugin } = await import("../vite");
+    const { findFarmClientOnlyImport, invalidateFarmClientOnlyScan } =
+      await import("../islands-react-server-exports");
+    const code = 'import { Info } from "icons";\nexport default () => Info;\n';
+    const root = project({
+      "node_modules/icons/package.json": '{"name":"icons","main":"index.js"}',
+      "node_modules/icons/index.js": 'export { Info } from "./info.js";\n',
+      "node_modules/icons/info.js": "export const Info = 1;\n",
+      "src/app/page.tsx": code,
+    });
+    const page = path.join(root, "src", "app", "page.tsx");
+    const icons = path.join(root, "node_modules", "icons");
+    const plugin = farmPlugin({ root }) as unknown as {
+      watchChange(id: string, change: { event: "create" | "update" | "delete" }): void;
+    };
+    invalidateFarmClientOnlyScan();
+    expect(findFarmClientOnlyImport(code, page)).toBeNull();
+    // Whether the next check walks the package's modules again.
+    const walksAgainAfter = (change: () => void) => {
+      const stat = vi.spyOn(fs, "statSync");
+      try {
+        change();
+        expect(findFarmClientOnlyImport(code, page)).toBeNull();
+        return stat.mock.calls.some(([file]) => {
+          const name = String(file);
+          return name.startsWith(icons + path.sep) && name.endsWith(".js");
+        });
+      } finally {
+        stat.mockRestore();
+      }
+    };
+
+    const cache = path.join(root, ".farm", "cache", "client-only-scan.json");
+    expect(walksAgainAfter(() => plugin.watchChange(cache, { event: "create" }))).toBe(false);
+    expect(walksAgainAfter(() => plugin.watchChange(cache, { event: "update" }))).toBe(false);
+    const added = path.join(root, "src", "lib", "added.ts");
+    expect(walksAgainAfter(() => plugin.watchChange(added, { event: "create" }))).toBe(true);
+  });
+});
+
 describe("modules client code reaches lazily or through hydrate", () => {
   it("includes a use client module's lazy import and a hydrate module's imports", async () => {
     const { getFarmClientReachableModules } = await import("../utils/client-component");

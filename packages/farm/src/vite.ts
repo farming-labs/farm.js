@@ -2162,6 +2162,13 @@ export function farmPlugin(
     const output = toPosixPath(path.resolve(root, options.distDir || ".farm"));
     return file === output || file.startsWith(`${output}/`);
   };
+  // Farm's persisted caches (`<distDir>/cache`), which no module imports.
+  const isFarmCacheFile = (file: string): boolean => {
+    const root = farmApp?.getConfig().root ?? options.root;
+    if (!root) return file.includes("/.farm/cache/");
+    const cache = toPosixPath(path.resolve(root, options.distDir || ".farm", "cache"));
+    return file.startsWith(`${cache}/`);
+  };
   let serverFnTransformActive = false;
   // The modules a page render evaluates on the server: route modules and the MDX components.
   const getFarmRenderedServerModules = (): Set<string> => {
@@ -6412,6 +6419,9 @@ if (import.meta.hot) {
       // The next hydration plan replans only the route modules that read an edited source file.
       // Generated output (client references, caches, Vite's deps) is not the app's source.
       const watched = toPosixPath(id);
+      // The dev server writes its caches while it serves pages. Forgetting what they hold then
+      // (a created file counts as a structural change) would walk every package again.
+      if (isFarmCacheFile(watched)) return;
       const appSource = !watched.includes("/node_modules/") && !isFarmGeneratedOutput(watched);
       if (appSource) farmApp?.getRouteManager().noteSourceChange(id, change.event);
       // A module that gains or loses "use client", or an import, changes what client code reaches.
