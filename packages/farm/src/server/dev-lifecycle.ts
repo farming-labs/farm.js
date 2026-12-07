@@ -154,7 +154,7 @@ export async function closeViteDevServer(
  */
 export function createFarmDevLifecyclePlugin(
   pluginManager: PluginManager,
-  instrumentation: FarmInstrumentationLifecycle,
+  instrumentation: FarmInstrumentationLifecycle | null,
 ): Plugin {
   let runtimeServer: ViteDevServer | undefined;
   const pendingRestarts = new Set<Promise<void>>();
@@ -190,7 +190,9 @@ export function createFarmDevLifecyclePlugin(
       // are still reported.
       await step("Vite server close", () => closeViteDevServer(server, closeViteServer));
       await step("Plugin runtime shutdown", () => pluginManager.closeRuntime("dev-server-closed"));
-      await step("Instrumentation shutdown", () => instrumentation.shutdown());
+      if (instrumentation) {
+        await step("Instrumentation shutdown", () => instrumentation.shutdown());
+      }
 
       // A single failure propagates unchanged so existing callers keep the
       // error they already handle; several are aggregated with their stage.
