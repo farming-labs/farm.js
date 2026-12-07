@@ -235,6 +235,20 @@ function checkWebDesktopBlock(desktop: unknown): void {
   if (resolveFarmPlatform() === "web") validateFarmDesktopConfig(desktop);
 }
 
+const INSTRUMENTATION_CANDIDATE_EXTENSIONS = ["ts", "mts", "js", "mjs"] as const;
+
+function hasInstrumentationCandidateFile(root: string, srcDir: string): boolean {
+  for (const ext of INSTRUMENTATION_CANDIDATE_EXTENSIONS) {
+    if (
+      fs.existsSync(path.join(root, srcDir, `instrumentation.${ext}`)) ||
+      fs.existsSync(path.join(root, `instrumentation.${ext}`))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Create a Vite development server with Farm.js integration
  */
@@ -317,25 +331,27 @@ export async function createServer(
         ? await resolveConfig(userConfig, mode)
         : await resolveInlineConfig(config, mode));
     const instrumentationRoot = resolvedConfig.root;
-    const {
-      createFarmInstrumentationLifecycle,
-      loadFarmInstrumentation,
-      resolveFarmInstrumentationFile,
-    } = await import("../instrumentation");
-    const instrumentationFile = resolveFarmInstrumentationFile(
-      instrumentationRoot,
-      resolvedConfig.srcDir,
-    );
-    const instrumentationModule = await loadFarmInstrumentation(
-      instrumentationFile,
-      instrumentationRoot,
-    );
-    instrumentation = createFarmInstrumentationLifecycle(instrumentationModule, {
-      root: instrumentationRoot,
-      mode,
-      runtime: "nodejs",
-    });
-    await instrumentation.start();
+    if (hasInstrumentationCandidateFile(instrumentationRoot, resolvedConfig.srcDir || "src")) {
+      const {
+        createFarmInstrumentationLifecycle,
+        loadFarmInstrumentation,
+        resolveFarmInstrumentationFile,
+      } = await import("../instrumentation");
+      const instrumentationFile = resolveFarmInstrumentationFile(
+        instrumentationRoot,
+        resolvedConfig.srcDir,
+      );
+      const instrumentationModule = await loadFarmInstrumentation(
+        instrumentationFile,
+        instrumentationRoot,
+      );
+      instrumentation = createFarmInstrumentationLifecycle(instrumentationModule, {
+        root: instrumentationRoot,
+        mode,
+        runtime: "nodejs",
+      });
+      await instrumentation.start();
+    }
 
     // Initialize plugin manager
     pluginManager = new PluginManager({
@@ -345,9 +361,11 @@ export async function createServer(
     });
 
     // File and inline config share the same plugin registration path.
-    const redirects = await resolvedConfig.redirects();
-    const headers = await resolvedConfig.headers();
-    const rewrites = await resolvedConfig.rewrites();
+    const [redirects, headers, rewrites] = await Promise.all([
+      resolvedConfig.redirects(),
+      resolvedConfig.headers(),
+      resolvedConfig.rewrites(),
+    ]);
 
     const configRouteOptions = { i18n: resolvedConfig.i18n, basePath: resolvedConfig.basePath };
     const needsCompressionPlugin = resolvedConfig.compress && mode === "production";
@@ -387,7 +405,7 @@ export async function createServer(
 
     // Only an app whose environment links it to a Farm Infra project gets this plugin.
     // The Vite plugin gives it the route matcher for WebMCP reports once the routes are known.
-    if (resolvedConfig.analytics !== false) {
+    if (resolvedConfig.analytics !== false && Boolean(process.env.FARMJS_API_KEY?.trim())) {
       const { _farmWebMCPReportsEnabled, createFarmInfraAnalyticsPlugin } =
         await import("../plugins/infra-analytics");
       const infraAnalytics = createFarmInfraAnalyticsPlugin(
@@ -413,26 +431,26 @@ export async function createServer(
       const { loadFarmDocsEngine } = await import("../docs/engine");
       await loadFarmDocsEngine();
     }
-    const rendererVitePlugins = await loadFarmRendererVitePlugins(
-      finalConfig.renderer,
-      projectRoot,
-      { ssr: true },
-    );
-    const reactRefreshPlugins = isReactRenderer(finalConfig.renderer)
-      ? await createFarmReactRefreshPlugins()
-      : [];
-
     const deferredSetup: FarmDeferredDevSetup | undefined = options.deferSetup ? {} : undefined;
-    let tailwindVitePlugin: any = undefined;
     const shouldUseProjectPostcss = hasProjectPostcssConfig(projectRoot);
     if (shouldUseProjectPostcss) {
       logger.info("📦 Using project PostCSS/Tailwind configuration");
-    } else {
-      const { loadTailwindVitePlugin } = await import("../build/tailwind");
-      tailwindVitePlugin = await loadTailwindVitePlugin();
     }
 
-    const [{ farmDesktopDevGuardPlugin }, { createFarmThemeCssPlugin }] = await Promise.all([
+    const [
+      rendererVitePlugins,
+      reactRefreshPlugins,
+      tailwindVitePlugin,
+      { farmDesktopDevGuardPlugin },
+      { createFarmThemeCssPlugin },
+    ] = await Promise.all([
+      loadFarmRendererVitePlugins(finalConfig.renderer, projectRoot, { ssr: true }),
+      isReactRenderer(finalConfig.renderer) ? createFarmReactRefreshPlugins() : Promise.resolve([]),
+      shouldUseProjectPostcss
+        ? Promise.resolve(undefined)
+        : import("../build/tailwind").then(({ loadTailwindVitePlugin }) =>
+            loadTailwindVitePlugin(),
+          ),
       import("../desktop/dev-guard-plugin"),
       import("../theme/vite"),
     ]);
