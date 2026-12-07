@@ -19,7 +19,7 @@ Most teams now ship a web app, an agent, and sooner or later a phone or desktop 
 
 - **Your agent ships with your app.** An agent is a file in `src/agents`, and a server function with an `mcp` name is also an MCP tool.
 - **Every page answers agents.** Ask any page for Markdown and you get Markdown.
-- **Fast where you wait.** First dev page in 272 ms and a build in 589 ms. Next.js: 1.44 s and 2.48 s.
+- **Fast where you wait.** First dev page in 566 ms, build in 667 ms, and p50 response in 0.70 ms. Next.js: 3.14 s, 3.40 s, and 3.53 ms.
 - **Less JavaScript.** Islands load 27.6 KB where React Server Components load 71.0 KB.
 - **Your renderer, your language.** Five renderers for pages, four languages for API routes.
 - **Every screen.** Web, desktop, and native mobile from one codebase.
@@ -86,13 +86,13 @@ One server-rendered route with the same 120-item list in each framework:
 
 | Framework      | p50 response |      Build | First dev page |
 | -------------- | -----------: | ---------: | -------------: |
-| **Farm.js**    |      0.74 ms | **589 ms** |     **272 ms** |
-| Next.js        |      2.88 ms |     2.48 s |         1.44 s |
-| SvelteKit      |  **0.63 ms** |     1.73 s |         804 ms |
-| Nuxt           |      1.03 ms |     4.49 s |         2.39 s |
-| TanStack Start |      0.99 ms |     690 ms |         816 ms |
+| **Farm.js**    |  **0.70 ms** | **667 ms** |     **566 ms** |
+| Next.js        |      3.53 ms |     3.40 s |         3.14 s |
+| SvelteKit      |      0.75 ms |     1.93 s |         1.13 s |
+| Nuxt           |      1.25 ms |     6.29 s |         3.95 s |
+| TanStack Start |      1.27 ms |     791 ms |         1.54 s |
 
-Medians on an Apple M1, Farm.js 0.1.51-beta.2, Nov 3.
+Medians on an Apple M1, Farm.js 0.2.5, Dec 7.
 
 On a real site, assistant-ui's docs moved from Next.js to Farm.js 0.2:
 

@@ -114,16 +114,16 @@ Running `./mnt/app/tools/list_items --help` prints the tool's documentation inli
 
 One goal of this work was making sure you never have to rewrite existing Farm.js primitives to get progressive discovery. Every capability source plugs into the same Streamable HTTP server and projects cleanly into `farm mcp` and `mcpfs`:
 
-| Farm.js source | How it appears in MCP & `farm mcp` | Default annotations |
-| --- | --- | --- |
-| Default `/mcp` site server | `list_pages`, `search_pages`, `read_page`, `page://` resources, `page://{+path}` template, `public/.well-known/agent-skills/` as `skill://` | `readOnlyHint: true`, `destructiveHint: false` |
-| `createEndpoint()` & `createRouteFactory()` | Tools reusing route validation, middleware, and handler | `GET`/`HEAD` read-only; `DELETE` destructive; `POST`/`PUT`/`PATCH` mutating |
-| `createServerQuery()` | Read-only query tool returning unwrapped application data | `readOnlyHint: true`, `destructiveHint: false` |
-| `createServerFn()` | Action tool running full schema, middleware, and invalidation pipeline | `readOnlyHint: false`, `destructiveHint: true` (overridable) |
-| `defineTool()` | Standalone tool with Zod or Standard Schema validation | Conservative defaults unless specified |
-| `defineResource()` | Fixed URI or `uriTemplate` + `list()`, with optional per-resource `cache.ttlMs` | Read-only |
-| `definePrompt()` | Reusable prompt template projected under `prompts/` | Read-only |
-| `defineSkill()` / `loadSkillsFromDirectory()` | MCP Skills extension (`skill://<name>/SKILL.md` + files) with SHA-256 `_meta.digest` | Read-only, integrity-verified |
+| Farm.js source                                | How it appears in MCP & `farm mcp`                                                                                                          | Default annotations                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Default `/mcp` site server                    | `list_pages`, `search_pages`, `read_page`, `page://` resources, `page://{+path}` template, `public/.well-known/agent-skills/` as `skill://` | `readOnlyHint: true`, `destructiveHint: false`                              |
+| `createEndpoint()` & `createRouteFactory()`   | Tools reusing route validation, middleware, and handler                                                                                     | `GET`/`HEAD` read-only; `DELETE` destructive; `POST`/`PUT`/`PATCH` mutating |
+| `createServerQuery()`                         | Read-only query tool returning unwrapped application data                                                                                   | `readOnlyHint: true`, `destructiveHint: false`                              |
+| `createServerFn()`                            | Action tool running full schema, middleware, and invalidation pipeline                                                                      | `readOnlyHint: false`, `destructiveHint: true` (overridable)                |
+| `defineTool()`                                | Standalone tool with Zod or Standard Schema validation                                                                                      | Conservative defaults unless specified                                      |
+| `defineResource()`                            | Fixed URI or `uriTemplate` + `list()`, with optional per-resource `cache.ttlMs`                                                             | Read-only                                                                   |
+| `definePrompt()`                              | Reusable prompt template projected under `prompts/`                                                                                         | Read-only                                                                   |
+| `defineSkill()` / `loadSkillsFromDirectory()` | MCP Skills extension (`skill://<name>/SKILL.md` + files) with SHA-256 `_meta.digest`                                                        | Read-only, integrity-verified                                               |
 
 Even an app that never installs `@farm.js/mcp` gets this out of the box: Farm.js's default read-only `/mcp` server now answers `resources/list`, `resources/templates/list` (`page://{+path}`), and `resources/read` for both `page://` Markdown mirrors and any skills placed in `public/.well-known/agent-skills/`.
 
