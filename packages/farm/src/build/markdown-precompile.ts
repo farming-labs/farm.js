@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -88,9 +96,9 @@ function writeDiskCache(
   runtimeStamp: string,
   entries: Record<string, string>,
 ): void {
+  const tempFile = `${cacheFile}.${process.pid}.${Date.now()}.tmp`;
   try {
     mkdirSync(path.dirname(cacheFile), { recursive: true });
-    const tempFile = `${cacheFile}.${process.pid}.${Date.now()}.tmp`;
     const payload: MarkdownPrecompileDiskCache = {
       schemaVersion: CACHE_SCHEMA_VERSION,
       runtimeStamp,
@@ -99,7 +107,12 @@ function writeDiskCache(
     writeFileSync(tempFile, JSON.stringify(payload));
     renameSync(tempFile, cacheFile);
   } catch {
-    // Cache writes are best-effort; builds succeed without persisting cache.
+    // Cache writes are best-effort; builds succeed without persisting cache. A failed rename
+    // (Windows answers EPERM while another process holds the cache open) must not leave a copy
+    // of the whole cache behind on every build.
+    try {
+      rmSync(tempFile, { force: true });
+    } catch {}
   }
 }
 

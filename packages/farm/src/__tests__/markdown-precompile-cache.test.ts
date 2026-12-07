@@ -55,6 +55,25 @@ describe("precompileFarmMarkdownPages disk cache and worker pool", () => {
     }
   });
 
+  it("leaves no temp file behind when the cache cannot be written", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-mdx-cache-unwritable-"));
+    const countFile = path.join(tmpRoot, "compiled.log");
+    const cacheDir = path.join(tmpRoot, "cache");
+    // A non-empty directory where the cache file belongs: the rename into place fails.
+    const cacheFile = path.join(cacheDir, "mdx-precompile.json");
+    await fs.mkdir(path.join(cacheFile, "occupied"), { recursive: true });
+
+    try {
+      const stubRoot = await createStubCoreRoot(path.join(tmpRoot, "core"), "v1", countFile);
+
+      const pages = await precompileFarmMarkdownPages(["# A"], stubRoot, { cacheFile }).pages;
+      expect(pages.get("# A")).toBe("v1:# A");
+      expect(await fs.readdir(cacheDir)).toEqual(["mdx-precompile.json"]);
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it("recompiles only changed bodies and invalidates all entries when the runtime changes", async () => {
     const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-mdx-cache-invalidate-"));
     const countFile = path.join(tmpRoot, "compiled.log");
