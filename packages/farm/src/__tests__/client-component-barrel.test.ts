@@ -122,4 +122,40 @@ describe("package barrel client boundary inspection", () => {
     expect(iconReads).toHaveLength(1);
     expect(iconReads[0]).toContain("icon-7.mjs");
   });
+  it("finds a client component a barrel file re-exports when an earlier import reached it for other exports", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-barrel-revisit-"));
+    tempDirs.push(root);
+    const pkgDir = path.join(root, "node_modules", "ui");
+    fs.mkdirSync(pkgDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pkgDir, "package.json"),
+      JSON.stringify({ name: "ui", type: "module", exports: { ".": "./index.mjs" } }),
+    );
+    // index re-exports A through mid.mjs and B directly, both from leaf.mjs.
+    fs.writeFileSync(
+      path.join(pkgDir, "index.mjs"),
+      'export { A } from "./mid.mjs";\nexport { B } from "./leaf.mjs";\n',
+    );
+    fs.writeFileSync(path.join(pkgDir, "mid.mjs"), 'export { A } from "./leaf.mjs";\n');
+    fs.writeFileSync(
+      path.join(pkgDir, "leaf.mjs"),
+      'export { A } from "./a.mjs";\nexport { B } from "./b.mjs";\n',
+    );
+    fs.writeFileSync(path.join(pkgDir, "a.mjs"), "export function A() { return null; }\n");
+    fs.writeFileSync(
+      path.join(pkgDir, "b.mjs"),
+      '"use client";\nexport function B() { return null; }\n',
+    );
+    fs.mkdirSync(path.join(root, "src", "app"), { recursive: true });
+
+    for (const names of ["A, B", "B, A"]) {
+      const pagePath = path.join(root, "src", "app", `page-${names.replace(", ", "")}.tsx`);
+      const code = `import { ${names} } from "ui";\nexport default function Page() { return <><A /><B /></>; }\n`;
+      fs.writeFileSync(pagePath, code);
+      expect(getFarmClientRenderingBindings(code, pagePath, root), names).toEqual(
+        names.split(", "),
+      );
+      expect(getClientModuleHydrationPlan(pagePath, root, "off").shouldHydrate, names).toBe(true);
+    }
+  });
 });

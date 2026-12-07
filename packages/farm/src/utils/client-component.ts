@@ -2709,7 +2709,18 @@ function traversePackageClientBoundary(
   trace?: PackageInspectionTrace,
   importedExports?: ReadonlySet<string> | null,
 ): ClientModuleMetadata {
-  if (!resolvedPath || visited.has(resolvedPath)) {
+  // A file reached again for other exports than before (`{ A }` through one re-export, `{ B }`
+  // through another) can lead to other client components, so a narrowed visit is keyed by the
+  // exports it asked for. A visit of the whole file covers every narrowed one.
+  const narrowedKey =
+    resolvedPath && importedExports && importedExports.size > 0
+      ? `${resolvedPath}\0${[...importedExports].sort().join("\0")}`
+      : undefined;
+  if (
+    !resolvedPath ||
+    visited.has(resolvedPath) ||
+    (narrowedKey !== undefined && visited.has(narrowedKey))
+  ) {
     if (resolvedPath) trace?.stop(resolvedPath);
     return {
       isClientComponent: false,
@@ -2718,7 +2729,7 @@ function traversePackageClientBoundary(
     };
   }
 
-  visited.add(resolvedPath);
+  visited.add(narrowedKey ?? resolvedPath);
   trace?.visit(resolvedPath);
   const content = readIfExists(resolvedPath);
   const parsed = parseImportedModuleMetadata(content);
