@@ -61,6 +61,8 @@ export function resolveRouteHydrationPlanCacheFile(root: string, distDir: string
   return path.resolve(root, distDir, "cache", "route-hydration-plans.json");
 }
 
+const CHANGED_DURING_PLAN_MARGIN_MS = 2_000;
+
 function stampPath(target: string, kind: "file" | "directory"): PathStamp | undefined {
   try {
     const stat = fs.statSync(target, { throwIfNoEntry: false });
@@ -269,7 +271,12 @@ export class RouteHydrationPlanDiskCache {
   persistSync(
     ownerPlans: ReadonlyMap<
       string,
-      { plan: ClientModuleHydrationPlan; files: ReadonlySet<string>; planKey?: string }
+      {
+        plan: ClientModuleHydrationPlan;
+        files: ReadonlySet<string>;
+        planKey?: string;
+        plannedAt?: number;
+      }
     >,
   ): void {
     if (!this.envHash) return;
@@ -321,6 +328,20 @@ export class RouteHydrationPlanDiskCache {
       for (const file of entry.files) {
         const idx = getStampedIndex(file, "file");
         if (idx === undefined) {
+          valid = false;
+          break;
+        }
+        // Stamps are taken now, after planning. A file saved since the plan began reading may
+        // have been read before the save, so its new stamp would vouch for a plan of the old
+        // contents: leave the plan out, and the next run plans it again. A save sets the
+        // modification time to the time of the save; the margin covers filesystems that round it
+        // down to the second or two.
+        const stamp = paths[idx]!;
+        if (
+          entry.plannedAt !== undefined &&
+          stamp[1] !== -1 &&
+          stamp[2] >= entry.plannedAt - CHANGED_DURING_PLAN_MARGIN_MS
+        ) {
           valid = false;
           break;
         }
