@@ -107,7 +107,7 @@ export const metadata = {
       },
     ],
   },
-  // "player" overrides the layout's card, so X plays openGraph.videos in Farm's player page.
+  // "player" overrides the layout's card, so X plays openGraph.videos in Farm.js's player page.
   // No `images`: X then shows og:image, whose `?v=` changes when the image does.
   twitter: {
     card: "player",
