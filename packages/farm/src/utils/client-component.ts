@@ -3376,11 +3376,19 @@ function resolveSourceCandidatePath(candidate: string): string | null {
     paths.push(`${candidate}${extension}`, path.join(candidate, `index${extension}`));
   }
   for (const sourcePath of paths) {
+    let stat: fs.Stats | undefined;
     try {
-      if (fs.statSync(sourcePath, { throwIfNoEntry: false })?.isFile()) return sourcePath;
+      stat = fs.statSync(sourcePath, { throwIfNoEntry: false });
     } catch {
       // An unreadable path (permissions, a broken link) is not a source file.
+      continue;
     }
+    if (stat?.isFile()) return sourcePath;
+    // The resolution depends on this path staying absent: a file created here (`widget.tsx`
+    // beside a `widget/index.tsx`, or an earlier tsconfig `paths` target) takes over the import,
+    // so a plan kept between runs must be replanned when it appears. A directory is not noted;
+    // the `index` files inside it are.
+    if (!stat) noteFarmSourceRead(sourcePath);
   }
   return null;
 }
