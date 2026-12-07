@@ -26,6 +26,7 @@ import type { FarmPlugin } from "./plugin";
 import { resolvePluginRoutes } from "./api/route";
 import { createSyncModelTypeDeclarations } from "./schema-model-types";
 import { FARM_NATIVE_SERVER_FN_PLUGIN } from "./mobile/native-server-fn-names";
+import type { FarmSourceSnapshotStore } from "./utils/source-snapshot";
 
 export { generateFarmI18nTypes };
 
@@ -56,6 +57,8 @@ export interface GenerateFarmTypeArtifactsOptions {
   i18n?: boolean;
   /** Compare generated content with disk without writing files. */
   check?: boolean;
+  /** @internal Shared build snapshot to reuse cached directory listings. */
+  sourceSnapshot?: FarmSourceSnapshotStore;
 }
 
 export interface GenerateFarmTypeArtifactsResult {
@@ -103,6 +106,7 @@ export async function generateFarmTypeArtifacts(
       componentExtensions: options.componentExtensions,
       renderer: options.renderer,
       sourceRoots,
+      sourceSnapshot: options.sourceSnapshot,
     };
     unifiedSections.push(await createRouteTypeDeclarations(routeOptions, unifiedTypesPath));
     result.routeTypesPath = unifiedTypesPath;
@@ -116,6 +120,7 @@ export async function generateFarmTypeArtifacts(
       componentExtensions: options.componentExtensions,
       renderer: options.renderer,
       sourceRoots,
+      sourceSnapshot: options.sourceSnapshot,
     } satisfies GenerateRouteTypesOptions;
     if (options.check) {
       const routeTypesPath = resolveGeneratedPath(root, srcDir, options.routeTypesOutFile!);
@@ -128,7 +133,10 @@ export async function generateFarmTypeArtifacts(
   }
 
   if (shouldGenerateApi) {
-    const generator = new APITypeGenerator(appDirs, { polyroute: options.polyroute });
+    const generator = new APITypeGenerator(appDirs, {
+      polyroute: options.polyroute,
+      sourceSnapshot: options.sourceSnapshot,
+    });
     const apiRoutes = generator.scanAPIRoutes();
     const apiTypesPath = options.apiTypesOutFile
       ? resolve(root, options.apiTypesOutFile)

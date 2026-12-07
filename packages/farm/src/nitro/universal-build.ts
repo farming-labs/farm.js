@@ -110,14 +110,7 @@ import {
 import type { Rollup, UserConfig as ViteUserConfig } from "vite";
 import os from "os";
 import path from "path";
-import {
-  constants as fsConstants,
-  existsSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-} from "fs";
+import { constants as fsConstants, existsSync, readFileSync, realpathSync, statSync } from "fs";
 import { initSync as initModuleLexer, parse as lexModule } from "es-module-lexer";
 import { readRouteRenderingDirectiveFromFile, resolveRouteRenderingConfig } from "../ssg";
 import {
@@ -152,7 +145,12 @@ import {
   type IsolatedClientBoundaryReference,
 } from "../utils/client-component";
 import type { FarmIsolatedClientHydrationMode, RouteModule } from "../types";
-import { type FarmSourceSnapshotStore, withFarmSourceSnapshotOf } from "../utils/source-snapshot";
+import {
+  type FarmSourceSnapshotStore,
+  readFarmDirectoryEntries,
+  readFarmSnapshotSource,
+  withFarmSourceSnapshotOf,
+} from "../utils/source-snapshot";
 import {
   FARM_MARKDOWN_PRECOMPILED_PAGES,
   isFarmMarkdownPageFile,
@@ -1663,9 +1661,9 @@ function farmServerRuntimePluginsMayHandlePath(
   );
 }
 
-export async function discoverMiddlewareRoutes(
+function discoverMiddlewareRoutesSync(
   appDir: string | readonly string[],
-): Promise<UniversalMiddlewareRoute[]> {
+): UniversalMiddlewareRoute[] {
   const appDirs = Array.isArray(appDir) ? [...appDir] : [appDir as string];
   // Keyed by folder, not URL path: route groups share a URL path, and every
   // group's middleware has to run. A later layer still overrides the same folder.
@@ -1677,12 +1675,8 @@ export async function discoverMiddlewareRoutes(
     directory: string,
     discovered: Array<MiddlewareRouteLocation & UniversalMiddlewareRoute>,
   ): void {
-    let entries: import("fs").Dirent[];
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
+    const entries = readFarmDirectoryEntries(dir);
+    if (!entries) return;
 
     const middlewareFile = entries.find(
       (entry) => entry.isFile() && /^middleware\.(tsx?|jsx?)$/.test(entry.name),
@@ -1722,6 +1716,12 @@ export async function discoverMiddlewareRoutes(
   return Array.from(routes.values())
     .sort(compareMiddlewareRouteLocations)
     .map(({ path: routePath, filePath }) => ({ path: routePath, filePath }));
+}
+
+export async function discoverMiddlewareRoutes(
+  appDir: string | readonly string[],
+): Promise<UniversalMiddlewareRoute[]> {
+  return discoverMiddlewareRoutesSync(appDir);
 }
 
 /**
@@ -1799,31 +1799,39 @@ export async function buildUniversal(
     const searchPreserveRoutes = new Map(
       routeManager.getSearchPreserveRoutes().map((route) => [route.pattern, route]),
     );
-    for (const [pattern, entry] of routeManager.getRoutes()) {
-      const markdownSourcePath =
-        entry.markdownSourcePath ||
-        (isFarmMarkdownPageFile(entry.modulePath) ? entry.modulePath : undefined);
-      const searchPreserve = searchPreserveRoutes.get(entry.pattern);
-      const markdownSource = markdownSourcePath
-        ? readFileSync(markdownSourcePath, "utf8")
-        : undefined;
-      // Only when the Markdown file is the route module: a `page.md` beside a `page.tsx` renders
-      // the Markdown, but the route config, `"use ssg"` and data hooks still come from `page.tsx`.
-      if (markdownSource !== undefined && markdownSourcePath === entry.modulePath) {
-        routeManager.seedRouteConfigSource(entry.modulePath, markdownSource);
+    const buildSourceSnapshot = routeManager.peekBuildSourceSnapshot();
+    const collectPageRoutes = () => {
+      for (const [pattern, entry] of routeManager.getRoutes()) {
+        const markdownSourcePath =
+          entry.markdownSourcePath ||
+          (isFarmMarkdownPageFile(entry.modulePath) ? entry.modulePath : undefined);
+        const searchPreserve = searchPreserveRoutes.get(entry.pattern);
+        const markdownSource = markdownSourcePath
+          ? (readFarmSnapshotSource(markdownSourcePath) ?? readFileSync(markdownSourcePath, "utf8"))
+          : undefined;
+        // Only when the Markdown file is the route module: a `page.md` beside a `page.tsx` renders
+        // the Markdown, but the route config, `"use ssg"` and data hooks still come from `page.tsx`.
+        if (markdownSource !== undefined && markdownSourcePath === entry.modulePath) {
+          routeManager.seedRouteConfigSource(entry.modulePath, markdownSource);
+        }
+        pageRoutes.push({
+          pattern,
+          ...(entry.directory ? { directory: entry.directory } : {}),
+          modulePath: entry.modulePath,
+          ...(searchPreserve ? { searchPreserve } : {}),
+          ...(markdownSourcePath && markdownSource !== undefined
+            ? {
+                source: markdownSource,
+                markdownSourcePath,
+              }
+            : {}),
+        });
       }
-      pageRoutes.push({
-        pattern,
-        ...(entry.directory ? { directory: entry.directory } : {}),
-        modulePath: entry.modulePath,
-        ...(searchPreserve ? { searchPreserve } : {}),
-        ...(markdownSourcePath && markdownSource !== undefined
-          ? {
-              source: markdownSource,
-              markdownSourcePath,
-            }
-          : {}),
-      });
+    };
+    if (buildSourceSnapshot) {
+      withFarmSourceSnapshot(collectPageRoutes, buildSourceSnapshot);
+    } else {
+      collectPageRoutes();
     }
     const routeRuntimeManifestPromise = options.routeRuntimeManifest
       ? Promise.resolve(options.routeRuntimeManifest)
@@ -2055,6 +2063,7 @@ export async function buildUniversal(
       lifecyclePluginManager,
       markdownPrecompile?.pages,
       usesFarmImage,
+      ssrResult.middlewareRoutes,
     );
 
     const runtimeManifestPath = await writeFarmRouteRuntimeManifest(
@@ -7250,6 +7259,7 @@ async function buildSSRInMemory(
   entryFile: string;
   polyroute: boolean;
   configuredHeaderRoutes: UniversalConfiguredHeaderRoute[];
+  middlewareRoutes: UniversalMiddlewareRoute[];
 }> {
   const viteBuild = productionVite.build;
   const {
@@ -7411,8 +7421,11 @@ async function buildSSRInMemory(
   // static files the server learns which files those are, so the build's own prerender
   // requests skip them; and a root file's `matcher` names the pages it guards, which public
   // listings (sitemap.xml, llms.txt, MCP) then leave out.
+  const discoveredMiddlewareRoutes = sourceSnapshot
+    ? withFarmSourceSnapshotOf(sourceSnapshot, () => discoverMiddlewareRoutesSync(appDirs))
+    : discoverMiddlewareRoutesSync(appDirs);
   const middlewareRoutes = await Promise.all(
-    (await discoverMiddlewareRoutes(appDirs)).map(async (route) => ({
+    discoveredMiddlewareRoutes.map(async (route) => ({
       ...route,
       config: await readMiddlewareFileConfig(route.filePath),
     })),
@@ -7828,6 +7841,7 @@ async function buildSSRInMemory(
     bundle: ssrBundle!,
     entryFile: ssrEntryFile!,
     configuredHeaderRoutes,
+    middlewareRoutes,
   };
 }
 
@@ -8808,20 +8822,24 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   const pageRegistrations: string[] = [];
   const hasMarkdownPages = pageRoutes.some((route) => route.source !== undefined);
 
-  orderedPageRoutes.forEach((route, index) => {
-    const varName = `pageRoute${index}`;
-    if (isFarmMarkdownPageFile(route.modulePath)) {
-      // The module reads its literal route config exports; whether its source reads the request
-      // is decided here, as for any page.
-      const renderingDirective = readRouteRenderingDirectiveFromFile(route.modulePath);
-      // Islands mode: below a hydrating layout, the MDX components' islands join its islx tree,
-      // as dev renders them and the client route table expects; as roots of their own they lost
-      // its context. Without server components they stay isolated islands, each torn down to its
-      // server HTML when a navigation leaves the page, which the docs blog relies on.
-      const markdownServerTree =
-        pageHydrationPlanOptions.serverOwners &&
-        usesFarmServerTree(pageHydrationPlans.get(route.modulePath));
-      pageRegistrations.push(`
+  runWithEntrySnapshot(() => {
+    orderedPageRoutes.forEach((route, index) => {
+      const varName = `pageRoute${index}`;
+      if (isFarmMarkdownPageFile(route.modulePath)) {
+        // The module reads its literal route config exports; whether its source reads the request
+        // is decided here, as for any page.
+        const renderingDirective = readRouteRenderingDirectiveFromFile(
+          route.modulePath,
+          route.source,
+        );
+        // Islands mode: below a hydrating layout, the MDX components' islands join its islx tree,
+        // as dev renders them and the client route table expects; as roots of their own they lost
+        // its context. Without server components they stay isolated islands, each torn down to its
+        // server HTML when a navigation leaves the page, which the docs blog relies on.
+        const markdownServerTree =
+          pageHydrationPlanOptions.serverOwners &&
+          usesFarmServerTree(pageHydrationPlans.get(route.modulePath));
+        pageRegistrations.push(`
   {
     pattern: ${JSON.stringify(route.pattern)},${
       route.directory ? `\n    directory: ${JSON.stringify(route.directory)},` : ""
@@ -8841,19 +8859,19 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
       )},
     },
   }`);
-      return;
-    }
+        return;
+      }
 
-    pageImports.push(
-      `import * as ${varName} from ${toVirtualEntryImportSpecifier(route.modulePath)};`,
-    );
-    const clientMetadata = pageHydrationPlans.get(route.modulePath)!;
-    // Directives are parsed from source at build time; the runtime only sees
-    // module exports, so the parsed form must ride the registration for
-    // \"use ssg; 60\" routes to keep their ISR cache headers in production.
-    const renderingDirective = readRouteRenderingDirectiveFromFile(route.modulePath);
-    const rootStrategy = pageRootStrategies.get(route.modulePath);
-    pageRegistrations.push(`
+      pageImports.push(
+        `import * as ${varName} from ${toVirtualEntryImportSpecifier(route.modulePath)};`,
+      );
+      const clientMetadata = pageHydrationPlans.get(route.modulePath)!;
+      // Directives are parsed from source at build time; the runtime only sees
+      // module exports, so the parsed form must ride the registration for
+      // \"use ssg; 60\" routes to keep their ISR cache headers in production.
+      const renderingDirective = readRouteRenderingDirectiveFromFile(route.modulePath);
+      const rootStrategy = pageRootStrategies.get(route.modulePath);
+      pageRegistrations.push(`
   {
     pattern: ${JSON.stringify(route.pattern)},${
       route.directory ? `\n    directory: ${JSON.stringify(route.directory)},` : ""
@@ -8876,6 +8894,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
         : ""
     }
   }`);
+    });
   });
 
   // Generate imports for all layouts
@@ -16074,6 +16093,7 @@ async function buildNitroUniversal(
   pluginManager?: PluginManager,
   markdownPrecompiledPages?: Promise<Map<string, string>>,
   usesFarmImage = false,
+  preloadedMiddlewareRoutes?: readonly UniversalMiddlewareRoute[],
 ) {
   // Nitro is only needed while producing the deployment artifact. Keeping the
   // import lazy prevents this build-only dependency from leaking into an
@@ -16131,7 +16151,9 @@ async function buildNitroUniversal(
   const ssgCollectionPromise = routeManager.collectSSGPages(
     staticPagesMode === "off" ? {} : { staticCandidates: true },
   );
-  const middlewareRoutesPromise = discoverMiddlewareRoutes(getFarmAppDirectories(config));
+  const middlewareRoutesPromise = preloadedMiddlewareRoutes
+    ? Promise.resolve(preloadedMiddlewareRoutes)
+    : discoverMiddlewareRoutes(getFarmAppDirectories(config));
   // Resolved config callbacks close over already-loaded arrays, so this does
   // not re-run user discovery or fetch mutable external configuration.
   const configuredResponseRoutesPromise = Promise.all([config.redirects(), config.rewrites()]);
@@ -16159,8 +16181,9 @@ async function buildNitroUniversal(
   const skippedPrerenderRoutes: Array<{ pathname: string; reason: string }> = [];
   // Each middleware file's own literal `config.matcher`: a page none of them can match still
   // prerenders.
-  const middlewareRoutesWithConfig =
-    ssgPages.length > 0 || docsPrerenderPages.length > 0 || staticPageCandidates.length > 0
+  const middlewareRoutesWithConfig = preloadedMiddlewareRoutes
+    ? preloadedMiddlewareRoutes
+    : ssgPages.length > 0 || docsPrerenderPages.length > 0 || staticPageCandidates.length > 0
       ? await Promise.all(
           middlewareRoutes.map(async (route) => ({
             ...route,

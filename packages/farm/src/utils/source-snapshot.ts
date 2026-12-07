@@ -22,6 +22,8 @@ let snapshot: SnapshotEntries | undefined;
 let base: SnapshotEntries | undefined;
 // Entries of the active snapshot that only hold for the current plan (a file that was missing).
 let volatile: Array<[scope: string, key: string]> | undefined;
+// Whether the active snapshot tracks file edits (dev server) vs stays immutable for a build.
+let snapshotTracked = true;
 
 const EMPTY_FILES: readonly string[] = [];
 
@@ -98,7 +100,7 @@ export class FarmSourceSnapshotStore {
    * `tracked: false` keeps entries for a process that edits no sources while it runs, a production
    * build: nothing is stamped, so each plan does not stat every file the snapshot holds.
    */
-  constructor(private readonly tracked = true) {}
+  constructor(readonly tracked = true) {}
 
   /**
    * Drops the entries that read a file changed on disk since the last plan, or one of `edited`
@@ -153,7 +155,7 @@ export class FarmSourceSnapshotStore {
 
   /** The source text the last plan read for `file`, if it read it. */
   peekSource(file: string): string | undefined {
-    const value = this.entries.get("source")?.get(file)?.value;
+    const value = this.entries.get("source")?.get(farmSourceSnapshotPathKey(file))?.value;
     return typeof value === "string" ? value : undefined;
   }
 
@@ -199,12 +201,14 @@ export function withFarmSourceSnapshot<T>(operation: () => T, store?: FarmSource
   const entries = store?.entries ?? new Map();
   snapshot = entries;
   volatile = [];
+  snapshotTracked = store ? store.tracked : true;
   try {
     return operation();
   } finally {
     for (const [scope, key] of volatile) entries.get(scope)?.delete(key);
     snapshot = undefined;
     volatile = undefined;
+    snapshotTracked = true;
     store?.stamp();
   }
 }
@@ -239,13 +243,24 @@ export function withFarmSourceSnapshotAside<T>(
   store: FarmSourceSnapshotStore | undefined,
   operation: () => T,
 ): T {
-  const saved = { snapshot, base, volatile, traceActive, trace, traceGrouped, traceGroups };
+  const saved = {
+    snapshot,
+    base,
+    volatile,
+    snapshotTracked,
+    traceActive,
+    trace,
+    traceGrouped,
+    traceGroups,
+  };
   snapshot = base = volatile = trace = traceGroups = undefined;
+  snapshotTracked = true;
   traceActive = traceGrouped = false;
   try {
     return store ? withFarmSourceSnapshotOf(store, operation) : withFarmSourceSnapshot(operation);
   } finally {
-    ({ snapshot, base, volatile, traceActive, trace, traceGrouped, traceGroups } = saved);
+    ({ snapshot, base, volatile, snapshotTracked, traceActive, trace, traceGrouped, traceGroups } =
+      saved);
   }
 }
 
@@ -330,6 +345,51 @@ export function readFarmPackageManifest(file: string): Record<string, any> | nul
       }
     },
     () => false,
+  );
+}
+
+/**
+ * @internal A directory's entries (`fs.readdirSync(dir, { withFileTypes: true })`), memoized
+ * while a snapshot is active. Production build snapshots (`tracked: false`) keep non-null
+ * listings across discovery, type generation, and bundle scans; dev snapshots (`tracked: true`)
+ * drop them when the synchronous plan returns. Callers share the array and must not mutate it.
+ */
+export function readFarmDirectoryEntries(dir: string): readonly fs.Dirent[] | null {
+  return memoizeInFarmSourceSnapshot(
+    "directory-entries",
+    farmSourceSnapshotPathKey(dir),
+    () => {
+      try {
+        return fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return null;
+      }
+    },
+    (entries) => entries !== null && !snapshotTracked,
+  );
+}
+
+/**
+ * @internal Reads `file` as UTF-8, reusing an active snapshot's `"source"` entry if already read
+ * (and caching it for the snapshot otherwise). Returns `null` when the file is missing or
+ * unreadable.
+ */
+export function readFarmSnapshotSource(file: string): string | null {
+  if (!file) return null;
+  const key = farmSourceSnapshotPathKey(file);
+  return memoizeInFarmSourceSnapshot(
+    "source",
+    key,
+    () => {
+      try {
+        const content = fs.readFileSync(file, "utf8");
+        noteFarmSourceRead(key);
+        return content;
+      } catch {
+        return null;
+      }
+    },
+    (content) => content !== null,
   );
 }
 
