@@ -14,7 +14,7 @@ type Bar = {
   label: string;
   value: number;
   display: string;
-  /** Farm's own result: the one solid bar in its row group. */
+  /** Farm.js's own result: the one solid bar in its row group. */
   farm: boolean;
 };
 

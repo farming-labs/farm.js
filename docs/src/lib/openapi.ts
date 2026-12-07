@@ -3,9 +3,9 @@ import { agentFeedbackPayloadSchema } from "./agent-feedback-schema";
 
 /**
  * Hand-written OpenAPI path items for farmjs.dev's public API. Keys are relative to
- * the `/api` server, like the operations Farm generates from route files.
+ * the `/api` server, like the operations Farm.js generates from route files.
  *
- * The docs engine serves /api/docs without a route file, so Farm cannot describe it.
+ * The docs engine serves /api/docs without a route file, so Farm.js cannot describe it.
  * /api/agents/check is a plain handler whose route file opts out of the generated
  * document, because a plain handler carries no request or response schema.
  */

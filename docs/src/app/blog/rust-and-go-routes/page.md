@@ -103,8 +103,8 @@ Start the dev server and call both:
 ```bash
 farm dev
 
-curl "localhost:3000/api/slug?text=Hello%20Farm"
-# {"slug":"hello-farm","text":"Hello Farm"}
+curl "localhost:3000/api/slug?text=Hello%20Farm.js"
+# {"slug":"hello-farm-js","text":"Hello Farm.js"}
 
 curl "localhost:3000/api/primes?limit=10"
 # {"limit":10,"primes":4}

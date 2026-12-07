@@ -197,7 +197,7 @@ function Disc({
 // Startup: a stopwatch. Every framework has a mark on the dial at the time its
 // first page rendered; the hand goes round once while the title names a rival,
 // and each mark rises as the hand passes it, as tall as its time: the lower,
-// the faster. Farm's is first, a few degrees in, and the shortest.
+// the faster. Farm.js's is first, a few degrees in, and the shortest.
 
 const STARTUP = "devFirstPageMs";
 const SLOWEST_START = Math.max(...RIVALS.map((framework) => framework.metrics[STARTUP].median));
@@ -404,7 +404,7 @@ export function StartupFigure() {
                 z={top}
               />
               {framework === FARM && (
-                // Farm's mark carries the logo's three bars.
+                // Farm.js's mark carries the logo's three bars.
                 <Line
                   className="hl-sign"
                   lines={[-0.07, 0, 0.07].map((dy, row): Point3[] => [
@@ -509,7 +509,7 @@ function Column({ x, top, farm }: { x: number; top: number; farm: boolean }) {
         z={top}
       />
       {farm && (
-        // Farm's column carries the logo's three bars.
+        // Farm.js's column carries the logo's three bars.
         <Line
           className="hl-sign"
           lines={[-0.09, 0, 0.09].map((dy, row): Point3[] => [
@@ -785,10 +785,10 @@ export function BootFigure() {
 }
 
 // ---------------------------------------------------------------------------
-// HTML size: two printers on a desk, Farm's in front and the named rival's
+// HTML size: two printers on a desk, Farm.js's in front and the named rival's
 // behind it. Both print their first page at the same rate while the title
 // names the rival, and each stops when its whole response is out, so the
-// paper is as long as the HTML, with a fold every four kilobytes. Farm's
+// paper is as long as the HTML, with a fold every four kilobytes. Farm.js's
 // sheet is the short one.
 
 const BYTES = "responseBytes";
@@ -797,7 +797,7 @@ const PRINT = lens(PRINT_CAMERA);
 const HEAVIEST_KB = Math.max(...RIVALS.map((framework) => framework.metrics[BYTES].median)) / 1024;
 const PRINTER_X: Point2 = [-2.75, -1.75];
 const PRINTER_TOP = 0.5;
-/** The two lanes, back (the rival) and front (Farm). */
+/** The two lanes, back (the rival) and front (Farm.js). */
 const LANES: Point2[] = [
   [-1.05, -0.15],
   [0.15, 1.05],

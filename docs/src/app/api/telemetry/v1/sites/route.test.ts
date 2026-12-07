@@ -157,7 +157,7 @@ describe("production-site telemetry ingestion", () => {
     });
   });
 
-  it("does not store a site whose origin does not attest Farm", async () => {
+  it("does not store a site whose origin does not attest Farm.js", async () => {
     process.env.DATABASE_URL = "postgresql://telemetry.invalid/farmjs";
     attestationMocks.verify.mockResolvedValueOnce(undefined);
 

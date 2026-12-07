@@ -978,7 +978,7 @@ const runtimes: FigureSpec = {
   },
 };
 
-/* ---------- landing: Viby, a vibe coding product built on Farm ---------- */
+/* ---------- landing: Viby, a vibe coding product built on Farm.js ---------- */
 
 const VIBY_TOOLS: [string, string, string, string][] = [
   ["↳", "READ", "pricing.tsx", ""],
@@ -2624,7 +2624,7 @@ const mobileArch: FigureSpec = {
   },
 };
 
-// What a renderer gives Farm: three modules, each read for its named exports. Core sends one route
+// What a renderer gives Farm.js: three modules, each read for its named exports. Core sends one route
 // tree through each in turn: the Vite module compiles it, the server module renders it to HTML, and
 // the client module hydrates that HTML in the browser.
 const RS = { fork: 0.6, build: 1.3, server: 2, html: 2.7, client: 3.4, dom: 4.1 };
@@ -2832,7 +2832,7 @@ const checkoutOrder: FigureSpec = {
 };
 
 // The Rust route in two passes. At build time Polyroute compiles route.rs to WebAssembly and hands
-// Farm a Fetch handler beside the TypeScript route. At request time Farm matches the URL and runs
+// Farm.js a Fetch handler beside the TypeScript route. At request time Farm.js matches the URL and runs
 // its middleware before the Rust handler answers.
 const PR = { compile: 0.3, adapt: 1.1, mount: 1.9, req: 2.8, run: 3.6, back: 4.5 };
 
@@ -2963,13 +2963,13 @@ const polyrouteLanguages: FigureSpec = {
           maSub("JS Fetch handler", t, at(PR.adapt) + 0.15, GREY),
         request:
           maSub("GET /api/slug", t, PR.req - 0.3) +
-          until(t, PR.req - 0.15, at(PR.back), "?text=Hello Farm", "200 &middot; hello-farm"),
+          until(t, PR.req - 0.15, at(PR.back), "?text=Hello Farm.js", "200 &middot; hello-farm-js"),
         server:
           maSub("matches the file route", t, at(PR.req)) +
           maSub("runs your middleware", t, at(PR.req) + 0.15, GREY),
         handler:
           maSub("V8 runs the .wasm", t, at(PR.mount)) +
-          maSub("&rarr; hello-farm", t, at(PR.run), GREEN),
+          maSub("&rarr; hello-farm-js", t, at(PR.run), GREEN),
       },
       wires: {
         fc: wire(t, PR.compile - 0.2, [[PR.compile]]),
@@ -3338,7 +3338,7 @@ const durableRefund: FigureSpec = {
 
 // One server function, two callers. The ticket form calls openTicket through the action transport
 // and an MCP client calls it as open_ticket. Both runs pass the same schema, middleware and handler,
-// and only the agent's call shows up in Farm Infra as a tool call.
+// and only the agent's call shows up in Farm.js Infra as a tool call.
 const SF = { form: 0.2, submit: 0.9, saved: 1.6, agent: 2.3, call: 2.9, done: 3.6 };
 
 const serverFnTool: FigureSpec = {

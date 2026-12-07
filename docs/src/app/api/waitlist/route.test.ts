@@ -107,7 +107,7 @@ describe("waitlist signup endpoint", () => {
     });
   });
 
-  describe("body validation (owned by the Farm runtime, not the handler)", () => {
+  describe("body validation (owned by the Farm.js runtime, not the handler)", () => {
     it("rejects an invalid email with the runtime 400 before the handler runs", async () => {
       const response = await invokeAPIRouteEndpoint(
         POST,
