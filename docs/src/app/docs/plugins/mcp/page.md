@@ -696,27 +696,107 @@ out of them. Logging/export is opt-in through observability; this event does not
 Farm.js Infra or enable anonymous framework telemetry. Exporters must remain non-blocking and use
 bounded post-response work where the host requires it.
 
+## Agent Skills (`skill://`)
+
+Bridge reusable agent instructions and helper files into the MCP Skills extension with `defineSkill()`,
+`loadSkillsFromDirectory()`, or `loadSkillsFromIndex()`:
+
+```ts title="farm.config.ts"
+import { defineConfig } from "@farm.js/core";
+import { defineSkill, loadSkillsFromDirectory } from "@farm.js/mcp";
+
+const localSkills = await loadSkillsFromDirectory("./public/.well-known/agent-skills");
+
+export default defineConfig({
+  mcp: {
+    authorize: authorizeAgent,
+    skills: [
+      ...localSkills,
+      defineSkill({
+        name: "triage-incidents",
+        title: "Incident Triage",
+        description: "Checklist for investigating elevated error rates.",
+        content: "# Incident Triage\n\nCheck `app://status` before mutating state.\n",
+        files: [
+          { path: "scripts/check.sh", content: "echo checking\n" },
+        ],
+      }),
+    ],
+  },
+});
+```
+
+Each skill is advertised in `resources/list` as `skill://<name>/SKILL.md` (and `skill://<name>/<file>` for
+supporting files) with a `sha256:<hex>` digest in `_meta.digest`. Farm.js computes digests automatically for
+static skills and fails closed if a configured or dynamically generated skill does not match its expected
+digest.
+
+- **Per-principal allowlisting:** Return `skills: ["triage-incidents"]` from `mcp.authorize` to restrict
+  which skills a caller can list or read. Unknown skill names fail closed.
+- **Public discovery mirror:** When `allowUnauthenticated: true` is set, Farm.js also serves static skills at
+  `/.well-known/agent-skills/index.json` and `/.well-known/agent-skills/<name>/...` with `X-Skill-Digest`.
+  Authenticated servers never expose skills publicly over HTTP.
+
+## Caching, catalog ETags, and `mcpfs` compatibility
+
+Every Farm.js MCP server (both `@farm.js/mcp` and the default `/mcp` server) works directly with standard
+MCP clients, OpenAI's [`mcpfs`](https://github.com/openai/mcpfs) (`mcpfs-fusefs` / `mcpfs-virtiofs`), and
+Farm.js's built-in [`farm mcp`](/docs/cli#mcp-cli-and-filesystem-projection) CLI over the exact same
+Streamable HTTP endpoint.
+
+Configure default and per-resource cache TTL hints with `cache`:
+
+```ts title="farm.config.ts"
+import { defineConfig } from "@farm.js/core";
+import { defineResource } from "@farm.js/mcp";
+
+export default defineConfig({
+  mcp: {
+    authorize: authorizeAgent,
+    cache: { ttlMs: 30_000, cacheScope: "private" },
+    resources: [
+      defineResource({
+        name: "status",
+        uri: "app://status",
+        cache: { ttlMs: 5_000 },
+        read: () => ({ json: { ok: true } }),
+      }),
+    ],
+  },
+});
+```
+
+- Every 2xx MCP response and `/server-card` response includes `X-Farm-MCP-Catalog-ETag` (`W/"..."`), computed
+  deterministically from the server identity, tools, resources, prompts, and skills so CLI and mount clients
+  detect schema or capability drift cleanly.
+- Every 2xx MCP response includes `X-Farm-MCP-Cache-Ttl-Ms` when a cache TTL is configured.
+- Local clients such as `farm mcp` cache `resources/read` results for `ttlMs` and automatically invalidate
+  cached reads after any tool invocation.
+
 ## Options
 
-| Option                 | Default       | Purpose                                                                                         |
-| ---------------------- | ------------- | ----------------------------------------------------------------------------------------------- |
-| `authorize`            | required      | Receive the tool catalog and server identity; return a subject and optional allowed tool names. |
-| `tools`                | route opt-ins | Compose endpoint references, server functions, and standalone `defineTool()` definitions.       |
-| `allowUnauthenticated` | `false`       | Deliberately permit a public MCP endpoint instead of `authorize`.                               |
-| `oauth`                | none          | Advertise OAuth authorization servers and scopes through RFC 9728 metadata and the 401.         |
-| `maxBatchSize`         | `25`          | Most JSON-RPC messages in one batched POST; larger batches get `400` before `authorize` runs.   |
-| `maxToolInputElements` | `10000`       | Most array elements and object members in one call's arguments; more is refused before it runs. |
-| `resources`            | none          | Read-only context from `defineResource()`, at a fixed URI or a URI template.                    |
-| `prompts`              | none          | Reusable prompt templates from `definePrompt()`.                                                |
-| `path`                 | `/api/mcp`    | Canonical Farm.js API path for the Streamable HTTP endpoint.                                    |
-| `name`                 | `farm-api`    | MCP server name returned during initialization.                                                 |
-| `version`              | `1.0.0`       | Application server version returned during initialization.                                      |
-| `title`                | none          | Display name returned during initialization and in the server card.                             |
-| `description`          | none          | What the server does, returned during initialization and in the server card (100 characters).   |
+| Option                 | Default       | Purpose                                                                                                     |
+| ---------------------- | ------------- | ----------------------------------------------------------------------------------------------------------- |
+| `authorize`            | required      | Receive the tool catalog and server identity; return a subject and optional allowed `tools` / `skills`.     |
+| `tools`                | route opt-ins | Compose `createEndpoint`, `createRouteFactory`, `createServerFn`, `createServerQuery`, and `defineTool()`.  |
+| `allowUnauthenticated` | `false`       | Deliberately permit a public MCP endpoint instead of `authorize`.                                           |
+| `oauth`                | none          | Advertise OAuth authorization servers and scopes through RFC 9728 metadata and the 401.                     |
+| `maxBatchSize`         | `25`          | Most JSON-RPC messages in one batched POST; larger batches get `400` before `authorize` runs.               |
+| `maxToolInputElements` | `10000`       | Most array elements and object members in one call's arguments; more is refused before it runs.             |
+| `resources`            | none          | Read-only context from `defineResource()`, at a fixed URI or a URI template, with optional `cache` hints.   |
+| `prompts`              | none          | Reusable prompt templates from `definePrompt()`.                                                            |
+| `skills`               | none          | Agent Skills from `defineSkill()`, `loadSkillsFromDirectory()`, or `loadSkillsFromIndex()` (`skill://`).    |
+| `cache`                | none          | Default resource cache hint (`{ ttlMs, cacheScope }`) advertised via `X-Farm-MCP-Cache-Ttl-Ms`.             |
+| `path`                 | `/api/mcp`    | Canonical Farm.js API path for the Streamable HTTP endpoint.                                                |
+| `name`                 | `farm-api`    | MCP server name returned during initialization.                                                             |
+| `version`              | `1.0.0`       | Application server version returned during initialization.                                                  |
+| `title`                | none          | Display name returned during initialization and in the server card.                                         |
+| `description`          | none          | What the server does, returned during initialization and in the server card (100 characters).               |
 
 Tool metadata supports `name`, `title`, `description`, `readOnlyHint`, `destructiveHint`,
 `idempotentHint`, and `openWorldHint`. Annotations describe intent to the client; they do not enforce
-permissions or replace confirmation for consequential actions.
+permissions or replace confirmation for consequential actions. `farm mcp call` also uses these annotations
+for `--read-only` filtering and `--yes` confirmation guardrails.
 
 ## Runtime support
 

@@ -9,6 +9,7 @@ import {
   agentWebsitePost,
   compilersPost,
   launchPost,
+  mcpfsPost,
   nativeInternalsPost,
   nativePost,
   openshipPost,
@@ -33,6 +34,23 @@ export interface PostArt {
 }
 
 export const POST_ART: Record<string, PostArt> = {
+  [mcpfsPost.href]: {
+    heading: (
+      <>
+        Mount any Farm.js app <span>as a filesystem.</span>
+      </>
+    ),
+    header: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="mcpfs-mount" />
+      </div>
+    ),
+    card: (
+      <div className="blog-post-artwork">
+        <BlogFigure fit kind="mcpfs-mount" />
+      </div>
+    ),
+  },
   [openshipPost.href]: {
     heading: (
       <>
