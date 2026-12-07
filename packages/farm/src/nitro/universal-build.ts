@@ -49,6 +49,7 @@ import {
   farmConfigMountsMCP,
   FARM_DEFAULT_MCP_PATH,
 } from "../agent-mcp";
+import { loadFarmPublicAgentSkillsSync } from "../agent-skills-fs";
 import { FARM_VERSION } from "../version";
 import { canFarmSkipKeptLayoutRender } from "../islands-kept-layouts";
 import type { RedirectConfig, ResolvedFarmConfig, RewriteConfig } from "../config";
@@ -11913,12 +11914,18 @@ function createFarmAgentSitemapResponse(request) {
 }
 ${
   servesDefaultMCP
-    ? `// agent.mcp: the default read-only MCP server at /mcp, as in development. It steps
+    ? (() => {
+        const defaultMCPSkills = loadFarmPublicAgentSkillsSync(config.root);
+        return `// agent.mcp: the default read-only MCP server at /mcp, as in development. It steps
 // aside for a page route that answers /mcp and for any MCP server published or
 // registered at runtime, such as the docs engine's.
 const farmDefaultMCPServer = ${JSON.stringify(
-        createFarmDefaultMCPServer(readFarmAppPackageIdentity(config.root), FARM_VERSION),
-      )};
+          createFarmDefaultMCPServer(readFarmAppPackageIdentity(config.root), FARM_VERSION),
+        )};${
+          defaultMCPSkills.length > 0
+            ? `\nconst farmDefaultMCPSkills = ${JSON.stringify(defaultMCPSkills)};`
+            : ""
+        }
 let farmDefaultMCPRouteFree;
 function getFarmDefaultMCPServer() {
   if (farmDefaultMCPRouteFree === undefined) {
@@ -11946,7 +11953,7 @@ async function handleFarmDefaultMCP(request) {
           markdown: farmMarkdownConfig,${config.trailingSlash ? "\n          trailingSlash: true," : ""}
           i18n: farmI18nConfig,
         },
-      ),
+      ),${defaultMCPSkills.length > 0 ? "\n    listSkills: () => farmDefaultMCPSkills," : ""}
     // A fresh request through this handler, so the caller's cookies never shape a page. It
     // reads the public URL, base path included, as llms-full.txt does: this handler sees
     // public paths, and with i18n a mirror path without the base path answers with a redirect.
@@ -11956,7 +11963,8 @@ async function handleFarmDefaultMCP(request) {
 // \`fetch\` is this module's outer request entry: plugin runtime hooks run and the page
 // gets its own request context, as for a direct request.
 const farmDefaultMCPReadMarkdown = createFarmLlmsMarkdownReader((page) => fetch(page));
-`
+`;
+      })()
     : ""
 }
 ${

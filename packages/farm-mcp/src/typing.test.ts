@@ -5,9 +5,9 @@ import { expect, it } from "vitest";
 it("preserves schema inference and mixed config types through the published MCP entry", () => {
   const filename = path.resolve("standalone-tool.type-test.ts").replace(/\\/g, "/");
   const source = `
-import { defineTool } from "./dist/index";
+import { defineResource, defineSkill, defineTool } from "./dist/index";
 import { defineConfig, type FarmMCPExecuteContext } from "@farm.js/core";
-import { createEndpoint } from "@farm.js/core/api";
+import { createEndpoint, createRouteFactory } from "@farm.js/core/api";
 import { z } from "zod";
 const native = defineTool({
   name: "count",
@@ -57,8 +57,24 @@ defineTool({
   execute: () => 4,
 });
 const endpoint = createEndpoint("/api/count", { method: "GET" }, () => ({ value: 1 }));
+const routed = createRouteFactory().get("/api/routed", { handler: () => ({ ok: true }) });
+const cachedResource = defineResource({
+  name: "status",
+  uri: "app://status",
+  cache: { ttlMs: 10_000, cacheScope: "public" },
+  read: () => ({ json: { ok: true } }),
+});
+const triageSkill = defineSkill({
+  name: "triage",
+  description: "Incident triage",
+  content: "# Triage",
+  files: [{ path: "notes.md", content: "Check logs" }],
+});
 defineConfig({ mcp: {
-  tools: [{ endpoint, name: "api_count" }, native, validated, asyncValidated],
+  cache: { ttlMs: 30_000, cacheScope: "public" },
+  tools: [{ endpoint, name: "api_count" }, routed, native, validated, asyncValidated],
+  resources: [cachedResource],
+  skills: [triageSkill],
   authorize: ({ tools }) => {
     for (const tool of tools) {
       if (tool.kind === "endpoint") {
@@ -69,7 +85,7 @@ defineConfig({ mcp: {
       // @ts-expect-error no executable handlers in the policy catalog
       tool.execute();
     }
-    return { subject: "agent", tools: tools.map(tool => tool.name) };
+    return { subject: "agent", tools: tools.map(tool => tool.name), skills: ["triage"] };
   },
 } });
 // @ts-expect-error a schema is required even for zero arguments (use z.object({}))

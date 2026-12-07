@@ -46,11 +46,16 @@ export interface FarmMCPStandaloneTool<
  */
 export type FarmMCPServerFunction = ServerFn<any, any, any> | ServerQuery<any, any>;
 
-/** Compose endpoint references, server functions and standalone tools. */
+/** Compose endpoint references, route factory definitions, server functions, and standalone tools. */
 export type FarmMCPToolDefinition =
   | FarmMCPEndpoint
   | FarmMCPServerFunction
-  | (EndpointMCPMetadata & { endpoint: FarmMCPEndpoint; execute?: never })
+  | (EndpointMCPMetadata & {
+      endpoint: FarmMCPEndpoint;
+      path?: string;
+      method?: RouteMethod;
+      execute?: never;
+    })
   | FarmMCPStandaloneTool<any, unknown, any>;
 
 /** Resolved tool identity, without handlers, validators, or a way to bypass authorization. */
@@ -88,6 +93,52 @@ export interface FarmMCPResourceListing {
   mimeType?: string;
 }
 
+/** Cache hints advertised to MCP clients (such as `farm mcp` and 2026-07-28 MCP clients). */
+export interface FarmMCPCacheConfig {
+  /**
+   * Suggested cache lifetime in milliseconds for read-only responses (`resources/read`,
+   * catalog listings). Set `0` to disable client caching. @default 30000
+   */
+  ttlMs?: number;
+  /**
+   * Whether responses may be cached across callers (`"public"`) or only per authenticated
+   * client (`"private"`). @default "private"
+   */
+  cacheScope?: "public" | "private";
+}
+
+/** One supporting file inside an Agent Skill, exposed at `skill://<name>/<path>`. */
+export interface FarmMCPSkillFile {
+  /** Clean relative POSIX path inside the skill, such as `"references/api.md"`. */
+  path: string;
+  /** File content (UTF-8 string or bytes) or a lazy server-side reader. */
+  content:
+    | string
+    | Uint8Array
+    | ((context: FarmMCPExecuteContext) => string | Uint8Array | Promise<string | Uint8Array>);
+  mimeType?: string;
+  /** Optional `sha256:<hex>` digest verified against static content or advertised for dynamic content. */
+  digest?: string;
+}
+
+/**
+ * A server-only Agent Skill exposed via the MCP Skills extension (`skill://<name>/SKILL.md`)
+ * with SHA-256 digest metadata, compatible with `farm mcp` and `openai/mcpfs`.
+ */
+export interface FarmMCPSkill {
+  /** Lowercase skill identifier (`^[a-z0-9][a-z0-9_-]{0,63}$`). */
+  name: string;
+  title?: string;
+  /** Short description of when and how an agent should use this skill. */
+  description: string;
+  /** Markdown content for `SKILL.md`, or a lazy server-side reader. */
+  content: string | ((context: FarmMCPExecuteContext) => string | Promise<string>);
+  /** Optional `sha256:<hex>` digest; computed automatically when omitted for static content. */
+  digest?: string;
+  /** Optional supporting files exposed under `skill://<name>/<path>`. */
+  files?: readonly FarmMCPSkillFile[];
+}
+
 /**
  * A server-only MCP resource: read-only context an agent can load, at a fixed
  * `uri` or at every URI matching an RFC 6570 `uriTemplate`.
@@ -98,6 +149,8 @@ export interface FarmMCPResource {
   title?: string;
   description?: string;
   mimeType?: string;
+  /** Optional per-resource cache hint overriding `mcp.cache`. */
+  cache?: FarmMCPCacheConfig;
   /** A fixed absolute URI, such as `docs://handbook`. Set this or `uriTemplate`. */
   uri?: string;
   /** An RFC 6570 template, such as `notes://{id}`. Set this or `uri`. */
@@ -158,6 +211,8 @@ export interface FarmMCPAuthorization extends Record<string, unknown> {
   resources?: readonly string[];
   /** Allowed prompt names. Omit for all configured prompts; [] denies all prompts. */
   prompts?: readonly string[];
+  /** Allowed skill names. Omit for all configured skills; [] denies all skills. */
+  skills?: readonly string[];
 }
 
 export interface FarmMCPAuthorizeContext {
@@ -196,6 +251,16 @@ export interface FarmMCPConfig {
   resources?: readonly FarmMCPResource[];
   /** Reusable prompt templates, from `definePrompt()`. */
   prompts?: readonly FarmMCPPrompt<any>[];
+  /**
+   * Agent Skills exposed as `skill://<name>/SKILL.md` MCP resources with SHA-256 digests,
+   * from `defineSkill()`, `loadSkillsFromDirectory()`, or `loadSkillsFromIndex()`.
+   */
+  skills?: readonly FarmMCPSkill[];
+  /**
+   * Client cache hints for read-only MCP results (such as `resources/read`). Advertised
+   * on 2026-07-28 MCP responses and via `X-Farm-MCP-Cache-Ttl-Ms` for CLI/mount clients.
+   */
+  cache?: FarmMCPCacheConfig;
   /** Authorize every MCP request. Returning false responds with 401 before protocol handling. */
   authorize?: (
     context: FarmMCPAuthorizeContext,

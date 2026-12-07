@@ -382,7 +382,124 @@ describe("default MCP protocol", () => {
     expect((await rpc("tools/call", { name: "write_page", arguments: {} })).error).toMatchObject({
       code: -32602,
     });
-    expect((await rpc("resources/list")).error).toMatchObject({ code: -32601 });
+    expect((await rpc("prompts/list")).error).toMatchObject({ code: -32601 });
+  });
+
+  it("exposes public pages and skills as MCP resources with SHA-256 digests and catalog headers", async () => {
+    const skillBody =
+      "---\nname: deploy\ndescription: Deploy guide\n---\n# Deploy\nRun farm build.";
+    const { computeFarmSha256Digest } = await import("../agent-skills");
+    const skillDigest = await computeFarmSha256Digest(skillBody);
+    const helperBody = "export const ok = true;\n";
+    const helperDigest = await computeFarmSha256Digest(helperBody);
+
+    const skillContext: FarmDefaultMCPContext = {
+      ...context,
+      cacheTtlMs: 45_000,
+      listSkills: () => [
+        {
+          name: "deploy",
+          title: "Deploy Skill",
+          description: "Deploy guide",
+          content: skillBody,
+          digest: skillDigest,
+          files: [
+            {
+              path: "scripts/check.ts",
+              content: helperBody,
+              mimeType: "text/typescript",
+              digest: helperDigest,
+            },
+          ],
+        },
+      ],
+    };
+
+    const rpcWith = async (method: string, params?: unknown) => {
+      const response = await handleFarmDefaultMCPRequest(
+        post({ jsonrpc: "2.0", id: 1, method, ...(params === undefined ? {} : { params }) }),
+        skillContext,
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as { id: unknown; result?: any; error?: any };
+    };
+
+    const initReply = await rpcWith("initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+    });
+    expect(initReply.result.capabilities).toMatchObject({
+      tools: { listChanged: false },
+      resources: { listChanged: false },
+    });
+
+    const listResponse = await handleFarmDefaultMCPRequest(
+      post({ jsonrpc: "2.0", id: 10, method: "resources/list" }),
+      skillContext,
+    );
+    expect(listResponse.status).toBe(200);
+    expect(listResponse.headers.get("x-farm-mcp-cache-ttl-ms")).toBe("45000");
+    expect(listResponse.headers.get("x-farm-mcp-catalog-etag")).toMatch(/^W\/"[0-9a-f]+"$/);
+
+    const listBody = await listResponse.json();
+    expect(listBody.result.resources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          uri: "page:///",
+          mimeType: "text/markdown",
+          title: "Home",
+        }),
+        expect.objectContaining({
+          uri: "page:///about",
+          mimeType: "text/markdown",
+          title: "About us",
+        }),
+        expect.objectContaining({
+          uri: "skill://deploy/SKILL.md",
+          mimeType: "text/markdown",
+          _meta: expect.objectContaining({ digest: skillDigest }),
+        }),
+        expect.objectContaining({
+          uri: "skill://deploy/scripts/check.ts",
+          mimeType: "text/typescript",
+          _meta: expect.objectContaining({ digest: helperDigest }),
+        }),
+      ]),
+    );
+
+    const templates = await rpcWith("resources/templates/list");
+    expect(templates.result.resourceTemplates).toEqual([
+      expect.objectContaining({ uriTemplate: "page://{+path}", mimeType: "text/markdown" }),
+    ]);
+
+    const pageRead = await rpcWith("resources/read", { uri: "page:///about" });
+    expect(pageRead.result.contents).toEqual([
+      { uri: "page:///about", mimeType: "text/markdown", text: "# About us\n\nWe ship.\n" },
+    ]);
+
+    const skillRead = await rpcWith("resources/read", { uri: "skill://deploy/SKILL.md" });
+    expect(skillRead.result.contents).toEqual([
+      expect.objectContaining({
+        uri: "skill://deploy/SKILL.md",
+        mimeType: "text/markdown",
+        text: skillBody,
+        _meta: expect.objectContaining({ digest: skillDigest }),
+      }),
+    ]);
+
+    const fileRead = await rpcWith("resources/read", { uri: "skill://deploy/scripts/check.ts" });
+    expect(fileRead.result.contents[0]).toMatchObject({
+      uri: "skill://deploy/scripts/check.ts",
+      mimeType: "text/typescript",
+      text: helperBody,
+      _meta: { digest: helperDigest },
+    });
+
+    const missing = await rpcWith("resources/read", { uri: "page:///secret" });
+    expect(missing.error).toMatchObject({ code: -32002 });
+
+    const missingSkill = await rpcWith("resources/read", { uri: "skill://nope/SKILL.md" });
+    expect(missingSkill.error).toMatchObject({ code: -32002 });
   });
 
   it("answers JSON-RPC and transport errors the way Streamable HTTP clients expect", async () => {

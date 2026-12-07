@@ -2,6 +2,7 @@ import {
   fromJsonSchema,
   ResourceNotFoundError,
   ResourceTemplate,
+  type CacheHint,
   type McpServer,
   type ReadResourceResult,
   type ServerContext,
@@ -9,6 +10,7 @@ import {
 } from "@modelcontextprotocol/server";
 import type {
   FarmMCPAuthorization,
+  FarmMCPCacheConfig,
   FarmMCPExecuteContext,
   FarmMCPPrompt,
   FarmMCPPromptMessage,
@@ -23,6 +25,31 @@ import { toJSONSchema } from "zod";
 const PROMPT_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 // The same validator tools use: it needs no code generation, so it runs on edge runtimes.
 const schemaValidator = new CfWorkerJsonSchemaValidator();
+
+/** Validates and converts a FarmMCPCacheConfig into an MCP SDK CacheHint. */
+export function normalizeCacheHint(
+  cache: FarmMCPCacheConfig | undefined,
+  owner: string,
+): CacheHint | undefined {
+  if (cache === undefined) return undefined;
+  if (!cache || typeof cache !== "object" || Array.isArray(cache)) {
+    throw new TypeError(`${owner} cache must be an object with optional ttlMs and cacheScope.`);
+  }
+  const hint: CacheHint = {};
+  if (cache.ttlMs !== undefined) {
+    if (typeof cache.ttlMs !== "number" || !Number.isFinite(cache.ttlMs) || cache.ttlMs < 0) {
+      throw new TypeError(`${owner} cache.ttlMs must be a non-negative finite number.`);
+    }
+    hint.ttlMs = Math.floor(cache.ttlMs);
+  }
+  if (cache.cacheScope !== undefined) {
+    if (cache.cacheScope !== "public" && cache.cacheScope !== "private") {
+      throw new TypeError(`${owner} cache.cacheScope must be "public" or "private".`);
+    }
+    hint.cacheScope = cache.cacheScope;
+  }
+  return hint.ttlMs !== undefined || hint.cacheScope !== undefined ? hint : undefined;
+}
 
 export interface BoundPrompt {
   definition: FarmMCPPrompt<any>;
@@ -61,6 +88,9 @@ export function validateResources(
       throw new TypeError(
         `apiMcp resource "${resource.name}" can only list URIs when it has a uriTemplate.`,
       );
+    }
+    if (resource.cache !== undefined) {
+      normalizeCacheHint(resource.cache, `apiMcp resource "${resource.name}"`);
     }
   }
   return resources;
@@ -130,6 +160,7 @@ interface RegisterContext {
   authorization: FarmMCPAuthorization | undefined;
   allowedResources?: ReadonlySet<string>;
   allowedPrompts?: ReadonlySet<string>;
+  defaultCacheHint?: CacheHint;
 }
 
 /** Registers the resources and prompts this caller may use on a per-request server. */
@@ -150,10 +181,14 @@ export function registerResourcesAndPrompts(
 
   for (const resource of resources) {
     if (context.allowedResources && !context.allowedResources.has(resource.name)) continue;
+    const cacheHint =
+      normalizeCacheHint(resource.cache, `apiMcp resource "${resource.name}"`) ??
+      context.defaultCacheHint;
     const metadata = {
       title: resource.title,
       description: resource.description,
       mimeType: resource.mimeType,
+      ...(cacheHint ? { cacheHint } : {}),
     };
     const read = async (
       uri: URL,

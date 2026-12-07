@@ -259,8 +259,11 @@ export type {
 } from "./auth-config";
 export type {
   FarmMCPAuthorization,
+  FarmMCPCacheConfig,
   FarmMCPEndpoint,
   FarmMCPServerFunction,
+  FarmMCPSkill,
+  FarmMCPSkillFile,
   FarmMCPToolDefinition,
   FarmMCPStandaloneTool,
   FarmMCPExecuteContext,
@@ -278,6 +281,19 @@ export type {
   FarmMCPUserConfig,
   ResolvedFarmMCPConfig,
 } from "./mcp-config";
+export {
+  computeFarmSha256Digest,
+  computeFarmSha256DigestSync,
+  FARM_AGENT_SKILLS_INDEX_PATH,
+  FARM_SKILL_URI_SCHEME,
+  parseFarmSkillResourceUri,
+  toFarmSkillResourceUri,
+  verifyFarmSha256Digest,
+  type FarmAgentSkillIndexEntry,
+  type FarmAgentSkillsIndex,
+  type FarmStaticSkill,
+  type FarmStaticSkillFile,
+} from "./agent-skills";
 export * from "./deferred";
 export * from "./after";
 export {
