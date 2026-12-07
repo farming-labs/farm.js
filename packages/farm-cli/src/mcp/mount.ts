@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { readMcpResourceLive, type McpRequestOptions } from "./client";
@@ -65,6 +66,20 @@ function escapeCmdDoubleQuoted(value: string): string {
   return `"${value.replace(/"/g, '""')}"`;
 }
 
+// The help text comes from the MCP server, so a fixed heredoc terminator would let a
+// tool description end the heredoc early and run its own shell commands. A terminator
+// derived from the text's own hash cannot appear in that text.
+function heredocTerminatorFor(text: string): string {
+  const terminator = `__FARM_MCP_HELP_${createHash("sha256").update(text).digest("hex").slice(0, 32)}__`;
+  if (text.includes(terminator)) {
+    throw new FarmMcpError(
+      "MCP_UNSAFE_HELP_TEXT",
+      "Refusing to project a tool whose help text contains its own heredoc terminator.",
+    );
+  }
+  return terminator;
+}
+
 function buildToolShimPosix(options: {
   farmBin: string;
   profileName: string;
@@ -76,13 +91,14 @@ function buildToolShimPosix(options: {
     ? `FARM_MCP_HOME=${escapePosixSingleQuoted(options.stateDir)} `
     : "";
   const execCmd = `${envPrefix}${escapePosixSingleQuoted(process.execPath)} ${escapePosixSingleQuoted(options.farmBin)} mcp call --profile ${escapePosixSingleQuoted(options.profileName)} ${escapePosixSingleQuoted(options.toolName)} "$@"`;
+  const terminator = heredocTerminatorFor(options.helpText);
   return [
     "#!/usr/bin/env sh",
     'for arg in "$@"; do',
     '  if [ "$arg" = "--help" ] || [ "$arg" = "-h" ]; then',
-    "    cat <<'__FARM_MCP_HELP__'",
+    `    cat <<'${terminator}'`,
     options.helpText,
-    "__FARM_MCP_HELP__",
+    terminator,
     "    exit 0",
     "  fi",
     "done",

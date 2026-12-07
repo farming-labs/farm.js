@@ -13,7 +13,7 @@ What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to Rea
 
 ## [Mount any Farm.js app as a filesystem.](/blog/mcpfs-and-farm-mcp)
 
-Every Farm.js site and `@farm.js/mcp` app now supports `mcpfs`-style progressive discovery: 0-RTT search and `--help`, SHA-256 verified `skill://` resources, TTL caching, and a cross-platform `farm mcp` CLI.
+Every Farm.js site and `@farm.js/mcp` app now supports `mcpfs`-style progressive discovery: 0-RTT search and `--help`, SHA-256 verified `skill://` resources, TTL caching, and cross-platform mounts from the Farm.js CLI.
 
 ## [Farm.js on OpenShip. Your app, your servers.](/blog/openship)
 
