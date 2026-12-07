@@ -717,9 +717,7 @@ export default defineConfig({
         title: "Incident Triage",
         description: "Checklist for investigating elevated error rates.",
         content: "# Incident Triage\n\nCheck `app://status` before mutating state.\n",
-        files: [
-          { path: "scripts/check.sh", content: "echo checking\n" },
-        ],
+        files: [{ path: "scripts/check.sh", content: "echo checking\n" }],
       }),
     ],
   },
@@ -775,23 +773,23 @@ export default defineConfig({
 
 ## Options
 
-| Option                 | Default       | Purpose                                                                                                     |
-| ---------------------- | ------------- | ----------------------------------------------------------------------------------------------------------- |
-| `authorize`            | required      | Receive the tool catalog and server identity; return a subject and optional allowed `tools` / `skills`.     |
-| `tools`                | route opt-ins | Compose `createEndpoint`, `createRouteFactory`, `createServerFn`, `createServerQuery`, and `defineTool()`.  |
-| `allowUnauthenticated` | `false`       | Deliberately permit a public MCP endpoint instead of `authorize`.                                           |
-| `oauth`                | none          | Advertise OAuth authorization servers and scopes through RFC 9728 metadata and the 401.                     |
-| `maxBatchSize`         | `25`          | Most JSON-RPC messages in one batched POST; larger batches get `400` before `authorize` runs.               |
-| `maxToolInputElements` | `10000`       | Most array elements and object members in one call's arguments; more is refused before it runs.             |
-| `resources`            | none          | Read-only context from `defineResource()`, at a fixed URI or a URI template, with optional `cache` hints.   |
-| `prompts`              | none          | Reusable prompt templates from `definePrompt()`.                                                            |
-| `skills`               | none          | Agent Skills from `defineSkill()`, `loadSkillsFromDirectory()`, or `loadSkillsFromIndex()` (`skill://`).    |
-| `cache`                | none          | Default resource cache hint (`{ ttlMs, cacheScope }`) advertised via `X-Farm-MCP-Cache-Ttl-Ms`.             |
-| `path`                 | `/api/mcp`    | Canonical Farm.js API path for the Streamable HTTP endpoint.                                                |
-| `name`                 | `farm-api`    | MCP server name returned during initialization.                                                             |
-| `version`              | `1.0.0`       | Application server version returned during initialization.                                                  |
-| `title`                | none          | Display name returned during initialization and in the server card.                                         |
-| `description`          | none          | What the server does, returned during initialization and in the server card (100 characters).               |
+| Option                 | Default       | Purpose                                                                                                    |
+| ---------------------- | ------------- | ---------------------------------------------------------------------------------------------------------- |
+| `authorize`            | required      | Receive the tool catalog and server identity; return a subject and optional allowed `tools` / `skills`.    |
+| `tools`                | route opt-ins | Compose `createEndpoint`, `createRouteFactory`, `createServerFn`, `createServerQuery`, and `defineTool()`. |
+| `allowUnauthenticated` | `false`       | Deliberately permit a public MCP endpoint instead of `authorize`.                                          |
+| `oauth`                | none          | Advertise OAuth authorization servers and scopes through RFC 9728 metadata and the 401.                    |
+| `maxBatchSize`         | `25`          | Most JSON-RPC messages in one batched POST; larger batches get `400` before `authorize` runs.              |
+| `maxToolInputElements` | `10000`       | Most array elements and object members in one call's arguments; more is refused before it runs.            |
+| `resources`            | none          | Read-only context from `defineResource()`, at a fixed URI or a URI template, with optional `cache` hints.  |
+| `prompts`              | none          | Reusable prompt templates from `definePrompt()`.                                                           |
+| `skills`               | none          | Agent Skills from `defineSkill()`, `loadSkillsFromDirectory()`, or `loadSkillsFromIndex()` (`skill://`).   |
+| `cache`                | none          | Default resource cache hint (`{ ttlMs, cacheScope }`) advertised via `X-Farm-MCP-Cache-Ttl-Ms`.            |
+| `path`                 | `/api/mcp`    | Canonical Farm.js API path for the Streamable HTTP endpoint.                                               |
+| `name`                 | `farm-api`    | MCP server name returned during initialization.                                                            |
+| `version`              | `1.0.0`       | Application server version returned during initialization.                                                 |
+| `title`                | none          | Display name returned during initialization and in the server card.                                        |
+| `description`          | none          | What the server does, returned during initialization and in the server card (100 characters).              |
 
 Tool metadata supports `name`, `title`, `description`, `readOnlyHint`, `destructiveHint`,
 `idempotentHint`, and `openWorldHint`. Annotations describe intent to the client; they do not enforce
