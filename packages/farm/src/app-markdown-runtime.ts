@@ -107,11 +107,11 @@ export function titleFromMarkdown(body: string, fallback?: string): string | und
   return body.match(/^#\s+(.+)$/m)?.[1]?.trim() || fallback;
 }
 
-export function createMarkdownMetadata(
-  source: string,
+function createMarkdownMetadataFromParsed(
+  frontmatter: Record<string, string>,
+  body: string,
   filePath: string,
 ): (Metadata & Record<string, any>) | undefined {
-  const { frontmatter, body } = parseMarkdownFrontmatter(source);
   const routeTitle = titleFromMarkdown(body);
   const title = frontmatter.title || routeTitle;
   const description = frontmatter.description;
@@ -125,6 +125,14 @@ export function createMarkdownMetadata(
     ...(description ? { description } : {}),
     source: filePath,
   };
+}
+
+export function createMarkdownMetadata(
+  source: string,
+  filePath: string,
+): (Metadata & Record<string, any>) | undefined {
+  const { frontmatter, body } = parseMarkdownFrontmatter(source);
+  return createMarkdownMetadataFromParsed(frontmatter, body, filePath);
 }
 
 /**
@@ -229,6 +237,7 @@ const MARKDOWN_ROUTE_CONFIG_EXPORT =
  * fenced code block are an example, not the page's config.
  */
 export function readFarmMarkdownRouteConfig(body: string): FarmMarkdownRouteConfig {
+  if (!body.includes("export")) return {};
   const config: Record<string, unknown> = {};
   for (const match of findFarmMarkdownRouteConfigExports(body.split("\n")).values()) {
     const literal = match[2];
@@ -272,6 +281,7 @@ function findFarmMarkdownRouteConfigExports(
  * page; the Markdown copy readers get is the page's content.
  */
 export function withoutFarmMarkdownRouteConfig(source: string): string {
+  if (!source.includes("export")) return source;
   const lines = source.split("\n");
   const exports = findFarmMarkdownRouteConfigExports(lines);
   if (exports.size === 0) return source;
@@ -281,7 +291,7 @@ export function withoutFarmMarkdownRouteConfig(source: string): string {
 export function createFarmMarkdownRouteModule(
   input: FarmMarkdownPageModuleInput,
 ): RouteModule & { source: string } {
-  const { body } = parseMarkdownFrontmatter(input.source);
+  const { frontmatter, body } = parseMarkdownFrontmatter(input.source);
   const className = input.config?.className || "farm-markdown";
   let evaluatedPromise: Promise<{ default: ComponentType<any> }> | undefined;
   let componentsPromise: Promise<FarmMdxComponents> | undefined;
@@ -324,7 +334,7 @@ export function createFarmMarkdownRouteModule(
   return {
     ...readFarmMarkdownRouteConfig(body),
     default: FarmMarkdownPage as unknown as RouteModule["default"],
-    metadata: createMarkdownMetadata(input.source, input.filePath),
+    metadata: createMarkdownMetadataFromParsed(frontmatter, body, input.filePath),
     source: input.source,
   };
 }

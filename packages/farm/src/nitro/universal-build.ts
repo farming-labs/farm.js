@@ -8835,7 +8835,6 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
       config: farmMdxConfig,${isReactRenderer(config.renderer) ? "" : "\n      renderer: React,"}
     }),
     markdownSource: {
-      source: ${JSON.stringify(route.source ?? "")},
       filePath: ${JSON.stringify(
         toBakedMarkdownSourcePath(config.root, route.markdownSourcePath ?? route.modulePath),
       )},
@@ -13135,31 +13134,50 @@ ${
   }
 
   ${
+    hasMarkdownPages || config.md?.enabled
+      ? `
+  const farmMayWantMarkdown =
+    (request.method === "GET" || request.method === "HEAD") &&
+    farmRequestWantsMarkdown(pathname, request.headers.get("accept"));
+  `
+      : ""
+  }
+
+  ${
     hasMarkdownPages
       ? `
   // The raw markdown source of a page route is the page's content in another
   // representation; it is only served for a page an anonymous visitor may open,
   // which renderPage asks the app with the page's own path.
-  const markdownSourceResponse = await createFarmMarkdownSourceResponse?.({
-    request: cloneFarmRequestWithContext(request),
-    config: farmMdxConfig,
-    routePathname: getFarmRoutePathname,
-    resolveSource: (targetPathname) => {
-      const match = matchPageRoute(getFarmRoutePathname(targetPathname));
-      return match?.route?.markdownSource || null;
-    },
-    clientAddress: adapterContext?.clientAddress,
-    // An anonymous visitor's request: guards never see the caller's address.
-    renderPage: (targetRequest) =>
-      fetchFarmInnerRequest(toFarmMarkdownPageRequest(targetRequest), {
-        ...adapterContext,
-        clientAddress: FARM_MARKDOWN_ANONYMOUS_CLIENT_ADDRESS,
-      }),
-  });
-  if (markdownSourceResponse) {
-    return isFarmMarkdownPublicSourceResponse(markdownSourceResponse)
-      ? markdownSourceResponse
-      : applyProductionMiddlewareHeaders(markdownSourceResponse, middlewareHeaders);
+  if (farmMayWantMarkdown && farmMdxConfig?.markdownRoutes !== false) {
+    const markdownSourceResponse = await createFarmMarkdownSourceResponse?.({
+      request: cloneFarmRequestWithContext(request),
+      config: farmMdxConfig,
+      routePathname: getFarmRoutePathname,
+      resolveSource: (targetPathname) => {
+        const match = matchPageRoute(getFarmRoutePathname(targetPathname));
+        const markdownSource = match?.route?.markdownSource;
+        if (!markdownSource) return null;
+        return markdownSource.source !== undefined
+          ? markdownSource
+          : {
+              source: match.route.module.source,
+              filePath: markdownSource.filePath,
+            };
+      },
+      clientAddress: adapterContext?.clientAddress,
+      // An anonymous visitor's request: guards never see the caller's address.
+      renderPage: (targetRequest) =>
+        fetchFarmInnerRequest(toFarmMarkdownPageRequest(targetRequest), {
+          ...adapterContext,
+          clientAddress: FARM_MARKDOWN_ANONYMOUS_CLIENT_ADDRESS,
+        }),
+    });
+    if (markdownSourceResponse) {
+      return isFarmMarkdownPublicSourceResponse(markdownSourceResponse)
+        ? markdownSourceResponse
+        : applyProductionMiddlewareHeaders(markdownSourceResponse, middlewareHeaders);
+    }
   }
   `
       : ""
@@ -13195,7 +13213,7 @@ ${
   ${
     config.md?.enabled
       ? `
-  if (farmMarkdownConfig?.enabled) {
+  if (farmMayWantMarkdown && farmMarkdownConfig?.enabled) {
     const markdownResponse = await createMarkdownMirrorResponse({
       // The mirror helper only reads metadata and creates its own GET request.
       // Cloning here needlessly tees bodies even when negotiation rejects them.

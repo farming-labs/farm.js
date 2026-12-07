@@ -35,7 +35,16 @@ export function farmRequestWantsMarkdown(
   pathname: string,
   accept: string | null | undefined,
 ): boolean {
-  return pathname.toLowerCase().endsWith(".md") || requestAcceptsMarkdown(accept);
+  const len = pathname.length;
+  if (
+    len >= 3 &&
+    pathname.charCodeAt(len - 3) === 46 &&
+    (pathname.charCodeAt(len - 2) | 32) === 109 &&
+    (pathname.charCodeAt(len - 1) | 32) === 100
+  ) {
+    return true;
+  }
+  return requestAcceptsMarkdown(accept);
 }
 
 export function createFarmMarkdownErrorBody(
@@ -778,7 +787,7 @@ export function farmAcceptQuality(
 }
 
 export function requestAcceptsMarkdown(accept: string | null | undefined): boolean {
-  if (!accept) {
+  if (!accept || !/markdown/i.test(accept)) {
     return false;
   }
 
