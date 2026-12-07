@@ -9,6 +9,7 @@ import { writeFileIfChanged } from "../write-file-if-changed";
 import { resolveFarmComponentExtensions, type FarmRenderer } from "../renderer";
 import { resolveFarmRendererRoutes } from "./renderer-routes";
 import { scanAppTypeRouteFiles } from "./scan-app-dir";
+import { withFarmSourceSnapshotOf, type FarmSourceSnapshotStore } from "../utils/source-snapshot";
 
 function routeSegmentsToTsTypeLiteral(segments: string[]): string {
   if (segments.length === 0) return '"/"';
@@ -76,6 +77,8 @@ export interface GenerateRouteTypesOptions {
   componentExtensions?: readonly string[];
   /** The renderer, whose `routes()` (when it has one) decides which files are routes. */
   renderer?: Pick<FarmRenderer, "name" | "routes" | "componentExtensions">;
+  /** @internal Shared build snapshot to reuse cached directory listings. */
+  sourceSnapshot?: FarmSourceSnapshotStore;
 }
 
 const DEFAULT_OUT_FILE = "farm-routes.d.ts";
@@ -218,19 +221,19 @@ const PLATFORM_FILE =
 export async function scanRoutePatterns(
   options: Pick<
     GenerateRouteTypesOptions,
-    "root" | "srcDir" | "sourceRoots" | "componentExtensions" | "renderer"
+    "root" | "srcDir" | "sourceRoots" | "componentExtensions" | "renderer" | "sourceSnapshot"
   > & { platformFiles: true },
 ): Promise<ScannedPlatformRoutePatterns>;
 export async function scanRoutePatterns(
   options: Pick<
     GenerateRouteTypesOptions,
-    "root" | "srcDir" | "sourceRoots" | "componentExtensions" | "renderer"
+    "root" | "srcDir" | "sourceRoots" | "componentExtensions" | "renderer" | "sourceSnapshot"
   > & { platformFiles?: false },
 ): Promise<ScannedRoutePatterns>;
 export async function scanRoutePatterns(
   options: Pick<
     GenerateRouteTypesOptions,
-    "root" | "srcDir" | "sourceRoots" | "componentExtensions" | "renderer"
+    "root" | "srcDir" | "sourceRoots" | "componentExtensions" | "renderer" | "sourceSnapshot"
   > & { platformFiles?: boolean },
 ): Promise<ScannedRoutePatterns | ScannedPlatformRoutePatterns> {
   const { root, srcDir = "src" } = options;
@@ -267,10 +270,14 @@ export async function scanRoutePatterns(
       }
     }
     if (fs.existsSync(appDir)) {
-      const scanned = scanAppTypeRouteFiles(appDir, componentExtensions, {
-        includeRouteModules: !rendererRoutes,
-        includePlatformFiles: options.platformFiles === true,
-      });
+      const scan = () =>
+        scanAppTypeRouteFiles(appDir, componentExtensions, {
+          includeRouteModules: !rendererRoutes,
+          includePlatformFiles: options.platformFiles === true,
+        });
+      const scanned = options.sourceSnapshot
+        ? withFarmSourceSnapshotOf(options.sourceSnapshot, scan)
+        : scan();
 
       for (const file of scanned.routeModuleFiles) {
         if (parseRouteSlotFile(file)) continue;

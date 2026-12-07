@@ -233,6 +233,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
 
     const routeManager = farmApp.getRouteManager();
     const serverRenderer = farmApp.getServerRenderer();
+    const buildSourceSnapshot = routeManager.peekBuildSourceSnapshot();
 
     const typeArtifacts = (async () => {
       const { generateFarmTypeArtifacts } = await import("../type-artifacts");
@@ -255,6 +256,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
         i18nConfig: config.i18n,
         // Match the routes the API route manager below discovers through this server.
         polyroute: hasConfiguredPolyroute,
+        sourceSnapshot: buildSourceSnapshot,
       });
     })().catch((error: unknown) => {
       // Non-fatal; type generation is for DX only. But say so: a silently
@@ -276,6 +278,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
         bodySizeLimit: config.server.bodySizeLimit,
         basePath: resolveFarmAPIServerBasePath(config.api),
         polyroute: hasConfiguredPolyroute,
+        sourceSnapshot: buildSourceSnapshot,
       },
     );
     await apiRouteManager.discoverRoutes();

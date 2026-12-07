@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { readFarmDirectoryEntries } from "../utils/source-snapshot";
 
 export interface ScannedAppRouteFiles {
   pageFiles: string[];
@@ -33,12 +34,8 @@ function walkAppDirectory(
   const linkedAncestors = new Set<string>();
 
   const walk = (absDir: string, relPrefix: string, inSlotSubtree: boolean) => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(absDir, { withFileTypes: true });
-    } catch {
-      return;
-    }
+    const entries = readFarmDirectoryEntries(absDir);
+    if (!entries) return;
 
     for (const entry of entries) {
       const name = entry.name;

@@ -1056,6 +1056,15 @@ export class RouteManager {
   }
 
   /**
+   * @internal Reads the snapshot keepBuildSourceSnapshot kept without handing ownership away, so
+   * discovery, type generation, and build entry prep can share cached directory listings and files.
+   */
+  peekBuildSourceSnapshot(): FarmSourceSnapshotStore | undefined {
+    if (this.sourceChangeTracking) return undefined;
+    return this.sourceSnapshot;
+  }
+
+  /**
    * @internal Hands the snapshot keepBuildSourceSnapshot kept to the build, which clears it once
    * its bundles are written; later plans start without one. Undefined on the dev server.
    */
@@ -1869,9 +1878,13 @@ export class RouteManager {
       );
       metadataRouteFiles = await safeGlob("**/{sitemap,robots,manifest,llms,llms-full}.{ts,js}");
     } else {
-      const scanned = scanAppRouteFiles(appDir, componentExtensions, {
-        rendererOwnedCoreRoutes: Boolean(rendererRoutes),
-      });
+      const scan = () =>
+        scanAppRouteFiles(appDir, componentExtensions, {
+          rendererOwnedCoreRoutes: Boolean(rendererRoutes),
+        });
+      const scanned = this.sourceSnapshot
+        ? withFarmSourceSnapshot(scan, this.sourceSnapshot)
+        : scan();
       // Named slots stay in src/app's folders either way.
       pageFiles = rendererRoutes
         ? [...rendererFiles("page"), ...scanned.pageFiles]

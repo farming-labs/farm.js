@@ -1,4 +1,4 @@
-import { readFileSync, existsSync, readdirSync, mkdirSync, statSync } from "fs";
+import { readFileSync, mkdirSync, statSync } from "fs";
 import { createRequire } from "module";
 import { basename, join, relative, dirname, extname } from "path";
 import { initSync, parse } from "es-module-lexer";
@@ -9,6 +9,11 @@ import {
   isFarmAPIRouteFileName,
   isPolyrouteRouteFileName,
 } from "./api/route-files";
+import {
+  readFarmDirectoryEntries,
+  withFarmSourceSnapshotOf,
+  type FarmSourceSnapshotStore,
+} from "./utils/source-snapshot";
 
 let moduleLexerInitialized = false;
 
@@ -94,64 +99,73 @@ export interface APIRouteInfo {
 export interface APITypeGeneratorOptions {
   /** Include the Rust, Go, and Python routes Polyroute serves. */
   polyroute?: boolean;
+  /** @internal Shared build snapshot to reuse cached directory listings. */
+  sourceSnapshot?: FarmSourceSnapshotStore;
 }
 
 export class APITypeGenerator {
   private appDirs: string[];
   private polyroute: boolean;
+  private sourceSnapshot?: FarmSourceSnapshotStore;
 
   constructor(appDir: string | readonly string[], options: APITypeGeneratorOptions = {}) {
     this.appDirs = Array.isArray(appDir) ? [...appDir] : [appDir as string];
     this.polyroute = options.polyroute === true;
+    this.sourceSnapshot = options.sourceSnapshot;
   }
 
   /**
    * Scan all API route files and extract route information
    */
   scanAPIRoutes(): APIRouteInfo[] {
-    const methodSources = new Map<string, Map<string, APIRouteInfo>>();
+    const scan = () => {
+      const methodSources = new Map<string, Map<string, APIRouteInfo>>();
 
-    for (const appDir of this.appDirs) {
-      const apiDir = join(appDir, "api");
-      if (!existsSync(apiDir)) continue;
+      for (const appDir of this.appDirs) {
+        const apiDir = join(appDir, "api");
+        if (!readFarmDirectoryEntries(apiDir)) continue;
 
-      const discovered: APIRouteInfo[] = [];
-      this.scanDirectory(apiDir, appDir, discovered);
-      for (const route of discovered) {
-        const routeMethods = methodSources.get(route.path) ?? new Map<string, APIRouteInfo>();
-        for (const method of route.methods) {
-          routeMethods.set(method, route);
-        }
-        methodSources.set(route.path, routeMethods);
-      }
-    }
-
-    const routes: APIRouteInfo[] = [];
-    for (const [routePath, methods] of methodSources) {
-      const routesByFile = new Map<string, APIRouteInfo>();
-      for (const [method, route] of methods) {
-        const existing = routesByFile.get(route.filePath);
-        if (existing) {
-          existing.methods.push(method);
-        } else {
-          routesByFile.set(route.filePath, {
-            ...route,
-            path: routePath,
-            methods: [method],
-          });
+        const discovered: APIRouteInfo[] = [];
+        this.scanDirectory(apiDir, appDir, discovered);
+        for (const route of discovered) {
+          const routeMethods = methodSources.get(route.path) ?? new Map<string, APIRouteInfo>();
+          for (const method of route.methods) {
+            routeMethods.set(method, route);
+          }
+          methodSources.set(route.path, routeMethods);
         }
       }
-      routes.push(...routesByFile.values());
-    }
 
-    return routes.sort(
-      (left, right) =>
-        left.path.localeCompare(right.path) || left.filePath.localeCompare(right.filePath),
-    );
+      const routes: APIRouteInfo[] = [];
+      for (const [routePath, methods] of methodSources) {
+        const routesByFile = new Map<string, APIRouteInfo>();
+        for (const [method, route] of methods) {
+          const existing = routesByFile.get(route.filePath);
+          if (existing) {
+            existing.methods.push(method);
+          } else {
+            routesByFile.set(route.filePath, {
+              ...route,
+              path: routePath,
+              methods: [method],
+            });
+          }
+        }
+        routes.push(...routesByFile.values());
+      }
+
+      return routes.sort(
+        (left, right) =>
+          left.path.localeCompare(right.path) || left.filePath.localeCompare(right.filePath),
+      );
+    };
+
+    return this.sourceSnapshot ? withFarmSourceSnapshotOf(this.sourceSnapshot, scan) : scan();
   }
 
   private scanDirectory(dir: string, appDir: string, routes: APIRouteInfo[], basePath = "") {
-    const items = readdirSync(dir, { withFileTypes: true });
+    const items = readFarmDirectoryEntries(dir);
+    if (!items) return;
 
     for (const item of items) {
       const fullPath = join(dir, item.name);

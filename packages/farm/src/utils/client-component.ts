@@ -45,6 +45,7 @@ import {
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
   noteFarmSourceReads,
+  readFarmDirectoryEntries,
   readFarmPackageManifest,
 } from "./source-snapshot";
 
@@ -73,9 +74,10 @@ function readSourceIfExists(filePath: string): string | null {
   if (filePath.replace(/\\/g, "/").includes(FARM_CLIENT_REFERENCE_DIRECTORY)) {
     return readSourceFile(filePath);
   }
+  const key = farmSourceSnapshotPathKey(filePath);
   return memoizeInFarmSourceSnapshot(
     "source",
-    filePath,
+    key,
     () => readSourceFile(filePath),
     (content) => content !== null,
   );
@@ -132,10 +134,8 @@ function readSourceFile(filePath: string): string | null {
 }
 
 function readSourceFileContents(filePath: string): string | null {
+  if (!filePath) return null;
   try {
-    if (!filePath || !fs.existsSync(filePath)) {
-      return null;
-    }
     return fs.readFileSync(filePath, "utf-8");
   } catch {
     return null;
@@ -3538,12 +3538,8 @@ function scanFarmPackageImports(
   const found = new Set<string>();
   const server = new Set<string>();
   const walk = (current: string) => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(current, { withFileTypes: true });
-    } catch {
-      return;
-    }
+    const entries = readFarmDirectoryEntries(current);
+    if (!entries) return;
     for (const entry of entries) {
       if (entry.name.startsWith(".") && entry.isDirectory()) continue;
       const file = path.join(current, entry.name);
@@ -3583,12 +3579,8 @@ export function collectFarmServerBundledPackageInfo(directory: string): FarmServ
   const found = new Map<string, FarmServerBundledPackage>();
   const checked = new Set<string>();
   const walk = (current: string) => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(current, { withFileTypes: true });
-    } catch {
-      return;
-    }
+    const entries = readFarmDirectoryEntries(current);
+    if (!entries) return;
     for (const entry of entries) {
       if (entry.name.startsWith(".") && entry.isDirectory()) continue;
       const file = path.join(current, entry.name);
@@ -3691,12 +3683,8 @@ export function getFarmClientReachableModules(directory: string, root: string): 
   const reads = new Map<string, ClientReachableRead>();
   const queue: string[] = [];
   const walk = (current: string) => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(current, { withFileTypes: true });
-    } catch {
-      return;
-    }
+    const entries = readFarmDirectoryEntries(current);
+    if (!entries) return;
     for (const entry of entries) {
       const file = path.join(current, entry.name);
       if (entry.isDirectory()) {

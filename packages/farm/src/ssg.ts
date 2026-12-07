@@ -52,6 +52,7 @@
 import { readFileSync } from "fs";
 import { readFile } from "fs/promises";
 import { isFarmMarkdownPageFile } from "./app-markdown-runtime";
+import { hasActiveFarmSourceSnapshot, readFarmSnapshotSource } from "./utils/source-snapshot";
 import {
   mergeRouteRenderingDirectiveConfig,
   type DirectiveRenderingConfig,
@@ -473,7 +474,10 @@ export function readRouteRenderingDirectiveFromFile(
   preloadedSource?: string,
 ): DirectiveRenderingConfig | undefined {
   try {
-    const source = preloadedSource ?? readFileSync(modulePath, "utf8");
+    const source =
+      preloadedSource ??
+      (hasActiveFarmSourceSnapshot() ? readFarmSnapshotSource(modulePath) : null) ??
+      readFileSync(modulePath, "utf8");
     const directive = parseRouteRenderingDirective(source);
     // Without requestBound the runtime merge happily resolves ssg for a route the build already
     // demoted to per-request rendering, and stamps a shared cache-control on it.
