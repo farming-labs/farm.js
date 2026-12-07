@@ -812,12 +812,18 @@ function resolveOwnerSourcePath(resolvedPath: string | null, root?: string): str
  */
 export function getFarmClientRenderingBindings(code: string, file: string, root: string): string[] {
   const bindings: string[] = [];
+  const importedExportsBySpecifier = getStaticImportedExports(code);
   for (const [specifier, locals] of getStaticImportBindings(code)) {
     const imported = resolveImportedModule(file, specifier, root);
     if (!imported.path) continue;
     const metadata = imported.local
       ? inspectClientModuleMetadata(imported.path, root, new Set([path.resolve(file)]), false)
-      : inspectPackageClientBoundary(imported.path, root);
+      : inspectPackageClientBoundary(
+          imported.path,
+          root,
+          undefined,
+          importedExportsBySpecifier.get(specifier) ?? null,
+        );
     if (metadata.isClientComponent || metadata.shouldHydrate) bindings.push(...locals);
   }
   return bindings;
@@ -1437,26 +1443,69 @@ function exportListNames(content: string): string[] {
 }
 
 const NO_IMPORT_BINDINGS: ReadonlyMap<string, readonly string[]> = new Map();
+const NO_IMPORTED_EXPORTS: ReadonlyMap<string, ReadonlySet<string> | null> = new Map();
 
-/**
- * The local names `content`'s static imports bind, by specifier. Every route that reaches a module
- * asks again, so the answer is kept for the plan, as the module's tokens are.
- */
-function getStaticImportBindings(content: string | null): ReadonlyMap<string, readonly string[]> {
-  if (!content) return NO_IMPORT_BINDINGS;
-  return memoizeInFarmSourceSnapshot("import-bindings", content, () =>
-    scanStaticImportBindings(content),
-  );
+interface StaticImportScanResult {
+  localBindings: ReadonlyMap<string, readonly string[]>;
+  importedExports: ReadonlyMap<string, ReadonlySet<string> | null>;
 }
 
-function scanStaticImportBindings(content: string): Map<string, string[]> {
+/**
+ * The local names and imported export names of `content`'s static imports, by specifier.
+ * Dynamic imports and side-effect/namespace imports mark `importedExports` as `null` so
+ * callers inspect the full package boundary rather than narrowing via barrel re-exports.
+ */
+function getStaticImportScan(content: string | null): StaticImportScanResult {
+  if (!content) {
+    return { localBindings: NO_IMPORT_BINDINGS, importedExports: NO_IMPORTED_EXPORTS };
+  }
+  return memoizeInFarmSourceSnapshot("import-scan", content, () => scanStaticImportInfo(content));
+}
+
+function getStaticImportBindings(content: string | null): ReadonlyMap<string, readonly string[]> {
+  return getStaticImportScan(content).localBindings;
+}
+
+function getStaticImportedExports(
+  content: string | null,
+): ReadonlyMap<string, ReadonlySet<string> | null> {
+  return getStaticImportScan(content).importedExports;
+}
+
+function scanStaticImportInfo(content: string): StaticImportScanResult {
   const bindings = new Map<string, string[]>();
+  const importedExports = new Map<string, Set<string> | null>();
   const tokens = tokenizeModuleSource(content);
+  let braceDepth = 0;
 
   for (let index = 0; index < tokens.length; index++) {
-    if (tokens[index].value !== "import" || tokens[index - 1]?.value === ".") continue;
+    const token = tokens[index];
+    if (token.value === "{") {
+      braceDepth++;
+      continue;
+    }
+    if (token.value === "}") {
+      braceDepth = Math.max(0, braceDepth - 1);
+      continue;
+    }
+    if (
+      token.kind === "identifier" &&
+      token.value === "import" &&
+      tokens[index - 1]?.value !== "." &&
+      tokens[index + 1]?.value === "(" &&
+      tokens[index + 2]?.kind === "string"
+    ) {
+      importedExports.set(tokens[index + 2].value, null);
+      continue;
+    }
+    if (braceDepth !== 0) continue;
+    if (token.value !== "import" || tokens[index - 1]?.value === ".") continue;
     const first = tokens[index + 1];
-    if (!first || first.value === "type" || first.value === "(" || first.kind === "string") {
+    if (!first || first.value === "type" || first.value === "(") {
+      continue;
+    }
+    if (first.kind === "string") {
+      importedExports.set(first.value, null);
       continue;
     }
 
@@ -1472,29 +1521,51 @@ function scanStaticImportBindings(content: string): Map<string, string[]> {
     const specifier = tokens[fromIndex + 1].value;
     const clause = tokens.slice(index + 1, fromIndex);
     const localNames: string[] = [];
+    let exportSet = importedExports.get(specifier);
+    const ensureExportSet = () => {
+      if (exportSet === null) return null;
+      if (!exportSet) {
+        exportSet = new Set<string>();
+        importedExports.set(specifier, exportSet);
+      }
+      return exportSet;
+    };
 
     if (clause[0]?.kind === "identifier" && clause[0].value !== "type") {
       localNames.push(clause[0].value);
+      ensureExportSet()?.add("default");
     }
     const namespaceAs = clause.findIndex(
-      (token, clauseIndex) => token.value === "*" && clause[clauseIndex + 1]?.value === "as",
+      (clauseToken, clauseIndex) =>
+        clauseToken.value === "*" && clause[clauseIndex + 1]?.value === "as",
     );
     if (namespaceAs !== -1 && clause[namespaceAs + 2]?.kind === "identifier") {
       localNames.push(clause[namespaceAs + 2].value);
+      importedExports.set(specifier, null);
+      exportSet = null;
     }
 
-    const openingBrace = clause.findIndex((token) => token.value === "{");
+    const openingBrace = clause.findIndex((clauseToken) => clauseToken.value === "{");
     const closingBrace = clause.findIndex(
-      (token, clauseIndex) => clauseIndex > openingBrace && token.value === "}",
+      (clauseToken, clauseIndex) => clauseIndex > openingBrace && clauseToken.value === "}",
     );
     if (openingBrace !== -1 && closingBrace !== -1) {
       let entryStart = openingBrace + 1;
       for (let cursor = entryStart; cursor <= closingBrace; cursor++) {
         if (cursor !== closingBrace && clause[cursor]?.value !== ",") continue;
-        const entry = clause.slice(entryStart, cursor).filter((token) => token.value !== "type");
-        const asIndex = entry.findIndex((token) => token.value === "as");
+        const entry = clause
+          .slice(entryStart, cursor)
+          .filter((clauseToken) => clauseToken.value !== "type");
+        const asIndex = entry.findIndex((clauseToken) => clauseToken.value === "as");
         const local = asIndex === -1 ? entry[0] : entry[asIndex + 1];
         if (local?.kind === "identifier") localNames.push(local.value);
+        const exported = entry[0];
+        if (exported && (exported.kind === "identifier" || exported.kind === "string")) {
+          ensureExportSet()?.add(exported.value);
+        } else if (entry.length > 0) {
+          importedExports.set(specifier, null);
+          exportSet = null;
+        }
         entryStart = cursor + 1;
       }
     }
@@ -1505,7 +1576,7 @@ function scanStaticImportBindings(content: string): Map<string, string[]> {
     );
   }
 
-  return bindings;
+  return { localBindings: bindings, importedExports };
 }
 
 /**
@@ -2009,7 +2080,12 @@ function collectIsolatedClientBoundaries(
             if (reference) importedBoundaryCount += visit(reference);
           }
         } else {
-          const packageMetadata = inspectPackageClientBoundary(importedPath, root);
+          const packageMetadata = inspectPackageClientBoundary(
+            importedPath,
+            root,
+            undefined,
+            getStaticImportedExports(content).get(specifier) ?? null,
+          );
           if (!packageMetadata.shouldHydrate) continue;
           const references =
             options.packageReferences && projectRoot
@@ -2135,11 +2211,17 @@ function inspectClientModuleMetadata(
   let importsClientBoundary = false;
   let importsAsyncOwner = false;
   let importedIslandStrategy: FarmIslandStrategy | null = null;
+  const importedExportsBySpecifier = getStaticImportedExports(content);
   for (const specifier of getImportSpecifiers(content)) {
     const imported = resolveImportedModule(resolvedPath, specifier, root);
     const importedMetadata = imported.local
       ? inspectClientModuleMetadata(imported.path, root, visited, false)
-      : inspectPackageClientBoundary(imported.path, root, visited);
+      : inspectPackageClientBoundary(
+          imported.path,
+          root,
+          visited,
+          importedExportsBySpecifier.get(specifier) ?? null,
+        );
     if (importedMetadata.suppressedAsyncHydration) importsAsyncOwner = true;
     if (importedMetadata.isClientComponent || importedMetadata.shouldHydrate) {
       importsClientBoundary = true;
@@ -2255,27 +2337,230 @@ function getBarePackageReexports(content: string | null): string[] {
  * caller's inspection already visited, and gains the ones this one reads; a caller that inspects
  * one package on its own passes none.
  */
+interface PackageBarrelTarget {
+  specifier: string;
+  exportName: string | null;
+}
+
+type PackageBarrelExports =
+  | { pure: false }
+  | {
+      pure: true;
+      named: ReadonlyMap<string, readonly PackageBarrelTarget[]>;
+      stars: readonly string[];
+    };
+
+function getPackageBarrelExports(content: string | null): PackageBarrelExports {
+  if (!content || !content.includes("export") || !content.includes("from")) {
+    return { pure: false };
+  }
+  return memoizeInFarmSourceSnapshot("package-barrel", content, () =>
+    scanPackageBarrelExports(content),
+  );
+}
+
+function scanPackageBarrelExports(content: string): PackageBarrelExports {
+  const tokens = tokenizeModuleSource(content);
+  const named = new Map<string, PackageBarrelTarget[]>();
+  const stars = new Set<string>();
+  let index = 0;
+
+  while (index < tokens.length && tokens[index].kind === "string") {
+    index++;
+    if (tokens[index]?.value === ";") index++;
+  }
+
+  while (index < tokens.length) {
+    if (tokens[index].value === ";") {
+      index++;
+      continue;
+    }
+    if (tokens[index].kind !== "identifier" || tokens[index].value !== "export") {
+      return { pure: false };
+    }
+    let statementEnd = index + 1;
+    let fromIndex = -1;
+    let depth = 0;
+    while (statementEnd < tokens.length) {
+      const token = tokens[statementEnd];
+      if (token.value === "{") depth++;
+      else if (token.value === "}") {
+        if (depth === 0) return { pure: false };
+        depth--;
+      } else if (depth === 0) {
+        if (token.value === "from" && tokens[statementEnd + 1]?.kind === "string") {
+          fromIndex = statementEnd;
+          statementEnd += 2;
+          if (tokens[statementEnd]?.value === ";") statementEnd++;
+          break;
+        }
+        if (token.value === ";") break;
+        if (
+          token.kind === "identifier" &&
+          (token.value === "export" || token.value === "import") &&
+          statementEnd > index + 1
+        ) {
+          break;
+        }
+      }
+      statementEnd++;
+    }
+    if (fromIndex === -1) return { pure: false };
+
+    const targetSpecifier = tokens[fromIndex + 1].value;
+    const clause = tokens.slice(index + 1, fromIndex);
+    index = statementEnd;
+
+    if (clause.length === 0) return { pure: false };
+    if (clause[0]?.value === "type") {
+      // Pure type re-export: contributes no runtime client boundary.
+      continue;
+    }
+    if (clause[0]?.value === "*") {
+      if (clause.length === 1) {
+        if (
+          targetSpecifier &&
+          !targetSpecifier.startsWith("node:") &&
+          !targetSpecifier.includes("?")
+        ) {
+          stars.add(targetSpecifier);
+        }
+        continue;
+      }
+      if (clause[1]?.value === "as" && clause[2]?.kind === "identifier" && clause.length === 3) {
+        if (
+          targetSpecifier &&
+          !targetSpecifier.startsWith("node:") &&
+          !targetSpecifier.includes("?")
+        ) {
+          const list = named.get(clause[2].value) ?? [];
+          list.push({ specifier: targetSpecifier, exportName: null });
+          named.set(clause[2].value, list);
+        }
+        continue;
+      }
+      return { pure: false };
+    }
+    if (clause[0]?.value !== "{" || clause[clause.length - 1]?.value !== "}") {
+      return { pure: false };
+    }
+    if (!targetSpecifier || targetSpecifier.startsWith("node:") || targetSpecifier.includes("?")) {
+      continue;
+    }
+
+    let entryStart = 1;
+    const closing = clause.length - 1;
+    for (let cursor = 1; cursor <= closing; cursor++) {
+      if (cursor !== closing && clause[cursor]?.value !== ",") continue;
+      const entry = clause.slice(entryStart, cursor).filter((token) => token.value !== "type");
+      entryStart = cursor + 1;
+      if (entry.length === 0) continue;
+      const asIndex = entry.findIndex((token) => token.value === "as");
+      const sourceToken = entry[0];
+      const exportToken = asIndex === -1 ? entry[0] : entry[asIndex + 1];
+      if (
+        !sourceToken ||
+        !exportToken ||
+        (sourceToken.kind !== "identifier" && sourceToken.kind !== "string") ||
+        (exportToken.kind !== "identifier" && exportToken.kind !== "string")
+      ) {
+        return { pure: false };
+      }
+      const list = named.get(exportToken.value) ?? [];
+      list.push({ specifier: targetSpecifier, exportName: sourceToken.value });
+      named.set(exportToken.value, list);
+    }
+  }
+
+  return { pure: true, named, stars: Array.from(stars) };
+}
+
+function resolveNarrowedPackageTargets(
+  content: string | null,
+  importedExports: ReadonlySet<string>,
+): Map<string, Set<string> | null> | null {
+  if (importedExports.size === 0) return new Map();
+  const barrel = getPackageBarrelExports(content);
+  if (!barrel.pure) return null;
+
+  const targets = new Map<string, Set<string> | null>();
+  const addTarget = (specifier: string, exportName: string | null) => {
+    const existing = targets.get(specifier);
+    if (existing === null) return;
+    if (exportName === null) {
+      targets.set(specifier, null);
+      return;
+    }
+    if (!existing) {
+      targets.set(specifier, new Set([exportName]));
+      return;
+    }
+    existing.add(exportName);
+  };
+
+  for (const name of importedExports) {
+    const entries = barrel.named.get(name);
+    if (entries) {
+      for (const entry of entries) addTarget(entry.specifier, entry.exportName);
+    }
+    if (barrel.stars.length > 0) {
+      for (const starSpecifier of barrel.stars) addTarget(starSpecifier, name);
+    }
+  }
+  return targets;
+}
+
 function inspectPackageClientBoundary(
   importedPath: string | null,
   root: string | undefined,
   visited?: Set<string>,
+  importedExports?: ReadonlySet<string> | null,
 ): ClientModuleMetadata {
   const resolvedPath = importedPath && installedRealPath(importedPath);
   const cache = getPackageClientBoundaryCache();
-  if (!cache || !resolvedPath || visited?.has(resolvedPath)) {
-    return traversePackageClientBoundary(resolvedPath, root, visited ?? new Set());
+  const baseKey = resolvedPath ? `${root ?? ""}\0${resolvedPath}` : "";
+  const exportNames =
+    importedExports && importedExports.size > 0 ? Array.from(importedExports).sort() : null;
+  const cacheKey = exportNames ? `${baseKey}\0${exportNames.join("\0")}` : baseKey;
+
+  if (!cache || !resolvedPath) {
+    return traversePackageClientBoundary(
+      resolvedPath,
+      root,
+      new Set<string>(),
+      undefined,
+      importedExports,
+    );
   }
-  const key = `${root ?? ""}\0${resolvedPath}`;
-  const cached = cache.find(key, visited ?? NO_VISITED_FILES);
+  if (exportNames) {
+    const fullNonHydrating = cache.find(baseKey, NO_VISITED_FILES);
+    if (fullNonHydrating && !fullNonHydrating.result.shouldHydrate) {
+      noteFarmSourceReads(fullNonHydrating.files);
+      return { ...fullNonHydrating.result };
+    }
+  } else if (visited?.has(resolvedPath)) {
+    return traversePackageClientBoundary(resolvedPath, root, visited);
+  }
+  const activeVisited = exportNames ? NO_VISITED_FILES : (visited ?? NO_VISITED_FILES);
+  const cached = cache.find(cacheKey, activeVisited);
   if (cached) {
-    if (visited) for (const file of cached.files) visited.add(file);
+    if (!exportNames && visited) {
+      for (const file of cached.files) visited.add(file);
+    }
     // The inspection read them, so a traced result depends on them as on its own reads.
     noteFarmSourceReads(cached.files);
     return { ...cached.result };
   }
   const trace = new PackageInspectionTrace();
-  const result = traversePackageClientBoundary(resolvedPath, root, visited ?? new Set(), trace);
-  cache.add(key, trace.toEntry(result));
+  const traversalVisited = exportNames ? new Set<string>() : (visited ?? new Set<string>());
+  const result = traversePackageClientBoundary(
+    resolvedPath,
+    root,
+    traversalVisited,
+    trace,
+    importedExports,
+  );
+  cache.add(cacheKey, trace.toEntry(result));
   return result;
 }
 
@@ -2284,6 +2569,7 @@ function traversePackageClientBoundary(
   root: string | undefined,
   visited: Set<string>,
   trace?: PackageInspectionTrace,
+  importedExports?: ReadonlySet<string> | null,
 ): ClientModuleMetadata {
   if (!resolvedPath || visited.has(resolvedPath)) {
     if (resolvedPath) trace?.stop(resolvedPath);
@@ -2301,28 +2587,69 @@ function traversePackageClientBoundary(
   let importsClientBoundary = false;
   let importedIslandStrategy: FarmIslandStrategy | null = null;
 
-  // Package entry points commonly re-export their React implementation from a
-  // relative file. Follow only files inside that package entry graph: scanning
-  // bare dependencies here would incorrectly turn server package APIs into
-  // client boundaries because of unrelated transitive imports.
-  // Re-exports of another package (`export * from "framer-motion/client"`) are part of this
-  // entry's API, so they are followed too.
-  const reexports = getBarePackageReexports(content);
-  // A package's own dependencies resolve from its real directory (pnpm links them beside it).
-  const realPath = reexports.length > 0 ? realpathOrSelf(resolvedPath) : resolvedPath;
-  const followed = [
-    ...getImportSpecifiers(content).filter(
-      (specifier) => specifier.startsWith(".") || specifier.startsWith("/"),
-    ),
-    ...reexports,
-  ];
-  for (const specifier of followed) {
-    const importedPath = resolveImportedModuleSourcePath(
-      reexports.includes(specifier) ? realPath : resolvedPath,
-      specifier,
-      root,
+  if (parsed.isClientComponent || parsed.hasHydrateExport) {
+    return {
+      isClientComponent: parsed.isClientComponent,
+      shouldHydrate: true,
+      islandStrategy: parsed.islandStrategy ?? "load",
+    };
+  }
+
+  const narrowedTargets =
+    importedExports && importedExports.size > 0
+      ? resolveNarrowedPackageTargets(content, importedExports)
+      : null;
+
+  let edges: Array<[string, string, ReadonlySet<string> | null]>;
+  if (narrowedTargets !== null) {
+    edges = [];
+    for (const [specifier, childExports] of narrowedTargets) {
+      const isBare = !specifier.startsWith(".") && !specifier.startsWith("/");
+      edges.push([specifier, isBare ? realpathOrSelf(resolvedPath) : resolvedPath, childExports]);
+    }
+  } else {
+    // Package entry points commonly re-export their React implementation from a
+    // relative file. Follow only files inside that package entry graph: scanning
+    // bare dependencies here would incorrectly turn server package APIs into
+    // client boundaries because of unrelated transitive imports.
+    // Re-exports of another package (`export * from "framer-motion/client"`) are part of this
+    // entry's API, so they are followed too.
+    const hasExportFrom = Boolean(
+      content && content.includes("export") && content.includes("from"),
     );
-    const importedMetadata = traversePackageClientBoundary(importedPath, root, visited, trace);
+    const reexports = hasExportFrom ? getBarePackageReexports(content) : [];
+    const realPath = reexports.length > 0 ? realpathOrSelf(resolvedPath) : resolvedPath;
+    const hasRelativeRef = Boolean(
+      content &&
+      (content.includes("./") ||
+        content.includes("../") ||
+        content.includes('"/') ||
+        content.includes("'/")),
+    );
+    const followed = [
+      ...(hasRelativeRef
+        ? getImportSpecifiers(content).filter(
+            (specifier) => specifier.startsWith(".") || specifier.startsWith("/"),
+          )
+        : []),
+      ...reexports,
+    ];
+    edges = followed.map((specifier) => [
+      specifier,
+      reexports.includes(specifier) ? realPath : resolvedPath,
+      null,
+    ]);
+  }
+
+  for (const [specifier, basePath, childExports] of edges) {
+    const targetPath = resolveImportedModuleSourcePath(basePath, specifier, root);
+    const importedMetadata = traversePackageClientBoundary(
+      targetPath,
+      root,
+      visited,
+      trace,
+      childExports,
+    );
     if (!importedMetadata.shouldHydrate) continue;
     importsClientBoundary = true;
     if (importedIslandStrategy === null) {
@@ -2332,14 +2659,10 @@ function traversePackageClientBoundary(
     }
   }
 
-  const shouldHydrate =
-    parsed.isClientComponent || parsed.hasHydrateExport || importsClientBoundary;
   return {
-    isClientComponent: parsed.isClientComponent,
-    shouldHydrate,
-    islandStrategy: shouldHydrate
-      ? (parsed.islandStrategy ?? importedIslandStrategy ?? "load")
-      : null,
+    isClientComponent: false,
+    shouldHydrate: importsClientBoundary,
+    islandStrategy: importsClientBoundary ? (importedIslandStrategy ?? "load") : null,
   };
 }
 
@@ -2932,10 +3255,16 @@ export function isFarmPackageClientBoundary(
   importerPath: string,
   specifier: string,
   root: string,
+  importerContent?: string | null,
 ): boolean {
   const imported = resolveImportedModule(importerPath, specifier, root);
   if (imported.local || !imported.path) return false;
-  return inspectPackageClientBoundary(imported.path, root).shouldHydrate;
+  const content = importerContent === undefined ? readIfExists(importerPath) : importerContent;
+  const importedExports = content
+    ? (getStaticImportedExports(content).get(specifier) ?? null)
+    : null;
+  return inspectPackageClientBoundary(imported.path, root, undefined, importedExports)
+    .shouldHydrate;
 }
 
 const CLIENT_PACKAGE_SCAN_EXTENSIONS = /\.(?:[cm]?[jt]sx?)$/;
@@ -3019,7 +3348,7 @@ function scanFarmPackageImports(
         if (!name) continue;
         if (!client) server.add(name);
         if (found.has(name)) continue;
-        if (client || isFarmPackageClientBoundary(file, name, root)) found.add(name);
+        if (client || isFarmPackageClientBoundary(file, name, root, content)) found.add(name);
       }
     }
   };

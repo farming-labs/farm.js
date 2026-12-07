@@ -223,25 +223,24 @@ describe("package client-boundary cache", () => {
   it("inspects each package entry graph once per build and visited context", async () => {
     const { root, cacheFile, modules } = createProject();
     const icon = path.join(root, "node_modules", "ui-kit", "dist", "icons", "icon-7.js");
+    const button = path.join(root, "node_modules", "ui-kit", "dist", "button.js");
 
     const uncached = countPackageReads();
     planProject(root, modules);
-    // Islands-mode plans reach package components through their client references, which
-    // inspect each package entry once rather than again for a static-leaf check. One more read is
-    // the export trace that decides which imported names are client components; it parses each
-    // file once per process.
-    expect(uncached.reads.filter((file) => file === icon)).toHaveLength(21);
+    // Narrowed barrel inspection never reads unimported sibling files (`icon-7.js`), while
+    // uncached traversals repeatedly re-read shared entry targets such as `button.js`.
+    expect(uncached.reads.filter((file) => file === icon)).toHaveLength(0);
+    const uncachedButtonReads = uncached.reads.filter((file) => file === button).length;
+    expect(uncachedButtonReads).toBeGreaterThanOrEqual(8);
     vi.restoreAllMocks();
 
     const build = countPackageReads();
     await planInBuild(root, modules, cacheFile);
-    // Through `ui-kit` on its own; through `ui-kit` again for the docs page, which reaches it after
-    // `ui-kit/extra` visited the button.js they share, so that inspection stops there and its
-    // result can differ; and through the Markdown components' `ui-kit/icons` entry.
-    expect(build.reads.filter((file) => file === icon)).toHaveLength(3);
+    expect(build.reads.filter((file) => file === icon)).toHaveLength(0);
+    expect(build.reads.filter((file) => file === button).length).toBeLessThanOrEqual(3);
     const readsPerFile = new Map<string, number>();
     for (const file of build.reads) readsPerFile.set(file, (readsPerFile.get(file) ?? 0) + 1);
-    expect(Math.max(...readsPerFile.values())).toBe(3);
+    expect(Math.max(...readsPerFile.values())).toBeLessThanOrEqual(3);
     expect(build.reads.length).toBeLessThan(uncached.reads.length / 3);
   });
 
@@ -1000,7 +999,7 @@ describe("incremental dev replans", () => {
     routeManager.generateClientManifest(root);
 
     // The six icon pages replan, and each reuses the inspection of ui-kit's icon barrel.
-    const icon = path.join(root, "node_modules", "ui-kit", "dist", "icons", "icon-7.js");
+    const icon = path.join(root, "node_modules", "ui-kit", "dist", "icons", "index.js");
     const planSources = (routeManager as unknown as { planSources: Map<string, unknown> })
       .planSources;
     const get = Map.prototype.get;
