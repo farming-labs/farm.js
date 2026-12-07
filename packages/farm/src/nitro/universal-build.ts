@@ -16753,12 +16753,14 @@ function resolveTrustedLocalOrigin(event, request) {
 export default async function farmNitroEventHandler(event) {
   registerFarmCloseHook()
   // Abort only on an actual disconnect, the same events as Farm's development
-  // server. srvx's NodeRequest already handles .signal lazily via _abortController;
-  // other Node adapters without a wrapped res get a copy with Farm's own signal.
+  // server. srvx's NodeRequest already aborts that way via ._request, a real Request: app code
+  // (middleware, server functions, plugin hooks) may copy or forward it, which new Request()
+  // and fetch() refuse for the wrapper. Other Node adapters get a copy with Farm's own signal.
   const node = event.node
-  const webRequest = event.req
-  const request = !webRequest?.runtime?.node?.res && node?.req && node?.res
-    ? new Request(webRequest?._request || webRequest, { signal: createFarmNodeRequestAbortSignal(node.req, node.res) })
+  const srvxRequest = event.req?._request
+  const webRequest = srvxRequest || event.req
+  const request = !srvxRequest && !webRequest?.runtime?.node?.res && node?.req && node?.res
+    ? new Request(webRequest, { signal: createFarmNodeRequestAbortSignal(node.req, node.res) })
     : webRequest
 ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const response = await handler.fetch(request, {
     waitUntil: (promise) => event.waitUntil(promise),
