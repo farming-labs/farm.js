@@ -1,0 +1,658 @@
+import {
+  FARM_MCP_CACHE_TTL_HEADER,
+  FARM_MCP_CATALOG_ETAG_HEADER,
+  parseFarmSkillResourceUri,
+  verifyFarmSha256Digest,
+} from "@farm.js/core/api/runtime";
+import { DEFAULT_MCP_CACHE_TTL_MS } from "./cache";
+import {
+  FarmMcpError,
+  type FarmMcpCatalogSnapshot,
+  type FarmMcpPromptEntry,
+  type FarmMcpReadContent,
+  type FarmMcpResourceEntry,
+  type FarmMcpResourceTemplateEntry,
+  type FarmMcpSkillEntry,
+  type FarmMcpToolEntry,
+} from "./types";
+
+const MCP_PROTOCOL_VERSION = "2025-11-25";
+
+export interface McpRequestOptions {
+  bearerToken?: string;
+  bearerTokenEnv?: string;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+  sessionId?: string;
+}
+
+export function resolveBearerToken(options: {
+  bearerToken?: string;
+  bearerTokenEnv?: string;
+}): string | undefined {
+  if (options.bearerToken) return options.bearerToken;
+  if (options.bearerTokenEnv) {
+    const value = process.env[options.bearerTokenEnv];
+    if (!value) {
+      throw new FarmMcpError(
+        "MCP_AUTH_ENV_MISSING",
+        `Environment variable "${options.bearerTokenEnv}" is not set. Export it before running this command.`,
+      );
+    }
+    return value;
+  }
+  return process.env.FARM_MCP_TOKEN || undefined;
+}
+
+interface JsonRpcResponse {
+  jsonrpc: "2.0";
+  id?: string | number | null;
+  result?: unknown;
+  error?: { code: number; message: string; data?: unknown };
+}
+
+export interface RpcCallResult<T = unknown> {
+  result: T;
+  catalogEtag?: string;
+  cacheTtlMs?: number;
+  sessionId?: string;
+}
+
+function parseSseJsonRpc(body: string): JsonRpcResponse {
+  const lines = body.split(/\r?\n/);
+  const dataChunks: string[] = [];
+  let current: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith("data:")) {
+      current.push(line.slice(5).trimStart());
+    } else if (line.trim() === "" && current.length > 0) {
+      dataChunks.push(current.join("\n"));
+      current = [];
+    }
+  }
+  if (current.length > 0) dataChunks.push(current.join("\n"));
+  for (let i = dataChunks.length - 1; i >= 0; i--) {
+    try {
+      const parsed = JSON.parse(dataChunks[i]!) as JsonRpcResponse;
+      if (parsed && parsed.jsonrpc === "2.0" && ("result" in parsed || "error" in parsed)) {
+        return parsed;
+      }
+    } catch {
+      // Ignore non-JSON SSE events (keepalive/comments).
+    }
+  }
+  throw new FarmMcpError(
+    "MCP_INVALID_RESPONSE",
+    "Server returned an empty or unreadable SSE stream.",
+  );
+}
+
+function parsePositiveIntHeader(value: string | null): number | undefined {
+  if (!value) return undefined;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+let rpcIdCounter = 1;
+
+export async function sendMcpJsonRpc<T = unknown>(
+  endpoint: string,
+  method: string,
+  params?: Record<string, unknown>,
+  options: McpRequestOptions = {},
+): Promise<RpcCallResult<T>> {
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const token = resolveBearerToken(options);
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+    "mcp-protocol-version": MCP_PROTOCOL_VERSION,
+  };
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (options.sessionId) headers["mcp-session-id"] = options.sessionId;
+
+  const controller = new AbortController();
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
+
+  let response: Response;
+  try {
+    response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: rpcIdCounter++,
+        method,
+        ...(params !== undefined ? { params } : {}),
+      }),
+      signal: controller.signal,
+    });
+  } catch (error) {
+    throw new FarmMcpError(
+      "MCP_NETWORK_ERROR",
+      `Could not reach MCP endpoint ${endpoint}: ${(error as Error).message}`,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const catalogEtag = response.headers.get(FARM_MCP_CATALOG_ETAG_HEADER) ?? undefined;
+  const cacheTtlMs = parsePositiveIntHeader(response.headers.get(FARM_MCP_CACHE_TTL_HEADER));
+  const sessionId = response.headers.get("mcp-session-id") ?? options.sessionId;
+
+  if (response.status === 401 || response.status === 403) {
+    throw new FarmMcpError(
+      "MCP_UNAUTHORIZED",
+      `MCP endpoint ${endpoint} rejected authentication (HTTP ${response.status}). Set FARM_MCP_TOKEN or pass --bearer-token-env <ENV_VAR>.`,
+    );
+  }
+
+  const text = await response.text();
+  if (!response.ok) {
+    let detail = text.slice(0, 240);
+    try {
+      const errJson = JSON.parse(text) as { error?: { message?: string } | string };
+      if (typeof errJson.error === "string") detail = errJson.error;
+      else if (errJson.error?.message) detail = errJson.error.message;
+    } catch {
+      // keep raw snippet
+    }
+    throw new FarmMcpError(
+      "MCP_HTTP_ERROR",
+      `MCP request "${method}" to ${endpoint} failed with HTTP ${response.status}${detail ? `: ${detail}` : ""}`,
+    );
+  }
+
+  const contentType = response.headers.get("content-type") ?? "";
+  let rpc: JsonRpcResponse;
+  if (contentType.includes("text/event-stream")) {
+    rpc = parseSseJsonRpc(text);
+  } else {
+    try {
+      rpc = JSON.parse(text) as JsonRpcResponse;
+    } catch {
+      throw new FarmMcpError(
+        "MCP_INVALID_RESPONSE",
+        `MCP endpoint ${endpoint} did not return valid JSON-RPC for "${method}".`,
+      );
+    }
+  }
+
+  if (rpc.error) {
+    throw new FarmMcpError(
+      `MCP_RPC_${rpc.error.code}`,
+      `MCP "${method}" error (${rpc.error.code}): ${rpc.error.message}`,
+    );
+  }
+
+  return {
+    result: rpc.result as T,
+    catalogEtag,
+    cacheTtlMs,
+    sessionId,
+  };
+}
+
+export interface DiscoveredEndpoint {
+  endpoint: string;
+  origin: string;
+  serverCardUrl?: string;
+  catalogEtag?: string;
+  discoveredVia: "direct" | "ai-catalog" | "probe";
+}
+
+function normalizeTargetUrl(rawTarget?: string): URL {
+  if (!rawTarget || !rawTarget.trim()) {
+    const port = process.env.PORT || "3000";
+    return new URL(`http://127.0.0.1:${port}`);
+  }
+  const trimmed = rawTarget.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    return new URL(trimmed);
+  }
+  if (/^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(trimmed)) {
+    return new URL(`http://${trimmed}`);
+  }
+  return new URL(`https://${trimmed}`);
+}
+
+async function fetchJsonSafe<T>(
+  url: string,
+  options: McpRequestOptions,
+): Promise<{ data: T; headers: Headers } | null> {
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  try {
+    const response = await fetchImpl(url, {
+      headers: {
+        accept: "application/json, application/ai-catalog+json, application/mcp-server-card+json",
+      },
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as T;
+    return { data, headers: response.headers };
+  } catch {
+    return null;
+  }
+}
+
+interface AiCatalogDocument {
+  entries?: Array<{
+    identifier?: string;
+    type?: string;
+    url?: string;
+    displayName?: string;
+    description?: string;
+  }>;
+}
+
+interface ServerCardDocument {
+  name?: string;
+  version?: string;
+  remotes?: Array<{ type?: string; url?: string }>;
+}
+
+async function probeEndpoint(endpoint: string, options: McpRequestOptions): Promise<boolean> {
+  try {
+    await sendMcpJsonRpc(
+      endpoint,
+      "initialize",
+      {
+        protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: "farm-cli", version: "0.2.5" },
+      },
+      { ...options, timeoutMs: options.timeoutMs ?? 5_000 },
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof FarmMcpError && error.code === "MCP_UNAUTHORIZED") {
+      // Endpoint exists and speaks MCP, just requires auth.
+      return true;
+    }
+    return false;
+  }
+}
+
+export async function discoverFarmMcpEndpoint(
+  target?: string,
+  options: McpRequestOptions & { server?: string } = {},
+): Promise<DiscoveredEndpoint> {
+  const url = normalizeTargetUrl(target);
+  const origin = url.origin;
+  const pathname = url.pathname.replace(/\/+$/, "");
+
+  // If user passed an explicit non-root path like /api/mcp or /mcp, use it directly.
+  if (pathname && pathname !== "/") {
+    return {
+      endpoint: url.toString().replace(/\/+$/, ""),
+      origin,
+      discoveredVia: "direct",
+    };
+  }
+
+  // 1. Try /.well-known/ai-catalog.json
+  const catalogRes = await fetchJsonSafe<AiCatalogDocument>(
+    `${origin}/.well-known/ai-catalog.json`,
+    options,
+  );
+  const entries = catalogRes?.data?.entries?.filter((e) => e.url) ?? [];
+  if (entries.length > 0) {
+    let chosen = entries[0]!;
+    if (options.server) {
+      const needle = options.server.toLowerCase();
+      const matched = entries.find(
+        (e) =>
+          e.displayName?.toLowerCase() === needle ||
+          e.identifier?.toLowerCase().endsWith(`:${needle}`) ||
+          e.url?.toLowerCase().includes(needle),
+      );
+      if (matched) chosen = matched;
+    } else {
+      // Prefer /api/mcp over default /mcp when both exist.
+      const apiEntry = entries.find((e) => e.url?.includes("/api/mcp"));
+      if (apiEntry) chosen = apiEntry;
+    }
+    const cardUrl = new URL(chosen.url!, origin).toString();
+    const cardRes = await fetchJsonSafe<ServerCardDocument>(cardUrl, options);
+    const remoteUrl = cardRes?.data?.remotes?.find(
+      (r) => r.type === "streamable-http" && typeof r.url === "string",
+    )?.url;
+    if (remoteUrl) {
+      return {
+        endpoint: new URL(remoteUrl, origin).toString(),
+        origin,
+        serverCardUrl: cardUrl,
+        catalogEtag: cardRes?.headers.get(FARM_MCP_CATALOG_ETAG_HEADER) ?? undefined,
+        discoveredVia: "ai-catalog",
+      };
+    }
+  }
+
+  // 2. Probe standard Farm.js endpoints: /api/mcp then /mcp
+  for (const candidatePath of ["/api/mcp", "/mcp"]) {
+    const candidate = `${origin}${candidatePath}`;
+    if (await probeEndpoint(candidate, options)) {
+      return {
+        endpoint: candidate,
+        origin,
+        discoveredVia: "probe",
+      };
+    }
+  }
+
+  throw new FarmMcpError(
+    "MCP_DISCOVERY_FAILED",
+    `No MCP server found at ${origin} (checked /.well-known/ai-catalog.json, /api/mcp, and /mcp). Pass the exact endpoint URL if it is mounted at a custom path.`,
+  );
+}
+
+interface AgentSkillsIndexDocument {
+  skills?: Array<{
+    name?: string;
+    type?: string;
+    description?: string;
+    url?: string;
+    digest?: string;
+  }>;
+}
+
+async function discoverWellKnownSkills(
+  origin: string,
+  options: McpRequestOptions,
+): Promise<FarmMcpSkillEntry[]> {
+  const res = await fetchJsonSafe<AgentSkillsIndexDocument>(
+    `${origin}/.well-known/agent-skills/index.json`,
+    options,
+  );
+  const rawSkills = res?.data?.skills;
+  if (!Array.isArray(rawSkills)) return [];
+  const skills: FarmMcpSkillEntry[] = [];
+  for (const item of rawSkills) {
+    if (!item || typeof item.name !== "string" || !item.name.trim()) continue;
+    const httpUrl = item.url ? new URL(item.url, origin).toString() : undefined;
+    const uri = `skill://${item.name}/SKILL.md`;
+    skills.push({
+      name: item.name,
+      description: item.description,
+      uri,
+      digest: item.digest,
+      httpUrl,
+      files: [
+        {
+          path: "SKILL.md",
+          uri,
+          mimeType: "text/markdown",
+          digest: item.digest,
+          httpUrl,
+        },
+      ],
+    });
+  }
+  return skills;
+}
+
+function partitionResourcesAndSkills(rawResources: FarmMcpResourceEntry[]): {
+  resources: FarmMcpResourceEntry[];
+  skills: FarmMcpSkillEntry[];
+} {
+  const resources: FarmMcpResourceEntry[] = [];
+  const skillMap = new Map<string, FarmMcpSkillEntry>();
+
+  for (const resource of rawResources) {
+    const parsedSkill = parseFarmSkillResourceUri(resource.uri);
+    if (!parsedSkill) {
+      resources.push(resource);
+      continue;
+    }
+    const digest = typeof resource._meta?.digest === "string" ? resource._meta.digest : undefined;
+    let skill = skillMap.get(parsedSkill.name);
+    if (!skill) {
+      skill = {
+        name: parsedSkill.name,
+        title: parsedSkill.path === "SKILL.md" ? resource.title : undefined,
+        description: parsedSkill.path === "SKILL.md" ? resource.description : undefined,
+        uri: `skill://${parsedSkill.name}/SKILL.md`,
+        digest: parsedSkill.path === "SKILL.md" ? digest : undefined,
+        files: [],
+      };
+      skillMap.set(parsedSkill.name, skill);
+    }
+    if (parsedSkill.path === "SKILL.md") {
+      if (resource.title) skill.title = resource.title;
+      if (resource.description) skill.description = resource.description;
+      if (digest) skill.digest = digest;
+    }
+    skill.files.push({
+      path: parsedSkill.path,
+      uri: resource.uri,
+      mimeType: resource.mimeType,
+      digest,
+    });
+  }
+
+  return {
+    resources,
+    skills: [...skillMap.values()],
+  };
+}
+
+function isUnsupportedRpcMethod(error: unknown): boolean {
+  return (
+    error instanceof FarmMcpError &&
+    (error.code === "MCP_RPC_-32601" || /method not found/i.test(error.message))
+  );
+}
+
+export async function fetchFarmMcpCatalog(
+  endpoint: string,
+  origin: string,
+  options: McpRequestOptions = {},
+): Promise<FarmMcpCatalogSnapshot> {
+  const initRes = await sendMcpJsonRpc<{
+    protocolVersion?: string;
+    serverInfo?: { name?: string; version?: string };
+    capabilities?: Record<string, unknown>;
+  }>(
+    endpoint,
+    "initialize",
+    {
+      protocolVersion: MCP_PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: "farm-cli", version: "0.2.5" },
+    },
+    options,
+  );
+
+  const reqOpts: McpRequestOptions = { ...options, sessionId: initRes.sessionId };
+  let catalogEtag = initRes.catalogEtag;
+  let cacheTtlMs = initRes.cacheTtlMs;
+
+  const updateHeaders = (res: RpcCallResult<unknown>) => {
+    if (res.catalogEtag) catalogEtag = res.catalogEtag;
+    if (res.cacheTtlMs !== undefined) cacheTtlMs = res.cacheTtlMs;
+  };
+
+  let tools: FarmMcpToolEntry[] = [];
+  try {
+    const res = await sendMcpJsonRpc<{ tools?: FarmMcpToolEntry[] }>(
+      endpoint,
+      "tools/list",
+      {},
+      reqOpts,
+    );
+    updateHeaders(res);
+    tools = Array.isArray(res.result?.tools) ? res.result.tools : [];
+  } catch (error) {
+    if (!isUnsupportedRpcMethod(error)) throw error;
+  }
+
+  let rawResources: FarmMcpResourceEntry[] = [];
+  try {
+    const res = await sendMcpJsonRpc<{ resources?: FarmMcpResourceEntry[] }>(
+      endpoint,
+      "resources/list",
+      {},
+      reqOpts,
+    );
+    updateHeaders(res);
+    rawResources = Array.isArray(res.result?.resources) ? res.result.resources : [];
+  } catch (error) {
+    if (!isUnsupportedRpcMethod(error)) throw error;
+  }
+
+  let resourceTemplates: FarmMcpResourceTemplateEntry[] = [];
+  try {
+    const res = await sendMcpJsonRpc<{ resourceTemplates?: FarmMcpResourceTemplateEntry[] }>(
+      endpoint,
+      "resources/templates/list",
+      {},
+      reqOpts,
+    );
+    updateHeaders(res);
+    resourceTemplates = Array.isArray(res.result?.resourceTemplates)
+      ? res.result.resourceTemplates
+      : [];
+  } catch (error) {
+    if (!isUnsupportedRpcMethod(error)) throw error;
+  }
+
+  let prompts: FarmMcpPromptEntry[] = [];
+  try {
+    const res = await sendMcpJsonRpc<{ prompts?: FarmMcpPromptEntry[] }>(
+      endpoint,
+      "prompts/list",
+      {},
+      reqOpts,
+    );
+    updateHeaders(res);
+    prompts = Array.isArray(res.result?.prompts) ? res.result.prompts : [];
+  } catch (error) {
+    if (!isUnsupportedRpcMethod(error)) throw error;
+  }
+
+  const partitioned = partitionResourcesAndSkills(rawResources);
+  let skills = partitioned.skills;
+
+  // Fallback: bridge /.well-known/agent-skills/index.json when server didn't expose skill:// via MCP.
+  if (skills.length === 0) {
+    skills = await discoverWellKnownSkills(origin, options);
+  }
+
+  return {
+    schemaVersion: 1,
+    endpoint,
+    origin,
+    serverName: initRes.result?.serverInfo?.name || "mcp-server",
+    serverVersion: initRes.result?.serverInfo?.version || "0.0.0",
+    protocolVersion: initRes.result?.protocolVersion || MCP_PROTOCOL_VERSION,
+    catalogEtag,
+    cacheTtlMs: cacheTtlMs ?? DEFAULT_MCP_CACHE_TTL_MS,
+    fetchedAt: new Date().toISOString(),
+    tools,
+    resources: partitioned.resources,
+    resourceTemplates,
+    prompts,
+    skills,
+  };
+}
+
+export interface ToolCallResponse {
+  content?: Array<{ type: string; text?: string; [key: string]: unknown }>;
+  structuredContent?: unknown;
+  isError?: boolean;
+}
+
+export async function callMcpToolLive(
+  endpoint: string,
+  name: string,
+  args: Record<string, unknown>,
+  options: McpRequestOptions = {},
+): Promise<RpcCallResult<ToolCallResponse>> {
+  return sendMcpJsonRpc<ToolCallResponse>(
+    endpoint,
+    "tools/call",
+    { name, arguments: args },
+    options,
+  );
+}
+
+export async function readMcpResourceLive(
+  endpoint: string,
+  uri: string,
+  options: McpRequestOptions & {
+    expectedDigest?: string;
+    httpFallbackUrl?: string;
+  } = {},
+): Promise<{
+  contents: FarmMcpReadContent[];
+  catalogEtag?: string;
+  cacheTtlMs?: number;
+}> {
+  let contents: FarmMcpReadContent[];
+  let catalogEtag: string | undefined;
+  let cacheTtlMs: number | undefined;
+
+  if (options.httpFallbackUrl) {
+    const fetchImpl = options.fetch ?? globalThis.fetch;
+    const response = await fetchImpl(options.httpFallbackUrl);
+    if (!response.ok) {
+      throw new FarmMcpError(
+        "MCP_HTTP_ERROR",
+        `Failed to fetch skill from ${options.httpFallbackUrl} (HTTP ${response.status}).`,
+      );
+    }
+    const text = await response.text();
+    const headerDigest = response.headers.get("x-skill-digest") ?? undefined;
+    contents = [
+      {
+        uri,
+        mimeType: response.headers.get("content-type")?.split(";")[0] ?? "text/markdown",
+        text,
+        ...(headerDigest ? { _meta: { digest: headerDigest } } : {}),
+      },
+    ];
+  } else {
+    const res = await sendMcpJsonRpc<{ contents?: FarmMcpReadContent[] }>(
+      endpoint,
+      "resources/read",
+      { uri },
+      options,
+    );
+    catalogEtag = res.catalogEtag;
+    cacheTtlMs = res.cacheTtlMs;
+    contents = Array.isArray(res.result?.contents) ? res.result.contents : [];
+  }
+
+  // Enforce SHA-256 integrity on skill:// resources whenever a digest is advertised or expected.
+  if (uri.startsWith("skill://")) {
+    for (const item of contents) {
+      const contentDigest = typeof item._meta?.digest === "string" ? item._meta.digest : undefined;
+      const expected = options.expectedDigest ?? contentDigest;
+      if (expected) {
+        const payload =
+          typeof item.text === "string"
+            ? item.text
+            : typeof item.blob === "string"
+              ? Buffer.from(item.blob, "base64")
+              : "";
+        const valid = await verifyFarmSha256Digest(payload, expected);
+        if (!valid) {
+          throw new FarmMcpError(
+            "MCP_SKILL_DIGEST_MISMATCH",
+            `SHA-256 digest verification failed for skill resource "${uri}" (expected ${expected}).`,
+          );
+        }
+        if (options.expectedDigest && contentDigest && options.expectedDigest !== contentDigest) {
+          throw new FarmMcpError(
+            "MCP_SKILL_DIGEST_MISMATCH",
+            `Skill resource "${uri}" reported digest ${contentDigest}, which does not match catalog digest ${options.expectedDigest}.`,
+          );
+        }
+      }
+    }
+  }
+
+  return { contents, catalogEtag, cacheTtlMs };
+}

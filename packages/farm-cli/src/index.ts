@@ -189,3 +189,4 @@ export {
 export { ensureFarmRscPackages } from "./rsc-packages";
 
 export { reconcileFarmStorage } from "./storage";
+export * from "./mcp";
