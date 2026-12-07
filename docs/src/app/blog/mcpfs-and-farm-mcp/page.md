@@ -13,9 +13,9 @@ Connect a coding agent to a real application with thirty tools, twenty resources
 
 Projects like OpenAI's [`mcpfs`](https://github.com/openai/mcpfs) point at a better interface: treat an MCP server like a Unix directory. Search locally, read `--help` for the one tool you care about, pipe JSON through stdin and stdout, and fetch resources only when opened.
 
-**Every Farm.js site and `@farm.js/mcp` app now speaks that model end to end — both over standard Streamable HTTP for `mcpfs-fusefs` / `mcpfs-virtiofs` on Linux, and through Farm.js's built-in `farm mcp` CLI and cross-platform filesystem projection on macOS, Windows, and Linux.**
+**Every Farm.js site and `@farm.js/mcp` plugin app now speaks that model end to end — both over standard Streamable HTTP for `mcpfs-fusefs` / `mcpfs-virtiofs` on Linux, and through Farm.js's built-in `farm mcp` CLI and cross-platform filesystem projection on macOS, Windows, and Linux.**
 
-This post covers how to use `farm mcp`, how every Farm.js tool and capability source maps into the same tree, how caching and SHA-256 skill verification work under the hood, and how to customize everything from `farm.config.ts`.
+This post covers how to use `farm mcp`, how every Farm.js tool and capability source maps into the same tree, how caching and SHA-256 skill verification work under the hood, and how to configure the `@farm.js/mcp` plugin from `farm.config.ts`.
 
 <span id="why-a-filesystem-beats-a-wall-of-schemas" className="blog-heading-anchor" />
 
@@ -145,11 +145,18 @@ Four small protocol and client design choices make the workflow fast without int
 
 ## Customizing skills, caching, and access
 
-Everything lives in one `mcp` block in `farm.config.ts`:
+Custom tools, resources, prompts, skills, and authorization are provided by the official **`@farm.js/mcp` plugin**. Install it first:
+
+```bash
+pnpm add @farm.js/mcp
+```
+
+Register `apiMcp()` in `plugins` (or use the top-level `mcp: { ... }` shorthand in `farm.config.ts`, which lazily loads `@farm.js/mcp` with the exact same options):
 
 ```ts title="farm.config.ts"
 import { defineConfig } from "@farm.js/core";
 import {
+  apiMcp,
   definePrompt,
   defineResource,
   defineSkill,
@@ -164,63 +171,65 @@ import { getSession } from "./src/lib/session";
 const repoSkills = await loadSkillsFromDirectory("./public/.well-known/agent-skills");
 
 export default defineConfig({
-  mcp: {
-    name: "support-ops",
-    version: "1.0.0",
-    cache: { ttlMs: 30_000, cacheScope: "private" },
-    tools: [
-      listItems,
-      deleteItem,
-      openTicket,
-      openTickets,
-      defineTool({
-        name: "ping_service",
-        description: "Check upstream service connectivity.",
-        readOnlyHint: true,
-        destructiveHint: false,
-        inputSchema: z.object({ region: z.string().default("us-east") }),
-        execute: ({ region }) => ({ ok: true, region }),
-      }),
-    ],
-    resources: [
-      defineResource({
-        name: "status",
-        uri: "app://status",
-        description: "Live queue depth and health counters.",
-        mimeType: "application/json",
-        cache: { ttlMs: 5_000 },
-        read: () => ({ json: { healthy: true } }),
-      }),
-    ],
-    prompts: [
-      definePrompt({
-        name: "triage_ticket",
-        description: "Draft a triage note for a support ticket.",
-        arguments: z.object({ ticketId: z.string() }),
-        render: ({ ticketId }) => `Summarize root cause and next steps for ticket ${ticketId}.`,
-      }),
-    ],
-    skills: [
-      ...repoSkills,
-      defineSkill({
-        name: "escalation",
-        description: "Escalation policy for Sev-1 incidents.",
-        content: "# Escalation\n\nVerify `app://status` before paging on-call.\n",
-      }),
-    ],
-    authorize: async ({ request, tools }) => {
-      const session = await getSession(request);
-      if (!session) return false;
-      const isAdmin = session.scopes.includes("ops:write");
-      return {
-        subject: session.user.id,
-        tools: tools
-          .filter((tool) => isAdmin || tool.name !== "delete_item")
-          .map((tool) => tool.name),
-        skills: isAdmin ? ["escalation", "triage"] : ["triage"],
-      };
-    },
-  },
+  plugins: [
+    apiMcp({
+      name: "support-ops",
+      version: "1.0.0",
+      cache: { ttlMs: 30_000, cacheScope: "private" },
+      tools: [
+        listItems,
+        deleteItem,
+        openTicket,
+        openTickets,
+        defineTool({
+          name: "ping_service",
+          description: "Check upstream service connectivity.",
+          readOnlyHint: true,
+          destructiveHint: false,
+          inputSchema: z.object({ region: z.string().default("us-east") }),
+          execute: ({ region }) => ({ ok: true, region }),
+        }),
+      ],
+      resources: [
+        defineResource({
+          name: "status",
+          uri: "app://status",
+          description: "Live queue depth and health counters.",
+          mimeType: "application/json",
+          cache: { ttlMs: 5_000 },
+          read: () => ({ json: { healthy: true } }),
+        }),
+      ],
+      prompts: [
+        definePrompt({
+          name: "triage_ticket",
+          description: "Draft a triage note for a support ticket.",
+          arguments: z.object({ ticketId: z.string() }),
+          render: ({ ticketId }) => `Summarize root cause and next steps for ticket ${ticketId}.`,
+        }),
+      ],
+      skills: [
+        ...repoSkills,
+        defineSkill({
+          name: "escalation",
+          description: "Escalation policy for Sev-1 incidents.",
+          content: "# Escalation\n\nVerify `app://status` before paging on-call.\n",
+        }),
+      ],
+      authorize: async ({ request, tools }) => {
+        const session = await getSession(request);
+        if (!session) return false;
+        const isAdmin = session.scopes.includes("ops:write");
+        return {
+          subject: session.user.id,
+          tools: tools
+            .filter((tool) => isAdmin || tool.name !== "delete_item")
+            .map((tool) => tool.name),
+          skills: isAdmin ? ["escalation", "triage"] : ["triage"],
+        };
+      },
+    }),
+  ],
 });
 ```
 
@@ -230,15 +239,18 @@ Notice how `authorization.skills` mirrors `authorization.tools`: callers only se
 
 ## Try it
 
-Start any Farm.js app and connect to it right away:
+Start any Farm.js app to connect to its built-in read-only `/mcp` server right away, or add `@farm.js/mcp` for custom tools, resources, prompts, and skills:
 
 ```bash
+# Optional: add the @farm.js/mcp plugin for custom tools & skills on /api/mcp
+pnpm add @farm.js/mcp
+
 farm dev
 farm mcp connect http://localhost:3000
 farm mcp search
 farm mcp mount http://localhost:3000 ./mnt/app
 ```
 
-- Read the server setup, `defineSkill()`, and caching reference in [API MCP](/docs/plugins/mcp).
+- Read the `@farm.js/mcp` plugin setup, `defineSkill()`, and caching reference in [API MCP](/docs/plugins/mcp).
 - See every `farm mcp` command and flag in [CLI](/docs/cli#mcp-cli-and-filesystem-projection).
 - Check what the zero-config default `/mcp` server exposes in [Configuration](/docs/configuration#default-mcp-server).
