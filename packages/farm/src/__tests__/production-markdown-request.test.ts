@@ -2,16 +2,25 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMarkdownMirrorResponse, resolveMarkdownConfig } from "../markdown";
+import {
+  createMarkdownMirrorResponse,
+  farmRequestWantsMarkdown,
+  resolveMarkdownConfig,
+} from "../markdown";
 
 // Execute the production caller, not just the helper: cloning before the
 // helper's method/negotiation checks used to tee even non-Markdown bodies.
 function runtime(config = resolveMarkdownConfig(undefined)) {
   const source = fs.readFileSync(path.join(process.cwd(), "src/nitro/universal-build.ts"), "utf8");
-  const start = source.indexOf("  if (farmMarkdownConfig?.enabled) {");
+  const start = source.indexOf("  if (farmMayWantMarkdown && farmMarkdownConfig?.enabled) {");
   const end = source.indexOf("\n  }\n", start) + "\n  }\n".length;
   expect(start).toBeGreaterThan(-1);
   expect(end).toBeGreaterThan(start);
+  // The gate the generated server evaluates once before both Markdown handlers.
+  const gateStart = source.indexOf("  const farmMayWantMarkdown =");
+  const gateEnd = source.indexOf(";\n", gateStart) + ";\n".length;
+  expect(gateStart).toBeGreaterThan(-1);
+  expect(gateEnd).toBeGreaterThan(gateStart);
   const renderPage = vi.fn((request: Request) => {
     expect(request.method).toBe("GET");
     expect(request.headers.get("accept")).toBe("text/html");
@@ -24,13 +33,16 @@ function runtime(config = resolveMarkdownConfig(undefined)) {
     "getFarmRoutePathname",
     "fetchFarmInnerRequest",
     "applyProductionMiddlewareHeaders",
+    "farmRequestWantsMarkdown",
     `return async function(request) {
       const url = new URL(request.url);
+      const pathname = url.pathname;
       const adapterContext = {};
       const middlewareHeaders = undefined;
       // Top-level constants of the generated server (an app without trailingSlash).
       const farmLocalAPIBasePath = "/api";
       const toFarmMarkdownPageRequest = (request) => request;
+      ${source.slice(gateStart, gateEnd)}
       ${source.slice(start, end)}
       return null;
     };`,
@@ -41,6 +53,7 @@ function runtime(config = resolveMarkdownConfig(undefined)) {
     (pathname: string) => pathname,
     renderPage,
     (response: Response) => response,
+    farmRequestWantsMarkdown,
   ) as (request: Request) => Promise<Response | null>;
   return { run, renderPage };
 }
