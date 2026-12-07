@@ -119,6 +119,43 @@ describe("scanAppRouteFiles", () => {
     expect(result.pageFiles).toContain("linked/page.tsx");
   });
 
+  it("walks every symlink alias of one directory, as the globs did", () => {
+    const root = createTempAppDir({
+      "app/page.tsx": "",
+      "content/page.tsx": "",
+      "content/intro/page.tsx": "",
+    });
+    const appDir = path.join(root, "app");
+    try {
+      fs.symlinkSync(path.join(root, "content"), path.join(appDir, "latest"), "dir");
+      fs.symlinkSync(path.join(root, "content"), path.join(appDir, "v1"), "dir");
+      fs.symlinkSync(appDir, path.join(appDir, "loop"), "dir");
+    } catch {
+      // Skip symlink assertions on environments that disallow directory symlinks.
+      return;
+    }
+
+    // tinyglobby's result for this tree: each alias, and the loop walked once.
+    const expected = [
+      "latest/intro/page.tsx",
+      "latest/page.tsx",
+      "loop/latest/intro/page.tsx",
+      "loop/latest/page.tsx",
+      "loop/page.tsx",
+      "loop/v1/intro/page.tsx",
+      "loop/v1/page.tsx",
+      "page.tsx",
+      "v1/intro/page.tsx",
+      "v1/page.tsx",
+    ];
+    expect(scanAppRouteFiles(appDir, exts).pageFiles).toEqual(expected);
+    expect(
+      scanAppTypeRouteFiles(appDir, exts).routeModuleFiles.filter((file) =>
+        file.endsWith("page.tsx"),
+      ),
+    ).toEqual(expected);
+  });
+
   it("returns empty arrays for a missing directory", () => {
     const missing = path.join(os.tmpdir(), `farm-missing-app-${Date.now()}`);
     expect(scanAppRouteFiles(missing, exts)).toEqual({

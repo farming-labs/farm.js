@@ -26,7 +26,11 @@ function walkAppDirectory(
   appDir: string,
   onFile: (relativePosixPath: string, fileName: string, inSlotSubtree: boolean) => void,
 ): void {
-  const visitedRealDirs = new Set<string>();
+  // The real directories of the symlinks on the path from `appDir` to the one being walked.
+  // Reaching one of them again through a symlink is a loop. Two links to the same directory
+  // elsewhere (`latest` and `v1` aliases of one content folder) are two routes and are both
+  // walked, as tinyglobby did.
+  const linkedAncestors = new Set<string>();
 
   const walk = (absDir: string, relPrefix: string, inSlotSubtree: boolean) => {
     let entries: fs.Dirent[];
@@ -64,9 +68,13 @@ function walkAppDirectory(
           } catch {
             continue;
           }
-          if (visitedRealDirs.has(realDir)) continue;
-          visitedRealDirs.add(realDir);
-          walk(fullPath, relPath, inSlotSubtree || name.startsWith("@"));
+          if (linkedAncestors.has(realDir)) continue;
+          linkedAncestors.add(realDir);
+          try {
+            walk(fullPath, relPath, inSlotSubtree || name.startsWith("@"));
+          } finally {
+            linkedAncestors.delete(realDir);
+          }
         } else if (stat.isFile()) {
           onFile(relPath, name, inSlotSubtree);
         }
