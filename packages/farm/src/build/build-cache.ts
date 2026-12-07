@@ -201,12 +201,23 @@ function isPlainJsonValue(value: unknown, depth = 0): boolean {
 }
 
 /**
+ * The whole-build cache is opt-in (`FARM_BUILD_CACHE=1`). A hit skips the entire build, so any
+ * input the cache does not stamp leaves stale output in place, and it does not stamp them all
+ * yet: files imported from outside the source, public and workspace-package folders, workspace
+ * packages hoisted to the workspace root, edits inside `node_modules`, `tsconfig` `extends`
+ * chains, config fields outside the hashed set and the files `farm.config` imports.
+ */
+export function isFarmBuildCacheEnabled(): boolean {
+  return process.env.FARM_BUILD_CACHE === "1";
+}
+
+/**
  * Determine whether a build is pure enough for the whole-build cache. Any build with custom
  * plugins, Vite plugins, docs adapters, mobile targets, or desktop builds always executes
  * the full pipeline.
  */
 export function isFarmBuildCacheEligible(context: FarmBuildCacheContext): boolean {
-  if (process.env.FARM_BUILD_CACHE === "0") return false;
+  if (!isFarmBuildCacheEnabled()) return false;
   if (!context.universal) return false;
 
   const { config } = context;
@@ -716,7 +727,7 @@ export function checkFarmCliBuildCacheHit(
   root: string,
   options: FarmCliBuildCacheOptions = {},
 ): FarmCliBuildCacheHit | null {
-  if (process.env.FARM_BUILD_CACHE === "0") return null;
+  if (!isFarmBuildCacheEnabled()) return null;
 
   const resolvedRoot = path.resolve(root);
   const manifest = readStoredManifest(resolveFarmBuildCacheFile(resolvedRoot));
@@ -751,7 +762,7 @@ export async function finalizeFarmCliBuildCache(
   distDir: string,
   options: FarmCliBuildCacheOptions = {},
 ): Promise<void> {
-  if (process.env.FARM_BUILD_CACHE === "0") return;
+  if (!isFarmBuildCacheEnabled()) return;
 
   const resolvedRoot = path.resolve(root);
   const cacheFile = resolveFarmBuildCacheFile(resolvedRoot, distDir);

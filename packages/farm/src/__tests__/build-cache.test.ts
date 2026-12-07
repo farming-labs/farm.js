@@ -3,7 +3,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   checkFarmBuildCacheHit,
   checkFarmCliBuildCacheHit,
@@ -67,6 +67,10 @@ async function makeTempProject(
   return { root, context, pageFile, outputFile };
 }
 
+beforeEach(() => {
+  process.env.FARM_BUILD_CACHE = "1";
+});
+
 afterEach(async () => {
   delete process.env.FARM_BUILD_CACHE;
   delete process.env.FARM_TEST_CACHE_VAR;
@@ -103,13 +107,15 @@ describe("whole-build disk cache", () => {
     await fs.rm(outputFile);
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
 
-    // Restore output, re-snapshot, then verify FARM_BUILD_CACHE=0 disables hits.
+    // Restore output, re-snapshot, then verify the cache only hits when FARM_BUILD_CACHE=1.
     await fs.writeFile(outputFile, "export default () => 'ok';\n", "utf8");
     await writeFarmBuildCacheManifest(context);
     expect(await checkFarmBuildCacheHit(context)).toBe(true);
     process.env.FARM_BUILD_CACHE = "0";
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
     delete process.env.FARM_BUILD_CACHE;
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+    process.env.FARM_BUILD_CACHE = "1";
 
     // Verify environment variable changes invalidate.
     process.env.FARM_TEST_CACHE_VAR = "v1";
