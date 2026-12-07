@@ -580,21 +580,26 @@ test("farm mcp end-to-end: discovery, 0-RTT search/help, flags/stdin/guardrails,
     "echo ok\n",
   );
 
+  const runShim = (shimPath, args) =>
+    process.platform === "win32"
+      ? execAsync("cmd.exe", ["/c", `${shimPath}.cmd`, ...args])
+      : execAsync(shimPath, args);
+
   // Execute mounted tool shim --help -> 0 HTTP requests!
   const beforeShimHelp = srv.requests.length;
-  const shimHelp = await execAsync(path.join(mountDir, "tools", "search_site"), ["--help"]);
+  const shimHelp = await runShim(path.join(mountDir, "tools", "search_site"), ["--help"]);
   assert.match(shimHelp, /search_site.*\[read-only\]/);
   assert.equal(srv.requests.length, beforeShimHelp);
 
   // Execute mounted tool shim live against server!
   const shimLive = JSON.parse(
-    await execAsync(path.join(mountDir, "tools", "search_site"), ["--query", "skills"]),
+    await runShim(path.join(mountDir, "tools", "search_site"), ["--query", "skills"]),
   );
   assert.equal(shimLive.hits[0].title, "Match for skills");
 
   // Execute mounted ./search shim (0-RTT)
   const beforeMountedSearch = srv.requests.length;
-  const mountedSearch = await execAsync(path.join(mountDir, "search"), ["triage"]);
+  const mountedSearch = await runShim(path.join(mountDir, "search"), ["triage"]);
   assert.match(mountedSearch, /\[skill\] triage/);
   assert.equal(srv.requests.length, beforeMountedSearch);
 

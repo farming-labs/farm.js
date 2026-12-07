@@ -99,7 +99,7 @@ function buildToolShimCmd(options: {
 }): string {
   const lines = ["@echo off", "setlocal"];
   if (options.stateDir) {
-    lines.push(`set FARM_MCP_HOME=${options.stateDir}`);
+    lines.push(`set "FARM_MCP_HOME=${options.stateDir}"`);
   }
   lines.push(
     `${escapeCmdDoubleQuoted(process.execPath)} ${escapeCmdDoubleQuoted(options.farmBin)} mcp call --profile ${escapeCmdDoubleQuoted(options.profileName)} ${escapeCmdDoubleQuoted(options.toolName)} %*`,
@@ -131,7 +131,7 @@ function buildHelperShimCmd(options: {
 }): string {
   const lines = ["@echo off", "setlocal"];
   if (options.stateDir) {
-    lines.push(`set FARM_MCP_HOME=${options.stateDir}`);
+    lines.push(`set "FARM_MCP_HOME=${options.stateDir}"`);
   }
   lines.push(
     `${escapeCmdDoubleQuoted(process.execPath)} ${escapeCmdDoubleQuoted(options.farmBin)} mcp ${options.subcommand} --profile ${escapeCmdDoubleQuoted(options.profileName)} %*`,
