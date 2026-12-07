@@ -1473,6 +1473,55 @@ function getStaticImportedExports(
   return getStaticImportScan(content).importedExports;
 }
 
+function noteReexportedExports(
+  tokens: readonly ModuleSourceToken[],
+  index: number,
+  importedExports: Map<string, Set<string> | null>,
+): void {
+  let cursor = index + 1;
+  if (tokens[cursor]?.value === "type") return;
+  let names: string[] | null;
+  if (tokens[cursor]?.value === "*") {
+    // `export * from "s"` and `export * as ns from "s"`.
+    cursor++;
+    if (tokens[cursor]?.value === "as") cursor += 2;
+    names = null;
+  } else if (tokens[cursor]?.value === "{") {
+    names = [];
+    let entry: ModuleSourceToken[] = [];
+    for (cursor++; cursor < tokens.length; cursor++) {
+      const value = tokens[cursor].value;
+      if (value === "," || value === "}") {
+        // `type X` re-exports only a type; a lone `type` is a value named "type".
+        const typeOnly = entry[0]?.value === "type" && entry.length > 1;
+        const source = entry[0];
+        if (!typeOnly && source && (source.kind === "identifier" || source.kind === "string")) {
+          names.push(source.value);
+        }
+        entry = [];
+        if (value === "}") break;
+        continue;
+      }
+      entry.push(tokens[cursor]);
+    }
+    cursor++;
+  } else {
+    return;
+  }
+  if (tokens[cursor]?.value !== "from" || tokens[cursor + 1]?.kind !== "string") return;
+  const specifier = tokens[cursor + 1].value;
+  const current = importedExports.get(specifier);
+  if (current === null) return;
+  if (names === null) {
+    importedExports.set(specifier, null);
+    return;
+  }
+  if (names.length === 0) return;
+  const set = current ?? new Set<string>();
+  for (const name of names) set.add(name);
+  importedExports.set(specifier, set);
+}
+
 function scanStaticImportInfo(content: string): StaticImportScanResult {
   const bindings = new Map<string, string[]>();
   const importedExports = new Map<string, Set<string> | null>();
@@ -1500,6 +1549,12 @@ function scanStaticImportInfo(content: string): StaticImportScanResult {
       continue;
     }
     if (braceDepth !== 0) continue;
+    if (token.value === "export" && tokens[index - 1]?.value !== ".") {
+      // `export { X as Y } from "s"` and `export * from "s"` use "s" too: the module's own
+      // importers reach X through it, so the package inspection must follow X (or all of "s").
+      noteReexportedExports(tokens, index, importedExports);
+      continue;
+    }
     if (token.value !== "import" || tokens[index - 1]?.value === ".") continue;
     const first = tokens[index + 1];
     if (!first || first.value === "type" || first.value === "(") {
