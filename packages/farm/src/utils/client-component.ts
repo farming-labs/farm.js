@@ -40,6 +40,7 @@ import { getFarmProjectSourceDir } from "./source-dir";
 import {
   farmSourceSnapshotPathKey,
   getFarmSourceStamp,
+  hasActiveFarmSourceSnapshot,
   hasFarmNodeModulesDirectory,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
@@ -1947,6 +1948,26 @@ function hasDynamicJsxCardinality(
   return false;
 }
 
+interface IsolatedBoundarySubtreeResult {
+  estimatedBoundaryCount: number;
+  boundaries: readonly IsolatedClientBoundaryReference[];
+  staticPackages: readonly string[];
+  costGuardExceeded: boolean;
+  fallbackReason?: string;
+  fallbackHint?: string;
+  hitCycle: boolean;
+}
+
+const EMPTY_ISOLATED_BOUNDARIES: readonly IsolatedClientBoundaryReference[] = [];
+const EMPTY_STATIC_PACKAGES: readonly string[] = [];
+const CYCLE_SUBTREE_RESULT: IsolatedBoundarySubtreeResult = {
+  estimatedBoundaryCount: 0,
+  boundaries: EMPTY_ISOLATED_BOUNDARIES,
+  staticPackages: EMPTY_STATIC_PACKAGES,
+  costGuardExceeded: false,
+  hitCycle: true,
+};
+
 function collectIsolatedClientBoundaries(
   ownerPath: string,
   root: string | undefined,
@@ -1985,195 +2006,312 @@ function collectIsolatedClientBoundaries(
   /** How to restructure the code so the boundary can be isolated. */
   fallbackHint?: string;
 } {
-  const boundaries = new Map<string, IsolatedClientBoundaryReference>();
-  const staticPackages = new Set<string>();
-  const estimates = new Map<string, number>();
+  const projectRoot = root ? farmSourceSnapshotPathKey(root) : undefined;
+  const snapshotActive = hasActiveFarmSourceSnapshot();
+  const optionsBits =
+    (options.allowDynamicCardinality ? 1 : 0) |
+    (options.allowElementProps ? 2 : 0) |
+    (options.staticPackageBoundaries ? 4 : 0) |
+    (options.staticPackageLeaves ? 8 : 0) |
+    (options.packageReferences ? 16 : 0);
+  const scopeKey = snapshotActive ? `isolated-boundaries:${optionsBits}:${projectRoot ?? ""}` : "";
+  const localSubtrees = new Map<string, IsolatedBoundarySubtreeResult>();
   const visiting = new Set<string>();
-  let fallbackReason: string | undefined;
-  let fallbackHint: string | undefined;
-  let costGuardExceeded = false;
-  const projectRoot = root ? path.resolve(root) : undefined;
 
-  const visit = (moduleSourcePath: string): number => {
-    if (fallbackReason) return 0;
-    const cached = estimates.get(moduleSourcePath);
-    if (cached !== undefined) return cached;
-    if (visiting.has(moduleSourcePath)) return 0;
+  const computeSubtree = (moduleSourcePath: string): IsolatedBoundarySubtreeResult => {
     visiting.add(moduleSourcePath);
-    const content = readModuleCode(moduleSourcePath);
-    const parsed = parseImportedModuleMetadata(content);
+    try {
+      const content = readModuleCode(moduleSourcePath);
+      const parsed = parseImportedModuleMetadata(content);
 
-    if (parsed.isClientComponent) {
-      if (!isIsolatableClientBoundarySource(content)) {
-        fallbackReason = `client boundary ${moduleSourcePath} uses an unsupported export shape`;
-        fallbackHint =
-          "Export each component by name (`export function Name`, `export { Name }`, or `export default`) instead of `export *`";
-        return 0;
+      if (parsed.isClientComponent) {
+        if (!isIsolatableClientBoundarySource(content)) {
+          return {
+            estimatedBoundaryCount: 0,
+            boundaries: EMPTY_ISOLATED_BOUNDARIES,
+            staticPackages: EMPTY_STATIC_PACKAGES,
+            costGuardExceeded: false,
+            fallbackReason: `client boundary ${moduleSourcePath} uses an unsupported export shape`,
+            fallbackHint:
+              "Export each component by name (`export function Name`, `export { Name }`, or `export default`) instead of `export *`",
+            hitCycle: false,
+          };
+        }
+        return {
+          estimatedBoundaryCount: 1,
+          boundaries: [
+            {
+              modulePath: moduleSourcePath,
+              islandStrategy: parsed.islandStrategy ?? "load",
+            },
+          ],
+          staticPackages: EMPTY_STATIC_PACKAGES,
+          costGuardExceeded: false,
+          hitCycle: false,
+        };
       }
-      boundaries.set(moduleSourcePath, {
-        modulePath: moduleSourcePath,
-        islandStrategy: parsed.islandStrategy ?? "load",
+
+      if (parsed.hasHydrateExport) {
+        return {
+          estimatedBoundaryCount: 0,
+          boundaries: EMPTY_ISOLATED_BOUNDARIES,
+          staticPackages: EMPTY_STATIC_PACKAGES,
+          costGuardExceeded: false,
+          fallbackReason: `imported module ${moduleSourcePath} explicitly exports hydrate = true`,
+          fallbackHint: "Islands mode never hydrates a whole page; remove `hydrate = true`",
+          hitCycle: false,
+        };
+      }
+
+      const boundaries = new Map<string, IsolatedClientBoundaryReference>();
+      const staticPackages = new Set<string>();
+      let hitCycle = false;
+      let estimatedBoundaryCount = 0;
+
+      const fail = (
+        fallbackReason: string,
+        fallbackHint?: string,
+        costGuardExceeded = false,
+      ): IsolatedBoundarySubtreeResult => ({
+        estimatedBoundaryCount: 0,
+        boundaries:
+          boundaries.size > 0 ? Array.from(boundaries.values()) : EMPTY_ISOLATED_BOUNDARIES,
+        staticPackages:
+          staticPackages.size > 0 ? Array.from(staticPackages) : EMPTY_STATIC_PACKAGES,
+        costGuardExceeded,
+        fallbackReason,
+        fallbackHint,
+        hitCycle,
       });
-      estimates.set(moduleSourcePath, 1);
-      visiting.delete(moduleSourcePath);
-      return 1;
-    }
 
-    if (parsed.hasHydrateExport) {
-      fallbackReason = `imported module ${moduleSourcePath} explicitly exports hydrate = true`;
-      fallbackHint = "Islands mode never hydrates a whole page; remove `hydrate = true`";
-      return 0;
-    }
+      const mergeChild = (
+        child: IsolatedBoundarySubtreeResult,
+      ): IsolatedBoundarySubtreeResult | null => {
+        if (child.hitCycle) hitCycle = true;
+        if (child.fallbackReason) {
+          return fail(child.fallbackReason, child.fallbackHint, child.costGuardExceeded);
+        }
+        for (let i = 0; i < child.boundaries.length; i++) {
+          const boundary = child.boundaries[i]!;
+          if (!boundaries.has(boundary.modulePath)) {
+            boundaries.set(boundary.modulePath, boundary);
+          }
+        }
+        for (let i = 0; i < child.staticPackages.length; i++) {
+          staticPackages.add(child.staticPackages[i]!);
+        }
+        return null;
+      };
 
-    const importedBindings = getStaticImportBindings(content);
-    let estimatedBoundaryCount = 0;
-    const specifiers = new Set(getImportSpecifiers(content));
-    // A content collection loads its MDX pages with `import()`. Their client components render
-    // on the page that loads them, as the components of an MDX module it imports do.
-    for (const specifier of getImportSpecifiers(content, { dynamic: true })) {
-      if (specifiers.has(specifier)) continue;
-      const imported = resolveImportedModule(moduleSourcePath, specifier, root);
-      if (!imported.local || !imported.path || !MARKDOWN_MODULE.test(imported.path)) continue;
-      estimatedBoundaryCount += visit(imported.path);
-    }
-    for (const specifier of specifiers) {
-      const imported = resolveImportedModule(moduleSourcePath, specifier, root);
-      const importedPath = imported.path;
-      if (!importedPath) continue;
-      let importedBoundaryCount: number;
-      const workspaceEntry =
-        !imported.local && options.packageReferences
-          ? farmWorkspaceServerEntry(importedPath)
-          : null;
-      if (imported.local) {
-        importedBoundaryCount = visit(importedPath);
-      } else if (workspaceEntry) {
-        // A workspace package's server code is app code, as the bundler compiles it: its
-        // client components, and those of its own dependencies, render as islands.
-        importedBoundaryCount = visit(workspaceEntry);
-      } else {
-        // A package with a `react-server` build: only the names that build takes from a
-        // "use client" module are client components (islands-react-server-exports.ts).
-        const reactServerClientNames =
-          options.packageReferences && projectRoot
-            ? findFarmReactServerClientNames(content ?? "", moduleSourcePath, specifier)
+      const staticSpecifiers = getImportSpecifiers(content);
+      // A content collection loads its MDX pages with `import()`. Their client components render
+      // on the page that loads them, as the components of an MDX module it imports do.
+      if (content && content.includes("import") && content.includes("(")) {
+        const seenSpecifiers = new Set(staticSpecifiers);
+        for (const specifier of getImportSpecifiers(content, { dynamic: true })) {
+          if (seenSpecifiers.has(specifier)) continue;
+          const imported = resolveImportedModule(moduleSourcePath, specifier, root);
+          if (!imported.local || !imported.path || !MARKDOWN_MODULE.test(imported.path)) continue;
+          const child = visit(imported.path);
+          const failure = mergeChild(child);
+          if (failure) return failure;
+          estimatedBoundaryCount += child.estimatedBoundaryCount;
+        }
+      }
+
+      let staticImportScan: StaticImportScanResult | undefined;
+      const getStaticImports = () => (staticImportScan ??= getStaticImportScan(content));
+      const getImportedBindings = () => getStaticImports().localBindings;
+
+      for (const specifier of staticSpecifiers) {
+        const imported = resolveImportedModule(moduleSourcePath, specifier, root);
+        const importedPath = imported.path;
+        if (!importedPath) continue;
+        let importedBoundaryCount: number;
+        const workspaceEntry =
+          !imported.local && options.packageReferences
+            ? farmWorkspaceServerEntry(importedPath)
             : null;
-        if (reactServerClientNames) {
-          importedBoundaryCount = 0;
-          for (const exportName of reactServerClientNames) {
-            importedBoundaryCount += visit(
-              ensureFarmPackageClientReference(
-                projectRoot!,
-                specifier,
-                exportName,
-                moduleSourcePath,
-              ),
+        if (imported.local) {
+          const child = visit(importedPath);
+          const failure = mergeChild(child);
+          if (failure) return failure;
+          importedBoundaryCount = child.estimatedBoundaryCount;
+        } else if (workspaceEntry) {
+          // A workspace package's server code is app code, as the bundler compiles it: its
+          // client components, and those of its own dependencies, render as islands.
+          const child = visit(workspaceEntry);
+          const failure = mergeChild(child);
+          if (failure) return failure;
+          importedBoundaryCount = child.estimatedBoundaryCount;
+        } else {
+          // A package with a `react-server` build: only the names that build takes from a
+          // "use client" module are client components (islands-react-server-exports.ts).
+          const reactServerClientNames =
+            options.packageReferences && projectRoot
+              ? findFarmReactServerClientNames(content ?? "", moduleSourcePath, specifier)
+              : null;
+          if (reactServerClientNames) {
+            importedBoundaryCount = 0;
+            for (const exportName of reactServerClientNames) {
+              const child = visit(
+                ensureFarmPackageClientReference(
+                  projectRoot!,
+                  specifier,
+                  exportName,
+                  moduleSourcePath,
+                ),
+              );
+              const failure = mergeChild(child);
+              if (failure) return failure;
+              importedBoundaryCount += child.estimatedBoundaryCount;
+            }
+            // The `"use client"` modules that build renders itself (react-tweet's video player).
+            for (const clientFile of findFarmReactServerClientModules(
+              content ?? "",
+              moduleSourcePath,
+              specifier,
+            ) ?? []) {
+              const reference = ensureFarmInternalClientReference(projectRoot!, clientFile);
+              if (!reference) continue;
+              const child = visit(reference);
+              const failure = mergeChild(child);
+              if (failure) return failure;
+              importedBoundaryCount += child.estimatedBoundaryCount;
+            }
+          } else {
+            const packageMetadata = inspectPackageClientBoundary(
+              importedPath,
+              root,
+              undefined,
+              getStaticImports().importedExports.get(specifier) ?? null,
+            );
+            if (!packageMetadata.shouldHydrate) continue;
+            const references =
+              options.packageReferences && projectRoot
+                ? findFarmPackageClientImports(
+                    content ?? "",
+                    moduleSourcePath,
+                    (candidate) => candidate === specifier,
+                  )
+                : [];
+            if (references.length > 0) {
+              // Each export renders through its client reference, a local client module, so the
+              // checks below apply as they do to a local import.
+              importedBoundaryCount = 0;
+              for (const reference of references) {
+                for (const exportName of farmPackageClientImportExports(reference)) {
+                  const child = visit(
+                    ensureFarmPackageClientReference(
+                      projectRoot!,
+                      specifier,
+                      exportName,
+                      moduleSourcePath,
+                    ),
+                  );
+                  const failure = mergeChild(child);
+                  if (failure) return failure;
+                  importedBoundaryCount += child.estimatedBoundaryCount;
+                }
+              }
+            } else if (
+              options.staticPackageBoundaries ||
+              (options.staticPackageLeaves &&
+                rendersOnlyLeafElements(content, getImportedBindings().get(specifier) ?? []))
+            ) {
+              staticPackages.add(specifier);
+              continue;
+            } else {
+              return fail(
+                `package client boundary ${specifier} cannot yet be isolated`,
+                `Render it from a local "use client" module (a providers.tsx that renders the ${specifier} component)`,
+              );
+            }
+          }
+        }
+        if (importedBoundaryCount === 0) continue;
+        const localBindings = getImportedBindings().get(specifier) ?? [];
+        const staticUses = countStaticJsxUses(content, localBindings);
+        if (staticUses > 0) {
+          // Islands mode: the element around the component becomes the island (RFC 0006).
+          const grows =
+            options.packageReferences === true &&
+            projectRoot !== undefined &&
+            (findFarmIslandContainers(content ?? "", moduleSourcePath, localBindings)?.length ??
+              0) > 0;
+          if (grows) {
+            const containerChild = visit(ensureFarmIslandContainerReference(projectRoot!));
+            const failure = mergeChild(containerChild);
+            if (failure) return failure;
+          }
+          const container = grows
+            ? undefined
+            : findParserSensitiveJsxContainer(content, localBindings);
+          if (container) {
+            return fail(
+              `the client boundary imported from ${specifier} renders inside <${container}>, where the HTML parser relocates its hydration marker`,
+              `Move "use client" up to a component that renders the whole <${container}>${PARSER_SENSITIVE_FLOW_HINTS[container] ?? ""}`,
             );
           }
-          // The `"use client"` modules that build renders itself (react-tweet's video player).
-          for (const clientFile of findFarmReactServerClientModules(
-            content ?? "",
-            moduleSourcePath,
-            specifier,
-          ) ?? []) {
-            const reference = ensureFarmInternalClientReference(projectRoot!, clientFile);
-            if (reference) importedBoundaryCount += visit(reference);
+          if (!options.allowElementProps && passesElementValuedProps(content, localBindings)) {
+            return fail(
+              `the client boundary imported from ${specifier} receives React elements, which cannot cross the boundary as serialized props`,
+            );
           }
-        } else {
-          const packageMetadata = inspectPackageClientBoundary(
-            importedPath,
-            root,
+        }
+        if (
+          staticUses > 0 &&
+          !options.allowDynamicCardinality &&
+          hasDynamicJsxCardinality(content, localBindings)
+        ) {
+          return fail(
+            `the client boundary count imported from ${specifier} is data-dependent`,
             undefined,
-            getStaticImportedExports(content).get(specifier) ?? null,
+            true,
           );
-          if (!packageMetadata.shouldHydrate) continue;
-          const references =
-            options.packageReferences && projectRoot
-              ? findFarmPackageClientImports(
-                  content ?? "",
-                  moduleSourcePath,
-                  (candidate) => candidate === specifier,
-                )
-              : [];
-          if (references.length > 0) {
-            // Each export renders through its client reference, a local client module, so the
-            // checks below apply as they do to a local import.
-            importedBoundaryCount = 0;
-            for (const reference of references) {
-              for (const exportName of farmPackageClientImportExports(reference)) {
-                importedBoundaryCount += visit(
-                  ensureFarmPackageClientReference(
-                    projectRoot!,
-                    specifier,
-                    exportName,
-                    moduleSourcePath,
-                  ),
-                );
-              }
-            }
-          } else if (
-            options.staticPackageBoundaries ||
-            (options.staticPackageLeaves &&
-              rendersOnlyLeafElements(content, importedBindings.get(specifier) ?? []))
-          ) {
-            staticPackages.add(specifier);
-            continue;
-          } else {
-            fallbackReason = `package client boundary ${specifier} cannot yet be isolated`;
-            fallbackHint = `Render it from a local "use client" module (a providers.tsx that renders the ${specifier} component)`;
-            return 0;
-          }
         }
+        estimatedBoundaryCount += importedBoundaryCount * Math.max(1, staticUses);
       }
-      if (fallbackReason || importedBoundaryCount === 0) continue;
-      const localBindings = importedBindings.get(specifier) ?? [];
-      const staticUses = countStaticJsxUses(content, localBindings);
-      if (staticUses > 0) {
-        // Islands mode: the element around the component becomes the island (RFC 0006).
-        const grows =
-          options.packageReferences === true &&
-          projectRoot !== undefined &&
-          (findFarmIslandContainers(content ?? "", moduleSourcePath, localBindings)?.length ?? 0) >
-            0;
-        if (grows) visit(ensureFarmIslandContainerReference(projectRoot!));
-        const container = grows
-          ? undefined
-          : findParserSensitiveJsxContainer(content, localBindings);
-        if (container) {
-          fallbackReason = `the client boundary imported from ${specifier} renders inside <${container}>, where the HTML parser relocates its hydration marker`;
-          fallbackHint = `Move "use client" up to a component that renders the whole <${container}>${PARSER_SENSITIVE_FLOW_HINTS[container] ?? ""}`;
-          return 0;
-        }
-        if (!options.allowElementProps && passesElementValuedProps(content, localBindings)) {
-          fallbackReason = `the client boundary imported from ${specifier} receives React elements, which cannot cross the boundary as serialized props`;
-          return 0;
-        }
-      }
-      if (
-        staticUses > 0 &&
-        !options.allowDynamicCardinality &&
-        hasDynamicJsxCardinality(content, localBindings)
-      ) {
-        fallbackReason = `the client boundary count imported from ${specifier} is data-dependent`;
-        costGuardExceeded = true;
-        return 0;
-      }
-      estimatedBoundaryCount += importedBoundaryCount * Math.max(1, staticUses);
-    }
 
-    estimates.set(moduleSourcePath, estimatedBoundaryCount);
-    visiting.delete(moduleSourcePath);
-    return estimatedBoundaryCount;
+      return {
+        estimatedBoundaryCount,
+        boundaries:
+          boundaries.size > 0 ? Array.from(boundaries.values()) : EMPTY_ISOLATED_BOUNDARIES,
+        staticPackages:
+          staticPackages.size > 0 ? Array.from(staticPackages) : EMPTY_STATIC_PACKAGES,
+        costGuardExceeded: false,
+        hitCycle,
+      };
+    } finally {
+      visiting.delete(moduleSourcePath);
+    }
   };
 
-  const estimatedBoundaryCount = visit(ownerPath);
+  const visit = (moduleSourcePath: string): IsolatedBoundarySubtreeResult => {
+    if (visiting.has(moduleSourcePath)) return CYCLE_SUBTREE_RESULT;
+    const localCached = localSubtrees.get(moduleSourcePath);
+    if (localCached !== undefined) return localCached;
+    const result = snapshotActive
+      ? memoizeInFarmSourceSnapshot(
+          scopeKey,
+          farmSourceSnapshotPathKey(moduleSourcePath),
+          () => computeSubtree(moduleSourcePath),
+          () => false,
+          (value) => !value.hitCycle,
+        )
+      : computeSubtree(moduleSourcePath);
+    if (!result.hitCycle) localSubtrees.set(moduleSourcePath, result);
+    return result;
+  };
+
+  const rootResult = computeSubtree(ownerPath);
   return {
-    boundaries: Array.from(boundaries.values()),
-    estimatedBoundaryCount,
-    staticPackages: Array.from(staticPackages),
-    costGuardExceeded,
-    fallbackReason,
-    fallbackHint,
+    boundaries: [...rootResult.boundaries],
+    estimatedBoundaryCount: rootResult.estimatedBoundaryCount,
+    staticPackages: [...rootResult.staticPackages],
+    costGuardExceeded: rootResult.costGuardExceeded,
+    fallbackReason: rootResult.fallbackReason,
+    fallbackHint: rootResult.fallbackHint,
   };
 }
 
