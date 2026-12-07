@@ -158,4 +158,46 @@ describe("package barrel client boundary inspection", () => {
       expect(getClientModuleHydrationPlan(pagePath, root, "off").shouldHydrate, names).toBe(true);
     }
   });
+
+  it("follows the exports a module re-exports from a package it also imports from", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-barrel-reexport-"));
+    tempDirs.push(root);
+    const pkgDir = path.join(root, "node_modules", "ui");
+    fs.mkdirSync(pkgDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pkgDir, "package.json"),
+      JSON.stringify({ name: "ui", type: "module", exports: { ".": "./index.mjs" } }),
+    );
+    fs.writeFileSync(
+      path.join(pkgDir, "index.mjs"),
+      'export { cn } from "./cn.mjs";\nexport { Button } from "./button.mjs";\n',
+    );
+    fs.writeFileSync(path.join(pkgDir, "cn.mjs"), "export function cn() { return ''; }\n");
+    fs.writeFileSync(
+      path.join(pkgDir, "button.mjs"),
+      '"use client";\nexport function Button() { return null; }\n',
+    );
+    fs.mkdirSync(path.join(root, "src", "components"), { recursive: true });
+    fs.mkdirSync(path.join(root, "src", "app"), { recursive: true });
+    const components = path.join(root, "src", "components", "index.ts");
+    const componentsCode =
+      'import { cn } from "ui";\nexport const klass = cn();\nexport { Button } from "ui";\n';
+    fs.writeFileSync(components, componentsCode);
+    const pagePath = path.join(root, "src", "app", "page.tsx");
+    const pageCode =
+      'import { Button } from "../components/index";\nexport default function Page() { return <Button />; }\n';
+    fs.writeFileSync(pagePath, pageCode);
+
+    expect(getFarmClientRenderingBindings(pageCode, pagePath, root)).toEqual(["Button"]);
+    expect(getClientModuleHydrationPlan(pagePath, root, "off").shouldHydrate).toBe(true);
+    expect(getClientModuleHydrationPlan(components, root, "off").shouldHydrate).toBe(true);
+
+    // `export * from "ui"` re-exports every name, Button included.
+    const starred = path.join(root, "src", "components", "all.ts");
+    fs.writeFileSync(
+      starred,
+      'import { cn } from "ui";\nexport const klass = cn();\nexport * from "ui";\n',
+    );
+    expect(getClientModuleHydrationPlan(starred, root, "off").shouldHydrate).toBe(true);
+  });
 });
