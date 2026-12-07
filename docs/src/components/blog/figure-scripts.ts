@@ -39,7 +39,8 @@ export type FigureKind =
   | "server-fn-tool"
   | "agent-website"
   | "compiler-swap"
-  | "one-app";
+  | "one-app"
+  | "mcpfs-mount";
 export type IconKey =
   | "stripe"
   | "cloudflare"
@@ -3756,6 +3757,92 @@ const oneApp: FigureSpec = {
   },
 };
 
+const MF_CALLERS: readonly [string, IconKey, string, string][] = [
+  ["cli", "tool", "0-RTT local", "farm mcp"],
+  ["mount", "page", "projection", "./tools/<name>"],
+  ["fuse", "agent", "Linux FUSE", "mcpfs-fusefs"],
+];
+
+const MF_ENDPOINTS: readonly [string, string][] = [
+  ["/mcp", "default"],
+  ["/api/mcp", "@farm.js/mcp"],
+  ["createEndpoint", "routes"],
+  ["createServerFn", "actions"],
+  ["defineTool", "standalone"],
+  ["defineSkill", "skill://"],
+];
+
+const mcpfsMount: FigureSpec = {
+  duration: OA_END + 0.6,
+  stage: OA_STAGE,
+  label:
+    "An agent uses farm mcp on macOS, Windows, or Linux, runs projected tool shims, or mounts with mcpfs-fusefs on Linux. All three share a local catalog cache with 0-RTT search and --help, SHA-256 verified skill:// files, and a TTL resource cache invalidated on tool calls, backed by one Farm.js Streamable HTTP MCP endpoint serving default /mcp pages, API routes, server functions, standalone tools, resources, prompts, and skills.",
+  panels: [
+    ...MF_CALLERS.map(([id, icon, kicker, label], i) => ({
+      id,
+      x: 0,
+      y: oaRungY(i) - OA_PILL.h / 2,
+      w: OA_PILL.w,
+      h: OA_PILL.h,
+      flow: true,
+      icon,
+      kicker,
+      label,
+    })),
+    { id: "cache", x: OA_APP.x, y: 0, w: OA_APP.w, h: OA_STAGE.h, title: "Local projection" },
+    { id: "server", x: OA_DEPLOY.x, y: 0, w: OA_DEPLOY.w, h: OA_STAGE.h, title: "Farm.js MCP" },
+  ],
+  wires: {
+    ...Object.fromEntries(
+      MF_CALLERS.map(([id], i): [string, [number, number][]] => [
+        id,
+        [
+          [OA_PILL.w, oaRungY(i)],
+          [OA_APP.x, oaRungY(i)],
+        ],
+      ]),
+    ),
+    sync: [
+      [OA_APP.x + OA_APP.w, OA_STAGE.h / 2],
+      [OA_DEPLOY.x, OA_STAGE.h / 2],
+    ],
+  },
+  frame: (t) => {
+    const slots: Record<string, string> = {};
+    const wires: Record<string, WireFrame> = {};
+    const states: Record<string, PanelState | undefined> = {};
+    MF_CALLERS.forEach(([id], i) => {
+      const { out, back, landed } = oaBeats(i);
+      slots[id] = step(t, out, landed);
+      states[id] = t < out - 0.3 ? "dim" : busy(t, out, landed);
+      wires[id] = wire(t, Math.max(0.05, out - 0.3), [[out], [back, false]]);
+    });
+    const [cli, mount, fuse] = MF_CALLERS.map((_, i) => oaBeats(i).arrive);
+    slots.cache =
+      pageRow("search", "0-RTT local", GREEN, t, cli) +
+      pageRow("--help", "embedded", GREEN, t, cli + 0.15) +
+      pageRow("tools/", "flag shims", GREEN, t, mount) +
+      pageRow("skills/", "SHA-256", GREEN, t, mount + 0.15) +
+      pageRow("resources/", "TTL cache", GREEN, t, fuse) +
+      pageRow("ETag", "drift check", GREY, t, fuse + 0.15);
+    slots["cache:meta"] = fade("no raw tokens", t, cli);
+    states.cache = hotAfter(
+      t,
+      MF_CALLERS.map((_, i) => oaBeats(i).out),
+    )
+      ? "hot"
+      : undefined;
+    const synced = OA_BUILD + PULSE;
+    slots.server = MF_ENDPOINTS.map(([name, kind], i) =>
+      pageRow(name, kind, kind === "default" ? GREY : GREEN, t, synced + i * 0.15),
+    ).join("");
+    slots["server:meta"] = fade("Streamable HTTP", t, synced);
+    states.server = t < OA_BUILD - 0.3 ? "dim" : hotAfter(t, [OA_BUILD]) ? "hot" : undefined;
+    wires.sync = wire(t, OA_BUILD - 0.3, [[OA_BUILD]]);
+    return { slots, wires, states };
+  },
+};
+
 export const FIGURES: Record<FigureKind, FigureSpec> = {
   integration,
   agents,
@@ -3792,6 +3879,7 @@ export const FIGURES: Record<FigureKind, FigureSpec> = {
   "agent-website": agentWebsite,
   "compiler-swap": compilerSwap,
   "one-app": oneApp,
+  "mcpfs-mount": mcpfsMount,
 };
 
 // Build above request, in the order they happen; the rail is the build mounting the Go handler.

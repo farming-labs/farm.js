@@ -389,10 +389,31 @@ export const openshipSections = [
   ["try-it", "Try it"],
 ] as const satisfies BlogSections;
 
+export const mcpfsPost: BlogPost = {
+  href: "/blog/mcpfs-and-farm-mcp",
+  title: "Mount any Farm.js app as a filesystem.",
+  description:
+    "Every Farm.js site and @farm.js/mcp app now supports mcpfs-style progressive discovery: 0-RTT search and --help, SHA-256 verified skill:// resources, TTL caching, and a cross-platform farm mcp CLI.",
+  ...AUTHOR,
+  date: "Dec 2026",
+  dateTime: "2026-12-07",
+  category: "Engineering",
+};
+
+export const mcpfsSections = [
+  ["why-a-filesystem-beats-a-wall-of-schemas", "Why a filesystem"],
+  ["progressive-discovery-with-farm-mcp", "Using farm mcp"],
+  ["every-capability-source-in-one-tree", "All tool sources"],
+  ["how-it-works-under-the-hood", "Internals"],
+  ["customizing-skills-caching-and-access", "Customization"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
 /** Every post. The index features the first and lists the rest. */
 // The index features the first entry, so the 0.2 release stays pinned above newer posts.
 export const posts: readonly { post: BlogPost; sections: BlogSections }[] = [
   { post: releasePreviewPost, sections: releasePreviewSections },
+  { post: mcpfsPost, sections: mcpfsSections },
   { post: openshipPost, sections: openshipSections },
   { post: whyFarmPost, sections: whyFarmSections },
   { post: compilersPost, sections: compilersSections },

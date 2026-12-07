@@ -803,6 +803,15 @@ one), and joins the [AI catalog](#ai-catalog), its card at `/mcp/server-card`, t
 `llms.txt`, and the [app manifest](#app-manifest), which lists its tools. It follows the app
 `basePath`. The handler loads on the first `/mcp` request; other requests only compare a path.
 
+The default server also exposes MCP resources for progressive discovery and `mcpfs` / `farm mcp` clients:
+
+- `resources/list` and `resources/read` serve every listed page as a `page://<path>` Markdown resource
+  alongside any skills in `public/.well-known/agent-skills/` as `skill://<name>/SKILL.md` (plus
+  supporting files) with SHA-256 digests in `_meta.digest`.
+- `resources/templates/list` advertises `page://{+path}` for on-demand reads.
+- Responses include `X-Farm-MCP-Catalog-ETag` and `X-Farm-MCP-Cache-Ttl-Ms` so CLI and filesystem mount
+  clients can cache reads and detect catalog changes cleanly.
+
 The app's own MCP always wins, in development and in production alike. The default steps aside when:
 
 - a route of the app answers `/mcp` (a page, a programmatic route, or a dynamic route that matches it);

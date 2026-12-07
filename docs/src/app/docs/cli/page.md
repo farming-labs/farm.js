@@ -94,6 +94,13 @@ Run `farm agent commands` for a plain-text list.
 | farm telemetry status                 | Show the anonymous product-telemetry preference.                      |
 | farm telemetry enable                 | Enable anonymous Farm.js product telemetry.                           |
 | farm telemetry disable                | Opt out and delete the local anonymous installation ID.               |
+| farm mcp connect [target]             | Discover a Farm.js or standard MCP server and cache its catalog.      |
+| farm mcp search [query]               | Search tools, resources, prompts, and skills locally (0-RTT).         |
+| farm mcp help `<tool>`                | Print 0-RTT local `--help` and generated flags for one MCP tool.      |
+| farm mcp call `<tool>` [args...]      | Call an MCP tool with `--flags`, `--input`, or stdin JSON.            |
+| farm mcp read `<uri>`                 | Lazily fetch and TTL-cache a resource or verified `skill://` URI.     |
+| farm mcp mount [target] `<dir>`       | Project an MCP server into a Unix directory (or `--fuse` on Linux).   |
+| farm mcp unmount `<dir>`              | Safely remove a directory created by `farm mcp mount`.                |
 
 See [Anonymous telemetry](/docs/telemetry) for the exact event fields, environment overrides, and
 privacy guarantees. Telemetry is enabled by default for interactive local commands.
@@ -354,6 +361,49 @@ farm dev --cron
 `farm cron run` reads the named schedule from `farm.config.ts`, sends GET to its configured route, and forwards `CRON_SECRET` as bearer authorization. `farm dev --cron` runs the same routes on their UTC schedules in memory, prevents overlap inside the local process, and stops with the dev server.
 
 See [Cron](/docs/cron) for configuration, production adapters, security, and reliability semantics.
+
+## MCP CLI and filesystem projection
+
+`farm mcp` connects to any Farm.js site (`/mcp`), `@farm.js/mcp` app (`/api/mcp`), or standard Streamable HTTP MCP server and gives agents and developers progressive, Unix-native discovery on macOS, Windows, and Linux.
+
+```bash
+# Discover via /.well-known/ai-catalog.json, /api/mcp, or /mcp and cache the catalog
+farm mcp connect http://localhost:3000 --bearer-token-env MY_MCP_TOKEN
+
+# 0-RTT local search and --help (zero HTTP requests)
+farm mcp search ticket --read-only
+farm mcp help open_ticket
+farm mcp call open_ticket --help
+
+# Live tool invocation with generated flags, dot-paths, --input JSON, or piped stdin
+farm mcp call list_items --filter.tag urgent --no-filter.active
+echo '{"email":"ada@example.com","subject":"Order 123"}' | farm mcp call open_ticket
+farm mcp call delete_item --id 42 --yes
+
+# Lazy resource reads with TTL caching (invalidated automatically after tool calls)
+farm mcp read app://status
+farm mcp read page:///docs/plugins/mcp
+farm mcp read skill://triage/SKILL.md
+
+# Cross-platform directory projection (macOS, Windows, Linux)
+farm mcp mount http://localhost:3000 ./mnt/app
+./mnt/app/tools/open_ticket --help
+./mnt/app/search triage
+cat ./mnt/app/skills/triage/SKILL.md
+farm mcp unmount ./mnt/app
+
+# Optional native Linux FUSE / VirtioFS handoff to OpenAI's mcpfs
+farm mcp mount http://localhost:3000 /mnt/app --fuse
+farm mcp mount http://localhost:3000 /mnt/app --virtiofs --dry-run
+```
+
+- **Bearer tokens stay out of disk:** `--bearer-token-env <ENV_VAR>` stores only the environment variable name in `~/.farm/mcp/profiles.json` (or `FARM_MCP_HOME`), never the token value. `FARM_MCP_TOKEN` is read as a default fallback.
+- **Safety guardrails:** `--read-only` refuses any tool not marked `readOnlyHint: true`. Tools marked `destructiveHint: true` require `--yes` to execute.
+- **Catalog drift detection:** `farm mcp status --check-stale` compares the cached `X-Farm-MCP-Catalog-ETag` against the live server.
+- **SHA-256 skill integrity:** Reading or projecting `skill://` resources verifies `_meta.digest` and fails closed on mismatch.
+- **Safe unmount:** `farm mcp unmount <dir>` refuses to remove any directory that does not carry a valid `.mcpfs.json` marker created by `farm mcp mount`.
+
+See [API MCP](/docs/plugins/mcp) for server configuration, skills, and caching hooks.
 
 ## Production notes
 
