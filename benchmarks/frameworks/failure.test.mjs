@@ -198,9 +198,16 @@ for (const aggregate of [false, true]) {
     const reset = aggregate
       ? connectionError()
       : Object.assign(new Error("reset"), { code: "ECONNRESET" });
+    const pipe = aggregate
+      ? new AggregateError([
+          Object.assign(new Error("write EPIPE"), { code: "EPIPE" }),
+          Object.assign(new Error("IPv4 connection refused"), { code: "ECONNREFUSED" }),
+        ])
+      : Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
     for (const error of [
       refused,
       reset,
+      pipe,
       Object.assign(new Error("deadline"), { name: "TimeoutError" }),
       new Error("invalid encoding"),
     ]) {
@@ -222,7 +229,7 @@ for (const aggregate of [false, true]) {
         },
       );
       const task = wait({}, { value: "" }, "http://localhost/", 0, { onResponse: () => {} });
-      if (error === refused || error === reset) {
+      if (error === refused || error === reset || error === pipe) {
         await task;
         assert.equal(calls, 2);
       } else {
