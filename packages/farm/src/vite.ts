@@ -2426,6 +2426,7 @@ export function farmPlugin(
       useFarmClientOnlyScanCacheFile(
         resolveFarmClientOnlyScanCacheFile(farmApp.getConfig().root, options.distDir || ".farm"),
         true,
+        farmApp.getConfig().root,
       );
       // A replan after an edit reuses the plans of route modules that read no edited file.
       farmApp.getRouteManager().trackSourceChanges();
