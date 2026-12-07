@@ -360,6 +360,39 @@ export function ensureFarmPackageClientReference(
   return file;
 }
 
+let activeWrittenClientReferences: Set<string> | undefined;
+
+/**
+ * @internal Records a generated client-reference file written during an active
+ * {@link trackFarmWrittenClientReferences} scope.
+ */
+export function noteFarmWrittenClientReference(file: string): void {
+  activeWrittenClientReferences?.add(path.resolve(file));
+}
+
+/**
+ * @internal Runs `operation` and returns the resolved paths of any generated client-reference
+ * modules written to disk while it ran, so the hydration-plan disk cache does not mistake
+ * Farm.js's own freshly generated references for a racing user edit.
+ */
+export function trackFarmWrittenClientReferences<T>(operation: () => T): {
+  result: T;
+  written: Set<string>;
+} {
+  const written = new Set<string>();
+  const previous = activeWrittenClientReferences;
+  activeWrittenClientReferences = written;
+  try {
+    const result = operation();
+    if (previous) {
+      for (const file of written) previous.add(file);
+    }
+    return { result, written };
+  } finally {
+    activeWrittenClientReferences = previous;
+  }
+}
+
 function writeIfChanged(file: string, source: string): void {
   let current: string | null = null;
   try {
@@ -370,6 +403,7 @@ function writeIfChanged(file: string, source: string): void {
   if (current !== source) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, source);
+    noteFarmWrittenClientReference(file);
   }
 }
 
