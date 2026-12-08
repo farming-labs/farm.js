@@ -36,8 +36,12 @@ function isRouted(anchor: Element): anchor is HTMLAnchorElement {
 
 function linksIn(node: Node): HTMLAnchorElement[] {
   if (!(node instanceof Element)) return [];
-  const links = Array.from(node.querySelectorAll(LINK));
-  if (node.matches(LINK)) links.unshift(node);
+  const links: Element[] = node.matches(LINK) ? [node] : [];
+  // Most added content (a table row, a component's markup) holds no Link, and finding none this
+  // way builds no list.
+  if (node.firstElementChild && node.querySelector(LINK)) {
+    links.push(...node.querySelectorAll(LINK));
+  }
   return links.filter(isRouted);
 }
 
@@ -116,18 +120,30 @@ export function installFarmLinkPrefetch(): () => void {
 
   // A page that changes without hydrating (a client navigation, streamed content) adds and
   // removes anchors; the router holds the ones it watches until they are handed back.
-  const release = (node: Node) => {
-    for (const anchor of linksIn(node)) {
-      if (anchor.isConnected || !observed.delete(anchor)) continue;
+  const release = () => {
+    for (const anchor of observed) {
+      if (anchor.isConnected) continue;
+      observed.delete(anchor);
       readRouter()?.unobserveForPrefetch?.(anchor);
     }
   };
 
   const mutations = new MutationObserver((records) => {
+    let removedElement = false;
     for (const record of records) {
-      record.removedNodes.forEach(release);
+      if (!removedElement) {
+        for (const node of record.removedNodes) {
+          if (node instanceof Element) {
+            removedElement = true;
+            break;
+          }
+        }
+      }
       record.addedNodes.forEach(track);
     }
+    // An anchor leaves the document only inside a removed element, so the watched anchors are
+    // checked once per batch rather than searching every removed subtree for them.
+    if (removedElement && observed.size > 0) release();
   });
 
   for (const type of INTENT_EVENTS) {

@@ -179,6 +179,46 @@ describe("Link prefetch on a page that does not hydrate", () => {
     expect(router.unobserveForPrefetch).not.toHaveBeenCalled();
   });
 
+  it("hands back only the watched links that left the document", async () => {
+    mountServerHtml(
+      `<nav>${serverLink({ href: "/kept" })}</nav><aside>${serverLink({ href: "/gone" })}</aside>`,
+    );
+    uninstall = installFarmLinkPrefetch();
+    const gone = document.querySelector('a[href="/gone"]')!;
+
+    document.querySelector("aside")!.remove();
+    document.body.append(document.createElement("footer"));
+    await flushMutations();
+    expect(router.unobserveForPrefetch).toHaveBeenCalledTimes(1);
+    expect(router.unobserveForPrefetch).toHaveBeenCalledWith(gone);
+  });
+
+  it("does not search added or removed content that holds no Link", async () => {
+    mountServerHtml(serverLink());
+    uninstall = installFarmLinkPrefetch();
+    const table = document.createElement("tbody");
+    document.body.append(table);
+    await flushMutations();
+
+    const search = vi.spyOn(Element.prototype, "querySelectorAll");
+    try {
+      // A client-rendered table, as React builds and clears one: many rows, none with a Link.
+      for (let index = 0; index < 50; index++) {
+        const row = document.createElement("tr");
+        row.innerHTML = `<td>${index}</td><td><a class="label">Row ${index}</a></td>`;
+        table.append(row);
+      }
+      await flushMutations();
+      table.textContent = "";
+      await flushMutations();
+      expect(search).not.toHaveBeenCalled();
+    } finally {
+      search.mockRestore();
+    }
+    expect(router.observeForPrefetch).toHaveBeenCalledTimes(1);
+    expect(router.unobserveForPrefetch).not.toHaveBeenCalled();
+  });
+
   it("skips absolute URLs and anchors Link did not render", () => {
     document.body.innerHTML = `${serverLink({ href: "https://example.com/" as "/about" })}<a href="/plain">Plain</a>`;
     uninstall = installFarmLinkPrefetch();
