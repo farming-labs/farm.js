@@ -268,7 +268,6 @@ export interface ParsedToolCallArgs {
   readOnly: boolean;
   yes: boolean;
   profile?: string;
-  endpoint?: string;
   bearerTokenEnv?: string;
   args: Record<string, unknown>;
 }
@@ -286,7 +285,6 @@ export function parseToolCliArgs(
   let readOnly = false;
   let yes = false;
   let profile: string | undefined;
-  let endpoint: string | undefined;
   let bearerTokenEnv: string | undefined;
   let baseInput: Record<string, unknown> = {};
 
@@ -332,18 +330,6 @@ export function parseToolCliArgs(
     }
     if (token.startsWith("--profile=")) {
       profile = token.slice("--profile=".length);
-      continue;
-    }
-    if (token === "--endpoint" || token === "--url") {
-      endpoint = argv[++i];
-      continue;
-    }
-    if (token.startsWith("--endpoint=")) {
-      endpoint = token.slice("--endpoint=".length);
-      continue;
-    }
-    if (token.startsWith("--url=")) {
-      endpoint = token.slice("--url=".length);
       continue;
     }
     if (token === "--bearer-token-env") {
@@ -442,7 +428,6 @@ export function parseToolCliArgs(
     readOnly,
     yes,
     profile,
-    endpoint,
     bearerTokenEnv,
     args: baseInput,
   };
