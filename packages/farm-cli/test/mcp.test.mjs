@@ -182,6 +182,7 @@ function startMockMcpServer(config = {}) {
       pathname: url.pathname,
       body: rawBody,
       sessionId: req.headers["mcp-session-id"],
+      authorization: req.headers.authorization,
     });
 
     if (req.method === "GET" && url.pathname === "/.well-known/ai-catalog.json") {
@@ -1415,6 +1416,49 @@ test("farm mcp connect keeps a saved profile when another server reports the sam
   const replaced = await connectFarmMcp(second.origin, { stateDir, profile: "farm-test-app" });
   assert.equal(replaced.profile.endpoint, second.endpoint);
   assert.equal(readStore().profiles["farm-test-app"].endpoint, second.endpoint);
+});
+
+test("farm mcp sends FARM_MCP_TOKEN only to a profile that names it", async (t) => {
+  const open = await startMockMcpServer();
+  const guarded = await startMockMcpServer({ requiredToken: "farm-mcp-token" });
+  const stateDir = mkdtempSync(path.join(tmpdir(), "farm-mcp-token-scope-"));
+  const previous = process.env.FARM_MCP_TOKEN;
+  process.env.FARM_MCP_TOKEN = "farm-mcp-token";
+  t.after(async () => {
+    if (previous === undefined) delete process.env.FARM_MCP_TOKEN;
+    else process.env.FARM_MCP_TOKEN = previous;
+    await open.close();
+    await guarded.close();
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+  const sentTokens = (srv) =>
+    srv.requests.filter((r) => r.method === "POST").map((r) => r.authorization);
+
+  // A server connected without naming a variable never receives the token.
+  await connectFarmMcp(open.origin, { stateDir, profile: "open" });
+  await callFarmMcpTool("search_site", ["--query", "docs"], { stateDir, profile: "open" });
+  assert.ok(sentTokens(open).length > 0);
+  assert.deepEqual(new Set(sentTokens(open)), new Set([undefined]));
+
+  await assert.rejects(
+    connectFarmMcp(guarded.origin, { stateDir, profile: "guarded" }),
+    (error) => {
+      assert.equal(error.code, "MCP_UNAUTHORIZED");
+      assert.ok(error.message.includes("--bearer-token-env FARM_MCP_TOKEN"), error.message);
+      return true;
+    },
+  );
+
+  // Naming the variable once saves it on that profile, and later commands send it.
+  const saved = await connectFarmMcp(guarded.origin, {
+    stateDir,
+    profile: "guarded",
+    bearerTokenEnv: "FARM_MCP_TOKEN",
+  });
+  assert.equal(saved.profile.bearerTokenEnv, "FARM_MCP_TOKEN");
+  guarded.requests.length = 0;
+  await callFarmMcpTool("search_site", ["--query", "docs"], { stateDir, profile: "guarded" });
+  assert.deepEqual(new Set(sentTokens(guarded)), new Set(["Bearer farm-mcp-token"]));
 });
 
 // Cursor movement that rewrites the line above, a terminal title change, and an OSC 52
