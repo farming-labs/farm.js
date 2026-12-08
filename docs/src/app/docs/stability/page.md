@@ -44,10 +44,10 @@ An integration's stable surface is its Farm.js API: the factory, options, mounte
 **Stable, versioned independently:**
 
 - `@farm.js/react`, the React compiler and runtime package (the default React path lives in core)
+- Renderer packages, stable as of 0.2.0: `@farm.js/preact`, `@farm.js/solid`, `@farm.js/vue`, `@farm.js/svelte`
 
 **Beta, versioned independently:**
 
-- Renderer packages: `@farm.js/preact`, `@farm.js/solid`, `@farm.js/vue`, `@farm.js/svelte`
 - Plugins: `@farm.js/analyzer`, `@farm.js/bot`, `@farm.js/cache-redis`, `@farm.js/content`, `@farm.js/hints`, `@farm.js/msw`, `@farm.js/otel`, `@farm.js/partytown`, `@farm.js/preview-tunnel`, `@farm.js/progress`, `@farm.js/pwa`, `@farm.js/scripts`, `@farm.js/search`, `@farm.js/stylex`, `@farm.js/sync`
 
 **Experimental packages:** `@farm.js/convex`, `@farm.js/desktop`, `@farm.js/federation`, `@farm.js/mcp`, `@farm.js/mobile`, `@farm.js/native`, `@farm.js/wasm`, `@farm.js/webmcp`.
@@ -57,12 +57,14 @@ An integration's stable surface is its Farm.js API: the factory, options, mounte
 | Renderer | Level  | Package                    | Notes                                                                 |
 | -------- | ------ | -------------------------- | --------------------------------------------------------------------- |
 | React    | Stable | built into `@farm.js/core` | Default renderer. Used by every template unless you pick another one. |
-| Preact   | Beta   | `@farm.js/preact`          |                                                                       |
-| Solid    | Beta   | `@farm.js/solid`           |                                                                       |
-| Vue      | Beta   | `@farm.js/vue`             |                                                                       |
-| Svelte   | Beta   | `@farm.js/svelte`          | Buffered server rendering (no streaming).                             |
+| Preact   | Stable | `@farm.js/preact`          |                                                                       |
+| Solid    | Stable | `@farm.js/solid`           |                                                                       |
+| Vue      | Stable | `@farm.js/vue`             |                                                                       |
+| Svelte   | Stable | `@farm.js/svelte`          | Buffered server rendering (no streaming).                             |
 
 Framework-level behavior (routing, APIs, actions, queries, middleware, deployment) is renderer-neutral and covered by the shared renderer conformance suite. See [Renderers](/docs/renderers) for the per-renderer capability matrix.
+
+A renderer package's stable surface is its `vite`, `server`, and `client` entries, its bindings, and its documented options. Features the capability matrix marks experimental, such as callable actions and server queries outside React, stay experimental.
 
 ### React compiler
 

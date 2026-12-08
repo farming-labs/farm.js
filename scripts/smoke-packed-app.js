@@ -16,18 +16,30 @@ const { parseArgs } = require("node:util");
 const { readPublicPackages } = require("./public-packages");
 
 const repositoryRoot = path.resolve(__dirname, "..");
+const renderers = ["react", "preact", "solid", "vue", "svelte"];
 const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 
 function readSmokeOptions(args = []) {
   const { values } = parseArgs({
     args,
-    options: { template: { type: "string", default: "basic" } },
+    options: {
+      template: { type: "string", default: "basic" },
+      renderer: { type: "string", default: "react" },
+    },
     allowPositionals: false,
   });
   if (values.template !== "basic" && values.template !== "react-compiler") {
     throw new Error(`Unsupported smoke template: ${values.template}. Use basic or react-compiler.`);
   }
-  return { template: values.template };
+  if (!renderers.includes(values.renderer)) {
+    throw new Error(`Unsupported smoke renderer: ${values.renderer}. Use ${renderers.join(", ")}.`);
+  }
+  if (values.renderer !== "react" && values.template !== "basic") {
+    throw new Error(
+      `The ${values.template} template is React-only; use --template basic with --renderer ${values.renderer}.`,
+    );
+  }
+  return { template: values.template, renderer: values.renderer };
 }
 
 function compilerBrowserPath() {
@@ -135,7 +147,7 @@ async function waitForResponse(url, child, timeoutMs = 60_000) {
   throw new Error(`The production server did not answer ${url}.`, { cause: lastError });
 }
 
-async function serveAndCheck(appDirectory) {
+async function serveAndCheck(appDirectory, renderer) {
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, [findServerEntry(appDirectory)], {
@@ -153,18 +165,24 @@ async function serveAndCheck(appDirectory) {
     if (!/<div id="root"/.test(html)) {
       throw new Error("GET / did not return a Farm document with a hydration root.");
     }
-    // The starter's pages read no request state, so the build renders them once and the server
-    // sends the files.
-    const publicDirectory = path.join(path.dirname(findServerEntry(appDirectory)), "..", "public");
-    for (const page of ["index.html", "docs/index.html"]) {
-      if (!fs.existsSync(path.join(publicDirectory, page))) {
-        throw new Error(`The build did not prerender ${page}.`);
-      }
-    }
-    if (response.headers.get("cache-control") !== "public, max-age=0, must-revalidate") {
-      throw new Error(
-        `GET / was not the prerendered file (Cache-Control: ${response.headers.get("cache-control")}).`,
+    // The React starter's pages opt into `force-static`, so the build renders them once and the
+    // server sends the files. The other renderers' starters render `/` on each request.
+    if (renderer === "react") {
+      const publicDirectory = path.join(
+        path.dirname(findServerEntry(appDirectory)),
+        "..",
+        "public",
       );
+      for (const page of ["index.html", "docs/index.html"]) {
+        if (!fs.existsSync(path.join(publicDirectory, page))) {
+          throw new Error(`The build did not prerender ${page}.`);
+        }
+      }
+      if (response.headers.get("cache-control") !== "public, max-age=0, must-revalidate") {
+        throw new Error(
+          `GET / was not the prerendered file (Cache-Control: ${response.headers.get("cache-control")}).`,
+        );
+      }
     }
 
     const scripts = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((match) => match[1]);
@@ -223,7 +241,7 @@ async function verifyCompilerStarter(appDirectory, browserPath) {
 }
 
 async function runSmoke(args = process.argv.slice(2)) {
-  const { template } = readSmokeOptions(args);
+  const { template, renderer } = readSmokeOptions(args);
   // Fail before packing/installing anything if browser verification cannot run.
   const browserPath = template === "react-compiler" ? compilerBrowserPath() : undefined;
   const publicPackages = new Map(readPublicPackages(repositoryRoot).map((pkg) => [pkg.name, pkg]));
@@ -255,7 +273,7 @@ async function runSmoke(args = process.argv.slice(2)) {
       stdio: "inherit",
     });
 
-    console.log(`Generating the ${template} template from the packed generator...`);
+    console.log(`Generating the ${template} template (${renderer}) from the packed generator...`);
     execFileSync(
       process.execPath,
       [
@@ -270,6 +288,8 @@ async function runSmoke(args = process.argv.slice(2)) {
         path.basename(appDirectory),
         "--template",
         template,
+        "--renderer",
+        renderer,
         "--typescript",
         "--skip-install",
       ],
@@ -330,10 +350,12 @@ async function runSmoke(args = process.argv.slice(2)) {
         cwd: appDirectory,
         stdio: "inherit",
       });
-      await serveAndCheck(appDirectory);
+      await serveAndCheck(appDirectory, renderer);
     }
 
-    console.log(`Packed ${template} app smoke passed (${archives.size} Farm packages).`);
+    console.log(
+      `Packed ${template} app smoke passed with ${renderer} (${archives.size} Farm packages).`,
+    );
   } finally {
     fs.rmSync(temporaryRoot, { recursive: true, force: true });
   }

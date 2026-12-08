@@ -112,7 +112,7 @@ handler runs.
 
 ## Renderers
 
-React is the default and is built into this package. Preact, Solid, Vue, and Svelte are beta
+React is the default and is built into this package. Preact, Solid, Vue, and Svelte are stable
 adapters selected with `renderer` (for example `renderer: vue()` from `@farm.js/vue`). Routing,
 APIs, middleware, and deployment stay the same across renderers.
 

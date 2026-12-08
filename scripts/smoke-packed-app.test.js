@@ -8,14 +8,24 @@ const path = require("node:path");
 const { collectFarmPackages, pinToArchives, readSmokeOptions } = require("./smoke-packed-app");
 
 test("keeps the basic packed starter check as the default", () => {
-  assert.deepEqual(readSmokeOptions([]), { template: "basic" });
+  assert.deepEqual(readSmokeOptions([]), { template: "basic", renderer: "react" });
 });
 
 test("selects the compiler starter explicitly without changing the default", () => {
   assert.deepEqual(readSmokeOptions(["--template", "react-compiler"]), {
     template: "react-compiler",
+    renderer: "react",
   });
-  assert.deepEqual(readSmokeOptions(["--template=basic"]), { template: "basic" });
+  assert.deepEqual(readSmokeOptions(["--template=basic"]), {
+    template: "basic",
+    renderer: "react",
+  });
+});
+
+test("checks the basic starter with another renderer", () => {
+  for (const renderer of ["preact", "solid", "vue", "svelte"]) {
+    assert.deepEqual(readSmokeOptions(["--renderer", renderer]), { template: "basic", renderer });
+  }
 });
 
 test("rejects unknown templates or arguments before creating artifacts", () => {
@@ -23,6 +33,11 @@ test("rejects unknown templates or arguments before creating artifacts", () => {
   assert.throws(() => readSmokeOptions(["--template"]), /argument|value/i);
   assert.throws(() => readSmokeOptions(["--skip-browser"]), /Unknown option/);
   assert.throws(() => readSmokeOptions(["react-compiler"]), /Unexpected argument/);
+  assert.throws(() => readSmokeOptions(["--renderer", "lit"]), /Unsupported smoke renderer/);
+  assert.throws(
+    () => readSmokeOptions(["--template", "react-compiler", "--renderer", "vue"]),
+    /React-only/,
+  );
 });
 
 test("fails before packing when the compiler browser is unavailable", () => {

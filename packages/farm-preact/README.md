@@ -4,7 +4,8 @@ Preact renderer for Farm.js applications. It compiles route components as Preact
 on the server with Node or Web streaming, hydrates them in the browser, and enables Prefresh for
 hot updates. Farm keeps routing, layouts, API routes, middleware, and deployment output.
 
-This package is in beta. See [Stability and Support](https://farmjs.dev/docs/stability).
+This package is stable as of 0.2.0 and is versioned independently from `@farm.js/core`. See
+[Stability and Support](https://farmjs.dev/docs/stability).
 
 ## Install
 
