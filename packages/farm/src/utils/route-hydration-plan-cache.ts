@@ -33,7 +33,7 @@ export interface RestoredRouteHydrationPlan {
 }
 
 /** Bump whenever hydration plan semantics or this file's shape change. */
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const ENV_PROJECT_FILES = [
   "package.json",
