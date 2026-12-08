@@ -6162,6 +6162,9 @@ export { manifest };
             cleanId.replace(/\\/g, "/").includes(FARM_CLIENT_REFERENCE_DIRECTORY))
         ) {
           isolatedModuleReference = toViteModuleId(cleanId, root);
+          // The browser imports the island by this URL, not from an importer Vite resolved for it,
+          // so a module outside `server.fs.allow` (a linked workspace source) needs the grant.
+          if (transformOptions?.ssr === true) server?.environments.client.addSafeModule(cleanId);
           const islandsMode =
             resolveFarmServerComponentsMode(readFarmServerComponentsConfig(currentConfig)) ===
             "islands";
@@ -6206,6 +6209,7 @@ export { manifest };
           // the renderer's withIsland, and the browser imports the module as written.
           rendererIslandModule = true;
           if (transformOptions?.ssr === true) {
+            server?.environments.client.addSafeModule(cleanId);
             const renderer = resolveFarmRenderer(currentConfig.renderer);
             const transformedBoundary = transformIsolatedClientBoundaryModule({
               code: transformedCode,
