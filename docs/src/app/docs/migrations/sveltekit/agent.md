@@ -21,7 +21,7 @@ it into a universal performance claim or a measured result for the migrated appl
 
 Use the [DX and AX overview](/docs/migrations#what-you-gain-with-farmjs) for current capabilities.
 Keep Svelte code on renderer-neutral API clients and Svelte bindings; React server-function
-transforms and compiler experiments are not Svelte features. Markdown/discovery, MCP, experimental
+transforms and the React compiler are not Svelte features. Markdown/discovery, MCP, experimental
 WebMCP, and durable server agents have separate configuration and authorization requirements.
 The procedure below records its original validation versions; consult the current
 [Svelte renderer guide](/docs/renderers/svelte) before applying version-specific instructions.

@@ -5,10 +5,45 @@ const path = require("node:path");
 const { test } = require("node:test");
 
 const { packPublicPackages } = require("./pack-public-packages");
-const { findCoreDependencyProblems, readPublicPackages } = require("./public-packages");
+const {
+  findCoreDependencyProblems,
+  findWorkspacePeerProblems,
+  readPublicPackages,
+} = require("./public-packages");
 
 test("public packages share the app's core and accept the next core minor", () => {
   assert.deepEqual(findCoreDependencyProblems(readPublicPackages()), []);
+});
+
+test("public packages accept the workspace versions of the packages they peer on", () => {
+  assert.deepEqual(findWorkspacePeerProblems(readPublicPackages()), []);
+});
+
+test("reports peers that refuse a workspace package's new version", () => {
+  const pkg = (name, version, peerDependencies) => ({
+    name,
+    version,
+    manifest: { peerDependencies },
+  });
+  assert.deepEqual(
+    findWorkspacePeerProblems([
+      pkg("@farm.js/core", "0.2.6"),
+      pkg("@farm.js/react", "0.2.0"),
+      pkg("@farm.js/beta", "0.1.0-beta.3"),
+      pkg("@farm.js/linked", "0.1.0-beta.4"),
+      pkg("@farm.js/capped", "0.1.0", { "@farm.js/react": ">=0.1.0-beta.39 <0.2.0" }),
+      pkg("@farm.js/ok", "0.1.0", {
+        "@farm.js/react": ">=0.1.0-beta.39 <0.4.0",
+        "@farm.js/beta": ">=0.1.0-beta.1 <0.2.0",
+        "@farm.js/core": ">=0.1.0 <0.2.0",
+        "@farm.js/linked": "workspace:^",
+        react: "^19.0.0",
+      }),
+    ]),
+    [
+      "@farm.js/capped: the @farm.js/react peer `>=0.1.0-beta.39 <0.2.0` excludes the workspace @farm.js/react 0.2.0; widen the range.",
+    ],
+  );
 });
 
 test("core peers must accept the actual prerelease as well as the next stable minor", () => {

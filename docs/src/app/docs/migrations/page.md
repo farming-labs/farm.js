@@ -17,7 +17,7 @@ app needs; the compiler and experimental rendering modes are opt-in.
 
 ### Core features
 
-- **Farm.js's React compiler.** The [experimental compiler](/docs/renderers/react#aot-compiler)
+- **Farm.js's React compiler.** The [compiler](/docs/renderers/react#aot-compiler)
   in `@farm.js/react` prepares eligible components at build time so supported updates touch only
   the affected DOM bindings. Opt in with `react({ compiler: true })`; unsupported components
   keep React's normal rendering path.
