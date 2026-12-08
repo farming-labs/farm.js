@@ -82,7 +82,9 @@ or `.env.development.local` restarts the server too, so the config, its `env` pa
 code see the new values; a variable set in the shell still wins over the file. So does an edit to a
 local module a config file imports, such as `./src/lib/integrations.ts`, since the config keeps the
 values it read, and creating, editing, or deleting `instrumentation.ts` or a module it imports, so
-`register` runs again. Apps with
+`register` runs again. An edited `instrumentation.ts` that fails to build or import keeps the
+running server the same way; one whose `register` throws leaves no server until the next save.
+Apps with
 `serverComponents` restart the same way. With `farm dev --desktop` and `farm dev --mobile`, the
 server restarts behind the open window or app, which keeps its URL; with `--mobile`, Metro keeps
 serving native screens. A change to the `desktop` block, such as the window or name, closes the

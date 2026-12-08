@@ -349,6 +349,31 @@ describe("development server on a Farm config edit", () => {
     expect(infos).toContain("src/label.ts changed. Restarting the dev server...");
     expect(registered()).toHaveLength(2);
   }, 90_000);
+
+  it("keeps the running server for an instrumentation file that fails to load, then applies the fix", async () => {
+    const root = await createProject();
+    const errors: string[] = [];
+    vi.spyOn(logger, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+    const instrumentationFile = path.join(root, "src", "instrumentation.ts");
+    await fs.writeFile(instrumentationFile, "export function register() {}\n");
+    const { server, restarts, theme } = await start(root);
+
+    await fs.writeFile(instrumentationFile, "export function register( {\n");
+    server.watcher.emit("change", instrumentationFile);
+    await vi.waitFor(() => expect(errors).not.toHaveLength(0), { timeout: 30_000 });
+    expect(await theme()).toBe("dark");
+    expect(errors.join("\n")).toContain(
+      "src/instrumentation.ts changed, but the instrumentation file failed to load, so the dev server keeps running the previous one",
+    );
+    expect(restarts).toHaveLength(0);
+
+    await fs.writeFile(instrumentationFile, "export async function register() {}\n");
+    server.watcher.emit("change", instrumentationFile);
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("dark");
+  }, 90_000);
   it("moves to the port an edited config names when no port was passed", async () => {
     const root = await createProject();
     const [first, second] = [await getAvailablePort(), await getAvailablePort()];
