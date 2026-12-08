@@ -33,6 +33,7 @@ import {
   isToolParameterless,
   isToolReadOnly,
   parseToolCliArgs,
+  toTerminalText,
 } from "./schema-cli";
 import { runDeepSearch, searchCatalogLocally, type FarmMcpSearchKind } from "./search";
 import {
@@ -75,6 +76,7 @@ export {
   isToolDestructive,
   isToolReadOnly,
   parseToolCliArgs,
+  toTerminalText,
 } from "./schema-cli";
 export {
   findDeepSearchTool,
@@ -697,5 +699,5 @@ export function formatSearchMatches(result: SearchFarmMcpResult, json = false): 
     lines.push(`Live search (${result.deep.toolName}):`);
     lines.push(formatToolCallOutput(result.deep.response, false));
   }
-  return lines.join("\n");
+  return toTerminalText(lines.join("\n"));
 }

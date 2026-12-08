@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { readMcpResourceLive, type McpRequestOptions } from "./client";
-import { formatToolHelp } from "./schema-cli";
+import { formatToolHelp, toTerminalText } from "./schema-cli";
 import {
   FarmMcpError,
   type FarmMcpCatalogSnapshot,
@@ -453,7 +453,7 @@ export async function projectFarmMcpDirectory(
   await writeMountFile(
     mountDir,
     path.join(mountDir, "resources", "README.md"),
-    resourceLines.join("\n"),
+    toTerminalText(resourceLines.join("\n")),
   );
 
   // Materialize and SHA-256 verify all skills under skills/<name>/...
@@ -510,7 +510,7 @@ export async function projectFarmMcpDirectory(
         : ["- None"]),
       "",
     ];
-    await writeMountFile(mountDir, promptPath, lines.join("\n"));
+    await writeMountFile(mountDir, promptPath, toTerminalText(lines.join("\n")));
     projectedPrompts.push(prompt.name);
   }
 
@@ -534,7 +534,7 @@ export async function projectFarmMcpDirectory(
     "- `prompts/<name>.md` — prompt templates",
     "",
   ].join("\n");
-  await writeMountFile(mountDir, path.join(mountDir, "README.md"), readme);
+  await writeMountFile(mountDir, path.join(mountDir, "README.md"), toTerminalText(readme));
 
   const manifest: FarmMcpMountManifest = {
     schemaVersion: 1,

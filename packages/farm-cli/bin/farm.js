@@ -58,9 +58,11 @@ function parsePortOption(value) {
 
 // Expected platform failures (missing config or shell package) carry their own fix; skip the stack.
 function formatCommandError(error) {
-  return error?.name === "FarmDesktopError" ||
-    error?.name === "FarmMobileError" ||
-    error?.name === "FarmMcpError"
+  // An MCP error can quote the server's own text, so show its control characters as escapes.
+  if (error?.name === "FarmMcpError") {
+    return require("../dist/mcp.js").toTerminalText(error.message);
+  }
+  return error?.name === "FarmDesktopError" || error?.name === "FarmMobileError"
     ? error.message
     : error;
 }
@@ -1146,7 +1148,7 @@ mcpCommand
   .option("--json", "Print status as JSON")
   .action(async (options) => {
     try {
-      const { getFarmMcpStatus } = require("../dist/mcp.js");
+      const { getFarmMcpStatus, toTerminalText } = require("../dist/mcp.js");
       const status = await getFarmMcpStatus({
         profile: options.profile,
         checkStale: Boolean(options.checkStale),
@@ -1163,7 +1165,7 @@ mcpCommand
       const { profile } = status.current;
       console.log(`Active profile: ${profile.name}`);
       console.log(`Endpoint: ${profile.endpoint}`);
-      console.log(`Server: ${profile.serverName} v${profile.serverVersion}`);
+      console.log(toTerminalText(`Server: ${profile.serverName} v${profile.serverVersion}`));
       console.log(
         `Cached: ${status.current.toolsCount} tools, ${status.current.resourcesCount} resources, ${status.current.resourceTemplatesCount} templates, ${status.current.promptsCount} prompts, ${status.current.skillsCount} skills`,
       );
