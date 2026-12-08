@@ -22,3 +22,4 @@ implementation changes default behavior.
 | [0015: Report invalid doctor invocations as JSON](./0015-doctor-json-usage-errors.md)                    | Implemented in CLI                         |                                                            |
 | [0016: Compiling shared store fields in React](./0016-react-store-field-bindings.md)                     | Experimental prototype                     |                                                            |
 | [0017: Static pages for routes that read no request state](./0017-static-pages-by-default.md)            | Implemented (experimental, off by default) |                                                            |
+| [0018: One Web Request for `middleware().use()`](./0018-middleware-web-request.md)                       | Draft, open for discussion                 |                                                            |
