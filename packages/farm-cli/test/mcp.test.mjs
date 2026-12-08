@@ -86,6 +86,13 @@ function startMockMcpServer(config = {}) {
       },
     },
     {
+      name: "get_status",
+      title: "Get Status",
+      description: "Report server status; takes no arguments",
+      annotations: { readOnlyHint: true, destructiveHint: false },
+      inputSchema: { type: "object", properties: {} },
+    },
+    {
       name: "delete_item",
       title: "Delete Item",
       description: "Permanently delete an item",
@@ -256,6 +263,10 @@ function startMockMcpServer(config = {}) {
             });
             return;
           }
+          if (name === "get_status") {
+            sendRpc({ structuredContent: { result: { receivedArgs: args } } });
+            return;
+          }
           if (name === "delete_item") {
             statusCounter += 1;
             sendRpc({
@@ -409,7 +420,7 @@ test("farm mcp end-to-end: discovery, 0-RTT search/help, flags/stdin/guardrails,
   assert.equal(connectJson.discoveredVia, "ai-catalog");
   assert.equal(connectJson.profile.endpoint, srv.endpoint);
   assert.equal(connectJson.profile.bearerTokenEnv, "MY_TEST_MCP_TOKEN");
-  assert.equal(connectJson.counts.tools, 4);
+  assert.equal(connectJson.counts.tools, 5);
   assert.equal(connectJson.counts.resources, 1);
   assert.equal(connectJson.counts.resourceTemplates, 1);
   assert.equal(connectJson.counts.prompts, 1);
@@ -448,7 +459,7 @@ test("farm mcp end-to-end: discovery, 0-RTT search/help, flags/stdin/guardrails,
 
   const statusOut = await runCli(["status"]);
   assert.match(statusOut, /Active profile: farm-test-app/);
-  assert.match(statusOut, /4 tools/);
+  assert.match(statusOut, /5 tools/);
 
   assert.equal(
     srv.requests.length,
@@ -649,6 +660,110 @@ test("farm mcp end-to-end: discovery, 0-RTT search/help, flags/stdin/guardrails,
     (err) => err.code === "MCP_NATIVE_MOUNT_LINUX_ONLY",
   );
 });
+
+test(
+  "farm mcp call reads stdin only when the arguments carry no tool input",
+  { timeout: 60_000 },
+  async (t) => {
+    const srv = await startMockMcpServer();
+    const stateDir = mkdtempSync(path.join(tmpdir(), "farm-mcp-stdin-"));
+    t.after(async () => {
+      await srv.close();
+      rmSync(stateDir, { recursive: true, force: true });
+    });
+    const connected = await connectFarmMcp(srv.origin, { stateDir });
+    const env = { ...process.env, FARM_MCP_HOME: stateDir, FARM_TELEMETRY_DISABLED: "1" };
+
+    // Agent harnesses run commands with a stdin pipe that never closes. Without `input`, this
+    // keeps stdin open until the child exits, so a CLI that waits for EOF never finishes.
+    const run = (command, args, input) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(command, args, {
+          env,
+          stdio: ["pipe", "pipe", "pipe"],
+          signal: t.signal,
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (chunk) => {
+          stdout += chunk.toString("utf8");
+        });
+        child.stderr.on("data", (chunk) => {
+          stderr += chunk.toString("utf8");
+        });
+        child.on("error", reject);
+        child.on("close", (code) => {
+          child.stdin.destroy();
+          resolve({ code, stdout, stderr });
+        });
+        if (input !== undefined) child.stdin.end(input);
+      });
+    const call = async (args, input) => {
+      const result = await run(process.execPath, [bin, "mcp", "call", ...args], input);
+      assert.equal(result.code, 0, `farm mcp call ${args.join(" ")} failed: ${result.stderr}`);
+      return result.stdout;
+    };
+
+    // Tool input on the command line never waits for stdin.
+    assert.deepEqual(
+      JSON.parse(await call(["search_site", "--query", "streaming", "--limit", "1"])),
+      {
+        hits: [{ path: "/docs/mcp", title: "Match for streaming" }],
+      },
+    );
+    assert.deepEqual(JSON.parse(await call(["list_items", '{"filter":{"tag":"positional"}}'])), {
+      receivedFilter: { tag: "positional" },
+    });
+    assert.deepEqual(
+      JSON.parse(await call(["list_items", "--input", '{"filter":{"tag":"input"}}'])),
+      {
+        receivedFilter: { tag: "input" },
+      },
+    );
+    // A tool that declares no parameters sends {} without reading stdin.
+    assert.deepEqual(JSON.parse(await call(["get_status"])), { receivedArgs: {} });
+    assert.match(await call(["search_site", "--help"]), /search_site.*\[read-only\]/);
+
+    // Mounted tool shims run the same command.
+    const mountDir = path.join(stateDir, "mnt");
+    await projectFarmMcpDirectory({
+      mountDir,
+      profile: connected.profile,
+      catalog: connected.catalog,
+      farmBin: bin,
+    });
+    const shim = path.join(mountDir, "tools", "search_site");
+    const shimResult =
+      process.platform === "win32"
+        ? await run("cmd.exe", ["/c", `${shim}.cmd`, "--query", "shim"])
+        : await run(shim, ["--query", "shim"]);
+    assert.equal(shimResult.code, 0, shimResult.stderr);
+    assert.equal(JSON.parse(shimResult.stdout).hits[0].title, "Match for shim");
+
+    // With no tool input, piped JSON is the input.
+    assert.deepEqual(JSON.parse(await call(["list_items"], '{"filter":{"tag":"piped"}}')), {
+      receivedFilter: { tag: "piped" },
+    });
+    // Flags win over piped JSON, which is not read at all.
+    assert.deepEqual(
+      JSON.parse(await call(["list_items", "--filter.active", "false"], '{"filter":{"tag":"x"}}')),
+      { receivedFilter: { active: false } },
+    );
+    // `-` always reads stdin, and flags override its fields.
+    assert.deepEqual(
+      JSON.parse(
+        await call(["list_items", "-", "--filter.active", "false"], '{"filter":{"tag":"dash"}}'),
+      ),
+      { receivedFilter: { tag: "dash", active: false } },
+    );
+    assert.deepEqual(JSON.parse(await call(["get_status", "-"], '{"verbose":true}')), {
+      receivedArgs: { verbose: true },
+    });
+    const emptyDash = await run(process.execPath, [bin, "mcp", "call", "list_items", "-"], "");
+    assert.equal(emptyDash.code, 1);
+    assert.match(emptyDash.stderr, /`-` reads a JSON object from stdin, but stdin was empty/);
+  },
+);
 
 test("farm mcp mount rejects path traversal in tool or skill names", async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "farm-mcp-traversal-"));

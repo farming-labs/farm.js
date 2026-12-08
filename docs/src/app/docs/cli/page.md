@@ -378,6 +378,7 @@ farm mcp call open_ticket --help
 # Live tool invocation with generated flags, dot-paths, --input JSON, or piped stdin
 farm mcp call list_items --filter.tag urgent --no-filter.active
 echo '{"email":"ada@example.com","subject":"Order 123"}' | farm mcp call open_ticket
+echo '{"email":"ada@example.com"}' | farm mcp call open_ticket - --subject "Order 123"
 farm mcp call delete_item --id 42 --yes
 
 # Lazy resource reads with TTL caching (invalidated automatically after tool calls)
@@ -398,6 +399,7 @@ farm mcp mount http://localhost:3000 /mnt/app --virtiofs --dry-run
 ```
 
 - **Bearer tokens stay out of disk:** `--bearer-token-env <ENV_VAR>` stores only the environment variable name in `~/.farm/mcp/profiles.json` (or `FARM_MCP_HOME`), never the token value. `FARM_MCP_TOKEN` is read as a default fallback.
+- **Stdin only without arguments:** `farm mcp call` and mounted `tools/<name>` scripts read a JSON object from stdin only when you pass no tool flags, positional JSON, or `--input`, so a stdin pipe that stays open, as in agent shells, never blocks a call. A tool with no parameters sends `{}` without reading stdin, and `-` always reads it, with flags overriding its fields.
 - **Safety guardrails:** `--read-only` refuses any tool not marked `readOnlyHint: true`. Tools marked `destructiveHint: true` require `--yes` to execute.
 - **Catalog drift detection:** `farm mcp status --check-stale` compares the cached `X-Farm-MCP-Catalog-ETag` against the live server.
 - **SHA-256 skill integrity:** Reading or projecting `skill://` resources verifies `_meta.digest` and fails closed on mismatch.

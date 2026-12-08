@@ -101,6 +101,40 @@ export function isToolDestructive(tool: FarmMcpToolEntry): boolean {
   return tool.annotations?.destructiveHint === true;
 }
 
+const EMPTY_INPUT_SCHEMA_KEYWORDS = new Set([
+  "type",
+  "$schema",
+  "$id",
+  "$comment",
+  "$defs",
+  "definitions",
+  "title",
+  "description",
+  "default",
+  "examples",
+  "deprecated",
+  "readOnly",
+  "writeOnly",
+]);
+
+/**
+ * True when the input schema is a plain object schema that declares no parameters, so a call
+ * with no arguments sends `{}`. Matches mcpfs: a schema with any other keyword may need input.
+ */
+export function isToolParameterless(tool: FarmMcpToolEntry): boolean {
+  const schema = tool.inputSchema;
+  if (!schema || schema.type !== "object") return false;
+  return Object.entries(schema).every(([key, value]) => {
+    if (EMPTY_INPUT_SCHEMA_KEYWORDS.has(key)) return true;
+    if (key === "properties" || key === "patternProperties") {
+      return !!value && typeof value === "object" && Object.keys(value).length === 0;
+    }
+    if (key === "required") return Array.isArray(value) && value.length === 0;
+    if (key === "additionalProperties") return typeof value === "boolean";
+    return false;
+  });
+}
+
 export function formatToolSafetyBadge(tool: FarmMcpToolEntry): string {
   if (isToolReadOnly(tool)) return "read-only";
   if (isToolDestructive(tool)) return "destructive";
@@ -169,6 +203,7 @@ export function formatToolHelp(
   lines.push("");
   lines.push("CLI options:");
   lines.push("  --input <json>     Pass full JSON arguments object");
+  lines.push("  -                  Read the JSON arguments object from stdin");
   lines.push("  --json             Print raw MCP tool response as JSON");
   lines.push("  --read-only        Refuse to call non-read-only tools");
   lines.push("  --yes, -y          Confirm calling tools marked destructiveHint");
@@ -270,6 +305,10 @@ export interface ParsedToolCallArgs {
   profile?: string;
   bearerTokenEnv?: string;
   args: Record<string, unknown>;
+  /** True when argv carries tool input: a tool flag, a positional JSON object, or `--input`. */
+  hasToolInput: boolean;
+  /** True when argv includes `-`, which reads the JSON arguments object from stdin. */
+  stdin: boolean;
 }
 
 export function parseToolCliArgs(
@@ -287,6 +326,8 @@ export function parseToolCliArgs(
   let profile: string | undefined;
   let bearerTokenEnv: string | undefined;
   let baseInput: Record<string, unknown> = {};
+  let hasToolInput = false;
+  let stdin = false;
 
   if (options.stdinJson && options.stdinJson.trim()) {
     try {
@@ -314,6 +355,10 @@ export function parseToolCliArgs(
     }
     if (token === "--json") {
       json = true;
+      continue;
+    }
+    if (token === "-") {
+      stdin = true;
       continue;
     }
     if (token === "--read-only") {
@@ -358,6 +403,7 @@ export function parseToolCliArgs(
           `Invalid JSON for --input: ${(error as Error).message}`,
         );
       }
+      hasToolInput = true;
       continue;
     }
 
@@ -405,6 +451,7 @@ export function parseToolCliArgs(
         const parsed = JSON.parse(token);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
           baseInput = { ...baseInput, ...parsed };
+          hasToolInput = true;
           continue;
         }
       } catch {
@@ -430,5 +477,7 @@ export function parseToolCliArgs(
     profile,
     bearerTokenEnv,
     args: baseInput,
+    hasToolInput: hasToolInput || overrides.length > 0,
+    stdin,
   };
 }

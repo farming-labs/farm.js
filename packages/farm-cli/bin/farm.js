@@ -1069,8 +1069,8 @@ program
     }
   });
 
-async function readPipedStdin() {
-  if (process.stdin.isTTY) return undefined;
+async function readMcpCallStdin({ explicit }) {
+  if (process.stdin.isTTY && !explicit) return undefined;
   const chunks = [];
   for await (const chunk of process.stdin) {
     chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
@@ -1248,15 +1248,13 @@ mcpCommand
       if (options.input !== undefined) {
         forwarded.unshift("--input", options.input);
       }
-      const wantsHelp = forwarded.includes("--help") || forwarded.includes("-h");
-      const stdinJson = wantsHelp ? undefined : await readPipedStdin();
       const result = await callFarmMcpTool(tool, forwarded, {
         profile: options.profile,
         readOnly: Boolean(options.readOnly),
         yes: Boolean(options.yes),
         json: Boolean(options.json),
         bearerTokenEnv: options.bearerTokenEnv,
-        stdinJson,
+        readStdin: readMcpCallStdin,
       });
       if (result.mode === "help") {
         console.log(result.helpText);
