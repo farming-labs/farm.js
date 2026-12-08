@@ -42,10 +42,7 @@ export default defineConfig({
     {
       matcher: ["/api/:path*"],
       handler(ctx, next) {
-        // A Node request in development, a Web Request in production.
-        const headers = ctx.request.headers;
-        const value = typeof headers.get === "function" ? headers.get("x-middleware") : headers["x-middleware"];
-        if (value !== "ok") {
+        if (ctx.request.headers.get("x-middleware") !== "ok") {
           return new Response("blocked by middleware", { status: 401 });
         }
         return next();

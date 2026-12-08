@@ -15,6 +15,7 @@ import type {
   MiddlewareResult,
 } from "./types";
 import { getFarmMiddlewareClientAddress } from "./client-address";
+import { getFarmMiddlewareRequestOrigin } from "./request-body";
 import { matchesMiddlewarePredicate } from "./matcher";
 
 const DEFAULT_MEMORY_RATE_LIMIT_ENTRIES = 100_000;
@@ -180,8 +181,9 @@ const countedRateLimitKeys = new WeakMap<object, Map<string, RateLimitIncrementR
 
 /** The buckets this request already counted, keyed by its request object. */
 function getCountedRateLimitKeys(ctx: MiddlewareContext): Map<string, RateLimitIncrementResult> {
-  const owner = ctx.request as unknown;
-  if (!owner || typeof owner !== "object") return new Map();
+  const request = ctx.request as unknown;
+  if (!request || typeof request !== "object") return new Map();
+  const owner = getFarmMiddlewareRequestOrigin(request);
   let counted = countedRateLimitKeys.get(owner);
   if (!counted) {
     counted = new Map();

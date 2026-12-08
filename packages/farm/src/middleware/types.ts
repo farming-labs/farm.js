@@ -4,7 +4,7 @@
  * Type definitions for the middleware system
  */
 
-import type { IncomingMessage, ServerResponse } from "http";
+import type { ServerResponse } from "http";
 import type { ViteDevServer } from "vite";
 
 /**
@@ -191,11 +191,21 @@ export type FarmMiddlewareConfig =
   | MiddlewareConfigEntry[];
 
 /**
+ * The request middleware reads: a Web `Request` in development and production, with the caller's
+ * address as `socket.remoteAddress` when the runtime knows it.
+ */
+export type FarmMiddlewareRequest = Request & { socket: { remoteAddress?: string } };
+
+/**
  * Middleware context - the main object passed to middleware functions
  */
 export interface MiddlewareContext {
   // Core request/response
-  request: IncomingMessage;
+  /**
+   * The request as a Web `Request`. Reading its body leaves the body for later middleware and the
+   * route.
+   */
+  request: FarmMiddlewareRequest;
   response: ServerResponse;
   url: URL;
   /** Request pathname as received: still percent-encoded and carrying basePath/locale. */

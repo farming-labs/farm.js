@@ -21,6 +21,7 @@ import { createContext } from "./context";
 import { normalizeMiddlewareModule } from "./module";
 import { logger } from "../utils";
 import { sendWebResponse } from "../server/response";
+import { runMiddlewareHandler } from "./request-body";
 import { emitFarmEvent } from "../observability";
 import {
   getFarmRedirectError,
@@ -371,7 +372,7 @@ export class MiddlewareManager {
         const executeNext = async (): Promise<MiddlewareResult> => {
           if (handlerIndex < mw.handlers.length) {
             const handler = mw.handlers[handlerIndex++];
-            const result = await handler(ctx, executeNext);
+            const result = await runMiddlewareHandler(handler, ctx, executeNext);
             if (isMiddlewareResponse(result)) {
               returnedResponse = result;
               return result;
