@@ -4498,158 +4498,59 @@ export function farmPlugin(
             return;
           }
 
-          // Handle API routes first
-          const matchedApiRoute = apiRouteManager.matchRoute(requestPathname);
-          const hasMatchedApiRoute = Boolean(matchedApiRoute);
-          if (hasMatchedApiRoute || isFarmAPIPathname(requestPathname, apiServerBasePath)) {
-            const startTime = Date.now();
-            const method = req.method || "GET";
-            const urlPath = req.url || "/";
-            const pathname = resolveFarmRequestURL(req as FarmRequest, {
-              trustProxy: currentServerConfig.trustProxy,
-            }).pathname;
-
-            try {
-              if (pm) {
-                await pm.runHookParallelFiltered(
-                  "beforeRequest",
-                  (plugin) => !isFarmConfigRoutePlugin(plugin),
-                  req,
-                  res,
-                );
+          // The route handler's Request, read from the (possibly rewritten) Node request. The
+          // body is kept per request, so middleware that reads it still can.
+          const createAPIRequest = async () => {
+            const headers = new Headers();
+            for (const [key, value] of Object.entries(req.headers)) {
+              if (value) {
+                headers.set(key, Array.isArray(value) ? value.join(", ") : value);
               }
-
-              if (res.writableEnded) {
-                const duration = Date.now() - startTime;
-                logResponse(method, urlPath, res.statusCode || 200, duration, "API");
-                return;
-              }
-            } catch (error) {
-              await emitPluginError("before-request", error, {
-                urlPath,
-                method,
-              });
-              logger.error(`Request hook error: ${error}`);
-              res.statusCode = 500;
-              res.setHeader("Content-Type", "application/json");
-              res.end(FARM_INTERNAL_SERVER_ERROR_BODY);
-              return;
             }
-
-            // The route handler's Request, read from the (possibly rewritten) Node request. The
-            // body is kept per request, so middleware that reads it still can.
-            const createAPIRequest = async () => {
-              const headers = new Headers();
-              for (const [key, value] of Object.entries(req.headers)) {
-                if (value) {
-                  headers.set(key, Array.isArray(value) ? value.join(", ") : value);
-                }
-              }
-              let body: Buffer | undefined;
-              if (req.method !== "GET" && req.method !== "HEAD") {
-                body = await readNodeRequestBody(req as any, currentServerConfig.bodySizeLimit);
-              }
-              // Like production, the handler can see the client go away. Under
-              // server.trustProxy it reads the public URL, as pages and middleware do.
-              return new Request(
-                resolveFarmRequestURL(req as FarmRequest, {
-                  trustProxy: currentServerConfig.trustProxy,
-                }),
-                {
-                  method: req.method,
-                  headers,
-                  body: toRequestBody(body),
-                  signal: createFarmNodeRequestAbortSignal(req, res),
-                },
-              );
-            };
-            const isDocsAPIRequest = Boolean(
-              farmDocsAPIHandler && farmDocsDevRuntime?.isFarmDocsAPIRequest(pathname),
+            let body: Buffer | undefined;
+            if (req.method !== "GET" && req.method !== "HEAD") {
+              body = await readNodeRequestBody(req as any, currentServerConfig.bodySizeLimit);
+            }
+            // Like production, the handler can see the client go away. Under
+            // server.trustProxy it reads the public URL, as pages and middleware do.
+            return new Request(
+              resolveFarmRequestURL(req as FarmRequest, {
+                trustProxy: currentServerConfig.trustProxy,
+              }),
+              {
+                method: req.method,
+                headers,
+                body: toRequestBody(body),
+                signal: createFarmNodeRequestAbortSignal(req, res),
+              },
             );
-            const docsRuntimeOptions = (): FarmPluginRuntimeRequestOptions => ({
-              kind: "docs",
-              route: setFarmRouteLabel(
-                { pathname, pattern: urlPath },
-                resolveFarmDocsRouteLabel(pathname, {
-                  path: farmConfig.docs?.entry || "/docs",
-                  roots: farmConfig.docs?.roots?.map((root) => root.entry),
-                }),
-              ),
-            });
+          };
 
-            // runtime.before runs before app middleware, as it does for pages and in
-            // production, where middleware runs inside the runtime request. The session
-            // describes the requested route, as production computes it from the incoming
-            // request; middleware and the route handler then run inside it.
-            let runtimeSession: FarmPluginRuntimeSession | undefined;
-            let sessionRequestUrl: string | undefined;
-            if (pm && opensFarmDevRuntimeSession(pm)) {
-              try {
-                runtimeSession = await pm.beginRuntimeRequest(
-                  await createAPIRequest(),
-                  !hasMatchedApiRoute && isDocsAPIRequest
-                    ? docsRuntimeOptions()
-                    : {
-                        kind: "api",
-                        route: matchedApiRoute
-                          ? { pathname, pattern: matchedApiRoute.route.path }
-                          : { pathname },
-                      },
-                );
-                if (runtimeSession.response) {
-                  const response = await pm.endRuntimeRequest(
-                    runtimeSession,
-                    runtimeSession.response,
-                  );
-                  logResponse(method, urlPath, response.status, Date.now() - startTime, "API");
-                  await sendWebResponse(res, response);
-                  return;
-                }
-              } catch (error) {
-                const bodyErrorResponse = createFarmRequestBodyErrorResponse(error);
-                if (bodyErrorResponse) {
-                  logResponse(
-                    method,
-                    urlPath,
-                    bodyErrorResponse.status,
-                    Date.now() - startTime,
-                    "API",
-                  );
-                  await sendWebResponse(res, bodyErrorResponse);
-                  return;
-                }
-                // The runtime already reported a hook failure to runtime.error and onError.
-                logger.error(`API route error: ${error}`);
-                sendFarmDevRuntimeHookError(res, true);
-                return;
-              }
-              pm.copyRequestContext(runtimeSession.request, req);
-              applyWebRequestToNodeRequest(runtimeSession.request, req);
-              sessionRequestUrl = req.url;
-            }
-
-            // App middleware guards API routes, including plugin routes, as the
-            // production entry does before it dispatches them. runtime.after sees a response
-            // middleware answers with, as in production.
-            try {
-              if (
-                await runAppMiddlewareInRuntimeSession(runtimeSession, (status) =>
-                  logResponse(method, urlPath, status, Date.now() - startTime, "API"),
-                )
-              ) {
-                return;
-              }
-            } catch (error) {
-              if (res.headersSent) {
-                if (runtimeSession) await pm!.failRuntimeRequest(runtimeSession, error);
-                throw error;
-              }
-              logger.error(`Middleware error: ${error}`);
-              const status = await sendMiddlewareErrorJSON(runtimeSession, error);
-              logResponse(method, urlPath, status, Date.now() - startTime, "API");
-              return;
-            }
-
+          // Answers a request with the API route its URL names once app middleware ran: the API
+          // branch below, and a page request a middleware ctx.rewrite() sent to an API route, as the
+          // production entry routes the rewritten request. `pathname` is the one the request was
+          // routed on before middleware. The runtime session, when there is one, ends here.
+          const dispatchAPIRequest = async ({
+            method,
+            urlPath,
+            pathname,
+            startTime,
+            matchedApiRoute,
+            runtimeSession,
+            sessionRequestUrl,
+            docsRuntimeOptions,
+          }: {
+            method: string;
+            urlPath: string;
+            pathname: string;
+            startTime: number;
+            matchedApiRoute?: ReturnType<APIRouteManager["matchRoute"]>;
+            runtimeSession?: FarmPluginRuntimeSession;
+            /** The URL of the session's Request, which the handler gets while the URL is unchanged. */
+            sessionRequestUrl?: string;
+            /** Set for a request to the docs API. */
+            docsRuntimeOptions?: () => FarmPluginRuntimeRequestOptions;
+          }): Promise<void> => {
             // The handler gets the session's Request, as in production, unless middleware
             // rewrote the URL or a runtime.before hook read the body.
             const createHandlerRequest = async () => {
@@ -4803,7 +4704,7 @@ export function farmPlugin(
               }
             }
 
-            if (farmDocsAPIHandler && isDocsAPIRequest) {
+            if (farmDocsAPIHandler && docsRuntimeOptions) {
               try {
                 const request = await createHandlerRequest();
 
@@ -4878,6 +4779,143 @@ export function farmPlugin(
               logger.error(`API route error: ${error}`);
               sendFarmDevRuntimeHookError(res, true);
             }
+          };
+
+          // Handle API routes first
+          const matchedApiRoute = apiRouteManager.matchRoute(requestPathname);
+          const hasMatchedApiRoute = Boolean(matchedApiRoute);
+          if (hasMatchedApiRoute || isFarmAPIPathname(requestPathname, apiServerBasePath)) {
+            const startTime = Date.now();
+            const method = req.method || "GET";
+            const urlPath = req.url || "/";
+            const pathname = resolveFarmRequestURL(req as FarmRequest, {
+              trustProxy: currentServerConfig.trustProxy,
+            }).pathname;
+
+            try {
+              if (pm) {
+                await pm.runHookParallelFiltered(
+                  "beforeRequest",
+                  (plugin) => !isFarmConfigRoutePlugin(plugin),
+                  req,
+                  res,
+                );
+              }
+
+              if (res.writableEnded) {
+                const duration = Date.now() - startTime;
+                logResponse(method, urlPath, res.statusCode || 200, duration, "API");
+                return;
+              }
+            } catch (error) {
+              await emitPluginError("before-request", error, {
+                urlPath,
+                method,
+              });
+              logger.error(`Request hook error: ${error}`);
+              res.statusCode = 500;
+              res.setHeader("Content-Type", "application/json");
+              res.end(FARM_INTERNAL_SERVER_ERROR_BODY);
+              return;
+            }
+
+            const isDocsAPIRequest = Boolean(
+              farmDocsAPIHandler && farmDocsDevRuntime?.isFarmDocsAPIRequest(pathname),
+            );
+            const docsRuntimeOptions = (): FarmPluginRuntimeRequestOptions => ({
+              kind: "docs",
+              route: setFarmRouteLabel(
+                { pathname, pattern: urlPath },
+                resolveFarmDocsRouteLabel(pathname, {
+                  path: farmConfig.docs?.entry || "/docs",
+                  roots: farmConfig.docs?.roots?.map((root) => root.entry),
+                }),
+              ),
+            });
+
+            // runtime.before runs before app middleware, as it does for pages and in
+            // production, where middleware runs inside the runtime request. The session
+            // describes the requested route, as production computes it from the incoming
+            // request; middleware and the route handler then run inside it.
+            let runtimeSession: FarmPluginRuntimeSession | undefined;
+            let sessionRequestUrl: string | undefined;
+            if (pm && opensFarmDevRuntimeSession(pm)) {
+              try {
+                runtimeSession = await pm.beginRuntimeRequest(
+                  await createAPIRequest(),
+                  !hasMatchedApiRoute && isDocsAPIRequest
+                    ? docsRuntimeOptions()
+                    : {
+                        kind: "api",
+                        route: matchedApiRoute
+                          ? { pathname, pattern: matchedApiRoute.route.path }
+                          : { pathname },
+                      },
+                );
+                if (runtimeSession.response) {
+                  const response = await pm.endRuntimeRequest(
+                    runtimeSession,
+                    runtimeSession.response,
+                  );
+                  logResponse(method, urlPath, response.status, Date.now() - startTime, "API");
+                  await sendWebResponse(res, response);
+                  return;
+                }
+              } catch (error) {
+                const bodyErrorResponse = createFarmRequestBodyErrorResponse(error);
+                if (bodyErrorResponse) {
+                  logResponse(
+                    method,
+                    urlPath,
+                    bodyErrorResponse.status,
+                    Date.now() - startTime,
+                    "API",
+                  );
+                  await sendWebResponse(res, bodyErrorResponse);
+                  return;
+                }
+                // The runtime already reported a hook failure to runtime.error and onError.
+                logger.error(`API route error: ${error}`);
+                sendFarmDevRuntimeHookError(res, true);
+                return;
+              }
+              pm.copyRequestContext(runtimeSession.request, req);
+              applyWebRequestToNodeRequest(runtimeSession.request, req);
+              sessionRequestUrl = req.url;
+            }
+
+            // App middleware guards API routes, including plugin routes, as the
+            // production entry does before it dispatches them. runtime.after sees a response
+            // middleware answers with, as in production.
+            try {
+              if (
+                await runAppMiddlewareInRuntimeSession(runtimeSession, (status) =>
+                  logResponse(method, urlPath, status, Date.now() - startTime, "API"),
+                )
+              ) {
+                return;
+              }
+            } catch (error) {
+              if (res.headersSent) {
+                if (runtimeSession) await pm!.failRuntimeRequest(runtimeSession, error);
+                throw error;
+              }
+              logger.error(`Middleware error: ${error}`);
+              const status = await sendMiddlewareErrorJSON(runtimeSession, error);
+              logResponse(method, urlPath, status, Date.now() - startTime, "API");
+              return;
+            }
+
+            await dispatchAPIRequest({
+              method,
+              urlPath,
+              pathname,
+              startTime,
+              matchedApiRoute,
+              runtimeSession,
+              sessionRequestUrl,
+              docsRuntimeOptions: isDocsAPIRequest ? docsRuntimeOptions : undefined,
+            });
             return;
           }
 
@@ -5559,6 +5597,21 @@ export function farmPlugin(
                 const duration = Date.now() - startTime;
                 logResponse(method, urlPath, res.statusCode || 200, duration, "PAGE");
               }
+              return;
+            }
+
+            // A middleware ctx.rewrite() to an API route is answered by that route, inside this
+            // request's runtime session, as the production entry routes the rewritten request.
+            const routedPathname = resolveFarmRequestURL(req as FarmRequest, {
+              trustProxy: currentServerConfig.trustProxy,
+            }).pathname;
+            if (
+              routedPathname !== pathname &&
+              (apiRouteManager.matchRoute(routedPathname) ||
+                isFarmAPIPathname(routedPathname, apiServerBasePath))
+            ) {
+              responseInterceptor?.release();
+              await dispatchAPIRequest({ method, urlPath, pathname, startTime, runtimeSession });
               return;
             }
 
