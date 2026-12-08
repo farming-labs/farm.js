@@ -26,7 +26,8 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
       });
       if (fastHit) {
         console.log(
-          `[info] ⚡ Build cache hit — inputs and outputs unchanged (preset: ${fastHit.preset})`,
+          `[info] ⚡ Reused the previous build: nothing it read has changed (preset: ${fastHit.preset}). ` +
+            "Set FARM_BUILD_CACHE=0 to build anyway.",
         );
         console.log(`[success] ✅ Build completed successfully! (preset: ${fastHit.preset})`);
         console.log(`[info] 📁 Output directory: ${fastHit.deployOutputDir}`);

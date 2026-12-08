@@ -1,56 +1,39 @@
 // @vitest-environment node
 
 import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  beginFarmBuildCache,
   checkFarmBuildCacheHit,
   checkFarmCliBuildCacheHit,
+  endFarmBuildCache,
   finalizeFarmCliBuildCache,
   isFarmBuildCacheEligible,
+  isFarmBuildCacheEnabled,
   resolveFarmBuildCacheFile,
   writeFarmBuildCacheManifest,
   type FarmBuildCacheContext,
 } from "../build/build-cache";
-import { resolveConfig } from "../config";
+import { recordFarmBuildOutputDir, type FarmBuildRecord } from "../build/build-record";
+import { loadConfig, resolveConfig } from "../config";
+import { writeFileIfChanged } from "../write-file-if-changed";
 
 const createdDirs: string[] = [];
 
-async function makeTempProject(
-  farmConfigSource = 'export default { srcDir: "src", telemetry: false };\n',
-): Promise<{
-  root: string;
-  context: FarmBuildCacheContext;
-  pageFile: string;
-  outputFile: string;
-}> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-build-cache-test-"));
-  createdDirs.push(root);
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  createdDirs.push(dir);
+  return dir;
+}
 
-  const pageFile = path.join(root, "src", "app", "page.tsx");
-  const deployOutputDir = path.join(root, ".farm", ".output");
-  const outputFile = path.join(deployOutputDir, "server", "index.mjs");
-
-  await fs.mkdir(path.dirname(pageFile), { recursive: true });
-  await fs.mkdir(path.dirname(outputFile), { recursive: true });
-  await fs.writeFile(path.join(root, "package.json"), '{"name":"demo","type":"module"}\n', "utf8");
-  await fs.writeFile(path.join(root, "farm.config.ts"), farmConfigSource, "utf8");
-  await fs.writeFile(pageFile, "export default function Page() { return 'hello-A'; }\n", "utf8");
-  await fs.writeFile(outputFile, "export default () => 'ok';\n", "utf8");
-
-  const config = await resolveConfig(
-    {
-      root,
-      srcDir: "src",
-      telemetry: false,
-      images: { provider: "none" },
-      deploy: { target: "node-server" },
-    },
-    "production",
-  );
-
-  const context: FarmBuildCacheContext = {
+async function contextFor(root: string): Promise<FarmBuildCacheContext> {
+  // Loaded from its file, as `farm build` does, so the cache knows the modules it imports.
+  const userConfig = await loadConfig(root, undefined, "production");
+  const config = await resolveConfig({ ...userConfig, root }, "production");
+  return {
     config,
     universal: true,
     targets: {
@@ -60,18 +43,66 @@ async function makeTempProject(
       distDir: ".farm",
       deployTarget: "node-server",
       outputDir: ".farm/.output",
-      deployOutputDir,
+      deployOutputDir: path.join(root, ".farm", ".output"),
     },
   };
+}
 
-  return { root, context, pageFile, outputFile };
+async function makeTempProject(
+  farmConfigSource = 'export default { srcDir: "src", telemetry: false, images: { provider: "none" }, deploy: { target: "node-server" } };\n',
+): Promise<{
+  root: string;
+  context: FarmBuildCacheContext;
+  pageFile: string;
+  outputFile: string;
+}> {
+  const root = await makeTempDir("farm-build-cache-test-");
+  const pageFile = path.join(root, "src", "app", "page.tsx");
+  const outputFile = path.join(root, ".farm", ".output", "server", "index.mjs");
+
+  await fs.mkdir(path.dirname(pageFile), { recursive: true });
+  await fs.mkdir(path.dirname(outputFile), { recursive: true });
+  await fs.writeFile(path.join(root, "package.json"), '{"name":"demo","type":"module"}\n', "utf8");
+  await fs.writeFile(path.join(root, "farm.config.ts"), farmConfigSource, "utf8");
+  await fs.writeFile(pageFile, "export default function Page() { return 'hello-A'; }\n", "utf8");
+  await fs.writeFile(outputFile, "export default () => 'ok';\n", "utf8");
+
+  return { root, context: await contextFor(root), pageFile, outputFile };
+}
+
+/**
+ * Records a build the way `build()` does: the session starts before the bundles run (`during`)
+ * and the manifest is written after them.
+ */
+async function recordBuild(
+  context: FarmBuildCacheContext,
+  during?: (record: FarmBuildRecord) => unknown,
+): Promise<void> {
+  const session = beginFarmBuildCache(context);
+  expect(session).toBeDefined();
+  try {
+    await during?.(session!.record);
+    await writeFarmBuildCacheManifest(context, session);
+  } finally {
+    endFarmBuildCache(session);
+  }
+}
+
+/**
+ * Starts the next recorded build a minute from now, so files the test just wrote are not "edited
+ * while the build read them". A file's ctime cannot be set back.
+ */
+function startBuildsLater() {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + 60_000);
 }
 
 beforeEach(() => {
-  process.env.FARM_BUILD_CACHE = "1";
+  delete process.env.FARM_BUILD_CACHE;
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   delete process.env.FARM_BUILD_CACHE;
   delete process.env.FARM_TEST_CACHE_VAR;
   while (createdDirs.length > 0) {
@@ -85,7 +116,7 @@ describe("whole-build disk cache", () => {
     const { root, context, pageFile, outputFile } = await makeTempProject();
 
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
-    await writeFarmBuildCacheManifest(context);
+    await recordBuild(context);
     expect(await checkFarmBuildCacheHit(context)).toBe(true);
 
     // Same-size edit preserving mtime/atime must still invalidate via recent-mtime SHA-256.
@@ -95,37 +126,278 @@ describe("whole-build disk cache", () => {
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
 
     // Re-snapshot after edit, then verify adding a new file under src/ invalidates.
-    await writeFarmBuildCacheManifest(context);
+    await recordBuild(context);
     expect(await checkFarmBuildCacheHit(context)).toBe(true);
     const addedFile = path.join(root, "src", "app", "extra.tsx");
     await fs.writeFile(addedFile, "export const x = 1;\n", "utf8");
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
 
     // Re-snapshot, then verify deleting an output file invalidates.
-    await writeFarmBuildCacheManifest(context);
+    await recordBuild(context);
     expect(await checkFarmBuildCacheHit(context)).toBe(true);
     await fs.rm(outputFile);
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
 
-    // Restore output, re-snapshot, then verify the cache only hits when FARM_BUILD_CACHE=1.
+    // Restore output, re-snapshot, then verify FARM_BUILD_CACHE=0 always builds.
     await fs.writeFile(outputFile, "export default () => 'ok';\n", "utf8");
-    await writeFarmBuildCacheManifest(context);
+    await recordBuild(context);
     expect(await checkFarmBuildCacheHit(context)).toBe(true);
     process.env.FARM_BUILD_CACHE = "0";
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
     delete process.env.FARM_BUILD_CACHE;
-    expect(await checkFarmBuildCacheHit(context)).toBe(false);
-    process.env.FARM_BUILD_CACHE = "1";
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
 
     // Verify environment variable changes invalidate.
     process.env.FARM_TEST_CACHE_VAR = "v1";
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
   });
 
+  it("reuses a build that prerendered pages only with FARM_BUILD_CACHE=1", async () => {
+    const { root, context } = await makeTempProject();
+    const startManifest = path.join(root, ".farm", "start.json");
+    await fs.writeFile(startManifest, '{"preset":"node-server"}\n', "utf8");
+
+    await recordBuild(context, (record) => {
+      record.prerendered = true;
+    });
+    await finalizeFarmCliBuildCache(root, ".farm");
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+    expect(checkFarmCliBuildCacheHit(root)).toBeNull();
+
+    process.env.FARM_BUILD_CACHE = "1";
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+    expect(checkFarmCliBuildCacheHit(root)).not.toBeNull();
+  });
+
+  it("rejects a FARM_BUILD_CACHE value other than 0 or 1", () => {
+    process.env.FARM_BUILD_CACHE = "true";
+    expect(() => isFarmBuildCacheEnabled()).toThrow(
+      'FARM_BUILD_CACHE must be "0" to always build or "1" to also reuse builds that prerender pages; got "true".',
+    );
+  });
+
+  it("misses when a file outside src/ changes", async () => {
+    const { root, context } = await makeTempProject();
+    const libFile = path.join(root, "lib", "msg.ts");
+    await fs.mkdir(path.dirname(libFile), { recursive: true });
+    await fs.writeFile(libFile, 'export const msg = "one";\n', "utf8");
+
+    await recordBuild(context);
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+    await fs.writeFile(libFile, 'export const msg = "two";\n', "utf8");
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
+  it("records no manifest when an input changes while the build runs", async () => {
+    const { root, context, pageFile } = await makeTempProject();
+
+    await recordBuild(context, async () => {
+      await fs.writeFile(pageFile, "export default function Page() { return 'edited'; }\n");
+    });
+    expect(existsSync(resolveFarmBuildCacheFile(root))).toBe(false);
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
+  it("records no manifest for builds that overlapped in one process", async () => {
+    const first = await makeTempProject();
+    const second = await makeTempProject();
+
+    // Their bundles cannot say which build they belong to.
+    await recordBuild(first.context, () => recordBuild(second.context));
+    expect(existsSync(resolveFarmBuildCacheFile(first.root))).toBe(false);
+    expect(existsSync(resolveFarmBuildCacheFile(second.root))).toBe(false);
+
+    await recordBuild(first.context);
+    expect(await checkFarmBuildCacheHit(first.context)).toBe(true);
+  });
+
+  it("records a manifest when the build only rewrites its own generated files", async () => {
+    const { root, context } = await makeTempProject();
+    const declarations = path.join(root, "src", "farm.d.ts");
+    await fs.writeFile(declarations, "// routes: /\n", "utf8");
+
+    await recordBuild(context, () => {
+      writeFileIfChanged(declarations, "// routes: /, /about\n");
+    });
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+  });
+
+  it("stamps modules the bundles loaded from a workspace package outside the app", async () => {
+    const { context } = await makeTempProject();
+    // A package hoisted to the workspace root, or reached through another package's link.
+    const packageRoot = await makeTempDir("farm-hoisted-pkg-");
+    const moduleFile = path.join(packageRoot, "src", "index.ts");
+    await fs.mkdir(path.dirname(moduleFile), { recursive: true });
+    await fs.writeFile(path.join(packageRoot, "package.json"), '{"name":"@demo/ui"}\n', "utf8");
+    await fs.writeFile(moduleFile, "export const label = 'one';\n", "utf8");
+
+    startBuildsLater();
+    const record = () => recordBuild(context, (build) => build.modules.add(moduleFile));
+    await record();
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+    await fs.writeFile(moduleFile, "export const label = 'two';\n", "utf8");
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+
+    startBuildsLater();
+    await record();
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+    // A file added beside it, which an import glob may match.
+    await fs.writeFile(path.join(packageRoot, "src", "extra.ts"), "export {};\n", "utf8");
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+
+    startBuildsLater();
+    await record();
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+    // The package's exports decide how its modules resolve.
+    await fs.writeFile(
+      path.join(packageRoot, "package.json"),
+      '{"name":"@demo/ui","type":"module"}\n',
+      "utf8",
+    );
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
+  it("stamps files the bundles loaded from node_modules", async () => {
+    const { root, context } = await makeTempProject();
+    const dependencyFile = path.join(root, "node_modules", "dep", "index.js");
+    await fs.mkdir(path.dirname(dependencyFile), { recursive: true });
+    await fs.writeFile(dependencyFile, "export const dep = 1;\n", "utf8");
+
+    startBuildsLater();
+    await recordBuild(context, (build) => build.modules.add(dependencyFile));
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+    // A patched dependency.
+    await fs.writeFile(dependencyFile, "export const dep = 2;\n", "utf8");
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
+  it("records no manifest when a module outside the app changed right before the build read it", async () => {
+    const { root, context } = await makeTempProject();
+    const outside = await makeTempDir("farm-outside-module-");
+    const moduleFile = path.join(outside, "msg.ts");
+    await fs.writeFile(moduleFile, "export const msg = 1;\n", "utf8");
+
+    await recordBuild(context, (build) => build.modules.add(moduleFile));
+    expect(existsSync(resolveFarmBuildCacheFile(root))).toBe(false);
+  });
+
+  it("follows tsconfig extends outside the app", async () => {
+    const workspace = await makeTempDir("farm-tsconfig-workspace-");
+    const baseConfig = path.join(workspace, "tsconfig.base.json");
+    await fs.writeFile(
+      baseConfig,
+      '{\n  // Shared settings.\n  "compilerOptions": { "paths": { "@/*": ["./src/*"] }, },\n}\n',
+      "utf8",
+    );
+    const { root } = await makeTempProject();
+    await fs.writeFile(
+      path.join(root, "tsconfig.json"),
+      JSON.stringify({ extends: path.relative(root, baseConfig) }),
+      "utf8",
+    );
+    const context = await contextFor(root);
+
+    await recordBuild(context);
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+    await fs.writeFile(
+      baseConfig,
+      '{ "compilerOptions": { "paths": { "@/*": ["./app/*"] } } }\n',
+      "utf8",
+    );
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+
+    // An `extends` the cache cannot resolve leaves nothing to vouch for.
+    await fs.rm(resolveFarmBuildCacheFile(root));
+    await fs.writeFile(path.join(root, "tsconfig.json"), '{ "extends": "./missing.json" }\n');
+    await recordBuild(context);
+    expect(existsSync(resolveFarmBuildCacheFile(root))).toBe(false);
+  });
+
+  it("misses when any config field changes, not only a known set", async () => {
+    const { context } = await makeTempProject();
+
+    await recordBuild(context);
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+    expect(
+      await checkFarmBuildCacheHit({
+        ...context,
+        config: {
+          ...context.config,
+          cron: { ...context.config.cron, jobs: [{ path: "/api/tick", schedule: "* * * * *" }] },
+        } as typeof context.config,
+      }),
+    ).toBe(false);
+  });
+
+  it("misses when a module farm.config imports changes", async () => {
+    const shared = await makeTempDir("farm-shared-config-");
+    const siteFile = path.join(shared, "site.ts");
+    await fs.writeFile(siteFile, 'export const label = "one";\n', "utf8");
+    const { root } = await makeTempProject();
+    await fs.writeFile(
+      path.join(root, "farm.config.ts"),
+      `import { label } from ${JSON.stringify(
+        path
+          .relative(root, siteFile)
+          .split(path.sep)
+          .join("/")
+          .replace(/^(?!\.)/, "./"),
+      )};\n` +
+        'export default { srcDir: "src", telemetry: false, images: { provider: "none" }, context: () => ({ label }) };\n',
+      "utf8",
+    );
+    const context = await contextFor(root);
+
+    await recordBuild(context);
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+    // `context` closes over the import, so its source does not change.
+    await fs.writeFile(siteFile, 'export const label = "two";\n', "utf8");
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
+  it("records no manifest for a config it cannot describe", async () => {
+    const { root, context } = await makeTempProject();
+
+    // Loaded in another process: the modules it imports are unknown here.
+    const passedAsObject = {
+      ...context,
+      targets: { ...context.targets, root: await makeTempDir("farm-unloaded-config-") },
+    };
+    await fs.writeFile(
+      path.join(passedAsObject.targets.root, "farm.config.ts"),
+      "export default {};\n",
+    );
+    await recordBuild(passedAsObject);
+    expect(existsSync(resolveFarmBuildCacheFile(passedAsObject.targets.root))).toBe(false);
+
+    class Driver {}
+    await recordBuild({
+      ...context,
+      config: { ...context.config, storage: { driver: new Driver() } } as typeof context.config,
+    });
+    expect(existsSync(resolveFarmBuildCacheFile(root))).toBe(false);
+  });
+
+  it("stamps every output directory the build wrote, including one outside .farm", async () => {
+    const { root, context } = await makeTempProject();
+    // Netlify publishes `dist/`.
+    const publishFile = path.join(root, "dist", "index.html");
+    await fs.mkdir(path.dirname(publishFile), { recursive: true });
+    await fs.writeFile(publishFile, "<h1>old</h1>\n", "utf8");
+
+    await recordBuild(context, async () => {
+      // The build rewrites its output while it runs; that is not an input changing.
+      await fs.writeFile(publishFile, "<h1>new</h1>\n", "utf8");
+      recordFarmBuildOutputDir(path.join(root, "dist"));
+    });
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+    await fs.rm(path.join(root, "dist"), { recursive: true });
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
   it("tracks linked workspace packages under node_modules and invalidates on edits", async () => {
     const { root, context } = await makeTempProject();
-    const workspacePkgRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-linked-pkg-"));
-    createdDirs.push(workspacePkgRoot);
+    const workspacePkgRoot = await makeTempDir("farm-linked-pkg-");
 
     const linkedFile = path.join(workspacePkgRoot, "index.js");
     await fs.writeFile(
@@ -139,7 +411,7 @@ describe("whole-build disk cache", () => {
     await fs.mkdir(scopeDir, { recursive: true });
     await fs.symlink(workspacePkgRoot, path.join(scopeDir, "ui"), "junction");
 
-    await writeFarmBuildCacheManifest(context);
+    await recordBuild(context);
     expect(await checkFarmBuildCacheHit(context)).toBe(true);
 
     // Edit the linked workspace package outside the project root.
@@ -155,7 +427,7 @@ describe("whole-build disk cache", () => {
     await fs.writeFile(nestedFile, "export const card = 'v1';\n", "utf8");
     await fs.symlink(path.join(root, "src"), path.join(nestedDir, "loop"), "junction");
 
-    await writeFarmBuildCacheManifest(context);
+    await recordBuild(context);
     expect(await checkFarmBuildCacheHit(context)).toBe(true);
 
     await fs.writeFile(nestedFile, "export const card = 'v2-changed';\n", "utf8");
@@ -192,13 +464,13 @@ describe("whole-build disk cache", () => {
     ).toBe(false);
   });
 
-  it("supports CLI fast path for pure farm.config.ts and disables it for dynamic config files", async () => {
+  it("supports CLI fast path for pure farm.config.ts and records nothing for a config that reads the clock", async () => {
     const { root, context } = await makeTempProject();
     const startManifest = path.join(root, ".farm", "start.json");
     await fs.mkdir(path.dirname(startManifest), { recursive: true });
     await fs.writeFile(startManifest, '{"preset":"node-server"}\n', "utf8");
 
-    await writeFarmBuildCacheManifest(context);
+    await recordBuild(context);
     await finalizeFarmCliBuildCache(root, ".farm", { preset: "node-server" });
 
     // Matching CLI options hit without loading Vite or farm.config.ts.
@@ -215,15 +487,16 @@ describe("whole-build disk cache", () => {
     await fs.writeFile(startManifest, '{"preset":"vercel"}\n', "utf8");
     expect(checkFarmCliBuildCacheHit(root, { preset: "node-server" })).toBeNull();
 
-    // Dynamic config file (Date.now()) disables CLI fast path completely.
+    // A config that reads the clock as it loads is never reused.
     const dynamicProject = await makeTempProject(
       "export default { deploymentId: String(Date.now()) };\n",
     );
     const dynamicStart = path.join(dynamicProject.root, ".farm", "start.json");
     await fs.mkdir(path.dirname(dynamicStart), { recursive: true });
     await fs.writeFile(dynamicStart, '{"preset":"node-server"}\n', "utf8");
-    await writeFarmBuildCacheManifest(dynamicProject.context);
+    await recordBuild(dynamicProject.context);
     await finalizeFarmCliBuildCache(dynamicProject.root, ".farm");
+    expect(existsSync(resolveFarmBuildCacheFile(dynamicProject.root))).toBe(false);
     expect(checkFarmCliBuildCacheHit(dynamicProject.root)).toBeNull();
     expect(resolveFarmBuildCacheFile(dynamicProject.root)).toBe(
       path.resolve(dynamicProject.root, ".farm", "cache", "build-manifest.json"),
