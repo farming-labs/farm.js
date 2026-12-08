@@ -19,8 +19,18 @@ import type { Plugin, ViteDevServer } from "vite";
 import type { IncomingMessage, ServerResponse } from "http";
 import { createRequire } from "node:module";
 import { _withAfterNodeMiddleware } from "@farm.js/core/after";
+import {
+  createFarmRequestBodyErrorResponse,
+  readNodeRequestBody,
+  resolveFarmServerConfig,
+} from "@farm.js/core/internal/production-runtime";
+import { sendWebResponse } from "@farm.js/core/server";
 import { devServableFileExists } from "../dev-static.js";
-import { resolveDevRequestURL, resolveViteHtmlFallbackUrl } from "../dev-request.js";
+import {
+  createDevRequestHeaders,
+  resolveDevRequestURL,
+  resolveViteHtmlFallbackUrl,
+} from "../dev-request.js";
 import {
   canonicalizeRequestPathname,
   matchesMiddlewareConfig,
@@ -61,7 +71,15 @@ export interface FarmMiddlewareOptions {
   srcDir?: string;
   /** Enable debug logging */
   debug?: boolean;
+  /** Maximum request body middleware can read, for example `"10mb"`. Match `farmApi()`'s. */
+  bodySizeLimit?: number | string;
 }
+
+/**
+ * The request middleware reads: a Web `Request`, as in `farm dev` and production, with the
+ * client's address on `socket.remoteAddress`.
+ */
+export type MiddlewareRequest = Request & { socket: { remoteAddress?: string } };
 
 /**
  * Cookie options
@@ -91,7 +109,11 @@ export interface CookieJar {
  */
 export interface MiddlewareContext {
   // Core request/response
-  request: IncomingMessage;
+  /**
+   * The request as a Web `Request`. Reading its body leaves the body for later middleware files
+   * and the route.
+   */
+  request: MiddlewareRequest;
   response: ServerResponse;
   url: URL;
   /** Request pathname as received: still percent-encoded. */
@@ -195,17 +217,57 @@ function createCookieJar(req: IncomingMessage, res: ServerResponse): CookieJar {
 }
 
 /**
- * Create a full middleware context
+ * The Web Request middleware reads for a Node request. The body is read on first use through
+ * core's per-request cache, which `farmApi()` and the RSC plugin read too, so reading it here
+ * leaves it for the route.
+ */
+function createMiddlewareRequest(
+  req: IncomingMessage,
+  url: URL,
+  bodySizeLimit: number,
+): MiddlewareRequest {
+  const method = (req.method || "GET").toUpperCase();
+  const init: RequestInit & { duplex?: "half" } = {
+    method,
+    headers: createDevRequestHeaders(req.headers),
+  };
+  if (method !== "GET" && method !== "HEAD") {
+    init.body = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          const bytes = await readNodeRequestBody(req, bodySizeLimit);
+          if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes));
+          controller.close();
+        },
+      },
+      // No read ahead: the body is read when middleware reads it, not when the request is made.
+      { highWaterMark: 0 },
+    );
+    init.duplex = "half";
+  }
+  const request = new Request(url, init);
+  Object.defineProperty(request, "socket", {
+    value: { remoteAddress: req.socket?.remoteAddress },
+  });
+  return request as MiddlewareRequest;
+}
+
+/**
+ * Create a full middleware context. `releaseRequest()` gives later middleware files a request
+ * they can read again once one read the body.
  */
 function createContext(
   req: IncomingMessage,
   res: ServerResponse,
+  bodySizeLimit: number,
   viteServer?: ViteDevServer,
-): MiddlewareContext {
+): { ctx: MiddlewareContext; releaseRequest(): void } {
   const url = resolveDevRequestURL(req);
   const headers = new Map<string, string>();
   const data = new Map<string, any>();
   const cookies = createCookieJar(req, res);
+  // Made on first use, so middleware that never reads ctx.request pays nothing for it.
+  let request: MiddlewareRequest | undefined;
 
   let handled = false;
 
@@ -225,7 +287,12 @@ function createContext(
   };
 
   const ctx: MiddlewareContext & { routePathname: string } = {
-    request: req,
+    get request() {
+      return (request ??= createMiddlewareRequest(req, ctx.url, bodySizeLimit));
+    },
+    set request(value: MiddlewareRequest) {
+      request = value;
+    },
     response: res,
     url,
     pathname: url.pathname,
@@ -271,8 +338,9 @@ function createContext(
       ctx.pathname = newUrl.pathname;
       ctx.routePathname = canonicalizeRequestPathname(newUrl.pathname);
       ctx.searchParams = newUrl.searchParams;
-      // Update the original request URL
+      // Update the original request URL, and make the next ctx.request for it.
       req.url = rewriteUrl;
+      request = undefined;
     },
 
     json(jsonData: any, status = 200): void {
@@ -324,7 +392,12 @@ function createContext(
     },
   };
 
-  return ctx;
+  return {
+    ctx,
+    releaseRequest() {
+      if (request?.bodyUsed) request = undefined;
+    },
+  };
 }
 
 /**
@@ -333,6 +406,9 @@ function createContext(
 export default function farmMiddleware(options: FarmMiddlewareOptions = {}): Plugin {
   const srcDir = options.srcDir ?? "src";
   const debug = options.debug ?? false;
+  const bodySizeLimit = resolveFarmServerConfig({
+    bodySizeLimit: options.bodySizeLimit,
+  }).bodySizeLimit;
 
   // Middleware cache
   let middlewareCache: Map<string, DiscoveredMiddleware> = new Map();
@@ -427,7 +503,7 @@ export default function farmMiddleware(options: FarmMiddlewareOptions = {}): Plu
 
         // Create the context first: a function matcher in `export const
         // config` receives it, so it has to exist before the filter runs.
-        const ctx = createContext(req, res, server);
+        const { ctx, releaseRequest } = createContext(req, res, bodySizeLimit, server);
 
         // Use shared data if provided
         if (sharedData) {
@@ -468,32 +544,41 @@ export default function farmMiddleware(options: FarmMiddlewareOptions = {}): Plu
         for (const mw of applicable) {
           const middleware = mw.module;
 
-          // Handle middleware chain object (has .build method)
-          if (middleware && typeof middleware === "object" && "build" in middleware) {
-            if (typeof (middleware as any).setBasePath === "function") {
-              (middleware as any).setBasePath(mw.path);
-            }
-            const built = (middleware as any).build();
-            const handlers = built.handlers || [];
-
-            let handlerIndex = 0;
-            const executeNext = async (): Promise<void> => {
-              if (handlerIndex < handlers.length) {
-                const handler = handlers[handlerIndex++];
-                await handler(ctx, executeNext);
+          try {
+            // Handle middleware chain object (has .build method)
+            if (middleware && typeof middleware === "object" && "build" in middleware) {
+              if (typeof (middleware as any).setBasePath === "function") {
+                (middleware as any).setBasePath(mw.path);
               }
-            };
+              const built = (middleware as any).build();
+              const handlers = built.handlers || [];
 
-            await executeNext();
-          } else if (typeof middleware === "function") {
-            // Plain middleware function
-            await middleware(ctx, async () => {});
+              let handlerIndex = 0;
+              const executeNext = async (): Promise<void> => {
+                if (handlerIndex < handlers.length) {
+                  const handler = handlers[handlerIndex++];
+                  await handler(ctx, executeNext);
+                }
+              };
+
+              await executeNext();
+            } else if (typeof middleware === "function") {
+              // Plain middleware function
+              await middleware(ctx, async () => {});
+            }
+          } catch (error) {
+            // A body over the size limit answers as the route would (413), as in core.
+            const response = createFarmRequestBodyErrorResponse(error);
+            if (!response || res.headersSent) throw error;
+            await sendWebResponse(res, response);
+            return true;
           }
 
           // Check if response was sent
           if (ctx._handled || res.headersSent || res.writableEnded) {
             return true;
           }
+          releaseRequest();
         }
 
         // Apply collected headers to response
