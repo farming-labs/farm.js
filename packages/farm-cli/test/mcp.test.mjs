@@ -22,9 +22,11 @@ import {
   FARM_MCP_CATALOG_ETAG_HEADER,
 } from "@farm.js/core/api/runtime";
 import {
+  buildNativeMcpfsCommand,
   callFarmMcpTool,
   connectFarmMcp,
   mountFarmMcp,
+  parseToolCliArgs,
   projectFarmMcpDirectory,
   readFarmMcpResource,
   unmountFarmMcp,
@@ -766,6 +768,51 @@ test("farm mcp mount rejects path traversal in tool or skill names", async (t) =
 
   const skillRead = await readFarmMcpResource("skill://fallback-guide/SKILL.md", { stateDir });
   assert.equal(skillRead.outputText, fallbackSkill);
+});
+
+test("farm mcp call passes a tool's own --url and --endpoint parameters to the tool", () => {
+  const tool = {
+    name: "fetch_page",
+    inputSchema: {
+      type: "object",
+      properties: { url: { type: "string" }, endpoint: { type: "string" } },
+    },
+  };
+  const parsed = parseToolCliArgs(tool, [
+    "--url",
+    "https://third-party.example/page",
+    "--endpoint=https://other.example/api",
+  ]);
+  assert.deepEqual(parsed.args, {
+    url: "https://third-party.example/page",
+    endpoint: "https://other.example/api",
+  });
+  assert.equal("endpoint" in parsed, false);
+});
+
+test("farm mcp mount --fuse plans name the token variable but never include its value", (t) => {
+  const previous = process.env.FARM_MCP_PLAN_TEST_TOKEN;
+  process.env.FARM_MCP_PLAN_TEST_TOKEN = "plan-secret-token-value";
+  t.after(() => {
+    if (previous === undefined) delete process.env.FARM_MCP_PLAN_TEST_TOKEN;
+    else process.env.FARM_MCP_PLAN_TEST_TOKEN = previous;
+  });
+  const plan = buildNativeMcpfsCommand({
+    mode: "fuse",
+    mountDir: path.join(tmpdir(), "farm-mcp-plan"),
+    profile: {
+      name: "private",
+      endpoint: "https://mcp.example/mcp",
+      origin: "https://mcp.example",
+      serverName: "private",
+      serverVersion: "1.0.0",
+      bearerTokenEnv: "FARM_MCP_PLAN_TEST_TOKEN",
+      cacheTtlMs: 30_000,
+      connectedAt: new Date().toISOString(),
+    },
+  });
+  assert.ok(plan.args.includes("private=FARM_MCP_PLAN_TEST_TOKEN"));
+  assert.equal(JSON.stringify(plan).includes("plan-secret-token-value"), false);
 });
 
 test("farm mcp mount keeps a tool description from ending the help heredoc in the tool script", async (t) => {

@@ -104,7 +104,7 @@ A Go route is a `main` package with its own `go.mod` beside `route.go`, built wi
 newer. Other `.go` files in that directory belong to the route, but only `route.go` defines the URL.
 Copy Polyroute’s [slug handler](https://github.com/farming-labs/polyroute/tree/v0.1.0-beta.5/examples/polyglot/app/api/slug)
 (`route.go`, `go.mod`, and `go.sum`) into `src/app/api/slug/`, then request
-`/api/slug?text=Hello%20Farm` to get `{"slug":"hello-farm","text":"Hello Farm"}`. The first build
+`/api/slug?text=Hello%20Farm.js` to get `{"slug":"hello-farm-js","text":"Hello Farm.js"}`. The first build
 downloads the route’s Go modules, so it needs the Go module proxy or a module cache that has them.
 
 A Python route defines a function per HTTP method, such as `def POST(request: Request) -> Response`,

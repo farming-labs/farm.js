@@ -10,7 +10,7 @@ import {
 import "../blog/blog.css";
 import "./design.css";
 
-// The page content is page.md, which Farm also serves as raw markdown at /design.md.
+// The page content is page.md, which Farm.js also serves as raw markdown at /design.md.
 // The heading here replaces the markdown's own title on the rendered page.
 export default function DesignLayout({ children }: LayoutProps) {
   return (

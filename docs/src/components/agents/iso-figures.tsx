@@ -1038,7 +1038,7 @@ export function ReadinessFigure() {
 const LINES = [
   { at: 0, text: "$ farm dev", readout: "$ farm dev" },
   { at: 1500, text: "✓ site /", readout: "http://localhost:3000 · your site" },
-  // The screen shortens Farm's log line, "eve runtime ready", to fit.
+  // The screen shortens Farm.js's log line, "eve runtime ready", to fit.
   { at: 2100, text: "✓ eve ready", readout: "eve runtime ready · your agent, on the same origin" },
   { at: 2700, text: "✓ mcp /api/mcp", readout: "mcp ready at /api/mcp · the tools you listed" },
 ] as const;

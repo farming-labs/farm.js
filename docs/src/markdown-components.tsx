@@ -25,7 +25,7 @@ import { BlogFigure } from "./components/blog/figures";
 import { BlogVideo } from "./components/blog/video";
 import { getSectionId } from "./lib/blog";
 
-// Farm loads this map only on the server for source-authored Markdown routes.
+// Farm.js loads this map only on the server for source-authored Markdown routes.
 // Load the blog's grammars once, with the same dark palette as the docs.
 const highlighter = createHighlighterCoreSync({
   themes: [vesper],

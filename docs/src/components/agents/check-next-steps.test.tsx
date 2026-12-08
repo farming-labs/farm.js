@@ -199,7 +199,7 @@ describe("agent check next steps", () => {
     expect(prompt).toContain("Fix: List every page in llms.txt.");
     expect(prompt).toContain("Docs: https://farmjs.dev/docs/markdown#llms-txt");
     expect(prompt).toContain("- GET /llms.txt 200, 0 links");
-    // Farm config snippets only help a site that runs Farm.js.
+    // Farm.js config snippets only help a site that runs Farm.js.
     expect(prompt).not.toContain("agent: { markdown: true }");
     expect(buildFixPrompt(scan({ farm: true, checks: gaps }))).toContain(
       "agent: { markdown: true }",

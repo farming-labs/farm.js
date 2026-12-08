@@ -733,7 +733,10 @@ digest.
   which skills a caller can list or read. Unknown skill names fail closed.
 - **Public discovery mirror:** When `allowUnauthenticated: true` is set, Farm.js also serves static skills at
   `/.well-known/agent-skills/index.json` and `/.well-known/agent-skills/<name>/...` with `X-Skill-Digest`.
-  Authenticated servers never expose skills publicly over HTTP.
+  The mirror answers after app middleware, and only for a request the app itself answered with a 404, so
+  middleware that refuses a request (401, 403, or a redirect) keeps the skills closed. A guard that answers
+  404 instead does not hide them; use `authorize` for skills that must stay off HTTP. Authenticated servers
+  never expose skills publicly over HTTP.
 
 ## Caching, catalog ETags, and `mcpfs` compatibility
 

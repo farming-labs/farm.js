@@ -374,7 +374,7 @@ export async function callFarmMcpTool(
     );
   }
 
-  const live = await callMcpToolLive(parsed.endpoint ?? profile.endpoint, tool.name, parsed.args, {
+  const live = await callMcpToolLive(profile.endpoint, tool.name, parsed.args, {
     bearerToken: options.bearerToken,
     bearerTokenEnv: parsed.bearerTokenEnv ?? options.bearerTokenEnv ?? profile.bearerTokenEnv,
     fetch: options.fetch,

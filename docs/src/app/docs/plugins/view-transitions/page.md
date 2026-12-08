@@ -27,7 +27,7 @@ pnpm add @farm.js/view-transitions
 
 ## Complete example
 
-Register the plugin once in Farm config:
+Register the plugin once in the Farm.js config:
 
 **farm.config.ts**
 
