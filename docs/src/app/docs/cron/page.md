@@ -220,6 +220,8 @@ farm dev --cron
 
 The development scheduler uses UTC, prints each next run, and skips a run when any previous local invocation of the same named job is still active, including one started by another expression in its schedule array. It stops its timers and aborts active requests with the dev server, and it does not persist state across restarts.
 
+Saving a route that adds, changes, or removes a `cronRoute()` schedule updates the running schedule, and a run already in progress finishes. Editing `farm.config.ts` restarts the dev server, and the schedule restarts with it.
+
 ## Schedule Syntax
 
 Farm.js accepts the portable numeric five-field subset shared by its first-class deployment adapters.

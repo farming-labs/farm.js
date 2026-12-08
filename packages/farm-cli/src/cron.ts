@@ -1,6 +1,7 @@
 import { loadConfig, logger, resolveConfig } from "@farm.js/core/internal/cli-runtime";
 import type { FarmCronJob, FarmCronResolvedConfig } from "@farm.js/core";
 import { Cron } from "croner";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { createHttpLocalUrl } from "./local-url";
 
@@ -104,9 +105,19 @@ export async function runFarmCronJob(
 export async function startFarmCronScheduler(
   options: RunFarmCronOptions = {},
 ): Promise<FarmCronScheduler> {
-  const cron = await loadFarmCronConfig(options);
+  return scheduleFarmCronJobs(await loadFarmCronConfig(options), options, new Map());
+}
+
+/**
+ * Times each of `cron`'s schedules. Runs are tracked in `activeRuns`, so a schedule that replaces
+ * this one with the same map still skips a job this one is running, and stopping it aborts that run.
+ */
+function scheduleFarmCronJobs(
+  cron: FarmCronResolvedConfig,
+  options: RunFarmCronOptions,
+  activeRuns: Map<string, AbortController>,
+): FarmCronScheduler {
   const entries: FarmCronSchedulerEntry[] = [];
-  const activeRuns = new Map<string, AbortController>();
   let stopped = false;
 
   for (const job of cron.jobs) {
@@ -181,6 +192,10 @@ export interface FarmDevCronServer {
     address(): unknown;
     once(event: "close", listener: () => void): unknown;
   } | null;
+  /** Reports edits to the app's files, so a route's `cronRoute()` schedule applies when it changes. */
+  watcher?: {
+    on(event: "add" | "change" | "unlink", listener: (file: string) => void): unknown;
+  } | null;
   /** Set while a config edit replaces the server. */
   __farmRestarting?: boolean;
 }
@@ -188,6 +203,8 @@ export interface FarmDevCronServer {
 export interface FarmDevCronScheduler {
   /** The running schedule. */
   readonly scheduler: FarmCronScheduler;
+  /** Resolves once every schedule change reported so far has applied, or was logged. */
+  readonly settled: Promise<void>;
   /**
    * Moves the schedule to the server a config edit started: the edited config's jobs, at the
    * port the server listens on. Resolves once the new schedule runs, or the change was logged.
@@ -198,18 +215,25 @@ export interface FarmDevCronScheduler {
 
 /**
  * @internal `farm dev --cron`: a schedule that calls the development server and stops with it.
- * The server a config edit starts gets a schedule loaded from the edited config.
+ * The server a config edit starts gets a schedule loaded from the edited config, and an edit to an
+ * API route that adds, changes, or removes a `cronRoute()` schedule applies to the running one.
  */
 export async function startFarmDevCronScheduler(
   server: FarmDevCronServer,
   options: Omit<RunFarmCronOptions, "url" | "host" | "port"> = {},
 ): Promise<FarmDevCronScheduler> {
+  const root = path.resolve(options.root || process.cwd());
   const urlOf = (next: FarmDevCronServer) => {
     const address = next.httpServer?.address();
     const port = typeof address === "object" && address && "port" in address ? address.port : 3000;
     return `http://localhost:${port}`;
   };
-  let scheduler = await startFarmCronScheduler({ ...options, url: urlOf(server) });
+  let activeRuns = new Map<string, AbortController>();
+  let scheduler = scheduleFarmCronJobs(
+    await loadFarmCronConfig(options),
+    { ...options, url: urlOf(server) },
+    activeRuns,
+  );
   let current = server;
   let stopped = false;
   let pending = Promise.resolve();
@@ -217,27 +241,74 @@ export async function startFarmDevCronScheduler(
     stopped = true;
     scheduler.stop();
   };
-  // A restart closes the old server too; only a close that ends `farm dev` stops the schedule.
-  const stopWith = (next: FarmDevCronServer) => {
+  const jobsOf = (running: FarmCronScheduler) => [
+    ...new Set(running.entries.map((entry) => entry.job)),
+  ];
+
+  // Reads the schedule again after an edit to the route file at `routePath`. The running one
+  // keeps its timers when the jobs are the same, and a run it started finishes either way.
+  const reload = async (from: FarmDevCronServer, file: string, routePath: string) => {
+    if (stopped || current !== from) return;
+    const text = await readFile(file, "utf8").catch(() => "");
+    // A route that never mentions cronRoute() and is not scheduled cannot change the schedule,
+    // so saving it does not evaluate the config again.
+    if (!text.includes("cronRoute") && !jobsOf(scheduler).some((job) => job.path === routePath)) {
+      return;
+    }
+    const displayPath = path.relative(root, file).split(path.sep).join("/");
+    let cron: FarmCronResolvedConfig;
+    try {
+      cron = await loadFarmCronConfig(options);
+    } catch (error) {
+      logger.error(
+        `${displayPath} changed, but the cron schedule did not load, so the previous one keeps running: ${formatError(error)}`,
+      );
+      return;
+    }
+    if (stopped || current !== from) return;
+    if (JSON.stringify(cron.jobs) === JSON.stringify(jobsOf(scheduler))) return;
+    logger.info(`${displayPath} changed the cron schedule.`);
+    for (const entry of scheduler.entries) entry.timer.stop();
+    scheduler = scheduleFarmCronJobs(cron, { ...options, url: urlOf(from) }, activeRuns);
+  };
+
+  const attach = (next: FarmDevCronServer) => {
+    // A restart closes the old server too; only a close that ends `farm dev` stops the schedule.
     next.httpServer?.once("close", () => {
       if (!next.__farmRestarting) stop();
     });
+    for (const event of ["add", "change", "unlink"] as const) {
+      next.watcher?.on(event, (file) => {
+        const routePath = cronRoutePathOf(root, file);
+        if (routePath === null) return;
+        pending = pending
+          .then(() => reload(next, path.resolve(file), routePath))
+          .catch((error: unknown) => {
+            logger.error(`The cron schedule did not reload: ${formatError(error)}`);
+          });
+      });
+    }
   };
-  stopWith(server);
+  attach(server);
 
   return {
     get scheduler() {
       return scheduler;
     },
+    get settled() {
+      return pending;
+    },
     follow(next) {
       current = next;
-      stopWith(next);
+      attach(next);
       pending = pending
         .then(async () => {
           // A later edit's server is already waiting: that one gets the schedule.
           if (stopped || current !== next) return;
           scheduler.stop();
-          scheduler = await startFarmCronScheduler({ ...options, url: urlOf(next) });
+          activeRuns = new Map();
+          const cron = await loadFarmCronConfig(options);
+          scheduler = scheduleFarmCronJobs(cron, { ...options, url: urlOf(next) }, activeRuns);
           if (stopped) scheduler.stop();
         })
         .catch((error: unknown) => {
@@ -247,6 +318,17 @@ export async function startFarmDevCronScheduler(
     },
     stop,
   };
+}
+
+/**
+ * The path an API route file under the app's `app/api` directory answers, the one a cron job
+ * scanned from its `cronRoute()` options calls; null for any other file.
+ */
+function cronRoutePathOf(root: string, file: string): string | null {
+  const relative = path.relative(root, path.resolve(file)).split(path.sep).join("/");
+  if (relative.startsWith("../") || path.isAbsolute(relative)) return null;
+  const match = /(?:^|\/)app\/api((?:\/[^/]+)*)\/route\.(?:ts|tsx|js|jsx)$/.exec(relative);
+  return match ? `/api${match[1]}` : null;
 }
 
 async function invokeFarmCronJob(
