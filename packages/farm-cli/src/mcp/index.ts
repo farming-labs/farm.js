@@ -30,6 +30,7 @@ import {
   formatToolHelp,
   formatToolSafetyBadge,
   isToolDestructive,
+  isToolParameterless,
   isToolReadOnly,
   parseToolCliArgs,
 } from "./schema-cli";
@@ -272,7 +273,14 @@ export async function helpFarmMcpTool(
 export interface CallFarmMcpToolOptions extends McpRequestOptions {
   profile?: string;
   stateDir?: string;
+  /** JSON arguments object used as the base input, as if it had been read from stdin. */
   stdinJson?: string;
+  /**
+   * Reads the JSON arguments object from stdin. Called only when the arguments include `-`
+   * (`explicit: true`), or carry no tool input for a tool that declares parameters, so an open
+   * stdin pipe never blocks a call that already has its input.
+   */
+  readStdin?: (request: { explicit: boolean }) => Promise<string | undefined>;
   readOnly?: boolean;
   yes?: boolean;
   json?: boolean;
@@ -346,7 +354,19 @@ export async function callFarmMcpTool(
     );
   }
 
-  const parsed = parseToolCliArgs(tool, rawArgs, { stdinJson: options.stdinJson });
+  let stdinJson = options.stdinJson;
+  let parsed = parseToolCliArgs(tool, rawArgs, { stdinJson });
+  const readsStdin = parsed.stdin || (!parsed.hasToolInput && !isToolParameterless(tool));
+  if (!parsed.help && readsStdin && stdinJson === undefined && options.readStdin) {
+    stdinJson = await options.readStdin({ explicit: parsed.stdin });
+    parsed = parseToolCliArgs(tool, rawArgs, { stdinJson });
+  }
+  if (!parsed.help && parsed.stdin && !stdinJson?.trim()) {
+    throw new FarmMcpError(
+      "MCP_INVALID_INPUT",
+      "`-` reads a JSON object from stdin, but stdin was empty. Pipe a JSON object, or pass the input as --<param> <value> or --input '<json>'.",
+    );
+  }
   const wantJson = options.json || parsed.json;
 
   if (parsed.help) {
