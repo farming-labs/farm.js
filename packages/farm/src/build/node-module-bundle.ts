@@ -75,11 +75,27 @@ export async function resolvePackageWithoutTsconfig(
 /**
  * Bundle a project-owned module (config, instrumentation, workflow) into one
  * ESM file Node can import. Uses the Rolldown build Vite already installs.
+ * Returns the project files the bundle read: the entry and the local modules it
+ * imports, not packages. `farm dev` restarts when one of them changes.
  */
-export async function bundleNodeModule(options: BundleNodeModuleOptions): Promise<void> {
+export async function bundleNodeModule(options: BundleNodeModuleOptions): Promise<string[]> {
   const { rolldown } = await import("rolldown");
   const plugins = options.externalPackages ? [externalizePackagesPlugin()] : [];
   plugins.push(...(options.plugins ?? []));
+  // Every module the build read, a module that inlining or tree shaking left out of the output
+  // included: the output chunk's `moduleIds` lists only the modules it renders. Externals are
+  // package specifiers or file URLs, not paths.
+  let files: string[] = [];
+  plugins.push({
+    name: "farm-bundle-files",
+    buildEnd() {
+      files = [...this.getModuleIds()].flatMap((id) =>
+        path.isAbsolute(id) && !id.split(/[\\/]/).includes("node_modules")
+          ? [path.resolve(id)]
+          : [],
+      );
+    },
+  });
 
   try {
     const bundle = await rolldown({
@@ -101,6 +117,7 @@ export async function bundleNodeModule(options: BundleNodeModuleOptions): Promis
         sourcemap: "inline",
         codeSplitting: false,
       });
+      return files;
     } finally {
       await bundle.close();
     }
