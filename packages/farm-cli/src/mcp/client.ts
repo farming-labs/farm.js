@@ -57,7 +57,17 @@ export function resolveBearerToken(options: {
     }
     return value;
   }
-  return process.env.FARM_MCP_TOKEN || undefined;
+  return undefined;
+}
+
+function unauthorizedHint(endpoint: string, sentToken: boolean, bearerTokenEnv?: string): string {
+  if (sentToken) {
+    return bearerTokenEnv ? `Check the token in "${bearerTokenEnv}".` : "Check the Bearer token.";
+  }
+  if (process.env.FARM_MCP_TOKEN) {
+    return `FARM_MCP_TOKEN is set, but it is only sent to servers that name it. Run \`farm mcp connect ${endpoint} --bearer-token-env FARM_MCP_TOKEN\` to save it on this server's profile.`;
+  }
+  return "Pass `--bearer-token-env <ENV_VAR>` with the variable that holds the token. `farm mcp connect` saves the name on the profile.";
 }
 
 interface JsonRpcResponse {
@@ -298,7 +308,7 @@ export async function sendMcpJsonRpc<T = unknown>(
     clearTimeout(timer);
     throw new FarmMcpError(
       "MCP_UNAUTHORIZED",
-      `MCP endpoint ${endpoint} rejected authentication (HTTP ${response.status}). Set FARM_MCP_TOKEN or pass --bearer-token-env <ENV_VAR>.`,
+      `MCP endpoint ${endpoint} rejected authentication (HTTP ${response.status}). ${unauthorizedHint(endpoint, Boolean(token), options.bearerToken ? undefined : options.bearerTokenEnv)}`,
     );
   }
 
