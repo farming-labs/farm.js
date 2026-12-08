@@ -383,6 +383,7 @@ function startMockMcpServer(config = {}) {
         origin: `http://127.0.0.1:${addr.port}`,
         endpoint: `http://127.0.0.1:${addr.port}/api/mcp`,
         requests,
+        tools,
         setTamperSkill(flag) {
           tamperSkill = flag;
         },
@@ -935,7 +936,10 @@ test("farm mcp connect follows nextCursor and caches every page of every list", 
   });
 
   const { catalog } = await connectFarmMcp(srv.origin, { stateDir });
-  assert.equal(catalog.tools.length, 11);
+  assert.deepEqual(
+    catalog.tools.map((tool) => tool.name),
+    srv.tools.map((tool) => tool.name),
+  );
   assert.equal(catalog.tools.at(-1).name, "read_page");
   assert.equal(catalog.resources.length, 6);
   assert.equal(catalog.resources.at(-1).uri, "page:///docs/page-4");
