@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { toNativeWebRequest } from "../web-request";
 import { Readable } from "node:stream";
+import { streamReadNodeRequestBody } from "../server-http";
 import type { FarmRequest } from "../types";
 import {
   _setAppRequestView,
@@ -372,7 +373,10 @@ export function createWebRequestFromFarmRequest(
   };
 
   if (method !== "GET" && method !== "HEAD") {
-    init.body = options.body ?? (Readable.toWeb(req) as ReadableStream<Uint8Array>);
+    init.body =
+      options.body ??
+      streamReadNodeRequestBody(req) ??
+      (Readable.toWeb(req) as ReadableStream<Uint8Array>);
     init.duplex = "half";
   }
 

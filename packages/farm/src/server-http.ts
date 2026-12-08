@@ -489,6 +489,26 @@ export async function readNodeRequestBody(
   return bytes;
 }
 
+/**
+ * The body readNodeRequestBody() kept for this request, as a stream, or undefined when nothing
+ * read it. A Request made after middleware read the body must stream these bytes: the Node
+ * stream has already ended.
+ */
+export function streamReadNodeRequestBody(request: object): ReadableStream<Uint8Array> | undefined {
+  const body = nodeRequestBodies.get(request);
+  if (!body) return undefined;
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const bytes = await body;
+        if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes));
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
 async function readNodeRequestBodyOnce(
   request: {
     headers: Record<string, string | string[] | undefined>;
