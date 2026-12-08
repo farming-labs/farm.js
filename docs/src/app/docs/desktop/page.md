@@ -80,9 +80,9 @@ export default defineConfig({
 | `env`     | a frozen snapshot of `process.env`              |
 | `root`    | the app root                                    |
 
-The function runs once when `farm dev --desktop` starts, again when an edit changes it, and once
-per `farm build --desktop`. When the block it returns changes, the window reopens with it. A web
-build never calls it. Only the values it returns reach the generated shell; the function and
+The function runs once when `farm dev --desktop` starts, again when an edit changes it or a `.env`
+edit changes a variable it reads from `env`, and once per `farm build --desktop`. When the block it
+returns changes, the window reopens with it. A web build never calls it. Only the values it returns reach the generated shell; the function and
 anything it imports never ship, so it may read files, call the network, or use `env`. The returned
 block is validated with errors that name the OS and field, such as
 `desktop (os: windows): window.width must be a whole number of points between 100 and 16384.`

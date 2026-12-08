@@ -64,23 +64,42 @@ export function resolvePlatformProfile(profile: unknown = "production"): string 
   return profile;
 }
 
-/** What every platform context carries besides `env`. */
+/** What every platform context carries. */
 export interface PlatformBlockContext {
   os: string;
   mode: string;
   command: string;
   profile: string;
   root: string;
+  env: Readonly<Record<string, string | undefined>>;
+}
+
+/** One function-valued block's result, and the `env` values it read. */
+export interface PlatformBlockCacheEntry<T> {
+  value: Promise<T>;
+  /** Each variable the function read, with the value it saw; `undefined` when it was unset. */
+  reads: Map<string, string | undefined>;
+  /** The function listed `env` (`Object.keys`, spread), so any change to it counts. */
+  listed?: string;
 }
 
 /** Results of function-valued blocks for one dev session or build. */
-export type PlatformBlockCache<T> = Map<string, Promise<T>>;
+export type PlatformBlockCache<T> = Map<string, PlatformBlockCacheEntry<T>>;
+
+function listEnv(env: PlatformBlockContext["env"]): string {
+  return JSON.stringify(
+    Object.keys(env)
+      .sort()
+      .map((name) => [name, env[name]]),
+  );
+}
 
 /**
  * The plain block for a context: the static object, or what the function returned, checked by
  * `validate`. With a cache, the function runs once per session: `farm dev` loads farm.config
- * more than once while it starts, and each load brings a new function with the same source. An
- * edited block has new source, so it runs again.
+ * more than once while it starts, and each load brings a new function with the same source. It
+ * runs again when its source changes, or when an `env` variable it read changes, as after a
+ * `.env` edit. Variables it never read, such as ones Farm.js sets while it starts, do not count.
  */
 export async function resolvePlatformBlock<C extends PlatformBlockContext, T>(
   input: T | ((context: C) => T | Promise<T>),
@@ -90,11 +109,11 @@ export async function resolvePlatformBlock<C extends PlatformBlockContext, T>(
 ): Promise<T> {
   if (typeof input !== "function") return validate(input, context);
   const fn = input as (context: C) => T | Promise<T>;
-  const call = () =>
-    Promise.resolve()
+  if (!cache) {
+    return Promise.resolve()
       .then(() => fn(context))
       .then((value) => validate(value, context));
-  if (!cache) return call();
+  }
   const key = [
     context.os,
     context.mode,
@@ -103,12 +122,45 @@ export async function resolvePlatformBlock<C extends PlatformBlockContext, T>(
     context.root,
     String(fn),
   ].join("\0");
-  let resolved = cache.get(key);
-  if (!resolved) {
-    resolved = call();
-    cache.set(key, resolved);
-    // A failed call runs again on the next resolution, after the app fixes farm.config.
-    resolved.catch(() => cache.delete(key));
+  const { env } = context;
+  const cached = cache.get(key);
+  if (
+    cached &&
+    (cached.listed === undefined || cached.listed === listEnv(env)) &&
+    [...cached.reads].every(([name, value]) => env[name] === value)
+  ) {
+    return cached.value;
   }
-  return resolved;
+  const entry: PlatformBlockCacheEntry<T> = { value: undefined as never, reads: new Map() };
+  const record = (name: string | symbol) => {
+    if (typeof name === "string" && !entry.reads.has(name)) entry.reads.set(name, env[name]);
+  };
+  const tracked = new Proxy(env, {
+    get(target, name, receiver) {
+      record(name);
+      return Reflect.get(target, name, receiver);
+    },
+    has(target, name) {
+      record(name);
+      return Reflect.has(target, name);
+    },
+    getOwnPropertyDescriptor(target, name) {
+      record(name);
+      return Reflect.getOwnPropertyDescriptor(target, name);
+    },
+    ownKeys(target) {
+      entry.listed ??= listEnv(env);
+      return Reflect.ownKeys(target);
+    },
+  });
+  const tracking = Object.freeze({ ...context, env: tracked }) as C;
+  entry.value = Promise.resolve()
+    .then(() => fn(tracking))
+    .then((value) => validate(value, context));
+  cache.set(key, entry);
+  // A failed call runs again on the next resolution, after the app fixes farm.config.
+  entry.value.catch(() => {
+    if (cache.get(key) === entry) cache.delete(key);
+  });
+  return entry.value;
 }

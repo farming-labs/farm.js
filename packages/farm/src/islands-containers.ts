@@ -10,7 +10,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseAst } from "rolldown/parseAst";
-import { FARM_CLIENT_REFERENCE_PRAGMA } from "./islands-package-references";
+import {
+  FARM_CLIENT_REFERENCE_PRAGMA,
+  noteFarmWrittenClientReference,
+} from "./islands-package-references";
 import { memoizeInFarmSourceSnapshot } from "./utils/source-snapshot";
 
 type AstNode = Record<string, any>;
@@ -72,6 +75,7 @@ export function ensureFarmIslandContainerReference(root: string): string {
   if (current !== source) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, source);
+    noteFarmWrittenClientReference(file);
   }
   return file;
 }

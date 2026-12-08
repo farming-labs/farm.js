@@ -307,7 +307,7 @@ The export must be one of these static string literals so Farm.js can analyze it
 application code. Without an explicit route-level `island` export, a route that imports client
 boundaries with different strategies safely falls back to `load` because its current route-level
 React-compatible root cannot schedule those children independently. Keep interactive leaves small today; a
-eligible leaves can also use Farm.js's experimental React compiler for direct state binding updates
+eligible leaves can also use Farm.js's React compiler for direct state binding updates
 after their independent roots mount.
 
 ### Async pages and client components

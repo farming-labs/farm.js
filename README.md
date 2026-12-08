@@ -42,7 +42,7 @@
 | 🛠️ **Full-stack primitives**       | Build with API routes, server functions, middleware, caching, KV storage, cron handlers, OpenAPI, and post-response work.                                                                       |
 | 🔌 **First-party integrations**    | Add authentication, billing, email, jobs, AI, API keys, databases, and provider-owned routes through one typed integration model.                                                               |
 | 🎭 **Renderer choice**             | React by default, with Preact, Solid, Vue, and Svelte renderers selected by one line of config — same routes, server functions, and integrations everywhere.                                    |
-| 🧪 **AOT React compiler**          | An experimental compiler turns eligible components into direct DOM updates that skip reconciliation, falling back to normal React whenever eligibility can't be proven.                         |
+| 🧪 **AOT React compiler**          | An opt-in compiler turns eligible components into direct DOM updates that skip reconciliation, falling back to normal React whenever eligibility can't be proven.                               |
 | 🚀 **Production-ready output**     | Build deployable server and client output with Nitro-powered adapters and per-route runtime controls.                                                                                           |
 | 🎨 **Great defaults**              | Start with TypeScript, Tailwind CSS, sensible conventions, and a clean project structure—without assembling the framework yourself.                                                             |
 
@@ -405,7 +405,7 @@ We welcome contributions! Please see our [Contributing Guide](CONTRIBUTING.md) f
 
 - **[Basic Example](./examples/basic)** - Routing, boundaries, middleware, storage, and rendering modes in one app
 - **[RSC Demo](./examples/rsc-demo)** - Server components, server actions, and server queries
-- **[React Compiler](./examples/react-compiler)** - The experimental AOT compiler side by side with baseline React
+- **[React Compiler](./examples/react-compiler)** - The AOT compiler side by side with baseline React
 - **[Stripe Integration](./examples/stripe-integration)** - Typed billing integration with provider-owned routes
 - **[Solid Renderer](./examples/solid-renderer)** - A Solid app on the same framework contracts
 - **[Preact Renderer](./examples/preact-renderer)** - A Preact app on the same framework contracts

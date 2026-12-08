@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { chmod, lstat, mkdir, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { readMcpResourceLive, type McpRequestOptions } from "./client";
-import { formatToolHelp } from "./schema-cli";
+import { formatToolHelp, toTerminalText } from "./schema-cli";
 import {
   FarmMcpError,
   type FarmMcpCatalogSnapshot,
@@ -57,12 +58,127 @@ function resolveContainedPath(rootDir: string, relativePosixPath: string): strin
   return full;
 }
 
+// Everything `farm mcp mount` writes at the top of a mount directory. `unmount` removes
+// only these, so files a user adds next to them survive.
+const MOUNT_LAYOUT_ENTRIES = [
+  "tools",
+  "resources",
+  "skills",
+  "prompts",
+  "search",
+  "search.cmd",
+  "read",
+  "read.cmd",
+  "status",
+  "status.cmd",
+  "README.md",
+];
+const MOUNT_MANIFEST_FILE = ".mcpfs.json";
+
+function isMissingPathError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+// A symlink inside the mount directory would redirect a write outside it, so every
+// existing path component below the mount root must be a real file or directory.
+async function assertNoSymlinkBelow(rootDir: string, targetPath: string): Promise<void> {
+  let current = rootDir;
+  for (const segment of path.relative(rootDir, targetPath).split(path.sep)) {
+    current = path.join(current, segment);
+    let stats;
+    try {
+      stats = await lstat(current);
+    } catch (error) {
+      if (isMissingPathError(error)) return;
+      throw error;
+    }
+    if (stats.isSymbolicLink()) {
+      throw new FarmMcpError(
+        "MCP_UNSAFE_PATH",
+        `Refusing to write through the symlink "${current}" inside the mount directory. Remove it or mount into a new directory.`,
+      );
+    }
+  }
+}
+
+async function makeMountDir(rootDir: string, dirPath: string): Promise<void> {
+  await assertNoSymlinkBelow(rootDir, dirPath);
+  await mkdir(dirPath, { recursive: true });
+}
+
+async function writeMountFile(
+  rootDir: string,
+  filePath: string,
+  data: string | Buffer,
+  mode?: number,
+): Promise<void> {
+  await assertNoSymlinkBelow(rootDir, filePath);
+  await writeFile(filePath, data);
+  if (mode !== undefined) await chmod(filePath, mode);
+}
+
+async function readMountManifest(
+  mountDir: string,
+): Promise<{ ok: true; manifest: Partial<FarmMcpMountManifest> } | { ok: false; reason: string }> {
+  let raw: string;
+  try {
+    raw = await readFile(path.join(mountDir, MOUNT_MANIFEST_FILE), "utf8");
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      return { ok: false, reason: `no ${MOUNT_MANIFEST_FILE} marker found` };
+    }
+    throw error;
+  }
+  let parsed: Partial<FarmMcpMountManifest>;
+  try {
+    parsed = JSON.parse(raw) as Partial<FarmMcpMountManifest>;
+  } catch {
+    return { ok: false, reason: `${MOUNT_MANIFEST_FILE} is not valid JSON` };
+  }
+  if (parsed?.managedBy !== "farm-mcp" || parsed.schemaVersion !== 1) {
+    return { ok: false, reason: "directory is not managed by farm-mcp" };
+  }
+  return { ok: true, manifest: parsed };
+}
+
+async function assertMountTarget(mountDir: string): Promise<void> {
+  let entries: string[];
+  try {
+    entries = await readdir(mountDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return;
+    throw error;
+  }
+  if (entries.length === 0) return;
+  const marker = await readMountManifest(mountDir);
+  if (marker.ok) return;
+  throw new FarmMcpError(
+    "MCP_MOUNT_DIR_NOT_EMPTY",
+    `Refusing to mount into "${mountDir}": the directory is not empty and was not created by \`farm mcp mount\` (${marker.reason}). Pass a new or empty directory.`,
+  );
+}
+
 function escapePosixSingleQuoted(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 function escapeCmdDoubleQuoted(value: string): string {
   return `"${value.replace(/"/g, '""')}"`;
+}
+
+// The help text comes from the MCP server, so a fixed heredoc terminator would let a
+// tool description end the heredoc early and run its own shell commands. A terminator
+// derived from the text's own hash cannot appear in that text.
+function heredocTerminatorFor(text: string): string {
+  const terminator = `__FARM_MCP_HELP_${createHash("sha256").update(text).digest("hex").slice(0, 32)}__`;
+  if (text.includes(terminator)) {
+    throw new FarmMcpError(
+      "MCP_UNSAFE_HELP_TEXT",
+      "Refusing to project a tool whose help text contains its own heredoc terminator.",
+    );
+  }
+  return terminator;
 }
 
 function buildToolShimPosix(options: {
@@ -76,13 +192,14 @@ function buildToolShimPosix(options: {
     ? `FARM_MCP_HOME=${escapePosixSingleQuoted(options.stateDir)} `
     : "";
   const execCmd = `${envPrefix}${escapePosixSingleQuoted(process.execPath)} ${escapePosixSingleQuoted(options.farmBin)} mcp call --profile ${escapePosixSingleQuoted(options.profileName)} ${escapePosixSingleQuoted(options.toolName)} "$@"`;
+  const terminator = heredocTerminatorFor(options.helpText);
   return [
     "#!/usr/bin/env sh",
     'for arg in "$@"; do',
     '  if [ "$arg" = "--help" ] || [ "$arg" = "-h" ]; then',
-    "    cat <<'__FARM_MCP_HELP__'",
+    `    cat <<'${terminator}'`,
     options.helpText,
-    "__FARM_MCP_HELP__",
+    terminator,
     "    exit 0",
     "  fi",
     "done",
@@ -143,7 +260,6 @@ export interface NativeMcpfsCommandPlan {
   mode: "fuse" | "virtiofs";
   binary: "mcpfs-fusefs" | "mcpfs-virtiofs";
   args: string[];
-  env: Record<string, string>;
   commandLine: string;
 }
 
@@ -155,15 +271,13 @@ export function buildNativeMcpfsCommand(options: {
   const binary = options.mode === "virtiofs" ? "mcpfs-virtiofs" : "mcpfs-fusefs";
   const serverSpec = `${options.profile.name}=${options.profile.endpoint}`;
   const args = ["--mountpoint", path.resolve(options.mountDir), "--server", serverSpec];
-  const env: Record<string, string> = {};
   if (options.profile.bearerTokenEnv) {
+    // Pass the variable's name only. The child inherits the environment, so the token
+    // value never appears in the plan that `--dry-run --json` prints.
     args.push("--bearer-token-env", `${options.profile.name}=${options.profile.bearerTokenEnv}`);
-    if (process.env[options.profile.bearerTokenEnv]) {
-      env[options.profile.bearerTokenEnv] = process.env[options.profile.bearerTokenEnv]!;
-    }
   }
   const commandLine = [binary, ...args.map((a) => (/\s/.test(a) ? `"${a}"` : a))].join(" ");
-  return { mode: options.mode, binary, args, env, commandLine };
+  return { mode: options.mode, binary, args, commandLine };
 }
 
 export async function runNativeMcpfsMount(
@@ -181,10 +295,7 @@ export async function runNativeMcpfsMount(
     );
   }
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(plan.binary, plan.args, {
-      stdio: "inherit",
-      env: { ...process.env, ...plan.env },
-    });
+    const child = spawn(plan.binary, plan.args, { stdio: "inherit" });
     child.on("error", (err) => {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") {
         reject(
@@ -234,20 +345,21 @@ export async function projectFarmMcpDirectory(
   options: ProjectMountOptions,
 ): Promise<ProjectMountResult> {
   const mountDir = path.resolve(options.mountDir);
-  const manifestPath = path.join(mountDir, ".mcpfs.json");
+  const manifestPath = path.join(mountDir, MOUNT_MANIFEST_FILE);
   const emitWindows = options.windowsWrappers ?? process.platform === "win32";
 
-  // If the target directory already has a .mcpfs.json from us, cleanly refresh it.
-  // If it exists and is non-empty without our marker, create/overwrite only our known layout.
-  await mkdir(path.join(mountDir, "tools"), { recursive: true });
-  await mkdir(path.join(mountDir, "resources"), { recursive: true });
-  await mkdir(path.join(mountDir, "skills"), { recursive: true });
-  await mkdir(path.join(mountDir, "prompts"), { recursive: true });
+  // Refresh a directory this command created before; refuse any other non-empty one.
+  await assertMountTarget(mountDir);
+  await mkdir(mountDir, { recursive: true });
+  for (const dir of ["tools", "resources", "skills", "prompts"]) {
+    await makeMountDir(mountDir, path.join(mountDir, dir));
+  }
 
   // Top-level helper shims: ./search, ./read, ./status
   for (const subcommand of ["search", "read", "status"] as const) {
     const posixPath = path.join(mountDir, subcommand);
-    await writeFile(
+    await writeMountFile(
+      mountDir,
       posixPath,
       buildHelperShimPosix({
         farmBin: options.farmBin,
@@ -255,11 +367,11 @@ export async function projectFarmMcpDirectory(
         subcommand,
         stateDir: options.stateDir,
       }),
-      "utf8",
+      0o755,
     );
-    await chmod(posixPath, 0o755);
     if (emitWindows) {
-      await writeFile(
+      await writeMountFile(
+        mountDir,
         `${posixPath}.cmd`,
         buildHelperShimCmd({
           farmBin: options.farmBin,
@@ -267,7 +379,6 @@ export async function projectFarmMcpDirectory(
           subcommand,
           stateDir: options.stateDir,
         }),
-        "utf8",
       );
     }
   }
@@ -278,7 +389,8 @@ export async function projectFarmMcpDirectory(
     assertSafeSegment(tool.name, "tool");
     const toolPath = resolveContainedPath(mountDir, `tools/${tool.name}`);
     const helpText = formatToolHelp(tool, { invocationPrefix: `./tools/${tool.name}` });
-    await writeFile(
+    await writeMountFile(
+      mountDir,
       toolPath,
       buildToolShimPosix({
         farmBin: options.farmBin,
@@ -287,11 +399,11 @@ export async function projectFarmMcpDirectory(
         helpText,
         stateDir: options.stateDir,
       }),
-      "utf8",
+      0o755,
     );
-    await chmod(toolPath, 0o755);
     if (emitWindows) {
-      await writeFile(
+      await writeMountFile(
+        mountDir,
         `${toolPath}.cmd`,
         buildToolShimCmd({
           farmBin: options.farmBin,
@@ -299,7 +411,6 @@ export async function projectFarmMcpDirectory(
           toolName: tool.name,
           stateDir: options.stateDir,
         }),
-        "utf8",
       );
     }
     projectedTools.push(tool.name);
@@ -313,10 +424,10 @@ export async function projectFarmMcpDirectory(
     resources: options.catalog.resources,
     resourceTemplates: options.catalog.resourceTemplates,
   };
-  await writeFile(
+  await writeMountFile(
+    mountDir,
     path.join(mountDir, "resources", "INDEX.json"),
     `${JSON.stringify(resourcesIndex, null, 2)}\n`,
-    "utf8",
   );
   const resourceLines = [
     `# Resources (${options.catalog.serverName})`,
@@ -339,7 +450,11 @@ export async function projectFarmMcpDirectory(
     }
     resourceLines.push("");
   }
-  await writeFile(path.join(mountDir, "resources", "README.md"), resourceLines.join("\n"), "utf8");
+  await writeMountFile(
+    mountDir,
+    path.join(mountDir, "resources", "README.md"),
+    toTerminalText(resourceLines.join("\n")),
+  );
 
   // Materialize and SHA-256 verify all skills under skills/<name>/...
   const projectedSkills: string[] = [];
@@ -367,11 +482,11 @@ export async function projectFarmMcpDirectory(
       });
       const first = readRes.contents[0];
       if (!first) continue;
-      await mkdir(path.dirname(destPath), { recursive: true });
+      await makeMountDir(mountDir, path.dirname(destPath));
       if (typeof first.text === "string") {
-        await writeFile(destPath, first.text, "utf8");
+        await writeMountFile(mountDir, destPath, first.text);
       } else if (typeof first.blob === "string") {
-        await writeFile(destPath, Buffer.from(first.blob, "base64"));
+        await writeMountFile(mountDir, destPath, Buffer.from(first.blob, "base64"));
       }
     }
     projectedSkills.push(skill.name);
@@ -395,7 +510,7 @@ export async function projectFarmMcpDirectory(
         : ["- None"]),
       "",
     ];
-    await writeFile(promptPath, lines.join("\n"), "utf8");
+    await writeMountFile(mountDir, promptPath, toTerminalText(lines.join("\n")));
     projectedPrompts.push(prompt.name);
   }
 
@@ -419,7 +534,7 @@ export async function projectFarmMcpDirectory(
     "- `prompts/<name>.md` — prompt templates",
     "",
   ].join("\n");
-  await writeFile(path.join(mountDir, "README.md"), readme, "utf8");
+  await writeMountFile(mountDir, path.join(mountDir, "README.md"), toTerminalText(readme));
 
   const manifest: FarmMcpMountManifest = {
     schemaVersion: 1,
@@ -430,7 +545,7 @@ export async function projectFarmMcpDirectory(
     mountedAt: new Date().toISOString(),
     mode: "projection",
   };
-  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  await writeMountFile(mountDir, manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
   return {
     mountDir,
@@ -448,37 +563,26 @@ export async function unmountFarmMcpDirectory(mountDir: string): Promise<{
   profile: string;
 }> {
   const resolved = path.resolve(mountDir);
-  const manifestPath = path.join(resolved, ".mcpfs.json");
-  let raw: string;
+  const marker = await readMountManifest(resolved);
+  if (!marker.ok) {
+    throw new FarmMcpError(
+      "MCP_NOT_A_MOUNT",
+      `Refusing to unmount "${resolved}": ${marker.reason}. Only directories created by \`farm mcp mount\` can be unmounted.`,
+    );
+  }
+
+  // Remove only what mount writes, and the marker last so a failed unmount can be retried.
+  // rm() removes a symlink itself, never what it points to.
+  for (const entry of MOUNT_LAYOUT_ENTRIES) {
+    await rm(path.join(resolved, entry), { recursive: true, force: true });
+  }
+  await rm(path.join(resolved, MOUNT_MANIFEST_FILE), { force: true });
   try {
-    raw = await readFile(manifestPath, "utf8");
+    await rmdir(resolved);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
-      throw new FarmMcpError(
-        "MCP_NOT_A_MOUNT",
-        `Refusing to unmount "${resolved}": no .mcpfs.json marker found. Only directories created by \`farm mcp mount\` can be unmounted.`,
-      );
-    }
-    throw error;
+    // Files the user added next to the mount stay, and so does the directory.
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
   }
-
-  let parsed: Partial<FarmMcpMountManifest>;
-  try {
-    parsed = JSON.parse(raw) as Partial<FarmMcpMountManifest>;
-  } catch {
-    throw new FarmMcpError(
-      "MCP_NOT_A_MOUNT",
-      `Refusing to unmount "${resolved}": .mcpfs.json is not valid JSON.`,
-    );
-  }
-
-  if (parsed.managedBy !== "farm-mcp" || parsed.schemaVersion !== 1) {
-    throw new FarmMcpError(
-      "MCP_NOT_A_MOUNT",
-      `Refusing to unmount "${resolved}": directory is not managed by farm-mcp.`,
-    );
-  }
-
-  await rm(resolved, { recursive: true, force: true });
-  return { mountDir: resolved, profile: parsed.profile ?? "unknown" };
+  return { mountDir: resolved, profile: marker.manifest.profile ?? "unknown" };
 }

@@ -198,7 +198,7 @@ function AnimatedComparisonTitle({
 }: {
   lead: string;
   metric: MetricKey;
-  /** How Farm compares: "faster than" for times, "smaller than" for sizes. */
+  /** How Farm.js compares: "faster than" for times, "smaller than" for sizes. */
   comparison?: string;
 }) {
   const comparisons = competitorResults.map((framework) => ({

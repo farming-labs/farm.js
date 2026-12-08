@@ -8,11 +8,13 @@ export function resolveFarmThemeConfig(
   config: FarmThemeConfig | ResolvedFarmThemeConfig | false | undefined,
   basePath = "/",
 ): ResolvedFarmThemeConfig {
-  if (config && "enabled" in config) {
+  if (isResolvedFarmThemeConfig(config)) {
     return config;
   }
 
-  if (!config) {
+  // `{ enabled: false }` turns the theme off; `{ enabled: true }` is the user config it looks
+  // like, not a resolved one (it has no storage key or cookie path, and every page failed).
+  if (!config || (config as { enabled?: unknown }).enabled === false) {
     return {
       enabled: false,
       default: "system",
@@ -39,6 +41,18 @@ export function resolveFarmThemeConfig(
     storageKey,
     cookiePath: normalizeCookiePath(basePath),
   };
+}
+
+function isResolvedFarmThemeConfig(
+  config: FarmThemeConfig | ResolvedFarmThemeConfig | false | undefined,
+): config is ResolvedFarmThemeConfig {
+  return (
+    !!config &&
+    typeof (config as ResolvedFarmThemeConfig).enabled === "boolean" &&
+    typeof (config as ResolvedFarmThemeConfig).storageKey === "string" &&
+    typeof (config as ResolvedFarmThemeConfig).cookiePath === "string" &&
+    typeof config.default === "string"
+  );
 }
 
 function normalizeCookiePath(basePath: string): string {

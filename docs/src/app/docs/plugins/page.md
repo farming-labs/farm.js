@@ -461,6 +461,11 @@ Responses that are already encoded, partial, marked `no-transform`, or sent as s
 are left unchanged. It runs on Node and Bun servers; on edge runtimes such as Cloudflare Workers the
 platform compresses responses instead.
 
+A body under 1 KB is sent as it is, with its `Content-Length`: compressing a small JSON answer
+costs more CPU than the bytes it saves. A body that is already complete when the route returns,
+such as `Response.json()` or a string, is compressed in one call; a streamed body is compressed
+chunk by chunk.
+
 Dynamic Brotli responses use compression quality 5 to balance response latency and transfer size.
 Both Brotli and gzip flush each chunk so streaming content can arrive before the response finishes.
 Gzip keeps its existing compression level; this setting does not change precompressed static assets

@@ -1,6 +1,6 @@
 ---
 title: "React Renderer"
-description: "Use FARMJS with the default React renderer, including client hooks, streaming SSR, and the experimental AOT compiler."
+description: "Use FARMJS with the default React renderer, including client hooks, streaming SSR, and the opt-in AOT compiler."
 section: "Core"
 ---
 
@@ -138,13 +138,10 @@ store per request and seed the client with the same initial snapshot.
 
 ## AOT compiler
 
-Farm.js's experimental React compiler moves a narrow class of local state-update work from React's
+Farm.js's React compiler moves a narrow class of local state-update work from React's
 runtime render-and-reconcile path into build-time binding metadata. It is opt-in, disabled by
 default, and only affects the React renderer that enables it. Preact, Solid, Vue, Svelte, and
 custom renderers do not receive this transform.
-
-> The compiler is experimental. `@farm.js/react` is still a beta, and eligibility, generated
-> output, and options can change between releases. Unsupported components always stay on React.
 
 The compiler is intentionally conservative. It only transforms a component when it can prove that
 the component has one stable host-element tree and that each supported state value maps to known
@@ -214,7 +211,7 @@ Omitting `compiler` or setting it to `false` disables the transform.
 
 ### Experimental AOT compiler
 
-Upgrading from an earlier beta? The option used to live at
+Upgrading from an experimental beta? The option used to live at
 `react({ experimental: { compiler } })`. That form still works as a
 deprecated alias: it logs a one-time deprecation warning and behaves exactly like the top-level
 option. Setting both keys is an error. This heading preserves existing links to the compiler
@@ -222,12 +219,11 @@ guide; use the [AOT compiler](#aot-compiler) section for new links.
 
 ### Compatibility and release status
 
-`@farm.js/react` is versioned independently from core. A `-beta.N` package version is still a beta;
-moving the configuration option does not by itself publish a stable package, and the compiler stays
-experimental until that happens. The first stable release covers `react({ compiler })`, the
-documented compiler options, and the public `List` component. Inference and annotation mode, hybrid
-and static reactivity, diagnostics, and reporting all remain supported; the advanced options do not
-require an experimental flag.
+`@farm.js/react` is versioned independently from core. The compiler is stable as of `@farm.js/react`
+0.2.0: `react({ compiler })`, the documented compiler options, and the public `List` component follow
+the [versioning policy](/docs/stability#versioning-policy). Inference and annotation mode, hybrid and
+static reactivity, diagnostics, and reporting are all covered; the advanced options do not require
+an experimental flag.
 
 The compiler and `@farm.js/react/compiler-runtime` must come from the same installed package
 version. Generated definitions are an implementation protocol, not a cross-version format.

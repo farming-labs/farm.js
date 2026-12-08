@@ -1,12 +1,15 @@
 // @vitest-environment node
 
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import { writeFarmClientBrotliAssets } from "../nitro/client-brotli-assets";
+import {
+  startFarmClientBrotliAssets,
+  writeFarmClientBrotliAssets,
+} from "../nitro/client-brotli-assets";
 
 const dirs: string[] = [];
 
@@ -72,5 +75,59 @@ describe("writeFarmClientBrotliAssets", () => {
     ]);
     const compressed = await readFile(join(dir, "chunks/page-h0123abcd.js.br"));
     expect(brotliDecompressSync(compressed).toString()).toBe(script);
+  });
+
+  it("overlaps compression via startFarmClientBrotliAssets, predicts outputUrlPaths, and writes to multiple targets", async () => {
+    const dir = await clientOutput({
+      "chunks/page-h0123abcd.js": script,
+      "chunks/tiny-h0123abcd.js": "export const a = 1;\n",
+      "data.json": JSON.stringify({ values: script }),
+    });
+    const mirrorDir = await mkdtemp(join(tmpdir(), "farm-client-brotli-mirror-"));
+    dirs.push(mirrorDir);
+
+    const pending = await startFarmClientBrotliAssets(dir, 6);
+    // Predicts the final URL list synchronously in deterministic order before writing any `.br` file.
+    expect(pending.outputUrlPaths).toEqual([
+      "/chunks/page-h0123abcd.js",
+      "/chunks/page-h0123abcd.js.br",
+      "/chunks/tiny-h0123abcd.js",
+      "/data.json",
+    ]);
+    expect(existsSync(join(dir, "chunks/page-h0123abcd.js.br"))).toBe(false);
+
+    const written = await pending.writeTo([dir, mirrorDir]);
+    expect(written).toEqual([join(dir, "chunks/page-h0123abcd.js")]);
+    const dirBytes = await readFile(join(dir, "chunks/page-h0123abcd.js.br"));
+    const mirrorBytes = await readFile(join(mirrorDir, "chunks/page-h0123abcd.js.br"));
+    expect(mirrorBytes.equals(dirBytes)).toBe(true);
+    expect(brotliDecompressSync(dirBytes).toString()).toBe(script);
+  });
+
+  it("reuses content-addressed cache entries per quality across builds", async () => {
+    const cacheDir = await mkdtemp(join(tmpdir(), "farm-client-brotli-cache-"));
+    dirs.push(cacheDir);
+    const firstDir = await clientOutput({ "chunks/page-h0123abcd.js": script });
+    const secondDir = await clientOutput({ "chunks/page-h0123abcd.js": script });
+
+    await writeFarmClientBrotliAssets(firstDir, 6, { cacheDir });
+    const cacheEntriesAfterFirst = await readdir(cacheDir);
+    expect(cacheEntriesAfterFirst).toHaveLength(1);
+    const firstCompressed = await readFile(join(firstDir, "chunks/page-h0123abcd.js.br"));
+
+    await writeFarmClientBrotliAssets(secondDir, 6, { cacheDir });
+    expect(await readdir(cacheDir)).toEqual(cacheEntriesAfterFirst);
+    const secondCompressed = await readFile(join(secondDir, "chunks/page-h0123abcd.js.br"));
+    expect(secondCompressed.equals(firstCompressed)).toBe(true);
+
+    // A different quality uses a separate cache key.
+    const thirdDir = await clientOutput({ "chunks/page-h0123abcd.js": script });
+    await writeFarmClientBrotliAssets(thirdDir, 4, { cacheDir });
+    expect(await readdir(cacheDir)).toHaveLength(2);
+    expect(
+      brotliDecompressSync(
+        await readFile(join(thirdDir, "chunks/page-h0123abcd.js.br")),
+      ).toString(),
+    ).toBe(script);
   });
 });

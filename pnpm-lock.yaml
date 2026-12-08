@@ -193,8 +193,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/farm-cli
       '@farming-labs/polyroute':
-        specifier: 0.1.0-beta.5
-        version: 0.1.0-beta.5(vite@8.3.4)
+        specifier: 0.1.0-beta.7
+        version: 0.1.0-beta.7(vite@8.3.4)
       '@types/react':
         specifier: ^18.2.45
         version: 18.3.26
@@ -5717,8 +5717,26 @@ packages:
     dev: true
     optional: true
 
+  /@bytecodealliance/jco-node-fs-darwin-arm64@0.3.3:
+    resolution: {integrity: sha512-Id6SFVGhPeh4InWWMLOmuJJ1KzhYV2iPAARBbGkp5VunrnofLUC16xKAZy9h7HboEMlN/5IWkTjgS3H1KdFF8Q==}
+    engines: {node: '>=20'}
+    cpu: [arm64]
+    os: [darwin]
+    requiresBuild: true
+    dev: true
+    optional: true
+
   /@bytecodealliance/jco-node-fs-darwin-x64@0.3.2:
     resolution: {integrity: sha512-Fy/OjHnto7hNE5ksewVkmAMXG/uXyj+RAKFZWQFTzFkp73UyT5vuPjKq3nvx9KolUGWBG37BudEMb4ZAoD9TbQ==}
+    engines: {node: '>=20'}
+    cpu: [x64]
+    os: [darwin]
+    requiresBuild: true
+    dev: true
+    optional: true
+
+  /@bytecodealliance/jco-node-fs-darwin-x64@0.3.3:
+    resolution: {integrity: sha512-9cN0l6QLwVp9S8EHAgTog1RKKDwAT2Rmf9x9aXvGay66OHoAccTPCZM7dW0Fr+80KwvhllLn1J/cyMyEjabsIw==}
     engines: {node: '>=20'}
     cpu: [x64]
     os: [darwin]
@@ -5735,8 +5753,26 @@ packages:
     dev: true
     optional: true
 
+  /@bytecodealliance/jco-node-fs-linux-arm64-gnu@0.3.3:
+    resolution: {integrity: sha512-U8snRaxEKA0Glr5nqFlpdZ6ifEjvjFVr6t09H0tNQAQ7NsNFcOuvm5BCh5RHxqi/1piEoSclm4mzqAEfeyMvMw==}
+    engines: {node: '>=20'}
+    cpu: [arm64]
+    os: [linux]
+    requiresBuild: true
+    dev: true
+    optional: true
+
   /@bytecodealliance/jco-node-fs-linux-arm64-musl@0.3.2:
     resolution: {integrity: sha512-JblDiwD7+Y+w0d/tjaNDX4QdGvh5lyuDc+S/jDeT7sYA1caA9yiwIjLa8PC/lm2xudqSxD+Cuy4AosXvl+qI0g==}
+    engines: {node: '>=20'}
+    cpu: [arm64]
+    os: [linux]
+    requiresBuild: true
+    dev: true
+    optional: true
+
+  /@bytecodealliance/jco-node-fs-linux-arm64-musl@0.3.3:
+    resolution: {integrity: sha512-hx5JkOinr9HPJRu2Q1yUrNkNKZrf6CGUfNjDKm2TJM/RgzPTOXiqjE2EtWydkHB4G9Q2VN3rtUjvSu9NvOSVDg==}
     engines: {node: '>=20'}
     cpu: [arm64]
     os: [linux]
@@ -5753,8 +5789,26 @@ packages:
     dev: true
     optional: true
 
+  /@bytecodealliance/jco-node-fs-linux-x64-gnu@0.3.3:
+    resolution: {integrity: sha512-w38tUflh7DM3k67ldXeOo0J3HgNYFX0ayicN+Jn5yB8Mejwx4KD25iVOxWymOlLTSis65J3Mug35n0fwwszqeg==}
+    engines: {node: '>=20'}
+    cpu: [x64]
+    os: [linux]
+    requiresBuild: true
+    dev: true
+    optional: true
+
   /@bytecodealliance/jco-node-fs-linux-x64-musl@0.3.2:
     resolution: {integrity: sha512-SbAJG2PDV8YAHBESHU9sVSckOitJyvlezdF4CGP5/mOp01JnijVkLVXzGK62yVSfa5TpAybbSd1rk+v36NAW/Q==}
+    engines: {node: '>=20'}
+    cpu: [x64]
+    os: [linux]
+    requiresBuild: true
+    dev: true
+    optional: true
+
+  /@bytecodealliance/jco-node-fs-linux-x64-musl@0.3.3:
+    resolution: {integrity: sha512-w+JIoiPqQAmCSkux7ZcmXgXPTJLcZlbxLwmrDQaAhvz5ZrlYyfLM8GxZ0uktS3H113VNvODTViTNO1n22gkpJw==}
     engines: {node: '>=20'}
     cpu: [x64]
     os: [linux]
@@ -5771,8 +5825,26 @@ packages:
     dev: true
     optional: true
 
+  /@bytecodealliance/jco-node-fs-win32-arm64-msvc@0.3.3:
+    resolution: {integrity: sha512-OJkG/oDYaGwUnPCbYyrena58qccHAJBo3z2xR78f5UFzYHNFbdj8NA5ngjrS6Cqmj5YxDF9tM86FkD22sZGVEQ==}
+    engines: {node: '>=20'}
+    cpu: [arm64]
+    os: [win32]
+    requiresBuild: true
+    dev: true
+    optional: true
+
   /@bytecodealliance/jco-node-fs-win32-x64-msvc@0.3.2:
     resolution: {integrity: sha512-RsPj2t8TvltsMWK7/Z7JcVC/IWPMi07/AJkNLiNTCuGTdT/sseqTThJJwhuz3sjFw7dJdxA+bSGT+23y/KT0fw==}
+    engines: {node: '>=20'}
+    cpu: [x64]
+    os: [win32]
+    requiresBuild: true
+    dev: true
+    optional: true
+
+  /@bytecodealliance/jco-node-fs-win32-x64-msvc@0.3.3:
+    resolution: {integrity: sha512-OvpNn72XRjgoSfYm4i7URcItnJ2Gw0RZnmtbVOxLEsg3MRlQsjX1o5gtDNOjSDjqZxZN6EO7KqXsRPR/XJ2WNA==}
     engines: {node: '>=20'}
     cpu: [x64]
     os: [win32]
@@ -5794,26 +5866,40 @@ packages:
       '@bytecodealliance/jco-node-fs-win32-x64-msvc': 0.3.2
     dev: true
 
-  /@bytecodealliance/jco-transpile@0.24.0:
-    resolution: {integrity: sha512-ISCXvZc+TOX07L+V9WhO7tg8zv1zj9Ll48tT0tKZTUo5O5Cxwn2tCSAMvDtA6Ni6V0baosB3XCaBVFkLNpuBSA==}
+  /@bytecodealliance/jco-node-fs@0.3.3:
+    resolution: {integrity: sha512-D9FxGVXDHAUoYoGDLe6je452W4OUsWrvr+AmLwu66qs/KSsZh64KLkjUErHDA+YyX/oG7/STo8n74/bC35vGhg==}
+    engines: {node: '>=20'}
+    optionalDependencies:
+      '@bytecodealliance/jco-node-fs-darwin-arm64': 0.3.3
+      '@bytecodealliance/jco-node-fs-darwin-x64': 0.3.3
+      '@bytecodealliance/jco-node-fs-linux-arm64-gnu': 0.3.3
+      '@bytecodealliance/jco-node-fs-linux-arm64-musl': 0.3.3
+      '@bytecodealliance/jco-node-fs-linux-x64-gnu': 0.3.3
+      '@bytecodealliance/jco-node-fs-linux-x64-musl': 0.3.3
+      '@bytecodealliance/jco-node-fs-win32-arm64-msvc': 0.3.3
+      '@bytecodealliance/jco-node-fs-win32-x64-msvc': 0.3.3
+    dev: true
+
+  /@bytecodealliance/jco-transpile@0.25.0:
+    resolution: {integrity: sha512-S+zno0qCmM/7nuMEbLmu7dMimSlv/sZLs/xrmkKgm3ZMISy4ASzoPX7vfxGUSTi3r7DnaNqo4HPhnOFySqst2A==}
     dependencies:
-      '@bytecodealliance/preview2-shim': 0.31.1
-      '@bytecodealliance/preview3-shim': 0.14.1
+      '@bytecodealliance/preview2-shim': 0.32.0
+      '@bytecodealliance/preview3-shim': 0.15.0
       binaryen: 132.0.0
       oxc-minify: 0.151.0
     dev: true
 
-  /@bytecodealliance/preview2-shim@0.31.1:
-    resolution: {integrity: sha512-uDVB/IhExDW70TquqVx2l2Q5uwwpH7r5M2ltYccux+0YxXBm4TvqyNHTyYxcoLBsoAar28o7uZSj7GOKVx9uvA==}
+  /@bytecodealliance/preview2-shim@0.32.0:
+    resolution: {integrity: sha512-yQJSilILbENZP0iRlqzyizzJAPRsGryyfQELNx0YD3vGaEPjJLLbFMqZyX3Vvo2XPDw4T2X6BeU4wuWyceSY9g==}
     dependencies:
-      '@bytecodealliance/jco-node-fs': 0.3.2
+      '@bytecodealliance/jco-node-fs': 0.3.3
     dev: true
 
-  /@bytecodealliance/preview3-shim@0.14.1:
-    resolution: {integrity: sha512-rUFh6kIFQEjGbe/TwbGhQPQojOZFiXwk/qr9M21fik3CC/Kk1UJsP9OHNhcdPni6W1+P8ITx/6iJnno+me7Cig==}
+  /@bytecodealliance/preview3-shim@0.15.0:
+    resolution: {integrity: sha512-JAfjGAqX+S2bjZmup+DSx2O2VAn9XoEkLwdcF+CtNsskFEgQIJIbt0tvtQin95PHFO6FAcz5szckePM44Ev8qg==}
     dependencies:
       '@bytecodealliance/jco-node-fs': 0.3.2
-      '@bytecodealliance/preview2-shim': 0.31.1
+      '@bytecodealliance/preview2-shim': 0.32.0
     dev: true
 
   /@cfworker/json-schema@4.1.1:
@@ -7815,8 +7901,8 @@ packages:
   /@farming-labs/orm@0.0.66:
     resolution: {integrity: sha512-YC68T6BDN/uDdMmInRD2mi8U70XqG28Uj9O5lLWHETQSsSqNrdY2NngZd2kycdzxDk+UuGfoIno3EgWKCFT6mA==}
 
-  /@farming-labs/polyroute@0.1.0-beta.5(vite@8.3.4):
-    resolution: {integrity: sha512-SytdUiUoLmzov9YF+Gi5pGe9PWcpa2bCtE1oF6yiCVOzZxuZQE1rLLXNiMGLPDsM3laJeJJFmdA1+98uJu7yYg==}
+  /@farming-labs/polyroute@0.1.0-beta.7(vite@8.3.4):
+    resolution: {integrity: sha512-FYobaOkpKwEWIY24MeTRHg7oSd+k9+4BN3aFBH4kzmYx+CuLf35+wVjpH3pvf/0fZ5LTGE0oPW4Rvt9ch7t/wg==}
     engines: {node: '>=22'}
     peerDependencies:
       '@farming-labs/polyroute-wasmtime': 0.0.0
@@ -7825,7 +7911,8 @@ packages:
       '@farming-labs/polyroute-wasmtime':
         optional: true
     dependencies:
-      '@bytecodealliance/jco-transpile': 0.24.0
+      '@bytecodealliance/jco-transpile': 0.25.0
+      oxc-minify: 0.151.0
       vite: 8.3.4(@types/node@22.20.5)(yaml@2.9.0)
     dev: true
 

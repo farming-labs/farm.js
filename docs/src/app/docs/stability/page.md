@@ -41,9 +41,13 @@ package still resolves a prerelease core, preventing two Farm.js runtimes from b
 
 An integration's stable surface is its Farm.js API: the factory, options, mounted routes, generated client bindings, and documented request and response shapes. Provider behavior follows the provider SDK version declared in the package's peer dependencies.
 
+**Stable, versioned independently:**
+
+- `@farm.js/react`, the React compiler and runtime package (the default React path lives in core)
+- Renderer packages, stable as of 0.2.0: `@farm.js/preact`, `@farm.js/solid`, `@farm.js/vue`, `@farm.js/svelte`
+
 **Beta, versioned independently:**
 
-- Renderer packages: `@farm.js/react` (the React compiler and runtime package; the default React path lives in core), `@farm.js/preact`, `@farm.js/solid`, `@farm.js/vue`, `@farm.js/svelte`
 - Plugins: `@farm.js/analyzer`, `@farm.js/bot`, `@farm.js/cache-redis`, `@farm.js/content`, `@farm.js/hints`, `@farm.js/msw`, `@farm.js/otel`, `@farm.js/partytown`, `@farm.js/preview-tunnel`, `@farm.js/progress`, `@farm.js/pwa`, `@farm.js/scripts`, `@farm.js/search`, `@farm.js/stylex`, `@farm.js/sync`
 
 **Experimental packages:** `@farm.js/convex`, `@farm.js/desktop`, `@farm.js/federation`, `@farm.js/mcp`, `@farm.js/mobile`, `@farm.js/native`, `@farm.js/wasm`, `@farm.js/webmcp`.
@@ -53,17 +57,19 @@ An integration's stable surface is its Farm.js API: the factory, options, mounte
 | Renderer | Level  | Package                    | Notes                                                                 |
 | -------- | ------ | -------------------------- | --------------------------------------------------------------------- |
 | React    | Stable | built into `@farm.js/core` | Default renderer. Used by every template unless you pick another one. |
-| Preact   | Beta   | `@farm.js/preact`          |                                                                       |
-| Solid    | Beta   | `@farm.js/solid`           |                                                                       |
-| Vue      | Beta   | `@farm.js/vue`             |                                                                       |
-| Svelte   | Beta   | `@farm.js/svelte`          | Buffered server rendering (no streaming).                             |
+| Preact   | Stable | `@farm.js/preact`          |                                                                       |
+| Solid    | Stable | `@farm.js/solid`           |                                                                       |
+| Vue      | Stable | `@farm.js/vue`             |                                                                       |
+| Svelte   | Stable | `@farm.js/svelte`          | Buffered server rendering (no streaming).                             |
 
 Framework-level behavior (routing, APIs, actions, queries, middleware, deployment) is renderer-neutral and covered by the shared renderer conformance suite. See [Renderers](/docs/renderers) for the per-renderer capability matrix.
 
-### Experimental React compiler
+A renderer package's stable surface is its `vite`, `server`, and `client` entries, its bindings, and its documented options. Features the capability matrix marks experimental, such as callable actions and server queries outside React, stay experimental.
 
-The compiler is experimental. Its package is independently versioned and stays beta until its first
-non-prerelease version is published. Its application API is `react({ compiler: true })`; the former
+### React compiler
+
+The compiler is stable as of `@farm.js/react` 0.2.0. Its package is versioned independently from the
+shared release group. Its application API is `react({ compiler: true })`; the former
 `experimental.compiler` spelling is a deprecated compatibility alias. The compiler is disabled by
 default, and unsupported components retain the normal React path.
 

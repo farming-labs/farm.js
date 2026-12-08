@@ -458,4 +458,31 @@ describe("app markdown pages", () => {
 
     expect(response).toBeNull();
   });
+
+  it("fast-paths markdown route config extraction when no export keyword is present and keeps module.source intact", async () => {
+    const {
+      createFarmMarkdownRouteModule,
+      readFarmMarkdownRouteConfig,
+      withoutFarmMarkdownRouteConfig,
+    } = await import("../app-markdown-runtime");
+    const plainSource =
+      "---\ntitle: Quickstart\ndescription: Get started fast\n---\n\n# Quickstart\n\nPlain body.\n";
+    expect(readFarmMarkdownRouteConfig(plainSource)).toEqual({});
+    expect(withoutFarmMarkdownRouteConfig(plainSource)).toBe(plainSource);
+
+    const mod = createFarmMarkdownRouteModule({
+      source: plainSource,
+      filePath: "src/app/docs/page.mdx",
+    });
+    expect(mod.source).toBe(plainSource);
+    expect(mod.metadata).toEqual({
+      title: "Quickstart",
+      description: "Get started fast",
+      source: "src/app/docs/page.mdx",
+    });
+
+    const configuredSource = "export const revalidate = 60;\n\n# Cached\n";
+    expect(readFarmMarkdownRouteConfig(configuredSource)).toEqual({ revalidate: 60 });
+    expect(withoutFarmMarkdownRouteConfig(configuredSource)).toBe("\n# Cached\n");
+  });
 });

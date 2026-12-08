@@ -131,6 +131,8 @@ Install the workspace Playwright browser with `pnpm exec playwright install chro
 the system temporary directory as `farm-packed-react-compiler-on.png` and
 `farm-packed-react-compiler-off.png`; `FARM_EXPERIMENT_SCREENSHOT` selects another base filename.
 The existing `pnpm test:packed-app` still checks the basic starter without requiring a browser.
+`pnpm test:packed-app --renderer <preact|solid|vue|svelte>` runs the same check on the basic
+starter with another renderer's packed adapter; run it for each renderer package being released.
 
 After those gates pass, make the independent version promotion as a dedicated release change,
 not a shared-group bump. Run `node scripts/bump-independent.js @farm.js/react <version>` with the

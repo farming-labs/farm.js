@@ -8,6 +8,7 @@ import {
 } from "../agent-mcp";
 import { handleFarmDefaultMCPRequest, type FarmDefaultMCPContext } from "../agent-mcp-handler";
 import { resolveFarmAgentConfig } from "../agent-config";
+import { computeFarmSha256Digest, type FarmStaticSkill } from "../agent-skills";
 import { createFarmAiCatalogResponse, listFarmMCPLlmsTxtLinks } from "../ai-catalog";
 import { createFarmAppManifest } from "../app-manifest";
 import { resolveMarkdownConfig } from "../markdown";
@@ -645,5 +646,171 @@ describe("default MCP registration", () => {
         ),
       }),
     ]);
+  });
+});
+
+describe("default MCP Skills extension", () => {
+  const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
+
+  function skillsContext(skills: FarmStaticSkill[] | undefined): FarmDefaultMCPContext {
+    return { ...context, cacheTtlMs: 45_000, ...(skills ? { listSkills: () => skills } : {}) };
+  }
+
+  async function call(ctx: FarmDefaultMCPContext, method: string, params?: unknown) {
+    const response = await handleFarmDefaultMCPRequest(
+      post({ jsonrpc: "2.0", id: 1, method, ...(params === undefined ? {} : { params }) }),
+      ctx,
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()) as { result?: any; error?: any };
+  }
+
+  it("advertises the extension and lists every skill file with its SHA-256 digest and byte size", async () => {
+    const skillBody =
+      "---\nname: deploy\ndescription: Deploy guide\n---\n# Deploy\nRun farm build — then ship.\n";
+    const helperBody = 'export const ok = "✓";\n';
+    const logo = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]);
+    const ctx = skillsContext([
+      {
+        name: "deploy",
+        title: "Deploy Skill",
+        description: "Deploy guide",
+        content: skillBody,
+        digest: await computeFarmSha256Digest(skillBody),
+        files: [
+          {
+            path: "scripts/check.ts",
+            content: helperBody,
+            mimeType: "text/typescript",
+            digest: await computeFarmSha256Digest(helperBody),
+          },
+          {
+            path: "assets/logo.png",
+            content: logo,
+            mimeType: "image/png",
+            digest: await computeFarmSha256Digest(logo),
+          },
+        ],
+      },
+    ]);
+
+    const initialized = await call(ctx, "initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+    });
+    expect(initialized.result.capabilities).toEqual({
+      tools: { listChanged: false },
+      resources: { listChanged: false },
+      extensions: { [SKILLS_EXTENSION]: {} },
+    });
+
+    const deploy = {
+      uri: "skill://deploy/SKILL.md",
+      frontmatter: { name: "deploy", description: "Deploy guide" },
+      resources: [
+        {
+          uri: "skill://deploy/SKILL.md",
+          digest: await computeFarmSha256Digest(skillBody),
+          size: new TextEncoder().encode(skillBody).byteLength,
+        },
+        {
+          uri: "skill://deploy/scripts/check.ts",
+          digest: await computeFarmSha256Digest(helperBody),
+          size: new TextEncoder().encode(helperBody).byteLength,
+        },
+        {
+          uri: "skill://deploy/assets/logo.png",
+          digest: await computeFarmSha256Digest(logo),
+          size: logo.byteLength,
+        },
+      ],
+    };
+    const listed = await call(ctx, "skills/list");
+    expect(listed.result).toEqual({
+      resultType: "complete",
+      skills: [deploy],
+      ttlMs: 45_000,
+      cacheScope: "public",
+    });
+
+    // Each listed file reads back at its listed size and digest, as mcpfs checks on open.
+    for (const file of deploy.resources) {
+      const [content] = (await call(ctx, "resources/read", { uri: file.uri })).result.contents;
+      const bytes =
+        typeof content.text === "string"
+          ? new TextEncoder().encode(content.text)
+          : Uint8Array.from(atob(content.blob), (char) => char.charCodeAt(0));
+      expect(bytes.byteLength, file.uri).toBe(file.size);
+      expect(await computeFarmSha256Digest(bytes), file.uri).toBe(file.digest);
+    }
+
+    expect((await call(ctx, "skills/get", { uri: "skill://deploy/SKILL.md" })).result).toEqual({
+      resultType: "complete",
+      skill: deploy,
+      ttlMs: 45_000,
+      cacheScope: "public",
+    });
+    for (const uri of ["skill://nope/SKILL.md", "skill://deploy/scripts/check.ts"]) {
+      expect((await call(ctx, "skills/get", { uri })).error).toMatchObject({
+        code: -32602,
+        message: expect.stringContaining(uri),
+      });
+    }
+    expect((await call(ctx, "skills/get", {})).error).toMatchObject({ code: -32602 });
+  });
+
+  it("does not advertise the extension when the app serves no skills", async () => {
+    for (const ctx of [skillsContext(undefined), skillsContext([])]) {
+      const initialized = await call(ctx, "initialize", { protocolVersion: "2025-11-25" });
+      expect(initialized.result.capabilities.extensions).toBeUndefined();
+    }
+  });
+
+  it("pages skills/list without splitting a skill and rejects a cursor it did not issue", async () => {
+    const names = Array.from(
+      { length: 120 },
+      (_, index) => `skill-${String(index).padStart(3, "0")}`,
+    );
+    const ctx = skillsContext(
+      await Promise.all(
+        names.map(async (name) => ({
+          name,
+          description: `Skill ${name}`,
+          content: `# ${name}\n`,
+          digest: await computeFarmSha256Digest(`# ${name}\n`),
+          files: [
+            {
+              path: "notes.md",
+              content: `${name} notes\n`,
+              digest: await computeFarmSha256Digest(`${name} notes\n`),
+            },
+          ],
+        })),
+      ),
+    );
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const { result } = await call(ctx, "skills/list", cursor === undefined ? {} : { cursor });
+      pages += 1;
+      for (const skill of result.skills) {
+        expect(skill.resources.map((file: { uri: string }) => file.uri)).toEqual([
+          skill.uri,
+          skill.uri.replace("SKILL.md", "notes.md"),
+        ]);
+        seen.push(skill.frontmatter.name);
+      }
+      cursor = result.nextCursor;
+    } while (cursor !== undefined && pages < 10);
+    expect(pages).toBeGreaterThan(1);
+    expect(seen).toEqual(names);
+
+    for (const invalid of ["not-a-cursor", "-1", 7]) {
+      expect((await call(ctx, "skills/list", { cursor: invalid })).error).toMatchObject({
+        code: -32602,
+      });
+    }
   });
 });

@@ -1,14 +1,14 @@
 # Meta-framework benchmark
 
-Generated 2026-12-07T07:46:37.814Z at Farm commit 74ee23b9905e.
+Generated 2026-12-07T07:21:04.438Z at Farm commit 955e5c76ed96.
 
 | Framework               | First dev page | Warm dev | Fixture build | Production boot | Production response p50 / p95 | Decoded HTML | Encoded body | Actual encoding (dev / prod) |
 | ----------------------- | -------------: | -------: | ------------: | --------------: | ----------------------------: | -----------: | -----------: | ---------------------------- |
-| Farm.js 0.2.5           |          460ms |   2.19ms |         546ms |            74ms |               0.65ms / 1.68ms |      8,253 B |      8,253 B | identity / identity          |
-| Next.js 16.2.10         |          2.18s |     30ms |         2.94s |           264ms |               3.32ms / 4.43ms |     30,842 B |     30,842 B | identity / identity          |
-| SvelteKit 2.70.1        |          1.18s |   2.36ms |         1.85s |            71ms |               0.68ms / 1.06ms |      8,356 B |      8,356 B | identity / identity          |
-| Nuxt 4.5.0              |          2.73s |   3.54ms |         5.43s |           131ms |               1.17ms / 2.51ms |      8,527 B |      8,527 B | identity / identity          |
-| TanStack Start 1.168.32 |          1.30s |   4.74ms |         727ms |            87ms |               1.10ms / 2.15ms |      9,285 B |      9,285 B | identity / identity          |
+| Farm.js 0.2.5           |          566ms |   2.33ms |         667ms |            86ms |               0.70ms / 1.86ms |      8,253 B |      8,253 B | identity / identity          |
+| Next.js 16.2.10         |          3.14s |     30ms |         3.40s |           328ms |               3.53ms / 7.41ms |     30,842 B |     30,842 B | identity / identity          |
+| SvelteKit 2.70.1        |          1.13s |   2.21ms |         1.93s |            72ms |               0.75ms / 1.70ms |      8,356 B |      8,356 B | identity / identity          |
+| Nuxt 4.5.0              |          3.95s |   3.83ms |         6.29s |           134ms |               1.25ms / 1.99ms |      8,527 B |      8,527 B | identity / identity          |
+| TanStack Start 1.168.32 |          1.54s |   5.11ms |         791ms |            90ms |               1.27ms / 3.20ms |      9,285 B |      9,285 B | identity / identity          |
 
 Lower is better. Values are medians unless a percentile is named.
 

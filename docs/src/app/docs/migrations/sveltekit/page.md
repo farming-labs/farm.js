@@ -123,8 +123,8 @@ Keep the [SvelteKit page-options contract](https://svelte.dev/docs/kit/page-opti
 matching SSR, prerendering, and client behavior.
 
 Use the parity guide to choose explicit API and middleware replacements. Keep the original app
-until production checks pass. Farm.js's experimental React rendering and compiler features do not
-apply to this Svelte migration.
+until production checks pass. Farm.js's React compiler and experimental React rendering features do
+not apply to this Svelte migration.
 
 ## Create the Farm.js shell
 

@@ -59,6 +59,7 @@ import {
   loadSkillsFromDirectory,
   loadSkillsFromIndex,
   registerSkills,
+  SKILLS_EXTENSION,
   toStaticSkills,
   validateSkills,
   type BoundSkill,
@@ -161,7 +162,7 @@ export function apiMcp(options: APIMCPOptions): FarmPlugin {
   const publicStaticSkills = !normalized.authorize ? toStaticSkills(skills) : [];
   let unpublishCatalog: (() => void) | undefined;
 
-  const needsRuntimeBefore = Boolean(normalized.oauth || publicStaticSkills.length > 0);
+  const needsRuntime = Boolean(normalized.oauth || publicStaticSkills.length > 0);
 
   return {
     name: "farm:api-mcp",
@@ -196,27 +197,49 @@ export function apiMcp(options: APIMCPOptions): FarmPlugin {
     },
     // Only an oauth or public-skills endpoint has metadata to serve, so others add no runtime hooks:
     // any runtime hook makes the production build bundle the plugin runtime.
-    ...(needsRuntimeBefore
+    ...(needsRuntime
       ? {
           runtime: {
-            // before only answers OAuth protected-resource metadata and public /.well-known/agent-skills/*;
-            // all other requests pass through untouched.
-            cache: "public" as const,
-            before: ({ request }) => {
-              if (normalized.oauth) {
-                const metadata = protectedResourceMetadata(request, normalized);
-                if (metadata) return metadata;
-              }
-              if (publicStaticSkills.length > 0) {
-                const skillResponse = createFarmAgentSkillsResponse(request, publicStaticSkills);
-                if (skillResponse) return skillResponse;
-              }
-              return undefined;
-            },
+            ...(normalized.oauth
+              ? {
+                  // before only answers OAuth protected-resource metadata; all other requests
+                  // pass through untouched.
+                  cache: "public" as const,
+                  before: ({ request }: { request: Request }) =>
+                    protectedResourceMetadata(request, normalized),
+                }
+              : {}),
+            ...(publicStaticSkills.length > 0
+              ? {
+                  // The skills mirror answers after app middleware, and only a path the app
+                  // left as a 404, so a guard that refused the request (401, 403, a redirect)
+                  // still stands, like the AI catalog core serves after middleware.
+                  after: ({ request, response }: { request: Request; response: Response }) =>
+                    answerUnhandledSkillsRequest(request, response, publicStaticSkills),
+                }
+              : {}),
           },
         }
       : {}),
   };
+}
+
+function answerUnhandledSkillsRequest(
+  request: Request,
+  response: Response,
+  skills: ReturnType<typeof toStaticSkills>,
+): Response | undefined {
+  if (response.status !== 404) return undefined;
+  const skillResponse = createFarmAgentSkillsResponse(request, skills);
+  if (!skillResponse) return undefined;
+  // A guard that let this visitor through marks the response private; keep it that way so a
+  // shared cache never hands the skill to a visitor the guard would refuse.
+  const cacheControl = response.headers.get("cache-control");
+  if (cacheControl && /\b(private|no-store)\b/i.test(cacheControl)) {
+    skillResponse.headers.set("Cache-Control", cacheControl);
+  }
+  void response.body?.cancel().catch(() => {});
+  return skillResponse;
 }
 
 function createHandler(
@@ -329,6 +352,7 @@ function createHandler(
         tools: {},
         ...(resources.length > 0 || skills.length > 0 ? { resources: {} } : {}),
         ...(prompts.length > 0 ? { prompts: {} } : {}),
+        ...(skills.length > 0 ? { extensions: { [SKILLS_EXTENSION]: {} } } : {}),
       },
       // Bounds the work of validating one call's arguments; the SDK sets no limit.
       maxToolInputElements: options.maxToolInputElements,

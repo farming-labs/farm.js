@@ -32,6 +32,11 @@ import { hasPolyroutePlugin, isFarmAPIRouteFileName } from "./route-files";
 import { resolveRouteOpenAPIConfig } from "../openapi/route-config";
 import type { RouteOpenAPIConfig } from "../openapi/types";
 import { AmbiguousRouteError, NonTerminalCatchAllRouteError } from "../routing/specificity";
+import {
+  readFarmDirectoryEntries,
+  withFarmSourceSnapshotOf,
+  type FarmSourceSnapshotStore,
+} from "../utils/source-snapshot";
 
 export interface APIRoute extends FarmRouteRuntimeConfig {
   pluginMethods?: string[];
@@ -54,6 +59,8 @@ export interface APIRouteManagerOptions {
   dispatch?: PluginAPIDispatch;
   /** Whether Vite loaded the Polyroute plugin (avoids probing a lazy build server). */
   polyroute?: boolean;
+  /** @internal Shared build snapshot to reuse cached directory listings. */
+  sourceSnapshot?: FarmSourceSnapshotStore;
 }
 
 export interface APIRouteHandlerOptions {
@@ -86,6 +93,7 @@ export class APIRouteManager {
   private basePath?: string;
   private dispatch?: PluginAPIDispatch;
   private polyroute?: boolean;
+  private sourceSnapshot?: FarmSourceSnapshotStore;
   private discovery: Promise<void> = Promise.resolve();
 
   constructor(
@@ -102,6 +110,7 @@ export class APIRouteManager {
     this.basePath = options.basePath;
     this.dispatch = options.dispatch;
     this.polyroute = options.polyroute;
+    this.sourceSnapshot = options.sourceSnapshot;
   }
 
   /** Every file the current handlers were loaded from: route files and root routes files. */
@@ -133,6 +142,7 @@ export class APIRouteManager {
           basePath: this.basePath,
           dispatch: this.dispatch,
           polyroute: this.polyroute,
+          sourceSnapshot: this.sourceSnapshot,
         });
         await next.discoverInto();
         this.routes = next.routes;
@@ -147,11 +157,9 @@ export class APIRouteManager {
   private async discoverInto(): Promise<void> {
     for (const appDir of this.appDirs) {
       const apiDir = path.join(appDir, "api");
-      let routeFiles: string[] = [];
-
-      if (fs.existsSync(apiDir)) {
-        routeFiles = this.findRouteFiles(apiDir);
-      }
+      const routeFiles = this.sourceSnapshot
+        ? withFarmSourceSnapshotOf(this.sourceSnapshot, () => this.findRouteFiles(apiDir))
+        : this.findRouteFiles(apiDir);
 
       for (const filePath of routeFiles) {
         await this.loadRoute(filePath, appDir);
@@ -183,12 +191,10 @@ export class APIRouteManager {
     polyroute = this.polyroute ?? hasPolyroutePlugin(this.viteServer?.config?.plugins),
   ): string[] {
     const files: string[] = [];
-
-    if (!fs.existsSync(dir)) {
+    const entries = readFarmDirectoryEntries(dir);
+    if (!entries) {
       return files;
     }
-
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
 
     for (const entry of entries) {
       const fullPath = path.join(dir, entry.name);

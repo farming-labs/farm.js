@@ -136,12 +136,6 @@ code {
   color: var(--ink);
 }
 
-.experimental-label {
-  border-left: 1px solid var(--line-strong);
-  padding-left: 0.65rem;
-  color: var(--accent);
-}
-
 .hero-copy h1 {
   max-width: 700px;
   margin: 1.4rem 0 0;

@@ -27,11 +27,13 @@ interface StoredRoutePlanCache {
 export interface RestoredRouteHydrationPlan {
   plan: ClientModuleHydrationPlan;
   files: Set<string>;
+  /** Verified `mtimeMs:size` (or `"missing"`) stamps for every file in `files`. */
+  fileStamps: Map<string, string>;
   planKey: string;
 }
 
 /** Bump whenever hydration plan semantics or this file's shape change. */
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const ENV_PROJECT_FILES = [
   "package.json",
@@ -50,7 +52,6 @@ const ENV_PROJECT_FILES = [
 ];
 
 const ENV_NODE_MODULES_SENTINELS = [
-  "node_modules",
   path.join("node_modules", ".modules.yaml"),
   path.join("node_modules", ".package-lock.json"),
   path.join("node_modules", ".pnpm", "lock.yaml"),
@@ -85,6 +86,28 @@ function stampAnyPath(target: string): string {
 }
 
 /**
+ * The packages a `node_modules` directory holds, by name, and which of them are links. The
+ * directory's own modification time is not a fingerprint: the first dev server run creates Vite's
+ * `node_modules/.vite`, which would discard everything that run persisted. A package name never
+ * starts with a dot, so tool caches (`.vite`, `.cache`) are left out; installs that keep the names
+ * rewrite the lockfiles and package manager sentinels hashed beside this.
+ */
+function stampInstalledPackages(dir: string): string {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return "missing";
+  }
+  const names: string[] = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue;
+    names.push(entry.isSymbolicLink() ? `${entry.name}@` : entry.name);
+  }
+  return names.sort().join(",");
+}
+
+/**
  * Compute a fast fingerprint covering project config, resolver settings, lockfiles, and
  * `node_modules` sentinels up to the workspace root so any dependency or config change
  * invalidates persisted route hydration plans.
@@ -115,6 +138,8 @@ export function computeRouteHydrationPlanEnvHash(projectRoot: string, contextKey
       const full = path.join(rootDir, rel);
       hash.update(`${full}=${stampAnyPath(full)}\n`);
     }
+    const modules = path.join(rootDir, "node_modules");
+    hash.update(`${modules}=${stampInstalledPackages(modules)}\n`);
     for (const rel of ENV_NODE_MODULES_SENTINELS) {
       const full = path.join(rootDir, rel);
       hash.update(`${full}=${stampAnyPath(full)}\n`);
@@ -181,6 +206,7 @@ export class RouteHydrationPlanDiskCache {
   private storedPaths: PathStamp[] = [];
   private storedEntries = new Map<string, StoredRoutePlanEntry>();
   private readonly unchangedPaths = new Map<number, boolean>();
+  private readonly verifiedFileStamps = new Map<string, PathStamp>();
   private dirty = false;
 
   constructor(private readonly file: string) {}
@@ -190,6 +216,7 @@ export class RouteHydrationPlanDiskCache {
     this.storedPaths = [];
     this.storedEntries.clear();
     this.unchangedPaths.clear();
+    this.verifiedFileStamps.clear();
     this.dirty = false;
 
     let raw: unknown;
@@ -239,12 +266,16 @@ export class RouteHydrationPlanDiskCache {
     }
 
     const files = new Set<string>();
+    const fileStamps = new Map<string, string>();
     for (const index of entry.files) {
       if (!this.isPathUnchanged(index, "file")) {
         this.dirty = true;
         return undefined;
       }
-      files.add(this.storedPaths[index]![0]);
+      const stamp = this.storedPaths[index]!;
+      files.add(stamp[0]);
+      fileStamps.set(stamp[0], stamp[1] === -1 ? "missing" : `${stamp[2]}:${stamp[1]}`);
+      this.verifiedFileStamps.set(stamp[0], stamp);
     }
     for (const index of entry.directories) {
       if (!this.isPathUnchanged(index, "directory")) {
@@ -256,6 +287,7 @@ export class RouteHydrationPlanDiskCache {
     return {
       plan: cloneHydrationPlan(entry.plan),
       files,
+      fileStamps,
       planKey: entry.planKey,
     };
   }
@@ -278,6 +310,14 @@ export class RouteHydrationPlanDiskCache {
         plannedAt?: number;
       }
     >,
+    options?: {
+      /**
+       * Resolved paths written deterministically by Farm.js itself during this plan (e.g.
+       * `.farm/client-references/...`). They are still stamped so later deletions or edits
+       * invalidate the entry, but their fresh mtime is not treated as a racing user edit.
+       */
+      exemptRecentFiles?: ReadonlySet<string>;
+    },
   ): void {
     if (!this.envHash) return;
     if (!this.dirty && ownerPlans.size === this.storedEntries.size) {
@@ -300,19 +340,25 @@ export class RouteHydrationPlanDiskCache {
     const paths: PathStamp[] = [];
     const pathIndexes = new Map<string, number>();
     const stampCache = new Map<string, PathStamp | undefined>();
+    const exemptRecentFiles = options?.exemptRecentFiles;
 
-    const getStampedIndex = (target: string, kind: "file" | "directory"): number | undefined => {
+    const getStamp = (target: string, kind: "file" | "directory"): PathStamp | undefined => {
       const cacheKey = `${kind}:${target}`;
-      const existingIndex = pathIndexes.get(cacheKey);
-      if (existingIndex !== undefined) return existingIndex;
       let stamp = stampCache.get(cacheKey);
       if (stamp === undefined && !stampCache.has(cacheKey)) {
         stamp = stampPath(target, kind);
         stampCache.set(cacheKey, stamp);
       }
-      if (!stamp) return undefined;
-      const index = paths.push(stamp) - 1;
-      pathIndexes.set(cacheKey, index);
+      return stamp;
+    };
+
+    const internStamp = (stamp: PathStamp, kind: "file" | "directory"): number => {
+      const cacheKey = `${kind}:${stamp[0]}`;
+      let index = pathIndexes.get(cacheKey);
+      if (index === undefined) {
+        index = paths.push(stamp) - 1;
+        pathIndexes.set(cacheKey, index);
+      }
       return index;
     };
 
@@ -322,12 +368,12 @@ export class RouteHydrationPlanDiskCache {
       // Do not persist plans that reported an error; recompute them so diagnostics stay fresh.
       if (entry.plan.islandsError) continue;
 
-      const fileIndexes: number[] = [];
+      const fileStamps: PathStamp[] = [];
       const dirSet = new Set<string>();
       let valid = true;
       for (const file of entry.files) {
-        const idx = getStampedIndex(file, "file");
-        if (idx === undefined) {
+        const stamp = getStamp(file, "file");
+        if (!stamp) {
           valid = false;
           break;
         }
@@ -335,42 +381,54 @@ export class RouteHydrationPlanDiskCache {
         // have been read before the save, so its new stamp would vouch for a plan of the old
         // contents: leave the plan out, and the next run plans it again. A save sets the
         // modification time to the time of the save; the margin covers filesystems that round it
-        // down to the second or two.
-        const stamp = paths[idx]!;
+        // down to the second or two. Files Farm.js itself just generated during this plan, or
+        // files whose current stamp still matches the one already verified from the previous
+        // persisted cache, did not race the plan.
         if (
           entry.plannedAt !== undefined &&
           stamp[1] !== -1 &&
-          stamp[2] >= entry.plannedAt - CHANGED_DURING_PLAN_MARGIN_MS
+          stamp[2] >= entry.plannedAt - CHANGED_DURING_PLAN_MARGIN_MS &&
+          !exemptRecentFiles?.has(file)
         ) {
-          valid = false;
-          break;
+          const verified = this.verifiedFileStamps.get(file);
+          const matchesVerified =
+            verified !== undefined &&
+            verified[1] === stamp[1] &&
+            verified[2] === stamp[2] &&
+            verified[3] === stamp[3];
+          if (!matchesVerified) {
+            valid = false;
+            break;
+          }
         }
-        fileIndexes.push(idx);
+        fileStamps.push(stamp);
         // A missing optional file (e.g. `jsconfig.json`) is tracked directly by its `[-1,-1,-1]`
         // sentinel, so creating it invalidates the entry without pinning unrelated sibling files
         // in `projectRoot`.
-        if (paths[idx]![1] !== -1) {
+        if (stamp[1] !== -1) {
           dirSet.add(path.dirname(file));
         }
       }
       if (!valid) continue;
 
-      const dirIndexes: number[] = [];
+      const dirStamps: PathStamp[] = [];
       for (const dir of dirSet) {
-        const idx = getStampedIndex(dir, "directory");
-        if (idx === undefined) {
+        const stamp = getStamp(dir, "directory");
+        if (!stamp) {
           valid = false;
           break;
         }
-        dirIndexes.push(idx);
+        dirStamps.push(stamp);
       }
       if (!valid) continue;
 
+      // Commit path table entries only after the entry is accepted so skipped entries never
+      // leave orphaned path stamps in the persisted JSON.
       entries[key] = {
         planKey: entry.planKey,
         plan: cloneHydrationPlan(entry.plan),
-        files: fileIndexes,
-        directories: dirIndexes,
+        files: fileStamps.map((stamp) => internStamp(stamp, "file")),
+        directories: dirStamps.map((stamp) => internStamp(stamp, "directory")),
       };
     }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -234,6 +235,105 @@ test("`farm dev --cron` moves the schedule to the server a config edit starts", 
     // Closing the server outside a restart ends `farm dev`, and the schedule with it.
     second.httpServer.emit("close");
     assert.equal(cron.scheduler.entries[0].timer.isStopped(), true);
+  } finally {
+    cron.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("`farm dev --cron` applies a cronRoute() schedule saved while it runs", async () => {
+  const root = await createTempProject();
+  // Counts the config's evaluations: an edit that cannot change the schedule must not load it.
+  const config = path.join(root, "farm.config.mjs");
+  await writeFile(
+    config,
+    `globalThis[Symbol.for(${JSON.stringify(root)})] = (globalThis[Symbol.for(${JSON.stringify(root)})] ?? 0) + 1;\n${await readFile(config, "utf8")}`,
+  );
+  const configLoads = () => globalThis[Symbol.for(root)];
+  const httpServer = new EventEmitter();
+  httpServer.address = () => ({ port: 4103 });
+  const server = { httpServer, watcher: new EventEmitter() };
+  const calls = [];
+  let cleanupStarted;
+  const started = new Promise((resolve) => {
+    cleanupStarted = resolve;
+  });
+  let finishCleanup;
+  const cron = await startFarmDevCronScheduler(server, {
+    root,
+    fetch: async (url, init) => {
+      calls.push({ url: String(url), signal: init.signal });
+      if (String(url).endsWith("/api/maintenance/cleanup")) {
+        cleanupStarted();
+        await new Promise((resolve) => {
+          finishCleanup = resolve;
+        });
+      }
+      return Response.json({ ok: true });
+    },
+  });
+  const save = async (file, source) => {
+    const event = source === null ? "unlink" : existsSync(file) ? "change" : "add";
+    if (source === null) await rm(file);
+    else {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, source);
+    }
+    server.watcher.emit(event, file);
+    await cron.settled;
+  };
+  const tick = path.join(root, "src", "app", "api", "tick", "route.ts");
+  const tickRoute = (schedule) =>
+    `import { cronRoute } from "@farm.js/core/cron";\nexport const GET = cronRoute(async () => Response.json({ ok: true }), { name: "tick", schedule: ${JSON.stringify(schedule)} });\n`;
+  const schedules = () =>
+    cron.scheduler.entries.map((entry) => `${entry.job.name} ${entry.job.path} ${entry.schedule}`);
+
+  try {
+    assert.deepEqual(schedules(), ["dailyCleanup /api/maintenance/cleanup 0 2 * * *"]);
+    assert.equal(configLoads(), 1);
+    const cleanup = cron.scheduler.entries[0].timer.trigger();
+    await started;
+
+    // A new route's schedule runs, and the run the previous schedule started is not aborted.
+    await save(tick, tickRoute("*/5 * * * *"));
+    assert.deepEqual(schedules(), [
+      "dailyCleanup /api/maintenance/cleanup 0 2 * * *",
+      "tick /api/tick */5 * * * *",
+    ]);
+    assert.equal(calls[0].signal.aborted, false);
+    await cron.scheduler.entries[1].timer.trigger();
+    assert.equal(calls.at(-1).url, "http://localhost:4103/api/tick");
+    // The job the previous schedule is running is still skipped instead of overlapping.
+    await cron.scheduler.entries[0].timer.trigger();
+    assert.equal(calls.filter((call) => call.url.endsWith("/cleanup")).length, 1);
+
+    // An API route without cronRoute() leaves the schedule and the config alone.
+    const running = cron.scheduler;
+    const loads = configLoads();
+    await save(
+      path.join(root, "src", "app", "api", "other", "route.ts"),
+      "export const GET = () => new Response('ok');\n",
+    );
+    assert.equal(cron.scheduler, running);
+    assert.equal(configLoads(), loads);
+
+    await save(tick, tickRoute("*/10 * * * *"));
+    assert.deepEqual(schedules().slice(1), ["tick /api/tick */10 * * * *"]);
+
+    // A schedule that does not parse keeps the running one.
+    await save(tick, tickRoute("every minute"));
+    assert.deepEqual(schedules().slice(1), ["tick /api/tick */10 * * * *"]);
+
+    // Removing the schedule, or the route, takes the job out.
+    await save(tick, "export const GET = () => new Response('ok');\n");
+    assert.deepEqual(schedules(), ["dailyCleanup /api/maintenance/cleanup 0 2 * * *"]);
+    await save(tick, tickRoute("*/5 * * * *"));
+    assert.equal(schedules().length, 2);
+    await save(tick, null);
+    assert.deepEqual(schedules(), ["dailyCleanup /api/maintenance/cleanup 0 2 * * *"]);
+
+    finishCleanup();
+    await cleanup;
   } finally {
     cron.stop();
     await rm(root, { recursive: true, force: true });

@@ -23,7 +23,7 @@ export default function HomePage() {
           <p className="playground-lede">
             A full-stack framework for the web and agents: typesafe APIs
             and server functions, integrations as typed modules, and an
-            experimental compiler that turns component updates into direct DOM
+            opt-in compiler that turns component updates into direct DOM
             patches. This page rendered on the server at{" "}
             <code>{renderedAt}</code>. Edit <code>src/app/page.tsx</code> and
             watch it hot-reload.

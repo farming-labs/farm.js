@@ -30,8 +30,10 @@ import {
   formatToolHelp,
   formatToolSafetyBadge,
   isToolDestructive,
+  isToolParameterless,
   isToolReadOnly,
   parseToolCliArgs,
+  toTerminalText,
 } from "./schema-cli";
 import { runDeepSearch, searchCatalogLocally, type FarmMcpSearchKind } from "./search";
 import {
@@ -74,6 +76,7 @@ export {
   isToolDestructive,
   isToolReadOnly,
   parseToolCliArgs,
+  toTerminalText,
 } from "./schema-cli";
 export {
   findDeepSearchTool,
@@ -104,8 +107,20 @@ export async function connectFarmMcp(
   if (!catalog.catalogEtag && discovered.catalogEtag) {
     catalog.catalogEtag = discovered.catalogEtag;
   }
-  const profileName =
-    options.profile?.trim() || deriveProfileName(discovered.endpoint, catalog.serverName);
+  const explicitName = options.profile?.trim();
+  const profileName = explicitName || deriveProfileName(discovered.endpoint, catalog.serverName);
+  if (!explicitName) {
+    // The derived name is usually the server's own serverInfo.name, which any server can claim
+    // and every @farm.js/mcp app on its default reports as "farm-api". Saving over a profile
+    // for another endpoint would move its name, token variable, and active slot to this server.
+    const existing = (await loadProfilesStore(options.stateDir)).profiles[profileName];
+    if (existing && existing.endpoint !== discovered.endpoint) {
+      throw new FarmMcpError(
+        "MCP_PROFILE_CONFLICT",
+        `Profile "${profileName}" already connects to ${existing.endpoint}, and ${discovered.endpoint} reports the same name. Pass \`--profile <name>\` to save it under another name, or \`--profile ${profileName}\` to replace the saved profile.`,
+      );
+    }
+  }
   const profile: FarmMcpProfile = {
     name: profileName,
     endpoint: discovered.endpoint,
@@ -272,7 +287,14 @@ export async function helpFarmMcpTool(
 export interface CallFarmMcpToolOptions extends McpRequestOptions {
   profile?: string;
   stateDir?: string;
+  /** JSON arguments object used as the base input, as if it had been read from stdin. */
   stdinJson?: string;
+  /**
+   * Reads the JSON arguments object from stdin. Called only when the arguments include `-`
+   * (`explicit: true`), or carry no tool input for a tool that declares parameters, so an open
+   * stdin pipe never blocks a call that already has its input.
+   */
+  readStdin?: (request: { explicit: boolean }) => Promise<string | undefined>;
   readOnly?: boolean;
   yes?: boolean;
   json?: boolean;
@@ -346,7 +368,19 @@ export async function callFarmMcpTool(
     );
   }
 
-  const parsed = parseToolCliArgs(tool, rawArgs, { stdinJson: options.stdinJson });
+  let stdinJson = options.stdinJson;
+  let parsed = parseToolCliArgs(tool, rawArgs, { stdinJson });
+  const readsStdin = parsed.stdin || (!parsed.hasToolInput && !isToolParameterless(tool));
+  if (!parsed.help && readsStdin && stdinJson === undefined && options.readStdin) {
+    stdinJson = await options.readStdin({ explicit: parsed.stdin });
+    parsed = parseToolCliArgs(tool, rawArgs, { stdinJson });
+  }
+  if (!parsed.help && parsed.stdin && !stdinJson?.trim()) {
+    throw new FarmMcpError(
+      "MCP_INVALID_INPUT",
+      "`-` reads a JSON object from stdin, but stdin was empty. Pipe a JSON object, or pass the input as --<param> <value> or --input '<json>'.",
+    );
+  }
   const wantJson = options.json || parsed.json;
 
   if (parsed.help) {
@@ -374,11 +408,12 @@ export async function callFarmMcpTool(
     );
   }
 
-  const live = await callMcpToolLive(parsed.endpoint ?? profile.endpoint, tool.name, parsed.args, {
+  const live = await callMcpToolLive(profile.endpoint, tool.name, parsed.args, {
     bearerToken: options.bearerToken,
     bearerTokenEnv: parsed.bearerTokenEnv ?? options.bearerTokenEnv ?? profile.bearerTokenEnv,
     fetch: options.fetch,
     timeoutMs: options.timeoutMs,
+    maxResponseBytes: options.maxResponseBytes,
   });
 
   // Invalidate cached resource reads on tool calls so subsequent reads reflect fresh state.
@@ -473,6 +508,7 @@ export async function readFarmMcpResource(
     bearerTokenEnv: options.bearerTokenEnv ?? profile.bearerTokenEnv,
     fetch: options.fetch,
     timeoutMs: options.timeoutMs,
+    maxResponseBytes: options.maxResponseBytes,
     expectedDigest: skillRef.digest,
     httpFallbackUrl: skillRef.httpUrl,
   });
@@ -567,6 +603,7 @@ export async function mountFarmMcp(
         bearerTokenEnv: options.bearerTokenEnv,
         fetch: options.fetch,
         timeoutMs: options.timeoutMs,
+        maxResponseBytes: options.maxResponseBytes,
       });
       profile = connected.profile;
       catalog = connected.catalog;
@@ -662,5 +699,5 @@ export function formatSearchMatches(result: SearchFarmMcpResult, json = false): 
     lines.push(`Live search (${result.deep.toolName}):`);
     lines.push(formatToolCallOutput(result.deep.response, false));
   }
-  return lines.join("\n");
+  return toTerminalText(lines.join("\n"));
 }

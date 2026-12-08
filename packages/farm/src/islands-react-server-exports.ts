@@ -951,7 +951,7 @@ function recordClientOnlyFreeEntry(entry: string, seen: ReadonlySet<string>): vo
   const fileStamps: ClientOnlyPathStamp[] = [];
   const dirSet = new Set<string>();
   for (const file of seen) {
-    if (!`${file}${path.sep}`.includes(NODE_MODULES_SEGMENT)) return;
+    if (!isInstalledFile(file)) return;
     const scanned = scannedModules.get(file);
     if (scanned) {
       fileStamps.push([file, scanned.size, scanned.mtimeMs, scanned.ctimeMs]);
@@ -1112,7 +1112,7 @@ function walkToClientOnly(
   file: string,
   seen: Set<string>,
   resolved: Map<string, string | null>,
-  state: { hitCached: boolean },
+  state: { hitCached: boolean; nested: boolean },
 ): string[] | null {
   if (seen.has(file)) return null;
   if (clientOnlyFreeFiles.has(file)) {
@@ -1123,6 +1123,9 @@ function walkToClientOnly(
   const imports = readModuleImports(file);
   // `"use client"` is the boundary: what it imports is client code.
   if (!imports || imports.client) return null;
+  // Workspace code is never persisted, so a package it imports (a workspace UI library's icon
+  // package) is checked as an entry of its own, which the next dev server restores.
+  const entersPackages = !state.nested && !isInstalledFile(file);
   for (const source of imports.sources) {
     if (source === CLIENT_ONLY_PACKAGE) return [file];
     const key = `${path.dirname(file)}\0${source}`;
@@ -1133,8 +1136,38 @@ function walkToClientOnly(
         : resolveServerEntry(file, source);
       resolved.set(key, child);
     }
-    const chain = child && walkToClientOnly(child, seen, resolved, state);
+    if (!child || seen.has(child)) continue;
+    const chain =
+      entersPackages && !source.startsWith(".") && isInstalledFile(child)
+        ? walkEntryToClientOnly(child, resolved, true)
+        : walkToClientOnly(child, seen, resolved, state);
     if (chain) return [file, ...chain];
+  }
+  return null;
+}
+
+function isInstalledFile(file: string): boolean {
+  return `${file}${path.sep}`.includes(NODE_MODULES_SEGMENT);
+}
+
+/**
+ * Walks `entry` on its own, then remembers it as free of `client-only` and persists that verdict
+ * when every file it reached is an installed package file. A `nested` walk (a package entered from
+ * workspace code) enters no further packages this way, so walks never recurse into one another.
+ */
+function walkEntryToClientOnly(
+  entry: string,
+  resolved: Map<string, string | null>,
+  nested: boolean,
+): string[] | null {
+  if (clientOnlyFreeFiles.has(entry) || restorePersistedClientOnlyEntry(entry)) return null;
+  const seen = new Set<string>();
+  const state = { hitCached: false, nested };
+  const chain = walkToClientOnly(entry, seen, resolved, state);
+  if (chain) return chain;
+  for (const walked of seen) clientOnlyFreeFiles.add(walked);
+  if (!state.hitCached) {
+    recordClientOnlyFreeEntry(entry, seen);
   }
   return null;
 }
@@ -1156,15 +1189,8 @@ export function findFarmClientOnlyImport(
   for (const specifier of imports.sources) {
     const entry = resolveServerEntry(file, specifier);
     if (!entry) continue;
-    if (clientOnlyFreeFiles.has(entry) || restorePersistedClientOnlyEntry(entry)) continue;
-    const seen = new Set<string>();
-    const state = { hitCached: false };
-    const chain = walkToClientOnly(entry, seen, resolved, state);
+    const chain = walkEntryToClientOnly(entry, resolved, false);
     if (chain) return { specifier, chain };
-    for (const walked of seen) clientOnlyFreeFiles.add(walked);
-    if (!state.hitCached) {
-      recordClientOnlyFreeEntry(entry, seen);
-    }
   }
   return null;
 }

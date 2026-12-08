@@ -153,7 +153,10 @@ if (srvxRequestListener && tracingSrvxPlugins.length === 0) {
       return srvxRequestListener(req, res);
     }
     activeResponses.add(res);
-    const request = new NodeRequest({ req, res });
+    // App code (middleware, server functions, plugin runtime hooks) gets this request and may
+    // copy or forward it, which new Request() and fetch() refuse for srvx's lazy wrapper.
+    const srvxReq = new NodeRequest({ req, res });
+    const request = srvxReq._request || srvxReq;
     let pending;
     try {
       pending = farmDirectFetch(request, req, res, server.waitUntil);
@@ -657,6 +660,9 @@ server.close = (closeActiveConnections) =>
         ? loadNitroFallback().then((fb) => fb.useNitroHooks().callHook("close"))
         : closeFarmLifecycleOnce("production-server-closed")
     ).catch((error) => {
+      // A shutdown that failed (an instrumentation shutdown(), a storage flush) exits non-zero,
+      // as the Nitro close hook makes it, so a supervisor sees the failure.
+      process.exitCode = 1;
       console.error("[nitro] Error while calling \`close\` hooks:", error);
     });
     return directCloseHooksPromise;

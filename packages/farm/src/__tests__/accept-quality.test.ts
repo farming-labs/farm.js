@@ -84,10 +84,17 @@ describe("docs markdown negotiation", () => {
 });
 
 describe("requestAcceptsMarkdown stays intact", () => {
-  it("matches an exact entry and respects q=0", () => {
+  it("matches an exact entry and respects q=0", async () => {
+    const { farmRequestWantsMarkdown } = await import("../markdown");
     expect(requestAcceptsMarkdown("text/markdown")).toBe(true);
+    expect(requestAcceptsMarkdown("TEXT/MARKDOWN")).toBe(true);
+    expect(requestAcceptsMarkdown("text/html, text/markdown;q=0.5")).toBe(true);
     expect(requestAcceptsMarkdown("text/markdown;q=0")).toBe(false);
     expect(requestAcceptsMarkdown("text/html")).toBe(false);
     expect(requestAcceptsMarkdown(null)).toBe(false);
+    expect(farmRequestWantsMarkdown("/docs/guide.md", "text/html")).toBe(true);
+    expect(farmRequestWantsMarkdown("/docs/guide.MD", "text/html")).toBe(true);
+    expect(farmRequestWantsMarkdown("/docs/guide", "text/html")).toBe(false);
+    expect(farmRequestWantsMarkdown("/docs/guide", "text/markdown")).toBe(true);
   });
 });

@@ -8,7 +8,7 @@ section: "Core"
 
 Choose React, Preact, Solid, Vue, or Svelte for application UI while keeping FARMJS routing, server
 APIs, middleware, observability, and deployment. React remains the default; Preact, Solid, Vue, and
-Svelte are beta renderer adapters.
+Svelte are stable renderer adapters as of 0.2.0, each versioned independently.
 
 ## Choose a renderer
 

@@ -110,14 +110,7 @@ import {
 import type { Rollup, UserConfig as ViteUserConfig } from "vite";
 import os from "os";
 import path from "path";
-import {
-  constants as fsConstants,
-  existsSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-} from "fs";
+import { constants as fsConstants, existsSync, readFileSync, realpathSync, statSync } from "fs";
 import { initSync as initModuleLexer, parse as lexModule } from "es-module-lexer";
 import { readRouteRenderingDirectiveFromFile, resolveRouteRenderingConfig } from "../ssg";
 import {
@@ -152,7 +145,12 @@ import {
   type IsolatedClientBoundaryReference,
 } from "../utils/client-component";
 import type { FarmIsolatedClientHydrationMode, RouteModule } from "../types";
-import { type FarmSourceSnapshotStore, withFarmSourceSnapshotOf } from "../utils/source-snapshot";
+import {
+  type FarmSourceSnapshotStore,
+  readFarmDirectoryEntries,
+  readFarmSnapshotSource,
+  withFarmSourceSnapshotOf,
+} from "../utils/source-snapshot";
 import {
   FARM_MARKDOWN_PRECOMPILED_PAGES,
   isFarmMarkdownPageFile,
@@ -343,7 +341,7 @@ import {
   FARM_CLIENT_SOURCEMAPS_DIR,
   resolveFarmClientSourcemap,
 } from "./client-sourcemaps";
-import { writeFarmClientBrotliAssets } from "./client-brotli-assets";
+import { startFarmClientBrotliAssets, writeFarmClientBrotliAssets } from "./client-brotli-assets";
 import { createFarmClientChunksPlugin } from "./client-chunks";
 import { resolveFarmInstrumentationFile } from "../instrumentation";
 import { getFarmPresetRuntime, resolveCloudflareProcessEnvFlags } from "../deployment";
@@ -1663,9 +1661,9 @@ function farmServerRuntimePluginsMayHandlePath(
   );
 }
 
-export async function discoverMiddlewareRoutes(
+function discoverMiddlewareRoutesSync(
   appDir: string | readonly string[],
-): Promise<UniversalMiddlewareRoute[]> {
+): UniversalMiddlewareRoute[] {
   const appDirs = Array.isArray(appDir) ? [...appDir] : [appDir as string];
   // Keyed by folder, not URL path: route groups share a URL path, and every
   // group's middleware has to run. A later layer still overrides the same folder.
@@ -1677,12 +1675,8 @@ export async function discoverMiddlewareRoutes(
     directory: string,
     discovered: Array<MiddlewareRouteLocation & UniversalMiddlewareRoute>,
   ): void {
-    let entries: import("fs").Dirent[];
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
+    const entries = readFarmDirectoryEntries(dir);
+    if (!entries) return;
 
     const middlewareFile = entries.find(
       (entry) => entry.isFile() && /^middleware\.(tsx?|jsx?)$/.test(entry.name),
@@ -1722,6 +1716,12 @@ export async function discoverMiddlewareRoutes(
   return Array.from(routes.values())
     .sort(compareMiddlewareRouteLocations)
     .map(({ path: routePath, filePath }) => ({ path: routePath, filePath }));
+}
+
+export async function discoverMiddlewareRoutes(
+  appDir: string | readonly string[],
+): Promise<UniversalMiddlewareRoute[]> {
+  return discoverMiddlewareRoutesSync(appDir);
 }
 
 /**
@@ -1799,31 +1799,39 @@ export async function buildUniversal(
     const searchPreserveRoutes = new Map(
       routeManager.getSearchPreserveRoutes().map((route) => [route.pattern, route]),
     );
-    for (const [pattern, entry] of routeManager.getRoutes()) {
-      const markdownSourcePath =
-        entry.markdownSourcePath ||
-        (isFarmMarkdownPageFile(entry.modulePath) ? entry.modulePath : undefined);
-      const searchPreserve = searchPreserveRoutes.get(entry.pattern);
-      const markdownSource = markdownSourcePath
-        ? readFileSync(markdownSourcePath, "utf8")
-        : undefined;
-      // Only when the Markdown file is the route module: a `page.md` beside a `page.tsx` renders
-      // the Markdown, but the route config, `"use ssg"` and data hooks still come from `page.tsx`.
-      if (markdownSource !== undefined && markdownSourcePath === entry.modulePath) {
-        routeManager.seedRouteConfigSource(entry.modulePath, markdownSource);
+    const buildSourceSnapshot = routeManager.peekBuildSourceSnapshot();
+    const collectPageRoutes = () => {
+      for (const [pattern, entry] of routeManager.getRoutes()) {
+        const markdownSourcePath =
+          entry.markdownSourcePath ||
+          (isFarmMarkdownPageFile(entry.modulePath) ? entry.modulePath : undefined);
+        const searchPreserve = searchPreserveRoutes.get(entry.pattern);
+        const markdownSource = markdownSourcePath
+          ? (readFarmSnapshotSource(markdownSourcePath) ?? readFileSync(markdownSourcePath, "utf8"))
+          : undefined;
+        // Only when the Markdown file is the route module: a `page.md` beside a `page.tsx` renders
+        // the Markdown, but the route config, `"use ssg"` and data hooks still come from `page.tsx`.
+        if (markdownSource !== undefined && markdownSourcePath === entry.modulePath) {
+          routeManager.seedRouteConfigSource(entry.modulePath, markdownSource);
+        }
+        pageRoutes.push({
+          pattern,
+          ...(entry.directory ? { directory: entry.directory } : {}),
+          modulePath: entry.modulePath,
+          ...(searchPreserve ? { searchPreserve } : {}),
+          ...(markdownSourcePath && markdownSource !== undefined
+            ? {
+                source: markdownSource,
+                markdownSourcePath,
+              }
+            : {}),
+        });
       }
-      pageRoutes.push({
-        pattern,
-        ...(entry.directory ? { directory: entry.directory } : {}),
-        modulePath: entry.modulePath,
-        ...(searchPreserve ? { searchPreserve } : {}),
-        ...(markdownSourcePath && markdownSource !== undefined
-          ? {
-              source: markdownSource,
-              markdownSourcePath,
-            }
-          : {}),
-      });
+    };
+    if (buildSourceSnapshot) {
+      withFarmSourceSnapshot(collectPageRoutes, buildSourceSnapshot);
+    } else {
+      collectPageRoutes();
     }
     const routeRuntimeManifestPromise = options.routeRuntimeManifest
       ? Promise.resolve(options.routeRuntimeManifest)
@@ -2055,6 +2063,7 @@ export async function buildUniversal(
       lifecyclePluginManager,
       markdownPrecompile?.pages,
       usesFarmImage,
+      ssrResult.middlewareRoutes,
     );
 
     const runtimeManifestPath = await writeFarmRouteRuntimeManifest(
@@ -7250,6 +7259,7 @@ async function buildSSRInMemory(
   entryFile: string;
   polyroute: boolean;
   configuredHeaderRoutes: UniversalConfiguredHeaderRoute[];
+  middlewareRoutes: UniversalMiddlewareRoute[];
 }> {
   const viteBuild = productionVite.build;
   const {
@@ -7411,8 +7421,11 @@ async function buildSSRInMemory(
   // static files the server learns which files those are, so the build's own prerender
   // requests skip them; and a root file's `matcher` names the pages it guards, which public
   // listings (sitemap.xml, llms.txt, MCP) then leave out.
+  const discoveredMiddlewareRoutes = sourceSnapshot
+    ? withFarmSourceSnapshotOf(sourceSnapshot, () => discoverMiddlewareRoutesSync(appDirs))
+    : discoverMiddlewareRoutesSync(appDirs);
   const middlewareRoutes = await Promise.all(
-    (await discoverMiddlewareRoutes(appDirs)).map(async (route) => ({
+    discoveredMiddlewareRoutes.map(async (route) => ({
       ...route,
       config: await readMiddlewareFileConfig(route.filePath),
     })),
@@ -7828,6 +7841,7 @@ async function buildSSRInMemory(
     bundle: ssrBundle!,
     entryFile: ssrEntryFile!,
     configuredHeaderRoutes,
+    middlewareRoutes,
   };
 }
 
@@ -8225,7 +8239,8 @@ function farmOwnedResponse(body, init) {
 
 // node-server registers srvx's FastResponse here (RFC 0002). A buffered page
 // built with it keeps its HTML as a string until something reads the body, and
-// srvx writes that string in one call; other runtimes keep the Web Response.
+// srvx writes that string in one call, as it does the bytes of a compressed
+// answer built with it. Other runtimes keep the Web Response.
 let FarmNodePageResponse;
 function useFarmNodePageResponse(ResponseClass) {
   FarmNodePageResponse = ResponseClass;
@@ -8808,20 +8823,24 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   const pageRegistrations: string[] = [];
   const hasMarkdownPages = pageRoutes.some((route) => route.source !== undefined);
 
-  orderedPageRoutes.forEach((route, index) => {
-    const varName = `pageRoute${index}`;
-    if (isFarmMarkdownPageFile(route.modulePath)) {
-      // The module reads its literal route config exports; whether its source reads the request
-      // is decided here, as for any page.
-      const renderingDirective = readRouteRenderingDirectiveFromFile(route.modulePath);
-      // Islands mode: below a hydrating layout, the MDX components' islands join its islx tree,
-      // as dev renders them and the client route table expects; as roots of their own they lost
-      // its context. Without server components they stay isolated islands, each torn down to its
-      // server HTML when a navigation leaves the page, which the docs blog relies on.
-      const markdownServerTree =
-        pageHydrationPlanOptions.serverOwners &&
-        usesFarmServerTree(pageHydrationPlans.get(route.modulePath));
-      pageRegistrations.push(`
+  runWithEntrySnapshot(() => {
+    orderedPageRoutes.forEach((route, index) => {
+      const varName = `pageRoute${index}`;
+      if (isFarmMarkdownPageFile(route.modulePath)) {
+        // The module reads its literal route config exports; whether its source reads the request
+        // is decided here, as for any page.
+        const renderingDirective = readRouteRenderingDirectiveFromFile(
+          route.modulePath,
+          route.source,
+        );
+        // Islands mode: below a hydrating layout, the MDX components' islands join its islx tree,
+        // as dev renders them and the client route table expects; as roots of their own they lost
+        // its context. Without server components they stay isolated islands, each torn down to its
+        // server HTML when a navigation leaves the page, which the docs blog relies on.
+        const markdownServerTree =
+          pageHydrationPlanOptions.serverOwners &&
+          usesFarmServerTree(pageHydrationPlans.get(route.modulePath));
+        pageRegistrations.push(`
   {
     pattern: ${JSON.stringify(route.pattern)},${
       route.directory ? `\n    directory: ${JSON.stringify(route.directory)},` : ""
@@ -8835,25 +8854,24 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
       config: farmMdxConfig,${isReactRenderer(config.renderer) ? "" : "\n      renderer: React,"}
     }),
     markdownSource: {
-      source: ${JSON.stringify(route.source ?? "")},
       filePath: ${JSON.stringify(
         toBakedMarkdownSourcePath(config.root, route.markdownSourcePath ?? route.modulePath),
       )},
     },
   }`);
-      return;
-    }
+        return;
+      }
 
-    pageImports.push(
-      `import * as ${varName} from ${toVirtualEntryImportSpecifier(route.modulePath)};`,
-    );
-    const clientMetadata = pageHydrationPlans.get(route.modulePath)!;
-    // Directives are parsed from source at build time; the runtime only sees
-    // module exports, so the parsed form must ride the registration for
-    // \"use ssg; 60\" routes to keep their ISR cache headers in production.
-    const renderingDirective = readRouteRenderingDirectiveFromFile(route.modulePath);
-    const rootStrategy = pageRootStrategies.get(route.modulePath);
-    pageRegistrations.push(`
+      pageImports.push(
+        `import * as ${varName} from ${toVirtualEntryImportSpecifier(route.modulePath)};`,
+      );
+      const clientMetadata = pageHydrationPlans.get(route.modulePath)!;
+      // Directives are parsed from source at build time; the runtime only sees
+      // module exports, so the parsed form must ride the registration for
+      // \"use ssg; 60\" routes to keep their ISR cache headers in production.
+      const renderingDirective = readRouteRenderingDirectiveFromFile(route.modulePath);
+      const rootStrategy = pageRootStrategies.get(route.modulePath);
+      pageRegistrations.push(`
   {
     pattern: ${JSON.stringify(route.pattern)},${
       route.directory ? `\n    directory: ${JSON.stringify(route.directory)},` : ""
@@ -8876,6 +8894,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
         : ""
     }
   }`);
+    });
   });
 
   // Generate imports for all layouts
@@ -13135,31 +13154,50 @@ ${
   }
 
   ${
+    hasMarkdownPages || config.md?.enabled
+      ? `
+  const farmMayWantMarkdown =
+    (request.method === "GET" || request.method === "HEAD") &&
+    farmRequestWantsMarkdown(pathname, request.headers.get("accept"));
+  `
+      : ""
+  }
+
+  ${
     hasMarkdownPages
       ? `
   // The raw markdown source of a page route is the page's content in another
   // representation; it is only served for a page an anonymous visitor may open,
   // which renderPage asks the app with the page's own path.
-  const markdownSourceResponse = await createFarmMarkdownSourceResponse?.({
-    request: cloneFarmRequestWithContext(request),
-    config: farmMdxConfig,
-    routePathname: getFarmRoutePathname,
-    resolveSource: (targetPathname) => {
-      const match = matchPageRoute(getFarmRoutePathname(targetPathname));
-      return match?.route?.markdownSource || null;
-    },
-    clientAddress: adapterContext?.clientAddress,
-    // An anonymous visitor's request: guards never see the caller's address.
-    renderPage: (targetRequest) =>
-      fetchFarmInnerRequest(toFarmMarkdownPageRequest(targetRequest), {
-        ...adapterContext,
-        clientAddress: FARM_MARKDOWN_ANONYMOUS_CLIENT_ADDRESS,
-      }),
-  });
-  if (markdownSourceResponse) {
-    return isFarmMarkdownPublicSourceResponse(markdownSourceResponse)
-      ? markdownSourceResponse
-      : applyProductionMiddlewareHeaders(markdownSourceResponse, middlewareHeaders);
+  if (farmMayWantMarkdown && farmMdxConfig?.markdownRoutes !== false) {
+    const markdownSourceResponse = await createFarmMarkdownSourceResponse?.({
+      request: cloneFarmRequestWithContext(request),
+      config: farmMdxConfig,
+      routePathname: getFarmRoutePathname,
+      resolveSource: (targetPathname) => {
+        const match = matchPageRoute(getFarmRoutePathname(targetPathname));
+        const markdownSource = match?.route?.markdownSource;
+        if (!markdownSource) return null;
+        return markdownSource.source !== undefined
+          ? markdownSource
+          : {
+              source: match.route.module.source,
+              filePath: markdownSource.filePath,
+            };
+      },
+      clientAddress: adapterContext?.clientAddress,
+      // An anonymous visitor's request: guards never see the caller's address.
+      renderPage: (targetRequest) =>
+        fetchFarmInnerRequest(toFarmMarkdownPageRequest(targetRequest), {
+          ...adapterContext,
+          clientAddress: FARM_MARKDOWN_ANONYMOUS_CLIENT_ADDRESS,
+        }),
+    });
+    if (markdownSourceResponse) {
+      return isFarmMarkdownPublicSourceResponse(markdownSourceResponse)
+        ? markdownSourceResponse
+        : applyProductionMiddlewareHeaders(markdownSourceResponse, middlewareHeaders);
+    }
   }
   `
       : ""
@@ -13195,7 +13233,7 @@ ${
   ${
     config.md?.enabled
       ? `
-  if (farmMarkdownConfig?.enabled) {
+  if (farmMayWantMarkdown && farmMarkdownConfig?.enabled) {
     const markdownResponse = await createMarkdownMirrorResponse({
       // The mirror helper only reads metadata and creates its own GET request.
       // Cloning here needlessly tees bodies even when negotiation rejects them.
@@ -15391,7 +15429,7 @@ async function handleFarmFetch(request, context) {${
         );
         // A Nitro cache rule stores the response and strips its Content-Encoding, so a
         // response it caches is sent as it is, with no Vary on an encoding it never saw.
-        return ${hasCompressionRuntime && !hasPluginRuntime ? "context?.routeRuleCache ? response : compressFarmResponse(request, response, getFarmOwnedBufferedHtml(response), farmLazyBufferedHtml.has(response), farmResponseShells.get(response))" : "response"};
+        return ${hasCompressionRuntime && !hasPluginRuntime ? "context?.routeRuleCache ? response : compressFarmResponse(request, response, getFarmOwnedBufferedHtml(response), farmLazyBufferedHtml.has(response), farmResponseShells.get(response), FarmNodePageResponse)" : "response"};
       }),
     {
       request,
@@ -16074,6 +16112,7 @@ async function buildNitroUniversal(
   pluginManager?: PluginManager,
   markdownPrecompiledPages?: Promise<Map<string, string>>,
   usesFarmImage = false,
+  preloadedMiddlewareRoutes?: readonly UniversalMiddlewareRoute[],
 ) {
   // Nitro is only needed while producing the deployment artifact. Keeping the
   // import lazy prevents this build-only dependency from leaking into an
@@ -16131,7 +16170,9 @@ async function buildNitroUniversal(
   const ssgCollectionPromise = routeManager.collectSSGPages(
     staticPagesMode === "off" ? {} : { staticCandidates: true },
   );
-  const middlewareRoutesPromise = discoverMiddlewareRoutes(getFarmAppDirectories(config));
+  const middlewareRoutesPromise = preloadedMiddlewareRoutes
+    ? Promise.resolve(preloadedMiddlewareRoutes)
+    : discoverMiddlewareRoutes(getFarmAppDirectories(config));
   // Resolved config callbacks close over already-loaded arrays, so this does
   // not re-run user discovery or fetch mutable external configuration.
   const configuredResponseRoutesPromise = Promise.all([config.redirects(), config.rewrites()]);
@@ -16159,8 +16200,9 @@ async function buildNitroUniversal(
   const skippedPrerenderRoutes: Array<{ pathname: string; reason: string }> = [];
   // Each middleware file's own literal `config.matcher`: a page none of them can match still
   // prerenders.
-  const middlewareRoutesWithConfig =
-    ssgPages.length > 0 || docsPrerenderPages.length > 0 || staticPageCandidates.length > 0
+  const middlewareRoutesWithConfig = preloadedMiddlewareRoutes
+    ? preloadedMiddlewareRoutes
+    : ssgPages.length > 0 || docsPrerenderPages.length > 0 || staticPageCandidates.length > 0
       ? await Promise.all(
           middlewareRoutes.map(async (route) => ({
             ...route,
@@ -16753,12 +16795,14 @@ function resolveTrustedLocalOrigin(event, request) {
 export default async function farmNitroEventHandler(event) {
   registerFarmCloseHook()
   // Abort only on an actual disconnect, the same events as Farm's development
-  // server. srvx's NodeRequest already handles .signal lazily via _abortController;
-  // other Node adapters without a wrapped res get a copy with Farm's own signal.
+  // server. srvx's NodeRequest already aborts that way via ._request, a real Request: app code
+  // (middleware, server functions, plugin hooks) may copy or forward it, which new Request()
+  // and fetch() refuse for the wrapper. Other Node adapters get a copy with Farm's own signal.
   const node = event.node
-  const webRequest = event.req
-  const request = !webRequest?.runtime?.node?.res && node?.req && node?.res
-    ? new Request(webRequest?._request || webRequest, { signal: createFarmNodeRequestAbortSignal(node.req, node.res) })
+  const srvxRequest = event.req?._request
+  const webRequest = srvxRequest || event.req
+  const request = !srvxRequest && !webRequest?.runtime?.node?.res && node?.req && node?.res
+    ? new Request(webRequest, { signal: createFarmNodeRequestAbortSignal(node.req, node.res) })
     : webRequest
 ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const response = await handler.fetch(request, {
     waitUntil: (promise) => event.waitUntil(promise),
@@ -16940,10 +16984,18 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
   ]);
 
   // The client output is final here: the hashed stylesheet copy and the farm-client.js shim are
-  // its last writes, so each brotli copy is of the bytes the server sends.
-  if (preset === "node-server" || preset === "bun") {
-    await writeFarmClientBrotliAssets(clientOutputDir);
-  }
+  // its last writes, so each brotli copy is of the bytes the server sends. Start compressing in
+  // the background (with a content-addressed cache) so Nitro setup, copyPublicAssets, and
+  // prerendering overlap with Brotli work; the `.br` files are flushed before the
+  // final Nitro server build scans `output.publicDir`.
+  const brotliCacheDir = path.join(root, distDir, "cache", "brotli");
+  const pendingClientBrotli =
+    preset === "node-server" || preset === "bun"
+      ? await startFarmClientBrotliAssets(clientOutputDir, undefined, {
+          cacheDir: brotliCacheDir,
+          concurrency: 2,
+        })
+      : null;
 
   // Content-hashed client files never change, so they are cached for a year. Vercel gets the same
   // policy from the immutable route postProcessVercelOutput writes, which replaces Nitro's routes.
@@ -16951,7 +17003,9 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     ? { publicAssets: [], routeRules: {} }
     : planFarmImmutableAssets({
         clientOutputDir,
-        files: await listFarmClientOutputFiles(clientOutputDir),
+        files: pendingClientBrotli
+          ? pendingClientBrotli.outputUrlPaths
+          : await listFarmClientOutputFiles(clientOutputDir),
         routeRules: configuredNitroRouteRules,
         routePaths: [
           ...[...routeManager.getRoutes().keys()].map((pattern) =>
@@ -17564,6 +17618,12 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       staticPageBypasses,
     );
   }
+  if (pendingClientBrotli) {
+    const brotliTargets = nitroInstance.options.noPublicDir
+      ? [clientOutputDir]
+      : [clientOutputDir, nitroInstance.options.output.publicDir];
+    await pendingClientBrotli.writeTo(brotliTargets);
+  }
   const sharpRuntimeStagePromise = needsSharpRuntime
     ? stageSharpRuntime(config, root, distDir, fs, preset)
     : Promise.resolve<StagedSharpRuntime | null>(null);
@@ -17987,7 +18047,9 @@ async function postProcessVercelOutput(
   // itself at a lower quality. The routes serve the copies that exist. Quality 8 keeps the vast
   // majority of max-quality savings at a small fraction of the build CPU.
   const brotliPaths = (
-    await writeFarmClientBrotliAssets(staticDir).catch((error) => {
+    await writeFarmClientBrotliAssets(staticDir, undefined, {
+      cacheDir: path.join(edgeMiddleware.buildDir, "cache", "brotli"),
+    }).catch((error) => {
       if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return [];
       throw error;
     })

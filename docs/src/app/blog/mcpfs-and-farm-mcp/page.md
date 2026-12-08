@@ -1,6 +1,6 @@
 ---
 title: "Mount any Farm.js app as a filesystem."
-description: "Every Farm.js site and @farm.js/mcp app now supports mcpfs-style progressive discovery: 0-RTT search and --help, SHA-256 verified skill:// resources, TTL caching, and a cross-platform farm mcp CLI."
+description: "Every Farm.js site and @farm.js/mcp app now supports mcpfs-style progressive discovery: 0-RTT search and --help, SHA-256 verified skill:// resources, TTL caching, and cross-platform mounts from the Farm.js CLI."
 ---
 
 export const dynamic = "force-static";
@@ -33,7 +33,7 @@ Farm.js solves both halves at once: the server side stays 100% standard Streamab
 
 <span id="progressive-discovery-with-farm-mcp" className="blog-heading-anchor" />
 
-## Progressive discovery with farm mcp
+## Progressive discovery with the Farm.js CLI
 
 Point `farm mcp connect` at any running Farm.js site, `@farm.js/mcp` app, or third-party Streamable HTTP MCP server:
 
@@ -54,7 +54,7 @@ farm mcp help list_items
 farm mcp call delete_item --help
 ```
 
-`connect` runs `initialize`, `tools/list`, `resources/list`, `resources/templates/list`, and `prompts/list` once, then saves the catalog snapshot locally under `~/.farm/mcp` (overridable via `FARM_MCP_HOME`). After that, `search`, `help`, `call <tool> --help`, and `status` make **zero HTTP requests**.
+`connect` runs `initialize`, `tools/list`, `resources/list`, `resources/templates/list`, and `prompts/list` once, then saves the catalog snapshot locally under `~/.farm/mcp` (overridable via `FARM_MCP_HOME`). After that, `search`, `help`, `call <tool> --help`, and `status` make **zero HTTP requests**. Each list follows `nextCursor` to its last page, and `connect` fails closed on a repeated cursor or when one list passes 100,000 entries or 4,096 pages.
 
 When the agent is ready to act, `farm mcp call` turns the tool's JSON Schema into typed CLI flags — including nested dot-path flags, boolean `--no-*` negation, `--input '<json>'`, and piped stdin:
 
@@ -106,7 +106,7 @@ mnt/app/
     └── review_incident.md
 ```
 
-Running `./mnt/app/tools/list_items --help` prints the tool's documentation inline from the shim without spawning a network call. Running `./mnt/app/tools/list_items --filter.tag urgent` executes the live MCP call. When you are done, `farm mcp unmount ./mnt/app` checks `.mcpfs.json` and removes only directories managed by `farm-mcp`. On Linux, pass `--fuse` or `--virtiofs` (with optional `--dry-run`) to hand the exact endpoint and token env mapping straight to `mcpfs-fusefs` or `mcpfs-virtiofs`.
+Running `./mnt/app/tools/list_items --help` prints the tool's documentation inline from the shim without spawning a network call. Running `./mnt/app/tools/list_items --filter.tag urgent` executes the live MCP call. When you are done, `farm mcp unmount ./mnt/app` checks `.mcpfs.json` and removes only directories that `farm mcp mount` created. On Linux, pass `--fuse` or `--virtiofs` (with optional `--dry-run`) to hand the exact endpoint and token env mapping straight to `mcpfs-fusefs` or `mcpfs-virtiofs`.
 
 <span id="every-capability-source-in-one-tree" className="blog-heading-anchor" />
 
@@ -114,18 +114,18 @@ Running `./mnt/app/tools/list_items --help` prints the tool's documentation inli
 
 One goal of this work was making sure you never have to rewrite existing Farm.js primitives to get progressive discovery. Every capability source plugs into the same Streamable HTTP server and projects cleanly into `farm mcp` and `mcpfs`:
 
-| Farm.js source | How it appears in MCP & `farm mcp` | Default annotations |
-| --- | --- | --- |
-| Default `/mcp` site server | `list_pages`, `search_pages`, `read_page`, `page://` resources, `page://{+path}` template, `public/.well-known/agent-skills/` as `skill://` | `readOnlyHint: true`, `destructiveHint: false` |
-| `createEndpoint()` & `createRouteFactory()` | Tools reusing route validation, middleware, and handler | `GET`/`HEAD` read-only; `DELETE` destructive; `POST`/`PUT`/`PATCH` mutating |
-| `createServerQuery()` | Read-only query tool returning unwrapped application data | `readOnlyHint: true`, `destructiveHint: false` |
-| `createServerFn()` | Action tool running full schema, middleware, and invalidation pipeline | `readOnlyHint: false`, `destructiveHint: true` (overridable) |
-| `defineTool()` | Standalone tool with Zod or Standard Schema validation | Conservative defaults unless specified |
-| `defineResource()` | Fixed URI or `uriTemplate` + `list()`, with optional per-resource `cache.ttlMs` | Read-only |
-| `definePrompt()` | Reusable prompt template projected under `prompts/` | Read-only |
-| `defineSkill()` / `loadSkillsFromDirectory()` | MCP Skills extension (`skill://<name>/SKILL.md` + files) with SHA-256 `_meta.digest` | Read-only, integrity-verified |
+| Farm.js source                                | How it appears in MCP & `farm mcp`                                                                                                          | Default annotations                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Default `/mcp` site server                    | `list_pages`, `search_pages`, `read_page`, `page://` resources, `page://{+path}` template, `public/.well-known/agent-skills/` as `skill://` | `readOnlyHint: true`, `destructiveHint: false`                              |
+| `createEndpoint()` & `createRouteFactory()`   | Tools reusing route validation, middleware, and handler                                                                                     | `GET`/`HEAD` read-only; `DELETE` destructive; `POST`/`PUT`/`PATCH` mutating |
+| `createServerQuery()`                         | Read-only query tool returning unwrapped application data                                                                                   | `readOnlyHint: true`, `destructiveHint: false`                              |
+| `createServerFn()`                            | Action tool running full schema, middleware, and invalidation pipeline                                                                      | `readOnlyHint: false`, `destructiveHint: true` (overridable)                |
+| `defineTool()`                                | Standalone tool with Zod or Standard Schema validation                                                                                      | Conservative defaults unless specified                                      |
+| `defineResource()`                            | Fixed URI or `uriTemplate` + `list()`, with optional per-resource `cache.ttlMs`                                                             | Read-only                                                                   |
+| `definePrompt()`                              | Reusable prompt template projected under `prompts/`                                                                                         | Read-only                                                                   |
+| `defineSkill()` / `loadSkillsFromDirectory()` | MCP Skills extension: `skills/list` gives each `skill://` file's SHA-256 digest and byte size                                               | Read-only, integrity-verified                                               |
 
-Even an app that never installs `@farm.js/mcp` gets this out of the box: Farm.js's default read-only `/mcp` server now answers `resources/list`, `resources/templates/list` (`page://{+path}`), and `resources/read` for both `page://` Markdown mirrors and any skills placed in `public/.well-known/agent-skills/`.
+Even an app that never installs `@farm.js/mcp` gets this out of the box: Farm.js's default read-only `/mcp` server now answers `resources/list`, `resources/templates/list` (`page://{+path}`), and `resources/read` for both `page://` Markdown mirrors and any skills placed in `public/.well-known/agent-skills/`, and lists those skills through `skills/list` so `mcpfs` can verify them.
 
 <span id="how-it-works-under-the-hood" className="blog-heading-anchor" />
 
@@ -137,9 +137,9 @@ Four small protocol and client design choices make the workflow fast without int
 2. **Deterministic catalog ETags.** Both `@farm.js/mcp` and the default `/mcp` server compute a weak ETag (`X-Farm-MCP-Catalog-ETag: W/"..."`) from the server identity, tool names, resources, prompts, and skill digests, and emit it on 2xx MCP responses as well as `/server-card`. Running `farm mcp status --check-stale` tells you immediately when a deploy added or changed capabilities.
 3. **TTL resource caching invalidated on writes.** Servers advertise a default resource cache window via `X-Farm-MCP-Cache-Ttl-Ms` (default 30 seconds). `farm mcp read` serves repeated reads from local disk within that window, and `farm mcp call` clears cached resource reads for the profile right after any tool executes so subsequent reads never return pre-mutation data.
 4. **Fail-closed security boundaries.**
-   - **SHA-256 skill integrity:** `@farm.js/core` ships an edge-safe synchronous FIPS 180-4 SHA-256 implementation alongside Web Crypto (`crypto.subtle`) verification so workers and Node runtimes both verify `skill://` digests without pulling Node built-ins into edge bundles. Both the server and `farm mcp` fail closed on any digest mismatch.
+   - **SHA-256 skill integrity:** `@farm.js/core` ships an edge-safe synchronous FIPS 180-4 SHA-256 implementation alongside Web Crypto (`crypto.subtle`) verification so workers and Node runtimes both verify `skill://` digests without pulling Node built-ins into edge bundles. Both the server and `farm mcp` fail closed on any digest mismatch. `mcpfs` checks each skill file it opens against the digest and byte size `skills/list` gives for it; a skill served by a loader function is listed as `"dynamic"` and read unverified.
    - **No tokens on disk:** `--bearer-token-env MY_TOKEN` stores only the environment variable name in `profiles.json`, never the secret itself.
-   - **Path containment:** `farm mcp mount` validates every tool, prompt, and skill path segment against path traversal before writing a single byte, and `farm mcp unmount` refuses to delete any directory lacking a valid `.mcpfs.json` marker created by `farm-mcp`.
+   - **Path containment:** `farm mcp mount` validates every tool, prompt, and skill path segment against path traversal before writing a single byte, and `farm mcp unmount` refuses to delete any directory lacking a valid `.mcpfs.json` marker created by `farm mcp mount`.
 
 <span id="customizing-skills-caching-and-access" className="blog-heading-anchor" />
 
@@ -151,12 +151,11 @@ Custom tools, resources, prompts, skills, and authorization are provided by the 
 pnpm add @farm.js/mcp
 ```
 
-Register `apiMcp()` in `plugins` (or use the top-level `mcp: { ... }` shorthand in `farm.config.ts`, which lazily loads `@farm.js/mcp` with the exact same options):
+Then configure it with the `mcp` key in `farm.config.ts`. Farm.js loads the plugin only when that key is set:
 
 ```ts title="farm.config.ts"
 import { defineConfig } from "@farm.js/core";
 import {
-  apiMcp,
   definePrompt,
   defineResource,
   defineSkill,
@@ -171,65 +170,63 @@ import { getSession } from "./src/lib/session";
 const repoSkills = await loadSkillsFromDirectory("./public/.well-known/agent-skills");
 
 export default defineConfig({
-  plugins: [
-    apiMcp({
-      name: "support-ops",
-      version: "1.0.0",
-      cache: { ttlMs: 30_000, cacheScope: "private" },
-      tools: [
-        listItems,
-        deleteItem,
-        openTicket,
-        openTickets,
-        defineTool({
-          name: "ping_service",
-          description: "Check upstream service connectivity.",
-          readOnlyHint: true,
-          destructiveHint: false,
-          inputSchema: z.object({ region: z.string().default("us-east") }),
-          execute: ({ region }) => ({ ok: true, region }),
-        }),
-      ],
-      resources: [
-        defineResource({
-          name: "status",
-          uri: "app://status",
-          description: "Live queue depth and health counters.",
-          mimeType: "application/json",
-          cache: { ttlMs: 5_000 },
-          read: () => ({ json: { healthy: true } }),
-        }),
-      ],
-      prompts: [
-        definePrompt({
-          name: "triage_ticket",
-          description: "Draft a triage note for a support ticket.",
-          arguments: z.object({ ticketId: z.string() }),
-          render: ({ ticketId }) => `Summarize root cause and next steps for ticket ${ticketId}.`,
-        }),
-      ],
-      skills: [
-        ...repoSkills,
-        defineSkill({
-          name: "escalation",
-          description: "Escalation policy for Sev-1 incidents.",
-          content: "# Escalation\n\nVerify `app://status` before paging on-call.\n",
-        }),
-      ],
-      authorize: async ({ request, tools }) => {
-        const session = await getSession(request);
-        if (!session) return false;
-        const isAdmin = session.scopes.includes("ops:write");
-        return {
-          subject: session.user.id,
-          tools: tools
-            .filter((tool) => isAdmin || tool.name !== "delete_item")
-            .map((tool) => tool.name),
-          skills: isAdmin ? ["escalation", "triage"] : ["triage"],
-        };
-      },
-    }),
-  ],
+  mcp: {
+    name: "support-ops",
+    version: "1.0.0",
+    cache: { ttlMs: 30_000, cacheScope: "private" },
+    tools: [
+      listItems,
+      deleteItem,
+      openTicket,
+      openTickets,
+      defineTool({
+        name: "ping_service",
+        description: "Check upstream service connectivity.",
+        readOnlyHint: true,
+        destructiveHint: false,
+        inputSchema: z.object({ region: z.string().default("us-east") }),
+        execute: ({ region }) => ({ ok: true, region }),
+      }),
+    ],
+    resources: [
+      defineResource({
+        name: "status",
+        uri: "app://status",
+        description: "Live queue depth and health counters.",
+        mimeType: "application/json",
+        cache: { ttlMs: 5_000 },
+        read: () => ({ json: { healthy: true } }),
+      }),
+    ],
+    prompts: [
+      definePrompt({
+        name: "triage_ticket",
+        description: "Draft a triage note for a support ticket.",
+        arguments: z.object({ ticketId: z.string() }),
+        render: ({ ticketId }) => `Summarize root cause and next steps for ticket ${ticketId}.`,
+      }),
+    ],
+    skills: [
+      ...repoSkills,
+      defineSkill({
+        name: "escalation",
+        description: "Escalation policy for Sev-1 incidents.",
+        content: "# Escalation\n\nVerify `app://status` before paging on-call.\n",
+      }),
+    ],
+    authorize: async ({ request, tools }) => {
+      const session = await getSession(request);
+      if (!session) return false;
+      const isAdmin = session.scopes.includes("ops:write");
+      return {
+        subject: session.user.id,
+        tools: tools
+          .filter((tool) => isAdmin || tool.name !== "delete_item")
+          .map((tool) => tool.name),
+        skills: isAdmin ? ["escalation", "triage"] : ["triage"],
+      };
+    },
+  },
 });
 ```
 

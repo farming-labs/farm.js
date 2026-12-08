@@ -31,7 +31,7 @@ A compact map of the main package exports and where to learn more.
 | @farm.js/core/observability   | Farm.js events, request tracing, custom spans, and active trace context.                |
 | @farm.js/core/instrumentation | Startup and shutdown convention types for development and production runtimes.          |
 | @farm.js/otel                 | Node OpenTelemetry SDK, OTLP exporter, auto-instrumentation, and Farm.js event metrics. |
-| @farm.js/react                | React renderer descriptor and experimental AOT local-state compiler.                    |
+| @farm.js/react                | React renderer descriptor and opt-in AOT local-state compiler.                          |
 | @farm.js/preact               | Preact renderer descriptor, streaming SSR, hydration, and Vite integration.             |
 | @farm.js/solid                | Solid renderer descriptor, SSR runtime, browser hydration, and Vite integration.        |
 | @farm.js/vue                  | Vue renderer descriptor, SFC compilation, SSR runtime, and browser hydration.           |

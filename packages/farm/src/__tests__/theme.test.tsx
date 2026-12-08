@@ -47,6 +47,25 @@ describe("FARMJS theme configuration", () => {
     });
   });
 
+  it("resolves a config that only says enabled, as configs written in JavaScript can", async () => {
+    const config = await resolveConfig(
+      { basePath: "/console", theme: { enabled: true, default: "dark" } as any },
+      "production",
+    );
+    expect(config.theme).toEqual({
+      enabled: true,
+      default: "dark",
+      storageKey: "farm-theme",
+      cookiePath: "/console",
+    });
+    expect(resolveFarmThemeConfig({ enabled: false } as any, "/shop/")).toEqual({
+      enabled: false,
+      default: "system",
+      storageKey: "farm-theme",
+      cookiePath: "/shop",
+    });
+  });
+
   it("rejects storage keys that cannot be safely used as cookies", () => {
     expect(() => resolveFarmThemeConfig({ storageKey: "theme; Secure" })).toThrow(
       "theme.storageKey",

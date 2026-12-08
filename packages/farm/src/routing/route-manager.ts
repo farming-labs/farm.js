@@ -80,6 +80,7 @@ import {
   RouteHydrationPlanDiskCache,
   computeRouteHydrationPlanEnvHash,
 } from "../utils/route-hydration-plan-cache";
+import { trackFarmWrittenClientReferences } from "../islands-package-references";
 import { getIntegrationProviders, providerSupportsIslands } from "../integrations";
 import type { MetadataImageKind } from "../metadata";
 import type { FarmIslandStrategy } from "../island";
@@ -1056,6 +1057,15 @@ export class RouteManager {
   }
 
   /**
+   * @internal Reads the snapshot keepBuildSourceSnapshot kept without handing ownership away, so
+   * discovery, type generation, and build entry prep can share cached directory listings and files.
+   */
+  peekBuildSourceSnapshot(): FarmSourceSnapshotStore | undefined {
+    if (this.sourceChangeTracking) return undefined;
+    return this.sourceSnapshot;
+  }
+
+  /**
    * @internal Hands the snapshot keepBuildSourceSnapshot kept to the build, which clears it once
    * its bundles are written; later plans start without one. Undefined on the dev server.
    */
@@ -1158,7 +1168,7 @@ export class RouteManager {
           : this.planStamps;
         for (const source of restored.files) {
           if (!stampTarget.has(source)) {
-            stampTarget.set(source, getFarmSourceStamp(source));
+            stampTarget.set(source, restored.fileStamps.get(source) ?? getFarmSourceStamp(source));
           }
         }
         // Its stamps matched just now; a later save must keep it out of the next persist.
@@ -1383,75 +1393,81 @@ export class RouteManager {
         this.hydrationPlanDiskCache = undefined;
       }
     }
-    const layoutPlanOptions = islandsMode
-      ? { ...planOptions, serverTreeLayouts: true }
-      : planOptions;
-    const layoutEntries = Array.from(this.layouts.values()).map((entry) => ({
-      entry,
-      metadata: this.planRouteModule(
-        `layout:${entry.modulePath}`,
-        edited,
-        () =>
-          getClientModuleHydrationPlan(
+    const {
+      result: { layoutEntries, routeEntries },
+      written: writtenClientReferences,
+    } = trackFarmWrittenClientReferences(() => {
+      const layoutPlanOptions = islandsMode
+        ? { ...planOptions, serverTreeLayouts: true }
+        : planOptions;
+      const plannedLayouts = Array.from(this.layouts.values()).map((entry) => ({
+        entry,
+        metadata: this.planRouteModule(
+          `layout:${entry.modulePath}`,
+          edited,
+          () =>
+            getClientModuleHydrationPlan(
+              entry.modulePath,
+              normalizedProjectRoot,
+              isolatedMode,
+              layoutPlanOptions,
+            ),
+          getClientModuleHydrationPlanKey(
             entry.modulePath,
             normalizedProjectRoot,
             isolatedMode,
             layoutPlanOptions,
           ),
-        getClientModuleHydrationPlanKey(
-          entry.modulePath,
-          normalizedProjectRoot,
-          isolatedMode,
-          layoutPlanOptions,
         ),
-      ),
-    }));
+      }));
 
-    // A Markdown page's client components come from the configured MDX components module.
-    const markdownComponentsPlan = createMarkdownPageHydrationPlanner(
-      markdownComponentsPath,
-      normalizedProjectRoot,
-      isolatedMode,
-      { ...planOptions, packageReferences: islandsMode },
-    );
-    const markdownPlanKey = `markdown:${markdownComponentsPath ?? "none"}:${normalizedProjectRoot}:${isolatedMode}:${islandsMode}`;
-    // Planned once for every Markdown page; each page gets its own copy for the route budget.
-    let markdownPlan: ClientModuleHydrationPlan | undefined;
-    const markdownPagePlan = () => {
-      const base = (markdownPlan ??= this.planRouteModule(
-        "markdown",
-        edited,
-        markdownComponentsPlan,
-        markdownPlanKey,
-      ));
-      return {
-        ...base,
-        isolatedBoundaries: base.isolatedBoundaries.map((boundary) => ({ ...boundary })),
+      // A Markdown page's client components come from the configured MDX components module.
+      const markdownComponentsPlan = createMarkdownPageHydrationPlanner(
+        markdownComponentsPath,
+        normalizedProjectRoot,
+        isolatedMode,
+        { ...planOptions, packageReferences: islandsMode },
+      );
+      const markdownPlanKey = `markdown:${markdownComponentsPath ?? "none"}:${normalizedProjectRoot}:${isolatedMode}:${islandsMode}`;
+      // Planned once for every Markdown page; each page gets its own copy for the route budget.
+      let markdownPlan: ClientModuleHydrationPlan | undefined;
+      const markdownPagePlan = () => {
+        const base = (markdownPlan ??= this.planRouteModule(
+          "markdown",
+          edited,
+          markdownComponentsPlan,
+          markdownPlanKey,
+        ));
+        return {
+          ...base,
+          isolatedBoundaries: base.isolatedBoundaries.map((boundary) => ({ ...boundary })),
+        };
       };
-    };
-    const pagePlanOptions = { ...planOptions, serverOwners: islandsMode };
-    const routeEntries = Array.from(this.routes.values()).map((entry) => ({
-      entry,
-      metadata: isFarmMarkdownPageFile(entry.modulePath)
-        ? markdownPagePlan()
-        : this.planRouteModule(
-            `page:${entry.modulePath}`,
-            edited,
-            () =>
-              getClientModuleHydrationPlan(
+      const pagePlanOptions = { ...planOptions, serverOwners: islandsMode };
+      const plannedRoutes = Array.from(this.routes.values()).map((entry) => ({
+        entry,
+        metadata: isFarmMarkdownPageFile(entry.modulePath)
+          ? markdownPagePlan()
+          : this.planRouteModule(
+              `page:${entry.modulePath}`,
+              edited,
+              () =>
+                getClientModuleHydrationPlan(
+                  entry.modulePath,
+                  normalizedProjectRoot,
+                  isolatedMode,
+                  pagePlanOptions,
+                ),
+              getClientModuleHydrationPlanKey(
                 entry.modulePath,
                 normalizedProjectRoot,
                 isolatedMode,
                 pagePlanOptions,
               ),
-            getClientModuleHydrationPlanKey(
-              entry.modulePath,
-              normalizedProjectRoot,
-              isolatedMode,
-              pagePlanOptions,
             ),
-          ),
-    }));
+      }));
+      return { layoutEntries: plannedLayouts, routeEntries: plannedRoutes };
+    });
     // Every Markdown page shares the components module, so one warning covers them all.
     const markdownFallback = routeEntries.find(
       ({ entry, metadata }) => isFarmMarkdownPageFile(entry.modulePath) && metadata.fallbackReason,
@@ -1639,7 +1655,9 @@ export class RouteManager {
     const manifest = { routes, layouts, slots };
     if (this.hydrationPlanDiskCache) {
       if (edited && edited.size > 0) this.hydrationPlanDiskCache.markDirty();
-      this.hydrationPlanDiskCache.persistSync(this.ownerPlans);
+      this.hydrationPlanDiskCache.persistSync(this.ownerPlans, {
+        exemptRecentFiles: writtenClientReferences,
+      });
     }
     // The next replan starts from this one.
     this.editedSources = this.sourceChangeTracking ? new Set() : null;
@@ -1869,9 +1887,13 @@ export class RouteManager {
       );
       metadataRouteFiles = await safeGlob("**/{sitemap,robots,manifest,llms,llms-full}.{ts,js}");
     } else {
-      const scanned = scanAppRouteFiles(appDir, componentExtensions, {
-        rendererOwnedCoreRoutes: Boolean(rendererRoutes),
-      });
+      const scan = () =>
+        scanAppRouteFiles(appDir, componentExtensions, {
+          rendererOwnedCoreRoutes: Boolean(rendererRoutes),
+        });
+      const scanned = this.sourceSnapshot
+        ? withFarmSourceSnapshot(scan, this.sourceSnapshot)
+        : scan();
       // Named slots stay in src/app's folders either way.
       pageFiles = rendererRoutes
         ? [...rendererFiles("page"), ...scanned.pageFiles]

@@ -378,6 +378,7 @@ farm mcp call open_ticket --help
 # Live tool invocation with generated flags, dot-paths, --input JSON, or piped stdin
 farm mcp call list_items --filter.tag urgent --no-filter.active
 echo '{"email":"ada@example.com","subject":"Order 123"}' | farm mcp call open_ticket
+echo '{"email":"ada@example.com"}' | farm mcp call open_ticket - --subject "Order 123"
 farm mcp call delete_item --id 42 --yes
 
 # Lazy resource reads with TTL caching (invalidated automatically after tool calls)
@@ -397,11 +398,16 @@ farm mcp mount http://localhost:3000 /mnt/app --fuse
 farm mcp mount http://localhost:3000 /mnt/app --virtiofs --dry-run
 ```
 
-- **Bearer tokens stay out of disk:** `--bearer-token-env <ENV_VAR>` stores only the environment variable name in `~/.farm/mcp/profiles.json` (or `FARM_MCP_HOME`), never the token value. `FARM_MCP_TOKEN` is read as a default fallback.
+- **Bearer tokens stay out of disk:** `--bearer-token-env <ENV_VAR>` stores only the environment variable name in `~/.farm/mcp/profiles.json` (or `FARM_MCP_HOME`), never the token value. No token is sent unless a variable is named, so a token meant for one server never reaches another. To use `FARM_MCP_TOKEN`, name it like any other variable: `--bearer-token-env FARM_MCP_TOKEN`.
+- **Profiles keep their server:** without `--profile`, `farm mcp connect` and `farm mcp mount` name the profile after the server's reported name (`farm-api` for every `@farm.js/mcp` app that keeps the default). When that name already belongs to a profile for another endpoint, the command fails with `MCP_PROFILE_CONFLICT` and leaves the saved profile, its token variable, and the active profile unchanged. Pass `--profile <name>` to save the new server under its own name, or `--profile` with the existing name to replace it.
+- **Stdin only without arguments:** `farm mcp call` and mounted `tools/<name>` scripts read a JSON object from stdin only when you pass no tool flags, positional JSON, or `--input`, so a stdin pipe that stays open, as in agent shells, never blocks a call. A tool with no parameters sends `{}` without reading stdin, and `-` always reads it, with flags overriding its fields.
 - **Safety guardrails:** `--read-only` refuses any tool not marked `readOnlyHint: true`. Tools marked `destructiveHint: true` require `--yes` to execute.
+- **Server text can't drive your terminal:** tool, resource, and prompt names and descriptions in `help`, `search`, `status`, error messages, and the files `mount` writes show control characters as visible `\xNN` escapes, so a server can't rewrite a tool's `[destructive]` badge, retitle the terminal, or write the clipboard. `--json` output and the payloads `read` and `call` print are passed through unchanged.
+- **Bounded requests:** Each MCP request reads at most 16 MiB of response body (JSON or SSE) and fails with `MCP_RESPONSE_TOO_LARGE` past that. A request that runs past its timeout (15 seconds by default, including the body) fails with `MCP_TIMEOUT`, and the CLI sends the server `notifications/cancelled` for it (except `initialize`, which MCP clients may not cancel). A cancelled tool call may already have changed remote state. The discovery documents `farm mcp connect` reads (`/.well-known/ai-catalog.json`, the server card, and `/.well-known/agent-skills/index.json`) and skills read over HTTP have the same size and time limits, and fail with `MCP_RESPONSE_TOO_LARGE` or `MCP_TIMEOUT` naming the URL.
 - **Catalog drift detection:** `farm mcp status --check-stale` compares the cached `X-Farm-MCP-Catalog-ETag` against the live server.
+- **Complete catalogs:** `farm mcp connect` follows `nextCursor` on every list and fails closed instead of caching a partial catalog when a server repeats a cursor or one list passes 100,000 entries or 4,096 pages.
 - **SHA-256 skill integrity:** Reading or projecting `skill://` resources verifies `_meta.digest` and fails closed on mismatch.
-- **Safe unmount:** `farm mcp unmount <dir>` refuses to remove any directory that does not carry a valid `.mcpfs.json` marker created by `farm mcp mount`.
+- **Own files only:** `farm mcp mount` refuses a non-empty directory it did not create and never writes through a symlink inside the mount. `farm mcp unmount <dir>` requires the `.mcpfs.json` marker, removes only what `mount` wrote, and leaves the directory in place when you added files to it.
 
 See [API MCP](/docs/plugins/mcp) for server configuration, skills, and caching hooks.
 

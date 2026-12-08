@@ -616,6 +616,51 @@ describe("mobile config", () => {
       /mobile \(os: android\): the function must return an object/,
     );
   });
+
+  it("calls a function again when its env changes, as a .env edit under farm dev does", async () => {
+    const root = await createApp();
+    const servers: (string | undefined)[] = [];
+    const mobile = ({ env }: FarmMobileContext) => {
+      servers.push(env.FARM_TEST_MOBILE_SERVER);
+      return { id: "com.example.notes", server: env.FARM_TEST_MOBILE_SERVER };
+    };
+    const cache: FarmMobileBlockCache = new Map();
+    const resolve = () =>
+      resolveFarmMobileBlock(
+        mobile,
+        createFarmMobileContext({ command: "dev", root, mode: "development" }),
+        cache,
+      );
+    const listed: number[] = [];
+    const listing = ({ env }: FarmMobileContext) => {
+      listed.push(Object.keys(env).length);
+      return { id: "com.example.notes", server: "http://10.0.2.2:3000" };
+    };
+    const resolveListing = () =>
+      resolveFarmMobileBlock(
+        listing,
+        createFarmMobileContext({ command: "dev", root, mode: "development" }),
+        cache,
+      );
+    try {
+      process.env.FARM_TEST_MOBILE_SERVER = "http://10.0.2.2:3000";
+      await resolve();
+      await resolveListing();
+      // A variable the function never read, like one Farm.js sets while it starts, changes nothing.
+      process.env.FARM_TEST_MOBILE_UNREAD = "1";
+      await resolve();
+      process.env.FARM_TEST_MOBILE_SERVER = "http://10.0.2.2:4000";
+      expect((await resolve()).server).toBe("http://10.0.2.2:4000");
+      await resolve();
+      // A function that lists env depends on all of it.
+      await resolveListing();
+    } finally {
+      delete process.env.FARM_TEST_MOBILE_SERVER;
+      delete process.env.FARM_TEST_MOBILE_UNREAD;
+    }
+    expect(servers).toEqual(["http://10.0.2.2:3000", "http://10.0.2.2:4000"]);
+    expect(listed).toHaveLength(2);
+  });
 });
 
 describe("mobile modules", () => {

@@ -17,12 +17,28 @@ import {
 } from "./types";
 
 const MCP_PROTOCOL_VERSION = "2025-11-25";
+const DEFAULT_MCP_TIMEOUT_MS = 15_000;
+// mcpfs limits each JSON body and SSE event to 16 MiB. This client buffers a whole SSE body
+// before parsing it, so the same limit applies to that whole body.
+const DEFAULT_MCP_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const MCP_CANCEL_TIMEOUT_MS = 1_000;
 
 export interface McpRequestOptions {
   bearerToken?: string;
   bearerTokenEnv?: string;
   fetch?: typeof fetch;
+  /**
+   * Time allowed for the whole request, including reading the response body. On timeout the
+   * request fails with `MCP_TIMEOUT` and the server is sent `notifications/cancelled`.
+   * @default 15000
+   */
   timeoutMs?: number;
+  /**
+   * Largest response body to read, in bytes. A larger JSON body or SSE stream fails with
+   * `MCP_RESPONSE_TOO_LARGE`.
+   * @default 16777216 (16 MiB)
+   */
+  maxResponseBytes?: number;
   sessionId?: string;
 }
 
@@ -41,7 +57,17 @@ export function resolveBearerToken(options: {
     }
     return value;
   }
-  return process.env.FARM_MCP_TOKEN || undefined;
+  return undefined;
+}
+
+function unauthorizedHint(endpoint: string, sentToken: boolean, bearerTokenEnv?: string): string {
+  if (sentToken) {
+    return bearerTokenEnv ? `Check the token in "${bearerTokenEnv}".` : "Check the Bearer token.";
+  }
+  if (process.env.FARM_MCP_TOKEN) {
+    return `FARM_MCP_TOKEN is set, but it is only sent to servers that name it. Run \`farm mcp connect ${endpoint} --bearer-token-env FARM_MCP_TOKEN\` to save it on this server's profile.`;
+  }
+  return "Pass `--bearer-token-env <ENV_VAR>` with the variable that holds the token. `farm mcp connect` saves the name on the profile.";
 }
 
 interface JsonRpcResponse {
@@ -93,6 +119,118 @@ function parsePositiveIntHeader(value: string | null): number | undefined {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
+async function readResponseText(
+  response: Response,
+  maxBytes: number,
+  tooLarge: () => FarmMcpError,
+): Promise<string> {
+  const declaredBytes = parsePositiveIntHeader(response.headers.get("content-length"));
+  if (declaredBytes !== undefined && declaredBytes > maxBytes) {
+    response.body?.cancel().catch(() => {});
+    throw tooLarge();
+  }
+  if (!response.body) return response.text();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let receivedBytes = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    receivedBytes += value.byteLength;
+    if (receivedBytes > maxBytes) {
+      reader.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+function resolveMaxResponseBytes(options: McpRequestOptions): number {
+  const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MCP_MAX_RESPONSE_BYTES;
+  if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes <= 0) {
+    throw new FarmMcpError(
+      "MCP_INVALID_OPTION",
+      `\`maxResponseBytes\` must be a positive whole number of bytes, but received ${String(maxResponseBytes)}.`,
+    );
+  }
+  return maxResponseBytes;
+}
+
+/**
+ * GET a discovery document or skill file under the same `timeoutMs` and `maxResponseBytes`
+ * limits as an MCP request, so a server that stalls or floods it cannot hang the command or
+ * exhaust memory. The body of a non-2xx response is not read.
+ */
+async function fetchBoundedText(
+  url: string,
+  options: McpRequestOptions,
+  init: RequestInit = {},
+): Promise<{ response: Response; text: string }> {
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const maxResponseBytes = resolveMaxResponseBytes(options);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_MCP_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  timer.unref?.();
+
+  try {
+    const response = await fetchImpl(url, { ...init, signal: controller.signal });
+    if (!response.ok) {
+      response.body?.cancel().catch(() => {});
+      return { response, text: "" };
+    }
+    const text = await readResponseText(
+      response,
+      maxResponseBytes,
+      () =>
+        new FarmMcpError(
+          "MCP_RESPONSE_TOO_LARGE",
+          `Response from ${url} exceeded the limit of ${maxResponseBytes} bytes and was discarded.`,
+        ),
+    );
+    return { response, text };
+  } catch (error) {
+    if (timedOut) {
+      throw new FarmMcpError(
+        "MCP_TIMEOUT",
+        `GET ${url} did not complete within ${timeoutMs}ms. Check that the server is responding, then retry.`,
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function sendMcpCancellation(
+  fetchImpl: typeof fetch,
+  endpoint: string,
+  headers: Record<string, string>,
+  requestId: number,
+  reason: string,
+): Promise<void> {
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        method: "notifications/cancelled",
+        params: { requestId, reason },
+      }),
+      signal: AbortSignal.timeout(MCP_CANCEL_TIMEOUT_MS),
+    });
+    await response.body?.cancel();
+  } catch {
+    // Cancellation is best effort. The caller still gets the timeout error.
+  }
+}
+
 let rpcIdCounter = 1;
 
 export async function sendMcpJsonRpc<T = unknown>(
@@ -111,10 +249,34 @@ export async function sendMcpJsonRpc<T = unknown>(
   if (token) headers.authorization = `Bearer ${token}`;
   if (options.sessionId) headers["mcp-session-id"] = options.sessionId;
 
+  const maxResponseBytes = resolveMaxResponseBytes(options);
+
+  const id = rpcIdCounter++;
   const controller = new AbortController();
-  const timeoutMs = options.timeoutMs ?? 15_000;
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_MCP_TIMEOUT_MS;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   timer.unref?.();
+
+  const timeoutError = async (): Promise<FarmMcpError> => {
+    // MCP clients must not cancel `initialize`.
+    if (method !== "initialize") {
+      await sendMcpCancellation(
+        fetchImpl,
+        endpoint,
+        headers,
+        id,
+        `The client timed out after ${timeoutMs}ms.`,
+      );
+    }
+    return new FarmMcpError(
+      "MCP_TIMEOUT",
+      `MCP request "${method}" to ${endpoint} did not complete within ${timeoutMs}ms and was cancelled. The server may have partly completed it, so check its state before retrying.`,
+    );
+  };
 
   let response: Response;
   try {
@@ -123,19 +285,19 @@ export async function sendMcpJsonRpc<T = unknown>(
       headers,
       body: JSON.stringify({
         jsonrpc: "2.0",
-        id: rpcIdCounter++,
+        id,
         method,
         ...(params !== undefined ? { params } : {}),
       }),
       signal: controller.signal,
     });
   } catch (error) {
+    clearTimeout(timer);
+    if (timedOut) throw await timeoutError();
     throw new FarmMcpError(
       "MCP_NETWORK_ERROR",
       `Could not reach MCP endpoint ${endpoint}: ${(error as Error).message}`,
     );
-  } finally {
-    clearTimeout(timer);
   }
 
   const catalogEtag = response.headers.get(FARM_MCP_CATALOG_ETAG_HEADER) ?? undefined;
@@ -143,13 +305,31 @@ export async function sendMcpJsonRpc<T = unknown>(
   const sessionId = response.headers.get("mcp-session-id") ?? options.sessionId;
 
   if (response.status === 401 || response.status === 403) {
+    clearTimeout(timer);
     throw new FarmMcpError(
       "MCP_UNAUTHORIZED",
-      `MCP endpoint ${endpoint} rejected authentication (HTTP ${response.status}). Set FARM_MCP_TOKEN or pass --bearer-token-env <ENV_VAR>.`,
+      `MCP endpoint ${endpoint} rejected authentication (HTTP ${response.status}). ${unauthorizedHint(endpoint, Boolean(token), options.bearerToken ? undefined : options.bearerTokenEnv)}`,
     );
   }
 
-  const text = await response.text();
+  let text: string;
+  try {
+    text = await readResponseText(
+      response,
+      maxResponseBytes,
+      () =>
+        new FarmMcpError(
+          "MCP_RESPONSE_TOO_LARGE",
+          `MCP response to "${method}" from ${endpoint} exceeded the limit of ${maxResponseBytes} bytes and was discarded. Request less data (for example, a narrower query or a smaller page) or raise \`maxResponseBytes\`.`,
+        ),
+    );
+  } catch (error) {
+    if (timedOut) throw await timeoutError();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+
   if (!response.ok) {
     let detail = text.slice(0, 240);
     try {
@@ -222,16 +402,22 @@ async function fetchJsonSafe<T>(
   url: string,
   options: McpRequestOptions,
 ): Promise<{ data: T; headers: Headers } | null> {
-  const fetchImpl = options.fetch ?? globalThis.fetch;
+  let fetched: { response: Response; text: string };
   try {
-    const response = await fetchImpl(url, {
+    fetched = await fetchBoundedText(url, options, {
       headers: {
         accept: "application/json, application/ai-catalog+json, application/mcp-server-card+json",
       },
     });
-    if (!response.ok) return null;
-    const data = (await response.json()) as T;
-    return { data, headers: response.headers };
+  } catch (error) {
+    // A missing or unreachable document only means discovery tries the next place. One that
+    // stalls or is too large fails the command with its URL instead of hanging it.
+    if (error instanceof FarmMcpError) throw error;
+    return null;
+  }
+  if (!fetched.response.ok) return null;
+  try {
+    return { data: JSON.parse(fetched.text) as T, headers: fetched.response.headers };
   } catch {
     return null;
   }
@@ -445,6 +631,65 @@ function isUnsupportedRpcMethod(error: unknown): boolean {
   );
 }
 
+const MAX_MCP_LIST_ENTRIES = 100_000;
+const MAX_MCP_LIST_PAGES = 4_096;
+
+// Follows `nextCursor` until the server stops sending one, so the cached catalog is never a
+// silent first page. The caps match openai/mcpfs and refuse a catalog instead of truncating it.
+async function listAllMcpPages<T>(
+  endpoint: string,
+  method: string,
+  field: string,
+  options: McpRequestOptions,
+  onResponse: (res: RpcCallResult<unknown>) => void,
+): Promise<T[]> {
+  const entries: T[] = [];
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 1; ; page++) {
+    let res: RpcCallResult<Record<string, unknown> | undefined>;
+    try {
+      res = await sendMcpJsonRpc<Record<string, unknown> | undefined>(
+        endpoint,
+        method,
+        cursor === undefined ? {} : { cursor },
+        options,
+      );
+    } catch (error) {
+      // A server without this list answers "method not found" before any page.
+      if (page === 1 && isUnsupportedRpcMethod(error)) return entries;
+      throw error;
+    }
+    onResponse(res);
+    const batch = res.result?.[field];
+    if (Array.isArray(batch)) {
+      if (entries.length + batch.length > MAX_MCP_LIST_ENTRIES) {
+        throw new FarmMcpError(
+          "MCP_CATALOG_TOO_LARGE",
+          `MCP "${method}" returned more than 100,000 entries. Farm.js does not cache a partial catalog, so list fewer entries from the server or connect to a narrower endpoint.`,
+        );
+      }
+      for (const entry of batch) entries.push(entry as T);
+    }
+    const next = res.result?.nextCursor;
+    if (typeof next !== "string") return entries;
+    if (seenCursors.has(next)) {
+      throw new FarmMcpError(
+        "MCP_INVALID_PAGINATION",
+        `MCP "${method}" returned a \`nextCursor\` it had already sent, so its pagination never ends. Fix the server's cursor handling, then connect again.`,
+      );
+    }
+    if (page >= MAX_MCP_LIST_PAGES) {
+      throw new FarmMcpError(
+        "MCP_CATALOG_TOO_LARGE",
+        `MCP "${method}" still returned a \`nextCursor\` after 4,096 pages. Farm.js does not cache a partial catalog, so return larger pages from the server or list fewer entries.`,
+      );
+    }
+    seenCursors.add(next);
+    cursor = next;
+  }
+}
+
 export async function fetchFarmMcpCatalog(
   endpoint: string,
   origin: string,
@@ -474,63 +719,34 @@ export async function fetchFarmMcpCatalog(
     if (res.cacheTtlMs !== undefined) cacheTtlMs = res.cacheTtlMs;
   };
 
-  let tools: FarmMcpToolEntry[] = [];
-  try {
-    const res = await sendMcpJsonRpc<{ tools?: FarmMcpToolEntry[] }>(
-      endpoint,
-      "tools/list",
-      {},
-      reqOpts,
-    );
-    updateHeaders(res);
-    tools = Array.isArray(res.result?.tools) ? res.result.tools : [];
-  } catch (error) {
-    if (!isUnsupportedRpcMethod(error)) throw error;
-  }
-
-  let rawResources: FarmMcpResourceEntry[] = [];
-  try {
-    const res = await sendMcpJsonRpc<{ resources?: FarmMcpResourceEntry[] }>(
-      endpoint,
-      "resources/list",
-      {},
-      reqOpts,
-    );
-    updateHeaders(res);
-    rawResources = Array.isArray(res.result?.resources) ? res.result.resources : [];
-  } catch (error) {
-    if (!isUnsupportedRpcMethod(error)) throw error;
-  }
-
-  let resourceTemplates: FarmMcpResourceTemplateEntry[] = [];
-  try {
-    const res = await sendMcpJsonRpc<{ resourceTemplates?: FarmMcpResourceTemplateEntry[] }>(
-      endpoint,
-      "resources/templates/list",
-      {},
-      reqOpts,
-    );
-    updateHeaders(res);
-    resourceTemplates = Array.isArray(res.result?.resourceTemplates)
-      ? res.result.resourceTemplates
-      : [];
-  } catch (error) {
-    if (!isUnsupportedRpcMethod(error)) throw error;
-  }
-
-  let prompts: FarmMcpPromptEntry[] = [];
-  try {
-    const res = await sendMcpJsonRpc<{ prompts?: FarmMcpPromptEntry[] }>(
-      endpoint,
-      "prompts/list",
-      {},
-      reqOpts,
-    );
-    updateHeaders(res);
-    prompts = Array.isArray(res.result?.prompts) ? res.result.prompts : [];
-  } catch (error) {
-    if (!isUnsupportedRpcMethod(error)) throw error;
-  }
+  const tools = await listAllMcpPages<FarmMcpToolEntry>(
+    endpoint,
+    "tools/list",
+    "tools",
+    reqOpts,
+    updateHeaders,
+  );
+  const rawResources = await listAllMcpPages<FarmMcpResourceEntry>(
+    endpoint,
+    "resources/list",
+    "resources",
+    reqOpts,
+    updateHeaders,
+  );
+  const resourceTemplates = await listAllMcpPages<FarmMcpResourceTemplateEntry>(
+    endpoint,
+    "resources/templates/list",
+    "resourceTemplates",
+    reqOpts,
+    updateHeaders,
+  );
+  const prompts = await listAllMcpPages<FarmMcpPromptEntry>(
+    endpoint,
+    "prompts/list",
+    "prompts",
+    reqOpts,
+    updateHeaders,
+  );
 
   const partitioned = partitionResourcesAndSkills(rawResources);
   let skills = partitioned.skills;
@@ -595,15 +811,13 @@ export async function readMcpResourceLive(
   let cacheTtlMs: number | undefined;
 
   if (options.httpFallbackUrl) {
-    const fetchImpl = options.fetch ?? globalThis.fetch;
-    const response = await fetchImpl(options.httpFallbackUrl);
+    const { response, text } = await fetchBoundedText(options.httpFallbackUrl, options);
     if (!response.ok) {
       throw new FarmMcpError(
         "MCP_HTTP_ERROR",
         `Failed to fetch skill from ${options.httpFallbackUrl} (HTTP ${response.status}).`,
       );
     }
-    const text = await response.text();
     const headerDigest = response.headers.get("x-skill-digest") ?? undefined;
     contents = [
       {

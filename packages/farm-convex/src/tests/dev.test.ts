@@ -4,7 +4,6 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { spawnSync, type ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
 
 import {
   createConvexPlugin,
@@ -23,12 +22,13 @@ vi.mock("node:child_process", async (importOriginal) => ({
 }));
 
 // Runs in the app's directory, like convex dev.
-const FAKE_CONVEX = `const { writeFileSync } = require("node:fs");
+const FAKE_CONVEX = `const { appendFileSync, writeFileSync } = require("node:fs");
 process.on("SIGINT", () => {
   writeFileSync("stopped.txt", "stopped\\n");
   process.exit(0);
 });
 writeFileSync("arguments.txt", process.argv.slice(2).join(" ") + "\\n");
+appendFileSync("starts.txt", process.argv.slice(2).join(" ") + "\\n");
 console.log("Convex functions ready!");
 console.error("function failed");
 setInterval(() => {}, 1000);
@@ -158,35 +158,75 @@ describe.skipIf(process.platform === "win32")("convex dev runner", () => {
     ]);
   });
 
-  it("keeps convex dev running when Vite restarts and stops it when Farm shuts down", async () => {
-    const runner: ConvexDevState = {};
+  it("keeps one convex dev through farm dev restarts and stops it with the last server", async () => {
     const root = createAppWithFakeConvex();
-    const plugin = createConvexPlugin({
-      dev: {},
-      homes: {},
-      functionsDirectory: "convex",
-      extensions: [],
-    });
-    const configure = plugin.configure as (config: object, context: object) => void;
-    configure({ root, integrations: {} }, {});
-    const httpServer = new EventEmitter();
-    const shutdownHooks: Array<() => void> = [];
-    const lifecycle = { onShutdown: (hook: () => void) => shutdownHooks.push(hook) };
-    const server = plugin.dev?.server as (vite: object, context: object) => void;
-    try {
-      server({ httpServer }, { state: runner, lifecycle });
-      await waitFor(() => readTextFile(path.join(root, "arguments.txt")).trim() === "dev");
+    const startServer = (dev: { args?: string[] }) => {
+      const plugin = createConvexPlugin({
+        dev,
+        homes: {},
+        functionsDirectory: "convex",
+        extensions: [],
+      });
+      (plugin.configure as (config: object, context: object) => void)(
+        { root, integrations: {} },
+        {},
+      );
+      const shutdownHooks: Array<() => void> = [];
+      const lifecycle = { onShutdown: (hook: () => void) => shutdownHooks.push(hook) };
+      const viteServer: { __farmRestarting?: boolean } = {};
+      const server = plugin.dev?.server as (vite: object, context: object) => void;
+      const close = plugin.runtime?.close as (context: object) => void;
+      server(viteServer, { state: {}, lifecycle });
+      return {
+        // What Farm.js does to a server it closes for a restart, then closes it.
+        restart: () => {
+          viteServer.__farmRestarting = true;
+          shutdownHooks.forEach((hook) => hook());
+          close({ state: {} });
+        },
+        shutdown: () => shutdownHooks.forEach((hook) => hook()),
+      };
+    };
+    const starts = () => readTextFile(path.join(root, "starts.txt")).trim().split("\n");
+    const first = startServer({});
+    await waitFor(() => readTextFile(path.join(root, "starts.txt")).trim() === "dev");
 
-      // Vite closes the old HTTP server on every restart, such as after an .env edit.
-      httpServer.emit("close");
-      expect(runner.child?.exitCode).toBeNull();
-      expect(readTextFile(path.join(root, "stopped.txt"))).toBe("");
+    // A config or .env edit closes the server and runs the plugin again from the new config.
+    first.restart();
+    const second = startServer({});
+    expect(starts()).toEqual(["dev"]);
+    expect(readTextFile(path.join(root, "stopped.txt"))).toBe("");
 
-      shutdownHooks.forEach((hook) => hook());
-      await waitFor(() => readTextFile(path.join(root, "stopped.txt")).trim() === "stopped");
-    } finally {
-      stopConvexDev(runner);
-    }
+    // Edited arguments start it again with them.
+    second.restart();
+    const third = startServer({ args: ["--tail-logs", "disable"] });
+    await waitFor(() => starts().length === 2);
+    expect(starts()).toEqual(["dev", "dev --tail-logs disable"]);
+
+    third.shutdown();
+    await waitFor(() => readTextFile(path.join(root, "stopped.txt")).trim() === "stopped");
+  });
+
+  it("stops the convex dev an earlier config started when an edit turns it off", async () => {
+    const root = createAppWithFakeConvex();
+    const plugin = (dev: { args?: string[] } | undefined) => {
+      const created = createConvexPlugin({
+        dev,
+        homes: {},
+        functionsDirectory: "convex",
+        extensions: [],
+      });
+      (created.configure as (config: object, context: object) => void)(
+        { root, integrations: {} },
+        {},
+      );
+      return created.dev?.server as (vite: object, context: object) => void;
+    };
+    const lifecycle = { onShutdown: () => () => {} };
+    plugin({})({ __farmRestarting: true }, { state: {}, lifecycle });
+    await waitFor(() => readTextFile(path.join(root, "starts.txt")).trim() === "dev");
+    plugin(undefined)({}, { state: {}, lifecycle });
+    await waitFor(() => readTextFile(path.join(root, "stopped.txt")).trim() === "stopped");
   });
 
   it("warns and carries on when convex is not installed", () => {

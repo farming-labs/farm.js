@@ -74,6 +74,11 @@ The block can be an object or a function of `{ os, mode, command, profile, env, 
 [`desktop`](/docs/desktop#function-valued-blocks) is. A web build never calls it and strips it from
 the server. `farm config inspect --mobile` prints the resolved block and each route's screen.
 
+While `farm dev --mobile` runs, a config edit that changes the app, such as its tabs, native routes,
+base path, or the dev server's port, writes the project again and installs and opens the app again.
+Metro restarts only when the native screens change. Other edits restart the dev server and leave
+the app as it is.
+
 ## Three kinds of screen
 
 | Screen           | Drawn with                                                 | Write                                             | Use it for                                 |
