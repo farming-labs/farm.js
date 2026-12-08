@@ -1009,6 +1009,46 @@ test("farm dev --mobile installs the app again when an edit changes it", async (
   }
 });
 
+test("farm dev --mobile installs the app again when a .env edit changes what the block reads", async (t) => {
+  const root = await createApp(
+    t,
+    `export default {
+  telemetry: false,
+  mobile: ({ env }) => ({
+    id: "com.example.notes",
+    tabs: [{ path: "/notes", title: env.FARM_TEST_TAB_TITLE ?? "unset", icon: "notes" }],
+  }),
+};`,
+  );
+  await writeFile(path.join(root, "src/app/layout.tsx"), LAYOUT);
+  await writeFile(path.join(root, ".env"), "FARM_TEST_TAB_TITLE=Notes\n");
+  await installFakeShell(root);
+  await installFakeNativeBuild(root);
+  const env = { ...process.env, FARM_TELEMETRY_DISABLED: "1" };
+  delete env.FARM_TEST_TAB_TITLE;
+  const child = spawn(
+    process.execPath,
+    [cliBin, "dev", "--mobile", "--root", root, "--port", String(await freePort())],
+    { env, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  child.stderr.on("data", (chunk) => (output += chunk));
+  try {
+    const [first] = await waitForRuns(root, 1, child, () => output);
+    assert.equal(first.tabs[0].title, "Notes");
+    await writeFile(path.join(root, ".env"), "FARM_TEST_TAB_TITLE=Journal\n");
+    const [, second] = await waitForRuns(root, 2, child, () => output);
+    assert.equal(second.tabs[0].title, "Journal");
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill("SIGKILL");
+      await exited;
+    }
+  }
+});
+
 test("farm config inspect --mobile --report prints the analyzer table and writes native-report.json", async (t) => {
   const root = await createApp(t, CONFIG);
   await writeFile(
