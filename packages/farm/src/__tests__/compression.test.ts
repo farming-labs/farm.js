@@ -1,4 +1,10 @@
-import { brotliDecompressSync, constants, createBrotliCompress, gunzipSync } from "node:zlib";
+import {
+  brotliCompressSync,
+  brotliDecompressSync,
+  constants,
+  createBrotliCompress,
+  gunzipSync,
+} from "node:zlib";
 import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { PluginManager } from "../plugin";
@@ -37,13 +43,35 @@ describe("compression plugin", () => {
     expect(gunzipSync(Buffer.from(await response.arrayBuffer())).toString()).toBe(body);
   });
 
-  it("uses bounded Brotli effort while retaining streaming flushes", async () => {
+  it("compresses a complete body in one call with bounded Brotli effort", async () => {
     const body = "dynamic-response-".repeat(128);
     const manager = createManager();
     const response = await manager.runRuntimeRequest(
       new Request("https://farm.test/", { headers: { "accept-encoding": "br" } }),
       () => new Response(body, { headers: { "content-type": "text/html" } }),
     );
+
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(
+      brotliCompressSync(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }),
+    );
+  });
+
+  it("uses bounded Brotli effort while retaining streaming flushes", async () => {
+    const body = "dynamic-response-".repeat(128);
+    let closeSource!: () => void;
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(body));
+        closeSource = () => controller.close();
+      },
+    });
+    const manager = createManager();
+    const response = await manager.runRuntimeRequest(
+      new Request("https://farm.test/", { headers: { "accept-encoding": "br" } }),
+      () => new Response(source, { headers: { "content-type": "text/html" } }),
+    );
+    // The source was still open when the response was chosen, so it streams.
+    closeSource();
 
     const actual = Buffer.from(await response.arrayBuffer());
     const reference = Readable.from([body]).pipe(
@@ -93,17 +121,70 @@ describe("compression plugin", () => {
   });
 
   it("preserves a wildcard Vary value", async () => {
+    const body = "wildcard ".repeat(128);
     const manager = createManager();
     const response = await manager.runRuntimeRequest(
       new Request("https://farm.test/", {
         headers: { "accept-encoding": "gzip" },
       }),
-      () => new Response("wildcard", { headers: { vary: "*" } }),
+      () => new Response(body, { headers: { vary: "*" } }),
     );
 
     expect(response.headers.get("content-encoding")).toBe("gzip");
     expect(response.headers.get("vary")).toBe("*");
-    expect(gunzipSync(Buffer.from(await response.arrayBuffer())).toString()).toBe("wildcard");
+    expect(gunzipSync(Buffer.from(await response.arrayBuffer())).toString()).toBe(body);
+  });
+
+  it.each([
+    ["br", 1023, null],
+    ["br", 1024, "br"],
+    ["gzip", 1023, null],
+    ["gzip", 1024, "gzip"],
+  ] as const)(
+    "with %s, sends a complete %i-byte body encoded as %s",
+    async (encoding, size, expected) => {
+      // A small JSON answer costs more to compress than it saves.
+      const body = JSON.stringify({ ok: "x".repeat(size - 9) });
+      expect(Buffer.byteLength(body)).toBe(size);
+      const manager = createManager();
+      const response = await manager.runRuntimeRequest(
+        new Request("https://farm.test/api/health", { headers: { "accept-encoding": encoding } }),
+        () => Response.json(JSON.parse(body), { headers: { etag: '"health"' } }),
+      );
+
+      const bytes = Buffer.from(await response.arrayBuffer());
+      expect(response.headers.get("content-encoding")).toBe(expected);
+      expect(response.headers.get("vary")).toBe("Accept-Encoding");
+      if (expected === null) {
+        expect(response.headers.get("content-length")).toBe(String(size));
+        expect(response.headers.get("etag")).toBe('"health"');
+        expect(bytes.toString()).toBe(body);
+      } else {
+        expect(response.headers.get("content-length")).toBeNull();
+        expect(response.headers.get("etag")).toBe('W/"health"');
+        const decoded = expected === "br" ? brotliDecompressSync(bytes) : gunzipSync(bytes);
+        expect(decoded.toString()).toBe(body);
+      }
+    },
+  );
+
+  it("keeps the status and headers of a small body it sends as it is", async () => {
+    const manager = createManager();
+    const response = await manager.runRuntimeRequest(
+      new Request("https://farm.test/api/items", { headers: { "accept-encoding": "br" } }),
+      () =>
+        new Response('{"created":true}', {
+          status: 201,
+          statusText: "Created",
+          headers: { "content-type": "application/json", "x-request-id": "abc" },
+        }),
+    );
+
+    expect(response.status).toBe(201);
+    expect(response.statusText).toBe("Created");
+    expect(response.headers.get("x-request-id")).toBe("abc");
+    expect(response.headers.get("content-type")).toBe("application/json");
+    expect(await response.text()).toBe('{"created":true}');
   });
 
   it("varies eligible HEAD responses without compressing them", async () => {

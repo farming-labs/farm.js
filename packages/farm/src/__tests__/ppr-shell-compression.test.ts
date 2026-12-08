@@ -60,7 +60,8 @@ describe("compression of a stored PPR shell", () => {
       brotliDecompressSync(Buffer.from(await response.arrayBuffer())).toString();
     expect(await decode(serve(shell))).toBe(text);
     expect(await decode(serve(replacement))).toBe(replacement.html);
-    expect(await decode(serve(shell, "br", "rewritten"))).toBe("rewritten");
+    const rewritten = "<p>rewritten</p>".repeat(128);
+    expect(await decode(serve(shell, "br", rewritten))).toBe(rewritten);
     expect(await decode(serve(shell))).toBe(text);
     expect(brotliCompress).toHaveBeenCalledTimes(3);
   });
