@@ -30,6 +30,7 @@ import {
   projectFarmMcpDirectory,
   readFarmMcpResource,
   unmountFarmMcp,
+  sendMcpJsonRpc,
 } from "../dist/mcp.mjs";
 
 const bin = fileURLToPath(new URL("../bin/farm.js", import.meta.url));
@@ -769,6 +770,129 @@ test("farm mcp mount rejects path traversal in tool or skill names", async (t) =
   const skillRead = await readFarmMcpResource("skill://fallback-guide/SKILL.md", { stateDir });
   assert.equal(skillRead.outputText, fallbackSkill);
 });
+
+async function startRawMcpServer(t, handle) {
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    handle(JSON.parse(Buffer.concat(chunks).toString("utf8")), req, res);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise((done) => server.close(() => done()));
+  });
+  return `http://127.0.0.1:${server.address().port}/mcp`;
+}
+
+test(
+  "farm mcp requests fail closed when a JSON or SSE response exceeds maxResponseBytes",
+  { timeout: 10_000 },
+  async (t) => {
+    const padding = "x".repeat(64 * 1024);
+    let markStreamClosed;
+    const streamClosed = new Promise((resolve) => {
+      markStreamClosed = resolve;
+    });
+    const endpoint = await startRawMcpServer(t, (rpc, _req, res) => {
+      if (rpc.method === "tools/list") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { tools: [], padding } }));
+        return;
+      }
+      if (rpc.method === "prompts/list") {
+        // Declare an oversized body and never send it.
+        res.writeHead(200, { "content-type": "application/json", "content-length": "1048576" });
+        res.flushHeaders();
+        return;
+      }
+      // An SSE stream that keeps sending and never ends.
+      res.on("close", () => markStreamClosed());
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(
+        `data: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { padding } })}\n\n`,
+      );
+    });
+
+    await assert.rejects(
+      sendMcpJsonRpc(endpoint, "tools/list", {}, { maxResponseBytes: 1024 }),
+      (error) => {
+        assert.equal(error.code, "MCP_RESPONSE_TOO_LARGE");
+        assert.ok(error.message.includes('"tools/list"'), error.message);
+        assert.ok(error.message.includes(endpoint), error.message);
+        assert.ok(error.message.includes("1024 bytes"), error.message);
+        return true;
+      },
+    );
+    await assert.rejects(
+      sendMcpJsonRpc(endpoint, "prompts/list", {}, { maxResponseBytes: 1024 }),
+      (error) => error.code === "MCP_RESPONSE_TOO_LARGE",
+    );
+    await assert.rejects(
+      sendMcpJsonRpc(endpoint, "resources/read", { uri: "app://huge" }, { maxResponseBytes: 1024 }),
+      (error) => error.code === "MCP_RESPONSE_TOO_LARGE",
+    );
+    // The client cancels the body instead of draining an endless stream.
+    await streamClosed;
+  },
+);
+
+test(
+  "farm mcp requests time out a stalled response body and cancel the request on the server",
+  { timeout: 10_000 },
+  async (t) => {
+    const stalledIds = new Map();
+    const cancellations = [];
+    let markCancelled;
+    const cancelled = new Promise((resolve) => {
+      markCancelled = resolve;
+    });
+    const endpoint = await startRawMcpServer(t, (rpc, req, res) => {
+      if (rpc.method === "notifications/cancelled") {
+        cancellations.push({ rpc, headers: req.headers });
+        res.writeHead(202);
+        res.end();
+        markCancelled();
+        return;
+      }
+      // Send headers and part of the body, then stall.
+      stalledIds.set(rpc.method, rpc.id);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.write('{"jsonrpc":"2.0",');
+    });
+
+    // MCP clients must never cancel `initialize`, so its timeout sends no notification.
+    await assert.rejects(
+      sendMcpJsonRpc(endpoint, "initialize", {}, { timeoutMs: 200 }),
+      (error) => error.code === "MCP_TIMEOUT",
+    );
+    assert.equal(cancellations.length, 0);
+
+    await assert.rejects(
+      sendMcpJsonRpc(
+        endpoint,
+        "tools/call",
+        { name: "slow", arguments: {} },
+        { timeoutMs: 300, sessionId: "session-1", bearerToken: "secret-token" },
+      ),
+      (error) => {
+        assert.equal(error.code, "MCP_TIMEOUT");
+        assert.ok(error.message.includes('"tools/call"'), error.message);
+        assert.ok(error.message.includes("300ms"), error.message);
+        return true;
+      },
+    );
+    await cancelled;
+    assert.equal(cancellations.length, 1);
+    const [{ rpc, headers }] = cancellations;
+    assert.equal(rpc.jsonrpc, "2.0");
+    assert.equal("id" in rpc, false);
+    assert.equal(rpc.params.requestId, stalledIds.get("tools/call"));
+    assert.equal(typeof rpc.params.reason, "string");
+    assert.equal(headers["mcp-session-id"], "session-1");
+    assert.equal(headers.authorization, "Bearer secret-token");
+  },
+);
 
 test("farm mcp call passes a tool's own --url and --endpoint parameters to the tool", () => {
   const tool = {

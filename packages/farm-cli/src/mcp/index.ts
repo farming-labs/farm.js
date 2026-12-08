@@ -379,6 +379,7 @@ export async function callFarmMcpTool(
     bearerTokenEnv: parsed.bearerTokenEnv ?? options.bearerTokenEnv ?? profile.bearerTokenEnv,
     fetch: options.fetch,
     timeoutMs: options.timeoutMs,
+    maxResponseBytes: options.maxResponseBytes,
   });
 
   // Invalidate cached resource reads on tool calls so subsequent reads reflect fresh state.
@@ -473,6 +474,7 @@ export async function readFarmMcpResource(
     bearerTokenEnv: options.bearerTokenEnv ?? profile.bearerTokenEnv,
     fetch: options.fetch,
     timeoutMs: options.timeoutMs,
+    maxResponseBytes: options.maxResponseBytes,
     expectedDigest: skillRef.digest,
     httpFallbackUrl: skillRef.httpUrl,
   });
@@ -567,6 +569,7 @@ export async function mountFarmMcp(
         bearerTokenEnv: options.bearerTokenEnv,
         fetch: options.fetch,
         timeoutMs: options.timeoutMs,
+        maxResponseBytes: options.maxResponseBytes,
       });
       profile = connected.profile;
       catalog = connected.catalog;
