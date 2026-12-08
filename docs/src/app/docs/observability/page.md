@@ -38,6 +38,8 @@ export async function register(context: FarmInstrumentationContext) {
 }
 ```
 
+`farm dev` runs `register` once per server. Creating or editing this file, or a module it imports, restarts the server: what the previous `register` returned shuts down, and `register` runs again.
+
 Enable Farm.js spans in `farm.config.ts`:
 
 ```ts
