@@ -870,11 +870,21 @@ export async function startDevServer(
       dirty = true;
     });
 
+  // The file a restart names: the last one reported when its text changed, else the first that
+  // did. A report can come late, after another file's edit started the restart that applies it.
+  const editedFile = (now: ConfigSnapshot) => {
+    const edited = [...now.keys(), ...loaded.keys()].filter(
+      (file) => (now.get(file) ?? null) !== (loaded.get(file) ?? null),
+    );
+    if (edited.length === 0 || edited.includes(path.resolve(root, changedFile))) return changedFile;
+    return path.relative(root, edited[0]!).split(path.sep).join("/");
+  };
+
   const run = async () => {
     while (dirty) {
       dirty = false;
-      const file = changedFile;
       const before = await snapshot();
+      const file = editedFile(before);
       // A save that keeps the text the running server loaded, or one it already rejected, has
       // nothing to apply (an editor that writes twice, a watcher that reports a write twice).
       if (current && sameConfigSnapshot(before, loaded)) {

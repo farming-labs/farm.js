@@ -295,6 +295,27 @@ describe("development server on a Farm config edit", () => {
     await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
     expect(await theme()).toBe("light");
   }, 90_000);
+  it("names the file whose edit it applies when the last report names another", async () => {
+    const root = await createProject();
+    const infos: string[] = [];
+    vi.spyOn(logger, "info").mockImplementation((...args: unknown[]) => {
+      infos.push(args.map(String).join(" "));
+    });
+    const themeFile = path.join(root, "theme.ts");
+    await fs.writeFile(themeFile, 'export const theme = "dark";\n');
+    await fs.writeFile(
+      path.join(root, "farm.config.ts"),
+      'import { theme } from "./theme";\nexport default { images: { provider: "none" }, theme: { default: theme } };\n',
+    );
+    const { server, restarts } = await start(root);
+
+    // A late report of a config save the server already loaded, with the module saved since.
+    await fs.writeFile(themeFile, 'export const theme = "light";\n');
+    server.watcher.emit("change", path.join(root, "farm.config.ts"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(infos).toContain("theme.ts changed. Restarting the dev server...");
+    expect(infos.join("\n")).not.toContain("farm.config.ts changed");
+  }, 90_000);
   it("runs an instrumentation file again when it or a module it imports changes", async () => {
     const root = await createProject();
     const infos: string[] = [];
