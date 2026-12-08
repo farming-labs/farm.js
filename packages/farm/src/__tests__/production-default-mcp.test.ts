@@ -1,5 +1,6 @@
 // @vitest-environment node
 
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -208,6 +209,55 @@ describe("production default MCP server", () => {
     await withRoot(async (root) => {
       const handler = await buildApp(root, { agent: { mcp: false } });
       expect((await handler.fetch(mcp("ping"))).status).toBe(404);
+    });
+  }, 240_000);
+
+  it("lists public skills through the MCP Skills extension with digests the reads match", async () => {
+    const skill =
+      "---\nname: deploy\ndescription: Ship a release\n---\n# Deploy\nRun farm build — then ship.\n";
+    const checklist = "- Run the tests ✓\n";
+    await withRoot(async (root) => {
+      const handler = await buildApp(
+        root,
+        {},
+        {
+          "public/.well-known/agent-skills/deploy/SKILL.md": skill,
+          "public/.well-known/agent-skills/deploy/refs/checklist.md": checklist,
+        },
+      );
+      const rpc = async (method: string, params?: unknown) =>
+        ((await (await handler.fetch(mcp(method, params))).json()) as any).result;
+
+      const initialized = await rpc("initialize", { protocolVersion: "2025-11-25" });
+      expect(initialized.capabilities.extensions).toEqual({
+        "io.modelcontextprotocol/skills": {},
+      });
+      const sha256 = (text: string) =>
+        `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`;
+      const listed = await rpc("skills/list");
+      expect(listed.skills).toEqual([
+        {
+          uri: "skill://deploy/SKILL.md",
+          frontmatter: { name: "deploy", description: "Ship a release" },
+          resources: [
+            {
+              uri: "skill://deploy/SKILL.md",
+              digest: sha256(skill),
+              size: Buffer.byteLength(skill),
+            },
+            {
+              uri: "skill://deploy/refs/checklist.md",
+              digest: sha256(checklist),
+              size: Buffer.byteLength(checklist),
+            },
+          ],
+        },
+      ]);
+      for (const file of listed.skills[0].resources) {
+        const [content] = (await rpc("resources/read", { uri: file.uri })).contents;
+        expect(Buffer.byteLength(content.text), file.uri).toBe(file.size);
+        expect(sha256(content.text), file.uri).toBe(file.digest);
+      }
     });
   }, 240_000);
 

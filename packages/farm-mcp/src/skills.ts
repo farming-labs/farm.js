@@ -1,4 +1,10 @@
-import type { CacheHint, McpServer, ReadResourceResult } from "@modelcontextprotocol/server";
+import {
+  ProtocolError,
+  ProtocolErrorCode,
+  type CacheHint,
+  type McpServer,
+  type ReadResourceResult,
+} from "@modelcontextprotocol/server";
 import type {
   FarmMCPAuthorization,
   FarmMCPExecuteContext,
@@ -16,9 +22,25 @@ import {
   type FarmStaticSkill,
   type FarmStaticSkillFile,
 } from "@farm.js/core/api/runtime";
+import { z } from "zod";
 
 const MAX_SKILL_FILE_BYTES = 1024 * 1024;
 const MAX_SKILL_FILES = 64;
+
+/**
+ * The MCP Skills extension: skills/list and skills/get publish each skill file's digest and byte
+ * size, so a client such as mcpfs can verify every read.
+ */
+export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
+const SKILLS_PAGE_SIZE = 50;
+const skillsListParams = z.looseObject({ cursor: z.string().optional() });
+const skillsGetParams = z.looseObject({ uri: z.string() });
+
+interface SkillEntry {
+  uri: string;
+  frontmatter: { name: string; description: string; title?: string };
+  resources: Array<{ uri: string; digest: string; size: number }> | "dynamic";
+}
 
 export interface BoundSkillFile {
   definition: FarmMCPSkillFile;
@@ -38,6 +60,8 @@ export interface BoundSkill {
   digest?: string;
   staticContent?: string;
   files: readonly BoundSkillFile[];
+  /** The skill's MCP Skills extension entry, computed once from its static content. */
+  entry: SkillEntry;
 }
 
 /** Validates Agent Skill definitions and computes/verifies static SHA-256 digests once. */
@@ -147,17 +171,54 @@ export function validateSkills(skills: readonly FarmMCPSkill[] | undefined): Bou
       }
     }
 
+    const uri = toFarmSkillResourceUri(name, "SKILL.md");
+    const frontmatter =
+      staticContent === undefined ? undefined : parseFarmSkillMarkdown(staticContent);
     return {
       definition,
       name,
       ...(title ? { title } : {}),
       description,
-      uri: toFarmSkillResourceUri(name, "SKILL.md"),
+      uri,
       ...(digest ? { digest } : {}),
       ...(staticContent !== undefined ? { staticContent } : {}),
       files,
+      entry: {
+        uri,
+        frontmatter: {
+          name: frontmatter?.name ?? name,
+          description: frontmatter?.description ?? description,
+          ...(frontmatter?.title ? { title: frontmatter.title } : {}),
+        },
+        resources: toSkillManifest(uri, staticContent, digest, files),
+      },
     };
   });
+}
+
+/**
+ * Every file of a skill with the digest and byte size of what resources/read serves, or
+ * "dynamic" when a loader supplies any file: its bytes are known only once it runs.
+ */
+function toSkillManifest(
+  uri: string,
+  content: string | undefined,
+  digest: string | undefined,
+  files: readonly BoundSkillFile[],
+): SkillEntry["resources"] {
+  if (content === undefined || digest === undefined) return "dynamic";
+  const manifest = [{ uri, digest, size: byteLength(content) }];
+  for (const file of files) {
+    if (file.staticContent === undefined || file.digest === undefined) return "dynamic";
+    manifest.push({ uri: file.uri, digest: file.digest, size: byteLength(file.staticContent) });
+  }
+  return manifest;
+}
+
+function byteLength(content: string | Uint8Array): number {
+  return typeof content === "string"
+    ? new TextEncoder().encode(content).byteLength
+    : content.byteLength;
 }
 
 /** Extracts static skills suitable for serving at `/.well-known/agent-skills/index.json`. */
@@ -194,7 +255,10 @@ interface RegisterSkillsContext {
   defaultCacheHint?: CacheHint;
 }
 
-/** Registers allowed skills as `skill://<name>/SKILL.md` and `skill://<name>/<file>` MCP resources. */
+/**
+ * Registers allowed skills as `skill://<name>/SKILL.md` and `skill://<name>/<file>` MCP resources,
+ * and answers the MCP Skills extension's skills/list and skills/get with the same skills.
+ */
 export function registerSkills(
   server: McpServer,
   skills: readonly BoundSkill[],
@@ -209,9 +273,9 @@ export function registerSkills(
         }
       : undefined;
 
-  for (const skill of skills) {
-    if (context.allowedSkills && !context.allowedSkills.has(skill.name)) continue;
-
+  const allowed = context.allowedSkills;
+  const visible = allowed ? skills.filter((skill) => allowed.has(skill.name)) : skills;
+  for (const skill of visible) {
     const mainMeta: Record<string, unknown> = {
       ...(skill.digest ? { digest: skill.digest } : {}),
       skill: {
@@ -350,6 +414,39 @@ export function registerSkills(
       );
     }
   }
+
+  if (skills.length === 0) return;
+  const cache = {
+    ttlMs: context.defaultCacheHint?.ttlMs ?? 0,
+    cacheScope: context.defaultCacheHint?.cacheScope ?? "private",
+  };
+  server.server.setRequestHandler("skills/list", { params: skillsListParams }, ({ cursor }) => {
+    // The cursor is the offset of the next page; a skill's files are never split across pages.
+    const start = cursor === undefined ? 0 : Number(cursor);
+    if (
+      cursor !== undefined &&
+      (!/^[1-9]\d{0,8}$/.test(cursor) || start % SKILLS_PAGE_SIZE !== 0)
+    ) {
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Invalid skills/list cursor.");
+    }
+    const end = start + SKILLS_PAGE_SIZE;
+    return {
+      resultType: "complete",
+      skills: visible.slice(start, end).map(({ entry }) => entry),
+      ...(end < visible.length ? { nextCursor: String(end) } : {}),
+      ...cache,
+    };
+  });
+  server.server.setRequestHandler("skills/get", { params: skillsGetParams }, ({ uri }) => {
+    const skill = visible.find((candidate) => candidate.uri === uri);
+    if (!skill) {
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        `No skill is served at ${uri.slice(0, 128)}.`,
+      );
+    }
+    return { resultType: "complete", skill: skill.entry, ...cache };
+  });
 }
 
 /**

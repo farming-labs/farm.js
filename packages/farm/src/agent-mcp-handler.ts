@@ -21,6 +21,7 @@ import {
 import {
   FARM_SKILL_URI_SCHEME,
   inferFarmSkillMimeType,
+  parseFarmSkillMarkdown,
   parseFarmSkillResourceUri,
   toFarmSkillResourceUri,
   type FarmStaticSkill,
@@ -41,6 +42,10 @@ const INSTRUCTIONS =
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_BATCH = 16;
 const READ_TIMEOUT_MS = 30_000;
+// The MCP Skills extension: skills/list and skills/get publish each skill file's digest and byte
+// size, so a client such as mcpfs can verify every read.
+const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
+const SKILLS_PAGE_SIZE = 50;
 
 export interface FarmDefaultMCPContext {
   server: { name: string; version: string; title?: string };
@@ -134,12 +139,7 @@ export async function handleFarmDefaultMCPRequest(
     return json(400, rpcError(null, { code: PARSE_ERROR, message: "Parse error." }));
   }
 
-  const ttlMs =
-    typeof context.cacheTtlMs === "number" &&
-    Number.isFinite(context.cacheTtlMs) &&
-    context.cacheTtlMs >= 0
-      ? Math.floor(context.cacheTtlMs)
-      : FARM_DEFAULT_MCP_CACHE_TTL_MS;
+  const ttlMs = resolveTtlMs(context);
   const meta: RequestMeta = {};
 
   if (Array.isArray(message)) {
@@ -160,6 +160,14 @@ export async function handleFarmDefaultMCPRequest(
   return reply === undefined
     ? new Response(null, { status: 202 })
     : json(200, reply, mcpResponseHeaders(ttlMs, meta.catalogEtag));
+}
+
+function resolveTtlMs(context: FarmDefaultMCPContext): number {
+  return typeof context.cacheTtlMs === "number" &&
+    Number.isFinite(context.cacheTtlMs) &&
+    context.cacheTtlMs >= 0
+    ? Math.floor(context.cacheTtlMs)
+    : FARM_DEFAULT_MCP_CACHE_TTL_MS;
 }
 
 function mcpResponseHeaders(ttlMs: number, catalogEtag?: string): Record<string, string> {
@@ -216,11 +224,13 @@ async function dispatch(
         (FARM_DEFAULT_MCP_PROTOCOL_VERSIONS as readonly string[]).includes(requested)
           ? requested
           : FARM_DEFAULT_MCP_PROTOCOL_VERSIONS[0];
+      const skills = context.listSkills ? await context.listSkills() : [];
       return {
         protocolVersion,
         capabilities: {
           tools: { listChanged: false },
           resources: { listChanged: false },
+          ...(skills.length > 0 ? { extensions: { [SKILLS_EXTENSION]: {} } } : {}),
         },
         serverInfo: {
           name: context.server.name,
@@ -243,6 +253,10 @@ async function dispatch(
       return { resourceTemplates: FARM_DEFAULT_MCP_RESOURCE_TEMPLATES };
     case "resources/read":
       return readResource(params, request, context);
+    case "skills/list":
+      return listSkillEntries(params, context);
+    case "skills/get":
+      return getSkillEntry(params, context);
     default:
       throw new FarmMCPRequestError(METHOD_NOT_FOUND, `Method not found: ${method.slice(0, 64)}`);
   }
@@ -307,6 +321,76 @@ async function listResources(context: FarmDefaultMCPContext, meta: RequestMeta) 
   });
 
   return { resources };
+}
+
+async function listSkillEntries(params: unknown, context: FarmDefaultMCPContext) {
+  const cursor = isRecord(params) ? params.cursor : undefined;
+  // The cursor is the offset of the next page; a skill's files are never split across pages.
+  const start = cursor === undefined ? 0 : Number(cursor);
+  if (
+    cursor !== undefined &&
+    (typeof cursor !== "string" || !/^[1-9]\d{0,8}$/.test(cursor) || start % SKILLS_PAGE_SIZE !== 0)
+  ) {
+    throw new FarmMCPRequestError(INVALID_PARAMS, "Invalid skills/list cursor.");
+  }
+  const skills = context.listSkills ? await context.listSkills() : [];
+  const end = start + SKILLS_PAGE_SIZE;
+  return {
+    resultType: "complete",
+    skills: skills.slice(start, end).map(toSkillEntry),
+    ...(end < skills.length ? { nextCursor: String(end) } : {}),
+    ttlMs: resolveTtlMs(context),
+    cacheScope: "public",
+  };
+}
+
+async function getSkillEntry(params: unknown, context: FarmDefaultMCPContext) {
+  const uri = isRecord(params) ? params.uri : undefined;
+  if (typeof uri !== "string" || !uri) {
+    throw new FarmMCPRequestError(INVALID_PARAMS, "skills/get needs the uri of a SKILL.md.");
+  }
+  const skills = context.listSkills ? await context.listSkills() : [];
+  const skill = skills.find((entry) => toFarmSkillResourceUri(entry.name, "SKILL.md") === uri);
+  if (!skill) {
+    throw new FarmMCPRequestError(INVALID_PARAMS, `No skill is served at ${uri.slice(0, 128)}.`);
+  }
+  return {
+    resultType: "complete",
+    skill: toSkillEntry(skill),
+    ttlMs: resolveTtlMs(context),
+    cacheScope: "public",
+  };
+}
+
+/**
+ * A skill's extension entry: its frontmatter, and every file with the digest and byte size of
+ * what resources/read serves.
+ */
+function toSkillEntry(skill: FarmStaticSkill) {
+  const uri = toFarmSkillResourceUri(skill.name, "SKILL.md");
+  const frontmatter = parseFarmSkillMarkdown(skill.content);
+  return {
+    uri,
+    frontmatter: {
+      name: frontmatter.name ?? skill.name,
+      description: frontmatter.description ?? skill.description,
+      ...(frontmatter.title ? { title: frontmatter.title } : {}),
+    },
+    resources: [
+      { uri, digest: skill.digest, size: byteLength(skill.content) },
+      ...(skill.files ?? []).map((file) => ({
+        uri: toFarmSkillResourceUri(skill.name, file.path),
+        digest: file.digest,
+        size: byteLength(file.content),
+      })),
+    ],
+  };
+}
+
+function byteLength(content: string | Uint8Array): number {
+  return typeof content === "string"
+    ? new TextEncoder().encode(content).byteLength
+    : content.byteLength;
 }
 
 async function readResource(params: unknown, request: Request, context: FarmDefaultMCPContext) {

@@ -59,6 +59,7 @@ import {
   loadSkillsFromDirectory,
   loadSkillsFromIndex,
   registerSkills,
+  SKILLS_EXTENSION,
   toStaticSkills,
   validateSkills,
   type BoundSkill,
@@ -351,6 +352,7 @@ function createHandler(
         tools: {},
         ...(resources.length > 0 || skills.length > 0 ? { resources: {} } : {}),
         ...(prompts.length > 0 ? { prompts: {} } : {}),
+        ...(skills.length > 0 ? { extensions: { [SKILLS_EXTENSION]: {} } } : {}),
       },
       // Bounds the work of validating one call's arguments; the SDK sets no limit.
       maxToolInputElements: options.maxToolInputElements,
