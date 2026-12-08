@@ -5,6 +5,7 @@ import { createServer as createNetServer } from "node:net";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { defineIntegration, type FarmIntegration } from "./integrations";
 import type { BundleResultPayload, FarmPlugin } from "./plugin";
+import { removeHopByHopHeaders } from "./server/response";
 
 const AGENT_RUNTIME_METHODS = [
   "GET",
@@ -15,17 +16,6 @@ const AGENT_RUNTIME_METHODS = [
   "PATCH",
   "DELETE",
   "OPTIONS",
-] as const;
-
-const HOP_BY_HOP_HEADERS = [
-  "connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
 ] as const;
 
 const DECODED_CONTENT_CODINGS: readonly string[] = ["gzip", "x-gzip", "deflate", "br"];
@@ -654,20 +644,6 @@ function createProxyRequestHeaders(input: Headers, incomingUrl: URL): Headers {
   headers.set("x-forwarded-host", incomingUrl.host);
   headers.set("x-forwarded-proto", incomingUrl.protocol.replace(":", ""));
   return headers;
-}
-
-function removeHopByHopHeaders(headers: Headers): void {
-  const connectionOptions = headers.get("connection")?.split(",") ?? [];
-  for (const option of connectionOptions) {
-    const header = option.trim();
-    if (/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(header)) {
-      headers.delete(header);
-    }
-  }
-
-  for (const header of HOP_BY_HOP_HEADERS) {
-    headers.delete(header);
-  }
 }
 
 async function detectZstdDecoding(body: ReadableStream<Uint8Array>): Promise<{
