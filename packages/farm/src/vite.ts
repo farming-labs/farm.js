@@ -2232,6 +2232,10 @@ export function farmPlugin(
   let refreshRouteDiscovery: ((reason: string) => Promise<void>) | null = null;
   // Creates the docs runtime again when `file` is the docs config module or one it imports.
   let refreshFarmDocsConfig: ((file: string) => boolean) | null = null;
+  // Finds the workflow modules again when `file` is in a workflow directory, or one imports it.
+  let refreshFarmWorkflows:
+    | ((file: string, event: "add" | "change" | "unlink") => Promise<void> | null)
+    | null = null;
   const pendingRouteReloads = new Set<Set<string>>();
   let workflowHandler: ((request: Request) => Promise<Response | null>) | null = null;
   let isBuild = false;
@@ -2728,6 +2732,8 @@ export function farmPlugin(
             });
             return;
           }
+          // An edit reaches the workflows through handleHotUpdate, after Vite has the new source.
+          if (ev !== "change") void refreshFarmWorkflows?.(file, ev as "add" | "unlink");
           const programmaticRouteChanged =
             isProgrammaticRouteFile(file) ||
             (isProgrammaticRouteSourceFile(file) &&
@@ -2869,31 +2875,77 @@ export function farmPlugin(
         .getServerRenderer()
         .setAPIRouteLookup((routePath) => apiRouteManager.getRoutes().has(routePath));
       let discoveredWorkflows: FarmDiscoveredWorkflow[] = [];
-      const hasWorkflowDirectory =
-        workflowConfig.enabled &&
-        workflowConfig.dirs.some((dir) =>
-          fs.existsSync(path.isAbsolute(dir) ? dir : path.join(farmConfig.root, dir)),
-        );
-      if (hasWorkflowDirectory) {
+      const workflowDirs = workflowConfig.dirs.map((dir) =>
+        path.isAbsolute(dir) ? dir : path.join(farmConfig.root, dir),
+      );
+      const discoverDevWorkflows = async () => {
+        if (!workflowDirs.some((dir) => fs.existsSync(dir))) {
+          discoveredWorkflows = [];
+          workflowHandler = null;
+          return;
+        }
         const { createFarmWorkflowRequestHandler, discoverFarmWorkflows } =
           await loadFarmWorkflowsDevRuntime();
-        discoveredWorkflows = await discoverFarmWorkflows(
+        const workflows = await discoverFarmWorkflows(
           { ...farmConfig, workflows: workflowConfig },
           {
             loadModule: async (filePath) =>
               loadFarmDevModule(server, filePath) as Promise<Record<string, any>>,
           },
         );
+        discoveredWorkflows = workflows;
+        workflowHandler =
+          workflows.length > 0
+            ? createFarmWorkflowRequestHandler({
+                workflows,
+                config: workflowConfig,
+                loadModule: async (workflow: FarmDiscoveredWorkflow) =>
+                  loadFarmDevModule(server, workflow.filePath) as Promise<Record<string, any>>,
+                server: farmConfig.server,
+              })
+            : null;
+      };
+      if (workflowConfig.enabled) {
+        await discoverDevWorkflows();
         if (discoveredWorkflows.length > 0) {
-          workflowHandler = createFarmWorkflowRequestHandler({
-            workflows: discoveredWorkflows,
-            config: workflowConfig,
-            loadModule: async (workflow: FarmDiscoveredWorkflow) =>
-              loadFarmDevModule(server, workflow.filePath) as Promise<Record<string, any>>,
-            server: farmConfig.server,
-          });
           logger.success(`✅ Discovered ${discoveredWorkflows.length} Farm workflow task(s)`);
         }
+        const isInWorkflowDir = (file: string) =>
+          workflowDirs.some((dir) => {
+            const relative = path.relative(dir, file);
+            return (
+              relative !== "" && !path.isAbsolute(relative) && !/^\.\.(?:[/\\]|$)/.test(relative)
+            );
+          });
+        // Discovery loads every module in the workflow directories, so a queued run reads all
+        // the edits made before it starts. A failed run keeps the workflows found before it.
+        let workflowRefresh = Promise.resolve();
+        let workflowRefreshQueued = false;
+        refreshFarmWorkflows = (file, event) => {
+          const inWorkflowDir = isInWorkflowDir(file);
+          if (event === "change") {
+            const targets = new Set(discoveredWorkflows.map((workflow) => workflow.filePath));
+            if (inWorkflowDir) targets.add(file);
+            if (invalidateFarmDevDependents(server, file, targets).length === 0 && !inWorkflowDir) {
+              return null;
+            }
+          } else if (!inWorkflowDir) {
+            return null;
+          }
+          if (workflowRefreshQueued) return workflowRefresh;
+          workflowRefreshQueued = true;
+          workflowRefresh = workflowRefresh.then(async () => {
+            workflowRefreshQueued = false;
+            try {
+              await discoverDevWorkflows();
+            } catch (error) {
+              logger.warn(
+                `Workflow discovery failed after ${event} ${path.relative(farmConfig.root, file)}, so the previous workflows stay: ${error instanceof Error ? error.message : String(error)}`,
+              );
+            }
+          });
+          return workflowRefresh;
+        };
       }
       if (pm) {
         for (const [, apiRoute] of apiRouteManager.getRoutes()) {
@@ -6575,6 +6627,9 @@ if (import.meta.hot) {
       ) {
         await refreshRouteDiscovery?.(`updated ${file}`);
       }
+
+      // A workflow module, or a module one imports: list its new id, schedule, and description.
+      await refreshFarmWorkflows?.(file, "change");
 
       // The docs config module or a module it imports: the next docs request reads the new config.
       // After the API routes, which can import the same module.
