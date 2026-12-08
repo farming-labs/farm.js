@@ -243,19 +243,18 @@ async function findMetroPort(start = 8081): Promise<number> {
 
 type ConfigRuntime = typeof import("@farm.js/core/internal/config-runtime");
 type MobileRuntime = Awaited<ReturnType<ConfigRuntime["loadFarmMobileRuntime"]>>;
-type MobileApp = Awaited<ReturnType<MobileRuntime["generateFarmMobileRoutes"]>>;
+type MobileApp = Awaited<ReturnType<MobileRuntime["resolveFarmMobileApp"]>>;
 
-async function writeMobileProject(
-  shell: MobileShell,
+function createMobileShellContext(
   app: MobileApp,
   command: "dev" | "build",
   runtime: MobileRuntime,
   native?: MobileNativeScreens,
   assets?: MobileBundledAssets,
   shells?: MobilePageShells,
-): Promise<MobileShellContext> {
+): MobileShellContext {
   const { config } = app;
-  const context: MobileShellContext = {
+  return {
     root: config.root,
     os: app.context.os,
     command,
@@ -272,6 +271,18 @@ async function writeMobileProject(
     ...(shells ? { shells } : {}),
     ...(app.appModules ? { appModules: app.appModules } : {}),
   };
+}
+
+async function writeMobileProject(
+  shell: MobileShell,
+  app: MobileApp,
+  command: "dev" | "build",
+  runtime: MobileRuntime,
+  native?: MobileNativeScreens,
+  assets?: MobileBundledAssets,
+  shells?: MobilePageShells,
+): Promise<MobileShellContext> {
+  const context = createMobileShellContext(app, command, runtime, native, assets, shells);
   await writeShellFiles(
     context.projectDir,
     await shell.generate(context),
@@ -327,30 +338,129 @@ export async function devFarmMobile(options: FarmMobileDevOptions = {}) {
   const { startDevServer } = await import("./dev");
   type DevServer = Awaited<ReturnType<typeof startDevServer>>;
   let metro: { close(): Promise<void> } | undefined;
+  // What the running Metro serves, without its port. Metro starts again only when this changes.
+  let metroOptions = "null";
+  let native: MobileNativeScreens | undefined;
   let appServer: string | undefined;
+  // The project the open app was built from.
+  let context: MobileShellContext | undefined;
+  let stopped = false;
   // Metro stops with `farm dev`, not with a server a config edit replaces.
   const stopMetroWith = (target: DevServer) => {
     const close = target.close.bind(target);
     target.close = async () => {
-      if (!(target as { __farmRestarting?: boolean }).__farmRestarting) await metro?.close();
+      if (!(target as { __farmRestarting?: boolean }).__farmRestarting) {
+        stopped = true;
+        await metro?.close();
+      }
       return close();
     };
   };
-  // A config edit starts a new server on the same port, so the open app keeps its server URL.
+
+  const nativeScreensOptions = (app: MobileApp): NativeScreensOptions | undefined => {
+    const screens = listFarmMobileNativeScreens(app, os);
+    if (screens.length === 0) return undefined;
+    return {
+      root,
+      srcDir: app.config.srcDir,
+      outDir: path.resolve(
+        root,
+        mobileRuntime.getFarmMobileOutputDirs(app.config.distDir).root,
+        "native",
+      ),
+      screens,
+      basePath: app.config.basePath === "/" ? "" : app.config.basePath,
+      locales: nativeLocales(app.config),
+      platform: os,
+    };
+  };
+  // Metro for the app's native screens; a running one stops first, and none starts without them.
+  const startMetro = async (app: MobileApp) => {
+    const previous = metro;
+    metro = undefined;
+    native = undefined;
+    metroOptions = "null";
+    await previous?.close();
+    const screensOptions = nativeScreensOptions(app);
+    if (!screensOptions) return;
+    nativeBuild ??= await loadFarmNativeBuild(root);
+    const metroServer = await nativeBuild.startFarmNativeDevServer({
+      ...screensOptions,
+      port: await findMetroPort(),
+    });
+    if (stopped) {
+      await metroServer.close();
+      return;
+    }
+    metro = metroServer;
+    metroOptions = JSON.stringify(screensOptions);
+    native = {
+      engine: "react-native",
+      reactNativeVersion: metroServer.reactNative.version,
+      hermesVersion: metroServer.reactNative.hermesVersion,
+      modules: screensOptions.screens.map((screen) => screen.module),
+      devServer: { port: metroServer.port, mainModule: metroServer.mainModule },
+    };
+    const count = screensOptions.screens.length;
+    runtime.logger.info(
+      `React Native ${metroServer.reactNative.version}: ${count} native screen` +
+        `${count === 1 ? "" : "s"} from Metro on port ${metroServer.port}`,
+    );
+  };
+  // Writes the project, then installs and opens the app when a device is there.
+  const openApp = async (app: MobileApp) => {
+    const next = await writeMobileProject(shell, app, "dev", mobileRuntime, native);
+    runtime.logger.info(
+      `Mobile app (${shell.os}) on ${app.manifest.server}; project in ${shownPath(root, next.projectDir)}`,
+    );
+    const result = await shell.run(next);
+    runtime.logger.info(result.message);
+    context = next;
+  };
+
+  // An edit that changes what the app is built from (the `mobile` block, the routes it maps, the
+  // base path, the dev server's address) writes the project again and reinstalls and reopens the
+  // app. Other edits leave the app as it is. One update runs at a time, after the first install.
+  let updating: Promise<void> = Promise.resolve();
+  const updateApp = () =>
+    (updating = updating.then(async () => {
+      if (stopped || !context || !appServer) return;
+      try {
+        const appOptionsWithServer = { ...appOptions, server: appServer };
+        const next = await mobileRuntime.resolveFarmMobileApp(appOptionsWithServer);
+        const sameMetro = JSON.stringify(nativeScreensOptions(next) ?? null) === metroOptions;
+        if (
+          sameMetro &&
+          JSON.stringify(createMobileShellContext(next, "dev", mobileRuntime, native)) ===
+            JSON.stringify(context)
+        ) {
+          return;
+        }
+        runtime.logger.info("The mobile app changed. Writing its project again...");
+        const app = await mobileRuntime.generateFarmMobileRoutes(appOptionsWithServer);
+        for (const warning of app.warnings) runtime.logger.warn(warning);
+        if (JSON.stringify(nativeScreensOptions(app) ?? null) !== metroOptions) {
+          await startMetro(app);
+        }
+        if (!stopped) await openApp(app);
+      } catch (error) {
+        runtime.logger.error(
+          `The mobile app was not updated: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }));
+
+  // A config edit starts a new server on the same port, unless it edits `vite.server.port`.
   let server: DevServer = await startDevServer({ root }, options.port, options.host, {
     onRestart(next) {
       server = next;
       stopMetroWith(next);
+      // An edited `vite.server.port` moves the server, and the app follows it.
       const address = next.httpServer?.address();
-      const url =
-        address && typeof address === "object"
-          ? formatMobileDevServer(options.host, address.port, os)
-          : undefined;
-      if (appServer && url && url !== appServer) {
-        runtime.logger.warn(
-          `The dev server moved to ${url}, but the mobile app still opens ${appServer}. Restart \`farm dev --mobile\` to follow it.`,
-        );
+      if (address && typeof address === "object") {
+        appServer = formatMobileDevServer(options.host, address.port, os);
       }
+      void updateApp();
     },
   });
   stopMetroWith(server);
@@ -360,48 +470,18 @@ export async function devFarmMobile(options: FarmMobileDevOptions = {}) {
       throw new FarmMobileError("The dev server did not report its port.");
     }
     appServer = formatMobileDevServer(options.host, address.port, os);
-    const app = await mobileRuntime.generateFarmMobileRoutes({
-      ...appOptions,
-      server: appServer,
-    });
-    for (const warning of app.warnings) runtime.logger.warn(warning);
-    let native: MobileNativeScreens | undefined;
-    const screens = listFarmMobileNativeScreens(app, os);
-    if (screens.length > 0) {
-      nativeBuild ??= await loadFarmNativeBuild(root);
-      const metroServer = await nativeBuild.startFarmNativeDevServer({
-        root,
-        srcDir: app.config.srcDir,
-        outDir: path.resolve(
-          root,
-          mobileRuntime.getFarmMobileOutputDirs(app.config.distDir).root,
-          "native",
-        ),
-        screens,
-        basePath: app.config.basePath === "/" ? "" : app.config.basePath,
-        locales: nativeLocales(app.config),
-        platform: os,
-        port: await findMetroPort(),
+    const opening = (async () => {
+      const app = await mobileRuntime.generateFarmMobileRoutes({
+        ...appOptions,
+        server: appServer,
       });
-      metro = metroServer;
-      native = {
-        engine: "react-native",
-        reactNativeVersion: metroServer.reactNative.version,
-        hermesVersion: metroServer.reactNative.hermesVersion,
-        modules: screens.map((screen) => screen.module),
-        devServer: { port: metroServer.port, mainModule: metroServer.mainModule },
-      };
-      runtime.logger.info(
-        `React Native ${metroServer.reactNative.version}: ${screens.length} native screen` +
-          `${screens.length === 1 ? "" : "s"} from Metro on port ${metroServer.port}`,
-      );
-    }
-    const context = await writeMobileProject(shell, app, "dev", mobileRuntime, native);
-    runtime.logger.info(
-      `Mobile app (${shell.os}) on ${app.manifest.server}; project in ${shownPath(root, context.projectDir)}`,
-    );
-    const result = await shell.run(context);
-    runtime.logger.info(result.message);
+      for (const warning of app.warnings) runtime.logger.warn(warning);
+      await startMetro(app);
+      await openApp(app);
+    })();
+    // An edit made while the app first installs applies after it.
+    updating = opening.catch(() => {});
+    await opening;
     return server;
   } catch (error) {
     await server.close();
