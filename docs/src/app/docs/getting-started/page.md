@@ -68,25 +68,25 @@ Every starter registers the [DevTools plugin](/docs/plugins/devtools) in `farm.c
 development workspace is available from the first `farm dev`. Remove `devtools()` from `plugins`
 and drop the `@farm.js/devtools` dev dependency if you do not want it.
 
-| Template         | Included capability                     |
-| ---------------- | --------------------------------------- |
-| `basic`          | Minimal Farm.js app                     |
-| `react-compiler` | Experimental React AOT compiler starter |
-| `auth`           | Farm.js Auth                            |
-| `better-auth`    | Better Auth                             |
-| `ai`             | AI SDK chat                             |
-| `auth0`          | Auth0                                   |
-| `authjs`         | Auth.js with GitHub OAuth               |
-| `autumn`         | Autumn billing                          |
-| `clerk`          | Clerk                                   |
-| `jobs-inngest`   | Inngest jobs                            |
-| `jobs-trigger`   | Trigger.dev jobs                        |
-| `polar`          | Polar billing                           |
-| `resend`         | Resend email                            |
-| `stripe`         | Stripe billing                          |
-| `supabase`       | Supabase Auth                           |
-| `unkey`          | Unkey API keys                          |
-| `workos`         | WorkOS AuthKit                          |
+| Template         | Included capability        |
+| ---------------- | -------------------------- |
+| `basic`          | Minimal Farm.js app        |
+| `react-compiler` | React AOT compiler starter |
+| `auth`           | Farm.js Auth               |
+| `better-auth`    | Better Auth                |
+| `ai`             | AI SDK chat                |
+| `auth0`          | Auth0                      |
+| `authjs`         | Auth.js with GitHub OAuth  |
+| `autumn`         | Autumn billing             |
+| `clerk`          | Clerk                      |
+| `jobs-inngest`   | Inngest jobs               |
+| `jobs-trigger`   | Trigger.dev jobs           |
+| `polar`          | Polar billing              |
+| `resend`         | Resend email               |
+| `stripe`         | Stripe billing             |
+| `supabase`       | Supabase Auth              |
+| `unkey`          | Unkey API keys             |
+| `workos`         | WorkOS AuthKit             |
 
 For example:
 
@@ -96,7 +96,7 @@ pnpm create @farm.js/app stripe-app --template stripe --typescript
 
 The generated README lists the required environment values and links to the provider guide.
 
-To explore Farm.js's experimental React AOT compiler with the shared dark starter UI:
+To explore Farm.js's React AOT compiler with the shared dark starter UI:
 
 ```bash
 pnpm create @farm.js/app compiler-app --template react-compiler --typescript

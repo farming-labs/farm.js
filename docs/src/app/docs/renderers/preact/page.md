@@ -115,10 +115,10 @@ and MDX pages, [generated metadata images](/docs/routing#generated-metadata-imag
 
 ## Experimental AOT compiler
 
-`preact({ compiler })` runs Farm.js's experimental [AOT compiler](/docs/renderers/react#aot-compiler)
-on Preact. Eligible components compile to direct DOM updates, as they do with `react({ compiler })`,
-and run on `preact/compat` instead of React DOM. Components the compiler cannot prove safe keep the
-normal rendering path.
+`preact({ compiler })` runs Farm.js's [AOT compiler](/docs/renderers/react#aot-compiler) on
+Preact. The compiler is stable on React; running it on Preact is experimental. Eligible components
+compile to direct DOM updates, as they do with `react({ compiler })`, and run on `preact/compat`
+instead of React DOM. Components the compiler cannot prove safe keep the normal rendering path.
 
 Install `@farm.js/react` next to `@farm.js/preact`: it provides the compiler and its runtime.
 

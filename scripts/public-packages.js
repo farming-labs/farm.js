@@ -77,4 +77,28 @@ function findCoreDependencyProblems(packages) {
   return problems;
 }
 
-module.exports = { findCoreDependencyProblems, readPublicPackages };
+/**
+ * Peers on other public packages whose range excludes that package's workspace version.
+ *
+ * Independently versioned packages move on their own, so a peer written for one version line can
+ * refuse the next release of the package it names. Core peers are checked above.
+ */
+function findWorkspacePeerProblems(packages) {
+  const versions = new Map(packages.map((pkg) => [pkg.name, pkg.version]));
+  const problems = [];
+  for (const { name, manifest } of packages) {
+    for (const [peer, range] of Object.entries(manifest.peerDependencies ?? {})) {
+      const version = versions.get(peer);
+      // pnpm publishes a `workspace:` peer as the version being released, so it always matches.
+      if (peer === coreName || version === undefined || range.startsWith("workspace:")) continue;
+      if (!semver.satisfies(version, range)) {
+        problems.push(
+          `${name}: the ${peer} peer \`${range}\` excludes the workspace ${peer} ${version}; widen the range.`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
+module.exports = { findCoreDependencyProblems, findWorkspacePeerProblems, readPublicPackages };

@@ -127,7 +127,7 @@ document navigation; use the renderer's router bindings when client navigation i
 
 Nuxt's [rendering modes](https://nuxt.com/docs/4.x/guide/concepts/rendering) already support several
 delivery strategies. Compare equivalent rendering and cache behavior. React server components,
-React hooks, and experimental React compiler results are not capabilities or measurements of
+React hooks, and React compiler results are not capabilities or measurements of
 Farm.js's Vue renderer.
 
 ## Create the Farm.js shell
