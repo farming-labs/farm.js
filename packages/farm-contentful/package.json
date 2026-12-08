@@ -34,7 +34,7 @@
     "@farm.js/content": "workspace:*",
     "contentful": "^11.8.6",
     "typescript": "^5.3.3",
-    "vite": "8.3.4",
+    "vite": "8.4.1",
     "vitest": "5.0.5"
   },
   "peerDependencies": {

@@ -5752,12 +5752,12 @@ export function farmPlugin(
       }
 
       if (typeof fontImports.load === "function") {
-        const fontModule = await fontImports.load.call(this, id);
+        const fontModule = await fontImports.load.call(this, id, loadOptions);
         if (fontModule) return fontModule;
       }
 
       if (typeof imageImports.load === "function") {
-        const imageModule = await imageImports.load.call(this, id);
+        const imageModule = await imageImports.load.call(this, id, loadOptions);
         if (imageModule) return imageModule;
       }
 
@@ -6603,6 +6603,16 @@ if (import.meta.hot) {
 
       // A workflow module, or a module one imports: list its new id, schedule, and description.
       await refreshFarmWorkflows?.(file, "change");
+
+      // For a tsconfig.json edit (a `paths` target, say), Vite drops every transform and its
+      // tsconfig resolution cache, then reloads the page. The API routes and middleware
+      // Farm.js loaded keep their old imports until they load again.
+      if (normalizedFile.endsWith("/tsconfig.json")) {
+        await Promise.all([
+          refreshRouteDiscovery?.(`updated ${file}`),
+          middlewareManager?.reload(),
+        ]);
+      }
 
       // The docs config module or a module it imports: the next docs request reads the new config.
       // After the API routes, which can import the same module.

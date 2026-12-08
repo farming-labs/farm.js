@@ -111,6 +111,10 @@ A top-level `typescript.tsconfigPath` or `typescript.ignoreBuildErrors` setting 
 Farm.js. Configure compiler behavior in `tsconfig.json`; point an explicit `tsc -p` command at a
 different file when needed.
 
+To resolve imports through `tsconfig.json` `paths`, set `vite: { resolve: { tsconfigPaths: true } }`.
+`farm dev` applies an edit to `tsconfig.json`, such as a new `paths` target, while it runs: open
+pages reload, and API routes and middleware load again with the new imports.
+
 ## Renderer
 
 React remains the default renderer, so existing applications and configurations do not need to
