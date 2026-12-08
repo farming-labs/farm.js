@@ -4,7 +4,8 @@ Svelte 5 renderer for Farm.js applications. It compiles `.svelte` route componen
 on the server with Svelte's server runtime, and hydrates the page in the browser. Farm keeps
 routing, layouts, API routes, middleware, and deployment output.
 
-This package is in beta. See [Stability and Support](https://farmjs.dev/docs/stability).
+This package is stable as of 0.2.0 and is versioned independently from `@farm.js/core`. See
+[Stability and Support](https://farmjs.dev/docs/stability).
 
 ## Install
 

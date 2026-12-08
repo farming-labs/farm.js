@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/solid",
-  "version": "0.1.0-beta.39",
+  "version": "0.2.0",
   "description": "Solid renderer for FARMJS applications",
   "keywords": [
     "farmjs",

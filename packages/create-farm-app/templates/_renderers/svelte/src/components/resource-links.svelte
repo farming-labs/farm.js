@@ -1,4 +1,8 @@
-<nav aria-label="Starter resources">
+<script lang="ts">
+  let { class: className }: { class?: string } = $props();
+</script>
+
+<nav class={className} aria-label="Starter resources">
   <span class="resource-link-item">
     <a href="https://farmjs.dev">
       <svg
