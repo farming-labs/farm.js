@@ -529,6 +529,14 @@ export default defineConfig({
             context.headers.set("vary", new URL(request.url).searchParams.has("wildcard") ? "*" : "Origin, aCcEpT");
           }`,
           );
+          // Its page and payload are over the 1 KB core compresses from.
+          mkdirSync(path.join(srcDir, "long"), { recursive: true });
+          writeFileSync(
+            path.join(srcDir, "long", "page.tsx"),
+            `export default function Page() {
+  return <main>{Array.from({ length: 40 }, (_, index) => <p key={index}>{"Long RSC fixture row " + index}</p>)}</main>;
+}`,
+          );
         }
         const fixtureModules = path.join(fixtureRoot, "node_modules");
         if (name === "nested-layouts") {
@@ -1350,13 +1358,21 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
             ["text/html", "br"],
             ["text/x-component", "gzip"],
           ] as const) {
-            const compressed = await fetch(origin + "/", {
+            const compressed = await fetch(origin + "/long", {
               headers: { accept, "accept-encoding": encoding },
               signal: AbortSignal.timeout(10_000),
             });
             expect(compressed.headers.get("content-encoding"), logs).toBe(encoding);
-            expect(await compressed.text(), logs).toContain("RSC root runtime fixture");
+            expect(await compressed.text(), logs).toContain("Long RSC fixture row 39");
           }
+          // A payload under 1 KB costs more to encode than it saves, so it goes out as it is.
+          const small = await fetch(origin + "/", {
+            headers: { accept: "text/x-component", "accept-encoding": "gzip" },
+            signal: AbortSignal.timeout(10_000),
+          });
+          expect(small.headers.has("content-encoding"), logs).toBe(false);
+          expect(small.headers.get("vary")?.toLowerCase(), logs).toContain("accept-encoding");
+          expect(await small.text(), logs).toContain("RSC root runtime fixture");
           const identity = await fetch(origin + "/", {
             headers: { accept: "text/html", "accept-encoding": "identity" },
             signal: AbortSignal.timeout(10_000),
