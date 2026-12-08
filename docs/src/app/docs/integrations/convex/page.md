@@ -459,7 +459,7 @@ off when you already run `npx convex dev` in another terminal.
 
 `convex dev` keeps running when `farm dev` restarts after a config or `.env` edit, and stops when
 `farm dev` does. An edit that changes `args` starts it again with them, and one that turns the
-runner off stops it.
+runner off or removes `convex()` stops it.
 
 ## Rate limits and KV storage in Convex
 
