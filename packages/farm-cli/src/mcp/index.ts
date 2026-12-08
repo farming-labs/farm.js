@@ -105,8 +105,20 @@ export async function connectFarmMcp(
   if (!catalog.catalogEtag && discovered.catalogEtag) {
     catalog.catalogEtag = discovered.catalogEtag;
   }
-  const profileName =
-    options.profile?.trim() || deriveProfileName(discovered.endpoint, catalog.serverName);
+  const explicitName = options.profile?.trim();
+  const profileName = explicitName || deriveProfileName(discovered.endpoint, catalog.serverName);
+  if (!explicitName) {
+    // The derived name is usually the server's own serverInfo.name, which any server can claim
+    // and every @farm.js/mcp app on its default reports as "farm-api". Saving over a profile
+    // for another endpoint would move its name, token variable, and active slot to this server.
+    const existing = (await loadProfilesStore(options.stateDir)).profiles[profileName];
+    if (existing && existing.endpoint !== discovered.endpoint) {
+      throw new FarmMcpError(
+        "MCP_PROFILE_CONFLICT",
+        `Profile "${profileName}" already connects to ${existing.endpoint}, and ${discovered.endpoint} reports the same name. Pass \`--profile <name>\` to save it under another name, or \`--profile ${profileName}\` to replace the saved profile.`,
+      );
+    }
+  }
   const profile: FarmMcpProfile = {
     name: profileName,
     endpoint: discovered.endpoint,

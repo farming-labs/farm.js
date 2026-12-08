@@ -1368,3 +1368,49 @@ test("farm mcp mount refuses to write through a symlink inside the mount directo
   );
   assert.deepEqual(readdirSync(outside), []);
 });
+
+test("farm mcp connect keeps a saved profile when another server reports the same name", async (t) => {
+  // Both servers report serverInfo.name "farm-test-app", as every @farm.js/mcp app left on
+  // its default name reports "farm-api".
+  const first = await startMockMcpServer();
+  const second = await startMockMcpServer();
+  const stateDir = mkdtempSync(path.join(tmpdir(), "farm-mcp-profile-name-"));
+  process.env.FIRST_MCP_TOKEN = "first-token";
+  t.after(async () => {
+    delete process.env.FIRST_MCP_TOKEN;
+    await first.close();
+    await second.close();
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+  const readStore = () => JSON.parse(readFileSync(path.join(stateDir, "profiles.json"), "utf8"));
+
+  const saved = await connectFarmMcp(first.origin, { stateDir, bearerTokenEnv: "FIRST_MCP_TOKEN" });
+  assert.equal(saved.profile.name, "farm-test-app");
+
+  await assert.rejects(connectFarmMcp(second.origin, { stateDir }), (error) => {
+    assert.equal(error.code, "MCP_PROFILE_CONFLICT");
+    assert.ok(error.message.includes(first.endpoint));
+    assert.ok(error.message.includes(second.endpoint));
+    assert.match(error.message, /--profile/);
+    return true;
+  });
+  const store = readStore();
+  assert.equal(store.activeProfile, "farm-test-app");
+  assert.deepEqual(Object.keys(store.profiles), ["farm-test-app"]);
+  assert.equal(store.profiles["farm-test-app"].endpoint, first.endpoint);
+  assert.equal(store.profiles["farm-test-app"].bearerTokenEnv, "FIRST_MCP_TOKEN");
+
+  // Reconnecting the endpoint a profile already has refreshes it.
+  const refreshed = await connectFarmMcp(first.origin, {
+    stateDir,
+    bearerTokenEnv: "FIRST_MCP_TOKEN",
+  });
+  assert.equal(refreshed.profile.endpoint, first.endpoint);
+
+  // A name passed with --profile is the caller's to use, including to replace a profile.
+  const named = await connectFarmMcp(second.origin, { stateDir, profile: "second" });
+  assert.equal(named.profile.endpoint, second.endpoint);
+  const replaced = await connectFarmMcp(second.origin, { stateDir, profile: "farm-test-app" });
+  assert.equal(replaced.profile.endpoint, second.endpoint);
+  assert.equal(readStore().profiles["farm-test-app"].endpoint, second.endpoint);
+});
