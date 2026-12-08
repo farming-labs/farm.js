@@ -103,6 +103,20 @@ describe("Farm cron", () => {
       }),
     ).toThrow("cannot constrain both day-of-month and day-of-week");
 
+    // `farm dev --cron` runs schedules with croner, which refuses a step past a field's values.
+    expect(() =>
+      resolveCronConfig({ wideStep: { schedule: "*/100 * * * *", path: "/api/wide-step" } }),
+    ).toThrow("invalid minute field: a step can be at most 60");
+    expect(() =>
+      resolveCronConfig({ wideDayStep: { schedule: "0 0 * * 1-5/8", path: "/api/wide-step" } }),
+    ).toThrow("invalid day of week field: a step can be at most 7");
+    expect(
+      resolveCronConfig({
+        hourly: { schedule: "*/60 */24 */31 */12 *", path: "/api/widest-steps" },
+        weekly: { schedule: "0 0 * * 1-5/7", path: "/api/widest-day-step" },
+      }).jobs,
+    ).toHaveLength(2);
+
     expect(() =>
       resolveCronConfig({
         external: {
