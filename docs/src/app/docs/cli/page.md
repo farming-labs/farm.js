@@ -403,6 +403,7 @@ farm mcp mount http://localhost:3000 /mnt/app --virtiofs --dry-run
 - **Safety guardrails:** `--read-only` refuses any tool not marked `readOnlyHint: true`. Tools marked `destructiveHint: true` require `--yes` to execute.
 - **Bounded requests:** Each MCP request reads at most 16 MiB of response body (JSON or SSE) and fails with `MCP_RESPONSE_TOO_LARGE` past that. A request that runs past its timeout (15 seconds by default, including the body) fails with `MCP_TIMEOUT`, and the CLI sends the server `notifications/cancelled` for it (except `initialize`, which MCP clients may not cancel). A cancelled tool call may already have changed remote state.
 - **Catalog drift detection:** `farm mcp status --check-stale` compares the cached `X-Farm-MCP-Catalog-ETag` against the live server.
+- **Complete catalogs:** `farm mcp connect` follows `nextCursor` on every list and fails closed instead of caching a partial catalog when a server repeats a cursor or one list passes 100,000 entries or 4,096 pages.
 - **SHA-256 skill integrity:** Reading or projecting `skill://` resources verifies `_meta.digest` and fails closed on mismatch.
 - **Own files only:** `farm mcp mount` refuses a non-empty directory it did not create and never writes through a symlink inside the mount. `farm mcp unmount <dir>` requires the `.mcpfs.json` marker, removes only what `mount` wrote, and leaves the directory in place when you added files to it.
 

@@ -54,7 +54,7 @@ farm mcp help list_items
 farm mcp call delete_item --help
 ```
 
-`connect` runs `initialize`, `tools/list`, `resources/list`, `resources/templates/list`, and `prompts/list` once, then saves the catalog snapshot locally under `~/.farm/mcp` (overridable via `FARM_MCP_HOME`). After that, `search`, `help`, `call <tool> --help`, and `status` make **zero HTTP requests**.
+`connect` runs `initialize`, `tools/list`, `resources/list`, `resources/templates/list`, and `prompts/list` once, then saves the catalog snapshot locally under `~/.farm/mcp` (overridable via `FARM_MCP_HOME`). After that, `search`, `help`, `call <tool> --help`, and `status` make **zero HTTP requests**. Each list follows `nextCursor` to its last page, and `connect` fails closed on a repeated cursor or when one list passes 100,000 entries or 4,096 pages.
 
 When the agent is ready to act, `farm mcp call` turns the tool's JSON Schema into typed CLI flags — including nested dot-path flags, boolean `--no-*` negation, `--input '<json>'`, and piped stdin:
 

@@ -25,10 +25,12 @@ import {
   buildNativeMcpfsCommand,
   callFarmMcpTool,
   connectFarmMcp,
+  fetchFarmMcpCatalog,
   mountFarmMcp,
   parseToolCliArgs,
   projectFarmMcpDirectory,
   readFarmMcpResource,
+  searchFarmMcp,
   unmountFarmMcp,
   sendMcpJsonRpc,
 } from "../dist/mcp.mjs";
@@ -115,6 +117,7 @@ function startMockMcpServer(config = {}) {
         required: ["id"],
       },
     },
+    ...(config.extraTools ?? []),
   ];
 
   const resources = [
@@ -139,6 +142,7 @@ function startMockMcpServer(config = {}) {
       mimeType: "text/x-shellscript",
       _meta: { digest: scriptDigest },
     },
+    ...(config.extraResources ?? []),
   ];
 
   const resourceTemplates = [
@@ -148,6 +152,7 @@ function startMockMcpServer(config = {}) {
       description: "Read any site page as Markdown",
       mimeType: "text/markdown",
     },
+    ...(config.extraResourceTemplates ?? []),
   ];
 
   const prompts = [
@@ -156,6 +161,7 @@ function startMockMcpServer(config = {}) {
       description: "Draft an incident summary",
       arguments: [{ name: "id", required: true, description: "Incident ID" }],
     },
+    ...(config.extraPrompts ?? []),
   ];
 
   const server = createServer(async (req, res) => {
@@ -169,7 +175,12 @@ function startMockMcpServer(config = {}) {
       resources: resources.map((r) => r.uri),
     });
 
-    requests.push({ method: req.method, pathname: url.pathname, body: rawBody });
+    requests.push({
+      method: req.method,
+      pathname: url.pathname,
+      body: rawBody,
+      sessionId: req.headers["mcp-session-id"],
+    });
 
     if (req.method === "GET" && url.pathname === "/.well-known/ai-catalog.json") {
       res.writeHead(200, { "content-type": "application/ai-catalog+json; charset=utf-8" });
@@ -217,6 +228,7 @@ function startMockMcpServer(config = {}) {
         const headers = {
           [FARM_MCP_CATALOG_ETAG_HEADER]: etag,
           [FARM_MCP_CACHE_TTL_HEADER]: "60000",
+          ...(config.sessionId ? { "mcp-session-id": config.sessionId } : {}),
         };
         if (config.useSse) {
           res.writeHead(200, { ...headers, "content-type": "text/event-stream" });
@@ -229,6 +241,25 @@ function startMockMcpServer(config = {}) {
         }
       };
 
+      // With `pageSize`, every list returns opaque cursors the way large servers do.
+      // `repeatCursor` names a list whose cursor always points back at its first page.
+      const sendList = (field, items) => {
+        if (!config.pageSize) {
+          sendRpc({ [field]: items });
+          return;
+        }
+        const cursor = rpc.params?.cursor;
+        const offset = cursor === undefined ? 0 : Number(cursor.split(":")[1]);
+        const end = offset + config.pageSize;
+        const nextCursor =
+          config.repeatCursor === rpc.method
+            ? `${field}:0`
+            : end < items.length
+              ? `${field}:${end}`
+              : undefined;
+        sendRpc({ [field]: items.slice(offset, end), ...(nextCursor ? { nextCursor } : {}) });
+      };
+
       switch (rpc.method) {
         case "initialize":
           sendRpc({
@@ -238,16 +269,16 @@ function startMockMcpServer(config = {}) {
           });
           return;
         case "tools/list":
-          sendRpc({ tools });
+          sendList("tools", tools);
           return;
         case "resources/list":
-          sendRpc({ resources });
+          sendList("resources", resources);
           return;
         case "resources/templates/list":
-          sendRpc({ resourceTemplates });
+          sendList("resourceTemplates", resourceTemplates);
           return;
         case "prompts/list":
-          sendRpc({ prompts });
+          sendList("prompts", prompts);
           return;
         case "tools/call": {
           const { name, arguments: args = {} } = rpc.params;
@@ -364,6 +395,7 @@ function startMockMcpServer(config = {}) {
         origin: `http://127.0.0.1:${addr.port}`,
         endpoint: `http://127.0.0.1:${addr.port}/api/mcp`,
         requests,
+        tools,
         setTamperSkill(flag) {
           tamperSkill = flag;
         },
@@ -1114,6 +1146,141 @@ test("farm mcp mount keeps a tool description from ending the help heredoc in th
   assert.match(help, /^__FARM_MCP_HELP__$/m);
   spawnSync("sh", [toolScript], { encoding: "utf8", env: { ...process.env, FARM_MCP_TOKEN: "" } });
   assert.equal(existsSync(marker), false);
+});
+
+test("farm mcp connect follows nextCursor and caches every page of every list", async (t) => {
+  const numbered = (count, make) => Array.from({ length: count }, (_, index) => make(index));
+  const srv = await startMockMcpServer({
+    pageSize: 3,
+    sessionId: "paged-session",
+    extraTools: [
+      ...numbered(6, (index) => ({ name: `noop_${index}`, description: "Does nothing" })),
+      { name: "read_page", description: "Read one documentation page as Markdown" },
+    ],
+    extraResources: numbered(5, (index) => ({
+      uri: `page:///docs/page-${index}`,
+      name: `page-${index}`,
+      mimeType: "text/markdown",
+    })),
+    extraResourceTemplates: numbered(3, (index) => ({
+      uriTemplate: `doc${index}://{slug}`,
+      name: `doc-${index}`,
+    })),
+    extraPrompts: numbered(3, (index) => ({ name: `prompt_${index}` })),
+  });
+  const stateDir = mkdtempSync(path.join(tmpdir(), "farm-mcp-paged-"));
+  t.after(async () => {
+    await srv.close();
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  const { catalog } = await connectFarmMcp(srv.origin, { stateDir });
+  assert.deepEqual(
+    catalog.tools.map((tool) => tool.name),
+    srv.tools.map((tool) => tool.name),
+  );
+  assert.equal(catalog.tools.at(-1).name, "read_page");
+  assert.equal(catalog.resources.length, 6);
+  assert.equal(catalog.resources.at(-1).uri, "page:///docs/page-4");
+  assert.equal(catalog.skills.length, 1);
+  assert.equal(catalog.skills[0].files.length, 2);
+  assert.equal(catalog.resourceTemplates.length, 4);
+  assert.equal(catalog.prompts.length, 4);
+
+  const listCalls = srv.requests
+    .filter((request) => request.pathname === "/api/mcp")
+    .map((request) => ({ ...JSON.parse(request.body), sessionId: request.sessionId }))
+    .filter((rpc) => rpc.method.endsWith("/list"));
+  assert.deepEqual(
+    listCalls.map((rpc) => [rpc.method, rpc.params]),
+    [
+      ["tools/list", {}],
+      ["tools/list", { cursor: "tools:3" }],
+      ["tools/list", { cursor: "tools:6" }],
+      ["tools/list", { cursor: "tools:9" }],
+      ["resources/list", {}],
+      ["resources/list", { cursor: "resources:3" }],
+      ["resources/list", { cursor: "resources:6" }],
+      ["resources/templates/list", {}],
+      ["resources/templates/list", { cursor: "resourceTemplates:3" }],
+      ["prompts/list", {}],
+      ["prompts/list", { cursor: "prompts:3" }],
+    ],
+  );
+  assert.ok(listCalls.every((rpc) => rpc.sessionId === "paged-session"));
+
+  const found = await searchFarmMcp("read_page", { stateDir, kind: "tools" });
+  assert.equal(found.matches[0]?.name, "read_page");
+});
+
+test("farm mcp connect fails closed when a list repeats its nextCursor", async (t) => {
+  const srv = await startMockMcpServer({ pageSize: 2, repeatCursor: "resources/list" });
+  const stateDir = mkdtempSync(path.join(tmpdir(), "farm-mcp-cursor-loop-"));
+  t.after(async () => {
+    await srv.close();
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  await assert.rejects(connectFarmMcp(srv.origin, { stateDir }), (error) => {
+    assert.equal(error.code, "MCP_INVALID_PAGINATION");
+    assert.match(error.message, /"resources\/list"/);
+    return true;
+  });
+  assert.equal(existsSync(path.join(stateDir, "profiles.json")), false);
+});
+
+test("farm mcp catalog fetch caps each list at 4,096 pages and 100,000 entries", async () => {
+  // Only tools/list is served; every other list answers "method not found" on its first page.
+  const catalogFor = async (listTools) => {
+    let toolPages = 0;
+    const fetchImpl = async (_url, init) => {
+      if (init?.method !== "POST") return new Response("Not found", { status: 404 });
+      const rpc = JSON.parse(init.body);
+      const body =
+        rpc.method === "initialize"
+          ? { result: { protocolVersion: "2025-11-25", serverInfo: { name: "big" } } }
+          : rpc.method === "tools/list"
+            ? { result: listTools(rpc.params.cursor, ++toolPages) }
+            : { error: { code: -32601, message: "Method not found" } };
+      return Response.json({ jsonrpc: "2.0", id: rpc.id, ...body });
+    };
+    try {
+      return {
+        catalog: await fetchFarmMcpCatalog("http://mcp.test/mcp", "http://mcp.test", {
+          fetch: fetchImpl,
+        }),
+        toolPages,
+      };
+    } catch (error) {
+      return { error, toolPages };
+    }
+  };
+  const tools = (page, count) =>
+    Array.from({ length: count }, (_, index) => ({ name: `tool_${page}_${index}` }));
+
+  const pages = (limit) => (_cursor, page) => ({
+    tools: tools(page, 1),
+    ...(page < limit ? { nextCursor: `page-${page + 1}` } : {}),
+  });
+  const atPageCap = await catalogFor(pages(4096));
+  assert.equal(atPageCap.error, undefined);
+  assert.equal(atPageCap.catalog.tools.length, 4096);
+  assert.equal(atPageCap.catalog.prompts.length, 0);
+  const pastPageCap = await catalogFor(pages(Infinity));
+  assert.equal(pastPageCap.error?.code, "MCP_CATALOG_TOO_LARGE");
+  assert.match(pastPageCap.error.message, /"tools\/list".*4,096 pages/);
+  assert.equal(pastPageCap.toolPages, 4096);
+
+  const entries = (total) => (_cursor, page) => ({
+    tools: tools(page, Math.min(1000, total - (page - 1) * 1000)),
+    ...(page * 1000 < total ? { nextCursor: `page-${page + 1}` } : {}),
+  });
+  const atEntryCap = await catalogFor(entries(100_000));
+  assert.equal(atEntryCap.error, undefined);
+  assert.equal(atEntryCap.catalog.tools.length, 100_000);
+  const pastEntryCap = await catalogFor(entries(100_001));
+  assert.equal(pastEntryCap.error?.code, "MCP_CATALOG_TOO_LARGE");
+  assert.match(pastEntryCap.error.message, /"tools\/list".*100,000 entries/);
 });
 
 function localMountFixture(dir) {

@@ -560,6 +560,65 @@ function isUnsupportedRpcMethod(error: unknown): boolean {
   );
 }
 
+const MAX_MCP_LIST_ENTRIES = 100_000;
+const MAX_MCP_LIST_PAGES = 4_096;
+
+// Follows `nextCursor` until the server stops sending one, so the cached catalog is never a
+// silent first page. The caps match openai/mcpfs and refuse a catalog instead of truncating it.
+async function listAllMcpPages<T>(
+  endpoint: string,
+  method: string,
+  field: string,
+  options: McpRequestOptions,
+  onResponse: (res: RpcCallResult<unknown>) => void,
+): Promise<T[]> {
+  const entries: T[] = [];
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 1; ; page++) {
+    let res: RpcCallResult<Record<string, unknown> | undefined>;
+    try {
+      res = await sendMcpJsonRpc<Record<string, unknown> | undefined>(
+        endpoint,
+        method,
+        cursor === undefined ? {} : { cursor },
+        options,
+      );
+    } catch (error) {
+      // A server without this list answers "method not found" before any page.
+      if (page === 1 && isUnsupportedRpcMethod(error)) return entries;
+      throw error;
+    }
+    onResponse(res);
+    const batch = res.result?.[field];
+    if (Array.isArray(batch)) {
+      if (entries.length + batch.length > MAX_MCP_LIST_ENTRIES) {
+        throw new FarmMcpError(
+          "MCP_CATALOG_TOO_LARGE",
+          `MCP "${method}" returned more than 100,000 entries. Farm.js does not cache a partial catalog, so list fewer entries from the server or connect to a narrower endpoint.`,
+        );
+      }
+      for (const entry of batch) entries.push(entry as T);
+    }
+    const next = res.result?.nextCursor;
+    if (typeof next !== "string") return entries;
+    if (seenCursors.has(next)) {
+      throw new FarmMcpError(
+        "MCP_INVALID_PAGINATION",
+        `MCP "${method}" returned a \`nextCursor\` it had already sent, so its pagination never ends. Fix the server's cursor handling, then connect again.`,
+      );
+    }
+    if (page >= MAX_MCP_LIST_PAGES) {
+      throw new FarmMcpError(
+        "MCP_CATALOG_TOO_LARGE",
+        `MCP "${method}" still returned a \`nextCursor\` after 4,096 pages. Farm.js does not cache a partial catalog, so return larger pages from the server or list fewer entries.`,
+      );
+    }
+    seenCursors.add(next);
+    cursor = next;
+  }
+}
+
 export async function fetchFarmMcpCatalog(
   endpoint: string,
   origin: string,
@@ -589,63 +648,34 @@ export async function fetchFarmMcpCatalog(
     if (res.cacheTtlMs !== undefined) cacheTtlMs = res.cacheTtlMs;
   };
 
-  let tools: FarmMcpToolEntry[] = [];
-  try {
-    const res = await sendMcpJsonRpc<{ tools?: FarmMcpToolEntry[] }>(
-      endpoint,
-      "tools/list",
-      {},
-      reqOpts,
-    );
-    updateHeaders(res);
-    tools = Array.isArray(res.result?.tools) ? res.result.tools : [];
-  } catch (error) {
-    if (!isUnsupportedRpcMethod(error)) throw error;
-  }
-
-  let rawResources: FarmMcpResourceEntry[] = [];
-  try {
-    const res = await sendMcpJsonRpc<{ resources?: FarmMcpResourceEntry[] }>(
-      endpoint,
-      "resources/list",
-      {},
-      reqOpts,
-    );
-    updateHeaders(res);
-    rawResources = Array.isArray(res.result?.resources) ? res.result.resources : [];
-  } catch (error) {
-    if (!isUnsupportedRpcMethod(error)) throw error;
-  }
-
-  let resourceTemplates: FarmMcpResourceTemplateEntry[] = [];
-  try {
-    const res = await sendMcpJsonRpc<{ resourceTemplates?: FarmMcpResourceTemplateEntry[] }>(
-      endpoint,
-      "resources/templates/list",
-      {},
-      reqOpts,
-    );
-    updateHeaders(res);
-    resourceTemplates = Array.isArray(res.result?.resourceTemplates)
-      ? res.result.resourceTemplates
-      : [];
-  } catch (error) {
-    if (!isUnsupportedRpcMethod(error)) throw error;
-  }
-
-  let prompts: FarmMcpPromptEntry[] = [];
-  try {
-    const res = await sendMcpJsonRpc<{ prompts?: FarmMcpPromptEntry[] }>(
-      endpoint,
-      "prompts/list",
-      {},
-      reqOpts,
-    );
-    updateHeaders(res);
-    prompts = Array.isArray(res.result?.prompts) ? res.result.prompts : [];
-  } catch (error) {
-    if (!isUnsupportedRpcMethod(error)) throw error;
-  }
+  const tools = await listAllMcpPages<FarmMcpToolEntry>(
+    endpoint,
+    "tools/list",
+    "tools",
+    reqOpts,
+    updateHeaders,
+  );
+  const rawResources = await listAllMcpPages<FarmMcpResourceEntry>(
+    endpoint,
+    "resources/list",
+    "resources",
+    reqOpts,
+    updateHeaders,
+  );
+  const resourceTemplates = await listAllMcpPages<FarmMcpResourceTemplateEntry>(
+    endpoint,
+    "resources/templates/list",
+    "resourceTemplates",
+    reqOpts,
+    updateHeaders,
+  );
+  const prompts = await listAllMcpPages<FarmMcpPromptEntry>(
+    endpoint,
+    "prompts/list",
+    "prompts",
+    reqOpts,
+    updateHeaders,
+  );
 
   const partitioned = partitionResourcesAndSkills(rawResources);
   let skills = partitioned.skills;
