@@ -25,8 +25,8 @@ pnpm add @farm.js/convex convex
 ```
 
 Register the integration (below) and run `farm dev`. On a new app with no deployment yet, Farm.js
-starts `convex dev`, which creates one and writes `CONVEX_URL` to `.env.local`; Farm.js then asks you
-to restart `farm dev` to connect. In a project that depends on Vite, Convex writes
+starts `convex dev`, which creates one and writes `CONVEX_URL` to `.env.local`; `farm dev` restarts
+for that edit and connects. In a project that depends on Vite, Convex writes
 `VITE_CONVEX_URL` instead; Farm.js reads either name. For a free local deployment with no Convex
 account, set `CONVEX_AGENT_MODE=anonymous`.
 
@@ -456,6 +456,10 @@ convex({ dev: false });
 
 Pass `dev: { args: ["--tail-logs", "disable"] }` to add arguments to `convex dev`. Turn the runner
 off when you already run `npx convex dev` in another terminal.
+
+`convex dev` keeps running when `farm dev` restarts after a config or `.env` edit, and stops when
+`farm dev` does. An edit that changes `args` starts it again with them, and one that turns the
+runner off stops it.
 
 ## Rate limits and KV storage in Convex
 

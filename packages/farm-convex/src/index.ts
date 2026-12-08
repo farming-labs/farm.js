@@ -38,7 +38,7 @@ function resolveExtensions(input: ConvexIntegrationInput, functionsDirectory: st
 }
 
 // A new app has no deployment yet. farm dev runs convex dev, which creates one and writes
-// CONVEX_URL to .env.local; the app connects after a restart.
+// CONVEX_URL to .env.local; farm dev restarts for that edit, and the app connects.
 function waitForDeployment(input: ConvexIntegrationInput, functionsDirectory: string) {
   return defineIntegration({
     category: "database",
