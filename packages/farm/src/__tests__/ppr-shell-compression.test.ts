@@ -24,15 +24,19 @@ describe("compression of a stored PPR shell", () => {
 
   it("compresses concurrent hits once per shell and encoding, with fresh headers and bytes", async () => {
     const shell = { html: text };
-    const first = serve(shell);
-    const second = serve(shell, "br", text, "private, no-store");
-    const gz = serve(shell, "gzip");
+    const [first, second, gz] = await Promise.all([
+      serve(shell),
+      serve(shell, "br", text, "private, no-store"),
+      serve(shell, "gzip"),
+    ]);
     const chunk = await first.body!.getReader().read();
     expect(brotliDecompressSync(chunk.value!).toString()).toBe(text);
     chunk.value!.fill(0);
     expect(brotliDecompressSync(Buffer.from(await second.arrayBuffer())).toString()).toBe(text);
     expect(gunzipSync(Buffer.from(await gz.arrayBuffer())).toString()).toBe(text);
-    expect(gunzipSync(Buffer.from(await serve(shell, "gzip").arrayBuffer())).toString()).toBe(text);
+    expect(
+      gunzipSync(Buffer.from(await (await serve(shell, "gzip")).arrayBuffer())).toString(),
+    ).toBe(text);
     expect(first.headers.get("cache-control")).toBe("public");
     expect(second.headers.get("cache-control")).toBe("private, no-store");
     expect(second.headers.get("vary")).toBe("Accept-Encoding");
@@ -45,9 +49,8 @@ describe("compression of a stored PPR shell", () => {
     vi.mocked(brotliCompress).mockImplementationOnce(() => {
       throw new Error("encoding failed");
     });
-    await expect(serve(shell).arrayBuffer()).rejects.toThrow("encoding failed");
-    const cancelled = serve(shell);
-    const active = serve(shell);
+    await expect(serve(shell)).rejects.toThrow("encoding failed");
+    const [cancelled, active] = await Promise.all([serve(shell), serve(shell)]);
     await cancelled.body!.cancel();
     expect(brotliDecompressSync(Buffer.from(await active.arrayBuffer())).toString()).toBe(text);
     expect(brotliCompress).toHaveBeenCalledTimes(2);
@@ -56,11 +59,12 @@ describe("compression of a stored PPR shell", () => {
   it("recompresses replacement shells and bypasses reuse for changed response bodies", async () => {
     const shell = { html: text };
     const replacement = { html: text + "new" };
-    const decode = async (response: Response) =>
-      brotliDecompressSync(Buffer.from(await response.arrayBuffer())).toString();
+    const decode = async (response: Response | Promise<Response>) =>
+      brotliDecompressSync(Buffer.from(await (await response).arrayBuffer())).toString();
     expect(await decode(serve(shell))).toBe(text);
     expect(await decode(serve(replacement))).toBe(replacement.html);
-    expect(await decode(serve(shell, "br", "rewritten"))).toBe("rewritten");
+    const rewritten = "<p>rewritten</p>".repeat(128);
+    expect(await decode(serve(shell, "br", rewritten))).toBe(rewritten);
     expect(await decode(serve(shell))).toBe(text);
     expect(brotliCompress).toHaveBeenCalledTimes(3);
   });

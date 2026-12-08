@@ -134,6 +134,15 @@ function appendVary(headers: Headers, value: string): void {
 // 11, spending substantially more CPU for a small size gain.
 const BROTLI_QUALITY = 5;
 
+// Below this size the encoder costs more than it saves: a health check or a
+// small JSON answer took twice the CPU when compressed, and came out no smaller.
+// `compression`, the middleware Express and `next start` use, draws the same line.
+const MIN_COMPRESSED_BYTES = 1024;
+
+// A complete body up to this size is read before choosing how to send it. A
+// larger one, or one that is still open, keeps the streaming path.
+const MAX_SETTLED_BODY_BYTES = 1024 * 1024;
+
 function compressedHeaders(response: Response, encoding: SupportedEncoding): Headers {
   const headers = new Headers(response.headers);
 
@@ -155,8 +164,8 @@ const compressedShells = new WeakMap<StoredShell, ShellEncodings>();
 const brotli = promisify(brotliCompress);
 const gzipBuffer = promisify(gzip);
 
-function encodeText(text: string, encoding: SupportedEncoding): Promise<Buffer> {
-  const input = Buffer.from(text);
+function encodeText(text: string | Uint8Array, encoding: SupportedEncoding): Promise<Buffer> {
+  const input = typeof text === "string" ? Buffer.from(text) : text;
   return encoding === "br"
     ? brotli(input, { params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY } })
     : gzipBuffer(input);
@@ -175,47 +184,132 @@ function getEncodedShell(shell: StoredShell, encoding: SupportedEncoding): Promi
   }));
 }
 
-// The caller proved the body is exactly this complete string (Farm built it and
-// nothing replaced the stream since), so there is nothing to flush early.
-// Compressing it in one call skips the web/Node stream bridge and per-chunk
-// flushes, which cost more than the compression itself for typical pages.
-function compressBufferedResponse(
+// The caller proved the body is exactly this complete string or byte array, so
+// there is nothing to flush early. Compressing it in one call skips the web/Node
+// stream bridge and per-chunk flushes, which cost more than the compression
+// itself for typical pages.
+async function compressBufferedResponse(
   response: Response,
-  text: string,
+  text: string | Uint8Array,
   encoding: SupportedEncoding,
-  lazyBody: boolean,
+  ResponseClass: typeof Response,
   shell?: StoredShell,
-): Response {
+): Promise<Response> {
   const headers = compressedHeaders(response, encoding);
-  if (!lazyBody) response.body?.cancel().catch(() => {});
   const reuse = shell && shell.html === text;
-  const bytes = reuse ? getEncodedShell(shell, encoding) : encodeText(text, encoding);
-  let cancelled = false;
-  const body = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const output = await bytes;
-      if (cancelled) return;
-      // A response reader can mutate its chunk. Keep the cached bytes private.
-      controller.enqueue(
-        reuse
-          ? new Uint8Array(output)
-          : new Uint8Array(output.buffer, output.byteOffset, output.byteLength),
-      );
-      controller.close();
-    },
-    cancel() {
-      cancelled = true;
-    },
-  });
-
-  return new Response(body, {
+  const output = await (reuse ? getEncodedShell(shell, encoding) : encodeText(text, encoding));
+  // A response reader can mutate its chunk. Keep the cached bytes private.
+  // zlib allocates its output in a plain ArrayBuffer.
+  const body = reuse
+    ? new Uint8Array(output)
+    : new Uint8Array(output.buffer as ArrayBuffer, output.byteOffset, output.byteLength);
+  return new ResponseClass(body, {
     status: response.status,
     statusText: response.statusText,
     headers,
   });
 }
 
-function compressResponse(response: Response, encoding: SupportedEncoding): Response {
+const TURN_ENDED = Symbol("turn ended");
+
+type SettledBody =
+  | { readonly complete: true; readonly bytes: Uint8Array<ArrayBuffer> }
+  | {
+      readonly complete: false;
+      readonly head: unknown[];
+      readonly reader: ReadableStreamDefaultReader<unknown>;
+      readonly next: Promise<ReadableStreamReadResult<unknown>> | undefined;
+    };
+
+// Reads what the body already holds without waiting on its producer. A string,
+// JSON, or byte body is complete within the current turn of the event loop; a
+// streaming render is still open when the turn ends and goes on unchanged.
+async function readSettledBody(body: ReadableStream<unknown>): Promise<SettledBody> {
+  const reader = body.getReader();
+  const head: unknown[] = [];
+  let size = 0;
+  const turn = new Promise<typeof TURN_ENDED>((resolve) => setImmediate(resolve, TURN_ENDED));
+
+  while (size <= MAX_SETTLED_BODY_BYTES) {
+    const next = reader.read();
+    let result: ReadableStreamReadResult<unknown> | typeof TURN_ENDED;
+    try {
+      result = await Promise.race([next, turn]);
+    } catch {
+      // The streaming path reports the source failure on the response body.
+      return { complete: false, head, reader, next };
+    }
+    if (result === TURN_ENDED) return { complete: false, head, reader, next };
+    if (result.done) {
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      for (const chunk of head as Uint8Array[]) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return { complete: true, bytes };
+    }
+    const chunk = result.value;
+    // Anything but bytes is left to the streaming compressor, which accepts it.
+    if (!ArrayBuffer.isView(chunk)) {
+      head.push(chunk);
+      break;
+    }
+    head.push(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+    size += chunk.byteLength;
+  }
+  return { complete: false, head, reader, next: undefined };
+}
+
+// Replays the chunks read so far, then continues from the same reader.
+function resumeBody(settled: Extract<SettledBody, { complete: false }>): ReadableStream<unknown> {
+  let head = settled.head;
+  let next = settled.next;
+  const { reader } = settled;
+  return new ReadableStream({
+    async pull(controller) {
+      if (head.length > 0) {
+        for (const chunk of head) controller.enqueue(chunk);
+        head = [];
+        return;
+      }
+      const result = await (next ?? reader.read());
+      next = undefined;
+      if (result.done) controller.close();
+      else controller.enqueue(result.value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+}
+
+async function compressUnbufferedResponse(
+  response: Response,
+  encoding: SupportedEncoding,
+  ResponseClass: typeof Response,
+): Promise<Response> {
+  const settled = await readSettledBody(response.body!);
+  if (!settled.complete) return compressResponse(response, encoding, resumeBody(settled));
+  if (settled.bytes.byteLength >= MIN_COMPRESSED_BYTES) {
+    return compressBufferedResponse(response, settled.bytes, encoding, ResponseClass);
+  }
+
+  const headers = new Headers(response.headers);
+  headers.set("content-length", String(settled.bytes.byteLength));
+  appendVary(headers, "Accept-Encoding");
+  return new ResponseClass(settled.bytes, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+function compressResponse(
+  response: Response,
+  encoding: SupportedEncoding,
+  body: ReadableStream<unknown>,
+): Response {
   // Both compressors must flush per chunk. Without an explicit flush mode brotli
   // buffers until its 4 MB window fills or the source ends, so a streaming SSR,
   // RSC, or NDJSON response delivers nothing to the client until it completes -
@@ -228,7 +322,7 @@ function compressResponse(response: Response, encoding: SupportedEncoding): Resp
           params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY },
         })
       : createGzip({ flush: constants.Z_SYNC_FLUSH });
-  const input = Readable.fromWeb(response.body as any);
+  const input = Readable.fromWeb(body as any);
   const output = pipeline(input, compressor, () => {
     // pipeline forwards source failures to the compressed body and destroys
     // the source when the response consumer cancels it. The web stream owns
@@ -252,7 +346,12 @@ function varyIdentityResponse(response: Response): Response {
  * `bufferedText` is the complete body when the caller can prove it, as Farm can
  * for documents it buffered itself; streamed bodies keep per-chunk flushing.
  * `lazyBody` says the response has not created its Web body yet (a Node
- * FastResponse page), so there is no stream to cancel.
+ * FastResponse page), so there is no stream to cancel. Any other body is read
+ * for as long as it is already complete: under 1 KB it is sent as it is, and a
+ * larger complete body is compressed in one call. Either way the answer holds
+ * the bytes and is built with `ResponseClass`: node-server passes srvx's
+ * FastResponse, which writes them in one call with their Content-Length instead
+ * of reading them back from a Web stream.
  */
 export function compressFarmResponse(
   request: Request,
@@ -260,15 +359,24 @@ export function compressFarmResponse(
   bufferedText?: string,
   lazyBody = false,
   shell?: StoredShell,
-): Response {
+  ResponseClass: typeof Response = Response,
+): Response | Promise<Response> {
   if (!isCompressionEligible(request, response, bufferedText)) return response;
   if (request.method === "HEAD") return varyIdentityResponse(response);
 
   const encoding = selectEncoding(request.headers.get("accept-encoding") ?? "");
   if (!encoding) return varyIdentityResponse(response);
-  return bufferedText === undefined
-    ? compressResponse(response, encoding)
-    : compressBufferedResponse(response, bufferedText, encoding, lazyBody, shell);
+  if (bufferedText === undefined) {
+    return compressUnbufferedResponse(response, encoding, ResponseClass);
+  }
+  if (
+    bufferedText.length < MIN_COMPRESSED_BYTES &&
+    Buffer.byteLength(bufferedText) < MIN_COMPRESSED_BYTES
+  ) {
+    return varyIdentityResponse(response);
+  }
+  if (!lazyBody) response.body?.cancel().catch(() => {});
+  return compressBufferedResponse(response, bufferedText, encoding, ResponseClass, shell);
 }
 
 export function createCompressionPlugin({

@@ -59,6 +59,11 @@ export async function GET() {
   return Response.json([...(globalThis.__farmSharedResponse?.headers ?? [])]);
 }
 `,
+  "src/app/api/catalog/route.ts": `
+export async function GET() {
+  return Response.json(Array.from({ length: 100 }, (_, id) => ({ id, name: "item " + id })));
+}
+`,
 };
 
 // fetch hides the transfer framing; read it off the wire.
@@ -201,6 +206,25 @@ describe("production responses Farm owns", () => {
     expect(
       response.headers["set-cookie"]?.filter((cookie) => cookie.startsWith("visit=")),
     ).toHaveLength(1);
+  });
+
+  it("sends a compressed page in one piece with its byte length", async () => {
+    const response = await rawGet(`${base}/`, { headers: { "accept-encoding": "br" } });
+    expect(response.status).toBe(200);
+    expect(response.headers["content-encoding"]).toBe("br");
+    expect(response.headers["transfer-encoding"]).toBeUndefined();
+    expect(response.headers["content-length"]).toBe(String(response.body.byteLength));
+  });
+
+  it("sends a compressed API answer in one piece with its byte length", async () => {
+    const response = await rawGet(`${base}/api/catalog`, {
+      headers: { "accept-encoding": "gzip" },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers["content-encoding"]).toBe("gzip");
+    expect(response.headers["transfer-encoding"]).toBeUndefined();
+    expect(response.headers["content-length"]).toBe(String(response.body.byteLength));
+    expect(JSON.parse(gunzipSync(response.body).toString("utf8"))).toHaveLength(100);
   });
 
   it("keeps streaming a page that suspends", async () => {
