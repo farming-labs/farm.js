@@ -135,6 +135,20 @@ export function isToolParameterless(tool: FarmMcpToolEntry): boolean {
   });
 }
 
+// C0 controls other than tab and newline, DEL, and C1 controls. In a server's names or
+// descriptions they could move the cursor to rewrite an earlier line (such as a tool's
+// `[destructive]` badge), retitle the terminal, or write the clipboard with OSC 52.
+// oxlint-disable-next-line no-control-regex -- matches the control characters it escapes.
+const TERMINAL_CONTROL_RX = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
+
+/** Shows control characters in server-provided text as visible `\xNN` escapes. */
+export function toTerminalText(text: string): string {
+  return text.replace(
+    TERMINAL_CONTROL_RX,
+    (char) => `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`,
+  );
+}
+
 export function formatToolSafetyBadge(tool: FarmMcpToolEntry): string {
   if (isToolReadOnly(tool)) return "read-only";
   if (isToolDestructive(tool)) return "destructive";
@@ -209,7 +223,7 @@ export function formatToolHelp(
   lines.push("  --yes, -y          Confirm calling tools marked destructiveHint");
   lines.push("  --help, -h         Show this help without contacting the server");
 
-  return lines.join("\n");
+  return toTerminalText(lines.join("\n"));
 }
 
 function coerceValue(raw: string, spec: ToolFlagSpec | undefined): unknown {

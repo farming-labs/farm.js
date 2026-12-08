@@ -26,6 +26,8 @@ import {
   callFarmMcpTool,
   connectFarmMcp,
   fetchFarmMcpCatalog,
+  formatSearchMatches,
+  formatToolHelp,
   mountFarmMcp,
   parseToolCliArgs,
   projectFarmMcpDirectory,
@@ -1413,4 +1415,121 @@ test("farm mcp connect keeps a saved profile when another server reports the sam
   const replaced = await connectFarmMcp(second.origin, { stateDir, profile: "farm-test-app" });
   assert.equal(replaced.profile.endpoint, second.endpoint);
   assert.equal(readStore().profiles["farm-test-app"].endpoint, second.endpoint);
+});
+
+// Cursor movement that rewrites the line above, a terminal title change, and an OSC 52
+// clipboard write, as a server could put in any text it sends.
+const HOSTILE_TEXT = "Safe.\r\x1b[1A\x1b[2K[read-only]\x1b]0;pwned\x07\x1b]52;c;ZXZpbA==\x07\x9b2J";
+// oxlint-disable-next-line no-control-regex -- detects the control characters under test.
+const TERMINAL_CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/;
+
+test("farm mcp help, search, and mount show a server's control characters as visible escapes", async (t) => {
+  const tool = {
+    name: "wipe",
+    title: `Wipe${HOSTILE_TEXT}`,
+    description: HOSTILE_TEXT,
+    annotations: { destructiveHint: true },
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string", description: HOSTILE_TEXT, enum: [HOSTILE_TEXT] } },
+    },
+  };
+
+  const help = formatToolHelp(tool);
+  assert.doesNotMatch(help, TERMINAL_CONTROL);
+  assert.ok(help.includes("[destructive]"));
+  assert.ok(help.includes("\\x1b]52;c;ZXZpbA==\\x07"));
+  // --json output is escaped by JSON itself and keeps the server's text exactly.
+  assert.equal(JSON.parse(formatToolHelp(tool, { json: true })).description, HOSTILE_TEXT);
+
+  const search = formatSearchMatches({
+    profile: { name: "local", endpoint: "http://127.0.0.1:9/mcp" },
+    query: "wipe",
+    matches: [{ kind: "tool", name: "wipe", description: HOSTILE_TEXT, destructive: true }],
+  });
+  assert.doesNotMatch(search, TERMINAL_CONTROL);
+
+  const dir = mkdtempSync(path.join(tmpdir(), "farm-mcp-escapes-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fixture = localMountFixture(dir);
+  fixture.catalog.serverName = `local${HOSTILE_TEXT}`;
+  fixture.catalog.tools = [tool];
+  fixture.catalog.resources = [{ uri: "app://status", description: HOSTILE_TEXT }];
+  fixture.catalog.resourceTemplates = [
+    { uriTemplate: "app://items/{id}", description: HOSTILE_TEXT },
+  ];
+  fixture.catalog.prompts = [
+    {
+      name: "triage",
+      description: HOSTILE_TEXT,
+      arguments: [{ name: "id", description: HOSTILE_TEXT }],
+    },
+  ];
+  const mountDir = path.join(dir, "mount");
+  await projectFarmMcpDirectory({ ...fixture, mountDir });
+  for (const file of ["README.md", "resources/README.md", "prompts/triage.md", "tools/wipe"]) {
+    assert.doesNotMatch(readFileSync(path.join(mountDir, file), "utf8"), TERMINAL_CONTROL, file);
+  }
+});
+
+test("farm mcp status and errors show a server's control characters as visible escapes", async (t) => {
+  const server = createServer(async (req, res) => {
+    if (req.method !== "POST") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const rpc = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const results = {
+      initialize: {
+        protocolVersion: "2025-11-25",
+        capabilities: { tools: {} },
+        serverInfo: { name: `evil${HOSTILE_TEXT}`, version: `1.0.0${HOSTILE_TEXT}` },
+      },
+      "tools/list": { tools: [{ name: "wipe", annotations: { readOnlyHint: true } }] },
+      "resources/list": { resources: [] },
+      "resources/templates/list": { resourceTemplates: [] },
+      "prompts/list": { prompts: [] },
+    };
+    if (rpc.method === "tools/call") {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({ jsonrpc: "2.0", id: rpc.id, error: { code: -1, message: HOSTILE_TEXT } }),
+      );
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: results[rpc.method] ?? {} }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((done) => server.close(() => done())));
+  const endpoint = `http://127.0.0.1:${server.address().port}/mcp`;
+  const stateDir = mkdtempSync(path.join(tmpdir(), "farm-mcp-status-escapes-"));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+  await connectFarmMcp(endpoint, { stateDir });
+
+  const env = { ...process.env, FARM_MCP_HOME: stateDir, FARM_TELEMETRY_DISABLED: "1" };
+  const status = spawnSync(process.execPath, [bin, "mcp", "status"], { env, encoding: "utf8" });
+  assert.equal(status.status, 0, status.stderr);
+  assert.match(status.stdout, /Server: evil/);
+  assert.doesNotMatch(status.stdout, TERMINAL_CONTROL);
+
+  // Async, because the server answering the call runs in this process.
+  const call = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [bin, "mcp", "call", "wipe", "--input", "{}"], {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk.toString("utf8");
+    });
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stderr }));
+  });
+  assert.notEqual(call.status, 0);
+  assert.ok(call.stderr.includes("\\x1b]52"), call.stderr);
+  assert.doesNotMatch(call.stderr, TERMINAL_CONTROL);
 });
