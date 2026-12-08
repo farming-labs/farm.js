@@ -1533,3 +1533,100 @@ test("farm mcp status and errors show a server's control characters as visible e
   assert.ok(call.stderr.includes("\\x1b]52"), call.stderr);
   assert.doesNotMatch(call.stderr, TERMINAL_CONTROL);
 });
+
+/**
+ * A site whose MCP endpoint at /mcp lists nothing, so skills come from
+ * /.well-known/agent-skills/index.json. `serve(pathname, res)` answers every other GET and
+ * returns false to leave the request hanging.
+ */
+async function startWellKnownSite(t, serve) {
+  const hanging = new Set();
+  const srv = createServer(async (req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host}`);
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    if (req.method === "POST" && url.pathname === "/mcp") {
+      const rpc = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const results = {
+        initialize: {
+          protocolVersion: "2025-11-25",
+          capabilities: { tools: {}, resources: {} },
+          serverInfo: { name: "well-known-site", version: "0.1.0" },
+        },
+        "tools/list": { tools: [] },
+        "resources/list": { resources: [] },
+        "resources/templates/list": { resourceTemplates: [] },
+        "prompts/list": { prompts: [] },
+      };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: results[rpc.method] ?? {} }));
+      return;
+    }
+    if (req.method === "GET" && serve(url.pathname, res) !== false) return;
+    hanging.add(res);
+  });
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    for (const res of hanging) res.destroy();
+    srv.closeAllConnections();
+    await new Promise((done) => srv.close(() => done()));
+  });
+  return `http://127.0.0.1:${srv.address().port}`;
+}
+
+test(
+  "farm mcp connect fails on a discovery document that hangs or is too large",
+  { timeout: 30_000 },
+  async (t) => {
+    let catalog = "hang";
+    const origin = await startWellKnownSite(t, (pathname, res) => {
+      if (pathname !== "/.well-known/ai-catalog.json" || catalog === "hang") return false;
+      // Streamed without Content-Length, so only the bytes read can trip the limit.
+      res.writeHead(200, { "content-type": "application/json" });
+      res.write(`{"entries":[],"padding":"${"x".repeat(4096)}`);
+      res.end('"}');
+    });
+    const stateDir = mkdtempSync(path.join(tmpdir(), "farm-mcp-discovery-limits-"));
+    t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+
+    await assert.rejects(connectFarmMcp(origin, { stateDir, timeoutMs: 300 }), (error) => {
+      assert.equal(error.code, "MCP_TIMEOUT");
+      assert.ok(error.message.includes(`${origin}/.well-known/ai-catalog.json`));
+      return true;
+    });
+
+    catalog = "large";
+    await assert.rejects(connectFarmMcp(origin, { stateDir, maxResponseBytes: 1024 }), (error) => {
+      assert.equal(error.code, "MCP_RESPONSE_TOO_LARGE");
+      assert.ok(error.message.includes(`${origin}/.well-known/ai-catalog.json`));
+      return true;
+    });
+    assert.equal(existsSync(path.join(stateDir, "profiles.json")), false);
+  },
+);
+
+test(
+  "farm mcp read applies the request timeout to a skill served over HTTP",
+  { timeout: 30_000 },
+  async (t) => {
+    const origin = await startWellKnownSite(t, (pathname, res) => {
+      if (pathname !== "/.well-known/agent-skills/index.json") return false;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ skills: [{ name: "slow", url: "/skills/slow/SKILL.md" }] }));
+    });
+    const stateDir = mkdtempSync(path.join(tmpdir(), "farm-mcp-skill-timeout-"));
+    t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+
+    const connected = await connectFarmMcp(`${origin}/mcp`, { stateDir });
+    assert.equal(connected.catalog.skills[0]?.httpUrl, `${origin}/skills/slow/SKILL.md`);
+
+    await assert.rejects(
+      readFarmMcpResource("skill://slow/SKILL.md", { stateDir, timeoutMs: 300 }),
+      (error) => {
+        assert.equal(error.code, "MCP_TIMEOUT");
+        assert.ok(error.message.includes(`${origin}/skills/slow/SKILL.md`));
+        return true;
+      },
+    );
+  },
+);

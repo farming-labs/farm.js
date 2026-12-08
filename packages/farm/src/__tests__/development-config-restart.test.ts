@@ -279,6 +279,55 @@ describe("development server on a Farm config edit", () => {
     expect(await theme()).toBe("light");
     expect(process.env.FARM_RESTART_THEME).toBe("light");
   }, 90_000);
+  it("applies an edit to a module the config imports", async () => {
+    const root = await createProject();
+    const themeFile = path.join(root, "theme.ts");
+    await fs.writeFile(themeFile, 'export const theme = "dark";\n');
+    await fs.writeFile(
+      path.join(root, "farm.config.ts"),
+      'import { theme } from "./theme";\nexport default { images: { provider: "none" }, theme: { default: theme } };\n',
+    );
+    const { server, restarts, theme } = await start(root);
+    expect(await theme()).toBe("dark");
+
+    await fs.writeFile(themeFile, 'export const theme = "light";\n');
+    server.watcher.emit("change", themeFile);
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("light");
+  }, 90_000);
+  it("runs an instrumentation file again when it or a module it imports changes", async () => {
+    const root = await createProject();
+    const infos: string[] = [];
+    vi.spyOn(logger, "info").mockImplementation((...args: unknown[]) => {
+      infos.push(args.map(String).join(" "));
+    });
+    const key = Symbol.for(`farm-restart-instrumentation:${root}`);
+    const registered = () => (globalThis as Record<symbol, unknown[] | undefined>)[key] ?? [];
+    cleanups.push(async () => delete (globalThis as Record<symbol, unknown>)[key]);
+    const labelFile = path.join(root, "src", "label.ts");
+    const instrumentationFile = path.join(root, "src", "instrumentation.ts");
+    const { server, restarts } = await start(root);
+    expect(registered()).toEqual([]);
+
+    // Created while the server runs.
+    await fs.writeFile(labelFile, 'export const label = "one";\n');
+    await fs.writeFile(
+      instrumentationFile,
+      `import { label } from "./label";\nconst key = Symbol.for(${JSON.stringify(`farm-restart-instrumentation:${root}`)});\nexport function register() { (globalThis[key] ??= []).push(label); }\n`,
+    );
+    server.watcher.emit("add", instrumentationFile);
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(registered()).toEqual(["one"]);
+
+    // A module only the instrumentation file imports. Vitest's module runner drops the `?t=`
+    // query the loader adds and serves the first bundle again, so this checks that the server
+    // restarted for the edit and registered again; Node imports the new bundle.
+    await fs.writeFile(labelFile, 'export const label = "two";\n');
+    restarts[0]!.watcher.emit("change", labelFile);
+    await vi.waitFor(() => expect(restarts).toHaveLength(2), { timeout: 30_000 });
+    expect(infos).toContain("src/label.ts changed. Restarting the dev server...");
+    expect(registered()).toHaveLength(2);
+  }, 90_000);
   it("moves to the port an edited config names when no port was passed", async () => {
     const root = await createProject();
     const [first, second] = [await getAvailablePort(), await getAvailablePort()];

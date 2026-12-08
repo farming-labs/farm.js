@@ -39,7 +39,7 @@ import {
 } from "./vite-config";
 import { FARM_VERSION } from "../version";
 import { hasPolyroutePlugin, isPolyrouteRouteFileName } from "../api/route-files";
-import { getFarmAppDirectories } from "../layers";
+import { getFarmAppDirectories, getFarmConfigFileDependencies } from "../layers";
 import { createCliColors } from "../cli-colors";
 import { resolveFarmImageProviderForRuntime } from "../image-runtime";
 import type { FarmInstrumentationLifecycle } from "../instrumentation";
@@ -237,16 +237,16 @@ function checkWebDesktopBlock(desktop: unknown): void {
 
 const INSTRUMENTATION_CANDIDATE_EXTENSIONS = ["ts", "mts", "js", "mjs"] as const;
 
-function hasInstrumentationCandidateFile(root: string, srcDir: string): boolean {
-  for (const ext of INSTRUMENTATION_CANDIDATE_EXTENSIONS) {
-    if (
-      fs.existsSync(path.join(root, srcDir, `instrumentation.${ext}`)) ||
-      fs.existsSync(path.join(root, `instrumentation.${ext}`))
-    ) {
-      return true;
-    }
-  }
-  return false;
+/** Every path an instrumentation file can have, found or not. */
+function listInstrumentationCandidates(root: string, srcDir: string): string[] {
+  return [
+    ...new Set(
+      INSTRUMENTATION_CANDIDATE_EXTENSIONS.flatMap((ext) => [
+        path.resolve(root, srcDir, `instrumentation.${ext}`),
+        path.resolve(root, `instrumentation.${ext}`),
+      ]),
+    ),
+  ];
 }
 
 /**
@@ -285,10 +285,18 @@ export async function createServer(
      * so its module and callbacks run once per edit.
      */
     preloadedConfig?: PreloadedFarmConfig;
+    /**
+     * @internal Every file whose edit restarts the server, as `startDevServer` last read them:
+     * the config and .env files, the modules a config file imports, and the instrumentation
+     * files. An edit to one is reported to `onConfigChange`.
+     */
+    restartFiles?: () => ReadonlySet<string>;
   } = {},
 ) {
   let pluginManager: PluginManager | null = null;
   let instrumentation: FarmInstrumentationLifecycle | null = null;
+  // Every path an instrumentation file can have, and the modules the loaded one imports.
+  let instrumentationFiles: string[] = [];
   let server: ViteDevServer | undefined;
   let pendingViteServer: ViteDevServer | undefined;
   try {
@@ -320,6 +328,14 @@ export async function createServer(
             options.onConfigChange,
           );
           reportFarmEnvFileEdits(rscServer, root, mode, options.onConfigChange);
+          if (options.restartFiles) {
+            reportFarmRestartFileEdits(
+              rscServer,
+              root,
+              options.restartFiles,
+              options.onConfigChange,
+            );
+          }
         }
         return rscServer;
       }
@@ -331,21 +347,23 @@ export async function createServer(
         ? await resolveConfig(userConfig, mode)
         : await resolveInlineConfig(config, mode));
     const instrumentationRoot = resolvedConfig.root;
-    if (hasInstrumentationCandidateFile(instrumentationRoot, resolvedConfig.srcDir || "src")) {
+    instrumentationFiles = listInstrumentationCandidates(
+      instrumentationRoot,
+      resolvedConfig.srcDir || "src",
+    );
+    if (instrumentationFiles.some((file) => fs.existsSync(file))) {
       const {
         createFarmInstrumentationLifecycle,
-        loadFarmInstrumentation,
+        importFarmInstrumentation,
         resolveFarmInstrumentationFile,
       } = await import("../instrumentation");
       const instrumentationFile = resolveFarmInstrumentationFile(
         instrumentationRoot,
         resolvedConfig.srcDir,
       );
-      const instrumentationModule = await loadFarmInstrumentation(
-        instrumentationFile,
-        instrumentationRoot,
-      );
-      instrumentation = createFarmInstrumentationLifecycle(instrumentationModule, {
+      const loaded = await importFarmInstrumentation(instrumentationFile, instrumentationRoot);
+      instrumentationFiles = [...new Set([...instrumentationFiles, ...(loaded?.files ?? [])])];
+      instrumentation = createFarmInstrumentationLifecycle(loaded?.module ?? null, {
         root: instrumentationRoot,
         mode,
         runtime: "nodejs",
@@ -497,7 +515,7 @@ export async function createServer(
             createFarmDevLoopbackPlugin(),
             createFarmDevLifecyclePlugin(pluginManager, instrumentation),
             ...(options.onConfigChange
-              ? [farmEnvFileEditsPlugin(root, mode, options.onConfigChange)]
+              ? [farmEnvFileEditsPlugin(root, mode, options.onConfigChange, options.restartFiles)]
               : []),
           ],
           server: {
@@ -562,6 +580,7 @@ export async function createServer(
     (server as any).__farmPluginManager = pluginManager;
     (server as any).__farmResolvedConfig = resolvedConfig;
     (server as any).__farmInstrumentation = instrumentation;
+    (server as any).__farmInstrumentationFiles = instrumentationFiles;
     const createdServer = server;
     const createdPluginManager = pluginManager;
     const finishSetup = async () => {
@@ -673,7 +692,7 @@ interface PreloadedFarmConfig {
 
 type FarmDevServerCreateOptions = Omit<
   NonNullable<Parameters<typeof createServer>[1]>,
-  "port" | "deferSetup" | "onConfigChange" | "preloadedConfig"
+  "port" | "deferSetup" | "onConfigChange" | "preloadedConfig" | "restartFiles"
 >;
 
 /** Options of `startDevServer`. */
@@ -720,6 +739,11 @@ export async function startDevServer(
   let layerConfigFiles: string[] = [];
   // Every layer's root, where a layer that started without a config can gain one.
   let layerRoots: string[] = [];
+  // The instrumentation files the running server named: every path one can have, and the
+  // modules the loaded one imports.
+  let instrumentationFiles: readonly string[] = [];
+  // The files the last snapshot read. The running server reports an edit to any of them.
+  let restartFiles: ReadonlySet<string> = new Set();
   // The config files' text, read before the running server's config was loaded from them.
   let loaded: ConfigSnapshot = new Map();
   // The text of an edit whose config failed to load while a server kept running.
@@ -741,11 +765,16 @@ export async function startDevServer(
         if (FARM_CONFIG_FILE_NAME.test(name)) files.add(path.join(directory, name));
       }
     }
+    // The modules each config file imported when it last loaded.
+    const dependencies = [...files].flatMap((file) => getFarmConfigFileDependencies(file));
+    for (const dependency of dependencies) files.add(dependency);
     for (const name of envFileNames) files.add(path.join(root, name));
+    for (const file of instrumentationFiles) files.add(file);
     const texts: ConfigSnapshot = new Map();
     for (const file of [...files].sort()) {
       texts.set(file, await fs.promises.readFile(file, "utf8").catch(() => null));
     }
+    restartFiles = new Set(texts.keys());
     return texts;
   };
 
@@ -773,7 +802,10 @@ export async function startDevServer(
       ...createOptions,
       onConfigChange,
       preloadedConfig,
+      restartFiles: () => restartFiles,
     });
+    instrumentationFiles =
+      (server as { __farmInstrumentationFiles?: string[] }).__farmInstrumentationFiles ?? [];
     const address = server.httpServer?.address();
     if (port !== undefined && typeof address === "object" && address) listenPort = address.port;
     // An app with `serverComponents` runs without Farm's resolved config: keep the loaded one's.
@@ -786,8 +818,12 @@ export async function startDevServer(
 
   // Once the new server's watcher is ready, what was read before the load becomes the baseline.
   // An edit saved since then (after the read, before the watcher saw anything) is still pending.
+  // A file the new server reads for the first time (a module its instrumentation imports) joins
+  // the baseline as it is now, and one it no longer reads (an import the edit removed) leaves it.
   const settle = async (before: ConfigSnapshot): Promise<boolean> => {
     const now = await snapshot();
+    for (const file of before.keys()) if (!now.has(file)) before.delete(file);
+    for (const [file, text] of now) if (!before.has(file)) before.set(file, text);
     loaded = before;
     return !sameConfigSnapshot(now, before);
   };
@@ -807,14 +843,18 @@ export async function startDevServer(
       };
       if (dirty) return finish();
       wake = finish;
+      const roots = new Set([root, ...layerRoots]);
       for (const directory of new Set([
-        root,
-        ...layerRoots,
+        ...roots,
         ...layerConfigFiles.map((file) => path.dirname(file)),
+        ...[...restartFiles].map((file) => path.dirname(file)),
       ])) {
         try {
           const watcher = fs.watch(directory, (_event, name) => {
-            if (name && isRestartFileName(String(name))) finish();
+            if (!name) return;
+            const file = path.join(directory, String(name));
+            if (restartFiles.has(file) || (roots.has(directory) && isRestartFileName(String(name))))
+              finish();
           });
           // A watched directory removed meanwhile closes its watcher; the others keep watching.
           watcher.on("error", () => watcher.close());
@@ -934,7 +974,7 @@ async function closeListeningHttpServer(
   await new Promise<void>((resolve) => httpServer.close(() => resolve()));
 }
 
-/** Each config file's text (null when it is missing), by absolute path. */
+/** Each restart file's text (null when it is missing), by absolute path. */
 type ConfigSnapshot = Map<string, string | null>;
 
 function sameConfigSnapshot(left: ConfigSnapshot, right: ConfigSnapshot): boolean {
@@ -1010,16 +1050,43 @@ function reportFarmEnvFileEdits(
   }
 }
 
-/** Reports .env edits from every server Vite creates, a server it restarts included. */
+/**
+ * Reports an edit to one of `files` to `onConfigChange`: a module a config file imports, or an
+ * instrumentation file. Each loads once per server, like the config. A file outside the app
+ * root, which Vite does not watch, is added to the watcher.
+ */
+function reportFarmRestartFileEdits(
+  server: ViteDevServer,
+  root: string,
+  files: () => ReadonlySet<string>,
+  onConfigChange: (file: string) => void,
+): void {
+  const outside = [...files()].filter((file) => {
+    const relative = path.relative(root, file);
+    return relative.startsWith("..") || path.isAbsolute(relative);
+  });
+  if (outside.length > 0) server.watcher.add(outside);
+  for (const event of ["add", "change", "unlink"] as const) {
+    server.watcher.on(event, (file: string) => {
+      const resolved = path.resolve(file);
+      if (!files().has(resolved)) return;
+      onConfigChange(path.relative(root, resolved).split(path.sep).join("/"));
+    });
+  }
+}
+
+/** Reports .env and other restart file edits from every server Vite creates, a restarted one too. */
 function farmEnvFileEditsPlugin(
   root: string,
   mode: string,
   onConfigChange: (file: string) => void,
+  restartFiles?: () => ReadonlySet<string>,
 ): import("vite").Plugin {
   return {
     name: "farm:env-file-edits",
     configureServer(server) {
       reportFarmEnvFileEdits(server, root, mode, onConfigChange);
+      if (restartFiles) reportFarmRestartFileEdits(server, root, restartFiles, onConfigChange);
     },
   };
 }

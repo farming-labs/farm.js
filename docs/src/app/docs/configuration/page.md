@@ -77,7 +77,10 @@ development server on the same port, or on the port an edited `vite.server.port`
 config fails to load, the running server keeps the previous config and logs the error, and
 the next save tries again. An edit to the app root's `.env`, `.env.local`, `.env.development`,
 or `.env.development.local` restarts the server too, so the config, its `env` parsers, and server
-code see the new values; a variable set in the shell still wins over the file. Apps with
+code see the new values; a variable set in the shell still wins over the file. So does an edit to a
+local module a config file imports, such as `./src/lib/integrations.ts`, since the config keeps the
+values it read, and creating, editing, or deleting `instrumentation.ts` or a module it imports, so
+`register` runs again. Apps with
 `serverComponents` restart the same way. With `farm dev --desktop` and `farm dev --mobile`, the
 server restarts behind the open window or app, which keeps its URL; with `--mobile`, Metro keeps
 serving native screens. A change to the `desktop` block, such as the window or name, closes the

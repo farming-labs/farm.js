@@ -394,6 +394,17 @@ async function tryTransformSimpleFarmConfig(
 
 let fastConfigLoadSeq = 0;
 
+// The project files each config file's last load read, by the config file's absolute path.
+const farmConfigFileDependencies = new Map<string, readonly string[]>();
+
+/**
+ * The project files the last load of `configFile` read: the file and the local modules it
+ * imports. `farm dev` restarts when one of them changes. Empty before the first load.
+ */
+export function getFarmConfigFileDependencies(configFile: string): readonly string[] {
+  return farmConfigFileDependencies.get(path.resolve(configFile)) ?? [];
+}
+
 export async function loadFarmConfigFile<TConfig = Record<string, any>>(
   configPath: string,
   options: { root: string; cacheRoot?: string },
@@ -409,6 +420,7 @@ export async function loadFarmConfigFile<TConfig = Record<string, any>>(
     // Bust Node's ESM module cache across .env or config reloads, matching ?t=... on temp files.
     const taggedCode = `${fastCode}\n// ${++fastConfigLoadSeq}`;
     moduleUrl = `data:text/javascript;base64,${Buffer.from(taggedCode, "utf8").toString("base64")}`;
+    farmConfigFileDependencies.set(resolvedEntry, [resolvedEntry]);
   } else {
     const configCacheDir = path.join(cacheRoot, ".farm", ".config-loader");
     await mkdir(configCacheDir, { recursive: true });
@@ -417,13 +429,17 @@ export async function loadFarmConfigFile<TConfig = Record<string, any>>(
       `farm-config-${Date.now()}-${Math.random().toString(36).slice(2)}.mjs`,
     );
     const { bundleNodeModule } = await import("./build/node-module-bundle");
-    await bundleNodeModule({
-      root: path.resolve(options.root),
-      entry: resolvedEntry,
-      outfile: modulePath,
-      target: `node${process.versions.node.split(".")[0]}`,
-      plugins: [createFarmConfigResolutionPlugin({ transform })],
-    });
+    // Recorded before the import runs, so a fix to an imported module that throws applies too.
+    farmConfigFileDependencies.set(
+      resolvedEntry,
+      await bundleNodeModule({
+        root: path.resolve(options.root),
+        entry: resolvedEntry,
+        outfile: modulePath,
+        target: `node${process.versions.node.split(".")[0]}`,
+        plugins: [createFarmConfigResolutionPlugin({ transform })],
+      }),
+    );
     moduleUrl = `${pathToFileURL(modulePath).href}?t=${Date.now()}`;
   }
 

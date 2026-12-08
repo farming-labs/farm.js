@@ -35,13 +35,24 @@ export async function loadFarmInstrumentation(
   filePath: string | null,
   root: string,
 ): Promise<FarmInstrumentationModule | null> {
+  return (await importFarmInstrumentation(filePath, root))?.module ?? null;
+}
+
+/**
+ * @internal The instrumentation module, and the project files its bundle read: the file and
+ * the local modules it imports. `farm dev` restarts when one of them changes.
+ */
+export async function importFarmInstrumentation(
+  filePath: string | null,
+  root: string,
+): Promise<{ module: FarmInstrumentationModule; files: string[] } | null> {
   if (!filePath) return null;
 
   const outputDirectory = path.join(root, ".farm", ".instrumentation-loader");
   const outputFile = path.join(outputDirectory, "instrumentation.mjs");
   await fs.promises.mkdir(outputDirectory, { recursive: true });
   const { bundleNodeModule } = await import("./build/node-module-bundle");
-  await bundleNodeModule({
+  const files = await bundleNodeModule({
     root,
     entry: filePath,
     outfile: outputFile,
@@ -51,5 +62,5 @@ export async function loadFarmInstrumentation(
 
   const url = pathToFileURL(outputFile);
   url.searchParams.set("t", String(Date.now()));
-  return (await import(url.href)) as FarmInstrumentationModule;
+  return { module: (await import(url.href)) as FarmInstrumentationModule, files };
 }
