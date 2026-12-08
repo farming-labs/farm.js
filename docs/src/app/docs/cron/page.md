@@ -454,7 +454,8 @@ Farm.js's local `--cron` runner prevents overlap inside one development process.
 
 The older `defineCron()` workflow-module API remains available for compatibility. Its HTTP trigger
 parses `application/json` and `application/*+json` bodies as JSON, wraps other non-empty bodies as
-`{ text }`, and rejects malformed JSON consistently in development and production. New applications
+`{ text }`, and rejects malformed JSON consistently in development and production. `farm dev` lists
+a workflow module added, edited, or removed while it runs without a restart. New applications
 should use `cron` config plus an ordinary API route so local, deployment, security, and testing
 behavior share one model. Its generated production route also fails closed when no workflow secret
 is configured or available; legacy applications that intentionally expose the route may set
