@@ -412,7 +412,7 @@ For built-in Nitro presets, the generated output follows Nitro's provider shape.
 
 A `bun` build writes the same gzip and brotli copies of its static files as a `node` build, and the Bun server picks one from the browser's `Accept-Encoding`.
 
-A `deno-server` build starts with `deno run --allow-read --allow-net --allow-env .output/server/index.mjs`. It imports Node's built-in modules as `node:zlib` rather than `zlib`, and so do `deno-deploy` and `netlify-edge` builds, because Deno before 2.9 refuses a bare `"zlib"`. Built with `deno-server`, `examples/deployment-presets` served its pages and API route on Deno 2.4.0, 2.8.3, and 2.9.8. On Deno 2.3, the API route answers, but pages fail: React's server renderer calls `setImmediate`, which Deno defines from 2.4.
+A `deno-server` build starts with `deno run --allow-read --allow-net --allow-env .output/server/index.mjs`. It imports Node's built-in modules as `node:zlib` rather than `zlib`, and so do `deno-deploy` and `netlify-edge` builds, because Deno before 2.9 refuses a bare `"zlib"`. Built with `deno-server`, `examples/deployment-presets` served its pages and API route on Deno 2.4.0, 2.8.3, and 2.9.8. On Deno 2.3, the API route answers, but pages fail: they use the Node globals `setImmediate` and `Buffer`, which Deno defines from 2.4. A `deno-deploy` build imports both from `node:timers` and `node:buffer` instead, and served the same pages on Deno 2.3.2, 2.4.0, and 2.9.8.
 
 ### Nitro version compatibility
 
