@@ -136,6 +136,67 @@ async function readResponseText(
   }
 }
 
+function resolveMaxResponseBytes(options: McpRequestOptions): number {
+  const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MCP_MAX_RESPONSE_BYTES;
+  if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes <= 0) {
+    throw new FarmMcpError(
+      "MCP_INVALID_OPTION",
+      `\`maxResponseBytes\` must be a positive whole number of bytes, but received ${String(maxResponseBytes)}.`,
+    );
+  }
+  return maxResponseBytes;
+}
+
+/**
+ * GET a discovery document or skill file under the same `timeoutMs` and `maxResponseBytes`
+ * limits as an MCP request, so a server that stalls or floods it cannot hang the command or
+ * exhaust memory. The body of a non-2xx response is not read.
+ */
+async function fetchBoundedText(
+  url: string,
+  options: McpRequestOptions,
+  init: RequestInit = {},
+): Promise<{ response: Response; text: string }> {
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const maxResponseBytes = resolveMaxResponseBytes(options);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_MCP_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  timer.unref?.();
+
+  try {
+    const response = await fetchImpl(url, { ...init, signal: controller.signal });
+    if (!response.ok) {
+      response.body?.cancel().catch(() => {});
+      return { response, text: "" };
+    }
+    const text = await readResponseText(
+      response,
+      maxResponseBytes,
+      () =>
+        new FarmMcpError(
+          "MCP_RESPONSE_TOO_LARGE",
+          `Response from ${url} exceeded the limit of ${maxResponseBytes} bytes and was discarded.`,
+        ),
+    );
+    return { response, text };
+  } catch (error) {
+    if (timedOut) {
+      throw new FarmMcpError(
+        "MCP_TIMEOUT",
+        `GET ${url} did not complete within ${timeoutMs}ms. Check that the server is responding, then retry.`,
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function sendMcpCancellation(
   fetchImpl: typeof fetch,
   endpoint: string,
@@ -178,13 +239,7 @@ export async function sendMcpJsonRpc<T = unknown>(
   if (token) headers.authorization = `Bearer ${token}`;
   if (options.sessionId) headers["mcp-session-id"] = options.sessionId;
 
-  const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MCP_MAX_RESPONSE_BYTES;
-  if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes <= 0) {
-    throw new FarmMcpError(
-      "MCP_INVALID_OPTION",
-      `\`maxResponseBytes\` must be a positive whole number of bytes, but received ${String(maxResponseBytes)}.`,
-    );
-  }
+  const maxResponseBytes = resolveMaxResponseBytes(options);
 
   const id = rpcIdCounter++;
   const controller = new AbortController();
@@ -337,16 +392,22 @@ async function fetchJsonSafe<T>(
   url: string,
   options: McpRequestOptions,
 ): Promise<{ data: T; headers: Headers } | null> {
-  const fetchImpl = options.fetch ?? globalThis.fetch;
+  let fetched: { response: Response; text: string };
   try {
-    const response = await fetchImpl(url, {
+    fetched = await fetchBoundedText(url, options, {
       headers: {
         accept: "application/json, application/ai-catalog+json, application/mcp-server-card+json",
       },
     });
-    if (!response.ok) return null;
-    const data = (await response.json()) as T;
-    return { data, headers: response.headers };
+  } catch (error) {
+    // A missing or unreachable document only means discovery tries the next place. One that
+    // stalls or is too large fails the command with its URL instead of hanging it.
+    if (error instanceof FarmMcpError) throw error;
+    return null;
+  }
+  if (!fetched.response.ok) return null;
+  try {
+    return { data: JSON.parse(fetched.text) as T, headers: fetched.response.headers };
   } catch {
     return null;
   }
@@ -740,15 +801,13 @@ export async function readMcpResourceLive(
   let cacheTtlMs: number | undefined;
 
   if (options.httpFallbackUrl) {
-    const fetchImpl = options.fetch ?? globalThis.fetch;
-    const response = await fetchImpl(options.httpFallbackUrl);
+    const { response, text } = await fetchBoundedText(options.httpFallbackUrl, options);
     if (!response.ok) {
       throw new FarmMcpError(
         "MCP_HTTP_ERROR",
         `Failed to fetch skill from ${options.httpFallbackUrl} (HTTP ${response.status}).`,
       );
     }
-    const text = await response.text();
     const headerDigest = response.headers.get("x-skill-digest") ?? undefined;
     contents = [
       {
