@@ -8239,7 +8239,8 @@ function farmOwnedResponse(body, init) {
 
 // node-server registers srvx's FastResponse here (RFC 0002). A buffered page
 // built with it keeps its HTML as a string until something reads the body, and
-// srvx writes that string in one call; other runtimes keep the Web Response.
+// srvx writes that string in one call, as it does the bytes of a compressed
+// answer built with it. Other runtimes keep the Web Response.
 let FarmNodePageResponse;
 function useFarmNodePageResponse(ResponseClass) {
   FarmNodePageResponse = ResponseClass;
@@ -15428,7 +15429,7 @@ async function handleFarmFetch(request, context) {${
         );
         // A Nitro cache rule stores the response and strips its Content-Encoding, so a
         // response it caches is sent as it is, with no Vary on an encoding it never saw.
-        return ${hasCompressionRuntime && !hasPluginRuntime ? "context?.routeRuleCache ? response : compressFarmResponse(request, response, getFarmOwnedBufferedHtml(response), farmLazyBufferedHtml.has(response), farmResponseShells.get(response))" : "response"};
+        return ${hasCompressionRuntime && !hasPluginRuntime ? "context?.routeRuleCache ? response : compressFarmResponse(request, response, getFarmOwnedBufferedHtml(response), farmLazyBufferedHtml.has(response), farmResponseShells.get(response), FarmNodePageResponse)" : "response"};
       }),
     {
       request,

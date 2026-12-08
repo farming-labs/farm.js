@@ -184,40 +184,26 @@ function getEncodedShell(shell: StoredShell, encoding: SupportedEncoding): Promi
   }));
 }
 
-// The caller proved the body is exactly this complete string (Farm built it and
-// nothing replaced the stream since), so there is nothing to flush early.
-// Compressing it in one call skips the web/Node stream bridge and per-chunk
-// flushes, which cost more than the compression itself for typical pages.
-function compressBufferedResponse(
+// The caller proved the body is exactly this complete string or byte array, so
+// there is nothing to flush early. Compressing it in one call skips the web/Node
+// stream bridge and per-chunk flushes, which cost more than the compression
+// itself for typical pages.
+async function compressBufferedResponse(
   response: Response,
   text: string | Uint8Array,
   encoding: SupportedEncoding,
-  lazyBody: boolean,
+  ResponseClass: typeof Response,
   shell?: StoredShell,
-): Response {
+): Promise<Response> {
   const headers = compressedHeaders(response, encoding);
-  if (!lazyBody) response.body?.cancel().catch(() => {});
   const reuse = shell && shell.html === text;
-  const bytes = reuse ? getEncodedShell(shell, encoding) : encodeText(text, encoding);
-  let cancelled = false;
-  const body = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const output = await bytes;
-      if (cancelled) return;
-      // A response reader can mutate its chunk. Keep the cached bytes private.
-      controller.enqueue(
-        reuse
-          ? new Uint8Array(output)
-          : new Uint8Array(output.buffer, output.byteOffset, output.byteLength),
-      );
-      controller.close();
-    },
-    cancel() {
-      cancelled = true;
-    },
-  });
-
-  return new Response(body, {
+  const output = await (reuse ? getEncodedShell(shell, encoding) : encodeText(text, encoding));
+  // A response reader can mutate its chunk. Keep the cached bytes private.
+  // zlib allocates its output in a plain ArrayBuffer.
+  const body = reuse
+    ? new Uint8Array(output)
+    : new Uint8Array(output.buffer as ArrayBuffer, output.byteOffset, output.byteLength);
+  return new ResponseClass(body, {
     status: response.status,
     statusText: response.statusText,
     headers,
@@ -301,17 +287,18 @@ function resumeBody(settled: Extract<SettledBody, { complete: false }>): Readabl
 async function compressUnbufferedResponse(
   response: Response,
   encoding: SupportedEncoding,
+  ResponseClass: typeof Response,
 ): Promise<Response> {
   const settled = await readSettledBody(response.body!);
   if (!settled.complete) return compressResponse(response, encoding, resumeBody(settled));
   if (settled.bytes.byteLength >= MIN_COMPRESSED_BYTES) {
-    return compressBufferedResponse(response, settled.bytes, encoding, true);
+    return compressBufferedResponse(response, settled.bytes, encoding, ResponseClass);
   }
 
   const headers = new Headers(response.headers);
   headers.set("content-length", String(settled.bytes.byteLength));
   appendVary(headers, "Accept-Encoding");
-  return new Response(settled.bytes, {
+  return new ResponseClass(settled.bytes, {
     status: response.status,
     statusText: response.statusText,
     headers,
@@ -361,7 +348,10 @@ function varyIdentityResponse(response: Response): Response {
  * `lazyBody` says the response has not created its Web body yet (a Node
  * FastResponse page), so there is no stream to cancel. Any other body is read
  * for as long as it is already complete: under 1 KB it is sent as it is, and a
- * larger complete body is compressed in one call.
+ * larger complete body is compressed in one call. Either way the answer holds
+ * the bytes and is built with `ResponseClass`: node-server passes srvx's
+ * FastResponse, which writes them in one call with their Content-Length instead
+ * of reading them back from a Web stream.
  */
 export function compressFarmResponse(
   request: Request,
@@ -369,19 +359,24 @@ export function compressFarmResponse(
   bufferedText?: string,
   lazyBody = false,
   shell?: StoredShell,
+  ResponseClass: typeof Response = Response,
 ): Response | Promise<Response> {
   if (!isCompressionEligible(request, response, bufferedText)) return response;
   if (request.method === "HEAD") return varyIdentityResponse(response);
 
   const encoding = selectEncoding(request.headers.get("accept-encoding") ?? "");
   if (!encoding) return varyIdentityResponse(response);
-  if (bufferedText !== undefined) {
-    return bufferedText.length < MIN_COMPRESSED_BYTES &&
-      Buffer.byteLength(bufferedText) < MIN_COMPRESSED_BYTES
-      ? varyIdentityResponse(response)
-      : compressBufferedResponse(response, bufferedText, encoding, lazyBody, shell);
+  if (bufferedText === undefined) {
+    return compressUnbufferedResponse(response, encoding, ResponseClass);
   }
-  return compressUnbufferedResponse(response, encoding);
+  if (
+    bufferedText.length < MIN_COMPRESSED_BYTES &&
+    Buffer.byteLength(bufferedText) < MIN_COMPRESSED_BYTES
+  ) {
+    return varyIdentityResponse(response);
+  }
+  if (!lazyBody) response.body?.cancel().catch(() => {});
+  return compressBufferedResponse(response, bufferedText, encoding, ResponseClass, shell);
 }
 
 export function createCompressionPlugin({

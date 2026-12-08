@@ -487,7 +487,7 @@ describe("compression plugin", () => {
         etag: '"doc"',
         vary: "Accept",
       });
-      const response = compressFarmResponse(
+      const response = await compressFarmResponse(
         new Request("https://farm.test/", { headers: { "accept-encoding": encoding } }),
         original,
         text,
@@ -504,7 +504,7 @@ describe("compression plugin", () => {
     });
 
     it("keeps identity and HEAD responses untouched by the buffered path", async () => {
-      const identity = compressFarmResponse(
+      const identity = await compressFarmResponse(
         new Request("https://farm.test/", { headers: { "accept-encoding": "identity" } }),
         new Response(text, { headers: { "content-type": "text/html" } }),
         text,
@@ -512,7 +512,7 @@ describe("compression plugin", () => {
       expect(identity.headers.has("content-encoding")).toBe(false);
       expect(await identity.text()).toBe(text);
 
-      const head = compressFarmResponse(
+      const head = await compressFarmResponse(
         new Request("https://farm.test/", { method: "HEAD", headers: { "accept-encoding": "br" } }),
         new Response(null, { headers: { "content-type": "text/html" } }),
         text,
@@ -528,7 +528,7 @@ describe("compression plugin", () => {
           throw new Error("body read");
         },
       });
-      const response = compressFarmResponse(
+      const response = await compressFarmResponse(
         new Request("https://farm.test/", { headers: { "accept-encoding": "gzip" } }),
         lazy,
         text,
@@ -539,16 +539,48 @@ describe("compression plugin", () => {
       expect(gunzipSync(Buffer.from(await response.arrayBuffer())).toString()).toBe(text);
     });
 
-    it("tolerates a consumer cancelling the compressed body before it is ready", async () => {
-      const response = compressFarmResponse(
-        new Request("https://farm.test/", { headers: { "accept-encoding": "br" } }),
+    it("answers a complete body with the Response class it is given", async () => {
+      const built: unknown[] = [];
+      class OneWriteResponse extends Response {
+        constructor(body?: BodyInit | null, init?: ResponseInit) {
+          super(body, init);
+          built.push(body);
+        }
+      }
+      const request = new Request("https://farm.test/", { headers: { "accept-encoding": "br" } });
+      const page = await compressFarmResponse(
+        request,
         unreadable({ "content-type": "text/html" }),
         text,
+        false,
+        undefined,
+        OneWriteResponse,
       );
-      await response.body!.cancel("client went away");
-      // Let the pending compression callback run against the cancelled stream.
-      await new Promise((resolve) => setImmediate(resolve));
-      expect(response.bodyUsed).toBe(true);
+      const small = await compressFarmResponse(
+        request,
+        Response.json({ ok: true }),
+        undefined,
+        false,
+        undefined,
+        OneWriteResponse,
+      );
+      const large = await compressFarmResponse(
+        request,
+        new Response(text, { headers: { "content-type": "text/plain" } }),
+        undefined,
+        false,
+        undefined,
+        OneWriteResponse,
+      );
+
+      expect([page, small, large].every((response) => response instanceof OneWriteResponse)).toBe(
+        true,
+      );
+      // Each holds its complete bytes, which a one-write Response sends as they are.
+      expect(built.every((body) => ArrayBuffer.isView(body))).toBe(true);
+      expect(brotliDecompressSync(Buffer.from(await page.arrayBuffer())).toString()).toBe(text);
+      expect(await small.json()).toEqual({ ok: true });
+      expect(brotliDecompressSync(Buffer.from(await large.arrayBuffer())).toString()).toBe(text);
     });
   });
 });
