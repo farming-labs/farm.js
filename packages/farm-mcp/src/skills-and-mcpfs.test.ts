@@ -180,10 +180,14 @@ describe("@farm.js/mcp skills, cache hints, ETag, and full tool source compatibi
       }),
     ]);
 
-    // Public static skills are also served at /.well-known/agent-skills/index.json
-    expect(plugin.runtime?.before).toBeDefined();
-    const indexRes = (await plugin.runtime!.before!({
+    // Public static skills are also served at /.well-known/agent-skills/index.json, after app
+    // middleware: only a request the app answered with a 404 gets the mirror.
+    expect(plugin.runtime?.before).toBeUndefined();
+    const after = plugin.runtime!.after!;
+    const unhandled = () => new Response("Not Found", { status: 404 });
+    const indexRes = (await after({
       request: new Request("https://ops.test/.well-known/agent-skills/index.json"),
+      response: unhandled(),
     } as any)) as Response;
     expect(indexRes.status).toBe(200);
     expect(await indexRes.json()).toMatchObject({
@@ -198,12 +202,42 @@ describe("@farm.js/mcp skills, cache hints, ETag, and full tool source compatibi
       ],
     });
 
-    const mdRes = (await plugin.runtime!.before!({
+    const mdRes = (await after({
       request: new Request("https://ops.test/.well-known/agent-skills/triage/SKILL.md"),
+      response: unhandled(),
     } as any)) as Response;
     expect(mdRes.status).toBe(200);
     expect(mdRes.headers.get("x-skill-digest")).toBe(expectedDigest);
     expect(await mdRes.text()).toBe(skillBody);
+
+    // Middleware that refused the request keeps its answer.
+    const refused = new Response("Unauthorized", { status: 401 });
+    expect(
+      await after({
+        request: new Request("https://ops.test/.well-known/agent-skills/triage/SKILL.md"),
+        response: refused,
+      } as any),
+    ).toBeUndefined();
+
+    // A guard that let this visitor through marked the response private; the mirror keeps it
+    // out of shared caches.
+    const guardedRes = (await after({
+      request: new Request("https://ops.test/.well-known/agent-skills/triage/SKILL.md"),
+      response: new Response("Not Found", {
+        status: 404,
+        headers: { "Cache-Control": "private, no-store" },
+      }),
+    } as any)) as Response;
+    expect(guardedRes.status).toBe(200);
+    expect(guardedRes.headers.get("cache-control")).toBe("private, no-store");
+
+    // Other 404s pass through.
+    expect(
+      await after({
+        request: new Request("https://ops.test/missing"),
+        response: unhandled(),
+      } as any),
+    ).toBeUndefined();
   });
 
   it("enforces SHA-256 digest integrity and authorization.skills allowlisting", async () => {
