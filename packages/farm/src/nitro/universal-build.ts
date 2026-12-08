@@ -1400,6 +1400,37 @@ export function nameCodeSplittingGroups(bundlerConfig: unknown): void {
   }
 }
 
+/** Nitro presets whose server runs on Deno. `deno` is Nitro's alias for `deno-server`. */
+const DENO_PRESETS = new Set(["deno", "deno-server", "deno-deploy", "netlify-edge"]);
+
+/** @internal Exported for tests. */
+export function runsOnDeno(preset: string): boolean {
+  return DENO_PRESETS.has(preset);
+}
+
+const BARE_NODE_BUILTINS = new Set(
+  builtinModules.filter((name) => !name.startsWith("node:") && !name.startsWith("_")),
+);
+
+/**
+ * Write each external Node builtin as `node:<name>` in the server output. Deno before 2.9 refuses
+ * a bare builtin such as `"zlib"`. Nitro keeps every builtin external under the name it was
+ * imported by, and Farm.js's own packages import builtins bare because tsup strips `node:` from
+ * their published files.
+ */
+export function prefixNodeBuiltinImports(bundlerConfig: unknown): void {
+  const outputs = (bundlerConfig as { output?: unknown } | null)?.output;
+  for (const output of Array.isArray(outputs) ? outputs : [outputs]) {
+    if (!output || typeof output !== "object") continue;
+    const target = output as { paths?: Record<string, string> | ((id: string) => string) };
+    const configured = target.paths;
+    target.paths = (id) => {
+      const mapped = typeof configured === "function" ? configured(id) : (configured?.[id] ?? id);
+      return BARE_NODE_BUILTINS.has(mapped) ? `node:${mapped}` : mapped;
+    };
+  }
+}
+
 /**
  * Minify one emitted server chunk with Oxc. Mirrors the esbuild pass this
  * replaced: ES module scope, no legal comments, ASCII-only output, and
@@ -17548,6 +17579,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
   }
   nitroInstance.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
     nameCodeSplittingGroups(rollupConfig);
+    if (runsOnDeno(preset)) prefixNodeBuiltinImports(rollupConfig);
   });
   if (serverChunkMinifier || useRolldownBuilder) {
     // Register after Nitro and user hooks are prepared so the minifier is the
