@@ -52,7 +52,6 @@ const ENV_PROJECT_FILES = [
 ];
 
 const ENV_NODE_MODULES_SENTINELS = [
-  "node_modules",
   path.join("node_modules", ".modules.yaml"),
   path.join("node_modules", ".package-lock.json"),
   path.join("node_modules", ".pnpm", "lock.yaml"),
@@ -87,6 +86,28 @@ function stampAnyPath(target: string): string {
 }
 
 /**
+ * The packages a `node_modules` directory holds, by name, and which of them are links. The
+ * directory's own modification time is not a fingerprint: the first dev server run creates Vite's
+ * `node_modules/.vite`, which would discard everything that run persisted. A package name never
+ * starts with a dot, so tool caches (`.vite`, `.cache`) are left out; installs that keep the names
+ * rewrite the lockfiles and package manager sentinels hashed beside this.
+ */
+function stampInstalledPackages(dir: string): string {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return "missing";
+  }
+  const names: string[] = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue;
+    names.push(entry.isSymbolicLink() ? `${entry.name}@` : entry.name);
+  }
+  return names.sort().join(",");
+}
+
+/**
  * Compute a fast fingerprint covering project config, resolver settings, lockfiles, and
  * `node_modules` sentinels up to the workspace root so any dependency or config change
  * invalidates persisted route hydration plans.
@@ -117,6 +138,8 @@ export function computeRouteHydrationPlanEnvHash(projectRoot: string, contextKey
       const full = path.join(rootDir, rel);
       hash.update(`${full}=${stampAnyPath(full)}\n`);
     }
+    const modules = path.join(rootDir, "node_modules");
+    hash.update(`${modules}=${stampInstalledPackages(modules)}\n`);
     for (const rel of ENV_NODE_MODULES_SENTINELS) {
       const full = path.join(rootDir, rel);
       hash.update(`${full}=${stampAnyPath(full)}\n`);

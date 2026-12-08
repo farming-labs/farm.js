@@ -1,5 +1,6 @@
 // @vitest-environment node
 
+import nodeFs from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -239,6 +240,33 @@ describe("RouteHydrationPlanDiskCache", () => {
       await fs.rm(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it("keeps the envHash when a tool cache appears in node_modules, not when a package does", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-hydration-plan-env-"));
+    try {
+      await fs.writeFile(path.join(tmpRoot, "package.json"), '{"name":"demo"}\n', "utf8");
+      const modules = path.join(tmpRoot, "node_modules");
+      await fs.mkdir(path.join(modules, "react"), { recursive: true });
+      const envHash = computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1");
+
+      // The first dev server run creates Vite's dependency cache after the caches were loaded.
+      await fs.mkdir(path.join(modules, ".vite", "deps"), { recursive: true });
+      expect(computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1")).toBe(envHash);
+
+      await fs.mkdir(path.join(modules, "lucide-react"));
+      const installed = computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1");
+      expect(installed).not.toBe(envHash);
+
+      // `npm link lucide-react`: the package directory becomes a link to a local checkout.
+      const checkout = path.join(tmpRoot, "lucide-checkout");
+      await fs.mkdir(checkout);
+      await fs.rm(path.join(modules, "lucide-react"), { recursive: true });
+      await fs.symlink(checkout, path.join(modules, "lucide-react"), "junction");
+      expect(computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1")).not.toBe(installed);
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("client-only node_modules scan disk cache", () => {
@@ -286,6 +314,83 @@ describe("client-only node_modules scan disk cache", () => {
     } finally {
       invalidateFarmClientOnlyScan();
       await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("persists the scan of a package that workspace code imports", async () => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "farm-client-only-workspace-")),
+    );
+    const write = async (file: string, text: string) => {
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, text, "utf8");
+    };
+    const freshScanner = async () => {
+      vi.resetModules();
+      return await import("../islands-react-server-exports");
+    };
+    try {
+      // A pnpm workspace links `@fixture/ui` to its source, a UI library built on an icon package.
+      const ui = path.join(root, "packages", "ui");
+      await write(
+        path.join(ui, "package.json"),
+        '{"name":"@fixture/ui","exports":{"./callout":"./callout.js"}}',
+      );
+      await write(
+        path.join(ui, "callout.js"),
+        'import { Info } from "icons";\nexport const Callout = Info;\n',
+      );
+      const icons = path.join(root, "node_modules", "icons");
+      await write(path.join(icons, "package.json"), '{"name":"icons","main":"index.js"}');
+      await write(path.join(icons, "index.js"), 'export { Info } from "./info.js";\n');
+      await write(path.join(icons, "info.js"), "export const Info = 1;\n");
+      await fs.mkdir(path.join(root, "node_modules", "@fixture"), { recursive: true });
+      await fs.symlink(ui, path.join(root, "node_modules", "@fixture", "ui"), "junction");
+      const page = path.join(root, "src", "page.tsx");
+      const code =
+        'import { Callout } from "@fixture/ui/callout";\nexport default () => Callout;\n';
+      await write(page, code);
+      const cacheFile = path.join(root, ".farm", "cache", "client-only-scan.json");
+
+      let scanner = await freshScanner();
+      scanner.useFarmClientOnlyScanCacheFile(cacheFile, false, root);
+      expect(scanner.findFarmClientOnlyImport(code, page)).toBeNull();
+      scanner.persistFarmClientOnlyScanCacheSync();
+      const saved = JSON.parse(await fs.readFile(cacheFile, "utf8")) as {
+        entries: Record<string, unknown>;
+      };
+      expect(Object.keys(saved.entries)).toEqual([path.join(icons, "index.js")]);
+
+      // The next dev server restores the icon package instead of reading its modules again
+      // (resolving `icons` still reads its manifest).
+      scanner = await freshScanner();
+      scanner.useFarmClientOnlyScanCacheFile(cacheFile, false, root);
+      const read = vi.spyOn(nodeFs, "readFileSync");
+      try {
+        expect(scanner.findFarmClientOnlyImport(code, page)).toBeNull();
+        const moduleReads = read.mock.calls
+          .map(([file]) => String(file))
+          .filter((file) => file.startsWith(icons + path.sep) && file.endsWith(".js"));
+        expect(moduleReads).toEqual([]);
+      } finally {
+        read.mockRestore();
+      }
+
+      // An edit inside the package still reaches the workspace import.
+      await write(path.join(icons, "info.js"), 'import "client-only";\nexport const Info = 1;\n');
+      scanner = await freshScanner();
+      scanner.useFarmClientOnlyScanCacheFile(cacheFile, false, root);
+      expect(scanner.findFarmClientOnlyImport(code, page)).toEqual({
+        specifier: "@fixture/ui/callout",
+        chain: [
+          path.join(ui, "callout.js"),
+          path.join(icons, "index.js"),
+          path.join(icons, "info.js"),
+        ],
+      });
+    } finally {
+      vi.resetModules();
+      await fs.rm(root, { recursive: true, force: true });
     }
   });
 });
