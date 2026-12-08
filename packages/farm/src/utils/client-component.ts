@@ -2556,6 +2556,11 @@ function scanPackageBarrelExports(content: string): PackageBarrelExports {
   const tokens = tokenizeModuleSource(content);
   const named = new Map<string, PackageBarrelTarget[]>();
   const stars = new Set<string>();
+  // `import * as icons from "./icons"; export { icons };` re-exports what `export * as icons from
+  // "./icons"` does (lucide-react's entry): the bindings imports declare, by local name (null for a
+  // module the narrowed inspection skips, such as `node:fs`), and the names export lists give them.
+  const imported = new Map<string, PackageBarrelTarget | null>();
+  const localExports: Array<[local: string, exported: string]> = [];
   let index = 0;
 
   while (index < tokens.length && tokens[index].kind === "string") {
@@ -2568,7 +2573,11 @@ function scanPackageBarrelExports(content: string): PackageBarrelExports {
       index++;
       continue;
     }
-    if (tokens[index].kind !== "identifier" || tokens[index].value !== "export") {
+    const keyword = tokens[index];
+    if (
+      keyword.kind !== "identifier" ||
+      (keyword.value !== "export" && keyword.value !== "import")
+    ) {
       return { pure: false };
     }
     let statementEnd = index + 1;
@@ -2598,7 +2607,18 @@ function scanPackageBarrelExports(content: string): PackageBarrelExports {
       }
       statementEnd++;
     }
-    if (fromIndex === -1) return { pure: false };
+    if (fromIndex === -1) {
+      // `export { icons };` names bindings of this module, which only its imports may declare. A
+      // side-effect import (`import "./setup"`) runs code for every export, so it is not a barrel.
+      const entries =
+        keyword.value === "export"
+          ? readBarrelSpecifierList(tokens.slice(index + 1, statementEnd))
+          : null;
+      if (!entries) return { pure: false };
+      localExports.push(...entries);
+      index = statementEnd;
+      continue;
+    }
 
     const targetSpecifier = tokens[fromIndex + 1].value;
     const clause = tokens.slice(index + 1, fromIndex);
@@ -2607,6 +2627,14 @@ function scanPackageBarrelExports(content: string): PackageBarrelExports {
     if (clause.length === 0) return { pure: false };
     if (clause[0]?.value === "type") {
       // Pure type re-export: contributes no runtime client boundary.
+      continue;
+    }
+    if (keyword.value === "import") {
+      const target =
+        !targetSpecifier || targetSpecifier.startsWith("node:") || targetSpecifier.includes("?")
+          ? null
+          : targetSpecifier;
+      if (!readBarrelImportBindings(clause, target, imported)) return { pure: false };
       continue;
     }
     if (clause[0]?.value === "*") {
@@ -2634,38 +2662,92 @@ function scanPackageBarrelExports(content: string): PackageBarrelExports {
       }
       return { pure: false };
     }
-    if (clause[0]?.value !== "{" || clause[clause.length - 1]?.value !== "}") {
-      return { pure: false };
-    }
+    const entries = readBarrelSpecifierList(clause);
+    if (!entries) return { pure: false };
     if (!targetSpecifier || targetSpecifier.startsWith("node:") || targetSpecifier.includes("?")) {
       continue;
     }
-
-    let entryStart = 1;
-    const closing = clause.length - 1;
-    for (let cursor = 1; cursor <= closing; cursor++) {
-      if (cursor !== closing && clause[cursor]?.value !== ",") continue;
-      const entry = clause.slice(entryStart, cursor).filter((token) => token.value !== "type");
-      entryStart = cursor + 1;
-      if (entry.length === 0) continue;
-      const asIndex = entry.findIndex((token) => token.value === "as");
-      const sourceToken = entry[0];
-      const exportToken = asIndex === -1 ? entry[0] : entry[asIndex + 1];
-      if (
-        !sourceToken ||
-        !exportToken ||
-        (sourceToken.kind !== "identifier" && sourceToken.kind !== "string") ||
-        (exportToken.kind !== "identifier" && exportToken.kind !== "string")
-      ) {
-        return { pure: false };
-      }
-      const list = named.get(exportToken.value) ?? [];
-      list.push({ specifier: targetSpecifier, exportName: sourceToken.value });
-      named.set(exportToken.value, list);
+    for (const [source, exported] of entries) {
+      const list = named.get(exported) ?? [];
+      list.push({ specifier: targetSpecifier, exportName: source });
+      named.set(exported, list);
     }
   }
 
+  for (const [local, exported] of localExports) {
+    if (!imported.has(local)) return { pure: false };
+    const target = imported.get(local);
+    if (!target) continue;
+    const list = named.get(exported) ?? [];
+    list.push(target);
+    named.set(exported, list);
+  }
+
   return { pure: true, named, stars: Array.from(stars) };
+}
+
+/**
+ * The `[name, alias]` pairs of a braced specifier list (`{ a, b as c, type T }`), or null when the
+ * tokens are not one. In an export list the alias is the exported name; in an import list it is
+ * the local binding.
+ */
+function readBarrelSpecifierList(
+  clause: readonly ModuleSourceToken[],
+): Array<[name: string, alias: string]> | null {
+  if (clause[0]?.value !== "{" || clause[clause.length - 1]?.value !== "}") return null;
+  const entries: Array<[string, string]> = [];
+  let entryStart = 1;
+  const closing = clause.length - 1;
+  for (let cursor = 1; cursor <= closing; cursor++) {
+    if (cursor !== closing && clause[cursor]?.value !== ",") continue;
+    const entry = clause.slice(entryStart, cursor).filter((token) => token.value !== "type");
+    entryStart = cursor + 1;
+    if (entry.length === 0) continue;
+    const asIndex = entry.findIndex((token) => token.value === "as");
+    const sourceToken = entry[0];
+    const aliasToken = asIndex === -1 ? entry[0] : entry[asIndex + 1];
+    if (
+      !sourceToken ||
+      !aliasToken ||
+      (sourceToken.kind !== "identifier" && sourceToken.kind !== "string") ||
+      (aliasToken.kind !== "identifier" && aliasToken.kind !== "string")
+    ) {
+      return null;
+    }
+    entries.push([sourceToken.value, aliasToken.value]);
+  }
+  return entries;
+}
+
+/**
+ * Records the bindings an import clause declares (`D`, `* as ns`, `{ a as b }`, or a default with
+ * either), each as the export of `specifier` it binds. Returns false for any other clause.
+ */
+function readBarrelImportBindings(
+  clause: readonly ModuleSourceToken[],
+  specifier: string | null,
+  imported: Map<string, PackageBarrelTarget | null>,
+): boolean {
+  const bind = (local: string, exportName: string | null) =>
+    imported.set(local, specifier === null ? null : { specifier, exportName });
+  let rest = clause;
+  if (rest[0]?.kind === "identifier") {
+    bind(rest[0].value, "default");
+    if (rest.length === 1) return true;
+    if (rest[1]?.value !== ",") return false;
+    rest = rest.slice(2);
+  }
+  if (rest[0]?.value === "*") {
+    if (rest.length !== 3 || rest[1]?.value !== "as" || rest[2]?.kind !== "identifier") {
+      return false;
+    }
+    bind(rest[2].value, null);
+    return true;
+  }
+  const entries = readBarrelSpecifierList(rest);
+  if (!entries) return false;
+  for (const [source, local] of entries) bind(local, source);
+  return true;
 }
 
 function resolveNarrowedPackageTargets(
