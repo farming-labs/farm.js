@@ -11,7 +11,7 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@farm.js/core": "0.2.6",
+    "@farm.js/core": "0.2.7",
     "@farm.js/react": "0.2.0",
     "@farming-labs/docs": "0.2.164",
     "@farming-labs/farmjs": "0.2.164",
@@ -22,8 +22,8 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@farm.js/cli": "0.2.6",
-    "@farm.js/devtools": "0.2.6",
+    "@farm.js/cli": "0.2.7",
+    "@farm.js/devtools": "0.2.7",
     "@playwright/test": "^1.52.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/node": "22.20.1",
