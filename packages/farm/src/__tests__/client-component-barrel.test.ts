@@ -8,6 +8,7 @@ import {
   getClientModuleHydrationPlan,
   getFarmClientRenderingBindings,
 } from "../utils/client-component";
+import { runWithPackageClientBoundaryCacheFile } from "../utils/package-client-boundary-cache";
 
 const tempDirs: string[] = [];
 
@@ -285,5 +286,59 @@ describe("package barrel client boundary inspection", () => {
       'import { cn } from "ui";\nexport const klass = cn();\nexport * from "ui";\n',
     );
     expect(getClientModuleHydrationPlan(starred, root, "off").shouldHydrate).toBe(true);
+  });
+  it("follows a package that an entry imports and exports by name, as radix-ui's entry does", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-barrel-binding-"));
+    tempDirs.push(root);
+    const modules = path.join(root, "node_modules");
+    const writePackage = (name: string, entry: string) => {
+      fs.mkdirSync(path.join(modules, name), { recursive: true });
+      fs.writeFileSync(
+        path.join(modules, name, "package.json"),
+        JSON.stringify({ name, type: "module", main: "./index.mjs" }),
+      );
+      fs.writeFileSync(path.join(modules, name, "index.mjs"), entry);
+    };
+    writePackage("@kit/dialog", '"use client";\nexport function Root() { return "dialog"; }\n');
+    writePackage("@kit/label", 'export function Root() { return "label"; }\n');
+    writePackage(
+      "kit-ui",
+      [
+        'import * as Dialog from "@kit/dialog";',
+        'import * as Label from "@kit/label";',
+        "export { Dialog, Label };",
+      ].join("\n"),
+    );
+    const page = (name: string, code: string) => {
+      const file = path.join(root, "src", "app", name, "page.tsx");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, code);
+      return file;
+    };
+    const named = page(
+      "named",
+      'import { Dialog } from "kit-ui";\nexport default function Page() { return <Dialog.Root />; }\n',
+    );
+    const label = page(
+      "label",
+      'import { Label } from "kit-ui";\nexport default function Page() { return <Label.Root />; }\n',
+    );
+    const namespace = page(
+      "namespace",
+      'import * as Kit from "kit-ui";\nexport default function Page() { return <Kit.Dialog.Root />; }\n',
+    );
+    const plan = (file: string) => getClientModuleHydrationPlan(file, root, "off").shouldHydrate;
+
+    expect(plan(namespace)).toBe(true);
+    expect(plan(label)).toBe(false);
+    // The whole entry's result, cached by the namespace import, must not decide a named one.
+    const cacheFile = path.join(root, ".farm", "cache", "client-boundaries.json");
+    expect(
+      runWithPackageClientBoundaryCacheFile(cacheFile, () => [
+        plan(namespace),
+        plan(named),
+        plan(label),
+      ]),
+    ).toEqual([true, true, false]);
   });
 });

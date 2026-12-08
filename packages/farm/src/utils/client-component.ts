@@ -2520,9 +2520,24 @@ const NO_VISITED_FILES: ReadonlySet<string> = new Set();
 
 /** The packages `content` re-exports from: `export * from "pkg"`, `export { a } from "pkg"`. */
 function getBarePackageReexports(content: string | null): string[] {
-  return getImportSpecifiers(content, { reexportsOnly: true }).filter((specifier) =>
-    bareSpecifierPackage(specifier),
+  const specifiers = new Set(
+    getImportSpecifiers(content, { reexportsOnly: true }).filter((specifier) =>
+      bareSpecifierPackage(specifier),
+    ),
   );
+  // A binding imported from another package and exported by name is part of the entry's API too
+  // (`import * as Dialog from "@radix-ui/react-dialog"; export { Dialog };`, radix-ui's entry). A
+  // narrowed lookup follows it, so the whole entry must, or a cached whole-entry result would
+  // decide the narrowed lookups that reach it differently.
+  const barrel = getPackageBarrelExports(content);
+  if (barrel.pure) {
+    for (const targets of barrel.named.values()) {
+      for (const target of targets) {
+        if (bareSpecifierPackage(target.specifier)) specifiers.add(target.specifier);
+      }
+    }
+  }
+  return [...specifiers];
 }
 
 /**
