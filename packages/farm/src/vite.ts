@@ -1932,6 +1932,16 @@ function isFarmModuleAstNode(value: unknown): value is FarmModuleAstNode {
   );
 }
 
+// The names Vite looks for in the root when no `configFile` is given, in its order.
+const VITE_CONFIG_FILENAMES = new Set([
+  "vite.config.js",
+  "vite.config.mjs",
+  "vite.config.ts",
+  "vite.config.cjs",
+  "vite.config.mts",
+  "vite.config.cts",
+]);
+
 function isFarmConfigFile(file: string, root: string): boolean {
   const normalized = file.replace(/\\/g, "/");
   const rootSlug = root.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -2700,6 +2710,23 @@ export function farmPlugin(
               return;
             }
             logger.warn(`${displayPath} changed. Restart the dev server to apply the change.`);
+          }
+          // Vite restarts for an edit to the vite.config it loaded. An app that started without one
+          // gives it nothing to watch, so restart the same way when one is saved in the root.
+          if (
+            ev !== "unlink" &&
+            !server.config.configFile &&
+            server.config.inlineConfig.configFile !== false &&
+            VITE_CONFIG_FILENAMES.has(path.basename(file)) &&
+            path.resolve(path.dirname(file)) === path.resolve(server.config.root)
+          ) {
+            logger.info(`${path.basename(file)} changed. Restarting the dev server...`);
+            server.restart().catch((error: unknown) => {
+              logger.error(
+                `The dev server did not restart for ${path.basename(file)}: ${error instanceof Error ? error.message : String(error)}`,
+              );
+            });
+            return;
           }
           const programmaticRouteChanged =
             isProgrammaticRouteFile(file) ||
