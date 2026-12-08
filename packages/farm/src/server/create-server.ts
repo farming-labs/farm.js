@@ -22,6 +22,7 @@ import {
   type ResolvedFarmConfig,
 } from "../config";
 import { setEnv, type EnvParser } from "../env";
+import { DEFAULT_FARM_SERVER_GRACEFUL_SHUTDOWN_TIMEOUT } from "../server-http";
 import { PluginManager } from "../plugin";
 import {
   closeViteDevServer,
@@ -757,6 +758,9 @@ export async function startDevServer(
   let started = false;
   // Ends the wait for an edit when the change arrives another way (a server's watcher).
   let wake: (() => void) | null = null;
+  // The responses the running server is still sending, and how long a restart waits for them.
+  let sending: ReadonlySet<DevServerResponse> = new Set();
+  let drainTimeoutMs = DEFAULT_FARM_SERVER_GRACEFUL_SHUTDOWN_TIMEOUT;
 
   const snapshot = async (): Promise<ConfigSnapshot> => {
     const files = new Set(layerConfigFiles);
@@ -806,13 +810,22 @@ export async function startDevServer(
     });
     instrumentationFiles =
       (server as { __farmInstrumentationFiles?: string[] }).__farmInstrumentationFiles ?? [];
+    const responses = new Set<DevServerResponse>();
+    (server.httpServer as DevHttpServer | null)?.on("request", (_request, response) => {
+      responses.add(response);
+      response.once("close", () => responses.delete(response));
+    });
+    sending = responses;
     const address = server.httpServer?.address();
     if (port !== undefined && typeof address === "object" && address) listenPort = address.port;
     // An app with `serverComponents` runs without Farm's resolved config: keep the loaded one's.
-    noteLayers(
+    const resolvedConfig =
       (server as { __farmResolvedConfig?: ResolvedFarmConfig }).__farmResolvedConfig ??
-        preloadedConfig?.resolvedConfig,
-    );
+      preloadedConfig?.resolvedConfig;
+    noteLayers(resolvedConfig);
+    drainTimeoutMs =
+      resolvedConfig?.server?.gracefulShutdownTimeout ??
+      DEFAULT_FARM_SERVER_GRACEFUL_SHUTDOWN_TIMEOUT;
     return server;
   };
 
@@ -925,6 +938,7 @@ export async function startDevServer(
         const closing = current as FarmDevServer & { __farmRestarting?: boolean };
         closing.__farmRestarting = true;
         current = null;
+        await finishDevResponses(closing, sending, drainTimeoutMs);
         try {
           await closing.close();
         } catch (error) {
@@ -974,6 +988,46 @@ export async function startDevServer(
   // An edit saved while the first server started applies as soon as it is up.
   if ((await settle(before)) || dirty) onConfigChange(changedFile);
   return server;
+}
+
+type DevServerResponse = {
+  getHeader(name: string): unknown;
+  once(event: "close", listener: () => void): unknown;
+};
+type DevHttpServer = {
+  on(event: "request", listener: (request: unknown, response: DevServerResponse) => void): unknown;
+  close(): unknown;
+};
+
+/**
+ * Lets the responses a restarting server still sends finish before it closes: they load modules
+ * through its module runner, which closing the server stops ("Vite module runner has been closed").
+ * The server stops accepting connections first. An event stream does not hold the restart, as the
+ * browser's EventSource reconnects to the next server, and none is waited for past `timeoutMs`.
+ */
+async function finishDevResponses(
+  server: FarmDevServer,
+  responses: ReadonlySet<DevServerResponse>,
+  timeoutMs: number,
+): Promise<void> {
+  const pending = [...responses].filter(
+    (response) => !String(response.getHeader("content-type") ?? "").startsWith("text/event-stream"),
+  );
+  if (pending.length === 0) return;
+  (server.httpServer as DevHttpServer | null)?.close();
+  logger.info(
+    `Waiting for ${pending.length} request${pending.length === 1 ? "" : "s"} to finish before the dev server restarts...`,
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.all(
+      pending.map((response) => new Promise<void>((resolve) => response.once("close", resolve))),
+    ),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs);
+    }),
+  ]);
+  clearTimeout(timer);
 }
 
 async function closeListeningHttpServer(

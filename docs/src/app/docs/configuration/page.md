@@ -73,7 +73,9 @@ same plugin runtime survives a restart; final `server.close()` owns cleanup.
 
 `farm dev` applies an edit to the app's or a layer's `farm.config.ts` by starting a new
 development server on the same port, or on the port an edited `vite.server.port` names when
-`--port` was not passed; open pages on the same port reload when they reconnect. If the edited
+`--port` was not passed; open pages on the same port reload when they reconnect. Requests the old
+server is still answering finish first, for up to `server.gracefulShutdownTimeout`; an open event
+stream does not hold the restart, and an `EventSource` reconnects to the new server. If the edited
 config fails to load, the running server keeps the previous config and logs the error, and
 the next save tries again. An edit to the app root's `.env`, `.env.local`, `.env.development`,
 or `.env.development.local` restarts the server too, so the config, its `env` parsers, and server
@@ -1357,7 +1359,7 @@ The long-running Node adapter applies `headersTimeout`, `requestTimeout`, and `k
 
 Bun output doesn't use these three. Bun closes a connection that sends nothing for 10 seconds, and Farm.js keeps that limit only until a request reaches the app: after that, an event stream that waits between events or a handler that works for a while stays open, as on Node.
 
-On `SIGTERM` or `SIGINT`, Node and Bun output immediately fails readiness, stops accepting connections, drains active responses and streams through Nitro, waits for request handlers that already started to return (including one whose client disconnected), and then runs Farm.js integration and plugin cleanup. `gracefulShutdownTimeout` is the maximum drain period: once it elapses, remaining connections are forced closed and cleanup runs even if a handler is still working. The process starts plugin and integration runtime state before it begins listening, so a successful readiness response means startup completed.
+On `SIGTERM` or `SIGINT`, Node and Bun output immediately fails readiness, stops accepting connections, drains active responses and streams through Nitro, waits for request handlers that already started to return (including one whose client disconnected), and then runs Farm.js integration and plugin cleanup. `gracefulShutdownTimeout` is the maximum drain period: once it elapses, remaining connections are forced closed and cleanup runs even if a handler is still working. `farm dev` uses the same limit when an edit restarts it. The process starts plugin and integration runtime state before it begins listening, so a successful readiness response means startup completed.
 
 Farm.js exposes two non-cacheable production health handlers by default:
 
