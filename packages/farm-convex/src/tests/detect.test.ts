@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { announceNewDeployment } from "../dev.js";
 import { convex } from "../index.js";
 import { component } from "../component.js";
 
@@ -92,33 +91,20 @@ describe("a new app without a deployment", () => {
     expect(() => convex()).toThrow(/requires CONVEX_URL/);
   });
 
-  it("asks for a restart at once when convex dev wrote the URL before Farm started watching", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "farm-convex-first-run-"));
-    writeFileSync(path.join(root, ".env.local"), "CONVEX_URL=http://127.0.0.1:3210\n");
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const stop = announceNewDeployment(root, 20);
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("Restart farm dev"));
-    stop();
+  it("says farm dev connects once the deployment is in .env.local, not to restart it", () => {
+    const root = useAppRoot();
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("CONVEX_URL", "");
+    vi.stubEnv("VITE_CONVEX_URL", "");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const [plugin] = convex({ dev: false }).plugins ?? [];
+    const configure = plugin?.configure as (config: object, context: object) => void;
+    const server = plugin?.dev?.server as (vite: object, context: object) => void;
+    configure({ root }, {});
+    server({}, { state: {}, lifecycle: { onShutdown: () => () => {} } });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("farm dev connects to it once it is in .env.local"),
+    );
+    expect(warn).not.toHaveBeenCalledWith(expect.stringMatching(/restart/i));
   });
-
-  it(
-    "asks for a restart once convex dev writes the deployment URL",
-    { timeout: 15_000 },
-    async () => {
-      const root = mkdtempSync(path.join(tmpdir(), "farm-convex-first-run-"));
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-      const stop = announceNewDeployment(root, 20);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("CONVEX_URL is not set yet"));
-      writeFileSync(path.join(root, ".env.local"), "CONVEX_URL=http://127.0.0.1:3210\n");
-      await vi.waitFor(
-        () => expect(log).toHaveBeenCalledWith(expect.stringContaining("Restart farm dev")),
-        // Polled, so allow for a loaded machine, and stay below the test timeout so a miss
-        // reports this assertion instead of a bare timeout.
-        { timeout: 10_000, interval: 50 },
-      );
-      stop();
-    },
-  );
 });

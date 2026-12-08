@@ -116,35 +116,53 @@ export function stopConvexProcess(
   child.kill("SIGINT");
 }
 
-const DEPLOYMENT_URL_PATTERN = /^(?:VITE_)?CONVEX_URL=\S/m;
+interface ConvexDevRunner extends ConvexDevState {
+  /** The arguments it started with; an edit that changes them starts it again. */
+  args: string;
+}
 
-/** Tell the developer to restart once convex dev has written the new deployment's URL. */
-export function announceNewDeployment(root: string, interval = 500): () => void {
-  console.warn(
-    "[farm:convex] CONVEX_URL is not set yet. convex dev will create a deployment; restart farm dev when it is ready.",
-  );
-  // A plain read on a timer, not fs.watchFile: it behaves the same on every platform and in
-  // worker threads, and it also sees a URL written before the check started.
-  let timer: ReturnType<typeof setInterval> | undefined;
-  const stop = () => {
-    if (timer) clearInterval(timer);
-    timer = undefined;
-  };
-  const check = () => {
-    if (!DEPLOYMENT_URL_PATTERN.test(readEnvironmentFile(root))) return false;
-    stop();
-    console.log("[farm:convex] Convex deployment is ready. Restart farm dev to connect to it.");
-    return true;
-  };
-  if (!check()) {
-    timer = setInterval(check, interval);
-    timer.unref?.();
-  }
-  return stop;
+const RUNNERS = Symbol.for("@farm.js/convex/dev-runners");
+
+/**
+ * The `convex dev` each app root runs, for the whole `farm dev`. A config or `.env` edit restarts
+ * the dev server, which runs this plugin again from the edited config; the new plugin takes over
+ * the running process instead of interrupting it, since convex dev may still be pushing functions
+ * or asking its setup questions. Kept on `globalThis` so a config reload that loads this module
+ * again finds it.
+ */
+function devRunners(): Map<string, ConvexDevRunner> {
+  const registry = globalThis as { [RUNNERS]?: Map<string, ConvexDevRunner> };
+  return (registry[RUNNERS] ??= new Map());
+}
+
+function ensureDevRunner(root: string, options: ConvexDevOptions): void {
+  const runners = devRunners();
+  const args = JSON.stringify(options.args ?? []);
+  const running = runners.get(root);
+  if (running?.child && running.args === args) return;
+  if (running) stopConvexDev(running);
+  const runner: ConvexDevRunner = { args };
+  runners.set(root, runner);
+  startConvexDev(root, options, runner);
+}
+
+function stopDevRunner(root: string): void {
+  const runners = devRunners();
+  const runner = runners.get(root);
+  if (!runner) return;
+  runners.delete(root);
+  stopConvexDev(runner);
 }
 
 export function createConvexPlugin(input: ConvexPluginInput) {
   let root = process.cwd();
+  // The server the dev hook got. Farm.js marks it while a restart closes it.
+  let devServer: { __farmRestarting?: boolean } | undefined;
+  const stop = () => {
+    // The restarted server's plugin takes convex dev over; the last server stops it.
+    if (devServer?.__farmRestarting) return;
+    stopDevRunner(root);
+  };
   return definePlugin<ConvexDevState>({
     name: "farm:convex",
     configure(config) {
@@ -155,26 +173,27 @@ export function createConvexPlugin(input: ConvexPluginInput) {
     },
     setup: () => ({}),
     dev: {
-      server(_viteServer, { state, lifecycle }) {
+      server(viteServer, { lifecycle }) {
+        devServer = viteServer as { __farmRestarting?: boolean };
+        // farm dev restarts when convex dev writes the deployment to .env.local, and connects.
         if (input.waitingForDeployment) {
-          const stopWatching = announceNewDeployment(root);
-          lifecycle.onShutdown(stopWatching);
-          if (!input.dev) {
-            console.warn(
-              "[farm:convex] CONVEX_URL is not set. Run `npx convex dev` to create a deployment.",
-            );
-            return;
-          }
+          console.warn(
+            input.dev
+              ? "[farm:convex] CONVEX_URL is not set yet. convex dev will create a deployment, and farm dev connects to it once it is in .env.local."
+              : "[farm:convex] CONVEX_URL is not set. Run `npx convex dev` to create a deployment; farm dev connects to it once it is in .env.local.",
+          );
         }
-        if (!input.dev) return;
-        // Vite closes its HTTP server on every restart (an edited .env does that), and Farm
-        // runs this hook once per farm dev, so stop only on shutdown.
-        startConvexDev(root, input.dev, state);
-        lifecycle.onShutdown(() => stopConvexDev(state));
+        if (!input.dev) {
+          // An edit that turned the runner off stops the one an earlier config started.
+          stopDevRunner(root);
+          return;
+        }
+        ensureDevRunner(root, input.dev);
+        lifecycle.onShutdown(stop);
       },
     },
     runtime: {
-      close: ({ state }) => stopConvexDev(state),
+      close: stop,
     },
   });
 }
