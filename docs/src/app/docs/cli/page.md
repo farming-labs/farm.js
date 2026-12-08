@@ -400,6 +400,7 @@ farm mcp mount http://localhost:3000 /mnt/app --virtiofs --dry-run
 - **Bearer tokens stay out of disk:** `--bearer-token-env <ENV_VAR>` stores only the environment variable name in `~/.farm/mcp/profiles.json` (or `FARM_MCP_HOME`), never the token value. `FARM_MCP_TOKEN` is read as a default fallback.
 - **Safety guardrails:** `--read-only` refuses any tool not marked `readOnlyHint: true`. Tools marked `destructiveHint: true` require `--yes` to execute.
 - **Catalog drift detection:** `farm mcp status --check-stale` compares the cached `X-Farm-MCP-Catalog-ETag` against the live server.
+- **Complete catalogs:** `farm mcp connect` follows `nextCursor` on every list and fails closed instead of caching a partial catalog when a server repeats a cursor or one list passes 100,000 entries or 4,096 pages.
 - **SHA-256 skill integrity:** Reading or projecting `skill://` resources verifies `_meta.digest` and fails closed on mismatch.
 - **Safe unmount:** `farm mcp unmount <dir>` refuses to remove any directory that does not carry a valid `.mcpfs.json` marker created by `farm mcp mount`.
 
