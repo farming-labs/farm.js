@@ -93,7 +93,8 @@ yourself restarts the same way with
 `startDevServer(config, port, { restartOnConfigChange: true, onRestart(server) {} })`; the
 restart closes the server `startDevServer` returned, and `onRestart` receives each new one.
 Without the option, `server.restart()` keeps the old config: call `server.close()` and
-create a new server.
+create a new server. Vite restarts the server itself when a `vite.config` file in the app root
+changes, including one created while `farm dev` runs.
 
 ## TypeScript
 
