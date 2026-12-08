@@ -81,9 +81,10 @@ code see the new values; a variable set in the shell still wins over the file. A
 `serverComponents` restart the same way. With `farm dev --desktop` and `farm dev --mobile`, the
 server restarts behind the open window or app, which keeps its URL; with `--mobile`, Metro keeps
 serving native screens. A change to the `desktop` block, such as the window or name, closes the
-window and reopens it with the change on the same URL. A change to the `mobile` block, such as
-tabs or native routes, applies when the command starts again. A server
-you start yourself restarts the same way with
+window and reopens it with the change on the same URL. An edit that changes the mobile app, such
+as its tabs, native routes, or the server's port, writes the native project again and installs and
+opens the app again; Metro restarts only when the native screens change. A server you start
+yourself restarts the same way with
 `startDevServer(config, port, { restartOnConfigChange: true, onRestart(server) {} })`; the
 restart closes the server `startDevServer` returned, and `onRestart` receives each new one.
 Without the option, `server.restart()` keeps the old config: call `server.close()` and

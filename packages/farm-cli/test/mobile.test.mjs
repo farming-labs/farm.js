@@ -215,7 +215,7 @@ test("farm config inspect --mobile names the OS and field when the block is inva
  * A stand-in for @farm.js/mobile/android: generate() writes what it was given, run() records the
  * context and reports nothing connected, package() writes one artifact.
  */
-const FAKE_SHELL = `import { mkdir, writeFile } from "node:fs/promises";
+const FAKE_SHELL = `import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const OS = "android";
@@ -243,6 +243,12 @@ export default {
   },
   async run(context) {
     await writeFile(path.join(context.root, "run-result.json"), JSON.stringify({ server: context.manifest.server }));
+    // One line per install, which farm dev --mobile repeats when an edit changes the app.
+    await appendFile(path.join(context.root, "runs.jsonl"), JSON.stringify({
+      server: context.manifest.server,
+      tabs: context.manifest.tabs,
+      native: context.native ?? null,
+    }) + "\\n");
     return { launched: false, message: "fake: nothing connected" };
   },
   async package(context) {
@@ -883,6 +889,117 @@ test("farm dev --mobile applies a config edit and keeps Metro running", async (t
     assert.match(output, /Restarting the dev server/);
     // Native screens keep loading from the same Metro.
     await assert.rejects(stat(path.join(root, "metro-closed.json")));
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill("SIGKILL");
+      await exited;
+    }
+  }
+});
+
+async function waitForRuns(root, count, child, output) {
+  const file = path.join(root, "runs.jsonl");
+  for (let attempt = 0; attempt < 600; attempt += 1) {
+    const runs = await readFile(file, "utf8").then(
+      (contents) => contents.split("\n").filter((line) => line.endsWith("}")),
+      () => [],
+    );
+    if (runs.length >= count) return runs.map((line) => JSON.parse(line));
+    if (child.exitCode !== null) throw new Error(`farm dev exited early:\n${output()}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`Timed out waiting for ${count} installs:\n${output()}`);
+}
+
+const mobileDevConfig = ({
+  port,
+  title = "Notes",
+  feed = "",
+  redirects = false,
+}) => `export default {
+  telemetry: false,
+  vite: { server: { port: ${port} } },${
+    redirects
+      ? '\n  redirects: async () => [{ source: "/old", destination: "/notes", permanent: false }],'
+      : ""
+  }
+  mobile: ({ command }) => ({
+    id: "com.example.notes",
+    server: command === "dev" ? undefined : "https://notes.example.com",
+    tabs: [{ path: "/notes", title: "${title}", icon: "notes" }],
+    native: { routes: { "/notes": { screen: "native" }${feed} } },
+  }),
+};`;
+
+test("farm dev --mobile installs the app again when an edit changes it", async (t) => {
+  const port = await freePort();
+  const root = await createApp(t, mobileDevConfig({ port }));
+  await writeFile(path.join(root, "src/app/layout.tsx"), LAYOUT);
+  await installFakeShell(root);
+  await installFakeNativeBuild(root);
+  // No --port, so an edited vite.server.port moves the server.
+  const child = spawn(process.execPath, [cliBin, "dev", "--mobile", "--root", root], {
+    env: { ...process.env, FARM_TELEMETRY_DISABLED: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  child.stderr.on("data", (chunk) => (output += chunk));
+  const config = path.join(root, "farm.config.ts");
+  try {
+    const [first] = await waitForRuns(root, 1, child, () => output);
+    assert.equal(first.server, `http://10.0.2.2:${port}`);
+    assert.deepEqual(first.native.modules, ["app/feed"]);
+
+    // An edit the app is not built from leaves it installed as it is.
+    await writeFile(config, mobileDevConfig({ port, redirects: true }));
+    let status;
+    for (let attempt = 0; attempt < 300 && status !== 307; attempt += 1) {
+      status = await fetch(`http://127.0.0.1:${port}/old`, { redirect: "manual" }).then(
+        (response) => response.status,
+        () => undefined,
+      );
+      if (status !== 307) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(status, 307, output);
+
+    // A tab edit installs it again, with native screens from the same Metro. Updates run one
+    // at a time, so the redirect edit's check finished before this one.
+    await writeFile(config, mobileDevConfig({ port, redirects: true, title: "Journal" }));
+    const runs = await waitForRuns(root, 2, child, () => output);
+    assert.equal(runs.length, 2, output);
+    assert.deepEqual(runs[1].tabs, [{ path: "/notes", title: "Journal", icon: "notes" }]);
+    assert.deepEqual(runs[1].native, first.native);
+    await assert.rejects(stat(path.join(root, "metro-closed.json")));
+    const project = JSON.parse(
+      await readFile(
+        path.join(root, ".farm", "output", "mobile", "android", "context.json"),
+        "utf8",
+      ),
+    );
+    assert.equal(project.server, `http://10.0.2.2:${port}`);
+    const routes = JSON.parse(
+      await readFile(path.join(root, ".farm", "output", "mobile", "farm-routes.json"), "utf8"),
+    );
+    assert.equal(routes.tabs[0].title, "Journal");
+
+    // A native screen that becomes a web screen stops Metro, which has nothing left to serve.
+    const feed = ', "/feed": { screen: "web" }';
+    await writeFile(config, mobileDevConfig({ port, redirects: true, title: "Journal", feed }));
+    const [, , third] = await waitForRuns(root, 3, child, () => output);
+    assert.equal(third.native, null);
+    await stat(path.join(root, "metro-closed.json"));
+
+    // The app follows the server to the port an edit gives it.
+    const moved = await freePort();
+    await writeFile(
+      config,
+      mobileDevConfig({ port: moved, redirects: true, title: "Journal", feed }),
+    );
+    const [, , , fourth] = await waitForRuns(root, 4, child, () => output);
+    assert.equal(fourth.server, `http://10.0.2.2:${moved}`);
+    assert.doesNotMatch(output, /was not updated|still opens/);
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = new Promise((resolve) => child.once("exit", resolve));
