@@ -119,6 +119,10 @@ export default defineConfig({
 });
 ```
 
+As in `farm dev`, `ctx.request` in middleware is a Web `Request`. Reading its body leaves the body
+for later middleware files and the API route. A body over `bodySizeLimit` answers `413`; give both
+plugins the same `bodySizeLimit`.
+
 ## Farm plugins
 
 `observabilityPlugin` records signals for completed requests, API responses, renders, errors, and
