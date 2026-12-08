@@ -38,6 +38,7 @@ export {
 export * from "./vite-plugin";
 
 export type {
+  FarmMiddlewareRequest,
   MiddlewareContext,
   MiddlewareFunction,
   RequestMiddleware,

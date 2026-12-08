@@ -4,7 +4,7 @@
 
 import type { IncomingMessage, ServerResponse } from "http";
 import type { ViteDevServer } from "vite";
-import type { MiddlewareContext, CookieJar, CookieOptions } from "./types";
+import type { MiddlewareContext, CookieJar, CookieOptions, FarmMiddlewareRequest } from "./types";
 import type { FarmServerConfig, ResolvedFarmServerConfig } from "../server-http";
 import { resolveFarmRequestURL } from "../server/request";
 import {
@@ -12,8 +12,7 @@ import {
   serializeMiddlewareCookie as serializeCookie,
   serializeMiddlewareCookieDeletion,
 } from "./cookie-header";
-import { setFarmMiddlewareClientAddress } from "./client-address";
-import { setFarmMiddlewareRequestBodyLimit } from "./request-body";
+import { createFarmNodeMiddlewareRequest, setFarmMiddlewareRequestBodyLimit } from "./request-body";
 import { toMiddlewareRoutePathname } from "./matcher";
 
 /**
@@ -79,16 +78,9 @@ export function createContext(
 ): MiddlewareContext {
   const url = resolveFarmRequestURL(req, { trustProxy: server?.trustProxy });
   setFarmMiddlewareRequestBodyLimit(req, server?.bodySizeLimit);
-  if (server?.trustProxy) {
-    // The trusted proxy appends the address it saw, so that hop is the last one, as production
-    // resolves it; anything before it was sent by the client.
-    const forwardedFor = req.headers["x-forwarded-for"];
-    const lastHop = (Array.isArray(forwardedFor) ? forwardedFor.join(",") : forwardedFor)
-      ?.split(",")
-      .at(-1)
-      ?.trim();
-    if (lastHop) setFarmMiddlewareClientAddress(req, lastHop);
-  }
+  // Middleware reads a Web Request, as it does in production. It is made on first use, so a
+  // request no middleware reads doesn't pay for it.
+  let request: FarmMiddlewareRequest | undefined;
   const headers = new Map<string, string>();
   const data = parent?.data ? new Map(parent.data) : new Map<string, any>();
   const locals = parent?.locals ? new Map(parent.locals) : new Map<string, any>();
@@ -114,7 +106,12 @@ export function createContext(
   };
 
   const ctx: MiddlewareContext & { routePathname: string } = {
-    request: req,
+    get request() {
+      return (request ??= createFarmNodeMiddlewareRequest(req, url, server?.trustProxy === true));
+    },
+    set request(value: FarmMiddlewareRequest) {
+      request = value;
+    },
     response: res,
     url,
     pathname: url.pathname,
@@ -162,8 +159,9 @@ export function createContext(
       ctx.routePathname = toMiddlewareRoutePathname(newUrl.pathname, toRoutePathname);
       ctx.searchParams = newUrl.searchParams;
       ctx.route = newUrl.pathname;
-      // Update the original request URL
+      // Update the original request URL, and make the next ctx.request for it.
       req.url = rewriteUrl;
+      request = undefined;
     },
 
     json(jsonData: any, status = 200): void {

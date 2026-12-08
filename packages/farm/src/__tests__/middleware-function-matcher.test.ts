@@ -22,7 +22,7 @@ async function runDev(matcher: MiddlewareMatcher[], paths: string[]) {
     {
       matcher,
       async handler(ctx, next) {
-        seen.push({ path: ctx.request.url ?? "", params: { ...ctx.params } });
+        seen.push({ path: ctx.pathname, params: { ...ctx.params } });
         await next();
       },
     },

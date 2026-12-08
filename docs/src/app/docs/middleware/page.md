@@ -50,6 +50,22 @@ a returned response does not replace cookies already written through `ctx.cookie
 own `Set-Cookie` headers come after them, so for a cookie both set, such as a session one handler
 refreshes and a logout response clears, the response's value is the one the browser keeps.
 
+`ctx.request` is a Web `Request` in development and production, the same request request-first
+middleware receives. Read a header with `ctx.request.headers.get(name)` and the body with
+`await ctx.request.json()` or `.text()`. Reading the body leaves it for later middleware and the
+route, so a guard can check a signature before the API route parses the same body. A body over
+`server.bodySizeLimit` answers `413`, as the route would. `ctx.request.socket.remoteAddress` is the
+caller's address, the last `X-Forwarded-For` hop under `server.trustProxy`.
+
+Development used to pass the Node request. Code written for it reads differently:
+
+| Node request                        | Web `Request`                                                  |
+| ----------------------------------- | -------------------------------------------------------------- |
+| `ctx.request.headers.cookie`        | `ctx.request.headers.get("cookie")` or `ctx.cookies.get(name)` |
+| `ctx.request.headers["x-name"]`     | `ctx.request.headers.get("x-name")`                            |
+| `ctx.request.url` (a path)          | `ctx.pathname` and `ctx.url.search`                            |
+| `ctx.request.on("data")`, `.pipe()` | `await ctx.request.text()`, `.json()` or `.body`               |
+
 A middleware handler that throws (other than `redirect()` or `notFound()`) fails the request. In a
 production build outside the RSC pipeline, a request under the API base path, or
 any request in a `renderer: false` app, gets the JSON `500` a throwing API route gets. A page request gets the root `error.*` boundary

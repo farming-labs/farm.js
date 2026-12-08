@@ -1365,7 +1365,7 @@ describe("Header Management Advanced", () => {
     const res = createMockResponse();
     const ctx = createContext(req, res);
 
-    expect(ctx.request.headers["existing-header"]).toBe("existing-value");
+    expect(ctx.request.headers.get("existing-header")).toBe("existing-value");
     expect(ctx.headers.has("existing-header")).toBe(false);
   });
 

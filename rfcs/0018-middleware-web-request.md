@@ -1,6 +1,7 @@
 # One Web Request for `middleware().use()`
 
-Status: Draft, open for discussion.
+Status: Implemented. Development and production give `.use()` and config middleware a Web
+`Request` whose body stays readable for the route.
 
 ## Problem
 
@@ -112,6 +113,12 @@ mode:
    is machinery the type change may make unnecessary.
 3. **`ctx.response`.** It stays Node-shaped here. Returning a `Response`, or using `ctx.headers` and
    `ctx.cookies`, already works in both modes. Should a later RFC deprecate `ctx.response`?
+
+As implemented: there's no dev warning, because the type change reports Node-only reads at
+type-check time. `ctx.response` is unchanged. A body read over `server.bodySizeLimit` in `.use()`
+middleware answers `413`, as it already did for request-first middleware. The standalone
+`farmMiddleware()` Vite plugin from `@farm.js/plugin/middleware`, which serves plain Vite apps in
+development only, still passes the Node request.
 
 ## Verification plan
 

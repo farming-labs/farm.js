@@ -371,7 +371,7 @@ export default function Page() { return <main>must not render</main>; }`,
     async handler(ctx, next) {
       // Fail the internal HTML render, not the outer negotiated request:
       // an outer middleware short-circuit intentionally bypasses conversion.
-      if (ctx.request.headers.accept !== "text/html") return next();
+      if (ctx.request.headers.get("accept") !== "text/html") return next();
       return new Response("<h1>Request failed</h1><p>Try later.</p>", {
         status,
         headers: {
@@ -449,13 +449,13 @@ export default function Page() { return <main>must not render</main>; }`,
   middleware: [{
     matcher: "/conditional",
     async handler(ctx, next) {
-      if (ctx.request.headers.accept !== "text/html") return next();
+      if (ctx.request.headers.get("accept") !== "text/html") return next();
       const headers = { "content-type": "text/html", etag: '"html-v1"', "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT" };
-      const match = ctx.request.headers["if-match"];
-      if ((match !== undefined && match !== "*" && match !== headers.etag) || (match === undefined && ctx.request.headers["if-unmodified-since"])) return new Response("<h1>HTML precondition failed</h1>", { status: 412, headers });
-      const validator = ctx.request.headers["if-none-match"];
-      if (validator === headers.etag || validator === "*" || (validator === undefined && ctx.request.headers["if-modified-since"] === headers["last-modified"])) return new Response(null, { status: 304, headers });
-      if (ctx.request.headers.range) return new Response("<h1>Part", { status: 206, headers: { ...headers, "content-range": "bytes 0-7/20" } });
+      const match = ctx.request.headers.get("if-match");
+      if ((match !== null && match !== "*" && match !== headers.etag) || (match === null && ctx.request.headers.get("if-unmodified-since"))) return new Response("<h1>HTML precondition failed</h1>", { status: 412, headers });
+      const validator = ctx.request.headers.get("if-none-match");
+      if (validator === headers.etag || validator === "*" || (validator === null && ctx.request.headers.get("if-modified-since") === headers["last-modified"])) return new Response(null, { status: 304, headers });
+      if (ctx.request.headers.get("range")) return new Response("<h1>Part", { status: 206, headers: { ...headers, "content-range": "bytes 0-7/20" } });
       return new Response("<h1>Whole page</h1>", { headers });
     },
   }],
@@ -584,14 +584,14 @@ export default function Page() { return <main>must not render</main>; }`,
     {
       matcher: "/office",
       handler(ctx, next) {
-        if (ctx.request.headers["x-real-ip"] === "10.0.0.5") return next();
+        if (ctx.request.headers.get("x-real-ip") === "10.0.0.5") return next();
         return new Response("office network only", { status: 403 });
       },
     },
     {
       matcher: "/partners",
       handler(ctx, next) {
-        if (ctx.request.headers["x-api-key"] === "partner-key") return next();
+        if (ctx.request.headers.get("x-api-key") === "partner-key") return next();
         return new Response("partners require a key", { status: 401 });
       },
     },

@@ -10,6 +10,7 @@ import type {
   CookieJar,
   CookieOptions,
   FarmMiddlewareConfig,
+  FarmMiddlewareRequest,
   MiddlewareConfig,
   MiddlewareContext,
   MiddlewareFunction,
@@ -27,6 +28,11 @@ import { stripFarmLocaleFromPathname } from "../i18n/routing";
 import { stripFarmBasePath } from "../base-path";
 import type { ResolvedFarmI18nConfig } from "../i18n/types";
 import { withFarmRequestClientAddress, type ResolvedFarmServerConfig } from "../server-http";
+import {
+  preserveFarmMiddlewareRequestBody,
+  runMiddlewareHandler,
+  takeFarmUnreadRequest,
+} from "./request-body";
 import {
   parseMiddlewareCookieHeader,
   serializeMiddlewareCookie as serializeCookie,
@@ -393,7 +399,7 @@ function createWebMiddlewareContext(
   const responseShim = createResponseShim(headers);
 
   const ctx = {
-    request: currentRequest as any,
+    request: preserveFarmMiddlewareRequestBody(currentRequest) as FarmMiddlewareRequest,
     response: responseShim.response as any,
     url,
     pathname: url.pathname,
@@ -440,7 +446,7 @@ function createWebMiddlewareContext(
         trustProxy,
         clientAddress,
       );
-      ctx.request = currentRequest as any;
+      ctx.request = preserveFarmMiddlewareRequestBody(currentRequest) as FarmMiddlewareRequest;
       ctx.url = nextUrl;
       ctx.pathname = nextUrl.pathname;
       ctx.routePathname = toMiddlewareRoutePathname(nextUrl.pathname, toRoutePathname);
@@ -491,9 +497,9 @@ function createWebMiddlewareContext(
     },
   } satisfies MiddlewareContext;
 
-  // Request-first middleware that read the body leaves the route a copy holding it on ctx.request.
+  // Middleware that read the body leaves later middleware and the route a copy holding it.
   function syncRequest(): Request {
-    currentRequest = ctx.request as unknown as Request;
+    currentRequest = takeFarmUnreadRequest(ctx.request);
     return currentRequest;
   }
 
@@ -612,7 +618,7 @@ async function executeHandlers(
   const executeNext = async (): Promise<MiddlewareResult> => {
     if (handlerIndex < handlers.length) {
       const handler = handlers[handlerIndex++];
-      const result = await handler(ctx, executeNext);
+      const result = await runMiddlewareHandler(handler, ctx, executeNext);
       if (isMiddlewareResponse(result)) {
         returnedResponse = result;
         return result;

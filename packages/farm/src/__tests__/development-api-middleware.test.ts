@@ -34,7 +34,7 @@ export default {
     {
       matcher: ["/api/:path*"],
       handler(ctx, next) {
-        if (ctx.request.headers["x-config"] !== "ok") {
+        if (ctx.request.headers.get("x-config") !== "ok") {
           return new Response("blocked by config middleware", { status: 401 });
         }
         return next();
