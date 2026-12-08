@@ -17,12 +17,28 @@ import {
 } from "./types";
 
 const MCP_PROTOCOL_VERSION = "2025-11-25";
+const DEFAULT_MCP_TIMEOUT_MS = 15_000;
+// mcpfs limits each JSON body and SSE event to 16 MiB. This client buffers a whole SSE body
+// before parsing it, so the same limit applies to that whole body.
+const DEFAULT_MCP_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const MCP_CANCEL_TIMEOUT_MS = 1_000;
 
 export interface McpRequestOptions {
   bearerToken?: string;
   bearerTokenEnv?: string;
   fetch?: typeof fetch;
+  /**
+   * Time allowed for the whole request, including reading the response body. On timeout the
+   * request fails with `MCP_TIMEOUT` and the server is sent `notifications/cancelled`.
+   * @default 15000
+   */
   timeoutMs?: number;
+  /**
+   * Largest response body to read, in bytes. A larger JSON body or SSE stream fails with
+   * `MCP_RESPONSE_TOO_LARGE`.
+   * @default 16777216 (16 MiB)
+   */
+  maxResponseBytes?: number;
   sessionId?: string;
 }
 
@@ -93,6 +109,57 @@ function parsePositiveIntHeader(value: string | null): number | undefined {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
+async function readResponseText(
+  response: Response,
+  maxBytes: number,
+  tooLarge: () => FarmMcpError,
+): Promise<string> {
+  const declaredBytes = parsePositiveIntHeader(response.headers.get("content-length"));
+  if (declaredBytes !== undefined && declaredBytes > maxBytes) {
+    response.body?.cancel().catch(() => {});
+    throw tooLarge();
+  }
+  if (!response.body) return response.text();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let receivedBytes = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    receivedBytes += value.byteLength;
+    if (receivedBytes > maxBytes) {
+      reader.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+async function sendMcpCancellation(
+  fetchImpl: typeof fetch,
+  endpoint: string,
+  headers: Record<string, string>,
+  requestId: number,
+  reason: string,
+): Promise<void> {
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        method: "notifications/cancelled",
+        params: { requestId, reason },
+      }),
+      signal: AbortSignal.timeout(MCP_CANCEL_TIMEOUT_MS),
+    });
+    await response.body?.cancel();
+  } catch {
+    // Cancellation is best effort. The caller still gets the timeout error.
+  }
+}
+
 let rpcIdCounter = 1;
 
 export async function sendMcpJsonRpc<T = unknown>(
@@ -111,10 +178,40 @@ export async function sendMcpJsonRpc<T = unknown>(
   if (token) headers.authorization = `Bearer ${token}`;
   if (options.sessionId) headers["mcp-session-id"] = options.sessionId;
 
+  const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MCP_MAX_RESPONSE_BYTES;
+  if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes <= 0) {
+    throw new FarmMcpError(
+      "MCP_INVALID_OPTION",
+      `\`maxResponseBytes\` must be a positive whole number of bytes, but received ${String(maxResponseBytes)}.`,
+    );
+  }
+
+  const id = rpcIdCounter++;
   const controller = new AbortController();
-  const timeoutMs = options.timeoutMs ?? 15_000;
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_MCP_TIMEOUT_MS;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   timer.unref?.();
+
+  const timeoutError = async (): Promise<FarmMcpError> => {
+    // MCP clients must not cancel `initialize`.
+    if (method !== "initialize") {
+      await sendMcpCancellation(
+        fetchImpl,
+        endpoint,
+        headers,
+        id,
+        `The client timed out after ${timeoutMs}ms.`,
+      );
+    }
+    return new FarmMcpError(
+      "MCP_TIMEOUT",
+      `MCP request "${method}" to ${endpoint} did not complete within ${timeoutMs}ms and was cancelled. The server may have partly completed it, so check its state before retrying.`,
+    );
+  };
 
   let response: Response;
   try {
@@ -123,19 +220,19 @@ export async function sendMcpJsonRpc<T = unknown>(
       headers,
       body: JSON.stringify({
         jsonrpc: "2.0",
-        id: rpcIdCounter++,
+        id,
         method,
         ...(params !== undefined ? { params } : {}),
       }),
       signal: controller.signal,
     });
   } catch (error) {
+    clearTimeout(timer);
+    if (timedOut) throw await timeoutError();
     throw new FarmMcpError(
       "MCP_NETWORK_ERROR",
       `Could not reach MCP endpoint ${endpoint}: ${(error as Error).message}`,
     );
-  } finally {
-    clearTimeout(timer);
   }
 
   const catalogEtag = response.headers.get(FARM_MCP_CATALOG_ETAG_HEADER) ?? undefined;
@@ -143,13 +240,31 @@ export async function sendMcpJsonRpc<T = unknown>(
   const sessionId = response.headers.get("mcp-session-id") ?? options.sessionId;
 
   if (response.status === 401 || response.status === 403) {
+    clearTimeout(timer);
     throw new FarmMcpError(
       "MCP_UNAUTHORIZED",
       `MCP endpoint ${endpoint} rejected authentication (HTTP ${response.status}). Set FARM_MCP_TOKEN or pass --bearer-token-env <ENV_VAR>.`,
     );
   }
 
-  const text = await response.text();
+  let text: string;
+  try {
+    text = await readResponseText(
+      response,
+      maxResponseBytes,
+      () =>
+        new FarmMcpError(
+          "MCP_RESPONSE_TOO_LARGE",
+          `MCP response to "${method}" from ${endpoint} exceeded the limit of ${maxResponseBytes} bytes and was discarded. Request less data (for example, a narrower query or a smaller page) or raise \`maxResponseBytes\`.`,
+        ),
+    );
+  } catch (error) {
+    if (timedOut) throw await timeoutError();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+
   if (!response.ok) {
     let detail = text.slice(0, 240);
     try {
