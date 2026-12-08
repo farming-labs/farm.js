@@ -596,3 +596,279 @@ describe("@farm.js/mcp skills, cache hints, ETag, and full tool source compatibi
     expect(promptRes.result.messages[0].content.text).toBe("Review item 99.");
   });
 });
+
+describe("@farm.js/mcp MCP Skills extension (skills/list and skills/get)", () => {
+  const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
+  const modern = (method: string) => ({
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": method,
+  });
+  const ENVELOPE = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientCapabilities": {},
+  };
+
+  /** Reads each listed file back and checks its byte size and digest, as mcpfs does on open. */
+  async function expectFilesVerify(
+    callRpc: Awaited<ReturnType<typeof mountMcp>>["callRpc"],
+    files: Array<{ uri: string; digest: string; size: number }>,
+    headers: Record<string, string> = {},
+  ) {
+    for (const file of files) {
+      const { data } = await callRpc(
+        { jsonrpc: "2.0", id: 90, method: "resources/read", params: { uri: file.uri } },
+        headers,
+      );
+      const [content] = data.result.contents;
+      const bytes =
+        typeof content.text === "string"
+          ? new TextEncoder().encode(content.text)
+          : new Uint8Array(Buffer.from(content.blob, "base64"));
+      expect(bytes.byteLength, file.uri).toBe(file.size);
+      expect(await computeFarmSha256Digest(bytes), file.uri).toBe(file.digest);
+    }
+  }
+
+  it("advertises the extension and lists every skill file with its SHA-256 digest and byte size", async () => {
+    const skillBody =
+      "---\nname: triage\ndescription: Triage incidents\n---\n# Triage\nCheck the café logs first.\n";
+    const scriptBody = "echo checking ✓\n";
+    const logo = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]);
+    const { callRpc } = await mountMcp(
+      apiMcp({
+        name: "ops",
+        version: "1.2.0",
+        allowUnauthenticated: true,
+        cache: { ttlMs: 15_000, cacheScope: "public" },
+        skills: [
+          defineSkill({
+            name: "triage",
+            description: "Triage incidents",
+            content: skillBody,
+            files: [
+              { path: "scripts/check.sh", content: scriptBody },
+              { path: "assets/logo.png", content: logo, mimeType: "image/png" },
+            ],
+          }),
+          defineSkill({ name: "live", description: "Live report", content: () => "# Live\n" }),
+        ],
+      }),
+    );
+
+    const { data: initialized } = await callRpc({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "mcpfs", version: "1" },
+      },
+    });
+    expect(initialized.result.capabilities).toMatchObject({
+      resources: {},
+      extensions: { [SKILLS_EXTENSION]: {} },
+    });
+
+    const triage = {
+      uri: "skill://triage/SKILL.md",
+      frontmatter: { name: "triage", description: "Triage incidents" },
+      resources: [
+        {
+          uri: "skill://triage/SKILL.md",
+          digest: await computeFarmSha256Digest(skillBody),
+          size: Buffer.byteLength(skillBody),
+        },
+        {
+          uri: "skill://triage/scripts/check.sh",
+          digest: await computeFarmSha256Digest(scriptBody),
+          size: Buffer.byteLength(scriptBody),
+        },
+        {
+          uri: "skill://triage/assets/logo.png",
+          digest: await computeFarmSha256Digest(logo),
+          size: logo.byteLength,
+        },
+      ],
+    };
+    // A loader's bytes are only known when it runs, so the skill has no stable manifest.
+    const live = {
+      uri: "skill://live/SKILL.md",
+      frontmatter: { name: "live", description: "Live report" },
+      resources: "dynamic",
+    };
+
+    const { data: listed } = await callRpc({ jsonrpc: "2.0", id: 2, method: "skills/list" });
+    expect(listed.result).toEqual({
+      resultType: "complete",
+      skills: [triage, live],
+      ttlMs: 15_000,
+      cacheScope: "public",
+    });
+    await expectFilesVerify(callRpc, triage.resources);
+
+    const { data: got } = await callRpc({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "skills/get",
+      params: { uri: "skill://triage/SKILL.md" },
+    });
+    expect(got.result).toEqual({
+      resultType: "complete",
+      skill: triage,
+      ttlMs: 15_000,
+      cacheScope: "public",
+    });
+    for (const uri of ["skill://nope/SKILL.md", "skill://triage/scripts/check.sh"]) {
+      const { data: missing } = await callRpc({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "skills/get",
+        params: { uri },
+      });
+      expect(missing.error).toMatchObject({ code: -32602, message: expect.stringContaining(uri) });
+    }
+
+    // mcpfs negotiates protocol revision 2026-07-28 first, through server/discover.
+    const { data: discovered } = await callRpc(
+      { jsonrpc: "2.0", id: 5, method: "server/discover", params: { _meta: ENVELOPE } },
+      modern("server/discover"),
+    );
+    expect(discovered.result.capabilities.extensions).toEqual({ [SKILLS_EXTENSION]: {} });
+    const { data: modernList } = await callRpc(
+      { jsonrpc: "2.0", id: 6, method: "skills/list", params: { _meta: ENVELOPE } },
+      modern("skills/list"),
+    );
+    expect(modernList.result).toMatchObject({
+      resultType: "complete",
+      skills: [triage, live],
+      ttlMs: 15_000,
+      cacheScope: "public",
+    });
+  });
+
+  it("does not advertise the extension without skills", async () => {
+    const { callRpc } = await mountMcp(
+      apiMcp({
+        allowUnauthenticated: true,
+        resources: [
+          defineResource({
+            name: "status",
+            uri: "app://status",
+            description: "Live status JSON",
+            read: () => ({ json: { ready: true } }),
+          }),
+        ],
+      }),
+    );
+    const { data } = await callRpc({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "t", version: "1" },
+      },
+    });
+    expect(data.result.capabilities.extensions).toBeUndefined();
+  });
+
+  it("pages skills/list without splitting a skill and rejects a cursor it did not issue", async () => {
+    const names = Array.from(
+      { length: 120 },
+      (_, index) => `skill-${String(index).padStart(3, "0")}`,
+    );
+    const { callRpc } = await mountMcp(
+      apiMcp({
+        allowUnauthenticated: true,
+        skills: names.map((name) =>
+          defineSkill({
+            name,
+            description: `Skill ${name}`,
+            content: `# ${name}\n`,
+            files: [{ path: "notes.md", content: `${name} notes\n` }],
+          }),
+        ),
+      }),
+    );
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const { data } = await callRpc({
+        jsonrpc: "2.0",
+        id: pages + 1,
+        method: "skills/list",
+        ...(cursor === undefined ? {} : { params: { cursor } }),
+      });
+      pages += 1;
+      for (const skill of data.result.skills) {
+        expect(skill.resources.map((file: { uri: string }) => file.uri)).toEqual([
+          skill.uri,
+          skill.uri.replace("SKILL.md", "notes.md"),
+        ]);
+        seen.push(skill.frontmatter.name);
+      }
+      cursor = data.result.nextCursor;
+    } while (cursor !== undefined && pages < 10);
+    expect(pages).toBeGreaterThan(1);
+    expect(seen).toEqual(names);
+
+    const { data: invalid } = await callRpc({
+      jsonrpc: "2.0",
+      id: 20,
+      method: "skills/list",
+      params: { cursor: "not-a-cursor" },
+    });
+    expect(invalid.error).toMatchObject({ code: -32602 });
+  });
+
+  it("keeps skills the principal cannot read out of skills/list and skills/get", async () => {
+    const { callRpc } = await mountMcp(
+      apiMcp({
+        authorize: ({ request }) => {
+          const auth = request.headers.get("authorization");
+          if (auth === "Bearer alpha") return { subject: "u1", skills: ["alpha"] };
+          if (auth === "Bearer all") return { subject: "u2" };
+          return false;
+        },
+        skills: [
+          defineSkill({ name: "alpha", description: "Alpha skill", content: "# Alpha\n" }),
+          defineSkill({ name: "beta", description: "Beta skill", content: "# Beta\n" }),
+        ],
+      }),
+    );
+
+    const alpha = { authorization: "Bearer alpha" };
+    const { data: alphaList } = await callRpc(
+      { jsonrpc: "2.0", id: 1, method: "skills/list" },
+      alpha,
+    );
+    expect(alphaList.result.skills.map((skill: { uri: string }) => skill.uri)).toEqual([
+      "skill://alpha/SKILL.md",
+    ]);
+    await expectFilesVerify(callRpc, alphaList.result.skills[0].resources, alpha);
+
+    const { data: hidden } = await callRpc(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "skills/get",
+        params: { uri: "skill://beta/SKILL.md" },
+      },
+      alpha,
+    );
+    expect(hidden.error).toMatchObject({ code: -32602 });
+
+    const { data: allList } = await callRpc(
+      { jsonrpc: "2.0", id: 3, method: "skills/list" },
+      { authorization: "Bearer all" },
+    );
+    expect(allList.result.skills.map((skill: { uri: string }) => skill.uri)).toEqual([
+      "skill://alpha/SKILL.md",
+      "skill://beta/SKILL.md",
+    ]);
+  });
+});

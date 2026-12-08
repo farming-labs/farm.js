@@ -808,6 +808,10 @@ The default server also exposes MCP resources for progressive discovery and `mcp
 - `resources/list` and `resources/read` serve every listed page as a `page://<path>` Markdown resource
   alongside any skills in `public/.well-known/agent-skills/` as `skill://<name>/SKILL.md` (plus
   supporting files) with SHA-256 digests in `_meta.digest`.
+- With at least one skill, the server declares the
+  [MCP Skills extension](https://skills.extensions.modelcontextprotocol.io/) and answers `skills/list`
+  and `skills/get`, which give each skill file's SHA-256 `digest` and byte `size` so `mcpfs` verifies
+  every skill file it opens.
 - `resources/templates/list` advertises `page://{+path}` for on-demand reads.
 - Responses include `X-Farm-MCP-Catalog-ETag` and `X-Farm-MCP-Cache-Ttl-Ms` so CLI and filesystem mount
   clients can cache reads and detect catalog changes cleanly.

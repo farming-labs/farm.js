@@ -729,8 +729,17 @@ supporting files) with a `sha256:<hex>` digest in `_meta.digest`. Farm.js comput
 static skills and fails closed if a configured or dynamically generated skill does not match its expected
 digest.
 
+The server also declares the [MCP Skills extension](https://skills.extensions.modelcontextprotocol.io/)
+(`io.modelcontextprotocol/skills` under `capabilities.extensions`) and answers its `skills/list` (paged
+with `nextCursor`) and `skills/get` methods. Each entry lists every file of the skill with its `digest`
+and byte `size`, which is what lets a client such as `mcpfs` verify each file it opens. A skill whose
+`SKILL.md` or a supporting file comes from a loader function is listed with `resources: "dynamic"`: its
+bytes are known only when the loader runs, so clients cannot verify it (the server still checks a declared
+`digest`).
+
 - **Per-principal allowlisting:** Return `skills: ["triage-incidents"]` from `mcp.authorize` to restrict
-  which skills a caller can list or read. Unknown skill names fail closed.
+  which skills a caller can list or read, through `resources/list` and `skills/list` alike. Unknown skill
+  names fail closed.
 - **Public discovery mirror:** When `allowUnauthenticated: true` is set, Farm.js also serves static skills at
   `/.well-known/agent-skills/index.json` and `/.well-known/agent-skills/<name>/...` with `X-Skill-Digest`.
   The mirror answers after app middleware, and only for a request the app itself answered with a 404, so
