@@ -1,9 +1,10 @@
 // @vitest-environment node
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it, onTestFailed, vi } from "vitest";
 import { startDevServer } from "../server/create-server";
 import { logger } from "../utils";
 import { getAvailablePort } from "./dev-server-port";
@@ -82,6 +83,95 @@ async function start(root: string) {
     (restarts.at(-1) ?? server).watcher.emit("change", file);
   };
   return { server, port, restarts, theme, editConfig };
+}
+
+/**
+ * Runs `startDevServer` with restarts in a process of its own, holding the server it returned:
+ * a server started after a close keeps that process running. The process emits an edit to the
+ * config on "edited", closes its server on "close", and requests `/api/slow` on "request".
+ */
+async function startDevProcess(root: string) {
+  const file = path.join(root, "farm.config.ts");
+  const startFile = path.join(root, "start.mjs");
+  await fs.writeFile(
+    startFile,
+    `import { startDevServer } from ${JSON.stringify(
+      pathToFileURL(path.join(packageRoot, "dist", "server.mjs")).href,
+    )};
+const server = await startDevServer({ root: process.cwd() }, 0, {
+  restartOnConfigChange: true,
+  onRestart: () => console.log("farm:test:restarted"),
+});
+const { port } = server.httpServer.address();
+process.on("message", async (message) => {
+  if (message === "edited") server.watcher.emit("change", ${JSON.stringify(file)});
+  if (message === "request") void fetch(\`http://localhost:\${port}/api/slow\`).catch(() => {});
+  if (message === "close") {
+    await server.close();
+    process.send("farm:test:closed");
+    process.disconnect();
+    // Names what still holds the process if it outlives the close.
+    setTimeout(() => console.log("farm:test:alive", process.getActiveResourcesInfo()), 5_000).unref();
+  }
+});
+process.send("farm:test:ready");
+`,
+  );
+  const child = spawn(process.execPath, [startFile], {
+    cwd: root,
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+  });
+  const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+  cleanups.push(async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    child.kill("SIGKILL");
+    await exited;
+  });
+  let output = "";
+  let step = "start";
+  child.on("message", (message) => (step = String(message)));
+  onTestFailed(() => console.log(`The dev server process, last at "${step}":\n${output}`));
+  const read = (chunk: Buffer) => (output += String(chunk));
+  child.stdout.on("data", read);
+  child.stderr.on("data", read);
+  /** Resolves once the process prints `text`; fails if it exits first. */
+  const printed = (text: string) =>
+    new Promise<void>((resolve, reject) => {
+      const check = () => {
+        if (!output.includes(text)) return;
+        child.stdout.off("data", check);
+        child.stderr.off("data", check);
+        resolve();
+      };
+      child.stdout.on("data", check);
+      child.stderr.on("data", check);
+      check();
+      void exited.then((code) =>
+        reject(new Error(`The dev server process exited with ${code} before printing "${text}"`)),
+      );
+    });
+  /** Waits for a message from the process, which must be sent after this is called. */
+  const received = (expected: string) => {
+    const message = new Promise<void>((resolve) =>
+      child.on("message", (message) => message === expected && resolve()),
+    );
+    return () =>
+      Promise.race([
+        message,
+        exited.then((code) => {
+          throw new Error(`The dev server process exited with ${code} before "${expected}"`);
+        }),
+      ]);
+  };
+  const ready = received("farm:test:ready");
+  await ready();
+  return {
+    send: (message: string) => child.send(message),
+    received,
+    printed,
+    exited,
+    output: () => output,
+  };
 }
 
 /** Has the next config evaluation save `text` as the config: an edit made during a load. */
@@ -508,5 +598,84 @@ describe("development server on a Farm config edit", () => {
     await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
     expect(portOf(restarts[0]!)).toBe(second);
     expect((await fetch(`http://localhost:${second}/`)).status).toBe(200);
+  }, 90_000);
+  it("starts no server after the caller closes the running one while an edit loads", async () => {
+    const root = await createProject();
+    const dev = await startDevProcess(root);
+    const loading = dev.received("farm:test:loading");
+
+    // The edited config waits, mid-load, until the server is being closed.
+    await fs.writeFile(
+      path.join(root, "farm.config.ts"),
+      `process.send("farm:test:loading");
+await new Promise((resolve) => process.on("message", (message) => message === "release" && resolve()));
+export default { images: { provider: "none" }, theme: { default: "light" } };
+`,
+    );
+    dev.send("edited");
+    await loading();
+    dev.send("close");
+    dev.send("release");
+
+    await Promise.race([dev.exited, dev.printed("Restarting the dev server")]);
+    expect(dev.output()).not.toContain("Restarting the dev server");
+    expect(dev.output()).not.toContain("farm:test:restarted");
+    expect(await dev.exited).toBe(0);
+  }, 90_000);
+
+  it("starts no server after the caller closes the one a restart is replacing", async () => {
+    const root = await createProject();
+    await fs.mkdir(path.join(root, "src", "app", "api", "slow"), { recursive: true });
+    await fs.writeFile(
+      path.join(root, "src", "app", "api", "slow", "route.ts"),
+      `export async function GET() {
+  await new Promise((resolve) => process.on("message", (message) => message === "respond" && resolve()));
+  return new Response("slow");
+}
+`,
+    );
+    const dev = await startDevProcess(root);
+    dev.send("request");
+    // The restart waits for that request before it closes the server the process holds.
+    await fs.writeFile(path.join(root, "farm.config.ts"), config("light"));
+    dev.send("edited");
+    await dev.printed("Waiting for 1 request to finish before the dev server restarts");
+    dev.send("close");
+    dev.send("respond");
+
+    await Promise.race([dev.exited, dev.printed("farm:test:restarted")]);
+    expect(dev.output()).not.toContain("farm:test:restarted");
+    expect(await dev.exited).toBe(0);
+  }, 90_000);
+
+  it("ends the wait after a failed restart when the caller closes its server", async () => {
+    const root = await createProject();
+    const dev = await startDevProcess(root);
+    await fs.writeFile(
+      path.join(root, "farm.config.ts"),
+      config("light").replace(
+        "export default {",
+        `export default {
+  vite: { plugins: [{ name: "fails", configureServer() { throw new Error("no server"); } }] },`,
+      ),
+    );
+    dev.send("edited");
+    await dev.printed("The dev server did not restart after farm.config.ts changed");
+    dev.send("close");
+
+    // Without a server, the restarts wait for the next edit; the close ends that wait.
+    expect(await dev.exited).toBe(0);
+    expect(dev.output()).not.toContain("farm:test:restarted");
+  }, 90_000);
+
+  it("closes the running server when the caller closes the one it first received", async () => {
+    const root = await createProject();
+    const { server, port, restarts, editConfig } = await start(root);
+
+    await editConfig(config("light"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    await server.close();
+
+    await expect(fetch(`http://localhost:${port}/`)).rejects.toThrow();
   }, 90_000);
 });
