@@ -18,6 +18,8 @@ export interface StartProductionServerOptions {
   env?: NodeJS.ProcessEnv;
   /** The runtime that runs the entry. Defaults to the current Node binary. */
   command?: string;
+  /** Arguments the runtime takes before the entry, such as `["run", "--allow-net"]` for Deno. */
+  args?: string[];
   /** Picks a candidate port. Only tests of this helper replace it. */
   getPort?: () => Promise<number>;
 }
@@ -26,7 +28,7 @@ const MAX_PORT_ATTEMPTS = 5;
 const READY_TIMEOUT_MS = 30_000;
 
 /**
- * Start a built `node-server` (or `bun`) output and resolve once it listens.
+ * Start a built `node-server`, `bun`, or `deno-server` output and resolve once it listens.
  *
  * The production entry cannot bind port 0 (it treats `PORT=0` as unset and falls back to
  * 3000), so the port has to be picked first and is free for a moment before the child
@@ -63,7 +65,7 @@ function spawnOnPort(
   const output = () => chunks.join("");
   const child = spawn(
     options.command ?? process.execPath,
-    [path.join(serverDirectory, "index.mjs")],
+    [...(options.args ?? []), path.join(serverDirectory, "index.mjs")],
     {
       cwd: serverDirectory,
       env: { ...process.env, ...options.env, HOST: "127.0.0.1", PORT: String(port) },

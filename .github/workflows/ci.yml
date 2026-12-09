@@ -506,6 +506,15 @@ jobs:
         with:
           bun-version: "1.4.4"
 
+      # Core's deno-server test starts the built server with Deno and skips without it. 2.4.0 is
+      # the oldest Deno the deployment docs support. Deno 2.9 and newer load bare builtin ids such
+      # as "zlib", so a newer version would pass a build that older ones refuse.
+      - name: Setup Deno
+        if: runner.os == 'Linux'
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: "2.4.0"
+
       - name: Get pnpm store directory
         shell: bash
         run: |
