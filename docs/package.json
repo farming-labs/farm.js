@@ -46,7 +46,7 @@
     "prisma": "6.7.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.5.3",
-    "vite": "8.3.4",
+    "vite": "8.4.1",
     "vitest": "5.0.5"
   }
 }

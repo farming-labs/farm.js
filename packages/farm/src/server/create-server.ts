@@ -24,11 +24,7 @@ import {
 import { setEnv, type EnvParser } from "../env";
 import { DEFAULT_FARM_SERVER_GRACEFUL_SHUTDOWN_TIMEOUT } from "../server-http";
 import { PluginManager } from "../plugin";
-import {
-  closeViteDevServer,
-  createFarmDevLifecyclePlugin,
-  createViteDevServer,
-} from "./dev-lifecycle";
+import { createFarmDevLifecyclePlugin, createViteDevServer } from "./dev-lifecycle";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import fs from "fs";
 import path from "path";
@@ -299,7 +295,6 @@ export async function createServer(
   // Every path an instrumentation file can have, and the modules the loaded one imports.
   let instrumentationFiles: string[] = [];
   let server: ViteDevServer | undefined;
-  let pendingViteServer: ViteDevServer | undefined;
   try {
     const root = config.root || process.cwd();
 
@@ -572,12 +567,8 @@ export async function createServer(
         },
         withHostFlag(withPortFlag(finalConfig.vite, options.port), options.host),
       ),
-      (candidate) => {
-        pendingViteServer = candidate;
-      },
     );
 
-    pendingViteServer = undefined;
     (server as any).__farmPluginManager = pluginManager;
     (server as any).__farmResolvedConfig = resolvedConfig;
     (server as any).__farmInstrumentation = instrumentation;
@@ -640,14 +631,8 @@ export async function createServer(
       // even when an individual shutdown step rejects.
       await attempt("close the dev server", server.close.bind(server));
     } else {
-      const partialServer = pendingViteServer;
-      if (partialServer) {
-        await attempt("close the partially created Vite server", () =>
-          closeViteDevServer(partialServer, partialServer.close.bind(partialServer)),
-        );
-      }
-      // Construction may fail before the lifecycle wrapper is installed.
-      // These owners are idempotent if a late Vite hook fails after installation.
+      // Vite closed the server it failed to construct before rejecting. Construction may fail
+      // before the lifecycle wrapper is installed; these owners are idempotent if it was.
       await attempt("close the plugin runtime", () =>
         pluginManager?.closeRuntime("dev-server-creation-failed"),
       );

@@ -210,6 +210,17 @@ const closedEvents = [
   "instrumentation-shutdown",
 ];
 
+// Vite closes a server whose construction fails before it rejects, so the error reaches onError
+// after that close, and Farm.js releases its runtime after reporting it.
+const constructionEvents = [
+  "register",
+  "vite-close",
+  "onError",
+  "init-dispose",
+  "instrumentation-cleanup",
+  "instrumentation-shutdown",
+];
+
 describe("development server creation failure cleanup", () => {
   it.each(["sync", "async"] as const)(
     "finishes other error reporters before cleanup when one fails %s",
@@ -280,7 +291,7 @@ describe("development server creation failure cleanup", () => {
       expect(state.server!.httpServer?.listening ?? false).toBe(false);
       expect(process.listenerCount("SIGTERM")).toBe(signals);
       for (const close of closers) expect(close).toHaveBeenCalledTimes(1);
-      expect(state.events).toEqual(closedEvents.filter((event) => event !== "setup-dispose"));
+      expect(state.events).toEqual(constructionEvents);
     },
     60_000,
   );
@@ -331,7 +342,7 @@ describe("development server creation failure cleanup", () => {
       release.resolve();
       expect(await result).toBe(state.originalError);
       expect(state.server!.watcher.closed).toBe(true);
-      expect(state.events).toEqual(closedEvents.filter((event) => event !== "setup-dispose"));
+      expect(state.events).toEqual(constructionEvents);
     } finally {
       release.resolve();
       await result;
@@ -347,7 +358,7 @@ describe("development server creation failure cleanup", () => {
       state.reporterFailure = "async";
       await expect(createServer({ root })).rejects.toBe(state.originalError);
       expect(state.server!.watcher.closed).toBe(true);
-      expect(state.events).toEqual(closedEvents.filter((event) => event !== "setup-dispose"));
+      expect(state.events).toEqual(constructionEvents);
       expect(log).toHaveBeenCalledWith(expect.stringContaining("close"), expect.any(Error));
     },
     60_000,
