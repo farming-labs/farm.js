@@ -295,6 +295,39 @@ describe("development server on a Farm config edit", () => {
     await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
     expect(await theme()).toBe("light");
   }, 90_000);
+  it("tells a server it closes for a restart which config the next server runs", async () => {
+    const root = await createProject();
+    const key = Symbol.for(`farm-restart-next-config:${root}`);
+    type RecordedServer = {
+      __farmRestarting?: boolean;
+      __farmNextConfig?: { plugins: Array<{ name: string }> };
+    };
+    const servers = () => ((globalThis as Record<symbol, unknown>)[key] ?? []) as RecordedServer[];
+    cleanups.push(async () => delete (globalThis as Record<symbol, unknown>)[key]);
+    // A plugin that records each dev server it runs in, as `convex()` keeps the one it got.
+    const recorderConfig = (withRecorder: boolean, theme: string) => `export default {
+  images: { provider: "none" },
+  theme: { default: ${JSON.stringify(theme)} },
+  plugins: ${withRecorder ? `[{ name: "test:recorder", dev: { server(server) { (globalThis[Symbol.for(${JSON.stringify(`farm-restart-next-config:${root}`)})] ??= []).push(server); } } }]` : "[]"},
+};
+`;
+    const pluginNames = (server: RecordedServer | undefined) =>
+      server?.__farmNextConfig?.plugins.map((plugin) => plugin.name);
+    await fs.writeFile(path.join(root, "farm.config.ts"), recorderConfig(true, "dark"));
+    const { restarts, editConfig } = await start(root);
+    expect(servers()).toHaveLength(1);
+
+    await editConfig(recorderConfig(true, "light"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(servers()[0]?.__farmRestarting).toBe(true);
+    expect(pluginNames(servers()[0])).toContain("test:recorder");
+
+    await editConfig(recorderConfig(false, "light"));
+    await vi.waitFor(() => expect(restarts).toHaveLength(2), { timeout: 30_000 });
+    expect(servers()).toHaveLength(2);
+    expect(servers()[1]?.__farmRestarting).toBe(true);
+    expect(pluginNames(servers()[1])).not.toContain("test:recorder");
+  }, 90_000);
   it("names the file whose edit it applies when the last report names another", async () => {
     const root = await createProject();
     const infos: string[] = [];
@@ -348,6 +381,34 @@ describe("development server on a Farm config edit", () => {
     await vi.waitFor(() => expect(restarts).toHaveLength(2), { timeout: 30_000 });
     expect(infos).toContain("src/label.ts changed. Restarting the dev server...");
     expect(registered()).toHaveLength(2);
+  }, 90_000);
+
+  it("keeps the running server for an instrumentation file that fails to load, then applies the fix", async () => {
+    const root = await createProject();
+    const errors: string[] = [];
+    vi.spyOn(logger, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+    const instrumentationFile = path.join(root, "src", "instrumentation.ts");
+    await fs.writeFile(instrumentationFile, "export function register() {}\n");
+    const { server, restarts, theme } = await start(root);
+
+    await fs.writeFile(instrumentationFile, "export function register( {\n");
+    server.watcher.emit("change", instrumentationFile);
+    await vi.waitFor(
+      () =>
+        expect(errors.join("\n")).toContain(
+          "src/instrumentation.ts changed, but the instrumentation file failed to load, so the dev server keeps running the previous one",
+        ),
+      { timeout: 30_000 },
+    );
+    expect(await theme()).toBe("dark");
+    expect(restarts).toHaveLength(0);
+
+    await fs.writeFile(instrumentationFile, "export async function register() {}\n");
+    server.watcher.emit("change", instrumentationFile);
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("dark");
   }, 90_000);
 
   it("watches a module the instrumentation file imports from outside the app root, from the first server on", async () => {

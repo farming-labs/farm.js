@@ -3,6 +3,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { ProxyTracerProvider } from "@opentelemetry/api";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   createFarmInstrumentationLifecycle,
@@ -66,6 +67,61 @@ describe("instrumentation convention", () => {
     await Promise.all([lifecycle.start(), lifecycle.start()]);
     await Promise.all([lifecycle.shutdown(), lifecycle.shutdown()]);
     expect(calls).toEqual(["register:production:nodejs", "registered-cleanup", "module-shutdown"]);
+  });
+
+  it("lets the next register() start an OpenTelemetry SDK after the last one shut down", async () => {
+    const { NodeSDK } = await import("@opentelemetry/sdk-node");
+    const { InMemorySpanExporter, SimpleSpanProcessor } =
+      await import("@opentelemetry/sdk-trace-base");
+    const { trace } = await import("@opentelemetry/api");
+
+    // A development restart runs register() again in the same process.
+    for (const generation of [1, 2, 3]) {
+      const exporter = new InMemorySpanExporter();
+      const processor = new SimpleSpanProcessor(exporter);
+      const lifecycle = createFarmInstrumentationLifecycle(
+        {
+          register() {
+            const sdk = new NodeSDK({
+              spanProcessors: [processor],
+              instrumentations: [],
+              metricReaders: [],
+            });
+            sdk.start();
+            return { shutdown: () => sdk.shutdown() };
+          },
+        },
+        { root: "/app", mode: "development", runtime: "nodejs" },
+      );
+      await lifecycle.start();
+      trace.getTracer("farm-test").startSpan(`request ${generation}`).end();
+      // The SDK's resource detectors resolve asynchronously; the export waits for them.
+      await processor.forceFlush();
+      expect(exporter.getFinishedSpans().map((span) => span.name)).toEqual([
+        `request ${generation}`,
+      ]);
+      await lifecycle.shutdown();
+    }
+  });
+
+  it("leaves OpenTelemetry providers that register() did not set", async () => {
+    const { trace } = await import("@opentelemetry/api");
+    const { BasicTracerProvider } = await import("@opentelemetry/sdk-trace-base");
+    const provider = new BasicTracerProvider();
+    trace.disable();
+    expect(trace.setGlobalTracerProvider(provider)).toBe(true);
+    try {
+      const lifecycle = createFarmInstrumentationLifecycle(
+        { register() {} },
+        { root: "/app", mode: "development", runtime: "nodejs" },
+      );
+      await lifecycle.start();
+      await lifecycle.shutdown();
+      // The API hands out its proxy; the provider behind it is still the app's.
+      expect((trace.getTracerProvider() as ProxyTracerProvider).getDelegate()).toBe(provider);
+    } finally {
+      trace.disable();
+    }
   });
 
   it("runs exported shutdown even when registered cleanup fails", async () => {

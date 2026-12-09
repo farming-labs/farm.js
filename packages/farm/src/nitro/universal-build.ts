@@ -284,6 +284,11 @@ import {
 } from "./ssr-public-assets";
 import { createFarmNetlifyEntry, resolveNitroNetlifyEntry } from "./netlify-entry";
 import { farmStripPlatformConfigPlugin } from "../build/strip-platform-config";
+import {
+  farmBuildRecordPlugin,
+  recordFarmBuildOutputDir,
+  recordFarmBuildPrerender,
+} from "../build/build-record";
 import { createReactProductionModePlugin } from "../build/production-node-env";
 import type { FarmPlatform } from "../platform";
 import {
@@ -2803,9 +2808,11 @@ async function buildClient(
     // Generate client hydration entry code
     // Keep generated entries under the project so bare imports resolve through the
     // application's node_modules, including isolated production-build fixtures.
-    const clientEntryRoot = path.join(root, ".farm", "tmp");
-    await fs.mkdir(clientEntryRoot, { recursive: true });
-    const clientEntryDir = await fs.mkdtemp(path.join(clientEntryRoot, "client-entry-"));
+    // The path is fixed: the bundler hashes chunk names over content that still names each
+    // module's path, so a random directory would give the same source different file names.
+    const clientEntryDir = path.join(root, ".farm", "tmp", `client-entry-${platform}`);
+    await fs.rm(clientEntryDir, { recursive: true, force: true });
+    await fs.mkdir(clientEntryDir, { recursive: true });
     const clientEntryPath = path.join(clientEntryDir, "farm-client-entry.tsx");
     const clientHydrationCode = generateClientHydrationEntry(
       clientPages,
@@ -3129,6 +3136,7 @@ async function buildClient(
             pluginManager,
           ),
           farmEnvironmentFunctionsPlugin(config),
+          farmBuildRecordPlugin(),
         ],
         mode: "production",
         css: postcssSearchPath
@@ -7729,6 +7737,7 @@ async function buildSSRInMemory(
       },
       plugins: [
         ssrSideEffects.plugin,
+        farmBuildRecordPlugin(),
         createFarmThemeCssPlugin(config.theme, config.basePath),
         ...(tailwindVitePlugin ? [tailwindVitePlugin] : []),
         ...(rendererVitePlugins as any[]),
@@ -17581,6 +17590,26 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     nameCodeSplittingGroups(rollupConfig);
     if (runsOnDeno(preset)) prefixNodeBuiltinImports(rollupConfig);
   });
+  // The whole-build cache stamps every module the server bundles read, the prerenderer's included.
+  const recordBundleModules = (rollupConfig: { plugins?: unknown }) => {
+    const configuredPlugins = rollupConfig.plugins;
+    rollupConfig.plugins = [
+      ...(Array.isArray(configuredPlugins)
+        ? configuredPlugins
+        : configuredPlugins
+          ? [configuredPlugins]
+          : []),
+      farmBuildRecordPlugin(),
+    ];
+  };
+  nitroInstance.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
+    recordBundleModules(rollupConfig);
+  });
+  nitroInstance.hooks.hook("prerender:init", (prerenderer) => {
+    prerenderer.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
+      recordBundleModules(rollupConfig);
+    });
+  });
   if (serverChunkMinifier || useRolldownBuilder) {
     // Register after Nitro and user hooks are prepared so the minifier is the
     // final renderChunk transform, matching Nitro's Terser ordering.
@@ -17625,6 +17654,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     const previousPrerender = process.env[FARM_PRERENDER_ENV];
     process.env[FARM_PRERENDER_ENV] = "1";
     try {
+      recordFarmBuildPrerender();
       await nitroBuilder.prerender(nitroInstance);
     } finally {
       if (previousPrerender === undefined) delete process.env[FARM_PRERENDER_ENV];
@@ -17674,6 +17704,13 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       sharpRuntimeStagePromise,
       prebuiltSSRFilesPromise,
     ]);
+  for (const dir of [
+    nitroInstance.options.output.dir,
+    nitroInstance.options.output.publicDir,
+    nitroInstance.options.output.serverDir,
+  ]) {
+    recordFarmBuildOutputDir(dir);
+  }
   await nitroInstance.close();
   if (nitroBuildResult.status === "rejected") {
     if (sharpRuntimeStageResult.status === "fulfilled" && sharpRuntimeStageResult.value) {

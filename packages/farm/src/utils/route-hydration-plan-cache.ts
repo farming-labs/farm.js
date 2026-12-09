@@ -33,7 +33,7 @@ export interface RestoredRouteHydrationPlan {
 }
 
 /** Bump whenever hydration plan semantics or this file's shape change. */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const ENV_PROJECT_FILES = [
   "package.json",
@@ -86,11 +86,12 @@ function stampAnyPath(target: string): string {
 }
 
 /**
- * The packages a `node_modules` directory holds, by name, and which of them are links. The
+ * The packages a `node_modules` directory holds, by name, and where each linked one points. The
  * directory's own modification time is not a fingerprint: the first dev server run creates Vite's
  * `node_modules/.vite`, which would discard everything that run persisted. A package name never
  * starts with a dot, so tool caches (`.vite`, `.cache`) are left out; installs that keep the names
- * rewrite the lockfiles and package manager sentinels hashed beside this.
+ * rewrite the lockfiles and package manager sentinels hashed beside this. A link's target is part
+ * of the stamp because `bun link` repoints one without touching either.
  */
 function stampInstalledPackages(dir: string): string {
   let entries: fs.Dirent[];
@@ -102,9 +103,23 @@ function stampInstalledPackages(dir: string): string {
   const names: string[] = [];
   for (const entry of entries) {
     if (entry.name.startsWith(".")) continue;
-    names.push(entry.isSymbolicLink() ? `${entry.name}@` : entry.name);
+    if (entry.name.startsWith("@") && entry.isDirectory()) {
+      names.push(`${entry.name}/{${stampInstalledPackages(path.join(dir, entry.name))}}`);
+    } else if (entry.isSymbolicLink()) {
+      names.push(`${entry.name}@${readLinkTarget(path.join(dir, entry.name))}`);
+    } else {
+      names.push(entry.name);
+    }
   }
   return names.sort().join(",");
+}
+
+function readLinkTarget(link: string): string {
+  try {
+    return fs.readlinkSync(link);
+  } catch {
+    return "";
+  }
 }
 
 /**

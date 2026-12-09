@@ -231,18 +231,55 @@ export async function sendWebResponse(res: ServerResponse, response: Response): 
   }
 }
 
+const HOP_BY_HOP_HEADERS = [
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+] as const;
+
+/**
+ * @internal Remove the fields that describe one connection (RFC 9110, section 7.6.1), and the
+ * ones its `Connection` field names, before a proxy forwards a message on another connection.
+ */
+export function removeHopByHopHeaders(headers: Headers): void {
+  const connectionOptions = headers.get("connection")?.split(",") ?? [];
+  for (const option of connectionOptions) {
+    const header = option.trim();
+    if (/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(header)) {
+      headers.delete(header);
+    }
+  }
+
+  for (const header of HOP_BY_HOP_HEADERS) {
+    headers.delete(header);
+  }
+}
+
 /**
  * Forward a config rewrite to another origin. The upstream's redirect goes back to the visitor
  * with its `Location` and cookies, as a proxy passes it, instead of being followed on the
  * visitor's behalf. `fetch()` decodes a compressed body but keeps the upstream's
  * `Content-Encoding` and `Content-Length`, which then describe bytes the client never gets.
+ * Hop-by-hop fields stay on their side: the visitor's `Proxy-Authorization` is not sent to the
+ * upstream, and a visitor's `Keep-Alive` or `Upgrade`, which `fetch()` refuses, does not fail it.
  */
 export async function fetchFarmExternalRewrite(request: Request): Promise<Response> {
-  const response = await fetch(request, { redirect: "manual" });
-  if (!response.headers.has("content-encoding")) return response;
+  const requestHeaders = new Headers(request.headers);
+  removeHopByHopHeaders(requestHeaders);
+  const response = await fetch(new Request(request, { headers: requestHeaders }), {
+    redirect: "manual",
+  });
   const headers = new Headers(response.headers);
-  headers.delete("content-encoding");
-  headers.delete("content-length");
+  removeHopByHopHeaders(headers);
+  if (headers.has("content-encoding")) {
+    headers.delete("content-encoding");
+    headers.delete("content-length");
+  }
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

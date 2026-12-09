@@ -82,7 +82,9 @@ or `.env.development.local` restarts the server too, so the config, its `env` pa
 code see the new values; a variable set in the shell still wins over the file. So does an edit to a
 local module a config file imports, such as `./src/lib/integrations.ts`, since the config keeps the
 values it read, and creating, editing, or deleting `instrumentation.ts` or a module it imports, so
-`register` runs again. Apps with
+`register` runs again. An edited `instrumentation.ts` that fails to build or import keeps the
+running server the same way; one whose `register` throws leaves no server until the next save.
+Apps with
 `serverComponents` restart the same way. With `farm dev --desktop` and `farm dev --mobile`, the
 server restarts behind the open window or app, which keeps its URL; with `--mobile`, Metro keeps
 serving native screens. A change to the `desktop` block, such as the window or name, closes the
@@ -93,7 +95,8 @@ yourself restarts the same way with
 `startDevServer(config, port, { restartOnConfigChange: true, onRestart(server) {} })`; the
 restart closes the server `startDevServer` returned, and `onRestart` receives each new one.
 Without the option, `server.restart()` keeps the old config: call `server.close()` and
-create a new server.
+create a new server. Vite restarts the server itself when a `vite.config` file in the app root
+changes, including one created while `farm dev` runs.
 
 ## TypeScript
 
@@ -112,6 +115,10 @@ an explicit script so the same command runs locally and in CI:
 A top-level `typescript.tsconfigPath` or `typescript.ignoreBuildErrors` setting has no effect in
 Farm.js. Configure compiler behavior in `tsconfig.json`; point an explicit `tsc -p` command at a
 different file when needed.
+
+To resolve imports through `tsconfig.json` `paths`, set `vite: { resolve: { tsconfigPaths: true } }`.
+`farm dev` applies an edit to `tsconfig.json`, such as a new `paths` target, while it runs: open
+pages reload, and API routes and middleware load again with the new imports.
 
 ## Renderer
 
@@ -1474,7 +1481,9 @@ query. A query written in the destination replaces the incoming query string.
 Rewrites use after-files semantics in development and production: an existing Farm.js page, API,
 integration, docs, image, or metadata route wins, and the rewrite is considered only as a fallback.
 A rewrite destination on another origin is proxied: Farm.js forwards the request there and returns the
-upstream response, in development and production.
+upstream response, in development and production. As a proxy does, it drops the hop-by-hop headers
+(`Connection` and the fields it names, `Keep-Alive`, `Proxy-Authorization`, `Proxy-Authenticate`,
+`TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`) in both directions.
 Both modes handle a request in the same order: redirects first, before any route or middleware;
 then rewrites; then app middleware; then the route. An internal rewrite is routed as a direct
 request for its destination would be, so the destination's middleware and its page or API route

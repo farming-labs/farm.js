@@ -40,7 +40,8 @@ function linksIn(node: Node): HTMLAnchorElement[] {
   // Most added content (a table row, a component's markup) holds no Link, and finding none this
   // way builds no list.
   if (node.firstElementChild && node.querySelector(LINK)) {
-    links.push(...node.querySelectorAll(LINK));
+    // Not a spread: a page can hold more Links than one call takes arguments.
+    for (const link of node.querySelectorAll(LINK)) links.push(link);
   }
   return links.filter(isRouted);
 }

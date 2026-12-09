@@ -48,4 +48,22 @@ describe("files that refresh routes in farm dev", () => {
     }
     expect(isFarmAppRuntimeFile("/app/src/lib/page.tsx", appDirs, builtIn)).toBe(false);
   });
+
+  it("counts every application metadata route the scan discovers", () => {
+    const builtIn = extensions();
+
+    for (const file of [
+      "sitemap.ts",
+      "robots.js",
+      "manifest.ts",
+      "llms.ts",
+      "llms-full.js",
+      "blog/sitemap.ts",
+    ]) {
+      expect(isFarmAppRuntimeFile(`/app/src/app/${file}`, appDirs, builtIn), file).toBe(true);
+    }
+    for (const file of ["llms.tsx", "llms-full.md", "llms.txt", "sitemap.xml"]) {
+      expect(isFarmAppRuntimeFile(`/app/src/app/${file}`, appDirs, builtIn), file).toBe(false);
+    }
+  });
 });

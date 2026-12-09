@@ -1,13 +1,15 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ResolvedFarmConfig } from "../config";
 import { createBundledEnv } from "../env";
 import { getFarmSourceRoots } from "../source-roots";
 import { FARM_VERSION } from "../version";
+import { startFarmBuildRecord, stopFarmBuildRecord, type FarmBuildRecord } from "./build-record";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const MAX_TRACKED_INPUT_FILES = 25_000;
 const MAX_TRACKED_OUTPUT_FILES = 25_000;
 /**
@@ -99,7 +101,32 @@ const NODE_MODULES_SENTINELS = [
   path.join("node_modules", ".pnpm", "lock.yaml"),
 ];
 
-const SKIPPED_WALK_DIRS = new Set([".git", ".farm", "node_modules", ".turbo", ".next", ".nuxt"]);
+/** Directories that never hold build input, skipped wherever a walk meets them. */
+const SKIPPED_WALK_DIRS = new Set([
+  ".git",
+  ".farm",
+  "node_modules",
+  ".turbo",
+  ".next",
+  ".nuxt",
+  ".output",
+  ".vercel",
+  ".netlify",
+  ".wrangler",
+]);
+
+/** Files the operating system writes beside the app's own. */
+const SKIPPED_WALK_FILES = new Set([".DS_Store", "Thumbs.db"]);
+
+/** How a module in a project directory is resolved and compiled, by the nearest of each. */
+const ANCESTOR_CONFIG_FILES = ["package.json", "tsconfig.json", "jsconfig.json"];
+const TSCONFIG_FILE = /^[jt]sconfig(?:\..+)?\.json$/;
+
+/**
+ * A module outside the walked app whose stamp is this recent may have changed after the bundle
+ * read it, so the build that read it records no manifest.
+ */
+const MODULE_EDIT_WINDOW_MS = 2_000;
 
 const SELF_PACKAGE_NAMES = new Set(["@farm.js/core", "@farm.js/cli", "@farm.js/create-farm"]);
 
@@ -114,6 +141,12 @@ type FileStamp = [
   ctimeMs: number,
   sha256?: string,
 ];
+
+/**
+ * A file inside `node_modules`. Installing the same package elsewhere links its files again and
+ * changes their ctime, so only size and mtime describe its content.
+ */
+type PackageFileStamp = [filePath: string, size: number, mtimeMs: number];
 
 type DirStamp = [dirPath: string, entryCount: number, mtimeMs: number, ctimeMs: number];
 
@@ -135,10 +168,12 @@ interface StoredBuildManifest {
   deployOutputDir: string;
   processEnvHash: string;
   configHash: string;
+  prerendered: boolean;
   inputRoots: string[];
   rootSentinels: Array<[target: string, stamp: string]>;
   inputDirs: DirStamp[];
   inputFiles: FileStamp[];
+  packageFiles: PackageFileStamp[];
   outputDirs: DirStamp[];
   outputFiles: FileStamp[];
   cli?: StoredCliMetadata;
@@ -168,6 +203,17 @@ export interface FarmCliBuildCacheOptions {
 export interface FarmCliBuildCacheHit {
   preset: string;
   deployOutputDir: string;
+}
+
+interface WalkSnapshot {
+  dirs: DirStamp[];
+  files: FileStamp[];
+}
+
+/** A production build the cache watches: what it read, and the app's files before it started. */
+export interface FarmBuildCacheSession {
+  readonly record: FarmBuildRecord;
+  readonly before: WalkSnapshot | null;
 }
 
 export function resolveFarmBuildCacheFile(root: string, distDir = ".farm"): string {
@@ -200,15 +246,38 @@ function isPlainJsonValue(value: unknown, depth = 0): boolean {
   );
 }
 
+type FarmBuildCacheMode = "off" | "default" | "all";
+
 /**
- * The whole-build cache is opt-in (`FARM_BUILD_CACHE=1`). A hit skips the entire build, so any
- * input the cache does not stamp leaves stale output in place, and it does not stamp them all
- * yet: files imported from outside the source, public and workspace-package folders, workspace
- * packages hoisted to the workspace root, edits inside `node_modules`, `tsconfig` `extends`
- * chains, config fields outside the hashed set and the files `farm.config` imports.
+ * `FARM_BUILD_CACHE`: unset reuses an unchanged build that prerendered no pages, `1` also reuses
+ * one that did, and `0` always builds. A prerendered page can show what no file holds (a CMS, a
+ * database, the date), so reusing it is the app's call.
+ */
+function readFarmBuildCacheMode(): FarmBuildCacheMode {
+  const value = process.env.FARM_BUILD_CACHE;
+  if (value === undefined || value === "") return "default";
+  if (value === "0") return "off";
+  if (value === "1") return "all";
+  throw new Error(
+    `FARM_BUILD_CACHE must be "0" to always build or "1" to also reuse builds that prerender ` +
+      `pages; got "${value}".`,
+  );
+}
+
+/**
+ * Whether `farm build` may reuse the previous build. A hit skips the entire build, so the cache
+ * stamps what the build read: the app's files outside `node_modules` and its output directories,
+ * every module its bundles loaded (workspace packages and files in `node_modules` included), the
+ * files `farm.config` imports, `tsconfig` `extends` chains, the whole resolved config, the
+ * environment, and the lockfiles. It does not see a native package the server output copies
+ * from `node_modules`, or a file outside the app that the build reads without importing it.
  */
 export function isFarmBuildCacheEnabled(): boolean {
-  return process.env.FARM_BUILD_CACHE === "1";
+  return readFarmBuildCacheMode() !== "off";
+}
+
+function canReuse(manifest: StoredBuildManifest): boolean {
+  return !manifest.prerendered || readFarmBuildCacheMode() === "all";
 }
 
 /**
@@ -304,17 +373,74 @@ function getCoreDistStamp(): string {
   return files.map((file) => `${file}=${stampAny(file)}`).join("|");
 }
 
-function stableJsonStringify(value: unknown): string {
-  if (value === null || value === undefined || typeof value !== "object") {
-    return JSON.stringify(value);
+const NATIVE_FUNCTION_SOURCE = /\{\s*\[native code\]\s*\}\s*$/;
+
+/**
+ * A stable fingerprint of a config value, or `null` for one it cannot describe: a class
+ * instance, a native or bound function, a cycle. A function counts by its source; what it closes
+ * over comes from the config file and the modules it imports, which are stamped beside the hash.
+ */
+function fingerprintConfigValue(value: unknown, ancestors: object[] = []): string | null {
+  switch (typeof value) {
+    case "undefined":
+      return "undefined";
+    case "boolean":
+    case "number":
+    case "bigint":
+      return `${typeof value}:${String(value)}`;
+    case "string":
+      return JSON.stringify(value);
+    case "symbol":
+      return `symbol:${JSON.stringify(value.description ?? "")}`;
+    case "function": {
+      const source = Function.prototype.toString.call(value);
+      return NATIVE_FUNCTION_SOURCE.test(source) ? null : `function:${JSON.stringify(source)}`;
+    }
   }
-  if (Array.isArray(value)) {
-    return `[${value.map(stableJsonStringify).join(",")}]`;
+  if (value === null) return "null";
+  const object = value as object;
+  if (ancestors.includes(object)) return null;
+  if (object instanceof RegExp) return `regexp:${JSON.stringify(String(object))}`;
+  if (object instanceof Date) return `date:${object.getTime()}`;
+  if (object instanceof URL) return `url:${JSON.stringify(object.href)}`;
+
+  ancestors.push(object);
+  try {
+    const parts: string[] = [];
+    let kind: string;
+    if (Array.isArray(object)) {
+      kind = "array";
+      for (const item of object) {
+        const part = fingerprintConfigValue(item, ancestors);
+        if (part === null) return null;
+        parts.push(part);
+      }
+    } else if (object instanceof Map || object instanceof Set) {
+      kind = object instanceof Map ? "map" : "set";
+      for (const entry of object.entries()) {
+        const part = fingerprintConfigValue(entry, ancestors);
+        if (part === null) return null;
+        parts.push(part);
+      }
+    } else {
+      const proto = Object.getPrototypeOf(object);
+      if (proto !== Object.prototype && proto !== null) return null;
+      kind = "object";
+      for (const key of Object.keys(object).sort()) {
+        const item = (object as Record<string, unknown>)[key];
+        if (item === undefined) continue;
+        const part = fingerprintConfigValue(item, ancestors);
+        if (part === null) return null;
+        parts.push(`${JSON.stringify(key)}=${part}`);
+      }
+    }
+    return `${kind}(${parts.join(",")})`;
+  } catch {
+    // A getter that throws.
+    return null;
+  } finally {
+    ancestors.pop();
   }
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, v]) => v !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJsonStringify(v)}`).join(",")}}`;
 }
 
 function fingerprintProcessEnv(): string {
@@ -350,47 +476,62 @@ async function computeBuildConfigHash(
     return null;
   }
 
-  const explicitDeploymentId =
-    typeof config.deploymentId === "string" && !/^build-\d{13}$/.test(config.deploymentId)
-      ? config.deploymentId
-      : null;
+  // A deployment id Farm.js generated names the build, not an input to it.
+  const deploymentId =
+    typeof config.deploymentId === "string" && /^build-\d{13}$/.test(config.deploymentId)
+      ? undefined
+      : config.deploymentId;
 
-  const serializableConfig = {
+  const fingerprint = fingerprintConfigValue({
+    config: { ...config, deploymentId },
     targets,
-    explicitDeploymentId,
-    basePath: config.basePath,
-    trailingSlash: config.trailingSlash,
-    publicDir: config.publicDir,
-    publicRuntimeConfig: config.publicRuntimeConfig,
-    experimental: config.experimental,
-    mdx: config.mdx,
-    i18n: config.i18n,
-    images: config.images,
-    api: config.api,
-    server: config.server,
-    cache: config.cache,
-    openapi: config.openapi,
-    agent: config.agent,
-    storage: config.storage,
-    layers: config.layers,
-    integrations: config.integrations,
-    renderer: {
-      name: config.renderer.name,
-      componentExtensions: config.renderer.componentExtensions,
-    },
-    suppressLintOnLink: config.suppressLintOnLink,
-    security: config.security,
-    vite: config.vite ?? null,
     bundledEnv: createBundledEnv(config.env),
     redirects,
     rewrites,
     headers,
     processEnvHash,
-  };
+  });
+  if (fingerprint === null) return null;
+  return crypto.createHash("sha256").update(fingerprint).digest("hex");
+}
 
-  if (!isPlainJsonValue(serializableConfig)) return null;
+/**
+ * The config files the app loaded and the modules they import, stamped with their content.
+ * `null` when they are unknown in this process (a config passed to `build()` as an object) or
+ * read the clock, the network or other files as they load.
+ */
+async function collectConfigFileSentinels(
+  context: FarmBuildCacheContext,
+): Promise<Array<[target: string, stamp: string]> | null> {
+  const { findFarmConfigFile, getFarmConfigFileDependencies } = await import("../layers");
+  const configFiles = [
+    findFarmConfigFile(context.targets.root),
+    ...(context.config.layers ?? []).map((layer) => layer.configFile),
+  ].filter((file): file is string => typeof file === "string" && file.length > 0);
 
-  return crypto.createHash("sha256").update(stableJsonStringify(serializableConfig)).digest("hex");
+  const sentinels: Array<[string, string]> = [];
+  for (const configFile of configFiles) {
+    const files = getFarmConfigFileDependencies(configFile);
+    if (files.length === 0) return null;
+    for (const file of files) {
+      let source: string;
+      try {
+        source = fs.readFileSync(file, "utf8");
+      } catch {
+        return null;
+      }
+      if (DYNAMIC_CONFIG_PATTERN.test(source)) return null;
+      sentinels.push([file, stampAny(file, true)]);
+    }
+  }
+  return sentinels;
+}
+
+/** Whether `dir` holds a workspace or repository root, where package resolution stops. */
+function isWorkspaceBoundary(dir: string): boolean {
+  return (
+    fs.existsSync(path.join(dir, "pnpm-workspace.yaml")) || fs.existsSync(path.join(dir, ".git"))
+  );
 }
 
 function collectRootSentinels(projectRoot: string): Array<[target: string, stamp: string]> {
@@ -400,13 +541,7 @@ function collectRootSentinels(projectRoot: string): Array<[target: string, stamp
     roots.push(dir);
     const parent = path.dirname(dir);
     if (parent === dir) break;
-    if (
-      depth > 0 &&
-      (fs.existsSync(path.join(dir, "pnpm-workspace.yaml")) ||
-        fs.existsSync(path.join(dir, ".git")))
-    ) {
-      break;
-    }
+    if (depth > 0 && isWorkspaceBoundary(dir)) break;
     dir = parent;
   }
 
@@ -422,6 +557,93 @@ function collectRootSentinels(projectRoot: string): Array<[target: string, stamp
     }
   }
   return sentinels;
+}
+
+/** A `tsconfig.json`: JSON with comments and trailing commas. */
+function parseJsonWithComments(text: string): unknown {
+  let json = "";
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]!;
+    if (char === '"') {
+      const start = index;
+      for (index++; index < text.length && text[index] !== '"'; index++) {
+        if (text[index] === "\\") index++;
+      }
+      json += text.slice(start, index + 1);
+    } else if (char === "/" && text[index + 1] === "/") {
+      while (index < text.length && text[index] !== "\n") index++;
+      json += "\n";
+    } else if (char === "/" && text[index + 1] === "*") {
+      const end = text.indexOf("*/", index + 2);
+      index = end === -1 ? text.length : end + 1;
+    } else if (char === ",") {
+      // A trailing comma: the next token closes the object or array.
+      let next = index + 1;
+      while (next < text.length && /\s/.test(text[next]!)) next++;
+      if (text[next] !== "}" && text[next] !== "]") json += char;
+    } else {
+      json += char;
+    }
+  }
+  return JSON.parse(json);
+}
+
+function resolveTsconfigExtends(dir: string, specifier: string): string | null {
+  if (specifier.startsWith(".") || path.isAbsolute(specifier)) {
+    const target = path.resolve(dir, specifier);
+    for (const candidate of [target, `${target}.json`, path.join(target, "tsconfig.json")]) {
+      if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate;
+    }
+    return null;
+  }
+  const require = createRequire(path.join(dir, "tsconfig.json"));
+  for (const candidate of [specifier, `${specifier}.json`, `${specifier}/tsconfig.json`]) {
+    try {
+      return require.resolve(candidate);
+    } catch {
+      // Try the next form TypeScript accepts.
+    }
+  }
+  return null;
+}
+
+/**
+ * Every config `tsconfig` files reach through `extends` and `references`, the starting files
+ * included. `null` when one cannot be read or resolved, so the cache cannot vouch for it.
+ */
+function collectTsconfigChains(start: Iterable<string>): string[] | null {
+  const seen = new Set<string>();
+  const queue = [...start];
+  while (queue.length > 0) {
+    const file = queue.pop()!;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    let config: unknown;
+    try {
+      config = parseJsonWithComments(fs.readFileSync(file, "utf8"));
+    } catch {
+      return null;
+    }
+    if (!config || typeof config !== "object" || Array.isArray(config)) return null;
+    const dir = path.dirname(file);
+    const { extends: extended, references } = config as { extends?: unknown; references?: unknown };
+    for (const specifier of extended === undefined ? [] : [extended].flat()) {
+      if (typeof specifier !== "string") return null;
+      const target = resolveTsconfigExtends(dir, specifier);
+      if (!target) return null;
+      queue.push(target);
+    }
+    for (const reference of Array.isArray(references) ? references : []) {
+      const referencePath = (reference as { path?: unknown } | null)?.path;
+      if (typeof referencePath !== "string") continue;
+      const target = path.resolve(dir, referencePath);
+      const referenced = fs.statSync(target, { throwIfNoEntry: false })?.isDirectory()
+        ? path.join(target, "tsconfig.json")
+        : target;
+      if (fs.existsSync(referenced)) queue.push(referenced);
+    }
+  }
+  return [...seen];
 }
 
 /**
@@ -506,17 +728,44 @@ function hashFileSync(filePath: string): string | undefined {
   }
 }
 
+function isInsideAny(target: string, dirs: Iterable<string>): boolean {
+  for (const dir of dirs) {
+    if (target === dir || target.startsWith(`${dir}${path.sep}`)) return true;
+  }
+  return false;
+}
+
+function isInsideNodeModules(target: string): boolean {
+  return target.split(path.sep).includes("node_modules");
+}
+
 function walkTreeSnapshot(
   rootDirs: readonly string[],
   options: {
     maxFiles: number;
     skipDirs: ReadonlySet<string>;
+    skipPaths?: ReadonlySet<string>;
     hashRecentBeforeMs?: number;
   },
-): { dirs: DirStamp[]; files: FileStamp[] } | null {
+): WalkSnapshot | null {
   const dirs: DirStamp[] = [];
   const files: FileStamp[] = [];
   const visitedRealDirs = new Set<string>();
+  const skipPaths = options.skipPaths ?? new Set<string>();
+
+  const stampFile = (fullPath: string, stat: fs.Stats): boolean => {
+    const sha256 =
+      options.hashRecentBeforeMs !== undefined &&
+      Math.abs(options.hashRecentBeforeMs - stat.mtimeMs) <= RECENT_MTIME_WINDOW_MS
+        ? hashFileSync(fullPath)
+        : undefined;
+    files.push(
+      sha256
+        ? [fullPath, stat.size, stat.mtimeMs, stat.ctimeMs, sha256]
+        : [fullPath, stat.size, stat.mtimeMs, stat.ctimeMs],
+    );
+    return files.length <= options.maxFiles;
+  };
 
   const walk = (dirPath: string, realDir: string, precomputedStat?: fs.Stats): boolean => {
     const dirStat = precomputedStat ?? fs.statSync(dirPath, { throwIfNoEntry: false });
@@ -537,31 +786,22 @@ function walkTreeSnapshot(
     for (const entry of entries) {
       const fullPath = path.join(dirPath, entry.name);
       if (entry.isDirectory()) {
-        if (options.skipDirs.has(entry.name)) continue;
+        if (options.skipDirs.has(entry.name) || skipPaths.has(fullPath)) continue;
         if (!walk(fullPath, path.join(realDir, entry.name))) return false;
         continue;
       }
       if (entry.isFile()) {
+        if (SKIPPED_WALK_FILES.has(entry.name)) continue;
         const stat = fs.statSync(fullPath, { throwIfNoEntry: false });
         if (!stat) return false;
-        const sha256 =
-          options.hashRecentBeforeMs !== undefined &&
-          Math.abs(options.hashRecentBeforeMs - stat.mtimeMs) <= RECENT_MTIME_WINDOW_MS
-            ? hashFileSync(fullPath)
-            : undefined;
-        files.push(
-          sha256
-            ? [fullPath, stat.size, stat.mtimeMs, stat.ctimeMs, sha256]
-            : [fullPath, stat.size, stat.mtimeMs, stat.ctimeMs],
-        );
-        if (files.length > options.maxFiles) return false;
+        if (!stampFile(fullPath, stat)) return false;
         continue;
       }
       if (entry.isSymbolicLink()) {
         const stat = fs.statSync(fullPath, { throwIfNoEntry: false });
         if (!stat) continue;
         if (stat.isDirectory()) {
-          if (options.skipDirs.has(entry.name)) continue;
+          if (options.skipDirs.has(entry.name) || skipPaths.has(fullPath)) continue;
           let targetRealDir: string;
           try {
             targetRealDir = fs.realpathSync(fullPath);
@@ -570,17 +810,7 @@ function walkTreeSnapshot(
           }
           if (!walk(fullPath, targetRealDir, stat)) return false;
         } else if (stat.isFile()) {
-          const sha256 =
-            options.hashRecentBeforeMs !== undefined &&
-            Math.abs(options.hashRecentBeforeMs - stat.mtimeMs) <= RECENT_MTIME_WINDOW_MS
-              ? hashFileSync(fullPath)
-              : undefined;
-          files.push(
-            sha256
-              ? [fullPath, stat.size, stat.mtimeMs, stat.ctimeMs, sha256]
-              : [fullPath, stat.size, stat.mtimeMs, stat.ctimeMs],
-          );
-          if (files.length > options.maxFiles) return false;
+          if (!stampFile(fullPath, stat)) return false;
         }
       }
     }
@@ -602,8 +832,12 @@ function walkTreeSnapshot(
   return { dirs, files };
 }
 
+/**
+ * The directories walked for input: the app's root, every source root (layers included), the
+ * public directory, and workspace packages linked into the app's `node_modules`.
+ */
 function collectInputRootDirs(context: FarmBuildCacheContext): string[] {
-  const dirs = new Set<string>();
+  const dirs = new Set<string>([path.resolve(context.targets.root)]);
   const { config, targets } = context;
 
   for (const sourceRoot of getFarmSourceRoots(config)) {
@@ -619,21 +853,145 @@ function collectInputRootDirs(context: FarmBuildCacheContext): string[] {
   return Array.from(dirs).sort();
 }
 
-function collectOutputTargets(targets: FarmBuildCacheTargets): {
+/** The directories the build writes, which are never input. */
+function collectSkippedInputPaths(
+  targets: FarmBuildCacheTargets,
+  outputDirs: Iterable<string> = [],
+): Set<string> {
+  return new Set([
+    path.resolve(targets.root, targets.distDir),
+    path.resolve(targets.deployOutputDir),
+    ...outputDirs,
+  ]);
+}
+
+function snapshotInputs(
+  context: FarmBuildCacheContext,
+  skipPaths: ReadonlySet<string>,
+  hashRecentBeforeMs?: number,
+): WalkSnapshot | null {
+  return walkTreeSnapshot(collectInputRootDirs(context), {
+    maxFiles: MAX_TRACKED_INPUT_FILES,
+    skipDirs: SKIPPED_WALK_DIRS,
+    skipPaths,
+    hashRecentBeforeMs,
+  });
+}
+
+function collectOutputTargets(
+  targets: FarmBuildCacheTargets,
+  recordedDirs: Iterable<string> = [],
+): {
   dirs: string[];
   extraFiles: string[];
 } {
   const distRoot = path.resolve(targets.root, targets.distDir);
-  const dirs = [targets.deployOutputDir];
-  const clientDir = path.join(distRoot, "client");
-  if (fs.existsSync(clientDir) && !clientDir.startsWith(targets.deployOutputDir)) {
-    dirs.push(clientDir);
-  }
+  const candidates = [
+    path.resolve(targets.deployOutputDir),
+    path.join(distRoot, "client"),
+    ...recordedDirs,
+  ].filter((dir) => fs.existsSync(dir));
+  // A directory inside another one is walked with it.
+  const dirs = [...new Set(candidates)].filter(
+    (dir) => !candidates.some((other) => other !== dir && dir.startsWith(`${other}${path.sep}`)),
+  );
   const extraFiles = [
     path.join(distRoot, "route-runtime-manifest.json"),
     path.join(distRoot, "client-route-table.json"),
   ];
   return { dirs, extraFiles };
+}
+
+/**
+ * Whether an app file changed while the build ran: the output may hold its old content under
+ * its new stamp. A generated file the build rewrote itself does not count.
+ */
+function changedDuringBuild(
+  before: WalkSnapshot,
+  after: WalkSnapshot,
+  generatedFiles: ReadonlySet<string>,
+  skipPaths: ReadonlySet<string>,
+): boolean {
+  const relevant = (snapshot: WalkSnapshot) =>
+    new Map(
+      snapshot.files
+        .filter(([file]) => !generatedFiles.has(file) && !isInsideAny(file, skipPaths))
+        .map(([file, size, mtimeMs, ctimeMs]) => [file, `${size}:${mtimeMs}:${ctimeMs}`]),
+    );
+  const previous = relevant(before);
+  const current = relevant(after);
+  if (previous.size !== current.size) return true;
+  for (const [file, stamp] of current) {
+    if (previous.get(file) !== stamp) return true;
+  }
+  return false;
+}
+
+interface ModuleStamps {
+  files: FileStamp[];
+  packageFiles: PackageFileStamp[];
+  dirs: DirStamp[];
+  sentinels: Array<[target: string, stamp: string]>;
+}
+
+/**
+ * Stamps the modules the build's bundles loaded from outside the walked app: workspace packages,
+ * files imported from beside it, and packages in `node_modules`. A project module's directory
+ * and the `package.json` and `tsconfig.json` files above it decide how it resolves and compiles,
+ * so they are stamped too. `null` when one changed so recently the bundle may have read an
+ * older version.
+ */
+function stampRecordedModules(
+  record: FarmBuildRecord,
+  walkedDirs: readonly string[],
+  skipPaths: ReadonlySet<string>,
+): ModuleStamps | null {
+  const walked = new Set(walkedDirs);
+  for (const dir of walkedDirs) {
+    try {
+      walked.add(fs.realpathSync(dir));
+    } catch {
+      // A missing root holds no modules.
+    }
+  }
+  const editedAfter = record.startedAtMs - MODULE_EDIT_WINDOW_MS;
+  const stamps: ModuleStamps = { files: [], packageFiles: [], dirs: [], sentinels: [] };
+  const stampedDirs = new Set<string>();
+  const sentinelDirs = new Set<string>();
+
+  for (const file of [...record.modules].sort()) {
+    if (isInsideNodeModules(file)) {
+      const stat = fs.statSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile()) continue;
+      if (stat.mtimeMs >= editedAfter) return null;
+      stamps.packageFiles.push([file, stat.size, stat.mtimeMs]);
+      continue;
+    }
+    if (isInsideAny(file, walked) || isInsideAny(file, skipPaths)) continue;
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    // A virtual module named by an absolute path is generated from inputs stamped elsewhere.
+    if (!stat?.isFile()) continue;
+    if (Math.max(stat.mtimeMs, stat.ctimeMs) >= editedAfter) return null;
+    stamps.files.push([file, stat.size, stat.mtimeMs, stat.ctimeMs]);
+
+    const dir = path.dirname(file);
+    if (!stampedDirs.has(dir)) {
+      stampedDirs.add(dir);
+      const dirStat = fs.statSync(dir, { throwIfNoEntry: false });
+      if (dirStat) stamps.dirs.push([dir, dirStat.size, dirStat.mtimeMs, dirStat.ctimeMs]);
+    }
+    for (let ancestor = dir; !sentinelDirs.has(ancestor); ) {
+      sentinelDirs.add(ancestor);
+      for (const name of ANCESTOR_CONFIG_FILES) {
+        const target = path.join(ancestor, name);
+        stamps.sentinels.push([target, stampAny(target, true)]);
+      }
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor || isWorkspaceBoundary(ancestor)) break;
+      ancestor = parent;
+    }
+  }
+  return stamps;
 }
 
 function verifyDirsUnchanged(dirs: readonly DirStamp[]): boolean {
@@ -657,9 +1015,18 @@ function verifyFilesUnchanged(files: readonly FileStamp[]): boolean {
   return true;
 }
 
+function verifyPackageFilesUnchanged(files: readonly PackageFileStamp[]): boolean {
+  for (const [filePath, size, mtimeMs] of files) {
+    const stat = fs.statSync(filePath, { throwIfNoEntry: false });
+    if (!stat || !stat.isFile() || stat.size !== size || stat.mtimeMs !== mtimeMs) return false;
+  }
+  return true;
+}
+
 function verifyRootSentinels(sentinels: ReadonlyArray<[string, string]>): boolean {
   for (const [target, expectedStamp] of sentinels) {
-    const includeHash = HASHED_ROOT_FILES.has(path.basename(target));
+    // A stamp that recorded the content hash is checked with one.
+    const includeHash = expectedStamp.split(":").length === 5;
     if (stampAny(target, includeHash) !== expectedStamp) return false;
   }
   return true;
@@ -687,10 +1054,12 @@ function readStoredManifest(file: string): StoredBuildManifest | null {
     typeof raw.deployOutputDir !== "string" ||
     typeof raw.processEnvHash !== "string" ||
     typeof raw.configHash !== "string" ||
+    typeof raw.prerendered !== "boolean" ||
     !Array.isArray(raw.inputRoots) ||
     !Array.isArray(raw.rootSentinels) ||
     !Array.isArray(raw.inputDirs) ||
     !Array.isArray(raw.inputFiles) ||
+    !Array.isArray(raw.packageFiles) ||
     !Array.isArray(raw.outputDirs) ||
     !Array.isArray(raw.outputFiles)
   ) {
@@ -718,6 +1087,7 @@ function verifyManifestCommon(manifest: StoredBuildManifest, projectRoot: string
 
   if (!verifyDirsUnchanged(manifest.inputDirs)) return false;
   if (!verifyFilesUnchanged(manifest.inputFiles)) return false;
+  if (!verifyPackageFilesUnchanged(manifest.packageFiles)) return false;
   if (manifest.outputFiles.length === 0) return false;
   if (!verifyDirsUnchanged(manifest.outputDirs)) return false;
   if (!verifyFilesUnchanged(manifest.outputFiles)) return false;
@@ -738,7 +1108,7 @@ export function checkFarmCliBuildCacheHit(
 
   const resolvedRoot = path.resolve(root);
   const manifest = readStoredManifest(resolveFarmBuildCacheFile(resolvedRoot));
-  if (!manifest?.cli?.fastPath) return null;
+  if (!manifest?.cli?.fastPath || !canReuse(manifest)) return null;
 
   if (
     manifest.cli.preset !== (options.preset ?? null) ||
@@ -809,7 +1179,7 @@ export async function checkFarmBuildCacheHit(context: FarmBuildCacheContext): Pr
 
   const cacheFile = resolveFarmBuildCacheFile(context.targets.root, context.targets.distDir);
   const manifest = readStoredManifest(cacheFile);
-  if (!manifest) return false;
+  if (!manifest || !canReuse(manifest)) return false;
 
   const processEnvHash = fingerprintProcessEnv();
   if (manifest.processEnvHash !== processEnvHash) return false;
@@ -828,30 +1198,66 @@ export async function checkFarmBuildCacheHit(context: FarmBuildCacheContext): Pr
 }
 
 /**
+ * Starts recording a build the cache may reuse later: the app's files as the build starts, and
+ * what its bundles read as it runs. `undefined` for a build the cache never reuses.
+ */
+export function beginFarmBuildCache(
+  context: FarmBuildCacheContext,
+): FarmBuildCacheSession | undefined {
+  if (!isFarmBuildCacheEligible(context)) return undefined;
+  const record = startFarmBuildRecord();
+  const before = snapshotInputs(context, collectSkippedInputPaths(context.targets));
+  return { record, before };
+}
+
+export function endFarmBuildCache(session: FarmBuildCacheSession | undefined): void {
+  if (session) stopFarmBuildRecord(session.record);
+}
+
+/**
  * Snapshot all inputs and outputs of a completed pure production build so an unchanged subsequent
- * build can verify and skip redundant bundling and prerendering.
+ * build can verify and skip redundant bundling and prerendering. Writes nothing when an input
+ * changed while the build ran or cannot be stamped.
  */
 export async function writeFarmBuildCacheManifest(
   context: FarmBuildCacheContext,
+  session: FarmBuildCacheSession | undefined,
   buildCompletedAtMs = Date.now(),
 ): Promise<void> {
-  if (!isFarmBuildCacheEligible(context)) return;
+  if (!session?.before || !isFarmBuildCacheEligible(context)) return;
+  const { record } = session;
+  // Another build ran in this process at the same time, and its modules, generated files and
+  // outputs landed in this record too.
+  if (record.overlapped) return;
 
   const processEnvHash = fingerprintProcessEnv();
   const configHash = await computeBuildConfigHash(context, processEnvHash);
   if (!configHash) return;
-
-  const inputRootDirs = collectInputRootDirs(context);
-  const inputSnapshot = walkTreeSnapshot(inputRootDirs, {
-    maxFiles: MAX_TRACKED_INPUT_FILES,
-    skipDirs: SKIPPED_WALK_DIRS,
-    hashRecentBeforeMs: buildCompletedAtMs,
-  });
-  if (!inputSnapshot) return;
+  const configSentinels = await collectConfigFileSentinels(context);
+  if (!configSentinels) return;
 
   const { dirs: outputRootDirs, extraFiles: outputExtraFiles } = collectOutputTargets(
     context.targets,
+    record.outputDirs,
   );
+  const skipPaths = collectSkippedInputPaths(context.targets, outputRootDirs);
+  const inputRootDirs = collectInputRootDirs(context);
+  const inputSnapshot = snapshotInputs(context, skipPaths, buildCompletedAtMs);
+  if (!inputSnapshot) return;
+  if (changedDuringBuild(session.before, inputSnapshot, record.generatedFiles, skipPaths)) return;
+
+  const moduleStamps = stampRecordedModules(record, inputRootDirs, skipPaths);
+  if (!moduleStamps) return;
+
+  const tsconfigFiles = collectTsconfigChains(
+    [
+      ...inputSnapshot.files.map(([file]) => file),
+      ...moduleStamps.sentinels.map(([target]) => target),
+      ...collectRootSentinels(context.targets.root).map(([target]) => target),
+    ].filter((file) => TSCONFIG_FILE.test(path.basename(file)) && fs.existsSync(file)),
+  );
+  if (!tsconfigFiles) return;
+
   const outputSnapshot = walkTreeSnapshot(outputRootDirs, {
     maxFiles: MAX_TRACKED_OUTPUT_FILES,
     skipDirs: new Set<string>(),
@@ -866,6 +1272,12 @@ export async function writeFarmBuildCacheManifest(
     }
   }
 
+  const rootSentinels = new Map(collectRootSentinels(context.targets.root));
+  for (const [target, stamp] of [...configSentinels, ...moduleStamps.sentinels]) {
+    rootSentinels.set(target, stamp);
+  }
+  for (const file of tsconfigFiles) rootSentinels.set(file, stampAny(file, true));
+
   const manifest: StoredBuildManifest = {
     schema: SCHEMA_VERSION,
     farm: FARM_VERSION,
@@ -876,10 +1288,12 @@ export async function writeFarmBuildCacheManifest(
     deployOutputDir: context.targets.deployOutputDir,
     processEnvHash,
     configHash,
+    prerendered: record.prerendered,
     inputRoots: inputRootDirs,
-    rootSentinels: collectRootSentinels(context.targets.root),
-    inputDirs: inputSnapshot.dirs,
-    inputFiles: inputSnapshot.files,
+    rootSentinels: [...rootSentinels],
+    inputDirs: [...inputSnapshot.dirs, ...moduleStamps.dirs],
+    inputFiles: [...inputSnapshot.files, ...moduleStamps.files],
+    packageFiles: moduleStamps.packageFiles,
     outputDirs: outputSnapshot.dirs,
     outputFiles,
   };

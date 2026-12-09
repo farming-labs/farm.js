@@ -207,6 +207,19 @@ function toExternalSpecifier(resolvedPath: string): string {
 
 const BARE_SPECIFIER_RE = /^[^./]/;
 
+async function isResolvablePackage(
+  source: string,
+  importer: string,
+  kind: string | undefined,
+): Promise<boolean> {
+  const { resolvePackageWithoutTsconfig } = await import("./build/node-module-bundle");
+  try {
+    return (await resolvePackageWithoutTsconfig(source, importer, kind)) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export function createFarmConfigResolutionPlugin(options: { transform: OxcTransform }): Plugin {
   const configEntryChecks = new Map<string, Promise<boolean>>();
 
@@ -260,6 +273,17 @@ export function createFarmConfigResolutionPlugin(options: { transform: OxcTransf
       const resolvedId = await resolveRuntimePath(source);
       if (!resolvedId) {
         return { id: source, external: true };
+      }
+
+      // A tsconfig `paths` alias such as `@/lib/site` that lands on a project file is the
+      // app's own code, as a relative import would be: bundle it, so `farm dev` watches it and
+      // a reload reads the edit. A specifier that also resolves as a package stays external.
+      if (
+        path.isAbsolute(resolvedId) &&
+        !resolvedId.split(/[\\/]/).includes("node_modules") &&
+        !(await isResolvablePackage(source, importer, extraOptions.kind))
+      ) {
+        return { id: resolvedId };
       }
 
       return { id: toExternalSpecifier(resolvedId), external: true };

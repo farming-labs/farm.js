@@ -8,7 +8,7 @@ import { explainMissingOptionalPeer } from "../optional-peer";
 import { logger } from "../utils";
 import { toFileModuleUrl } from "../utils/file-module";
 import type { ProgrammaticApiRoute } from "../routes";
-import { createProgrammaticRouteModuleId } from "../routes-shared";
+import { createProgrammaticRouteModuleId, parseProgrammaticRouteModuleId } from "../routes-shared";
 import { findProgrammaticRouteFilesInDir } from "../routes.server";
 import {
   getFarmRouteRuntimeConfig,
@@ -117,7 +117,10 @@ export class APIRouteManager {
   getSourceFiles(): Set<string> {
     const files = new Set<string>();
     for (const sources of this.endpointSources.values()) {
-      for (const { filePath } of sources.values()) files.add(filePath);
+      // A routes file's handler is recorded under its module id, `routes.tsx?farm-route=…`.
+      for (const { filePath } of sources.values()) {
+        files.add(parseProgrammaticRouteModuleId(filePath)?.filePath ?? filePath);
+      }
     }
     return files;
   }

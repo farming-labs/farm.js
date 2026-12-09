@@ -33,6 +33,7 @@ type ResourceState = {
   restartGate?: Promise<void>;
   onRestart?: () => void;
   failRestart?: boolean;
+  failLatePost?: boolean;
 };
 
 async function createProject(middlewareMode = false, depsBuildDelayMs = 0) {
@@ -100,6 +101,12 @@ export default {
           state.onViteClose?.();
         };
       },
+    }, {
+      name: "restart-late-post",
+      enforce: "post",
+      configureServer: { order: "post", handler() {
+        return () => { if (state.failLatePost) throw new Error("replacement configureServer failed"); };
+      } },
     }],
   },
 };`,
@@ -303,6 +310,27 @@ describe("development server restart lifecycle", () => {
     expect(state.dispose).toBe(0);
     expect(state.shutdown).toBe(0);
     state.failRestart = false;
+    await server.restart();
+    expect(server.watcher).not.toBe(previousWatcher);
+    expect(await resource()).toEqual({ status: 200, body: "resource open" });
+    await server.close();
+    expect(state.dispose).toBe(1);
+    expect(state.shutdown).toBe(1);
+  }, 60_000);
+
+  it("keeps the current runtime when a replacement fails after Farm wraps its close", async () => {
+    const { server, state, resource } = await createProject();
+    const previousWatcher = server.watcher;
+    state.failLatePost = true;
+    // Vite closes a server whose construction fails through the close wrappers installed on
+    // it, Farm.js's included. That replacement never served, so the live runtime stays.
+    await server.restart();
+    expect(server.watcher).toBe(previousWatcher);
+    expect(previousWatcher.closed).toBe(false);
+    expect(await resource()).toEqual({ status: 200, body: "resource open" });
+    expect(state.dispose).toBe(0);
+    expect(state.shutdown).toBe(0);
+    state.failLatePost = false;
     await server.restart();
     expect(server.watcher).not.toBe(previousWatcher);
     expect(await resource()).toEqual({ status: 200, body: "resource open" });

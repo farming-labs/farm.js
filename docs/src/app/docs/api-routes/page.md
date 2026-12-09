@@ -74,16 +74,16 @@ middleware is not replayed by direct calls. Never import endpoint modules into t
 Opt in by adding Polyroute to `vite.plugins`. Farm.js discovers `src/app/api/**/route.rs`,
 `src/app/api/**/route.go`, and `src/app/api/**/route.py` and serves them through the same API
 router and middleware as a TypeScript handler. Removing the plugin turns this discovery off. This
-early integration has been tested with the Node server target and Polyroute’s default V8
-WebAssembly runtime.
+early integration has been tested with Polyroute’s default V8 WebAssembly runtime, on the targets
+listed below.
 
 Rust, Go, and Python route discovery ships in Farm.js `0.2.0`, and these routes join the generated
 API client in `0.2.1`. To use the versions tested together, install Farm.js core, the CLI, and
 Polyroute in your app. Add the Rust target on the machine where you build the app.
 
 ```sh
-pnpm add --save-exact @farm.js/core@0.2.1
-pnpm add -D --save-exact @farm.js/cli@0.2.1 @farming-labs/polyroute@0.1.0-beta.7
+pnpm add --save-exact @farm.js/core@0.2.7
+pnpm add -D --save-exact @farm.js/cli@0.2.7 @farming-labs/polyroute@0.1.0-beta.7
 rustup target add wasm32-wasip2
 ```
 
@@ -143,20 +143,20 @@ so keep the two in step when you change either one.
 Run `farm build` on a machine with the toolchain for each route language. The deployed server
 needs none of them. How a route loads its compiled WebAssembly depends on the target:
 
-- **Node server, Vercel, and Netlify** read it from files beside the server code, so deploy the
-  whole output. `farm build --preset node-server` writes the files next to the server bundle, and
-  the Vercel and Netlify builds put them inside the server function. Called locally, the built
-  Vercel and Netlify functions served Rust, Go, and Python routes; they haven't run on a deployment
-  yet.
+- **Node server, Bun, Deno, Vercel, and Netlify** read it from files beside the server code, so
+  deploy the whole output. The `node-server`, `bun`, and `deno-server` presets write the files next
+  to the server bundle, and the Vercel and Netlify builds put them inside the server function.
+  Called locally, the built Vercel and Netlify functions served Rust, Go, and Python routes; they
+  haven't run on a deployment yet. A `deno-server` build from Farm.js `0.2.7` runs on Deno 2.4 or
+  newer. Earlier versions import Node’s built-in modules without the `node:` prefix, so their builds
+  need Deno 2.9 or newer (see [Nitro preset pass-through](/docs/deployment#nitro-preset-pass-through)).
 - **Cloudflare** can't read those files, and workerd refuses to compile WebAssembly from bytes.
   From Farm.js `0.2.5` with Polyroute `0.1.0-beta.5` or newer, a Cloudflare build imports each
   route's WebAssembly as a Worker module instead, which Cloudflare compiles when the Worker is
   uploaded. With an older Polyroute, the build fails and names the upgrade. A Worker can't run
   Polyroute's `experimental.workers` or `experimental.runtime: "wasmtime"`, so a Cloudflare build
-  with either fails and says to remove it. Farm.js `0.2.5` isn't
-  released yet, so the Farm.js `0.2.1` the install command above pins builds these routes for the
-  Node server, Vercel, and Netlify, not Cloudflare. The Worker's size limit,
-  3 MB compressed on the Free plan and 10 MB on Paid, decides which routes fit. Compressed, the
+  with either fails and says to remove it. The Worker's size limit, 3 MB compressed on the Free
+  plan and 10 MB on Paid, decides which routes fit. Compressed, the
   Rust prime-counting route added about 120 KiB, the slug route about 415 KiB built with TinyGo and
   1.9 MiB with Go, and the Python stats route about 6.1 MiB. Deployed with Wrangler
   4.171.0 and the `cloudflare-module` preset, a Worker with a TypeScript route and the Rust, TinyGo,

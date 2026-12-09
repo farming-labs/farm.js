@@ -267,6 +267,36 @@ describe("RouteHydrationPlanDiskCache", () => {
       await fs.rm(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it("changes the envHash when a linked package points at another checkout", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-hydration-plan-env-"));
+    try {
+      await fs.writeFile(path.join(tmpRoot, "package.json"), '{"name":"demo"}\n', "utf8");
+      const modules = path.join(tmpRoot, "node_modules");
+      await fs.mkdir(path.join(modules, "@acme"), { recursive: true });
+      for (const checkout of ["widget-v1", "widget-v2", "ui-v1", "ui-v2"]) {
+        await fs.mkdir(path.join(tmpRoot, checkout));
+      }
+      const relink = async (link: string, target: string) => {
+        await fs.rm(link, { force: true, recursive: true });
+        await fs.symlink(path.join(tmpRoot, target), link, "junction");
+      };
+
+      // `bun link widget` swaps only the link: no lockfile or package manager sentinel changes.
+      await relink(path.join(modules, "widget"), "widget-v1");
+      await relink(path.join(modules, "@acme", "ui"), "ui-v1");
+      const linked = computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1");
+
+      await relink(path.join(modules, "widget"), "widget-v2");
+      const widgetRelinked = computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1");
+      expect(widgetRelinked).not.toBe(linked);
+
+      await relink(path.join(modules, "@acme", "ui"), "ui-v2");
+      expect(computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1")).not.toBe(widgetRelinked);
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("client-only node_modules scan disk cache", () => {
@@ -311,6 +341,54 @@ describe("client-only node_modules scan disk cache", () => {
       const violation = findFarmClientOnlyImport(pageCode, pageFile);
       expect(violation).not.toBeNull();
       expect(violation!.specifier).toBe("safe-pkg");
+    } finally {
+      invalidateFarmClientOnlyScan();
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("scans again for cache entries that are not the shape it writes", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-client-only-shape-"));
+    try {
+      const pkgDir = path.join(tmpRoot, "node_modules", "safe-pkg");
+      const pageFile = path.join(tmpRoot, "src", "app", "page.tsx");
+      const cacheFile = path.join(tmpRoot, ".farm", "cache", "client-only-scan.json");
+      await fs.mkdir(pkgDir, { recursive: true });
+      await fs.writeFile(
+        path.join(pkgDir, "package.json"),
+        '{"name":"safe-pkg","main":"index.js"}\n',
+        "utf8",
+      );
+      await fs.writeFile(path.join(pkgDir, "index.js"), "export const answer = 42;\n", "utf8");
+      const pageCode = 'import { answer } from "safe-pkg";\nexport default () => answer;\n';
+      invalidateFarmClientOnlyScan();
+      useFarmClientOnlyScanCacheFile(cacheFile);
+      expect(findFarmClientOnlyImport(pageCode, pageFile)).toBeNull();
+      persistFarmClientOnlyScanCacheSync();
+
+      // The current schema, version and install, with entries edited by hand.
+      const saved = JSON.parse(await fs.readFile(cacheFile, "utf8")) as {
+        paths: unknown[];
+        entries: Record<string, unknown>;
+      };
+      const [entry] = Object.keys(saved.entries);
+      saved.entries = {
+        [entry!]: { files: null, directories: [] },
+        [path.join(pkgDir, "other.js")]: 5,
+        [path.join(pkgDir, "far.js")]: { files: [saved.paths.length], directories: [] },
+      };
+      await fs.writeFile(cacheFile, JSON.stringify(saved), "utf8");
+
+      invalidateFarmClientOnlyScan();
+      useFarmClientOnlyScanCacheFile(path.join(tmpRoot, ".farm", "cache", "other.json"));
+      useFarmClientOnlyScanCacheFile(cacheFile);
+      expect(findFarmClientOnlyImport(pageCode, pageFile)).toBeNull();
+      persistFarmClientOnlyScanCacheSync();
+      const rewritten = JSON.parse(await fs.readFile(cacheFile, "utf8")) as {
+        entries: Record<string, { files: number[]; directories: number[] }>;
+      };
+      expect(Object.keys(rewritten.entries)).toEqual([entry]);
+      expect(Array.isArray(rewritten.entries[entry!]!.files)).toBe(true);
     } finally {
       invalidateFarmClientOnlyScan();
       await fs.rm(tmpRoot, { recursive: true, force: true });

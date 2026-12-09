@@ -241,6 +241,47 @@ test("`farm dev --cron` moves the schedule to the server a config edit starts", 
   }
 });
 
+test("`farm dev --cron` keeps the schedule when a config edit's schedule cannot start", async () => {
+  const root = await createTempProject();
+  const devServer = (port) => {
+    const httpServer = new EventEmitter();
+    httpServer.address = () => ({ port });
+    return { httpServer };
+  };
+  const first = devServer(4104);
+  const cron = await startFarmDevCronScheduler(first, {
+    root,
+    fetch: async () => Response.json({ ok: true }),
+  });
+  const config = path.join(root, "farm.config.mjs");
+  const source = await readFile(config, "utf8");
+  const restart = async (from, port, schedule) => {
+    await writeFile(config, source.replace("0 2 * * *", schedule));
+    from.__farmRestarting = true;
+    from.httpServer.emit("close");
+    const next = devServer(port);
+    await cron.follow(next);
+    return next;
+  };
+
+  try {
+    const initial = cron.scheduler;
+    const second = await restart(first, 4105, "*/100 * * * *");
+    assert.equal(cron.scheduler, initial);
+    assert.equal(initial.entries[0].timer.isStopped(), false);
+
+    await restart(second, 4106, "*/5 * * * *");
+    assert.equal(initial.entries[0].timer.isStopped(), true);
+    assert.deepEqual(
+      cron.scheduler.entries.map((entry) => entry.schedule),
+      ["*/5 * * * *"],
+    );
+  } finally {
+    cron.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("`farm dev --cron` applies a cronRoute() schedule saved while it runs", async () => {
   const root = await createTempProject();
   // Counts the config's evaluations: an edit that cannot change the schedule must not load it.
@@ -323,6 +364,22 @@ test("`farm dev --cron` applies a cronRoute() schedule saved while it runs", asy
     // A schedule that does not parse keeps the running one.
     await save(tick, tickRoute("every minute"));
     assert.deepEqual(schedules().slice(1), ["tick /api/tick */10 * * * *"]);
+
+    // So does one Farm.js accepts but the timer library refuses, with its timers still running,
+    // and saving the previous schedule again leaves them running.
+    const accepted = cron.scheduler;
+    await save(tick, tickRoute("*/100 * * * *"));
+    assert.equal(cron.scheduler, accepted);
+    assert.equal(
+      accepted.entries.some((entry) => entry.timer.isStopped()),
+      false,
+    );
+    await save(tick, tickRoute("*/10 * * * *"));
+    assert.equal(cron.scheduler, accepted);
+    assert.equal(
+      accepted.entries.some((entry) => entry.timer.isStopped()),
+      false,
+    );
 
     // Removing the schedule, or the route, takes the job out.
     await save(tick, "export const GET = () => new Response('ok');\n");

@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/plugin",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "Official plugins for Farm.js framework",
   "license": "MIT",
   "author": "Farm.js Team",
@@ -81,7 +81,7 @@
     "react-server-dom-webpack": "19.3.1",
     "tsdown": "^0.15.7",
     "typescript": "^5.5.3",
-    "vite": "8.3.4",
+    "vite": "8.4.1",
     "vitest": "5.0.5"
   },
   "peerDependencies": {

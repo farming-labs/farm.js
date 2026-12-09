@@ -143,11 +143,19 @@ const MIN_COMPRESSED_BYTES = 1024;
 // larger one, or one that is still open, keeps the streaming path.
 const MAX_SETTLED_BODY_BYTES = 1024 * 1024;
 
+// A proxied response (`return fetch(upstream)`, an external rewrite) carries the
+// upstream's `Transfer-Encoding`. These answers are re-framed here, and a
+// Content-Length beside it is a response Node's HTTP clients refuse.
+function dropUpstreamFraming(headers: Headers): void {
+  headers.delete("transfer-encoding");
+}
+
 function compressedHeaders(response: Response, encoding: SupportedEncoding): Headers {
   const headers = new Headers(response.headers);
 
   headers.set("content-encoding", encoding);
   headers.delete("content-length");
+  dropUpstreamFraming(headers);
   appendVary(headers, "Accept-Encoding");
 
   const etag = headers.get("etag");
@@ -296,6 +304,7 @@ async function compressUnbufferedResponse(
   }
 
   const headers = new Headers(response.headers);
+  dropUpstreamFraming(headers);
   headers.set("content-length", String(settled.bytes.byteLength));
   appendVary(headers, "Accept-Encoding");
   return new ResponseClass(settled.bytes, {

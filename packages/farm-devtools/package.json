@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/devtools",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "Development workspace inspector for Farm.js routes, runtime, and browser modules",
   "keywords": [
     "devtools",
@@ -62,7 +62,7 @@
     "jsdom": "^25.0.0",
     "sugar-high": "0.9.5",
     "typescript": "^5.3.3",
-    "vite": "8.3.4",
+    "vite": "8.4.1",
     "vitest": "5.0.5"
   },
   "peerDependencies": {

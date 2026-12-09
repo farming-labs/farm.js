@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+
+const execFileAsync = promisify(execFile);
+const testDir = path.dirname(fileURLToPath(import.meta.url));
+const cliBin = path.resolve(testDir, "../bin/farm.js");
+const { FARM_BUILD_CACHE: _ignored, ...baseEnv } = process.env;
+const REUSED = "Reused the previous build";
+const NODE_DEPLOY = '{ target: "node", outputDir: "out" }';
+
+async function makeApp(root, routeSource, { config = "", deploy = NODE_DEPLOY } = {}) {
+  await mkdir(path.join(root, "src/app/api/value"), { recursive: true });
+  // Nitro resolves through the app's own @farm.js/core, as in an installed project.
+  await mkdir(path.join(root, "node_modules/@farm.js"), { recursive: true });
+  await symlink(
+    path.resolve(testDir, "../../farm"),
+    path.join(root, "node_modules/@farm.js/core"),
+    "junction",
+  );
+  await writeFile(
+    path.join(root, "package.json"),
+    '{ "name": "build-cache-app", "type": "module" }\n',
+  );
+  await writeFile(
+    path.join(root, "farm.config.mjs"),
+    `export default { renderer: false, telemetry: false, images: { provider: "none" },${config} deploy: ${deploy} };\n`,
+  );
+  await writeFile(path.join(root, "src/app/api/value/route.js"), routeSource);
+}
+
+async function farmBuild(root, env = {}) {
+  const { stdout, stderr } = await execFileAsync(
+    process.execPath,
+    [cliBin, "build", "--root", root],
+    { env: { ...baseEnv, FARM_TELEMETRY_DISABLED: "1", ...env } },
+  );
+  return `${stdout}\n${stderr}`;
+}
+
+async function outputIncludes(dir, text) {
+  for (const entry of await readdir(dir, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    if ((await readFile(file, "utf8")).includes(text)) return true;
+  }
+  return false;
+}
+
+// The Node adapter bundles the server for `node`; Nitro bundles it for the other targets.
+for (const { target, deploy, outputDir } of [
+  { target: "node", deploy: NODE_DEPLOY, outputDir: "out" },
+  { target: "vercel", deploy: '{ target: "vercel" }', outputDir: ".vercel/output" },
+]) {
+  test(`reuses an unchanged ${target} build by default and rebuilds when a bundled package changes`, async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "farm-cli-build-cache-"));
+    const output = path.join(root, outputDir);
+
+    try {
+      // Left external by the SSR bundle, so the server bundle is the one that reads the package.
+      await makeApp(
+        root,
+        'import { value } from "cache-probe";\nexport function GET() { return new Response(value); }\n',
+        { config: ' vite: { ssr: { external: ["cache-probe"] } },', deploy },
+      );
+      const probeDir = path.join(root, "node_modules/cache-probe");
+      const probeEntry = path.join(probeDir, "index.mjs");
+      await mkdir(probeDir, { recursive: true });
+      await writeFile(
+        path.join(probeDir, "package.json"),
+        '{ "name": "cache-probe", "type": "module", "exports": "./index.mjs" }\n',
+      );
+      await writeFile(probeEntry, 'export const value = "cache-probe-1";\n');
+      // Installed packages are older than the build that reads them.
+      const installedAt = new Date(Date.now() - 60 * 60 * 1000);
+      await utimes(probeEntry, installedAt, installedAt);
+
+      // Core's dist is a module the build reads: a build within 2 s of rebuilding core writes no
+      // manifest, so the second build would not be reused.
+      assert.doesNotMatch(await farmBuild(root), new RegExp(REUSED));
+      assert.match(await farmBuild(root), new RegExp(REUSED));
+      assert.ok(await outputIncludes(output, "cache-probe-1"));
+
+      // Same size, so only the stamp the build recorded for the package file can tell.
+      await writeFile(probeEntry, 'export const value = "cache-probe-2";\n');
+      assert.doesNotMatch(await farmBuild(root), new RegExp(REUSED));
+      assert.ok(await outputIncludes(output, "cache-probe-2"));
+      assert.ok(!(await outputIncludes(output, "cache-probe-1")));
+
+      assert.doesNotMatch(await farmBuild(root, { FARM_BUILD_CACHE: "0" }), new RegExp(REUSED));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test("rebuilds when a module imported from outside the app changes", async () => {
+  const base = await mkdtemp(path.join(os.tmpdir(), "farm-cli-build-cache-outside-"));
+  const root = path.join(base, "app");
+  const shared = path.join(base, "shared/value.mjs");
+
+  try {
+    await mkdir(path.dirname(shared), { recursive: true });
+    await writeFile(shared, 'export const value = "outside-value-1";\n');
+    await makeApp(
+      root,
+      'import { value } from "../../../../../shared/value.mjs";\nexport function GET() { return new Response(value); }\n',
+    );
+
+    await farmBuild(root);
+    await farmBuild(root);
+    assert.ok(await outputIncludes(path.join(root, "out"), "outside-value-1"));
+
+    await writeFile(shared, 'export const value = "outside-value-2";\n');
+    assert.doesNotMatch(await farmBuild(root), new RegExp(REUSED));
+    assert.ok(await outputIncludes(path.join(root, "out"), "outside-value-2"));
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});

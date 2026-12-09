@@ -15,6 +15,7 @@ import { applyFarmBasePath } from "../base-path";
 import type { StaticMiddlewareConfig } from "../middleware/static-config";
 import { createFarmSourceAlias } from "../server/vite-config";
 import { withPlainDiagnostics } from "../build/node-module-bundle";
+import { farmBuildRecordPlugin } from "../build/build-record";
 import { logger } from "../utils";
 import { groupFarmVercelRouteAlternatives } from "./vercel-assets";
 
@@ -183,7 +184,7 @@ export async function writeFarmVercelEdgeMiddlewareFunction(options: {
       input: entryPath,
       platform: "browser",
       logLevel: "silent",
-      plugins: [edgeNodeModulesPlugin(coreDir, unsupported)],
+      plugins: [edgeNodeModulesPlugin(coreDir, unsupported), farmBuildRecordPlugin()],
       resolve: {
         alias: createFarmSourceAlias(root, config.srcDir),
         conditionNames: ["edge-light", "worker", "browser", "import", "module", "default"],

@@ -37,6 +37,7 @@ import {
   createProgrammaticRouteModuleId,
   getProgrammaticRouteSearchClientOptions,
   normalizeProgrammaticRoutePath,
+  parseProgrammaticRouteModuleId,
   parseProgrammaticRoutePath,
   trackProgrammaticRouteSources,
 } from "../routes-shared";
@@ -1694,6 +1695,19 @@ export class RouteManager {
    */
   getProgrammaticClientRoutes(): ProgrammaticClientRoutes {
     return this.programmaticClientRoutes;
+  }
+
+  /** The routes files (`src/routes.tsx`) the current programmatic pages and layouts came from. */
+  getProgrammaticRouteFiles(): Set<string> {
+    const files = new Set<string>();
+    for (const modulePath of [
+      ...this.programmaticPages.keys(),
+      ...this.programmaticLayouts.keys(),
+    ]) {
+      const parsed = parseProgrammaticRouteModuleId(modulePath);
+      if (parsed) files.add(parsed.filePath);
+    }
+    return files;
   }
 
   /** @internal Client modules selected by the compiled hydration ownership plan. */
