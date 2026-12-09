@@ -128,7 +128,9 @@ function runProjectTests(packages = collectTestableProjects(), runTest = runPack
 
   console.log(`\nTested ${tested} projects. Skipped ${skipped} projects.`);
   if (failed.length > 0) {
-    console.error(`\nTests failed in ${failed.length} of ${tested} projects:\n${failed.join("\n")}`);
+    console.error(
+      `\nTests failed in ${failed.length} of ${tested} projects:\n${failed.join("\n")}`,
+    );
   }
   return failed;
 }
