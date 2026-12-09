@@ -10,6 +10,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -107,6 +108,53 @@ for (const { target, deploy, outputDir } of [
     }
   });
 }
+
+test("rebuilds when a package farm.config imports returns new redirects", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "farm-cli-build-cache-config-package-"));
+  // Stands in for a CMS: the redirects come from the network, so no file the build reads changes.
+  let destination = "/cms-destination-1";
+  const cms = http.createServer((_request, response) => {
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify([{ source: "/old", destination, permanent: false }]));
+  });
+  await new Promise((resolve) => cms.listen(0, "127.0.0.1", resolve));
+
+  try {
+    await makeApp(root, 'export function GET() { return new Response("ok"); }\n', {
+      config: " redirects: cmsRedirects,",
+    });
+    const configFile = path.join(root, "farm.config.mjs");
+    await writeFile(
+      configFile,
+      `import { cmsRedirects } from "cms-redirects";\n${await readFile(configFile, "utf8")}`,
+    );
+    const packageDir = path.join(root, "node_modules/cms-redirects");
+    const packageEntry = path.join(packageDir, "index.mjs");
+    await mkdir(packageDir, { recursive: true });
+    await writeFile(
+      path.join(packageDir, "package.json"),
+      '{ "name": "cms-redirects", "type": "module", "exports": "./index.mjs" }\n',
+    );
+    await writeFile(
+      packageEntry,
+      `export async function cmsRedirects() {\n  const response = await fetch("http://127.0.0.1:${cms.address().port}/redirects");\n  return response.json();\n}\n`,
+    );
+    const installedAt = new Date(Date.now() - 60 * 60 * 1000);
+    await utimes(packageEntry, installedAt, installedAt);
+
+    await farmBuild(root);
+    assert.match(await farmBuild(root), new RegExp(REUSED));
+    assert.ok(await outputIncludes(path.join(root, "out"), "/cms-destination-1"));
+
+    destination = "/cms-destination-2";
+    assert.doesNotMatch(await farmBuild(root), new RegExp(REUSED));
+    assert.ok(await outputIncludes(path.join(root, "out"), "/cms-destination-2"));
+    assert.ok(!(await outputIncludes(path.join(root, "out"), "/cms-destination-1")));
+  } finally {
+    await new Promise((resolve) => cms.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("rebuilds when a module imported from outside the app changes", async () => {
   const base = await mkdtemp(path.join(os.tmpdir(), "farm-cli-build-cache-outside-"));
