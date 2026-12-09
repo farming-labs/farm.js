@@ -39,7 +39,7 @@ import { hasPolyroutePlugin, isPolyrouteRouteFileName } from "../api/route-files
 import { getFarmAppDirectories, getFarmConfigFileDependencies } from "../layers";
 import { createCliColors } from "../cli-colors";
 import { resolveFarmImageProviderForRuntime } from "../image-runtime";
-import type { FarmInstrumentationLifecycle } from "../instrumentation";
+import type { FarmInstrumentationLifecycle, FarmInstrumentationModule } from "../instrumentation";
 import { isReactRenderer, loadFarmRendererVitePlugins, resolveFarmRenderer } from "../renderer";
 import { createFarmReactRefreshPlugins } from "../react-refresh";
 import { createFarmDevLoopbackPlugin } from "./dev-loopback";
@@ -246,6 +246,31 @@ function listInstrumentationCandidates(root: string, srcDir: string): string[] {
   ];
 }
 
+interface LoadedDevInstrumentation {
+  /** Every path an instrumentation file can have, and the modules the loaded one imports. */
+  files: string[];
+  module: FarmInstrumentationModule | null;
+}
+
+/** Bundles and imports the app's instrumentation file. Its `register()` has not run yet. */
+async function loadDevInstrumentation(
+  resolvedConfig: ResolvedFarmConfig,
+): Promise<LoadedDevInstrumentation> {
+  const root = resolvedConfig.root;
+  const files = listInstrumentationCandidates(root, resolvedConfig.srcDir || "src");
+  if (!files.some((file) => fs.existsSync(file))) return { files, module: null };
+  const { importFarmInstrumentation, resolveFarmInstrumentationFile } =
+    await import("../instrumentation");
+  const loaded = await importFarmInstrumentation(
+    resolveFarmInstrumentationFile(root, resolvedConfig.srcDir),
+    root,
+  );
+  return {
+    files: [...new Set([...files, ...(loaded?.files ?? [])])],
+    module: loaded?.module ?? null,
+  };
+}
+
 /**
  * Create a Vite development server with Farm.js integration
  */
@@ -342,25 +367,13 @@ export async function createServer(
       (userConfig
         ? await resolveConfig(userConfig, mode)
         : await resolveInlineConfig(config, mode));
-    const instrumentationRoot = resolvedConfig.root;
-    instrumentationFiles = listInstrumentationCandidates(
-      instrumentationRoot,
-      resolvedConfig.srcDir || "src",
-    );
-    if (instrumentationFiles.some((file) => fs.existsSync(file))) {
-      const {
-        createFarmInstrumentationLifecycle,
-        importFarmInstrumentation,
-        resolveFarmInstrumentationFile,
-      } = await import("../instrumentation");
-      const instrumentationFile = resolveFarmInstrumentationFile(
-        instrumentationRoot,
-        resolvedConfig.srcDir,
-      );
-      const loaded = await importFarmInstrumentation(instrumentationFile, instrumentationRoot);
-      instrumentationFiles = [...new Set([...instrumentationFiles, ...(loaded?.files ?? [])])];
-      instrumentation = createFarmInstrumentationLifecycle(loaded?.module ?? null, {
-        root: instrumentationRoot,
+    const loadedInstrumentation =
+      options.preloadedConfig?.instrumentation ?? (await loadDevInstrumentation(resolvedConfig));
+    instrumentationFiles = loadedInstrumentation.files;
+    if (loadedInstrumentation.module) {
+      const { createFarmInstrumentationLifecycle } = await import("../instrumentation");
+      instrumentation = createFarmInstrumentationLifecycle(loadedInstrumentation.module, {
+        root: resolvedConfig.root,
         mode,
         runtime: "nodejs",
       });
@@ -674,6 +687,13 @@ export function noticeSchemaChangesInBackground(
 interface PreloadedFarmConfig {
   userConfig: Awaited<ReturnType<typeof loadConfig>>;
   resolvedConfig: Awaited<ReturnType<typeof resolveConfig>>;
+  /** Unset for an app with `serverComponents`, whose server loads no instrumentation file. */
+  instrumentation?: LoadedDevInstrumentation;
+}
+
+/** A config that loaded, with an instrumentation file that did not. */
+class FarmDevInstrumentationLoadError {
+  constructor(readonly cause: unknown) {}
 }
 
 type FarmDevServerCreateOptions = Omit<
@@ -685,9 +705,9 @@ type FarmDevServerCreateOptions = Omit<
 export interface FarmStartDevServerOptions extends FarmDevServerCreateOptions {
   /**
    * Start a new dev server, on the same port, when a Farm.js config file (`farm.config.*` or a
-   * layer's config) changes, so the edit applies. An edit whose config fails to load keeps the
-   * running server. The server `startDevServer` returned is closed by a restart: `onRestart`
-   * receives each new one.
+   * layer's config) changes, so the edit applies. An edit whose config or instrumentation file
+   * fails to load keeps the running server. The server `startDevServer` returned is closed by a
+   * restart: `onRestart` receives each new one.
    */
   restartOnConfigChange?: boolean;
   /** With `restartOnConfigChange`, called with each server a config edit starts. */
@@ -783,7 +803,16 @@ export async function startDevServer(
       : await resolveInlineConfig(config, mode);
     noteLayers(resolvedConfig);
     for (const [file, text] of await snapshot()) if (!before.has(file)) before.set(file, text);
-    return { userConfig, resolvedConfig };
+    // Imported before the running server closes, so one that does not load keeps that server.
+    // Its `register()` runs in the new server, after the running one's shutdown.
+    const instrumentation = resolveFarmServerComponentsMode(
+      readFarmServerComponentsConfig(userConfig ?? config),
+    )
+      ? undefined
+      : await loadDevInstrumentation(resolvedConfig).catch((error: unknown) => {
+          throw new FarmDevInstrumentationLoadError(error);
+        });
+    return { userConfig, resolvedConfig, instrumentation };
   };
 
   const start = async (preloadedConfig?: PreloadedFarmConfig) => {
@@ -904,14 +933,18 @@ export async function startDevServer(
         // server takes what this loaded, so the config's module and callbacks run once.
         preloadedConfig = await load(before);
       } catch (error) {
+        const instrumentationFailed = error instanceof FarmDevInstrumentationLoadError;
+        const reason = formatRestartError(instrumentationFailed ? error.cause : error);
         if (current) {
           rejected = before;
           logger.error(
-            `${file} changed, but the config failed to load, so the dev server keeps the previous config: ${formatRestartError(error)}`,
+            instrumentationFailed
+              ? `${file} changed, but the instrumentation file failed to load, so the dev server keeps running the previous one: ${reason}`
+              : `${file} changed, but the config failed to load, so the dev server keeps the previous config: ${reason}`,
           );
         } else {
           logger.error(
-            `The config failed to load after ${file} changed: ${formatRestartError(error)}. Fix the error and save the file again.`,
+            `${instrumentationFailed ? "The instrumentation file" : "The config"} failed to load after ${file} changed: ${reason}. Fix the error and save the file again.`,
           );
           await waitForEdit(before);
         }
