@@ -362,11 +362,14 @@ describe("development server on a Farm config edit", () => {
 
     await fs.writeFile(instrumentationFile, "export function register( {\n");
     server.watcher.emit("change", instrumentationFile);
-    await vi.waitFor(() => expect(errors).not.toHaveLength(0), { timeout: 30_000 });
-    expect(await theme()).toBe("dark");
-    expect(errors.join("\n")).toContain(
-      "src/instrumentation.ts changed, but the instrumentation file failed to load, so the dev server keeps running the previous one",
+    await vi.waitFor(
+      () =>
+        expect(errors.join("\n")).toContain(
+          "src/instrumentation.ts changed, but the instrumentation file failed to load, so the dev server keeps running the previous one",
+        ),
+      { timeout: 30_000 },
     );
+    expect(await theme()).toBe("dark");
     expect(restarts).toHaveLength(0);
 
     await fs.writeFile(instrumentationFile, "export async function register() {}\n");
