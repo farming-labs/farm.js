@@ -109,6 +109,17 @@ export async function startFarmCronScheduler(
 }
 
 /**
+ * Throws when the timer library refuses one of `cron`'s schedules, which can happen for one
+ * Farm.js accepts. Replacing a running schedule checks the new one first: its timers are named, so
+ * the running ones stop before they start, and a refusal then would leave no schedule running.
+ */
+function assertFarmCronSchedulesStart(cron: FarmCronResolvedConfig): void {
+  for (const job of cron.jobs) {
+    for (const schedule of job.schedule) new Cron(schedule, { paused: true }).stop();
+  }
+}
+
+/**
  * Times each of `cron`'s schedules. Runs are tracked in `activeRuns`, so a schedule that replaces
  * this one with the same map still skips a job this one is running, and stopping it aborts that run.
  */
@@ -267,6 +278,14 @@ export async function startFarmDevCronScheduler(
     }
     if (stopped || current !== from) return;
     if (JSON.stringify(cron.jobs) === JSON.stringify(jobsOf(scheduler))) return;
+    try {
+      assertFarmCronSchedulesStart(cron);
+    } catch (error) {
+      logger.error(
+        `${displayPath} changed, but the cron schedule did not start, so the previous one keeps running: ${formatError(error)}`,
+      );
+      return;
+    }
     logger.info(`${displayPath} changed the cron schedule.`);
     for (const entry of scheduler.entries) entry.timer.stop();
     scheduler = scheduleFarmCronJobs(cron, { ...options, url: urlOf(from) }, activeRuns);
@@ -305,14 +324,18 @@ export async function startFarmDevCronScheduler(
         .then(async () => {
           // A later edit's server is already waiting: that one gets the schedule.
           if (stopped || current !== next) return;
+          const cron = await loadFarmCronConfig(options);
+          assertFarmCronSchedulesStart(cron);
+          if (stopped || current !== next) return;
           scheduler.stop();
           activeRuns = new Map();
-          const cron = await loadFarmCronConfig(options);
           scheduler = scheduleFarmCronJobs(cron, { ...options, url: urlOf(next) }, activeRuns);
           if (stopped) scheduler.stop();
         })
         .catch((error: unknown) => {
-          logger.error(`The cron scheduler did not restart: ${formatError(error)}`);
+          logger.error(
+            `The cron scheduler did not restart, so the previous schedule keeps running: ${formatError(error)}`,
+          );
         });
       return pending;
     },
