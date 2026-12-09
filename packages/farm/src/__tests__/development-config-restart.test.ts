@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFailed, vi } from "vitest";
 import { startDevServer } from "../server/create-server";
 import { logger } from "../utils";
 import { getAvailablePort } from "./dev-server-port";
@@ -477,7 +477,7 @@ describe("development server on a Farm config edit", () => {
       `import { startDevServer } from ${JSON.stringify(
         pathToFileURL(path.join(packageRoot, "dist", "server.mjs")).href,
       )};
-const server = await startDevServer({ root: process.cwd() }, Number(process.env.PORT), {
+const server = await startDevServer({ root: process.cwd() }, 0, {
   restartOnConfigChange: true,
   onRestart: () => console.log("farm:test:restarted"),
 });
@@ -485,7 +485,10 @@ process.on("message", async (message) => {
   if (message === "edited") server.watcher.emit("change", ${JSON.stringify(file)});
   if (message === "close") {
     await server.close();
+    process.send("farm:test:closed");
     process.disconnect();
+    // Names what still holds the process if it outlives the close.
+    setTimeout(() => console.log("farm:test:alive", process.getActiveResourcesInfo()), 5_000).unref();
   }
 });
 process.send("farm:test:ready");
@@ -493,7 +496,6 @@ process.send("farm:test:ready");
     );
     const child = spawn(process.execPath, [startFile], {
       cwd: root,
-      env: { ...process.env, PORT: String(await getAvailablePort()) },
       stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
     const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
@@ -503,6 +505,9 @@ process.send("farm:test:ready");
       await exited;
     });
     let output = "";
+    let step = "start";
+    child.on("message", (message) => (step = String(message)));
+    onTestFailed(() => console.log(`The dev server process, last at "${step}":\n${output}`));
     const restarting = new Promise<void>((resolve) => {
       const read = (chunk: Buffer) => {
         output += String(chunk);
@@ -511,13 +516,23 @@ process.send("farm:test:ready");
       child.stdout.on("data", read);
       child.stderr.on("data", read);
     });
-    const received = (expected: string) =>
-      new Promise<void>((resolve) =>
+    // A message from the process, or its exit (a failed start) failing the test.
+    const received = (expected: string) => {
+      const message = new Promise<void>((resolve) =>
         child.on("message", (message) => message === expected && resolve()),
       );
+      return async () => {
+        await Promise.race([
+          message,
+          exited.then((code) => {
+            throw new Error(`The dev server process exited with ${code} before "${expected}"`);
+          }),
+        ]);
+      };
+    };
     const ready = received("farm:test:ready");
     const loading = received("farm:test:loading");
-    await ready;
+    await ready();
 
     // The edited config waits, mid-load, until the server is being closed.
     await fs.writeFile(
@@ -528,7 +543,7 @@ export default { images: { provider: "none" }, theme: { default: "light" } };
 `,
     );
     child.send("edited");
-    await loading;
+    await loading();
     child.send("close");
     child.send("release");
 
