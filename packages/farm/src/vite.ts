@@ -6678,11 +6678,16 @@ if (import.meta.hot) {
         return [];
       }
 
-      // A module API routes import: the router still holds the handlers they loaded with, so
+      // A module API routes or a routes file import, such as a programmatic page's component:
+      // the router and route manager still hold the handlers and components they loaded with, so
       // load them again against the new code. Vite's own update for the file continues below.
+      const routeSourceFiles = new Set([
+        ...(apiRouteManager?.getSourceFiles() ?? []),
+        ...(farmApp?.getRouteManager().getProgrammaticRouteFiles() ?? []),
+      ]);
       if (
-        apiRouteManager &&
-        invalidateFarmDevDependents(server, file, apiRouteManager.getSourceFiles()).length > 0
+        routeSourceFiles.size > 0 &&
+        invalidateFarmDevDependents(server, file, routeSourceFiles).length > 0
       ) {
         await refreshRouteDiscovery?.(`updated ${file}`);
       }
