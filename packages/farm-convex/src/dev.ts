@@ -11,6 +11,7 @@ import type { ConvexDevOptions, ConvexDevState, ConvexFarmConfigView } from "./t
 import type { ConvexPluginInput } from "./types.js";
 
 const OUTPUT_LABEL = "convex │ ";
+const CONVEX_PLUGIN_NAME = "farm:convex";
 
 export function resolveDevOptions(
   dev: boolean | ConvexDevOptions | undefined,
@@ -146,6 +147,10 @@ function ensureDevRunner(root: string, options: ConvexDevOptions): void {
   startConvexDev(root, options, runner);
 }
 
+function nextServerRunsConvex(next: ConvexDevServerView["__farmNextConfig"]): boolean {
+  return !next || Boolean(next.plugins?.some((plugin) => plugin.name === CONVEX_PLUGIN_NAME));
+}
+
 function stopDevRunner(root: string): void {
   const runners = devRunners();
   const runner = runners.get(root);
@@ -154,17 +159,26 @@ function stopDevRunner(root: string): void {
   stopConvexDev(runner);
 }
 
+/**
+ * The server a dev hook got. Farm.js marks one it closes for a restart, with the config the next
+ * server runs. A Farm.js release without `__farmNextConfig` leaves it unset.
+ */
+interface ConvexDevServerView {
+  __farmRestarting?: boolean;
+  __farmNextConfig?: { plugins?: ReadonlyArray<{ name?: string }> };
+}
+
 export function createConvexPlugin(input: ConvexPluginInput) {
   let root = process.cwd();
-  // The server the dev hook got. Farm.js marks it while a restart closes it.
-  let devServer: { __farmRestarting?: boolean } | undefined;
+  let devServer: ConvexDevServerView | undefined;
   const stop = () => {
-    // The restarted server's plugin takes convex dev over; the last server stops it.
-    if (devServer?.__farmRestarting) return;
+    // The restarted server's plugin takes convex dev over; the last server stops it, and so does
+    // a restart into a config without convex().
+    if (devServer?.__farmRestarting && nextServerRunsConvex(devServer.__farmNextConfig)) return;
     stopDevRunner(root);
   };
   return definePlugin<ConvexDevState>({
-    name: "farm:convex",
+    name: CONVEX_PLUGIN_NAME,
     configure(config) {
       const view = config as ConvexFarmConfigView;
       root = path.resolve(view.root ?? root);
@@ -174,7 +188,7 @@ export function createConvexPlugin(input: ConvexPluginInput) {
     setup: () => ({}),
     dev: {
       server(viteServer, { lifecycle }) {
-        devServer = viteServer as { __farmRestarting?: boolean };
+        devServer = viteServer as ConvexDevServerView;
         // farm dev restarts when convex dev writes the deployment to .env.local, and connects.
         if (input.waitingForDeployment) {
           console.warn(

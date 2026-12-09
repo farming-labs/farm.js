@@ -953,8 +953,14 @@ export async function startDevServer(
       rejected = null;
       if (current) {
         logger.info(`${file} changed. Restarting the dev server...`);
-        const closing = current as FarmDevServer & { __farmRestarting?: boolean };
+        const closing = current as FarmDevServer & {
+          __farmRestarting?: boolean;
+          __farmNextConfig?: ResolvedFarmConfig;
+        };
         closing.__farmRestarting = true;
+        // A plugin that leaves its work to the next server's copy of itself, as `convex()` does
+        // with `convex dev`, checks that the next config still has it.
+        closing.__farmNextConfig = preloadedConfig.resolvedConfig;
         current = null;
         await finishDevResponses(closing, sending, drainTimeoutMs);
         try {

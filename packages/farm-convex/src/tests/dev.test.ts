@@ -207,6 +207,47 @@ describe.skipIf(process.platform === "win32")("convex dev runner", () => {
     await waitFor(() => readTextFile(path.join(root, "stopped.txt")).trim() === "stopped");
   });
 
+  it("stops convex dev when an edit removes convex() from the config", async () => {
+    const root = createAppWithFakeConvex();
+    const startServer = () => {
+      const plugin = createConvexPlugin({
+        dev: {},
+        homes: {},
+        functionsDirectory: "convex",
+        extensions: [],
+      });
+      (plugin.configure as (config: object, context: object) => void)(
+        { root, integrations: {} },
+        {},
+      );
+      const shutdownHooks: Array<() => void> = [];
+      const lifecycle = { onShutdown: (hook: () => void) => shutdownHooks.push(hook) };
+      const viteServer: { __farmRestarting?: boolean; __farmNextConfig?: object } = {};
+      const server = plugin.dev?.server as (vite: object, context: object) => void;
+      const close = plugin.runtime?.close as (context: object) => void;
+      server(viteServer, { state: {}, lifecycle });
+      // What Farm.js does to a server it closes for a restart into `next`, then closes it.
+      return (next: { plugins: Array<{ name: string }> }) => {
+        viteServer.__farmRestarting = true;
+        viteServer.__farmNextConfig = next;
+        shutdownHooks.forEach((hook) => hook());
+        close({ state: {} });
+      };
+    };
+    const first = startServer();
+    await waitFor(() => readTextFile(path.join(root, "starts.txt")).trim() === "dev");
+
+    // The edited config still has convex(): the next server's plugin takes convex dev over.
+    first({ plugins: [{ name: "farm:other" }, { name: "farm:convex" }] });
+    const second = startServer();
+    expect(readTextFile(path.join(root, "starts.txt")).trim()).toBe("dev");
+    expect(readTextFile(path.join(root, "stopped.txt"))).toBe("");
+
+    // The next edit removes it: no plugin takes convex dev over, so this one stops it.
+    second({ plugins: [{ name: "farm:other" }] });
+    await waitFor(() => readTextFile(path.join(root, "stopped.txt")).trim() === "stopped");
+  });
+
   it("stops the convex dev an earlier config started when an edit turns it off", async () => {
     const root = createAppWithFakeConvex();
     const plugin = (dev: { args?: string[] } | undefined) => {
