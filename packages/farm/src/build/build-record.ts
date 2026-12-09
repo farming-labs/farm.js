@@ -10,10 +10,14 @@ import path from "node:path";
 export interface FarmBuildRecord {
   readonly startedAtMs: number;
   readonly modules: Set<string>;
+  /** Directories an `import.meta.glob` lists: a file added anywhere under one joins the bundle. */
+  readonly globDirs: Set<string>;
   readonly generatedFiles: Set<string>;
   readonly outputDirs: Set<string>;
   prerendered: boolean;
   overlapped: boolean;
+  /** An `import.meta.glob` listed a directory the record cannot name, so no manifest is trusted. */
+  unknownGlob: boolean;
 }
 
 const activeRecords = new Set<FarmBuildRecord>();
@@ -22,10 +26,12 @@ export function startFarmBuildRecord(): FarmBuildRecord {
   const record: FarmBuildRecord = {
     startedAtMs: Date.now(),
     modules: new Set(),
+    globDirs: new Set(),
     generatedFiles: new Set(),
     outputDirs: new Set(),
     prerendered: false,
     overlapped: activeRecords.size > 0,
+    unknownGlob: false,
   };
   for (const other of activeRecords) other.overlapped = true;
   activeRecords.add(record);
@@ -43,13 +49,125 @@ function moduleFile(id: string): string | null {
   return path.isAbsolute(file) ? path.resolve(file) : null;
 }
 
+const IMPORT_GLOB = "import.meta.glob";
+const IMPORT_GLOB_CALL = /import\.meta\.glob\s*\(/g;
+/** A call's first argument, a string or an array of strings, then what follows it. */
+const IMPORT_GLOB_PATTERNS = /\s*(\[[^\]]*\]|"[^"]*"|'[^']*'|`[^`$]*`)\s*([,)])/y;
+const STRING_LITERAL = /"([^"]*)"|'([^']*)'|`([^`]*)`/g;
+const GLOB_WILDCARD = /[*?[\]{}()]/;
+
+/** How Vite resolves a glob that is not relative to its importer. */
+export interface FarmImportGlobResolution {
+  root?: string;
+  aliases?: ReadonlyArray<{ find: string | RegExp; replacement: string }>;
+}
+
+/** The text of a call's remaining arguments, up to its closing parenthesis. */
+function remainingArguments(code: string, start: number): string {
+  let depth = 0;
+  for (let index = start; index < code.length; index++) {
+    const char = code[index];
+    if (char === '"' || char === "'" || char === "`") {
+      const end = code.indexOf(char, index + 1);
+      if (end === -1) break;
+      index = end;
+    } else if (char === "(" || char === "[" || char === "{") {
+      depth++;
+    } else if (char === ")" || char === "]" || char === "}") {
+      if (depth === 0) return code.slice(start, index);
+      depth--;
+    }
+  }
+  return code.slice(start);
+}
+
+/** The directory a glob pattern lists: its path up to the first wildcard. */
+function globBaseDir(
+  pattern: string,
+  importer: string,
+  { root, aliases = [] }: FarmImportGlobResolution,
+): string | null {
+  const wildcard = pattern.search(GLOB_WILDCARD);
+  const fixed = wildcard === -1 ? pattern : pattern.slice(0, wildcard);
+  const dir = fixed.slice(0, fixed.lastIndexOf("/") + 1);
+  if (dir.startsWith("./") || dir.startsWith("../")) {
+    return path.resolve(path.dirname(importer), dir);
+  }
+  if (dir.startsWith("/")) return root ? path.resolve(root, `.${dir}`) : null;
+  for (const { find, replacement } of aliases) {
+    const matches =
+      typeof find === "string" ? dir === find || dir.startsWith(`${find}/`) : find.test(dir);
+    if (matches) {
+      const resolved = dir.replace(find, replacement);
+      return path.isAbsolute(resolved) ? path.resolve(resolved) : null;
+    }
+  }
+  return null;
+}
+
 /**
- * Records every module a bundle loaded, including ones tree shaking left out of its output.
- * Added to each bundle the production build runs; it does nothing outside a recorded build.
+ * The directories the `import.meta.glob` calls in `code` list, or `null` when one cannot be
+ * named: an argument that is not a literal, a `base` option, or a pattern that is not relative,
+ * root-relative or behind an alias.
+ */
+export function findImportGlobDirs(
+  code: string,
+  importer: string,
+  resolution: FarmImportGlobResolution = {},
+): string[] | null {
+  const dirs: string[] = [];
+  for (const call of code.matchAll(IMPORT_GLOB_CALL)) {
+    IMPORT_GLOB_PATTERNS.lastIndex = call.index + call[0].length;
+    const match = IMPORT_GLOB_PATTERNS.exec(code);
+    if (!match) return null;
+    if (
+      match[2] === "," &&
+      /\bbase\s*:/.test(remainingArguments(code, IMPORT_GLOB_PATTERNS.lastIndex))
+    ) {
+      return null;
+    }
+    for (const literal of match[1]!.matchAll(STRING_LITERAL)) {
+      const pattern = literal[1] ?? literal[2] ?? literal[3] ?? "";
+      // A negative pattern only narrows what the others match.
+      if (pattern.startsWith("!")) continue;
+      const dir = globBaseDir(pattern, importer, resolution);
+      if (!dir) return null;
+      dirs.push(dir);
+    }
+  }
+  return dirs;
+}
+
+/**
+ * Records every module a bundle loaded, including ones tree shaking left out of its output, and
+ * the directories its `import.meta.glob` calls list. Added to each bundle the production build
+ * runs; it does nothing outside a recorded build. It runs before Vite's glob plugin rewrites the
+ * calls.
  */
 export function farmBuildRecordPlugin() {
+  const resolution: FarmImportGlobResolution = {};
   return {
     name: "farm:build-record",
+    configResolved(config: FarmImportGlobResolution & { resolve?: { alias?: unknown } }) {
+      resolution.root = config.root;
+      const aliases = config.resolve?.alias;
+      if (Array.isArray(aliases)) resolution.aliases = aliases;
+    },
+    transform: {
+      filter: { code: IMPORT_GLOB },
+      handler(code: string, id: string) {
+        if (activeRecords.size === 0 || !code.includes(IMPORT_GLOB)) return null;
+        const importer = moduleFile(id);
+        // A package's files change only through an install, which the lockfile stamps.
+        if (!importer || importer.split(path.sep).includes("node_modules")) return null;
+        const dirs = findImportGlobDirs(code, importer, resolution);
+        for (const record of activeRecords) {
+          if (!dirs) record.unknownGlob = true;
+          else for (const dir of dirs) record.globDirs.add(dir);
+        }
+        return null;
+      },
+    },
     buildEnd(this: { getModuleIds(): Iterable<string> }) {
       if (activeRecords.size === 0) return;
       for (const id of this.getModuleIds()) {

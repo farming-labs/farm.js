@@ -351,6 +351,7 @@ The build records what it read in `.farm/cache/build-manifest.json`:
 
 - the app's files outside `node_modules` and output directories
 - every module its bundles loaded, including workspace packages and files in `node_modules`
+- every folder an `import.meta.glob` lists, so a file added under one, even in a new subfolder, rebuilds
 - `farm.config` and the files it imports, every config value, and the tsconfig files it extends
 - the lockfile and the build's environment variables
 - the files in each output directory
@@ -361,7 +362,7 @@ The build records what it read in `.farm/cache/build-manifest.json`:
 | `0`                | Always build.                              |
 | `1`                | Also reuse a build that prerendered pages. |
 
-A build that prerendered pages is not reused by default, because a page's HTML can depend on data no file holds, such as a CMS or database. Apps with plugins, Vite plugins, the docs engine, a mobile or desktop target, or a page that generates its static paths always build. So does a build whose inputs changed while it ran, or in the two seconds before.
+A build that prerendered pages is not reused by default, because a page's HTML can depend on data no file holds, such as a CMS or database. Apps with plugins, Vite plugins, the docs engine, a mobile or desktop target, or a page that generates its static paths always build. So does a build whose inputs changed while it ran, or in the two seconds before, and one with an `import.meta.glob` whose folder the cache cannot name, such as one with a `base` option.
 
 The record does not see a file the build reads without importing it from outside the app, such as a Tailwind `@source` directory, or a native package the server output copies from `node_modules`. If a build depends on one, set `FARM_BUILD_CACHE=0`.
 
