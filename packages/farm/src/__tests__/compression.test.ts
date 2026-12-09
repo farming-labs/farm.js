@@ -582,5 +582,29 @@ describe("compression plugin", () => {
       expect(await small.json()).toEqual({ ok: true });
       expect(brotliDecompressSync(Buffer.from(await large.arrayBuffer())).toString()).toBe(text);
     });
+
+    it("drops an upstream Transfer-Encoding so a complete body has one framing header", async () => {
+      // `return fetch(upstream)` and external rewrites pass the upstream's chunked framing
+      // through. A one-write Response adds Content-Length, and Node clients refuse both.
+      const request = new Request("https://farm.test/", { headers: { "accept-encoding": "br" } });
+      const proxied = (body: string) =>
+        new Response(body, {
+          headers: { "content-type": "application/json", "transfer-encoding": "chunked" },
+        });
+
+      const small = await compressFarmResponse(request, proxied('{"ok":true}'));
+      const large = await compressFarmResponse(request, proxied(JSON.stringify({ pad: text })));
+
+      expect(small.headers.get("content-length")).toBe("11");
+      expect(small.headers.get("transfer-encoding")).toBeNull();
+      expect(await small.text()).toBe('{"ok":true}');
+      expect(large.headers.get("content-encoding")).toBe("br");
+      expect(large.headers.get("transfer-encoding")).toBeNull();
+      expect(
+        JSON.parse(brotliDecompressSync(Buffer.from(await large.arrayBuffer())).toString()),
+      ).toEqual({
+        pad: text,
+      });
+    });
   });
 });
