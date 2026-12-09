@@ -410,6 +410,34 @@ describe("development server on a Farm config edit", () => {
     await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
     expect(await theme()).toBe("dark");
   }, 90_000);
+
+  it("watches a module the instrumentation file imports from outside the app root, from the first server on", async () => {
+    const root = await createProject();
+    const shared = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "farm-config-restart-shared-")),
+    );
+    cleanups.push(() =>
+      fs.rm(shared, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
+    );
+    const labelFile = path.join(shared, "label.ts");
+    await fs.writeFile(labelFile, 'export const label = "one";\n');
+    const specifier = path
+      .relative(path.join(root, "src"), labelFile)
+      .replace(/\.ts$/, "")
+      .split(path.sep)
+      .join("/");
+    await fs.writeFile(
+      path.join(root, "src", "instrumentation.ts"),
+      `import { label } from ${JSON.stringify(specifier)};\nexport function register() { void label; }\n`,
+    );
+    const { server, restarts } = await start(root);
+
+    await vi.waitFor(() => expect(Object.keys(server.watcher.getWatched())).toContain(shared), {
+      timeout: 10_000,
+    });
+    await fs.writeFile(labelFile, 'export const label = "two";\n');
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+  }, 90_000);
   it("moves to the port an edited config names when no port was passed", async () => {
     const root = await createProject();
     const [first, second] = [await getAvailablePort(), await getAvailablePort()];

@@ -849,6 +849,9 @@ export async function startDevServer(
   // the baseline as it is now, and one it no longer reads (an import the edit removed) leaves it.
   const settle = async (before: ConfigSnapshot): Promise<boolean> => {
     const now = await snapshot();
+    // The running server watched the files known when it was created. The modules its
+    // instrumentation file imports are known only now, and Vite watches none outside the root.
+    if (current) watchFilesOutsideRoot(current, root, restartFiles);
     for (const file of before.keys()) if (!now.has(file)) before.delete(file);
     for (const [file, text] of now) if (!before.has(file)) before.set(file, text);
     loaded = before;
@@ -1149,11 +1152,7 @@ function reportFarmRestartFileEdits(
   files: () => ReadonlySet<string>,
   onConfigChange: (file: string) => void,
 ): void {
-  const outside = [...files()].filter((file) => {
-    const relative = path.relative(root, file);
-    return relative.startsWith("..") || path.isAbsolute(relative);
-  });
-  if (outside.length > 0) server.watcher.add(outside);
+  watchFilesOutsideRoot(server, root, files());
   for (const event of ["add", "change", "unlink"] as const) {
     server.watcher.on(event, (file: string) => {
       const resolved = path.resolve(file);
@@ -1161,6 +1160,15 @@ function reportFarmRestartFileEdits(
       onConfigChange(path.relative(root, resolved).split(path.sep).join("/"));
     });
   }
+}
+
+/** Vite watches the app root; a restart file outside it needs a watch of its own. */
+function watchFilesOutsideRoot(server: ViteDevServer, root: string, files: Iterable<string>): void {
+  const outside = [...files].filter((file) => {
+    const relative = path.relative(root, file);
+    return relative.startsWith("..") || path.isAbsolute(relative);
+  });
+  if (outside.length > 0) server.watcher.add(outside);
 }
 
 /** Reports .env and other restart file edits from every server Vite creates, a restarted one too. */
