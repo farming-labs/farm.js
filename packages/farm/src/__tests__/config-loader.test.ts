@@ -1,11 +1,16 @@
 // @vitest-environment node
 
+import { realpathSync } from "node:fs";
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { createFarmConfigResolutionPlugin, loadFarmConfigFile } from "../layers";
+import {
+  createFarmConfigResolutionPlugin,
+  getFarmConfigFileDependencies,
+  loadFarmConfigFile,
+} from "../layers";
 
 const temporaryRoots = new Set<string>();
 
@@ -114,6 +119,40 @@ describe("Farm config workspace packages", () => {
     );
 
     await expect(loadProjectConfig(root)).resolves.toEqual({ workspaceValue: "runtime" });
+  });
+
+  it("bundles a local module that a tsconfig paths alias maps to, so its edits apply", async () => {
+    const root = await createProject();
+    await createWorkspacePackage(root);
+    const site = path.join(root, "src", "lib", "site.ts");
+    await mkdir(path.dirname(site), { recursive: true });
+    await writeFile(site, 'export const label = "one";\n');
+    await writeFile(
+      path.join(root, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@/*": ["./src/*"] } } }),
+    );
+    await writeFile(
+      path.join(root, "farm.config.ts"),
+      [
+        'import { label } from "@/lib/site";',
+        'import { workspaceValue } from "@farm.js/workspace-lib";',
+        "export default { label, workspaceValue };",
+      ].join("\n"),
+    );
+
+    await expect(loadProjectConfig(root)).resolves.toEqual({
+      label: "one",
+      workspaceValue: "runtime",
+    });
+    // `farm dev` restarts on edits to these files; a workspace package stays a package.
+    const dependencies = getFarmConfigFileDependencies(path.join(root, "farm.config.ts")).map(
+      (file) => realpathSync(file),
+    );
+    expect(dependencies).toContain(realpathSync(site));
+    expect(dependencies.some((file) => file.includes("workspace-lib"))).toBe(false);
+
+    await writeFile(site, 'export const label = "two";\n');
+    await expect(loadProjectConfig(root)).resolves.toMatchObject({ label: "two" });
   });
 });
 
