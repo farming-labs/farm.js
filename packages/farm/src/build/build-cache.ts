@@ -268,7 +268,7 @@ function readFarmBuildCacheMode(): FarmBuildCacheMode {
  * Whether `farm build` may reuse the previous build. A hit skips the entire build, so the cache
  * stamps what the build read: the app's files outside `node_modules` and its output directories,
  * every module its bundles loaded (workspace packages and files in `node_modules` included), the
- * files `farm.config` imports, `tsconfig` `extends` chains, the whole resolved config, the
+ * folders its `import.meta.glob` calls list, the files `farm.config` imports, `tsconfig` `extends` chains, the whole resolved config, the
  * environment, and the lockfiles. It does not see a native package the server output copies
  * from `node_modules`, or a file outside the app that the build reads without importing it.
  */
@@ -1006,6 +1006,44 @@ function stampRecordedModules(
   return stamps;
 }
 
+/** The directories an `import.meta.glob` listed outside the walked app. */
+function externalGlobDirs(record: FarmBuildRecord, walkedDirs: readonly string[]): string[] {
+  const walked = new Set(walkedDirs);
+  for (const dir of walkedDirs) {
+    try {
+      walked.add(fs.realpathSync(dir));
+    } catch {
+      // A missing root holds no files.
+    }
+  }
+  return [...record.globDirs]
+    .filter((dir) => !isInsideAny(dir, walked) && !isInsideNodeModules(dir))
+    .sort();
+}
+
+/**
+ * Walks the directories an `import.meta.glob` listed outside the app like the app's own: a file
+ * added anywhere under one, even in a new folder, changes what the glob matches. `null` when one
+ * changed so recently the bundle may have listed an older version.
+ */
+function snapshotGlobDirs(
+  record: FarmBuildRecord,
+  dirs: readonly string[],
+  skipPaths: ReadonlySet<string>,
+): WalkSnapshot | null {
+  const snapshot = walkTreeSnapshot(dirs, {
+    maxFiles: MAX_TRACKED_INPUT_FILES,
+    skipDirs: SKIPPED_WALK_DIRS,
+    skipPaths,
+  });
+  if (!snapshot) return null;
+  const editedAfter = record.startedAtMs - MODULE_EDIT_WINDOW_MS;
+  for (const [, , mtimeMs, ctimeMs] of [...snapshot.dirs, ...snapshot.files]) {
+    if (Math.max(mtimeMs, ctimeMs) >= editedAfter) return null;
+  }
+  return snapshot;
+}
+
 function verifyDirsUnchanged(dirs: readonly DirStamp[]): boolean {
   for (const [dirPath, size, mtimeMs, ctimeMs] of dirs) {
     const stat = fs.statSync(dirPath, { throwIfNoEntry: false });
@@ -1260,6 +1298,10 @@ export async function writeFarmBuildCacheManifest(
 
   const moduleStamps = stampRecordedModules(record, inputRootDirs, skipPaths);
   if (!moduleStamps) return;
+  if (record.unknownGlob) return;
+  const globDirs = externalGlobDirs(record, inputRootDirs);
+  const globSnapshot = snapshotGlobDirs(record, globDirs, skipPaths);
+  if (!globSnapshot) return;
 
   const tsconfigFiles = collectTsconfigChains(
     [
@@ -1289,6 +1331,8 @@ export async function writeFarmBuildCacheManifest(
     rootSentinels.set(target, stamp);
   }
   for (const file of tsconfigFiles) rootSentinels.set(file, stampAny(file, true));
+  // A glob directory that does not exist yet matches files once it does.
+  for (const dir of globDirs) rootSentinels.set(dir, stampAny(dir));
 
   const manifest: StoredBuildManifest = {
     schema: SCHEMA_VERSION,
@@ -1303,8 +1347,8 @@ export async function writeFarmBuildCacheManifest(
     prerendered: record.prerendered,
     inputRoots: inputRootDirs,
     rootSentinels: [...rootSentinels],
-    inputDirs: [...inputSnapshot.dirs, ...moduleStamps.dirs],
-    inputFiles: [...inputSnapshot.files, ...moduleStamps.files],
+    inputDirs: [...inputSnapshot.dirs, ...moduleStamps.dirs, ...globSnapshot.dirs],
+    inputFiles: [...inputSnapshot.files, ...moduleStamps.files, ...globSnapshot.files],
     packageFiles: moduleStamps.packageFiles,
     outputDirs: outputSnapshot.dirs,
     outputFiles,

@@ -17,7 +17,12 @@ import {
   writeFarmBuildCacheManifest,
   type FarmBuildCacheContext,
 } from "../build/build-cache";
-import { recordFarmBuildOutputDir, type FarmBuildRecord } from "../build/build-record";
+import {
+  farmBuildRecordPlugin,
+  findImportGlobDirs,
+  recordFarmBuildOutputDir,
+  type FarmBuildRecord,
+} from "../build/build-record";
 import { loadConfig, resolveConfig } from "../config";
 import { writeFileIfChanged } from "../write-file-if-changed";
 
@@ -279,6 +284,86 @@ describe("whole-build disk cache", () => {
 
     await recordBuild(context, (build) => build.modules.add(moduleFile));
     expect(existsSync(resolveFarmBuildCacheFile(root))).toBe(false);
+  });
+
+  it("misses when a directory an import glob lists outside the app gains a file in a new folder", async () => {
+    const { root, context } = await makeTempProject();
+    const content = await makeTempDir("farm-glob-content-");
+    const post = path.join(content, "a", "one.md");
+    await fs.mkdir(path.dirname(post), { recursive: true });
+    await fs.writeFile(post, "first post\n", "utf8");
+    const page = path.join(root, "src", "app", "posts", "page.tsx");
+    const pattern = `${path.relative(path.dirname(page), content).split(path.sep).join("/")}/**/*.md`;
+    const pageSource = `const posts = import.meta.glob(${JSON.stringify(pattern)}, { eager: true });\n`;
+
+    startBuildsLater();
+    const plugin = farmBuildRecordPlugin() as {
+      transform?: { handler(code: string, id: string): unknown };
+    };
+    // The bundle lists the glob's directory as it transforms the page, then loads what matched.
+    const record = () =>
+      recordBuild(context, (build) => {
+        plugin.transform?.handler(pageSource, page);
+        build.modules.add(post);
+      });
+    await record();
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+
+    // Matched by `**`, in a folder no loaded module sits in.
+    await fs.mkdir(path.join(content, "b"));
+    await fs.writeFile(path.join(content, "b", "two.md"), "second post\n", "utf8");
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
+  it("misses when a directory an import glob lists is created", async () => {
+    const { root, context } = await makeTempProject();
+    const outside = await makeTempDir("farm-glob-later-");
+    const later = path.join(outside, "later");
+
+    startBuildsLater();
+    await recordBuild(context, (build) => build.globDirs.add(later));
+    expect(existsSync(resolveFarmBuildCacheFile(root))).toBe(true);
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+    await fs.mkdir(later);
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
+  it("records no manifest for an import glob whose directory it cannot name", async () => {
+    const { root, context } = await makeTempProject();
+    await recordBuild(context, (build) => {
+      build.unknownGlob = true;
+    });
+    expect(existsSync(resolveFarmBuildCacheFile(root))).toBe(false);
+  });
+
+  it("names the directories import globs list", () => {
+    const importer = path.join(os.tmpdir(), "app", "src", "app", "page.tsx");
+    const from = (relative: string) => path.resolve(path.dirname(importer), relative);
+    const resolution = {
+      root: path.join(os.tmpdir(), "app"),
+      aliases: [{ find: "@", replacement: path.join(os.tmpdir(), "app", "src") }],
+    };
+    const dirs = (code: string) => findImportGlobDirs(code, importer, resolution);
+
+    expect(dirs('import.meta.glob("../../../content/**/*.md")')).toEqual([
+      from("../../../content"),
+    ]);
+    expect(
+      dirs("import.meta.glob(['./posts/*.md', '!./posts/draft-*.md', `../notes/a-*.md`])"),
+    ).toEqual([from("./posts"), from("../notes")]);
+    expect(
+      dirs('import.meta.glob("/content/*.md", { eager: true, query: { raw: true } })'),
+    ).toEqual([path.join(resolution.root, "content")]);
+    expect(dirs('import.meta.glob("@/content/**/*.md")')).toEqual([
+      path.join(resolution.aliases[0]!.replacement, "content"),
+    ]);
+    expect(dirs("const docs = 'mentions import.meta.glob without calling it';")).toEqual([]);
+
+    // Directories it cannot name.
+    expect(dirs('import.meta.glob("./**/*.md", { base: "../content" })')).toBeNull();
+    expect(dirs("import.meta.glob(patterns)")).toBeNull();
+    expect(dirs('import.meta.glob("~content/*.md")')).toBeNull();
+    expect(findImportGlobDirs('import.meta.glob("/content/*.md")', importer)).toBeNull();
   });
 
   it("follows tsconfig extends outside the app", async () => {
