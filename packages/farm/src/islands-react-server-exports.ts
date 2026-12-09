@@ -898,12 +898,40 @@ export function useFarmClientOnlyScanCacheFile(
       return;
     }
     const { paths, entries } = raw as StoredClientOnlyScanCache;
-    if (!Array.isArray(paths) || !entries || typeof entries !== "object") return;
+    if (!Array.isArray(paths) || !paths.every(isClientOnlyPathStamp)) return;
+    if (!entries || typeof entries !== "object") return;
+    // A file edited by hand can hold entries of any shape. Those are scanned again.
+    const isIndexList = (value: unknown): value is number[] =>
+      Array.isArray(value) &&
+      value.every((index) => Number.isInteger(index) && index >= 0 && index < paths.length);
     storedClientOnlyPaths = paths;
-    storedClientOnlyEntries = new Map(Object.entries(entries));
+    storedClientOnlyEntries = new Map(
+      Object.entries(entries as Record<string, unknown>).filter(
+        (pair): pair is [string, StoredClientOnlyScanEntry] => {
+          const entry = pair[1] as Partial<StoredClientOnlyScanEntry> | null;
+          return (
+            typeof entry === "object" &&
+            entry !== null &&
+            isIndexList(entry.files) &&
+            isIndexList(entry.directories)
+          );
+        },
+      ),
+    );
   } catch {
     // Missing or unreadable cache simply falls back to scanning.
   }
+}
+
+function isClientOnlyPathStamp(value: unknown): value is ClientOnlyPathStamp {
+  return (
+    Array.isArray(value) &&
+    value.length === 4 &&
+    typeof value[0] === "string" &&
+    typeof value[1] === "number" &&
+    typeof value[2] === "number" &&
+    typeof value[3] === "number"
+  );
 }
 
 function restoreClientOnlyStamps(

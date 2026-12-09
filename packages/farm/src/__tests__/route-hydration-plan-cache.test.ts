@@ -347,6 +347,54 @@ describe("client-only node_modules scan disk cache", () => {
     }
   });
 
+  it("scans again for cache entries that are not the shape it writes", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-client-only-shape-"));
+    try {
+      const pkgDir = path.join(tmpRoot, "node_modules", "safe-pkg");
+      const pageFile = path.join(tmpRoot, "src", "app", "page.tsx");
+      const cacheFile = path.join(tmpRoot, ".farm", "cache", "client-only-scan.json");
+      await fs.mkdir(pkgDir, { recursive: true });
+      await fs.writeFile(
+        path.join(pkgDir, "package.json"),
+        '{"name":"safe-pkg","main":"index.js"}\n',
+        "utf8",
+      );
+      await fs.writeFile(path.join(pkgDir, "index.js"), "export const answer = 42;\n", "utf8");
+      const pageCode = 'import { answer } from "safe-pkg";\nexport default () => answer;\n';
+      invalidateFarmClientOnlyScan();
+      useFarmClientOnlyScanCacheFile(cacheFile);
+      expect(findFarmClientOnlyImport(pageCode, pageFile)).toBeNull();
+      persistFarmClientOnlyScanCacheSync();
+
+      // The current schema, version and install, with entries edited by hand.
+      const saved = JSON.parse(await fs.readFile(cacheFile, "utf8")) as {
+        paths: unknown[];
+        entries: Record<string, unknown>;
+      };
+      const [entry] = Object.keys(saved.entries);
+      saved.entries = {
+        [entry!]: { files: null, directories: [] },
+        [path.join(pkgDir, "other.js")]: 5,
+        [path.join(pkgDir, "far.js")]: { files: [saved.paths.length], directories: [] },
+      };
+      await fs.writeFile(cacheFile, JSON.stringify(saved), "utf8");
+
+      invalidateFarmClientOnlyScan();
+      useFarmClientOnlyScanCacheFile(path.join(tmpRoot, ".farm", "cache", "other.json"));
+      useFarmClientOnlyScanCacheFile(cacheFile);
+      expect(findFarmClientOnlyImport(pageCode, pageFile)).toBeNull();
+      persistFarmClientOnlyScanCacheSync();
+      const rewritten = JSON.parse(await fs.readFile(cacheFile, "utf8")) as {
+        entries: Record<string, { files: number[]; directories: number[] }>;
+      };
+      expect(Object.keys(rewritten.entries)).toEqual([entry]);
+      expect(Array.isArray(rewritten.entries[entry!]!.files)).toBe(true);
+    } finally {
+      invalidateFarmClientOnlyScan();
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it("persists the scan of a package that workspace code imports", async () => {
     const root = await fs.realpath(
       await fs.mkdtemp(path.join(os.tmpdir(), "farm-client-only-workspace-")),
