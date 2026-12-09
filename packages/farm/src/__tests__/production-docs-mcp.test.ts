@@ -220,8 +220,15 @@ describe("a docs runtime's MCP server in production", () => {
         expect(await (await fetch(`${server.origin}/docs-listed`)).json()).toEqual({ listed: 1 });
 
         const events = () => received.flatMap((body) => JSON.parse(body).events);
+        const posts = () =>
+          events().filter(({ kind, method }) => kind === "request" && method === "POST");
+        // Each request's event is sent when its response ends, so the last one can arrive in a
+        // batch after the tool events.
         await vi.waitFor(
-          () => expect(events().filter(({ kind }) => kind === "mcp.tool")).toHaveLength(2),
+          () => {
+            expect(events().filter(({ kind }) => kind === "mcp.tool")).toHaveLength(2);
+            expect(posts()).toHaveLength(4);
+          },
           { timeout: 5_000 },
         );
         const calls = events().filter(({ kind }) => kind === "mcp.tool");
@@ -246,10 +253,7 @@ describe("a docs runtime's MCP server in production", () => {
           }),
         ]);
         // Each call is tied to the request that carried it.
-        const requests = events().filter(
-          ({ kind, method }) => kind === "request" && method === "POST",
-        );
-        expect(requests).toHaveLength(4);
+        const requests = posts();
         expect(requests.every(({ agent }) => agent.name === "Cursor")).toBe(true);
         expect(JSON.stringify(events())).not.toContain(session);
         for (const call of calls) {

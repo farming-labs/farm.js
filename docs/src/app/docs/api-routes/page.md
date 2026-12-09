@@ -110,7 +110,7 @@ downloads the route’s Go modules, so it needs the Go module proxy or a module 
 A Python route defines a function per HTTP method, such as `def POST(request: Request) -> Response`,
 with `Request` and `Response` imported from Polyroute’s `polyroute` module. It can import the
 standard library and modules beside `route.py`, but only `route.py` defines the URL. Build it with
-componentize-py 0.25 (`pip install componentize-py==0.25.1`). Copy Polyroute’s
+componentize-py 0.26 (`pip install componentize-py==0.26.0`). Copy Polyroute’s
 [stats handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.7/examples/polyglot/app/api/stats/route.py)
 to `src/app/api/stats/route.py`, then `POST` `[1, 2, 3, 4]` to `/api/stats` to get
 `{"count":4,"mean":2.5,"median":2.5}`. componentize-py runs the route’s top-level code once, at
@@ -158,7 +158,7 @@ needs none of them. How a route loads its compiled WebAssembly depends on the ta
   with either fails and says to remove it. The Worker's size limit, 3 MB compressed on the Free
   plan and 10 MB on Paid, decides which routes fit. Compressed, the
   Rust prime-counting route added about 120 KiB, the slug route about 415 KiB built with TinyGo and
-  1.9 MiB with Go, and the Python stats route about 6.1 MiB. Deployed with Wrangler
+  1.9 MiB with Go, and the Python stats route about 6.2 MiB. Deployed with Wrangler
   4.171.0 and the `cloudflare-module` preset, a Worker with a TypeScript route and the Rust, TinyGo,
   and Python example routes started in under 10 ms, and every route answered. Measured from one
   client, including the network, the TypeScript, Rust, and TinyGo routes answered in 72 to 272 ms.
