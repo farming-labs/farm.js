@@ -429,6 +429,11 @@ export function getFarmConfigFileDependencies(configFile: string): readonly stri
   return farmConfigFileDependencies.get(path.resolve(configFile)) ?? [];
 }
 
+/** @internal Records the project files a load of another config file, such as the docs config, read. */
+export function setFarmConfigFileDependencies(configFile: string, files: readonly string[]): void {
+  farmConfigFileDependencies.set(path.resolve(configFile), files);
+}
+
 export async function loadFarmConfigFile<TConfig = Record<string, any>>(
   configPath: string,
   options: { root: string; cacheRoot?: string },

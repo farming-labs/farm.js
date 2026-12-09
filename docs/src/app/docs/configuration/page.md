@@ -82,7 +82,9 @@ or `.env.development.local` restarts the server too, so the config, its `env` pa
 code see the new values; a variable set in the shell still wins over the file. So does an edit to a
 local module a config file imports, such as `./src/lib/integrations.ts`, since the config keeps the
 values it read, and creating, editing, or deleting `instrumentation.ts` or a module it imports, so
-`register` runs again. An edited `instrumentation.ts` that fails to build or import keeps the
+`register` runs again. Creating, editing, or deleting a
+[docs config file](/docs/docs-engine#optional-external-config) (`docs.config.ts`, `docs.json`, or the
+file `docs.configPath` names) or a local module it imports restarts the server the same way. An edited `instrumentation.ts` that fails to build or import keeps the
 running server the same way; one whose `register` throws leaves no server until the next save.
 Apps with
 `serverComponents` restart the same way. With `farm dev --desktop` and `farm dev --mobile`, the

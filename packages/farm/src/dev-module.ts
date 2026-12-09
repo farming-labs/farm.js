@@ -1,4 +1,4 @@
-import type { EnvironmentModuleNode, RunnableDevEnvironment, ViteDevServer } from "vite";
+import type { EnvironmentModuleNode, Plugin, RunnableDevEnvironment, ViteDevServer } from "vite";
 
 const LAZY_FARM_DEV_SERVER = Symbol.for("farm.lazyDevModuleServer");
 
@@ -232,6 +232,31 @@ export function invalidateFarmDevDependents(
     if (evaluated) evaluatedModules!.invalidateModule(evaluated);
   }
   return [...reached];
+}
+
+/**
+ * @internal Farm imports each route module, API handler and middleware file itself, so nothing in
+ * the server graph imports one. Vite answers the deletion of such a module with a full reload, and
+ * the module runner then imports the module's entries again: the deleted file, which fails and
+ * logs "An error happened during full reload". Route and middleware discovery already drop the
+ * file, so reload nothing: until they do, a request still gets the module's last copy instead of an
+ * error, and a file created at the same path is a `create` update that loads its new source. A
+ * deleted module that something imports still reloads, since importing its importer fails for real.
+ */
+export function farmDevDeletedEntriesPlugin(): Plugin {
+  return {
+    name: "farm:dev-deleted-entries",
+    applyToEnvironment: (environment) => environment.name === "ssr" || environment.name === "rsc",
+    hotUpdate: {
+      // Other plugins see the deleted module before this one leaves nothing to reload.
+      order: "post",
+      handler({ type, modules }) {
+        if (type !== "delete" || modules.length === 0) return;
+        if (modules.some((node) => node.importers.size > 0)) return;
+        return [];
+      },
+    },
+  };
 }
 
 /** @internal Retry failed imports after a file appears, preserving healthy modules. */

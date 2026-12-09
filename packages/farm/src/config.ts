@@ -58,6 +58,7 @@ import {
 import {
   loadFarmConfigFile,
   resolveFarmLayers,
+  setFarmConfigFileDependencies,
   type FarmLayerEntry,
   type ResolvedFarmLayer,
 } from "./layers";
@@ -978,13 +979,18 @@ export async function loadDocsConfig(
       `docs-config-${Date.now()}-${Math.random().toString(36).slice(2)}.mjs`,
     );
 
-    await bundleNodeModule({
-      root,
-      entry: resolvedPath,
-      outfile: modulePath,
-      target: `node${process.versions.node.split(".")[0]}`,
-      externalPackages: true,
-    });
+    // Recorded before the import runs, so `farm dev` also restarts for a fix to an imported module
+    // that throws.
+    setFarmConfigFileDependencies(
+      resolvedPath,
+      await bundleNodeModule({
+        root,
+        entry: resolvedPath,
+        outfile: modulePath,
+        target: `node${process.versions.node.split(".")[0]}`,
+        externalPackages: true,
+      }),
+    );
 
     const moduleUrl = pathToFileURL(modulePath).href + `?t=${Date.now()}`;
     let importedConfig: any;
