@@ -267,6 +267,36 @@ describe("RouteHydrationPlanDiskCache", () => {
       await fs.rm(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it("changes the envHash when a linked package points at another checkout", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "farm-hydration-plan-env-"));
+    try {
+      await fs.writeFile(path.join(tmpRoot, "package.json"), '{"name":"demo"}\n', "utf8");
+      const modules = path.join(tmpRoot, "node_modules");
+      await fs.mkdir(path.join(modules, "@acme"), { recursive: true });
+      for (const checkout of ["widget-v1", "widget-v2", "ui-v1", "ui-v2"]) {
+        await fs.mkdir(path.join(tmpRoot, checkout));
+      }
+      const relink = async (link: string, target: string) => {
+        await fs.rm(link, { force: true, recursive: true });
+        await fs.symlink(path.join(tmpRoot, target), link, "junction");
+      };
+
+      // `bun link widget` swaps only the link: no lockfile or package manager sentinel changes.
+      await relink(path.join(modules, "widget"), "widget-v1");
+      await relink(path.join(modules, "@acme", "ui"), "ui-v1");
+      const linked = computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1");
+
+      await relink(path.join(modules, "widget"), "widget-v2");
+      const widgetRelinked = computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1");
+      expect(widgetRelinked).not.toBe(linked);
+
+      await relink(path.join(modules, "@acme", "ui"), "ui-v2");
+      expect(computeRouteHydrationPlanEnvHash(tmpRoot, "ctx-v1")).not.toBe(widgetRelinked);
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("client-only node_modules scan disk cache", () => {
