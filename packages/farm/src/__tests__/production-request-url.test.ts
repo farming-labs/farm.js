@@ -121,6 +121,79 @@ describe("production request URL ownership", () => {
     }
   });
 
+  it("keeps hop-by-hop headers to each side of a rewrite to another origin", async () => {
+    let received: http.IncomingHttpHeaders = {};
+    let body = "";
+    const upstream = http.createServer((req, res) => {
+      received = req.headers;
+      req.setEncoding("utf8");
+      req.on("data", (chunk: string) => (body += chunk));
+      req.on("end", () => {
+        res.writeHead(200, {
+          connection: "keep-alive, x-upstream-hop",
+          "keep-alive": "timeout=5",
+          "x-upstream-hop": "1",
+          "proxy-authenticate": "Basic",
+          trailer: "x-checksum",
+          upgrade: "h2c",
+          "x-end-to-end": "upstream",
+        });
+        res.end("ok");
+      });
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    const address = upstream.address();
+    if (!address || typeof address === "string") throw new Error("No upstream");
+    try {
+      const response = await fetchFarmExternalRewrite(
+        new Request(`http://127.0.0.1:${address.port}/new`, {
+          method: "POST",
+          // A streamed body, as the production server forwards the visitor's.
+          body: new Blob(["visitor body"]).stream(),
+          duplex: "half",
+          headers: {
+            // Node's fetch refuses a request that carries `Keep-Alive` or `Upgrade`.
+            "keep-alive": "timeout=9",
+            upgrade: "websocket",
+            connection: "x-visitor-hop",
+            "x-visitor-hop": "1",
+            "proxy-authorization": "Basic c2VjcmV0",
+            te: "trailers",
+            trailer: "x-sum",
+            "x-end-to-end": "visitor",
+          },
+        } as RequestInit),
+      );
+      expect(await response.text()).toBe("ok");
+      expect(body).toBe("visitor body");
+      expect(received["x-end-to-end"]).toBe("visitor");
+      for (const name of [
+        "x-visitor-hop",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "keep-alive",
+        "upgrade",
+      ]) {
+        expect(received[name], name).toBeUndefined();
+      }
+      expect(response.headers.get("x-end-to-end")).toBe("upstream");
+      for (const name of [
+        "connection",
+        "keep-alive",
+        "x-upstream-hop",
+        "proxy-authenticate",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+      ]) {
+        expect(response.headers.get(name), name).toBeNull();
+      }
+    } finally {
+      await new Promise((resolve) => upstream.close(resolve));
+    }
+  });
+
   it("passes an upstream redirect through a rewrite to another origin", async () => {
     let followed = false;
     const upstream = http.createServer((req, res) => {

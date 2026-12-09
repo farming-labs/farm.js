@@ -1479,7 +1479,9 @@ query. A query written in the destination replaces the incoming query string.
 Rewrites use after-files semantics in development and production: an existing Farm.js page, API,
 integration, docs, image, or metadata route wins, and the rewrite is considered only as a fallback.
 A rewrite destination on another origin is proxied: Farm.js forwards the request there and returns the
-upstream response, in development and production.
+upstream response, in development and production. As a proxy does, it drops the hop-by-hop headers
+(`Connection` and the fields it names, `Keep-Alive`, `Proxy-Authorization`, `Proxy-Authenticate`,
+`TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`) in both directions.
 Both modes handle a request in the same order: redirects first, before any route or middleware;
 then rewrites; then app middleware; then the route. An internal rewrite is routed as a direct
 request for its destination would be, so the destination's middleware and its page or API route
