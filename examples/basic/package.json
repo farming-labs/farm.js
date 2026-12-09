@@ -31,6 +31,6 @@
     "@types/react-dom": "^19.0.0",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.3.3",
-    "vite": "8.3.4"
+    "vite": "8.4.1"
   }
 }

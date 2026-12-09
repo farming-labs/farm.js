@@ -1,10 +1,4 @@
-import {
-  createServer,
-  resolveConfig,
-  type InlineConfig,
-  type Plugin,
-  type ViteDevServer,
-} from "vite";
+import { createServer, type InlineConfig, type Plugin, type ViteDevServer } from "vite";
 import { FarmRuntimeShutdownError, type PluginManager } from "../plugin";
 import type { FarmInstrumentationLifecycle } from "../instrumentation";
 import { logger } from "../utils";
@@ -16,30 +10,17 @@ import { logger } from "../utils";
  */
 const VITE_CLOSE_TIMEOUT_MS = 10_000;
 
-/** Capture the initial server before any app or renderer configureServer hook. */
-export async function createViteDevServer(
-  config: InlineConfig,
-  capture: (server: ViteDevServer) => void,
-): Promise<ViteDevServer> {
-  const resolved = await resolveConfig(
-    config,
-    "serve",
-    undefined,
-    undefined,
-    false,
-    undefined,
-    (plugins) => {
-      // Vite places plugins from vite.config.* before inline plugins. Install the
-      // capture after merging, before hook ordering is cached, to cover their pre
-      // hooks too. It is not part of inlineConfig, so native restarts do not capture
-      // a replacement candidate or change Farm's existing runtime ownership.
-      plugins.unshift({
-        name: "farm:dev-construction",
-        configureServer: { order: "pre", handler: capture },
-      });
-    },
-  );
-  return createServer(resolved);
+/**
+ * The environments of each first server generation `createViteDevServer` returned. Vite closes a
+ * server whose construction fails before it rejects, through the close wrappers already installed
+ * on it, so Farm.js's runtime is not that server's to close until Farm.js has received it.
+ */
+const returnedGenerations = new WeakSet<ViteDevServer["environments"]>();
+
+export async function createViteDevServer(config: InlineConfig): Promise<ViteDevServer> {
+  const server = await createServer(config);
+  returnedGenerations.add(server.environments);
+  return server;
 }
 
 type VitePendingRequest = {
@@ -157,6 +138,7 @@ export function createFarmDevLifecyclePlugin(
   instrumentation: FarmInstrumentationLifecycle | null,
 ): Plugin {
   let runtimeServer: ViteDevServer | undefined;
+  let firstGeneration: ViteDevServer["environments"] | undefined;
   const pendingRestarts = new Set<Promise<void>>();
   // A failed restart may construct a candidate without adopting it. Resolve
   // the native closer by the live environment set, not the latest candidate.
@@ -218,9 +200,19 @@ export function createFarmDevLifecyclePlugin(
           // Vite keeps this public server identity across successful restarts.
           // A candidate that fails construction must not take runtime ownership.
           runtimeServer ??= server;
+          firstGeneration ??= server.environments;
           const owner = runtimeServer;
-          viteClosers.set(server.environments, server.close.bind(server));
-          server.close = () => shutdownFarmDevRuntime(owner);
+          const environments = server.environments;
+          const closeViteServer = server.close.bind(server);
+          viteClosers.set(environments, closeViteServer);
+          server.close = () =>
+            // A restart's Object.assign makes an adopted generation's environments the owner's.
+            // Any other generation is one Vite is closing because its construction failed: a
+            // replacement that never served, or a first start whose runtime createServer
+            // releases after reporting the error.
+            owner.environments === environments && returnedGenerations.has(firstGeneration!)
+              ? shutdownFarmDevRuntime(owner)
+              : closeViteDevServer(server, closeViteServer);
 
           const restartViteServer = server.restart.bind(server);
           server.restart = async (forceOptimize) => {

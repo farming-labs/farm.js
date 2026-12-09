@@ -2808,9 +2808,11 @@ async function buildClient(
     // Generate client hydration entry code
     // Keep generated entries under the project so bare imports resolve through the
     // application's node_modules, including isolated production-build fixtures.
-    const clientEntryRoot = path.join(root, ".farm", "tmp");
-    await fs.mkdir(clientEntryRoot, { recursive: true });
-    const clientEntryDir = await fs.mkdtemp(path.join(clientEntryRoot, "client-entry-"));
+    // The path is fixed: the bundler hashes chunk names over content that still names each
+    // module's path, so a random directory would give the same source different file names.
+    const clientEntryDir = path.join(root, ".farm", "tmp", `client-entry-${platform}`);
+    await fs.rm(clientEntryDir, { recursive: true, force: true });
+    await fs.mkdir(clientEntryDir, { recursive: true });
     const clientEntryPath = path.join(clientEntryDir, "farm-client-entry.tsx");
     const clientHydrationCode = generateClientHydrationEntry(
       clientPages,

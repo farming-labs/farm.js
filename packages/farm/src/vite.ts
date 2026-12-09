@@ -1932,6 +1932,16 @@ function isFarmModuleAstNode(value: unknown): value is FarmModuleAstNode {
   );
 }
 
+// The names Vite looks for in the root when no `configFile` is given, in its order.
+const VITE_CONFIG_FILENAMES = new Set([
+  "vite.config.js",
+  "vite.config.mjs",
+  "vite.config.ts",
+  "vite.config.cjs",
+  "vite.config.mts",
+  "vite.config.cts",
+]);
+
 function isFarmConfigFile(file: string, root: string): boolean {
   const normalized = file.replace(/\\/g, "/");
   const rootSlug = root.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -2704,6 +2714,23 @@ export function farmPlugin(
               return;
             }
             logger.warn(`${displayPath} changed. Restart the dev server to apply the change.`);
+          }
+          // Vite restarts for an edit to the vite.config it loaded. An app that started without one
+          // gives it nothing to watch, so restart the same way when one is saved in the root.
+          if (
+            ev !== "unlink" &&
+            !server.config.configFile &&
+            server.config.inlineConfig.configFile !== false &&
+            VITE_CONFIG_FILENAMES.has(path.basename(file)) &&
+            path.resolve(path.dirname(file)) === path.resolve(server.config.root)
+          ) {
+            logger.info(`${path.basename(file)} changed. Restarting the dev server...`);
+            server.restart().catch((error: unknown) => {
+              logger.error(
+                `The dev server did not restart for ${path.basename(file)}: ${error instanceof Error ? error.message : String(error)}`,
+              );
+            });
+            return;
           }
           // An edit reaches the workflows through handleHotUpdate, after Vite has the new source.
           if (ev !== "change") void refreshFarmWorkflows?.(file, ev as "add" | "unlink");
@@ -5805,12 +5832,12 @@ export function farmPlugin(
       }
 
       if (typeof fontImports.load === "function") {
-        const fontModule = await fontImports.load.call(this, id);
+        const fontModule = await fontImports.load.call(this, id, loadOptions);
         if (fontModule) return fontModule;
       }
 
       if (typeof imageImports.load === "function") {
-        const imageModule = await imageImports.load.call(this, id);
+        const imageModule = await imageImports.load.call(this, id, loadOptions);
         if (imageModule) return imageModule;
       }
 
@@ -6215,6 +6242,9 @@ export { manifest };
             cleanId.replace(/\\/g, "/").includes(FARM_CLIENT_REFERENCE_DIRECTORY))
         ) {
           isolatedModuleReference = toViteModuleId(cleanId, root);
+          // The browser imports the island by this URL, not from an importer Vite resolved for it,
+          // so a module outside `server.fs.allow` (a linked workspace source) needs the grant.
+          if (transformOptions?.ssr === true) server?.environments.client.addSafeModule(cleanId);
           const islandsMode =
             resolveFarmServerComponentsMode(readFarmServerComponentsConfig(currentConfig)) ===
             "islands";
@@ -6259,6 +6289,7 @@ export { manifest };
           // the renderer's withIsland, and the browser imports the module as written.
           rendererIslandModule = true;
           if (transformOptions?.ssr === true) {
+            server?.environments.client.addSafeModule(cleanId);
             const renderer = resolveFarmRenderer(currentConfig.renderer);
             const transformedBoundary = transformIsolatedClientBoundaryModule({
               code: transformedCode,
@@ -6656,6 +6687,16 @@ if (import.meta.hot) {
 
       // A workflow module, or a module one imports: list its new id, schedule, and description.
       await refreshFarmWorkflows?.(file, "change");
+
+      // For a tsconfig.json edit (a `paths` target, say), Vite drops every transform and its
+      // tsconfig resolution cache, then reloads the page. The API routes and middleware
+      // Farm.js loaded keep their old imports until they load again.
+      if (normalizedFile.endsWith("/tsconfig.json")) {
+        await Promise.all([
+          refreshRouteDiscovery?.(`updated ${file}`),
+          middlewareManager?.reload(),
+        ]);
+      }
 
       // The docs config module or a module it imports: the next docs request reads the new config.
       // After the API routes, which can import the same module.
