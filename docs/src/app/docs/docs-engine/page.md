@@ -292,7 +292,8 @@ disables both the endpoint capability and the interface.
 Large documentation sites may move the serializable docs options into `docs.config.ts`,
 `docs.config.js`, `docs.config.mjs`, `docs.config.cjs`, or `docs.json`. Farm.js discovers those files
 automatically. Values declared in `farm.config.ts` take priority, so applications can still override
-the entry or any shared setting.
+the entry or any shared setting. `farm dev` restarts when the file, or a local module it imports,
+changes, so an edit applies without a manual restart.
 
 ## Several docs roots
 

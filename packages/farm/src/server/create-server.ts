@@ -15,6 +15,7 @@ import {
 import { logger } from "../utils";
 import { readSchemaTables } from "../schema-owner";
 import {
+  DOCS_CONFIG_FILENAMES,
   isResolvedFarmConfig,
   loadConfig,
   resolveConfig,
@@ -36,6 +37,7 @@ import {
 } from "./vite-config";
 import { FARM_VERSION } from "../version";
 import { hasPolyroutePlugin, isPolyrouteRouteFileName } from "../api/route-files";
+import { farmDevDeletedEntriesPlugin } from "../dev-module";
 import { getFarmAppDirectories, getFarmConfigFileDependencies } from "../layers";
 import { createCliColors } from "../cli-colors";
 import { resolveFarmImageProviderForRuntime } from "../image-runtime";
@@ -502,6 +504,7 @@ export async function createServer(
                 if (mounted) return [];
               },
             },
+            farmDevDeletedEntriesPlugin(),
             farmDesktopDevGuardPlugin(finalConfig.basePath),
             createFarmThemeCssPlugin(finalConfig.theme, finalConfig.basePath),
             ...(tailwindVitePlugin ? [tailwindVitePlugin] : []),
@@ -745,6 +748,8 @@ export async function startDevServer(
   let layerConfigFiles: string[] = [];
   // Every layer's root, where a layer that started without a config can gain one.
   let layerRoots: string[] = [];
+  // The docs config file the last resolved config loaded, wherever `docs.configPath` put it.
+  let docsConfigFile: string | undefined;
   // The instrumentation files the running server named: every path one can have, and the
   // modules the loaded one imports.
   let instrumentationFiles: readonly string[] = [];
@@ -774,6 +779,10 @@ export async function startDevServer(
         if (FARM_CONFIG_FILE_NAME.test(name)) files.add(path.join(directory, name));
       }
     }
+    // The config load reads a docs config: the first of these names in the root, or the file
+    // `docs.configPath` names. One created in the root enables docs.
+    for (const name of DOCS_CONFIG_FILENAMES) files.add(path.join(root, name));
+    if (docsConfigFile) files.add(docsConfigFile);
     // The modules each config file imported when it last loaded.
     const dependencies = [...files].flatMap((file) => getFarmConfigFileDependencies(file));
     for (const dependency of dependencies) files.add(dependency);
@@ -792,6 +801,7 @@ export async function startDevServer(
       layer.configFile ? [path.resolve(layer.configFile)] : [],
     );
     layerRoots = (resolved?.layers ?? []).map((layer) => path.resolve(layer.root));
+    docsConfigFile = resolved?.docs?.configPath && path.resolve(resolved.docs.configPath);
   };
 
   // Loads and resolves the config the next server takes. A layer config the load named for the

@@ -132,7 +132,7 @@ const SELF_PACKAGE_NAMES = new Set(["@farm.js/core", "@farm.js/cli", "@farm.js/c
 
 const DYNAMIC_CONFIG_PATTERN =
   /\b(?:Date|Math\.random|fetch|exec|execSync|spawn|spawnSync|readFile|readFileSync|readdir|readdirSync)\b/;
-const RELATIVE_IMPORT_PATTERN = /\b(?:from|import|require)\s*\(?\s*["']\./;
+const IMPORT_SPECIFIER_PATTERN = /\b(?:from|import|require)\s*\(?\s*["'`]([^"'`]+)["'`]/g;
 
 type FileStamp = [
   filePath: string,
@@ -647,6 +647,18 @@ function collectTsconfigChains(start: Iterable<string>): string[] | null {
 }
 
 /**
+ * Whether every module `source` imports is a Farm.js package. Any other module, such as a package
+ * whose `redirects()` fetches from a CMS, can return a new value while every file the cache
+ * stamps stays the same.
+ */
+function importsOnlyFarmPackages(source: string): boolean {
+  for (const [, specifier] of source.matchAll(IMPORT_SPECIFIER_PATTERN)) {
+    if (!specifier!.startsWith("@farm.js/")) return false;
+  }
+  return true;
+}
+
+/**
  * Determine whether the project's config file is self-contained and free of non-deterministic
  * runtime calls, so the CLI can safely skip loading Vite and evaluating `farm.config.*` when the
  * config file, environment, inputs, and outputs are all byte-for-byte unchanged.
@@ -662,7 +674,7 @@ function isFarmConfigFilePureForCliFastPath(projectRoot: string): boolean {
       return false;
     }
     if (DYNAMIC_CONFIG_PATTERN.test(source)) return false;
-    if (RELATIVE_IMPORT_PATTERN.test(source)) return false;
+    if (!importsOnlyFarmPackages(source)) return false;
     return true;
   }
   return false;
