@@ -6683,7 +6683,10 @@ if (import.meta.hot) {
         ...(apiRouteManager?.getSourceFiles() ?? []),
         ...(farmApp?.getRouteManager().getProgrammaticRouteFiles() ?? []),
       ]);
-      if (invalidateFarmDevDependents(server, file, routeSourceFiles).length > 0) {
+      if (
+        routeSourceFiles.size > 0 &&
+        invalidateFarmDevDependents(server, file, routeSourceFiles).length > 0
+      ) {
         await refreshRouteDiscovery?.(`updated ${file}`);
       }
 
