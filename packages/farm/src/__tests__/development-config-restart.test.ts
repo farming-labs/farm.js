@@ -369,6 +369,78 @@ describe("development server on a Farm config edit", () => {
     expect(await theme()).toBe("light");
     expect(process.env.FARM_RESTART_THEME).toBe("light");
   }, 90_000);
+  it("skips Vite's restart for every event a .env edit reports, before or after the server closes", async () => {
+    const root = await createProject();
+    await fs.writeFile(
+      path.join(root, "farm.config.ts"),
+      // Counts the restarts that reach Vite, and holds Vite's watcher handler, which calls the
+      // restart once its plugins' watchChange hooks settle, until the test releases it.
+      `const restarts = Symbol.for("farm-test-vite-restarts");
+const hold = Symbol.for("farm-test-watch-hold");
+export default {
+  images: { provider: "none" },
+  theme: { default: process.env.FARM_RESTART_THEME ?? "dark" },
+  vite: {
+    plugins: [{
+      name: "test:vite-restarts",
+      configureServer: {
+        order: "pre",
+        handler(server) {
+          server.restart = async () => {
+            globalThis[restarts] = (globalThis[restarts] ?? 0) + 1;
+          };
+        },
+      },
+      watchChange: () => globalThis[hold],
+    }],
+  },
+};
+`,
+    );
+    const viteRestarts = () =>
+      (globalThis as Record<symbol, number | undefined>)[Symbol.for("farm-test-vite-restarts")] ??
+      0;
+    const holdWatchChange = () => {
+      let release!: () => void;
+      (globalThis as Record<symbol, unknown>)[Symbol.for("farm-test-watch-hold")] =
+        new Promise<void>((resolve) => (release = resolve));
+      return () => {
+        (globalThis as Record<symbol, unknown>)[Symbol.for("farm-test-watch-hold")] = undefined;
+        release();
+      };
+    };
+    cleanups.push(async () => {
+      delete process.env.FARM_RESTART_THEME;
+      delete (globalThis as Record<symbol, unknown>)[Symbol.for("farm-test-vite-restarts")];
+      delete (globalThis as Record<symbol, unknown>)[Symbol.for("farm-test-watch-hold")];
+    });
+    const errors: string[] = [];
+    vi.spyOn(logger, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+    const { server, restarts, theme } = await start(root);
+    const file = path.join(root, ".env");
+
+    // Creating a file reports two events, so Vite calls the restart twice.
+    let release = holdWatchChange();
+    await fs.writeFile(file, "FARM_RESTART_THEME=light\n");
+    server.watcher.emit("add", file);
+    server.watcher.emit("change", file);
+    release();
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("light");
+    expect(viteRestarts()).toBe(0);
+
+    // Vite calls the restart after Farm.js closed the server for the edit.
+    release = holdWatchChange();
+    await fs.writeFile(file, "FARM_RESTART_THEME=dark\n");
+    restarts[0]!.watcher.emit("change", file);
+    await vi.waitFor(() => expect(restarts).toHaveLength(2), { timeout: 30_000 });
+    release();
+    expect(await theme()).toBe("dark");
+    expect(viteRestarts()).toBe(0);
+    expect(errors.filter((error) => error.includes("Cannot restart"))).toEqual([]);
+  }, 90_000);
   it("applies an edit to a module the config imports", async () => {
     const root = await createProject();
     const themeFile = path.join(root, "theme.ts");
