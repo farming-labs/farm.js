@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/jobs",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Jobs integration primitives for Farm.js",
   "license": "MIT",
   "repository": {

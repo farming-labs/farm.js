@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/unkey",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Unkey integration for Farm.js",
   "license": "MIT",
   "repository": {

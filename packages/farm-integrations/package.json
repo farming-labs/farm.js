@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/integrations",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Compatibility package that re-exports official Farm.js integrations",
   "license": "MIT",
   "repository": {

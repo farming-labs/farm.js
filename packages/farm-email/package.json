@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/email",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Email and Resend integration for Farm.js",
   "license": "MIT",
   "repository": {
