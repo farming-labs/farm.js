@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/eve",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "First-class Eve agent runtime integration for Farm.js",
   "keywords": [
     "agents",

@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/auth0",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Auth0 integration for Farm.js",
   "license": "MIT",
   "repository": {
