@@ -707,8 +707,9 @@ export interface FarmStartDevServerOptions extends FarmDevServerCreateOptions {
    * Start a new dev server, on the same port, when a Farm.js config file (`farm.config.*` or a
    * layer's config) changes, so the edit applies. An edit whose config or instrumentation file
    * fails to load keeps the running server. The server `startDevServer` returned is closed by a
-   * restart: `onRestart` receives each new one. Closing the running server ends the restarts: an
-   * edit loading meanwhile starts no server.
+   * restart: `onRestart` receives each new one. Closing any server it handed out ends the
+   * restarts and closes the one running, so no server starts after that, even for an edit that
+   * was loading.
    */
   restartOnConfigChange?: boolean;
   /** With `restartOnConfigChange`, called with each server a config edit starts. */
@@ -755,8 +756,10 @@ export async function startDevServer(
   let loaded: ConfigSnapshot = new Map();
   // The text of an edit whose config failed to load while a server kept running.
   let rejected: ConfigSnapshot | null = null;
-  // Set once the caller closes the running server: no server starts after that.
+  // Set once the caller closes a server this call handed out: no server starts after that.
   let stopped = false;
+  // The server a restart is closing, so its close isn't taken for the caller's.
+  const replaced = new WeakSet<FarmDevServer>();
   // A config change not yet handled, and the file it was reported for.
   let dirty = false;
   let changedFile = "farm.config.ts";
@@ -825,16 +828,19 @@ export async function startDevServer(
       preloadedConfig,
       restartFiles: () => restartFiles,
     });
-    // Closing the running server ends the restarts, so a config edit loading meanwhile starts no
-    // server after it. A restart clears `current` before it closes the server it replaces.
+    // Any close but a restart's is the caller's. It ends the restarts, so an edit loading or a
+    // restart under way starts no server, and closes the running server, which may be a later
+    // one than the caller holds.
     const close = server.close.bind(server);
     server.close = () => {
-      if (server === current) {
-        stopped = true;
-        current = null;
-        wake?.();
-      }
-      return close();
+      if (replaced.delete(server)) return close();
+      stopped = true;
+      wake?.();
+      const running = current;
+      current = null;
+      return running && running !== server
+        ? Promise.all([close(), running.close()]).then(() => undefined)
+        : close();
     };
     instrumentationFiles =
       (server as { __farmInstrumentationFiles?: string[] }).__farmInstrumentationFiles ?? [];
@@ -983,21 +989,32 @@ export async function startDevServer(
         current = null;
         await finishDevResponses(closing, sending, drainTimeoutMs);
         try {
+          replaced.add(closing);
           await closing.close();
         } catch (error) {
           logger.error(`The dev server did not close cleanly: ${formatRestartError(error)}`);
         }
+        if (stopped) return;
       }
+      let next: FarmDevServer;
       try {
-        current = await start(preloadedConfig);
+        next = await start(preloadedConfig);
       } catch (error) {
+        if (stopped) return;
         logger.error(
           `The dev server did not restart after ${file} changed: ${formatRestartError(error)}. Fix the error and save the file again.`,
         );
         await waitForEdit(before);
         continue;
       }
+      // The caller closed a server while this one started: it serves nothing.
+      if (stopped) {
+        await next.close();
+        return;
+      }
+      current = next;
       if (await settle(before)) dirty = true;
+      if (stopped) return;
       onRestart?.(current);
     }
   };
