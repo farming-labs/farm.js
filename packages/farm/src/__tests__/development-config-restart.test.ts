@@ -295,6 +295,49 @@ describe("development server on a Farm config edit", () => {
     await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
     expect(await theme()).toBe("light");
   }, 90_000);
+  it("applies an edit to the docs config or a module it imports", async () => {
+    const root = await createProject();
+    await fs.mkdir(path.join(root, "docs"));
+    await fs.writeFile(path.join(root, "docs", "page.md"), "# Docs home\n");
+    const titleFile = path.join(root, "docs-title.ts");
+    await fs.writeFile(titleFile, 'export const title = "Docs one";\n');
+    const docsConfigFile = path.join(root, "docs.config.ts");
+    const docsConfig = (title: string) =>
+      `export default { entry: "docs", contentDir: "docs", nav: { title: ${title} } };\n`;
+    await fs.writeFile(
+      docsConfigFile,
+      `import { title } from "./docs-title";\n${docsConfig("title")}`,
+    );
+    const { server, port, restarts } = await start(root);
+    const docsTitle = async () => {
+      const response = await fetch(`http://localhost:${port}/api/docs?format=config`);
+      return ((await response.json()) as { config?: { nav?: { title?: string } } }).config?.nav
+        ?.title;
+    };
+    expect(await docsTitle()).toBe("Docs one");
+
+    await fs.writeFile(titleFile, 'export const title = "Docs two";\n');
+    server.watcher.emit("change", titleFile);
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await docsTitle()).toBe("Docs two");
+
+    await fs.writeFile(docsConfigFile, docsConfig('"Docs three"'));
+    restarts[0]!.watcher.emit("change", docsConfigFile);
+    await vi.waitFor(() => expect(restarts).toHaveLength(2), { timeout: 30_000 });
+    expect(await docsTitle()).toBe("Docs three");
+
+    // Moving the docs config to docs.json, a name the config load also looks for.
+    const docsJsonFile = path.join(root, "docs.json");
+    await fs.rm(docsConfigFile);
+    await fs.writeFile(
+      docsJsonFile,
+      JSON.stringify({ entry: "docs", contentDir: "docs", nav: { title: "Docs four" } }),
+    );
+    restarts[1]!.watcher.emit("unlink", docsConfigFile);
+    restarts[1]!.watcher.emit("add", docsJsonFile);
+    await vi.waitFor(() => expect(restarts).toHaveLength(3), { timeout: 30_000 });
+    expect(await docsTitle()).toBe("Docs four");
+  }, 120_000);
   it("tells a server it closes for a restart which config the next server runs", async () => {
     const root = await createProject();
     const key = Symbol.for(`farm-restart-next-config:${root}`);
