@@ -3,7 +3,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 
-const { collectTestableProjects, listWorkspaceProjectDirs } = require("./test-packages");
+const {
+  collectTestableProjects,
+  listWorkspaceProjectDirs,
+  runProjectTests,
+} = require("./test-packages");
 
 const root = path.resolve(__dirname, "..");
 
@@ -44,4 +48,24 @@ test("every collected project actually declares a test script", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(project.dir, "package.json"), "utf8"));
     assert.ok(pkg.scripts?.test, `${project.name} should declare a test script`);
   }
+});
+
+test("runs every project after a failing one and returns each failure", (t) => {
+  // The sweep used to exit at the first failing project. When @farm.js/core failed, the 52
+  // projects that sort after it never ran in CI, so their regressions stayed hidden until core
+  // was fixed. A test process killed by a signal has a null status and counts as failed.
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "error", () => {});
+  const ran = [];
+  const failed = runProjectTests(
+    ["a", "b", "c", "d"].map((name) => ({ name, dir: name })),
+    (project) => {
+      ran.push(project.name);
+      const statuses = { b: 1, d: null };
+      return project.name in statuses ? statuses[project.name] : 0;
+    },
+  );
+
+  assert.deepEqual(ran, ["a", "b", "c", "d"]);
+  assert.deepEqual(failed, ["b", "d"]);
 });

@@ -76,11 +76,21 @@ function collectTestableProjects() {
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 
-function runProjectTests() {
-  const packages = collectTestableProjects();
+function runPackageTest(pkg) {
+  const result = spawnSync("pnpm", ["--dir", pkg.dir, "test"], {
+    cwd: root,
+    env: process.env,
+    shell: true,
+    stdio: "inherit",
+  });
+  return result.status;
+}
 
+/** Returns the names of the projects whose tests failed. */
+function runProjectTests(packages = collectTestableProjects(), runTest = runPackageTest) {
   let tested = 0;
   let skipped = 0;
+  const failed = [];
 
   for (const pkg of packages) {
     const isCompatible = supportsCurrentNode(pkg.nodeEngine);
@@ -106,27 +116,25 @@ function runProjectTests() {
     }
 
     console.log(`\n> Testing ${pkg.name}`);
-
-    const result = spawnSync("pnpm", ["--dir", pkg.dir, "test"], {
-      cwd: root,
-      env: process.env,
-      shell: true,
-      stdio: "inherit",
-    });
-
-    if (result.status !== 0) {
-      console.error(`\nPackage tests failed: ${pkg.name}`);
-      process.exit(result.status || 1);
-    }
-
     tested += 1;
+
+    // Keep going after a failure: stopping here left every project after it untested, so a
+    // second regression stayed hidden until the first one was fixed.
+    if (runTest(pkg) !== 0) {
+      console.error(`\nPackage tests failed: ${pkg.name}`);
+      failed.push(pkg.name);
+    }
   }
 
   console.log(`\nTested ${tested} projects. Skipped ${skipped} projects.`);
+  if (failed.length > 0) {
+    console.error(`\nTests failed in ${failed.length} of ${tested} projects:\n${failed.join("\n")}`);
+  }
+  return failed;
 }
 
 if (require.main === module) {
-  runProjectTests();
+  if (runProjectTests().length > 0) process.exit(1);
 }
 
-module.exports = { collectTestableProjects, listWorkspaceProjectDirs };
+module.exports = { collectTestableProjects, listWorkspaceProjectDirs, runProjectTests };
