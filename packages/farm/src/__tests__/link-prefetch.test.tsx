@@ -219,6 +219,24 @@ describe("Link prefetch on a page that does not hydrate", () => {
     expect(router.unobserveForPrefetch).not.toHaveBeenCalled();
   });
 
+  it("tracks a page with more Links than a call takes arguments", () => {
+    const anchor = mountServerHtml(serverLink());
+    // Stands in for a page of 500,000 Links: spreading that many into one call throws.
+    const links = Array.from({ length: 500_000 }, () => anchor);
+    const query = vi
+      .spyOn(document.documentElement, "querySelectorAll")
+      .mockReturnValue(links as never);
+
+    try {
+      expect(() => {
+        uninstall = installFarmLinkPrefetch();
+      }).not.toThrow();
+      expect(router.observeForPrefetch).toHaveBeenCalledWith(anchor);
+    } finally {
+      query.mockRestore();
+    }
+  });
+
   it("skips absolute URLs and anchors Link did not render", () => {
     document.body.innerHTML = `${serverLink({ href: "https://example.com/" as "/about" })}<a href="/plain">Plain</a>`;
     uninstall = installFarmLinkPrefetch();
