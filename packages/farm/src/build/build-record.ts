@@ -1,14 +1,15 @@
 import path from "node:path";
 
 /**
- * What the production build in progress read and wrote, for the whole-build cache: the modules
- * its bundles loaded, the generated files it rewrote in the app, the directories its output went
- * to, and whether it prerendered pages. Only `build()` starts one. Bundles cannot tell which of two
+ * What the production build in progress read and wrote, for the whole-build cache: the files its
+ * bundles loaded, the generated files it rewrote in the app, the directories its output went to,
+ * and whether it prerendered pages. Only `build()` starts one. Bundles cannot tell which of two
  * overlapping builds in one process they belong to, so each is recorded in every active record and
  * a record that overlapped another is marked so no manifest trusts it.
  */
 export interface FarmBuildRecord {
   readonly startedAtMs: number;
+  /** Modules the bundles loaded, and files plugins read for them, such as a stylesheet's `@import`s. */
   readonly modules: Set<string>;
   /** Directories an `import.meta.glob` lists: a file added anywhere under one joins the bundle. */
   readonly globDirs: Set<string>;
@@ -138,20 +139,79 @@ export function findImportGlobDirs(
   return dirs;
 }
 
+interface WatchFileContext {
+  addWatchFile(id: string): void;
+}
+type PluginHookHandler = (this: WatchFileContext, ...args: unknown[]) => unknown;
+
+/** Hooks that can report a file they read with `this.addWatchFile`. */
+const WATCH_FILE_HOOKS = ["buildStart", "resolveId", "load", "transform"] as const;
+const reportingPlugins = new WeakSet<object>();
+
+/** `context`, with the files its hook reports reading added to every active record. */
+function recordingWatchFiles(context: WatchFileContext): WatchFileContext {
+  return new Proxy(context, {
+    get(target, key) {
+      if (key === "addWatchFile") {
+        return (id: string) => {
+          const file = moduleFile(id);
+          if (file) for (const record of activeRecords) record.modules.add(file);
+          target.addWatchFile(id);
+        };
+      }
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 /**
- * Records every module a bundle loaded, including ones tree shaking left out of its output, and
- * the directories its `import.meta.glob` calls list. Added to each bundle the production build
- * runs; it does nothing outside a recorded build. It runs before Vite's glob plugin rewrites the
- * calls.
+ * Has a plugin's hooks add the files they report reading with `this.addWatchFile` to every active
+ * record. Vite reports a stylesheet's `@import`s and `url()` files, a worker's modules, and a
+ * `new URL(..., import.meta.url)` asset this way rather than loading them as modules, and Rolldown
+ * does not list them to plugins.
+ */
+function recordPluginWatchFiles(plugin: Record<string, unknown>): void {
+  if (reportingPlugins.has(plugin)) return;
+  reportingPlugins.add(plugin);
+  for (const name of WATCH_FILE_HOOKS) {
+    const hook = plugin[name] as PluginHookHandler | { handler?: unknown } | undefined;
+    const handler = typeof hook === "function" ? hook : hook?.handler;
+    if (typeof handler !== "function") continue;
+    const recording: PluginHookHandler = function (...args) {
+      return handler.apply(activeRecords.size > 0 ? recordingWatchFiles(this) : this, args);
+    };
+    plugin[name] = typeof hook === "function" ? recording : { ...hook, handler: recording };
+  }
+}
+
+/**
+ * Records every module a bundle loaded, including ones tree shaking left out of its output, every
+ * file a plugin reported reading for one, and the directories its `import.meta.glob` calls list.
+ * Added to each bundle the production build runs; it does nothing outside a recorded build. It runs
+ * before Vite's glob plugin rewrites the calls.
  */
 export function farmBuildRecordPlugin() {
   const resolution: FarmImportGlobResolution = {};
   return {
     name: "farm:build-record",
-    configResolved(config: FarmImportGlobResolution & { resolve?: { alias?: unknown } }) {
+    configResolved(
+      config: FarmImportGlobResolution & {
+        resolve?: { alias?: unknown };
+        plugins?: readonly unknown[];
+      },
+    ) {
       resolution.root = config.root;
       const aliases = config.resolve?.alias;
       if (Array.isArray(aliases)) resolution.aliases = aliases;
+      // A recorded build runs only Vite's and Farm.js's own plugins: an app with its own disables
+      // the cache. Vite builds each bundle from these plugin objects after this hook.
+      if (activeRecords.size === 0) return;
+      for (const plugin of config.plugins ?? []) {
+        if (plugin && typeof plugin === "object") {
+          recordPluginWatchFiles(plugin as Record<string, unknown>);
+        }
+      }
     },
     transform: {
       filter: { code: IMPORT_GLOB },

@@ -315,6 +315,37 @@ describe("whole-build disk cache", () => {
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
   });
 
+  it("misses when a stylesheet a bundle inlined from outside the app changes", async () => {
+    const { root, context } = await makeTempProject();
+    const shared = await makeTempDir("farm-shared-css-");
+    const tokens = path.join(shared, "tokens.css");
+    await fs.writeFile(tokens, ".brand { color: red; }\n", "utf8");
+
+    // Like Vite's CSS plugin: it inlines a stylesheet's `@import`s and reports them as watch files.
+    const watched: string[] = [];
+    const css = {
+      name: "vite:css",
+      transform: {
+        filter: { id: /\.css$/ },
+        handler(this: { addWatchFile(id: string): void }) {
+          this.addWatchFile(tokens);
+        },
+      },
+    };
+    startBuildsLater();
+    await recordBuild(context, () => {
+      const plugin = farmBuildRecordPlugin();
+      plugin.configResolved({ root, plugins: [css, plugin] });
+      css.transform.handler.call({ addWatchFile: (id: string) => watched.push(id) });
+    });
+    expect(css.transform.filter).toEqual({ id: /\.css$/ });
+    expect(watched).toEqual([tokens]);
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+
+    await fs.writeFile(tokens, ".brand { color: blue }\n", "utf8");
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
   it("misses when a directory an import glob lists is created", async () => {
     const { root, context } = await makeTempProject();
     const outside = await makeTempDir("farm-glob-later-");
