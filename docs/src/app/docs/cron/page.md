@@ -246,7 +246,7 @@ Examples:
 | `30 8 * * 1-5` | Weekdays at 08:30 UTC.                          |
 | `0 0 1 * *`    | At midnight UTC on the first day of each month. |
 
-Month and weekday names, six-field expressions, and provider-only extensions are rejected. For portability, an expression cannot constrain both day-of-month and day-of-week. All schedules run in UTC.
+Month and weekday names, six-field expressions, and provider-only extensions are rejected. For portability, an expression cannot constrain both day-of-month and day-of-week, and a step can't be larger than its field has values: 60 for minutes, 24 for hours, 31 for days of the month, 12 for months, and 7 for days of the week. All schedules run in UTC.
 
 ## Production Output
 

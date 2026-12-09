@@ -889,6 +889,14 @@ function validateCronField(
     if (!range || extra.length > 0 || (stepText !== undefined && !isIntegerInRange(stepText, 1))) {
       throwInvalidCronField(name, expression, label);
     }
+    // A step past the field's values matches only the first one, and croner, which runs
+    // `farm dev --cron`, refuses it.
+    const values = maximum - minimum + 1;
+    if (stepText !== undefined && Number(stepText) > values) {
+      throw new TypeError(
+        `Farm cron ${JSON.stringify(name)} schedule ${JSON.stringify(expression)} has an invalid ${label} field: a step can be at most ${values}.`,
+      );
+    }
 
     if (range === "*") continue;
     const bounds = range.split("-");
