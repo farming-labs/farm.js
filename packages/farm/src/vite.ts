@@ -20,6 +20,7 @@ import {
   isFarmAPIRouteFileName,
   isPolyrouteRouteDeclarationFileName,
 } from "./api/route-files";
+import { isAppMetadataRouteFileName } from "./routing/scan-app-dir";
 import { initSync as initModuleLexer, parse as lexModule } from "es-module-lexer";
 import type {
   AliasOptions,
@@ -2020,7 +2021,8 @@ export function isFarmAppRuntimeFile(
   if (!appDirs.some((appDir) => normalized.startsWith(`${appDir}/`))) return false;
   const routeModule = /\/(?:page|default|layout|loading|error)(\.[^./]+)$/.exec(normalized);
   if (routeModule) return routeModuleExtensions.has(routeModule[1]!.toLowerCase());
-  return /\/(?:middleware|route)\.(?:ts|tsx|js|jsx|md|mdx)$|\/(?:sitemap|robots|manifest)\.(?:ts|js)$|\/(?:opengraph-image|twitter-image)(?:\.(?:ts|tsx|js|jsx|png|jpg|jpeg|gif|webp)|\.alt\.txt)$/.test(
+  if (isAppMetadataRouteFileName(normalized.slice(normalized.lastIndexOf("/") + 1))) return true;
+  return /\/(?:middleware|route)\.(?:ts|tsx|js|jsx|md|mdx)$|\/(?:opengraph-image|twitter-image)(?:\.(?:ts|tsx|js|jsx|png|jpg|jpeg|gif|webp)|\.alt\.txt)$/.test(
     normalized,
   );
 }

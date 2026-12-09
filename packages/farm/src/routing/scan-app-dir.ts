@@ -23,6 +23,16 @@ const METADATA_ROUTE_EXTS = new Set(["ts", "js"]);
 const PLATFORM_FILE_RE =
   /^(?:(?:page|layout)\.(?:native|ios|android)\.(?:tsx|ts|jsx|js)|page\.(?:kt|swift))$/;
 
+/** Whether a file name such as `robots.ts` or `llms-full.js` is an application metadata route. */
+export function isAppMetadataRouteFileName(name: string): boolean {
+  const dot = name.lastIndexOf(".");
+  return (
+    dot > 0 &&
+    METADATA_ROUTE_NAMES.has(name.slice(0, dot)) &&
+    METADATA_ROUTE_EXTS.has(name.slice(dot + 1))
+  );
+}
+
 function walkAppDirectory(
   appDir: string,
   onFile: (relativePosixPath: string, fileName: string, inSlotSubtree: boolean) => void,
@@ -147,7 +157,7 @@ export function scanAppRouteFiles(
       return;
     }
 
-    if (METADATA_ROUTE_NAMES.has(base) && METADATA_ROUTE_EXTS.has(ext)) {
+    if (isAppMetadataRouteFileName(name)) {
       metadataRouteFiles.push(relPath);
     }
   });
