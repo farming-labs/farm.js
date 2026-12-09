@@ -29,7 +29,9 @@ middleware to `src/app/**/middleware.ts`.
 
 In development, a middleware edit is activated only after the complete middleware tree loads
 successfully. A syntax or import error is reported through Vite while the last valid tree remains
-active, so a broken hot update cannot silently remove authentication or other request guards.
+active, so a broken hot update cannot silently remove authentication or other request guards. An
+edit to a module a middleware file imports, such as a shared auth helper, reloads the tree the
+same way.
 
 The chain stops when a middleware handler returns a Web `Response` or uses a short-circuit helper such as `ctx.redirect()`. Default Farm.js handlers call `await next()` to continue. A named request-first handler continues automatically when it returns `undefined`.
 
