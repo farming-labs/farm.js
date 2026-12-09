@@ -52,7 +52,12 @@ import {
 import { loadFarmPublicAgentSkillsSync } from "../agent-skills-fs";
 import { FARM_VERSION } from "../version";
 import { canFarmSkipKeptLayoutRender } from "../islands-kept-layouts";
-import type { RedirectConfig, ResolvedFarmConfig, RewriteConfig } from "../config";
+import type {
+  FarmRouteCondition,
+  RedirectConfig,
+  ResolvedFarmConfig,
+  RewriteConfig,
+} from "../config";
 import { hasCustomFarmRouteContext, resolveDeployOutputPath } from "../config";
 import {
   FARM_CLIENT_BOOT_SRC_PLACEHOLDER,
@@ -176,6 +181,8 @@ import {
   prepareFarmCronForNitro,
 } from "../cron";
 import { nitroRouteRulesBelowBasePath, routeRulesToNitroRouteRules } from "../route-rules";
+import { varyFarmNitroCacheRules } from "./cache-vary";
+import { collectFarmRouteConditionCacheKeys } from "../plugins/route-conditions";
 import { getFarmAppDirectories } from "../layers";
 import { HOISTED_HEAD_ELEMENT } from "../server/full-document";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
@@ -2153,35 +2160,6 @@ function collectFarmPrerenderedMarkdownBodies(pageRoutes: UniversalPageRoute[]):
  */
 function shouldBuildFarmMobileClient(config: ResolvedFarmConfig): boolean {
   return Boolean(config.mobileClient) && !config.desktop;
-}
-
-/**
- * Nitro's cache route rules (`swr`, `cache`) store a response by URL, and refuse to store one
- * whose `Vary` names a request header the rule does not key on. Farm's own responses vary on:
- * `Accept` where a page negotiates its Markdown alternate, `X-Farm-Shell` where a mobile
- * shell's document loads a different client, and `F-Layouts` where an islands-mode navigation
- * names the layouts it keeps (that render is private, the whole page is shared). The cache keys
- * on those headers too, so it can store those responses and serve each request the variant it
- * asked for.
- */
-function varyFarmNitroCacheRules(
-  rules: Record<string, any>,
-  headerNames: readonly string[],
-): Record<string, any> {
-  if (headerNames.length === 0) return rules;
-  return Object.fromEntries(
-    Object.entries(rules).map(([source, rule]) => {
-      const cached =
-        (rule?.swr !== undefined && rule.swr !== false) ||
-        (rule?.cache !== undefined && rule.cache !== false);
-      if (!cached || rule.cache === false) return [source, rule];
-      const cache = rule.cache && typeof rule.cache === "object" ? rule.cache : {};
-      const varies = [
-        ...new Set([...(Array.isArray(cache.varies) ? cache.varies : []), ...headerNames]),
-      ];
-      return [source, { ...rule, cache: { ...cache, varies } }];
-    }),
-  );
 }
 
 /**
@@ -7402,13 +7380,20 @@ async function buildSSRInMemory(
     config.rewrites(),
     config.headers(),
   ]);
-  const redirectRoutes: ProgrammaticRedirectRoute[] = [
+  const redirectRoutes: Array<
+    ProgrammaticRedirectRoute & {
+      has?: FarmRouteCondition[];
+      missing?: FarmRouteCondition[];
+    }
+  > = [
     ...routeManager.getRedirects(),
     ...configuredRedirects.map((redirect: RedirectConfig) => ({
       source: redirect.source,
       destination: redirect.destination,
       permanent: redirect.permanent,
       statusCode: redirect.statusCode,
+      has: redirect.has,
+      missing: redirect.missing,
     })),
   ];
   const errorRoutes: UniversalBoundaryRoute[] = Array.from(
@@ -8458,7 +8443,12 @@ function generateVirtualEntryCode(
   metadataImageRoutes: UniversalMetadataImageRoute[],
   applicationMetadataRoutes: UniversalApplicationMetadataRoute[],
   middlewareRoutes: UniversalMiddlewareRoute[],
-  redirectRoutes: ProgrammaticRedirectRoute[],
+  redirectRoutes: Array<
+    ProgrammaticRedirectRoute & {
+      has?: FarmRouteCondition[];
+      missing?: FarmRouteCondition[];
+    }
+  >,
   configuredRewriteRoutes: RewriteConfig[],
   configuredHeaderRoutes: UniversalConfiguredHeaderRoute[],
   openAPIReference: { route: string; html: string; spec: unknown; specRoute: string | null } | null,
@@ -8501,6 +8491,12 @@ function generateVirtualEntryCode(
   const farmRendererActions = resolveFarmIslxActionsMode(config) === "renderer";
   const farmClientBoot = canBootFarmIslandsClient(config);
   const farmMobileClient = shouldBuildFarmMobileClient(config);
+  // A conditional redirect or rewrite needs the real condition evaluator in
+  // the entry, and its values compiled once at startup. With none, the entry
+  // carries neither the import nor the check.
+  const hasFarmConfigRouteConditions = [...redirectRoutes, ...configuredRewriteRoutes].some(
+    (rule) => (rule.has?.length ?? 0) > 0 || (rule.missing?.length ?? 0) > 0,
+  );
   // farm build --mobile with mobile.shells: this server renders page shells for its token.
   const farmMobileShells = farmMobileClient && config.mobileShells ? config.mobileShells : null;
   // Node and Bun both implement node:zlib's streaming compressors; edge runtimes have no zlib.
@@ -9238,6 +9234,10 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   FARM_DEPLOYMENT_ID_HEADER,
   getFarmDeploymentMismatch,
   withoutFarmDeploymentCookie,${config.mobileClient ? "\n  createFarmNativeTreeResponse," : ""}${
+    hasFarmConfigRouteConditions
+      ? "\n  compileFarmRouteConditions,\n  matchesFarmRouteConditions,"
+      : ""
+  }${
     config.trailingSlash && (config.md?.enabled || hasMarkdownPages)
       ? "\n  toFarmTrailingSlashPageRequest,"
       : ""
@@ -12135,11 +12135,33 @@ ${
 }
 
 ${generateRedirectInterpolationSource()}
-
-function matchRedirectRoute(pathname, locale, search) {
+${
+  hasFarmConfigRouteConditions
+    ? `
+// Conditions are compiled once, at startup: each value is an anchored
+// ^(?:value)$ test (case-insensitive for host), as in Next.js.
+for (const rule of redirectRoutes) {
+  rule.has = compileFarmRouteConditions(rule.has);
+  rule.missing = compileFarmRouteConditions(rule.missing);
+}
+for (const rule of configuredRewriteRoutes) {
+  rule.has = compileFarmRouteConditions(rule.has);
+  rule.missing = compileFarmRouteConditions(rule.missing);
+}
+`
+    : ""
+}
+function matchRedirectRoute(pathname, locale, search, url, headers) {
   for (const redirect of redirectRoutes) {
     const params = matchRuntimePathPattern(redirect.source, pathname);
     if (!params) continue;
+    ${
+      hasFarmConfigRouteConditions
+        ? `// A rule whose conditions fail is skipped, so a later rule for the same
+    // source can still apply, as in development.
+    if (!matchesFarmRouteConditions(redirect.has, redirect.missing, url, headers)) continue;`
+        : ""
+    }
     const destination = interpolateRedirectDestination(redirect.destination, params);
     // Sources match the app-relative path, so an internal destination is app-relative
     // too: send the browser to it inside the basePath, as a localized one already is.
@@ -12159,10 +12181,17 @@ function matchRedirectRoute(pathname, locale, search) {
   return null;
 }
 
-function matchRewriteRoute(pathname, locale) {
+function matchRewriteRoute(pathname, locale, url, headers) {
   for (const rewrite of configuredRewriteRoutes) {
     const params = matchRuntimePathPattern(rewrite.source, pathname);
     if (!params) continue;
+    ${
+      hasFarmConfigRouteConditions
+        ? `// A rule whose conditions fail is skipped, so a later rule for the same
+    // source can still apply, as in development.
+    if (!matchesFarmRouteConditions(rewrite.has, rewrite.missing, url, headers)) continue;`
+        : ""
+    }
     const destination = interpolateRedirectDestination(rewrite.destination, params);
     return ${
       hasI18nRuntime
@@ -12885,6 +12914,8 @@ async function resolveFarmRequestInContext(
       routePathname,
       farmLocaleResolution?.locale,
       url.search,
+      url,
+      request.headers,
     );
     if (redirectMatch) {
       return farmOwnedResponse("Redirecting to " + redirectMatch.destination, {
@@ -12900,6 +12931,8 @@ async function resolveFarmRequestInContext(
       const rewriteDestination = matchRewriteRoute(
         routePathname,
         farmLocaleResolution?.locale,
+        url,
+        request.headers,
       );
       if (rewriteDestination) {
         let rewrittenRequest = createRewrittenRequest(request, rewriteDestination);
@@ -16976,14 +17009,27 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     ssrEntryFile,
     [directRuntimePath],
   );
+  // A cached path a conditional rule answers must vary on what the rule reads:
+  // without the header, cookie, or query name in the cache key, Nitro strips
+  // it before the handler runs and caches the wrong answer for everyone.
+  const farmConfigRouteConditionCacheKeys = collectFarmRouteConditionCacheKeys(
+    configuredRedirects,
+    configuredRewrites,
+  );
   const configuredNitroRouteRules = nitroRouteRulesBelowBasePath(
-    varyFarmNitroCacheRules(routeRulesToNitroRouteRules(config.routeRules), [
-      ...(config.md.enabled ? ["accept"] : []),
-      ...(shouldBuildFarmMobileClient(config) ? ["x-farm-shell"] : []),
-      ...(resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands"
-        ? ["f-layouts"]
-        : []),
-    ]),
+    varyFarmNitroCacheRules(routeRulesToNitroRouteRules(config.routeRules), {
+      varies: [
+        ...(config.md.enabled ? ["accept"] : []),
+        ...(shouldBuildFarmMobileClient(config) ? ["x-farm-shell"] : []),
+        ...(resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands"
+          ? ["f-layouts"]
+          : []),
+        ...farmConfigRouteConditionCacheKeys.varies,
+      ],
+      allowCookies: farmConfigRouteConditionCacheKeys.allowCookies,
+      allowQuery: farmConfigRouteConditionCacheKeys.allowQuery,
+      allowAuthorization: farmConfigRouteConditionCacheKeys.allowAuthorization,
+    }),
     config.basePath,
     resolveFarmAPIServerBasePath(config.api),
   );

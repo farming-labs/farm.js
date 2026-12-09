@@ -109,6 +109,18 @@ describe("RSC config redirects, rewrites and headers under farm dev", () => {
         { source: "/cfg/:slug", destination: "/:slug" },
         { source: "/package.json", destination: "/about" },
         { source: "/away", destination: "https://example.com/elsewhere" },
+        {
+          source: "/beta",
+          destination: "/beta-on",
+          has: [{ type: "cookie", key: "beta", value: "on" }],
+        },
+        { source: "/beta", destination: "/beta-off", missing: [{ type: "cookie", key: "beta" }] },
+        {
+          source: "/go",
+          destination: "/go-header",
+          has: [{ type: "header", key: "x-beta", value: "yes" }],
+        },
+        { source: "/go", destination: "/go-default" },
       ],
       rewrites: () => [
         { source: "/alias", destination: "/about" },
@@ -118,6 +130,11 @@ describe("RSC config redirects, rewrites and headers under farm dev", () => {
         { source: "/alias-guarded", destination: "/guarded" },
         // robots.ts answers this, so it never applies.
         { source: "/robots.txt", destination: "/about" },
+        {
+          source: "/docs",
+          destination: "/api/hello",
+          has: [{ type: "query", key: "v", value: "2" }],
+        },
       ],
       headers: () => [
         { source: "/robots.txt", headers: [{ key: "x-config-header", value: "robots" }] },
@@ -197,6 +214,38 @@ describe("RSC config redirects, rewrites and headers under farm dev", () => {
     const api = await request("/console/hello-alias");
     expect(api.status).toBe(200);
     expect(await api.json()).toEqual({ hello: "/api/hello" });
+  }, 60_000);
+
+  it("applies has/missing conditions from the request headers", async () => {
+    // A cookie-gated redirect falls through to the missing-cookie rule.
+    const betaOff = await request("/console/beta");
+    expect(betaOff.status).toBe(307);
+    expect(betaOff.headers.get("location")).toBe("/console/beta-off");
+
+    const betaOn = await request("/console/beta", { headers: { cookie: "beta=on" } });
+    expect(betaOn.status).toBe(307);
+    expect(betaOn.headers.get("location")).toBe("/console/beta-on");
+
+    // A cookie with another value matches neither rule.
+    const betaWrong = await request("/console/beta", { headers: { cookie: "beta=off" } });
+    expect(betaWrong.status).toBe(404);
+
+    // A header-gated redirect falls through to the unconditional rule.
+    const goDefault = await request("/console/go");
+    expect(goDefault.status).toBe(307);
+    expect(goDefault.headers.get("location")).toBe("/console/go-default");
+
+    const goHeader = await request("/console/go", { headers: { "x-beta": "yes" } });
+    expect(goHeader.status).toBe(307);
+    expect(goHeader.headers.get("location")).toBe("/console/go-header");
+
+    // A query-gated rewrite applies only with ?v=2.
+    const docsV2 = await request("/console/docs?v=2");
+    expect(docsV2.status).toBe(200);
+    expect(await docsV2.json()).toEqual({ hello: "/api/hello" });
+
+    const docsV1 = await request("/console/docs?v=1");
+    expect(docsV1.status).toBe(404);
   }, 60_000);
 
   it("applies headers() to API routes", async () => {

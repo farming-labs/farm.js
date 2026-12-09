@@ -1499,9 +1499,9 @@ configured cookie remains a separate response header.
 Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`) apply all three the
 same way in `farm dev` and in their production server. A page's RSC payload (`/about.rsc`) matches
 as its page: headers for `/about` apply to it, a redirect sends it to the destination's payload,
-and a rewrite renders the destination's payload. A static page that any of them matches is
-rendered on each request instead of prerendered, because a prerendered file never reaches the
-server that applies them.
+and a rewrite renders the destination's payload. A page a redirect or rewrite source matches is
+kept server-rendered instead of prerendered, so the rule can still answer it; a prerendered file
+never reaches the server that applies them.
 
 ```ts
 export default defineConfig({
@@ -1516,7 +1516,61 @@ Use `permanent: true` for the default permanent `308`; otherwise Farm.js default
 Invalid values fail config resolution instead of producing a non-redirect response with a Location
 header.
 
-Use `routeRules` when behavior belongs to a URL pattern instead of one page file. Rules are normalized into Farm.js redirects/headers and passed to Nitro route rules for production adapters.
+A redirect or rewrite rule can also carry `has` and `missing` conditions, so one source can
+answer differently per request: a cookie-gated A/B split, a header-gated rewrite, a
+query-gated redirect, or a host-gated move. A rule applies only when every `has` condition holds
+and no `missing` condition holds; a path-matching rule whose conditions fail is skipped, so a
+later rule for the same source is tried instead.
+
+```ts
+export default defineConfig({
+  async redirects() {
+    return [
+      // Visitors with the beta cookie go to the beta page; everyone else falls
+      // through to the second rule for the same source.
+      {
+        source: "/beta",
+        destination: "/beta-on",
+        has: [{ type: "cookie", key: "beta", value: "on" }],
+      },
+      { source: "/beta", destination: "/beta-off", missing: [{ type: "cookie", key: "beta" }] },
+    ];
+  },
+  async rewrites() {
+    return [
+      { source: "/docs", destination: "/api/v2", has: [{ type: "query", key: "v", value: "^2$" }] },
+    ];
+  },
+});
+```
+
+Each condition names its kind in `type`: `cookie` reads the named cookie, `header` reads the named
+request header (case-insensitive), `query` reads a query parameter of the request URL, and `host`
+matches the request URL's hostname. Without `value` a condition is a presence check: the cookie,
+header, or parameter only has to exist. With `value` it is an anchored regular-expression test,
+`^(?:value)$` as in Next.js, so `value: "on"` matches exactly `on` and not `none`, while
+`value: "^on"` would be redundant; a repeated query parameter satisfies the condition when any of
+its values matches. A `host` value matches case-insensitively, since hostnames are. Capture groups
+in `value` are not supported: a `value` is only tested against the looked-up value, and no capture
+is interpolated into the destination. A `host` condition always needs a `value`, because a host is
+always present and a presence-only host condition would match every request. Malformed conditions —
+an unknown `type`, a missing `key`, a `host` condition without a `value`, a `has` or `missing` that
+is not an array, or a `value` that is not a valid regular expression — fail config resolution, in
+development and in production alike.
+
+Conditions are evaluated at runtime, in the dev server and in the generated Nitro entry, with the
+same semantics in both, and on the RSC pipeline too: the request headers reach the matchers in
+every case. They are not compiled into Nitro `routeRules`: Nitro route rules cannot express a
+match on a cookie, header, query parameter, or host, so every `has`/`missing` condition falls back
+to runtime evaluation inside the Farm server entry. That also means a conditional rule cannot
+apply to a response served before the Farm entry runs — a public file served statically, which
+unconditional config redirects do not reach either — and `routeRules` redirect entries do not
+accept `has`/`missing`; use `redirects()` or `rewrites()` when the behavior depends on the
+request. A page a conditional rule's source matches is never prerendered, so the rule can still
+answer it. Where a `swr` or `cache` route rule covers the same path, the cache varies on the
+condition's header, cookie, or query name, so each variant is stored under its own key.
+
+Use `routeRules` when behavior belongs to a URL pattern instead of one page file. Rules are normalized into Farm redirects/headers and passed to Nitro route rules for production adapters.
 
 ```ts
 import { defineConfig } from "@farm.js/core";

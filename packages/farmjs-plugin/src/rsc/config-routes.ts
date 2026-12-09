@@ -57,6 +57,8 @@ export interface RscDevConfigRoutes {
   rewrite: ReturnType<ConfigRouteMatchers["createConfigRewriteMatcher"]>;
   headers: ReturnType<ConfigRouteMatchers["createConfigHeadersMatcher"]>;
   hasRewrites: boolean;
+  /** Whether any redirect or rewrite rule carries a `has`/`missing` condition. */
+  hasConditions: boolean;
 }
 
 /**
@@ -74,6 +76,9 @@ export function createRscConfigRouteMatchers(
     rewrite: createConfigRewriteMatcher(routes.rewrites, options),
     headers: createConfigHeadersMatcher(routes.headers, options),
     hasRewrites: routes.rewrites.length > 0,
+    hasConditions: [...routes.redirects, ...routes.rewrites].some(
+      (rule) => (rule.has?.length ?? 0) > 0 || (rule.missing?.length ?? 0) > 0,
+    ),
   };
 }
 
@@ -149,7 +154,13 @@ export function createRscConfigRoutesMiddleware(
     try {
       helpers.installConfigResponseHeaders(res as never, routes.headers(routeUrl));
 
-      const redirect = routes.redirect(routeUrl);
+      // A `has` rule must see the request headers, and a `missing` rule must
+      // not apply just because none were passed. Copying them costs a Headers
+      // build per request, so skip the copy when no rule has conditions.
+      const requestHeaders = routes.hasConditions
+        ? createDevRequestHeaders(req.headers)
+        : new Headers();
+      const redirect = routes.redirect(routeUrl, requestHeaders);
       if (redirect) {
         let location = redirect.destination;
         if (payloadRequested) {
@@ -168,7 +179,7 @@ export function createRscConfigRoutesMiddleware(
       }
 
       if (routes.hasRewrites) {
-        const destination = routes.rewrite(routeUrl);
+        const destination = routes.rewrite(routeUrl, requestHeaders);
         if (destination && !(await options.hasLocalRoute(routeUrl))) {
           if (destination.origin !== url.origin) {
             const { readNodeRequestBody, fetchFarmExternalRewrite } = require_(

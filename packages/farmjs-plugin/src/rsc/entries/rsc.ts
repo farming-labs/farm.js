@@ -244,6 +244,7 @@ import {
   createConfigHeadersMatcher,
   createConfigRedirectMatcher,
   createConfigRewriteMatcher,
+  createConfigRouteSourceMatcher,
   fetchFarmExternalRewrite,
 } from '@farm.js/core/internal/production-runtime';
 
@@ -252,6 +253,9 @@ const farmConfigRouteOptions = { i18n: farmRouteI18n, basePath: ${JSON.stringify
 const matchFarmConfigRedirect = createConfigRedirectMatcher(${JSON.stringify(configRoutes.redirects)}, farmConfigRouteOptions);
 const matchFarmConfigRewrite = createConfigRewriteMatcher(${JSON.stringify(configRoutes.rewrites)}, farmConfigRouteOptions);
 const matchFarmConfigHeaders = createConfigHeadersMatcher(${JSON.stringify(configRoutes.headers)}, farmConfigRouteOptions);
+// A page a config route's source matches stays server-rendered, even when the rule's conditions
+// would fail for a request without its headers: the rule may apply to some requests.
+const matchFarmConfigRouteSource = createConfigRouteSourceMatcher(${JSON.stringify(configRoutes.redirects)}, ${JSON.stringify(configRoutes.rewrites)}, ${JSON.stringify(configRoutes.headers)}, farmConfigRouteOptions);
 ${localRoute}
 /**
  * A config redirect's response, the Request a config rewrite replaces this one with (a payload
@@ -259,7 +263,7 @@ ${localRoute}
  */
 async function resolveFarmConfigRoute(request, payloadRequested) {
   const url = new URL(request.url);
-  const redirect = matchFarmConfigRedirect(url);
+  const redirect = matchFarmConfigRedirect(url, request.headers);
   if (redirect) {
     let location = redirect.destination;
     if (payloadRequested) {
@@ -271,7 +275,7 @@ async function resolveFarmConfigRoute(request, payloadRequested) {
       headers: { Location: location },
     });
   }
-  const destination = matchFarmConfigRewrite(url);
+  const destination = matchFarmConfigRewrite(url, request.headers);
   if (!destination${localRouteCheck ? " || farmHasLocalRequestRoute(url)" : ""}) return null;
   const rewritten = new Request(destination, request);
   if (destination.origin !== url.origin) return fetchFarmExternalRewrite(rewritten);
@@ -280,11 +284,9 @@ async function resolveFarmConfigRoute(request, payloadRequested) {
 }
 
 // A prerendered page is a file the platform serves without this server, so a page a config
-// redirect or rewrite may answer, or that config headers apply to, stays server-rendered.
+// redirect or rewrite source matches, or that config headers apply to, stays server-rendered.
 function farmConfigRouteMayHandlePath(pathname) {
-  const url = new URL(pathname, 'http://farm.invalid');
-  return Boolean(matchFarmConfigRedirect(url) || matchFarmConfigRewrite(url)) ||
-    matchFarmConfigHeaders(url).length > 0;
+  return matchFarmConfigRouteSource(pathname);
 }
 `;
 }
