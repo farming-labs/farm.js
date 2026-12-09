@@ -230,7 +230,8 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
       if (!route) continue;
 
       for (const [method, sourceFile] of sources) {
-        if (sourceFile !== filePath) continue;
+        // Discovery and the watcher report Windows paths with `\`, Vite's update hooks with `/`.
+        if (toPosixPath(sourceFile) !== toPosixPath(filePath)) continue;
         sources.delete(method);
         route.methods = route.methods.filter((candidate) => candidate !== method);
         delete route.endpoints[method];

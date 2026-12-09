@@ -26,7 +26,7 @@ const route = (body: string) =>
   `export function GET() { return new Response(${JSON.stringify(body)}); }\n`;
 
 /** A Vite dev server with the standalone API plugin, as the server components pipeline runs it. */
-async function startApp(): Promise<{ origin: string; apiDir: string }> {
+async function startApp(): Promise<{ origin: string; apiDir: string; server: ViteDevServer }> {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-api-route-files-")));
   temporaryRoots.add(root);
   const apiDir = path.join(root, "src", "app", "api");
@@ -44,7 +44,7 @@ async function startApp(): Promise<{ origin: string; apiDir: string }> {
   });
   servers.add(server);
   await server.listen();
-  return { origin: `http://localhost:${port}`, apiDir };
+  return { origin: `http://localhost:${port}`, apiDir, server };
 }
 
 const read = async (url: string) => {
@@ -54,22 +54,28 @@ const read = async (url: string) => {
 
 describe("standalone API plugin route files", () => {
   it("serves a route file created or deleted while the dev server runs", async () => {
-    const { origin, apiDir } = await startApp();
+    const { origin, apiDir, server } = await startApp();
     expect(await read(`${origin}/api/start`)).toBe("200 start");
 
+    // Each change is reported as chokidar would. Off macOS, its first scan of the new server can
+    // still be running, and it reports nothing for a file that scan finds.
     // Vite calls `handleHotUpdate` for an edit only: these reach the router through the watcher.
-    const freshDir = path.join(apiDir, "fresh");
-    await fs.mkdir(freshDir);
-    await fs.writeFile(path.join(freshDir, "route.ts"), route("fresh one"));
+    const freshFile = path.join(apiDir, "fresh", "route.ts");
+    await fs.mkdir(path.dirname(freshFile));
+    await fs.writeFile(freshFile, route("fresh one"));
+    server.watcher.emit("add", freshFile);
     await expect.poll(() => read(`${origin}/api/fresh`), { timeout: 30_000 }).toBe("200 fresh one");
 
-    await fs.rm(path.join(apiDir, "start", "route.ts"));
+    const startFile = path.join(apiDir, "start", "route.ts");
+    await fs.rm(startFile);
+    server.watcher.emit("unlink", startFile);
     await expect
       .poll(async () => (await fetch(`${origin}/api/start`)).status, { timeout: 30_000 })
       .toBe(404);
 
     // An edit still applies, and the route created meanwhile keeps serving.
-    await fs.writeFile(path.join(freshDir, "route.ts"), route("fresh two"));
+    await fs.writeFile(freshFile, route("fresh two"));
+    server.watcher.emit("change", freshFile);
     await expect.poll(() => read(`${origin}/api/fresh`), { timeout: 30_000 }).toBe("200 fresh two");
   }, 90_000);
 });
