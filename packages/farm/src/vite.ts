@@ -6691,6 +6691,21 @@ if (import.meta.hot) {
       ) {
         await refreshRouteDiscovery?.(`updated ${file}`);
       }
+      // A module middleware imports: the middleware keeps the code it loaded with until it loads
+      // again. An edit to a middleware file itself reloads it below.
+      const middlewareSourceFiles = new Set(
+        (middlewareManager?.getMiddlewares() ?? [])
+          .filter(
+            (entry) => entry.source === "file" && toPosixPath(entry.filePath) !== normalizedFile,
+          )
+          .map((entry) => entry.filePath),
+      );
+      if (
+        middlewareSourceFiles.size > 0 &&
+        invalidateFarmDevDependents(server, file, middlewareSourceFiles).length > 0
+      ) {
+        await middlewareManager.reload();
+      }
 
       // A workflow module, or a module one imports: list its new id, schedule, and description.
       await refreshFarmWorkflows?.(file, "change");
