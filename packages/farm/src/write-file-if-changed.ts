@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import { recordFarmBuildGeneratedFile } from "./build/build-record";
 
 /**
  * Whether a generated file on disk already holds `content`. Generation always
@@ -26,5 +27,6 @@ export function writeFileIfChanged(filePath: string, content: string): boolean {
   }
 
   writeFileSync(filePath, content, "utf8");
+  recordFarmBuildGeneratedFile(filePath);
   return true;
 }

@@ -25,9 +25,12 @@ import { withProductionNodeEnv } from "./production-node-env";
 import { createFarmProjectModuleSsrEnvironment } from "./project-module-runner";
 import { closeFarmDevModuleServer, createLazyFarmDevModuleServer } from "../dev-module";
 import {
+  beginFarmBuildCache,
   checkFarmBuildCacheHit,
+  endFarmBuildCache,
   resolveFarmBuildCacheFile,
   writeFarmBuildCacheManifest,
+  type FarmBuildCacheSession,
 } from "./build-cache";
 import {
   resolvePackageClientBoundaryCacheFile,
@@ -129,6 +132,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
   });
   pluginManager.addPlugins(config.plugins || []);
   let projectModuleServer: ViteDevServer | undefined;
+  let buildCacheSession: FarmBuildCacheSession | undefined;
   const rendererBuild = new AbortController();
 
   try {
@@ -173,11 +177,15 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
       universal: options.universal !== false,
     };
     if (await checkFarmBuildCacheHit(buildCacheContext)) {
-      logger.info(`⚡ Build cache hit — inputs and outputs unchanged (preset: ${preset})`);
+      logger.info(
+        `⚡ Reused the previous build: nothing it read has changed (preset: ${preset}). ` +
+          "Set FARM_BUILD_CACHE=0 to build anyway.",
+      );
       logger.success(`✅ Build completed successfully! (preset: ${preset})`);
       logger.info(`📁 Output directory: ${deployOutputDir}`);
       return;
     }
+    buildCacheSession = beginFarmBuildCache(buildCacheContext);
     if (options.universal !== false) {
       if (!productionViteResultPromise) {
         productionViteResultPromise = Promise.allSettled([loadFarmProductionVite()]);
@@ -332,7 +340,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
     });
 
     if (options.universal !== false && !hasDynamicStaticPathGenerator(routeManager)) {
-      await writeFarmBuildCacheManifest(buildCacheContext);
+      await writeFarmBuildCacheManifest(buildCacheContext, buildCacheSession);
     } else {
       try {
         rmSync(resolveFarmBuildCacheFile(root, distDir), { force: true });
@@ -368,6 +376,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
     logger.error(`❌ Build failed: ${error}`);
     throw error;
   } finally {
+    endFarmBuildCache(buildCacheSession);
     try {
       const persistPromise = persistFarmClientOnlyScanCache().catch(() => {});
       try {

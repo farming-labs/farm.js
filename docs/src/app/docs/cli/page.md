@@ -339,6 +339,32 @@ farm build
 
 `farm build` respects `deploy.target`, `output`, and provider-specific output options from `farm.config.ts`.
 
+### Reuse an unchanged build
+
+When nothing the last build read has changed and its output is still in place, `farm build` reuses that build instead of running again:
+
+```text
+⚡ Reused the previous build: nothing it read has changed (preset: node-server). Set FARM_BUILD_CACHE=0 to build anyway.
+```
+
+The build records what it read in `.farm/cache/build-manifest.json`:
+
+- the app's files outside `node_modules` and output directories
+- every module its bundles loaded, including workspace packages and files in `node_modules`
+- `farm.config` and the files it imports, every config value, and the tsconfig files it extends
+- the lockfile and the build's environment variables
+- the files in each output directory
+
+| `FARM_BUILD_CACHE` | Behavior                                   |
+| ------------------ | ------------------------------------------ |
+| unset              | Reuse a build that prerendered no pages.   |
+| `0`                | Always build.                              |
+| `1`                | Also reuse a build that prerendered pages. |
+
+A build that prerendered pages is not reused by default, because a page's HTML can depend on data no file holds, such as a CMS or database. Apps with plugins, Vite plugins, the docs engine, a mobile or desktop target, or a page that generates its static paths always build. So does a build whose inputs changed while it ran, or in the two seconds before.
+
+The record does not see a file the build reads without importing it from outside the app, such as a Tailwind `@source` directory, or a native package the server output copies from `node_modules`. If a build depends on one, set `FARM_BUILD_CACHE=0`.
+
 ## Plan a deployment
 
 ```bash
