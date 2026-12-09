@@ -37,6 +37,7 @@ import {
 } from "./vite-config";
 import { FARM_VERSION } from "../version";
 import { hasPolyroutePlugin, isPolyrouteRouteFileName } from "../api/route-files";
+import { farmDevDeletedEntriesPlugin } from "../dev-module";
 import { getFarmAppDirectories, getFarmConfigFileDependencies } from "../layers";
 import { createCliColors } from "../cli-colors";
 import { resolveFarmImageProviderForRuntime } from "../image-runtime";
@@ -503,6 +504,7 @@ export async function createServer(
                 if (mounted) return [];
               },
             },
+            farmDevDeletedEntriesPlugin(),
             farmDesktopDevGuardPlugin(finalConfig.basePath),
             createFarmThemeCssPlugin(finalConfig.theme, finalConfig.basePath),
             ...(tailwindVitePlugin ? [tailwindVitePlugin] : []),
