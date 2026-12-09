@@ -707,7 +707,8 @@ export interface FarmStartDevServerOptions extends FarmDevServerCreateOptions {
    * Start a new dev server, on the same port, when a Farm.js config file (`farm.config.*` or a
    * layer's config) changes, so the edit applies. An edit whose config or instrumentation file
    * fails to load keeps the running server. The server `startDevServer` returned is closed by a
-   * restart: `onRestart` receives each new one.
+   * restart: `onRestart` receives each new one. Closing the running server ends the restarts: an
+   * edit loading meanwhile starts no server.
    */
   restartOnConfigChange?: boolean;
   /** With `restartOnConfigChange`, called with each server a config edit starts. */
@@ -754,6 +755,8 @@ export async function startDevServer(
   let loaded: ConfigSnapshot = new Map();
   // The text of an edit whose config failed to load while a server kept running.
   let rejected: ConfigSnapshot | null = null;
+  // Set once the caller closes the running server: no server starts after that.
+  let stopped = false;
   // A config change not yet handled, and the file it was reported for.
   let dirty = false;
   let changedFile = "farm.config.ts";
@@ -822,6 +825,17 @@ export async function startDevServer(
       preloadedConfig,
       restartFiles: () => restartFiles,
     });
+    // Closing the running server ends the restarts, so a config edit loading meanwhile starts no
+    // server after it. A restart clears `current` before it closes the server it replaces.
+    const close = server.close.bind(server);
+    server.close = () => {
+      if (server === current) {
+        stopped = true;
+        current = null;
+        wake?.();
+      }
+      return close();
+    };
     instrumentationFiles =
       (server as { __farmInstrumentationFiles?: string[] }).__farmInstrumentationFiles ?? [];
     const responses = new Set<DevServerResponse>();
@@ -871,7 +885,7 @@ export async function startDevServer(
         for (const watcher of watchers) watcher.close();
         resolve();
       };
-      if (dirty) return finish();
+      if (dirty || stopped) return finish();
       wake = finish;
       const roots = new Set([root, ...layerRoots]);
       for (const directory of new Set([
@@ -911,7 +925,7 @@ export async function startDevServer(
   };
 
   const run = async () => {
-    while (dirty) {
+    while (dirty && !stopped) {
       dirty = false;
       const before = await snapshot();
       const file = editedFile(before);
@@ -936,6 +950,7 @@ export async function startDevServer(
         // server takes what this loaded, so the config's module and callbacks run once.
         preloadedConfig = await load(before);
       } catch (error) {
+        if (stopped) return;
         const instrumentationFailed = error instanceof FarmDevInstrumentationLoadError;
         const reason = formatRestartError(instrumentationFailed ? error.cause : error);
         if (current) {
@@ -953,6 +968,7 @@ export async function startDevServer(
         }
         continue;
       }
+      if (stopped) return;
       rejected = null;
       if (current) {
         logger.info(`${file} changed. Restarting the dev server...`);
@@ -987,6 +1003,7 @@ export async function startDevServer(
   };
 
   function onConfigChange(file: string) {
+    if (stopped) return;
     dirty = true;
     changedFile = file;
     wake?.();

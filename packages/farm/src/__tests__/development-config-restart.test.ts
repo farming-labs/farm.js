@@ -1,8 +1,9 @@
 // @vitest-environment node
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startDevServer } from "../server/create-server";
 import { logger } from "../utils";
@@ -465,5 +466,75 @@ describe("development server on a Farm config edit", () => {
     await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
     expect(portOf(restarts[0]!)).toBe(second);
     expect((await fetch(`http://localhost:${second}/`)).status).toBe(200);
+  }, 90_000);
+  it("starts no server after the caller closes the running one while an edit loads", async () => {
+    const root = await createProject();
+    const file = path.join(root, "farm.config.ts");
+    // A process of its own: a server started after the close keeps it running.
+    const startFile = path.join(root, "start.mjs");
+    await fs.writeFile(
+      startFile,
+      `import { startDevServer } from ${JSON.stringify(
+        pathToFileURL(path.join(packageRoot, "dist", "server.mjs")).href,
+      )};
+const server = await startDevServer({ root: process.cwd() }, Number(process.env.PORT), {
+  restartOnConfigChange: true,
+  onRestart: () => console.log("farm:test:restarted"),
+});
+process.on("message", async (message) => {
+  if (message === "edited") server.watcher.emit("change", ${JSON.stringify(file)});
+  if (message === "close") {
+    await server.close();
+    process.disconnect();
+  }
+});
+process.send("farm:test:ready");
+`,
+    );
+    const child = spawn(process.execPath, [startFile], {
+      cwd: root,
+      env: { ...process.env, PORT: String(await getAvailablePort()) },
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+    });
+    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    cleanups.push(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      child.kill("SIGKILL");
+      await exited;
+    });
+    let output = "";
+    const restarting = new Promise<void>((resolve) => {
+      const read = (chunk: Buffer) => {
+        output += String(chunk);
+        if (output.includes("Restarting the dev server")) resolve();
+      };
+      child.stdout.on("data", read);
+      child.stderr.on("data", read);
+    });
+    const received = (expected: string) =>
+      new Promise<void>((resolve) =>
+        child.on("message", (message) => message === expected && resolve()),
+      );
+    const ready = received("farm:test:ready");
+    const loading = received("farm:test:loading");
+    await ready;
+
+    // The edited config waits, mid-load, until the server is being closed.
+    await fs.writeFile(
+      file,
+      `process.send("farm:test:loading");
+await new Promise((resolve) => process.on("message", (message) => message === "release" && resolve()));
+export default { images: { provider: "none" }, theme: { default: "light" } };
+`,
+    );
+    child.send("edited");
+    await loading;
+    child.send("close");
+    child.send("release");
+
+    await Promise.race([exited, restarting]);
+    expect(output).not.toContain("Restarting the dev server");
+    expect(output).not.toContain("farm:test:restarted");
+    expect(await exited).toBe(0);
   }, 90_000);
 });
