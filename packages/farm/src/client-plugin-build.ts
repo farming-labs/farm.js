@@ -41,17 +41,20 @@ const MOBILE_SHELL_CLIENT_REGISTRATION = `  {
   }`;
 const APP_CLIENT_EXTENSIONS = ["ts", "tsx", "js", "jsx", "mts", "mjs"] as const;
 
+/** Every path the optional application-owned browser lifecycle entry, `src/client.*`, can have. */
+export function getFarmAppClientEntryFiles(root = process.cwd(), srcDir = "src"): string[] {
+  const sourceRoot = path.resolve(root, srcDir);
+  return APP_CLIENT_EXTENSIONS.map((extension) => path.join(sourceRoot, `client.${extension}`));
+}
+
 /** Resolve the optional application-owned browser lifecycle entry. */
 export function resolveFarmAppClientEntry(
   root = process.cwd(),
   srcDir = "src",
 ): string | undefined {
-  const sourceRoot = path.resolve(root, srcDir);
-  for (const extension of APP_CLIENT_EXTENSIONS) {
-    const candidate = path.join(sourceRoot, `client.${extension}`);
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
-  }
-  return undefined;
+  return getFarmAppClientEntryFiles(root, srcDir).find(
+    (candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile(),
+  );
 }
 
 /** Whether a file is the optional application-owned browser lifecycle entry, `src/client.*`. */
@@ -60,12 +63,7 @@ export function isFarmAppClientEntryFile(
   root = process.cwd(),
   srcDir = "src",
 ): boolean {
-  const extension = /^client\.([^.]+)$/.exec(path.basename(file))?.[1];
-  return (
-    extension !== undefined &&
-    (APP_CLIENT_EXTENSIONS as readonly string[]).includes(extension) &&
-    path.resolve(path.dirname(file)) === path.resolve(root, srcDir)
-  );
+  return getFarmAppClientEntryFiles(root, srcDir).includes(path.resolve(file));
 }
 
 export function resolveFarmClientPlugins(
