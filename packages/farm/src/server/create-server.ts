@@ -1245,36 +1245,11 @@ function writeFarmRscTypeArtifacts(
   // One write at a time, so an earlier one never finishes last.
   let writing = Promise.resolve();
   const write = () => {
-    writing = writing.then(async () => {
-      try {
-        const farmConfig = await config;
-        const { generateFarmTypeArtifacts } = await import("../type-artifacts");
-        const docsRoutes = farmConfig.docs?.enabled
-          ? (await import("../docs")).getFarmDocsRouteTypeEntries(farmConfig.docs)
-          : [];
-        await generateFarmTypeArtifacts({
-          root: farmConfig.root,
-          srcDir: farmConfig.srcDir,
-          layers: farmConfig.layers,
-          storage: farmConfig.storage,
-          plugins: farmConfig.plugins,
-          extraRoutes: [
-            ...(farmConfig.openapi?.enabled && farmConfig.openapi.route
-              ? [farmConfig.openapi.route]
-              : []),
-            ...docsRoutes,
-          ],
-          suppressLintOnLink: farmConfig.suppressLintOnLink,
-          componentExtensions: farmConfig.renderer.componentExtensions,
-          renderer: farmConfig.renderer,
-          i18nConfig: farmConfig.i18n,
-          polyroute,
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        logger.warn(`Route type generation failed (farm.d.ts may be stale): ${message}`);
-      }
-    });
+    writing = writing.then(() =>
+      import("../type-artifacts").then(({ writeFarmTypeArtifactsForConfig }) =>
+        writeFarmTypeArtifactsForConfig(config, polyroute),
+      ),
+    );
   };
   write();
 
