@@ -1,13 +1,16 @@
 // @vitest-environment node
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startDevServer } from "../server/create-server";
+import { logger } from "../utils";
 import { getAvailablePort } from "./dev-server-port";
 
 // The RSC pipeline needs @vitejs/plugin-rsc and the app's React server packages. A plain Vite
-// server stands in for it here and serves the theme of the config it was created with.
+// server stands in for it here and serves the theme of the config it was created with. Like the
+// pipeline's browser entry, it records whether src/client.ts existed when it was created.
 vi.mock("../rsc-pipeline", () => ({
   farmAppUsesRscPipeline: () => true,
   resolveFarmRscCheckConfig: async (config: unknown) => config,
@@ -26,7 +29,11 @@ vi.mock("../rsc-pipeline", () => ({
         {
           name: "test:rsc-theme",
           configureServer(server) {
-            server.middlewares.use((_req, res) => res.end(String(userConfig.theme?.default)));
+            const appClient = existsSync(path.join(options.root, "src", "client.ts"));
+            server.middlewares.use((_req, res) => {
+              res.setHeader("x-app-client", String(appClient));
+              res.end(String(userConfig.theme?.default));
+            });
           },
         },
       ],
@@ -38,6 +45,7 @@ const cleanups: Array<() => Promise<unknown>> = [];
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup().catch(() => {});
+  vi.restoreAllMocks();
 });
 
 const config = (theme: string) =>
@@ -61,7 +69,7 @@ async function start(files: Record<string, string>) {
   });
   cleanups.push(() => (restarts.at(-1) ?? server).close());
   const theme = async () => (await fetch(`http://localhost:${port}/`)).text();
-  return { root, server, restarts, theme };
+  return { root, server, restarts, theme, port };
 }
 
 describe("development server with serverComponents on a Farm config edit", () => {
@@ -92,5 +100,35 @@ describe("development server with serverComponents on a Farm config edit", () =>
     server.watcher.emit("change", file);
     await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
     expect(await theme()).toBe("light");
+  }, 90_000);
+
+  it("restarts when src/client.ts is created or deleted, not when it is edited", async () => {
+    const infos: string[] = [];
+    vi.spyOn(logger, "info").mockImplementation((...args: unknown[]) => {
+      infos.push(args.map(String).join(" "));
+    });
+    const { root, server, restarts, port } = await start({ "farm.config.ts": config("dark") });
+    const appClient = async () =>
+      (await fetch(`http://localhost:${port}/`)).headers.get("x-app-client");
+    expect(await appClient()).toBe("false");
+
+    const file = path.join(root, "src", "client.ts");
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, "export default { setup() {} };\n");
+    server.watcher.emit("add", file);
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await appClient()).toBe("true");
+
+    // The entry imports the file, so the running server applies an edit as a module update.
+    await fs.writeFile(file, "export default { setup() { return 1; } };\n");
+    restarts[0]!.watcher.emit("change", file);
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(restarts).toHaveLength(1);
+    expect(infos.filter((info) => info.includes("Restarting the dev server"))).toHaveLength(1);
+
+    await fs.rm(file);
+    restarts[0]!.watcher.emit("unlink", file);
+    await vi.waitFor(() => expect(restarts).toHaveLength(2), { timeout: 30_000 });
+    expect(await appClient()).toBe("false");
   }, 90_000);
 });

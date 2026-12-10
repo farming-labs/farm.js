@@ -94,7 +94,9 @@ Reusable product areas can live under `layers/<name>` with their own optional `f
 Add `src/client.ts` when server-rendered HTML needs small browser enhancements without turning a
 page or layout into a hydrated component tree. Farm.js discovers the file at build time, includes it in
 the existing client runtime, and invokes it on the initial document and fragment navigations.
-`farm dev` picks up a `src/client.ts` you add or delete while it runs and reloads the page.
+`farm dev` picks up a `src/client.ts` you add or delete while it runs and reloads the page. With
+`serverComponents: { mode: "rsc" }`, it restarts the dev server instead, since that browser entry
+is built as the server starts.
 
 ```ts
 import { defineClient } from "@farm.js/core/client/lifecycle";
