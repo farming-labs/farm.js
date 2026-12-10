@@ -51,7 +51,7 @@ describe("RSC route module loading", () => {
     expect(code).not.toContain("farmRouteLoadErrors");
   });
 
-  it("loads only page, layout, loading and error modules through the isolating loader in development", () => {
+  it("loads only page, layout, loading, error and not-found modules through the isolating loader in development", () => {
     const globs = globLines(entry(true));
     const isolated = globs.filter((line) => line.includes("loadFarmDevRouteModules("));
     expect(isolated.map((line) => line.match(/^const (\w+?)\d+ =/)?.[1])).toEqual([
@@ -59,6 +59,7 @@ describe("RSC route module loading", () => {
       "layouts",
       "loadings",
       "errors",
+      "notFounds",
     ]);
     // A broken middleware must keep failing every route rather than be skipped.
     for (const line of globs.filter((line) => !isolated.includes(line))) {

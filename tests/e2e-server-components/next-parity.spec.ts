@@ -19,9 +19,9 @@ async function hydrated(page: Page) {
 
 const mode = process.env.FARM_SERVER_COMPONENTS_MODE === "islands" ? "islands" : "rsc";
 
-/** { mode: "rsc" } answers 404 without the app's not-found page; these fail there until it renders it. */
-function expectNoNotFoundPageInRsc() {
-  test.fail(mode === "rsc", "rsc mode does not render not-found.tsx yet");
+/** { mode: "rsc" } can't swap in the not-found page once the shell has streamed; this fails there. */
+function expectNoLateNotFoundPageInRsc() {
+  test.fail(mode === "rsc", "rsc mode does not render not-found.tsx after the shell streams yet");
 }
 
 const ESCAPE_TEXT =
@@ -95,7 +95,6 @@ test("stylesheets a server page and its server components import style the page"
 
 // navigation: "should trigger not-found in a server component"; not-found/basic.
 test("notFound() in a page answers 404 with the app's not-found page", async ({ page }) => {
-  expectNoNotFoundPageInRsc();
   const response = await page.goto("/next/not-found-page");
   expect(response?.status()).toBe(404);
   await expect(page.getByTestId("not-found")).toHaveText("This page does not exist.");
@@ -103,7 +102,6 @@ test("notFound() in a page answers 404 with the app's not-found page", async ({ 
 
 // not-found/basic: a URL no route matches.
 test("a URL that matches no route answers 404 with the app's not-found page", async ({ page }) => {
-  expectNoNotFoundPageInRsc();
   const response = await page.goto("/next/no-such-page");
   expect(response?.status()).toBe(404);
   await expect(page.getByTestId("not-found")).toHaveText("This page does not exist.");
@@ -114,11 +112,12 @@ test("a URL that matches no route answers 404 with the app's not-found page", as
 test("a client navigation to a page that calls notFound() shows the not-found page", async ({
   page,
 }) => {
-  expectNoNotFoundPageInRsc();
   await page.goto("/next");
   await hydrated(page);
   await page.getByRole("link", { name: "To not found" }).click();
   await expect(page.getByTestId("not-found")).toHaveText("This page does not exist.");
+  // In { mode: "rsc" } the not-found page is a reloaded document whose router handles the back.
+  await hydrated(page);
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Next behaviors" })).toBeVisible();
 });
@@ -128,7 +127,7 @@ test("a client navigation to a page that calls notFound() shows the not-found pa
 test("notFound() after the shell has streamed shows the not-found page, marked noindex", async ({
   page,
 }) => {
-  expectNoNotFoundPageInRsc();
+  expectNoLateNotFoundPageInRsc();
   await page.goto("/next/not-found-stream");
   await expect(page.getByTestId("not-found")).toHaveText("This page does not exist.");
   await expect(page.locator('meta[name="robots"][content*="noindex"]')).toHaveCount(1);
