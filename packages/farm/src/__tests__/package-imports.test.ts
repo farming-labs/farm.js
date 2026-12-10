@@ -96,6 +96,19 @@ describe("readFarmPackageBarrel", () => {
     });
   });
 
+  it("reads the names of an export list that holds comments", () => {
+    const root = tempRoot();
+    const dir = iconPackage(root);
+    write(root, {
+      "node_modules/icons/dist/icons/index.mjs":
+        "export {\n  default as Sun, // light\n  default as SunIcon, // dark\n} from './sun.mjs';\n",
+    });
+    const barrel = readFarmPackageBarrel(root, "icons")!;
+    const sun = { file: path.join(dir, "dist/icons/sun.mjs"), name: "default" };
+    expect(barrel.get("Sun")).toEqual(sun);
+    expect(barrel.get("SunIcon")).toEqual(sun);
+  });
+
   it("leaves a package alone when its entry is CommonJS, ambiguous between environments, or impure with side effects", () => {
     const cjs = tempRoot();
     iconPackage(cjs, { exports: undefined, main: "./dist/index.cjs" });
@@ -190,6 +203,40 @@ describe("rewriteFarmPackageImports", () => {
     )!;
     expect(out.split("\n")).toHaveLength(code.split("\n").length);
     expect(out.split("\n")[4]).toBe("export const a = [Zap, Sun];");
+  });
+
+  it("reads the names of an import list that holds comments", () => {
+    const root = tempRoot();
+    const dir = iconPackage(root).split(path.sep).join("/");
+    const code = [
+      "import {",
+      "  Zap, // the hero",
+      "  Sun /* the user's */ as SunIcon,",
+      "  version, // not an icon",
+      '} from "icons";',
+      "export const a = [Zap, SunIcon, version];",
+    ].join("\n");
+    const out = rewriteFarmPackageImports(code, new Set(["icons"]), (name) =>
+      readFarmPackageBarrel(root, name),
+    );
+    expect(out).toBe(
+      [
+        `import Zap from "${dir}/dist/icons/zap.mjs"; import SunIcon from "${dir}/dist/icons/sun.mjs"; import { version } from "icons";`,
+        ...Array(4).fill(""),
+        "export const a = [Zap, SunIcon, version];",
+      ].join("\n"),
+    );
+  });
+
+  it("keeps an import list with a quoted name as written", () => {
+    const root = tempRoot();
+    const dir = iconPackage(root).split(path.sep).join("/");
+    const quoted = 'import { Sun, "a,b" as ab, "c//d" as cd } from "icons";';
+    const code = ['import { Zap } from "icons";', quoted, "export const a = [Zap, Sun, ab, cd];"];
+    const out = rewriteFarmPackageImports(code.join("\n"), new Set(["icons"]), (name) =>
+      readFarmPackageBarrel(root, name),
+    );
+    expect(out).toBe([`import Zap from "${dir}/dist/icons/zap.mjs";`, ...code.slice(1)].join("\n"));
   });
 
   it("leaves text that only looks like an import, in a string or a comment, as written", () => {
@@ -326,6 +373,26 @@ describe("farmPackageImportsPlugin in a production build", () => {
       `${nested}/dist/icons/sun.mjs`,
     ]);
     expect(code).toContain('"nested-sun"');
+  });
+
+  it("builds modules whose import lists hold comments, as tsc leaves them in a package", async () => {
+    const root = tempRoot();
+    const dir = iconPackage(root).split(path.sep).join("/");
+    write(root, {
+      "package.json": '{"name":"app","type":"module"}',
+      "node_modules/ui/package.json": '{"name":"ui","type":"module","exports":"./index.mjs"}',
+      "node_modules/ui/index.mjs":
+        'import {\n  Sun, // the footer\n} from "icons";\nexport const sun = Sun;\n',
+      "src/entry.js":
+        'import {\n  Zap, // the hero\n} from "icons";\nimport { sun } from "ui";\nexport default [Zap, sun];\n',
+    });
+    const { modules, code } = await bundle(root);
+    expect(modules.filter((id) => id.startsWith(`${dir}/`)).sort()).toEqual([
+      `${dir}/dist/icons/sun.mjs`,
+      `${dir}/dist/icons/zap.mjs`,
+    ]);
+    expect(code).toContain('"zap"');
+    expect(code).toContain('"sun"');
   });
 
   it("keeps a code sample that shows an import of the package as the app wrote it", async () => {
