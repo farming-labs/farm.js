@@ -1728,6 +1728,13 @@ ${
       : "await resolveFarmRouteMetadata(LayoutModules, pageModule, pageProps)";
   // Route matching and rendering
   code += `
+  // The browser asks for the not-found page when the page it shows called notFound() after its
+  // shell streamed. Middleware has run for the URL, as for the page.
+  if (request.headers.get('x-farm-not-found') === '1') {
+    const notFoundPage = await renderFarmNotFoundPage(request, { late: true });
+    if (notFoundPage) return applyProductionMiddlewareHeaders(notFoundPage, middlewareHeaders);
+  }
+
   // Match the URL to a page component
   const matched = matchRoute(url.pathname);
   matchedPage = matched;
@@ -2092,10 +2099,26 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
  * caller answers its plain 404. A client navigation gets null too: on a 404 it loads the URL as a
  * document, which renders this page.
  */
-async function renderFarmNotFoundPage(request) {
-  const notFoundModule = getRouteModules('/page.tsx', notFounds, 'not-found')[0];
+// Farm.js's not-found page, for a page that calls notFound() after its shell streamed in an app
+// without not-found.tsx: that document is already a 200, so it has to show something.
+const farmBuiltInNotFoundModule = {
+  default: () =>
+    React.createElement('main', null,
+      React.createElement('h1', null, '404'),
+      React.createElement('p', null, 'Not found'),
+    ),
+};
+
+// { late: true } answers the browser's request for the not-found page as a payload: the page it
+// shows called notFound() after its shell streamed, when the status was already 200. The payload
+// marks the document noindex, as core's late not-found recovery does.
+async function renderFarmNotFoundPage(request, { late = false } = {}) {
+  const notFoundModule =
+    getRouteModules('/page.tsx', notFounds, 'not-found')[0] ?? (late ? farmBuiltInNotFoundModule : undefined);
   if (!notFoundModule) return null;
-  if ((request.headers.get('accept') || '').includes('text/x-component')) return null;
+  const wantsPayload = (request.headers.get('accept') || '').includes('text/x-component');
+  // A client navigation to a missing page loads it as a document; only the late request is a payload.
+  if (wantsPayload !== late) return null;
   try {
     const h = React.createElement;
     const pathname = new URL(request.url).pathname;
@@ -2128,10 +2151,18 @@ async function renderFarmNotFoundPage(request) {
         h('body', null, h('div', { id: 'root' }, rootInner)),
       ),
       rootContent: rootInner,
-      metadataHead: '<title>' + notFoundHead.title + '</title>' + notFoundHead.viewport + notFoundHead.tags,
+      metadataHead:
+        '<title>' + notFoundHead.title + '</title>' + notFoundHead.viewport + notFoundHead.tags +
+        (late ? '<meta name="robots" content="noindex">' : ''),
       metadata: { title: resolveMetadataTitle(notFoundMetadata.title) },${i18n ? "\n      i18n: farmI18nSnapshot," : ""}
     };
     const rscStream = renderToReadableStream(payload, { onError: farmRscOnError });
+    if (late) {
+      return new Response(rscStream, {
+        status: 404,
+        headers: { 'content-type': 'text/x-component', 'cache-control': 'no-store' },
+      });
+    }
     let ssr;
     if (typeof import.meta.viteRsc?.loadModule === 'function') {
       ssr = await import.meta.viteRsc.loadModule('ssr', 'index');

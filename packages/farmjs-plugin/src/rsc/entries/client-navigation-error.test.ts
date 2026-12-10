@@ -33,15 +33,20 @@ function buildBoundary(deps: { farmNavigateRef: unknown; location: unknown }) {
     "React",
     "farmNavigateRef",
     "location",
-    `${entry.slice(start, end)}\nreturn FarmNavigationErrorBoundary;`,
+    `${entry.slice(start, end)}\nreturn [FarmNavigationErrorBoundary, farmLateNotFoundRef];`,
   )(React, deps.farmNavigateRef, deps.location);
 }
 
 function setup() {
   const navigate = vi.fn();
   const location = { reload: vi.fn() };
-  const Boundary = buildBoundary({ farmNavigateRef: { current: navigate }, location });
-  return { Boundary, navigate, location };
+  const [Boundary, lateNotFoundRef] = buildBoundary({
+    farmNavigateRef: { current: navigate },
+    location,
+  });
+  const showNotFound = vi.fn();
+  lateNotFoundRef.current = showNotFound;
+  return { Boundary, navigate, location, showNotFound };
 }
 
 describe("RSC client navigation to a server component that fails", () => {
@@ -76,7 +81,14 @@ describe("RSC client navigation to a server component that fails", () => {
       `${helper}${entry.slice(start, entry.indexOf("async function main() {", start))}
 return FarmNavigationErrorBoundary;`,
     )(
-      { Component: class {} },
+      {
+        Component: class {
+          props: unknown;
+          constructor(props: unknown) {
+            this.props = props;
+          }
+        },
+      },
       { current: navigate },
       { reload: vi.fn() },
       // The snapshot a French page under basePath "/console" hydrated with.
@@ -114,15 +126,31 @@ return FarmNavigationErrorBoundary;`,
   });
 
   it("leaves an error in the first render to React", () => {
-    const { Boundary } = setup();
+    const { Boundary, navigate, location, showNotFound } = setup();
     const error = new Error("hydration failed");
     const first = new Boundary({ payload: {}, navigated: false, children: "page" });
     first.state = { ...first.state, ...Boundary.getDerivedStateFromError(error) };
     expect(() => first.render()).toThrow(error);
+    first.componentDidCatch(error);
+    expect(showNotFound).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(location.reload).not.toHaveBeenCalled();
 
     const navigated = new Boundary({ payload: {}, navigated: true, children: "page" });
     navigated.state = { ...navigated.state, ...Boundary.getDerivedStateFromError(error) };
     expect(navigated.render()).toBeNull();
+  });
+
+  it("shows the not-found page for a notFound() that streamed after the first render's shell", () => {
+    const { Boundary, navigate, location, showNotFound } = setup();
+    const error = Object.assign(new Error("not found"), { digest: "FARM_NOT_FOUND" });
+    const first = new Boundary({ payload: {}, navigated: false, children: "page" });
+    first.state = { ...first.state, ...Boundary.getDerivedStateFromError(error) };
+    expect(first.render()).toBeNull();
+    first.componentDidCatch(error);
+    expect(showNotFound).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(location.reload).not.toHaveBeenCalled();
   });
 
   it("renders the next payload after a failed one", () => {
