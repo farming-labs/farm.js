@@ -13,8 +13,8 @@ import { startProductionServer, type ProductionServer } from "./production-serve
 
 // The same requests against a dev server and a node-server production build of one app: public
 // HTML and directory indexes, `//`-prefixed and empty-segment paths, malformed percent-encoding,
-// file paths with a trailing slash or a non-GET method, dotted paths with no route, and static
-// pages in folders whose names a URL escapes.
+// file paths with a trailing slash or a non-GET method, dotted paths with no route, static pages
+// in folders whose names a URL escapes, and middleware that sets a header value HTTP cannot carry.
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -79,7 +79,10 @@ async function createFixture(): Promise<string> {
     root,
     "src/app/middleware.ts",
     `export function middleware(request: Request, context: { headers: Headers }) {
-  context.headers.set("x-mw-path", new URL(request.url).pathname);
+  const url = new URL(request.url);
+  context.headers.set("x-mw-path", url.pathname);
+  const label = url.searchParams.get("label");
+  if (label) context.headers.set("x-mw-label", label);
 }`,
   );
   await writeModule(root, "public/hello.txt", "hello-from-public");
@@ -172,6 +175,17 @@ const cases: Record<string, (origin: string) => Promise<void>> = {
     }
     // An escaped slash stays inside its segment, so it names no static page.
     await expectNotFoundPage(origin, "/caf%C3%A9%2Fmen%C3%BC");
+  },
+  "fails a page whose middleware sets a header value HTTP cannot carry": async (origin) => {
+    // A header value holds bytes: a character above U+00FF has no byte to send.
+    const invalid = await request(origin, "/about?label=%E6%97%A5%E6%9C%AC");
+    expect(invalid.status).toBe(500);
+    expect(invalid.body).not.toContain("about-page");
+    // Latin-1 characters are bytes, so the page renders with the header.
+    const latin1 = await fetch(`${origin}/about?label=caf%C3%A9`);
+    expect(latin1.status).toBe(200);
+    expect(await latin1.text()).toContain("about-page");
+    expect(latin1.headers.has("x-mw-label")).toBe(true);
   },
 
   "serves a public file with a trailing slash, and only to GET and HEAD": async (origin) => {

@@ -411,9 +411,7 @@ export class MiddlewareManager {
         if (response) {
           if (!res.headersSent && !res.writableEnded) {
             for (const [key, value] of ctx.headers) {
-              try {
-                res.setHeader(key, value);
-              } catch (error) {}
+              res.setHeader(key, value);
             }
           }
           emitFarmEvent({
@@ -449,9 +447,7 @@ export class MiddlewareManager {
           !res.writableEnded
         ) {
           for (const [key, value] of ctx.headers) {
-            try {
-              res.setHeader(key, value);
-            } catch {}
+            res.setHeader(key, value);
           }
         }
         emitFarmEvent(
@@ -475,9 +471,7 @@ export class MiddlewareManager {
 
     if (!res.headersSent && !res.writableEnded) {
       for (const [key, value] of ctx.headers) {
-        try {
-          res.setHeader(key, value);
-        } catch (error) {}
+        res.setHeader(key, value);
       }
     }
 
