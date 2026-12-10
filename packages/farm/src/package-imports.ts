@@ -20,6 +20,7 @@
  */
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { initSync as initModuleLexer, parse as lexModule } from "es-module-lexer";
 import type { Plugin } from "vite";
 
 /** Packages optimized by default: the list Next.js ships, which Farm apps share. */
@@ -306,6 +307,26 @@ function readFarmPackageBarrelAt(dir: string): { entry: string; map: FarmPackage
 
 const NAMED_IMPORT_RE = /\bimport\s*\{([^}]*)\}\s*from\s*(["'])([^"']+)\2\s*;?/g;
 
+let moduleLexerReady = false;
+
+/**
+ * Where a module's import declarations start, read with es-module-lexer, so text that only looks
+ * like one (a code sample in a string or template literal, or a comment) is never rewritten. Null
+ * when the lexer cannot read the code.
+ */
+function importDeclarationStarts(code: string): Set<number> | null {
+  if (!moduleLexerReady) {
+    initModuleLexer();
+    moduleLexerReady = true;
+  }
+  try {
+    const [imports] = lexModule(code);
+    return new Set(imports.filter((entry) => entry.d === -1).map((entry) => entry.ss));
+  } catch {
+    return null;
+  }
+}
+
 const toImportPath = (file: string) => file.split(path.sep).join("/");
 
 function importStatement(binding: FarmBarrelBinding, local: string): string {
@@ -317,7 +338,8 @@ function importStatement(binding: FarmBarrelBinding, local: string): string {
 
 /**
  * Rewrites the named imports of `packages` in `code` to imports of the modules their barrels
- * re-export. Imports the barrel cannot be followed for stay on the package.
+ * re-export. Imports the barrel cannot be followed for stay on the package, and so does every
+ * import of a module the lexer cannot read.
  */
 export function rewriteFarmPackageImports(
   code: string,
@@ -325,10 +347,13 @@ export function rewriteFarmPackageImports(
   barrel: (packageName: string) => FarmPackageBarrel | null,
 ): string | null {
   let changed = false;
+  let declarations: Set<number> | null | undefined;
   const out = code.replace(
     NAMED_IMPORT_RE,
-    (statement, list: string, _quote, specifier: string) => {
+    (statement, list: string, _quote, specifier: string, offset: number) => {
       if (!packages.has(specifier)) return statement;
+      if (declarations === undefined) declarations = importDeclarationStarts(code);
+      if (!declarations?.has(offset)) return statement;
       const map = barrel(specifier);
       if (!map) return statement;
       const kept: string[] = [];

@@ -192,6 +192,37 @@ describe("rewriteFarmPackageImports", () => {
     expect(out.split("\n")[4]).toBe("export const a = [Zap, Sun];");
   });
 
+  it("leaves text that only looks like an import, in a string or a comment, as written", () => {
+    const root = tempRoot();
+    const dir = iconPackage(root).split(path.sep).join("/");
+    const snippets = [
+      'export const snippet = `import { Sun } from "icons";`;',
+      "export const quoted = 'import { Moon } from \"icons\";';",
+      '/* import { Sun } from "icons"; */',
+    ];
+    const code = ['import { Zap } from "icons";', ...snippets, "export default Zap;"].join("\n");
+    const out = rewriteFarmPackageImports(code, new Set(["icons"]), (name) =>
+      readFarmPackageBarrel(root, name),
+    );
+    expect(out).toBe(
+      [`import Zap from "${dir}/dist/icons/zap.mjs";`, ...snippets, "export default Zap;"].join(
+        "\n",
+      ),
+    );
+  });
+
+  it("keeps the imports of a module it cannot lex on the package", () => {
+    const root = tempRoot();
+    iconPackage(root);
+    // es-module-lexer reads JavaScript only; JSX that reached the hook untransformed is one case.
+    const code = 'import { Zap } from "icons";\nexport const a = <span>{Zap}</span>;\n';
+    expect(
+      rewriteFarmPackageImports(code, new Set(["icons"]), (name) =>
+        readFarmPackageBarrel(root, name),
+      ),
+    ).toBeNull();
+  });
+
   it("returns null when nothing changes", () => {
     const root = tempRoot();
     iconPackage(root);
@@ -295,6 +326,20 @@ describe("farmPackageImportsPlugin in a production build", () => {
       `${nested}/dist/icons/sun.mjs`,
     ]);
     expect(code).toContain('"nested-sun"');
+  });
+
+  it("keeps a code sample that shows an import of the package as the app wrote it", async () => {
+    const root = tempRoot();
+    const dir = iconPackage(root).split(path.sep).join("/");
+    write(root, {
+      "package.json": '{"name":"app","type":"module"}',
+      "src/entry.js":
+        'import { Zap } from "icons";\nexport const snippet = `import { Sun } from "icons";`;\nexport default Zap;\n',
+    });
+    const { modules, code } = await bundle(root);
+    expect(modules.filter((id) => id.startsWith(`${dir}/`))).toEqual([`${dir}/dist/icons/zap.mjs`]);
+    expect(code).toContain('import { Sun } from "icons";');
+    expect(code).not.toContain("sun.mjs");
   });
 
   it("keeps an import the bundler resolves to something else: an alias or an external", async () => {
