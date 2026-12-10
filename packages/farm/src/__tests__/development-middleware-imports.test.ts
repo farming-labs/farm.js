@@ -25,9 +25,10 @@ afterEach(async () => {
 });
 
 const tag = (value: string) => `export const tag = "${value}";`;
+const defaultConfig = 'export default { images: { provider: "none" }, telemetry: false };';
 
 /** An app whose middleware sets a header from a module it imports. */
-async function startApp(): Promise<{ origin: string; root: string }> {
+async function startApp(farmConfig = defaultConfig): Promise<{ origin: string; root: string }> {
   const root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "farm-development-middleware-imports-")),
   );
@@ -43,7 +44,7 @@ async function startApp(): Promise<{ origin: string; root: string }> {
   }
   const files: Record<string, string> = {
     "package.json": '{"private":true,"type":"module"}',
-    "farm.config.ts": 'export default { images: { provider: "none" }, telemetry: false };',
+    "farm.config.ts": farmConfig,
     "src/lib/tag.ts": tag("a"),
     "src/app/page.tsx": `import React from "react";
 export default function Page() { return <main>home</main>; }`,
@@ -66,13 +67,18 @@ export function middleware(_request: Request, context: { headers: Headers }) {
   return { origin: `http://localhost:${address.port}`, root };
 }
 
+/** The `x-tag` header the middleware sets on a page and an API route. */
+async function readTags(origin: string) {
+  return {
+    page: (await fetch(`${origin}/`)).headers.get("x-tag"),
+    api: (await fetch(`${origin}/api/ping`)).headers.get("x-tag"),
+  };
+}
+
 describe("development middleware imports", () => {
   it("runs middleware with an edited module it imports", async () => {
     const { origin, root } = await startApp();
-    const read = async () => ({
-      page: (await fetch(`${origin}/`)).headers.get("x-tag"),
-      api: (await fetch(`${origin}/api/ping`)).headers.get("x-tag"),
-    });
+    const read = () => readTags(origin);
 
     expect(await read()).toEqual({ page: "a", api: "a" });
 
@@ -82,6 +88,30 @@ describe("development middleware imports", () => {
     // A broken edit keeps the loaded middleware, and the next good edit still applies.
     await fs.writeFile(path.join(root, "src/lib/tag.ts"), "export const tag = ;");
     expect(await read()).toEqual({ page: "b", api: "b" });
+    await fs.writeFile(path.join(root, "src/lib/tag.ts"), tag("c"));
+    await expect.poll(read, { timeout: 30_000 }).toEqual({ page: "c", api: "c" });
+  }, 90_000);
+
+  it("runs the latest save when it lands while the server graph loads the one before", async () => {
+    // Each transform of tag.ts takes 500ms, as a module in a large app can. Vite evaluates the
+    // server graph again after each save, so the second save lands while it still loads the first.
+    const { origin, root } = await startApp(`export default {
+  images: { provider: "none" },
+  telemetry: false,
+  vite: {
+    plugins: [{
+      name: "slow-tag",
+      async transform(_code, id) {
+        if (id.endsWith("/lib/tag.ts")) await new Promise((resolve) => setTimeout(resolve, 500));
+      },
+    }],
+  },
+};`);
+    const read = () => readTags(origin);
+
+    expect(await read()).toEqual({ page: "a", api: "a" });
+    await fs.writeFile(path.join(root, "src/lib/tag.ts"), tag("b"));
+    await expect.poll(read, { timeout: 30_000 }).toEqual({ page: "b", api: "b" });
     await fs.writeFile(path.join(root, "src/lib/tag.ts"), tag("c"));
     await expect.poll(read, { timeout: 30_000 }).toEqual({ page: "c", api: "c" });
   }, 90_000);

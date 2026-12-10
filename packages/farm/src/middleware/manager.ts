@@ -1,4 +1,4 @@
-import { loadFarmDevModule } from "../dev-module";
+import { createFarmDevModuleCheck, loadFarmDevModule } from "../dev-module";
 /**
  * Middleware Manager
  *
@@ -72,6 +72,9 @@ export class MiddlewareManager {
   private i18n?: ResolvedFarmI18nConfig;
   private server?: FarmServerConfig | ResolvedFarmServerConfig;
   private toMiddlewarePathnames: (pathname: string) => readonly string[];
+  /** In development, whether the module runner still keeps the copy of a file `discover()` loaded. */
+  private moduleChecks = new WeakMap<DiscoveredMiddleware, () => boolean>();
+  private replacedModulesReload?: Promise<void>;
 
   constructor(
     appDir: string | readonly string[],
@@ -210,8 +213,10 @@ export class MiddlewareManager {
     try {
       // Load the module
       let module: any;
+      let isCurrent: (() => boolean) | undefined;
       if (this.viteServer) {
         module = await loadFarmDevModule(this.viteServer, filePath);
+        isCurrent = createFarmDevModuleCheck(this.viteServer, module);
       } else {
         module = await import(/* @vite-ignore */ toFileModuleUrl(filePath));
       }
@@ -224,22 +229,42 @@ export class MiddlewareManager {
         compileMiddlewareConfig(normalized.config);
       }
 
-      return {
+      const middleware: DiscoveredMiddleware = {
         path: routePath,
         filePath,
         handlers: normalized.handlers,
         config: normalized.config,
         source: "file",
       };
+      if (isCurrent) this.moduleChecks.set(middleware, isCurrent);
+      return middleware;
     } catch (error) {
       throw new Error(`Failed to load middleware ${filePath}: ${error}`);
     }
   }
 
   /**
+   * After a save, Vite evaluates the server graph again, which replaces the middleware modules
+   * `reload()` loaded. A save that lands while it still does makes `reload()` share the module
+   * runner's load from before that save, so the tree would keep the older code. Load the copies
+   * the runner keeps now. A broken edit keeps the last valid tree, as `reload()` does: Vite has
+   * already reported its error.
+   */
+  private async reloadReplacedModules(): Promise<void> {
+    if (!this.middleware.some((entry) => this.moduleChecks.get(entry)?.() === false)) return;
+    this.replacedModulesReload ??= this.discover()
+      .catch(() => {})
+      .finally(() => {
+        this.replacedModulesReload = undefined;
+      });
+    await this.replacedModulesReload;
+  }
+
+  /**
    * Execute middleware for a request
    */
   async execute(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+    if (this.viteServer) await this.reloadReplacedModules();
     const url = resolveFarmRequestURL(req, { trustProxy: this.server?.trustProxy });
     const pathname = url.pathname;
     // Match the app path page routing sees: without basePath (the locale step
