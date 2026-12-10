@@ -29,7 +29,7 @@ import { createFarmDevLifecyclePlugin, createViteDevServer } from "./dev-lifecyc
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import fs from "fs";
 import path from "path";
-import { farmDevServerStylesheetsPlugin } from "./dev-styles";
+import { farmDevServerStylesheetsPlugin, getFarmAppGlobalStylesheetFile } from "./dev-styles";
 import {
   createFarmClientOptimizeDepsConfig,
   createFarmClientOptimizeDepsEntries,
@@ -357,8 +357,8 @@ export async function createServer(
           ...(options.restartFiles && options.preloadedConfig
             ? {
                 plugins: [
-                  farmAppClientEntryHotUpdatePlugin(
-                    getFarmAppClientEntryFiles(root, options.preloadedConfig.resolvedConfig.srcDir),
+                  farmRscEntryFilesHotUpdatePlugin(
+                    getFarmRscEntryFiles(root, options.preloadedConfig.resolvedConfig.srcDir),
                   ),
                 ],
               }
@@ -784,9 +784,10 @@ export async function startDevServer(
   // The instrumentation files the running server named: every path one can have, and the
   // modules the loaded one imports.
   let instrumentationFiles: readonly string[] = [];
-  // The RSC pipeline builds its browser entry from the config as its server starts, so a
-  // src/client.* created or deleted needs a new server. An edit is an ordinary module update.
-  let appClientEntryFiles: readonly string[] = [];
+  // The RSC pipeline writes its entries as its server starts, importing src/client.* and linking
+  // src/app/globals.css only if each exists then. So one created or deleted needs a new server.
+  // An edit is an ordinary module update.
+  let rscEntryFiles: readonly string[] = [];
   // The files the last snapshot read. The running server reports an edit to any of them.
   let restartFiles: ReadonlySet<string> = new Set();
   // The config files' text, read before the running server's config was loaded from them.
@@ -831,7 +832,7 @@ export async function startDevServer(
       texts.set(file, await fs.promises.readFile(file, "utf8").catch(() => null));
     }
     // Only whether each exists: not its text.
-    for (const file of appClientEntryFiles) texts.set(file, fs.existsSync(file) ? "exists" : null);
+    for (const file of rscEntryFiles) texts.set(file, fs.existsSync(file) ? "exists" : null);
     restartFiles = new Set(texts.keys());
     return texts;
   };
@@ -852,10 +853,10 @@ export async function startDevServer(
       ? await resolveConfig(userConfig, mode)
       : await resolveInlineConfig(config, mode);
     noteLayers(resolvedConfig);
-    appClientEntryFiles =
+    rscEntryFiles =
       resolveFarmServerComponentsMode(readFarmServerComponentsConfig(userConfig ?? config)) ===
       "rsc"
-        ? getFarmAppClientEntryFiles(root, resolvedConfig.srcDir)
+        ? getFarmRscEntryFiles(root, resolvedConfig.srcDir)
         : [];
     for (const [file, text] of await snapshot()) if (!before.has(file)) before.set(file, text);
     // Imported before the running server closes, so one that does not load keeps that server.
@@ -1231,17 +1232,25 @@ function reportFarmEnvFileEdits(
   }
 }
 
+/** The files the RSC pipeline's entries import or link only if each exists as its server starts. */
+function getFarmRscEntryFiles(root: string, srcDir: string | undefined): string[] {
+  return [
+    ...getFarmAppClientEntryFiles(root, srcDir),
+    getFarmAppGlobalStylesheetFile(root, srcDir),
+  ];
+}
+
 /**
- * A src/client.* created or deleted restarts an RSC app's dev server, so the server the restart
- * closes sends no hot update for it. Its page reload would reach the server as it stops listening
- * and leave the browser's connection error in the tab. Vite's client loads the page again once
- * the next server answers.
+ * An RSC entry file created or deleted restarts the dev server, so the server the restart closes
+ * sends no hot update for it. Its page reload would reach the server as it stops listening and
+ * leave the browser's connection error in the tab. Vite's client loads the page again once the
+ * next server answers.
  */
-function farmAppClientEntryHotUpdatePlugin(files: readonly string[]): Plugin {
+function farmRscEntryFilesHotUpdatePlugin(files: readonly string[]): Plugin {
   return {
-    name: "farm:app-client-entry-hot-update",
+    name: "farm:rsc-entry-files-hot-update",
     hotUpdate: {
-      // Last, so no plugin adds modules for the file back.
+      // Last, so a plugin that adds modules for the file (the stylesheet's, say) adds none.
       order: "post",
       handler({ type, file }) {
         if (type !== "update" && files.includes(path.resolve(file))) return [];

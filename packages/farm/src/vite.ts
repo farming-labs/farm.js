@@ -153,7 +153,10 @@ import {
 import { farmPathGuardCoversEndpoint, farmPathGuardCoversPage } from "./middleware/may-handle";
 import { resolveFarmAppPackages } from "./app-manifest-packages";
 import { collectFarmWebMCPTools } from "./app-manifest-webmcp";
-import { resolveDevGlobalStylesheetHref } from "./server/dev-styles";
+import {
+  getFarmAppGlobalStylesheetFile,
+  resolveDevGlobalStylesheetHref,
+} from "./server/dev-styles";
 import {
   FARM_LAYOUT_ELEMENT_CLIENT_SOURCE,
   FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE,
@@ -2235,6 +2238,9 @@ export function farmPlugin(
   let refreshRouteDiscovery: ((reason: string) => Promise<void>) | null = null;
   // Creates the docs runtime again when `file` is the docs config module or one it imports.
   let refreshFarmDocsConfig: ((file: string) => boolean) | null = null;
+  // Creates a docs adapter's runtime again. It keeps the docs config module and the app's
+  // stylesheets it was created with.
+  let recreateFarmDocsAdapterRuntime: (() => void) | null = null;
   // Finds the workflow modules again when `file` is in a workflow directory, or one imports it.
   let refreshFarmWorkflows:
     | ((file: string, event: "add" | "change" | "unlink") => Promise<void> | null)
@@ -2776,6 +2782,16 @@ export function farmPlugin(
             }
             server.ws.send({ type: "full-reload", path: "*" });
           }
+          // Each page links the app's globals.css only while it exists, and no module imports it:
+          // an open page gets a created one only by loading again.
+          if (
+            ev !== "change" &&
+            path.resolve(file) ===
+              getFarmAppGlobalStylesheetFile(farmConfig.root, farmConfig.srcDir || "src")
+          ) {
+            recreateFarmDocsAdapterRuntime?.();
+            server.ws.send({ type: "full-reload", path: "*" });
+          }
           const isRouteRefreshEvent =
             (ev !== "change" || isStaticMetadataImageFile(file)) &&
             (isAppRuntimeFile(file) ||
@@ -3103,7 +3119,16 @@ export function farmPlugin(
       let farmDocsAdapterHandler = farmDocsDevRuntime?.hasFarmDocsRuntimeAdapter(farmConfig.docs)
         ? createFarmDocsAdapterHandler()
         : undefined;
-      if (farmDocsAdapterHandler) await farmDocsAdapterHandler;
+      if (farmDocsAdapterHandler) {
+        await farmDocsAdapterHandler;
+        recreateFarmDocsAdapterRuntime = () => {
+          releaseDocsMCPServers();
+          farmDocsAdapterHandler = createFarmDocsAdapterHandler();
+          // A config saved mid-edit can fail to load. Nothing awaits the runtime until the next
+          // docs request, which reports the error; unobserved, the rejection would end the process.
+          farmDocsAdapterHandler.catch(() => {});
+        };
+      }
       const farmDocsConfigModule = farmDocsAdapterHandler
         ? getFarmDocsAdapterConfigModule(farmConfig.docs)
         : undefined;
@@ -3113,11 +3138,7 @@ export function farmPlugin(
           if (invalidateFarmDevDependents(server, file, new Set([configFile])).length === 0) {
             return false;
           }
-          releaseDocsMCPServers();
-          farmDocsAdapterHandler = createFarmDocsAdapterHandler();
-          // A config saved mid-edit can fail to load. Nothing awaits the runtime until the next
-          // docs request, which reports the error; unobserved, the rejection would end the process.
-          farmDocsAdapterHandler.catch(() => {});
+          recreateFarmDocsAdapterRuntime!();
           return true;
         };
       }
@@ -3131,10 +3152,10 @@ export function farmPlugin(
               fontAssets: toFarmDocsPublicFontAssets(farmDocsFontAssetList),
               resolveLayoutFonts: resolveDocsLayoutFonts,
               fontStylesheetHref: "/@farm/fonts.css",
-              globalStylesheetHref: resolveDevGlobalStylesheetHref(
-                farmConfig.root,
-                farmConfig.srcDir,
-              ),
+              // Read for each page: the app's globals.css can be created or deleted meanwhile.
+              get globalStylesheetHref() {
+                return resolveDevGlobalStylesheetHref(farmConfig.root, farmConfig.srcDir);
+              },
               isPathGuarded: isFarmDocsPathGuarded,
               basePath: farmConfig.basePath,
             })
