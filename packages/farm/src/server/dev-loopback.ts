@@ -57,7 +57,15 @@ async function listenOnOtherLoopback(server: ViteDevServer): Promise<void> {
   });
   if (!listening) return;
   loopback.on("error", (error) => logger.warn(`Dev loopback listener failed: ${String(error)}`));
-  httpServer.once("close", () => loopback.close());
+  // Stop accepting when the HTTP server stops, not when it emits `close` after its last
+  // connection ends. A restart stops the server, then waits for the responses in flight; a
+  // connection accepted meanwhile would reach a server that is about to cut it off.
+  const listener = httpServer as net.Server;
+  const close = listener.close.bind(listener);
+  listener.close = ((callback?: (error?: Error) => void) => {
+    loopback.close();
+    return close(callback);
+  }) as net.Server["close"];
 }
 
 function formatHost(address: string): string {

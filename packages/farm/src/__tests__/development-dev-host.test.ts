@@ -1,10 +1,11 @@
 // @vitest-environment node
 import fs from "node:fs/promises";
+import type { ServerResponse } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ViteDevServer } from "vite";
 import type { FarmUserConfig } from "../config";
 import { startDevServer } from "../server/create-server";
@@ -13,8 +14,11 @@ import { getAvailablePort } from "./dev-server-port";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const roots: string[] = [];
 const servers = new Set<ViteDevServer>();
+// Responses to `/hold`, which stay open until a test ends them.
+const held: ServerResponse[] = [];
 
 afterEach(async () => {
+  for (const response of held.splice(0)) response.end();
   for (const server of servers) await server.close();
   servers.clear();
   for (const root of roots.splice(0)) {
@@ -66,6 +70,7 @@ async function createProject(): Promise<FarmUserConfig> {
             handler(server) {
               servers.add(server);
               server.middlewares.use("/ping", (_req, res) => res.end("pong"));
+              server.middlewares.use("/hold", (_req, res) => held.push(res));
             },
           },
         },
@@ -131,6 +136,28 @@ describe("farm dev host", () => {
     expect(server.resolvedUrls?.network ?? []).toEqual([]);
     const lan = lanAddress();
     if (lan) await expect(ping(lan, port)).rejects.toThrow();
+  });
+
+  it("stops accepting on both loopback addresses once the server stops accepting", async () => {
+    const loopbacks = await bindableLoopbacks();
+    const port = await getAvailablePort();
+    const server = await startDevServer(await createProject(), port);
+    const httpServer = server.httpServer;
+    if (!httpServer) throw new Error("dev server has no HTTP server");
+
+    // A restart's drain stops accepting, then waits for the responses in flight. Until the last one
+    // ends, the server emits no `close`.
+    const inFlight = fetch(`http://${urlHost(boundAddress(server).address)}:${port}/hold`).then(
+      (response) => response.text(),
+    );
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    httpServer.close();
+
+    for (const address of loopbacks) {
+      await expect(ping(address, port)).rejects.toThrow();
+    }
+    held.splice(0)[0]?.end("released");
+    expect(await inFlight).toBe("released");
   });
 
   it("listens on every interface with host: true", async () => {
