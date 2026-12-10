@@ -18,7 +18,7 @@ import { loadFarmDevModule } from "../dev-module";
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Plugin, ViteDevServer } from "vite";
+import type { ModuleNode, Plugin, ViteDevServer } from "vite";
 import { isFarmI18nCatalogFile, resolveFarmI18nConfig } from "../i18n/config";
 import { createFarmLocaleCookie, getFarmLocaleVaryHeaders } from "../i18n/resolver";
 import type { FarmI18nRuntime } from "../i18n/runtime";
@@ -346,6 +346,132 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
     }
   };
 
+  // Applies an edit to a route file, or its creation or deletion. Vite runs `handleHotUpdate` for
+  // an edit only, so `configureServer` passes the watcher's other events here too.
+  const applyRouteFileChange = async (
+    server: ViteDevServer,
+    file: string,
+    modules: readonly ModuleNode[],
+  ): Promise<ModuleNode[] | undefined> => {
+    const normalizedFile = toPosixPath(file);
+    const fileName = normalizedFile.split("/").pop() || "";
+
+    // Handle root routes.ts updates
+    if (
+      fileName === "routes.ts" ||
+      fileName === "routes.tsx" ||
+      fileName === "routes.js" ||
+      isProgrammaticRoutesFileName(fileName)
+    ) {
+      log(`Root routes file updated: ${fileName}`);
+
+      for (const mod of modules) {
+        server.moduleGraph.invalidateModule(mod);
+      }
+
+      if (await recoverFailedDiscovery?.()) return [];
+
+      const previousState = snapshotRouteState();
+
+      try {
+        const fs = await import("fs");
+        if (!fs.existsSync(file)) {
+          removeEndpointsFromFile(file);
+          await createRouter();
+          log(`Root routes file removed: ${fileName}`);
+          return [];
+        }
+        const routesModule = await loadFarmDevModule(server, file);
+        removeEndpointsFromFile(file);
+
+        for (const [exportName, exportValue] of Object.entries(routesModule)) {
+          const endpoint = exportValue as any;
+
+          if (endpoint && endpoint.__path) {
+            const routePath = endpoint.__path;
+            const method = String(endpoint.__method || "GET").toUpperCase();
+
+            addEndpoint(routePath, file, method, endpoint);
+            log(`Root route reloaded: ${method} ${routePath}`);
+          }
+        }
+
+        const { getProgrammaticRouteManifest } = await import("../routes");
+        const manifest = getProgrammaticRouteManifest(routesModule);
+        if (manifest) {
+          for (const definition of manifest.routes) {
+            if (definition.kind !== "api") continue;
+
+            for (const [method, endpoint] of Object.entries(definition.methods)) {
+              if (endpoint) {
+                addEndpoint(definition.path, file, method, endpoint);
+                log(`Programmatic route reloaded: ${method} ${definition.path}`);
+              }
+            }
+          }
+        }
+
+        await createRouter();
+        log(`API router recreated`);
+      } catch (e: any) {
+        restoreRouteState(previousState);
+        if (e instanceof APIRouteConflictError || e instanceof AmbiguousRouteError) throw e;
+        log(`Root routes.ts HMR failed: ${e.message}`);
+      }
+
+      return [];
+    }
+
+    // Handle file-based route updates
+    if (
+      normalizedFile.includes("/api/") &&
+      isFarmAPIRouteFileName(fileName, hasPolyroutePlugin(server.config.plugins))
+    ) {
+      const shortPath = normalizedFile.split("/api/")[1] || normalizedFile;
+      log(`API route updated: ${shortPath}`);
+
+      for (const mod of modules) {
+        server.moduleGraph.invalidateModule(mod);
+      }
+
+      if (await recoverFailedDiscovery?.()) return [];
+
+      const previousState = snapshotRouteState();
+      try {
+        const path = await import("path");
+        const apiDir = path.join(server.config.root, apiDirFromRoot);
+        const relativePath = path.relative(apiDir, path.dirname(file));
+        const routePath = "/api/" + (relativePath === "." ? "" : relativePath.replace(/\\/g, "/"));
+        const fs = await import("fs");
+        if (!fs.existsSync(file)) {
+          removeEndpointsFromFile(file);
+          await createRouter();
+          log(`API route file removed: ${routePath}`);
+          return [];
+        }
+        const routeModule = await loadFarmDevModule(server, file);
+
+        removeEndpointsFromFile(file);
+        const availableMethods: string[] = [];
+        for (const method of API_ROUTE_METHODS) {
+          if (!routeModule[method]) continue;
+          availableMethods.push(method);
+          addEndpoint(routePath, file, method, routeModule[method]);
+        }
+
+        await createRouter();
+        log(`API route reloaded: ${availableMethods.join(", ")} ${routePath}`);
+        log(`API router recreated`);
+      } catch (e: any) {
+        restoreRouteState(previousState);
+        if (e instanceof APIRouteConflictError || e instanceof AmbiguousRouteError) throw e;
+        log(`API route HMR failed: ${e.message}`);
+      }
+
+      return [];
+    }
+  };
+
   return {
     name: "@farm.js/core:api",
     enforce: "pre",
@@ -527,6 +653,20 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
 
         return true;
       };
+
+      for (const event of ["add", "unlink"] as const) {
+        server.watcher?.on?.(event, (watchedFile: string) => {
+          // The path as Vite passes it to `handleHotUpdate`.
+          const file = toPosixPath(watchedFile);
+          const modules = [...(server.moduleGraph.getModulesByFile(file) ?? [])];
+          applyRouteFileChange(server, file, modules).catch((error: unknown) => {
+            console.error(
+              `[FARM] Could not apply the ${event} of ${file} to the API routes:`,
+              error,
+            );
+          });
+        });
+      }
 
       // Expose API router for other plugins
       (server as any).__farmApi__ = {
@@ -723,118 +863,8 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
       };
     },
 
-    async handleHotUpdate({ file, server, modules }) {
-      const normalizedFile = toPosixPath(file);
-      const fileName = normalizedFile.split("/").pop() || "";
-
-      // Handle root routes.ts updates
-      if (
-        fileName === "routes.ts" ||
-        fileName === "routes.tsx" ||
-        fileName === "routes.js" ||
-        isProgrammaticRoutesFileName(fileName)
-      ) {
-        log(`Root routes file updated: ${fileName}`);
-
-        for (const mod of modules) {
-          server.moduleGraph.invalidateModule(mod);
-        }
-
-        if (await recoverFailedDiscovery?.()) return [];
-
-        const previousState = snapshotRouteState();
-
-        try {
-          const routesModule = await loadFarmDevModule(server, file);
-          removeEndpointsFromFile(file);
-
-          for (const [exportName, exportValue] of Object.entries(routesModule)) {
-            const endpoint = exportValue as any;
-
-            if (endpoint && endpoint.__path) {
-              const routePath = endpoint.__path;
-              const method = String(endpoint.__method || "GET").toUpperCase();
-
-              addEndpoint(routePath, file, method, endpoint);
-              log(`Root route reloaded: ${method} ${routePath}`);
-            }
-          }
-
-          const { getProgrammaticRouteManifest } = await import("../routes");
-          const manifest = getProgrammaticRouteManifest(routesModule);
-          if (manifest) {
-            for (const definition of manifest.routes) {
-              if (definition.kind !== "api") continue;
-
-              for (const [method, endpoint] of Object.entries(definition.methods)) {
-                if (endpoint) {
-                  addEndpoint(definition.path, file, method, endpoint);
-                  log(`Programmatic route reloaded: ${method} ${definition.path}`);
-                }
-              }
-            }
-          }
-
-          await createRouter();
-          log(`API router recreated`);
-        } catch (e: any) {
-          restoreRouteState(previousState);
-          if (e instanceof APIRouteConflictError || e instanceof AmbiguousRouteError) throw e;
-          log(`Root routes.ts HMR failed: ${e.message}`);
-        }
-
-        return [];
-      }
-
-      // Handle file-based route updates
-      if (
-        normalizedFile.includes("/api/") &&
-        isFarmAPIRouteFileName(fileName, hasPolyroutePlugin(server.config.plugins))
-      ) {
-        const shortPath = normalizedFile.split("/api/")[1] || normalizedFile;
-        log(`API route updated: ${shortPath}`);
-
-        for (const mod of modules) {
-          server.moduleGraph.invalidateModule(mod);
-        }
-
-        if (await recoverFailedDiscovery?.()) return [];
-
-        const previousState = snapshotRouteState();
-        try {
-          const path = await import("path");
-          const apiDir = path.join(server.config.root, apiDirFromRoot);
-          const relativePath = path.relative(apiDir, path.dirname(file));
-          const routePath =
-            "/api/" + (relativePath === "." ? "" : relativePath.replace(/\\/g, "/"));
-          const fs = await import("fs");
-          if (!fs.existsSync(file)) {
-            removeEndpointsFromFile(file);
-            await createRouter();
-            log(`API route file removed: ${routePath}`);
-            return [];
-          }
-          const routeModule = await loadFarmDevModule(server, file);
-
-          removeEndpointsFromFile(file);
-          const availableMethods: string[] = [];
-          for (const method of API_ROUTE_METHODS) {
-            if (!routeModule[method]) continue;
-            availableMethods.push(method);
-            addEndpoint(routePath, file, method, routeModule[method]);
-          }
-
-          await createRouter();
-          log(`API route reloaded: ${availableMethods.join(", ")} ${routePath}`);
-          log(`API router recreated`);
-        } catch (e: any) {
-          restoreRouteState(previousState);
-          if (e instanceof APIRouteConflictError || e instanceof AmbiguousRouteError) throw e;
-          log(`API route HMR failed: ${e.message}`);
-        }
-
-        return [];
-      }
+    handleHotUpdate({ file, server, modules }) {
+      return applyRouteFileChange(server, file, modules);
     },
   };
 }

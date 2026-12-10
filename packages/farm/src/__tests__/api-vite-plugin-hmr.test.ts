@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -141,4 +141,65 @@ describe("standalone API route HMR", () => {
     expect(route?.endpoints.POST).toBe(harness.rootPostEndpoint);
     expect(harness.server.__farmApi__.getHandler()).not.toBeNull();
   });
+});
+
+describe("API route files created or deleted in a running Vite dev server", () => {
+  it("serves a created route file and stops serving a deleted one", async () => {
+    const { createServer } = await import("vite");
+    const { getAvailablePort } = await import("./dev-server-port");
+    // Vite resolves the root; a watcher reports paths under it.
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), "farm-api-watch-")));
+    tempDirs.add(root);
+    await mkdir(path.join(root, "src", "api"), { recursive: true });
+    const port = await getAvailablePort();
+    // Vite runs `handleHotUpdate` for an edit only; the test reports each file event itself.
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      appType: "custom",
+      server: { port, strictPort: true, watch: null, hmr: false },
+      plugins: [farmApiPlugin()],
+    });
+    try {
+      await server.listen();
+      await (server as any).__farmApi__.waitForDiscovery();
+      const request = async (pathname: string) => {
+        const response = await fetch(`http://localhost:${port}${pathname}`);
+        return `${response.status} ${await response.text()}`;
+      };
+      const routeDir = path.join(root, "src", "api", "created");
+      const routeFile = path.join(routeDir, "route.js");
+      const rootRoutesFile = path.join(root, "src", "routes.js");
+      expect(await request("/api/created")).toMatch(/^404/);
+
+      await mkdir(routeDir);
+      await writeFile(routeFile, `export const GET = () => new Response("one");\n`);
+      server.watcher.emit("add", routeFile);
+      await vi.waitFor(async () => expect(await request("/api/created")).toBe("200 one"));
+
+      await unlink(routeFile);
+      server.watcher.emit("unlink", routeFile);
+      await vi.waitFor(async () => expect(await request("/api/created")).toMatch(/^404/));
+
+      await writeFile(routeFile, `export const GET = () => new Response("two");\n`);
+      server.watcher.emit("add", routeFile);
+      await vi.waitFor(async () => expect(await request("/api/created")).toBe("200 two"));
+
+      const routes = () => (server as any).__farmApi__.getRoutes() as Map<string, unknown>;
+      await writeFile(
+        rootRoutesFile,
+        `export const root = { __path: "/api/root", __method: "GET", handler: () => new Response("root") };\n`,
+      );
+      server.watcher.emit("add", rootRoutesFile);
+      await vi.waitFor(() => expect(routes().has("/api/root")).toBe(true));
+
+      await unlink(rootRoutesFile);
+      server.watcher.emit("unlink", rootRoutesFile);
+      await vi.waitFor(() => expect(routes().has("/api/root")).toBe(false));
+      expect(routes().has("/api/created")).toBe(true);
+    } finally {
+      await server.close();
+    }
+  }, 60_000);
 });
