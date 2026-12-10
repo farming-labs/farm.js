@@ -43,6 +43,7 @@ import {
   isPolyrouteRouteFileName,
 } from "../api/route-files";
 import { farmDevDeletedEntriesPlugin } from "../dev-module";
+import { getFarmAppClientEntryFiles } from "../client-plugin-build";
 import {
   getFarmAppDirectories,
   getFarmConfigFileDependencies,
@@ -773,6 +774,9 @@ export async function startDevServer(
   // The instrumentation files the running server named: every path one can have, and the
   // modules the loaded one imports.
   let instrumentationFiles: readonly string[] = [];
+  // The RSC pipeline builds its browser entry from the config as its server starts, so a
+  // src/client.* created or deleted needs a new server. An edit is an ordinary module update.
+  let appClientEntryFiles: readonly string[] = [];
   // The files the last snapshot read. The running server reports an edit to any of them.
   let restartFiles: ReadonlySet<string> = new Set();
   // The config files' text, read before the running server's config was loaded from them.
@@ -816,6 +820,8 @@ export async function startDevServer(
     for (const file of [...files].sort()) {
       texts.set(file, await fs.promises.readFile(file, "utf8").catch(() => null));
     }
+    // Only whether each exists: not its text.
+    for (const file of appClientEntryFiles) texts.set(file, fs.existsSync(file) ? "exists" : null);
     restartFiles = new Set(texts.keys());
     return texts;
   };
@@ -836,6 +842,11 @@ export async function startDevServer(
       ? await resolveConfig(userConfig, mode)
       : await resolveInlineConfig(config, mode);
     noteLayers(resolvedConfig);
+    appClientEntryFiles =
+      resolveFarmServerComponentsMode(readFarmServerComponentsConfig(userConfig ?? config)) ===
+      "rsc"
+        ? getFarmAppClientEntryFiles(root, resolvedConfig.srcDir)
+        : [];
     for (const [file, text] of await snapshot()) if (!before.has(file)) before.set(file, text);
     // Imported before the running server closes, so one that does not load keeps that server.
     // Its `register()` runs in the new server, after the running one's shutdown.
