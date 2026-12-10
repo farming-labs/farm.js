@@ -289,6 +289,7 @@ import {
   recordFarmBuildOutputDir,
   recordFarmBuildPrerender,
 } from "../build/build-record";
+import { farmPackageImportsPlugin, resolveFarmOptimizedPackageImports } from "../package-imports";
 import { createReactProductionModePlugin } from "../build/production-node-env";
 import type { FarmPlatform } from "../platform";
 import {
@@ -3136,6 +3137,14 @@ async function buildClient(
             pluginManager,
           ),
           farmEnvironmentFunctionsPlugin(config),
+          // After Farm's own plugins, which read the imports as the app wrote them.
+          farmPackageImportsPlugin({
+            root,
+            packages: resolveFarmOptimizedPackageImports(
+              config.experimental?.optimizePackageImports,
+            ),
+            bundle: true,
+          }),
           farmBuildRecordPlugin(),
         ],
         mode: "production",
@@ -7782,6 +7791,11 @@ async function buildSSRInMemory(
           pluginManager,
         ),
         farmEnvironmentFunctionsPlugin({ ...config, sourceSnapshot }),
+        farmPackageImportsPlugin({
+          root,
+          packages: resolveFarmOptimizedPackageImports(config.experimental?.optimizePackageImports),
+          bundle: true,
+        }),
         ...(hasRuntimeConfigModule
           ? [
               farmStripPlatformConfigPlugin(

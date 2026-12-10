@@ -318,7 +318,8 @@ export interface FarmConfig {
      * Packages whose named imports Farm rewrites to the modules their entry re-exports, on top of
      * Farm's default list (lucide-react, date-fns, lodash-es, the icon sets, ...), so a page loads
      * the icons it renders instead of the package's whole barrel. `false` turns the rewrite off.
-     * Applies to the RSC pipeline (`serverComponents: { mode: "rsc" }`) only.
+     * Applies to production builds, and to `farm dev` on the RSC pipeline
+     * (`serverComponents: { mode: "rsc" }`).
      *
      * @default []
      */
