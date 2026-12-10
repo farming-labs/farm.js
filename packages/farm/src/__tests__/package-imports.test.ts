@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createServer, type ViteDevServer } from "vite";
+import { build as viteBuild, createServer, type InlineConfig, type ViteDevServer } from "vite";
 import {
   FARM_OPTIMIZED_PACKAGE_IMPORTS,
   farmPackageImportsPlugin,
@@ -181,6 +181,17 @@ describe("rewriteFarmPackageImports", () => {
     );
   });
 
+  it("keeps every later line in place when it rewrites an import that spans lines", () => {
+    const root = tempRoot();
+    iconPackage(root);
+    const code = 'import {\n  Zap,\n  Sun,\n} from "icons";\nexport const a = [Zap, Sun];\n';
+    const out = rewriteFarmPackageImports(code, new Set(["icons"]), (name) =>
+      readFarmPackageBarrel(root, name),
+    )!;
+    expect(out.split("\n")).toHaveLength(code.split("\n").length);
+    expect(out.split("\n")[4]).toBe("export const a = [Zap, Sun];");
+  });
+
   it("returns null when nothing changes", () => {
     const root = tempRoot();
     iconPackage(root);
@@ -213,6 +224,97 @@ describe("resolveFarmOptimizedPackageImports", () => {
     const names = (config.plugins as Array<{ name?: string }>).flat(Infinity).map((p) => p?.name);
     expect(names).toContain("farm:server-only-entries");
     expect(names).not.toContain("farm:package-imports");
+  });
+});
+
+describe("farmPackageImportsPlugin in a production build", () => {
+  /** Builds src/entry.js for the browser and returns the modules it loaded and its code. */
+  async function bundle(root: string, config: InlineConfig = {}) {
+    let modules: string[] = [];
+    const output = (await viteBuild({
+      root,
+      logLevel: "silent",
+      configFile: false,
+      ...config,
+      build: {
+        write: false,
+        minify: false,
+        rollupOptions: {
+          input: path.join(root, "src/entry.js"),
+          // An app build drops the entry's exports, and with them the code this test reads.
+          preserveEntrySignatures: "strict",
+          ...config.build?.rollupOptions,
+        },
+      },
+      plugins: [
+        farmPackageImportsPlugin({ root, packages: new Set(["icons"]), bundle: true }),
+        {
+          name: "record-modules",
+          buildEnd() {
+            modules = [...this.getModuleIds()].map((id) => id.split(path.sep).join("/"));
+          },
+        },
+      ],
+    })) as { output: Array<{ type: string; code?: string }> };
+    const code = output.output.map((chunk) => chunk.code ?? "").join("\n");
+    return { modules, code };
+  }
+
+  it("loads only the icons that app modules and other packages import", async () => {
+    const root = tempRoot();
+    const dir = iconPackage(root).split(path.sep).join("/");
+    write(root, {
+      "package.json": '{"name":"app","type":"module"}',
+      "node_modules/ui/package.json": '{"name":"ui","type":"module","exports":"./index.mjs"}',
+      "node_modules/ui/index.mjs": 'import { Sun } from "icons";\nexport const sun = Sun;\n',
+      "src/entry.js":
+        'import { Zap } from "icons";\nimport { sun } from "ui";\nexport default [Zap, sun];\n',
+    });
+    const { modules, code } = await bundle(root);
+    expect(modules.filter((id) => id.startsWith(`${dir}/`)).sort()).toEqual([
+      `${dir}/dist/icons/sun.mjs`,
+      `${dir}/dist/icons/zap.mjs`,
+    ]);
+    expect(code).toContain('"zap"');
+    expect(code).toContain('"sun"');
+  });
+
+  it("follows a package's own copy of the icons from the module that imports it", async () => {
+    const root = tempRoot();
+    iconPackage(root);
+    const nested = iconPackage(path.join(root, "node_modules/ui")).split(path.sep).join("/");
+    write(root, {
+      "package.json": '{"name":"app","type":"module"}',
+      "node_modules/ui/package.json": '{"name":"ui","type":"module","exports":"./index.mjs"}',
+      "node_modules/ui/index.mjs": 'import { Sun } from "icons";\nexport const sun = Sun;\n',
+      "node_modules/ui/node_modules/icons/dist/icons/sun.mjs": "export default 'nested-sun';\n",
+      "src/entry.js": 'import { sun } from "ui";\nexport default sun;\n',
+    });
+    const { modules, code } = await bundle(root);
+    expect(modules.filter((id) => id.startsWith(`${nested}/`))).toEqual([
+      `${nested}/dist/icons/sun.mjs`,
+    ]);
+    expect(code).toContain('"nested-sun"');
+  });
+
+  it("keeps an import the bundler resolves to something else: an alias or an external", async () => {
+    const root = tempRoot();
+    const dir = iconPackage(root).split(path.sep).join("/");
+    write(root, {
+      "package.json": '{"name":"app","type":"module"}',
+      "src/entry.js": 'import { Zap } from "icons";\nexport default Zap;\n',
+      "src/aliased-icons.js": "export const Zap = 'aliased-zap';\n",
+    });
+
+    const aliased = await bundle(root, {
+      resolve: { alias: { icons: path.join(root, "src/aliased-icons.js") } },
+    });
+    expect(aliased.modules.some((id) => id.startsWith(`${dir}/`))).toBe(false);
+    expect(aliased.code).toContain('"aliased-zap"');
+
+    const external = await bundle(root, { build: { rollupOptions: { external: ["icons"] } } });
+    expect(external.modules.some((id) => id.startsWith(`${dir}/`))).toBe(false);
+    expect(external.code).toMatch(/from "icons"/);
   });
 });
 

@@ -13,6 +13,10 @@
  * whose entry resolves through a condition that differs between environments (`browser`,
  * `react-server`, `node`, ...) is left alone, because the deep file could then differ from the
  * module Vite would have loaded.
+ *
+ * Farm's own production build (`bundle`) rewrites every module it bundles the same way, in the
+ * browser build and inside other packages too, since a UI package that imports an icon set (as
+ * the docs theme imports lucide-react) otherwise adds the whole barrel to both builds.
  */
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
@@ -263,9 +267,9 @@ export function readFarmBarrel(
   return { map, pure, directive };
 }
 
-/** The installed package's directory, as the app resolves it: the nearest node_modules above root. */
-function findPackageDir(root: string, packageName: string): string | undefined {
-  for (let dir = path.resolve(root); ; dir = path.dirname(dir)) {
+/** The installed package's directory, as code in `from` resolves it: the nearest node_modules above. */
+function findPackageDir(from: string, packageName: string): string | undefined {
+  for (let dir = path.resolve(from); ; dir = path.dirname(dir)) {
     const candidate = path.join(dir, "node_modules", packageName);
     if (existsSync(path.join(candidate, "package.json"))) return realpathSync(candidate);
     if (path.dirname(dir) === dir) return undefined;
@@ -275,7 +279,10 @@ function findPackageDir(root: string, packageName: string): string | undefined {
 /** The barrel of an installed package, or null when its imports should stay as written. */
 export function readFarmPackageBarrel(root: string, packageName: string): FarmPackageBarrel | null {
   const dir = findPackageDir(root, packageName);
-  if (!dir) return null;
+  return dir ? (readFarmPackageBarrelAt(dir)?.map ?? null) : null;
+}
+
+function readFarmPackageBarrelAt(dir: string): { entry: string; map: FarmPackageBarrel } | null {
   let manifest: {
     type?: unknown;
     module?: unknown;
@@ -294,7 +301,7 @@ export function readFarmPackageBarrel(root: string, packageName: string): FarmPa
   // An import of a deep module would leave the barrel's client or server boundary behind.
   if (map.size === 0 || directive) return null;
   if (!pure && manifest.sideEffects !== false) return null;
-  return map;
+  return { entry, map };
 }
 
 const NAMED_IMPORT_RE = /\bimport\s*\{([^}]*)\}\s*from\s*(["'])([^"']+)\2\s*;?/g;
@@ -333,12 +340,16 @@ export function rewriteFarmPackageImports(
       }
       if (deep.length === 0) return statement;
       changed = true;
-      return [
-        ...deep,
-        ...(kept.length
-          ? [`import { ${kept.join(", ")} } from ${JSON.stringify(specifier)};`]
-          : []),
-      ].join(" ");
+      return (
+        [
+          ...deep,
+          ...(kept.length
+            ? [`import { ${kept.join(", ")} } from ${JSON.stringify(specifier)};`]
+            : []),
+        ].join(" ") +
+        // The rewrite keeps every later line where it was, so the module's source map still holds.
+        "\n".repeat(statement.split("\n").length - 1)
+      );
     },
   );
   return changed ? out : null;
@@ -357,11 +368,21 @@ export function resolveFarmOptimizedPackageImports(
 
 const SOURCE_RE = /\.(?:[cm]?[jt]sx?)$/;
 
-/** The Vite plugin: app modules import the deep modules of optimized packages. */
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The Vite plugin: modules import the deep modules of optimized packages. */
 export function farmPackageImportsPlugin(options: {
   root: string;
   packages: ReadonlySet<string>;
+  /**
+   * A production build bundles every module, so rewrite them all: the browser's and those of
+   * other packages too. Each package is found from the module that imports it, and an import is
+   * rewritten only when the bundler resolves it to that package's barrel, so an alias, an
+   * external, or a condition that picks another entry keeps the import as written.
+   */
+  bundle?: boolean;
 }): Plugin {
+  const { packages, bundle = false } = options;
   const barrels = new Map<string, FarmPackageBarrel | null>();
   const barrel = (packageName: string) => {
     let entry = barrels.get(packageName);
@@ -371,27 +392,53 @@ export function farmPackageImportsPlugin(options: {
     }
     return entry;
   };
+  const packageDirs = new Map<string, string | undefined>();
+  const barrelsAt = new Map<string, ReturnType<typeof readFarmPackageBarrelAt>>();
+  // Matched by the bundler, so a module that imports none of the packages never reaches the hook.
+  const mentionsPackage = new RegExp(`["'](?:${[...packages].map(escapeRegExp).join("|")})["']`);
   return {
     name: "farm:package-imports",
-    transform(code, id) {
-      if (options.packages.size === 0) return;
-      // The browser gets these packages pre-bundled and tree-shaken already; a deep import there
-      // would bypass the optimizer and load the package's own dependencies unbundled. The cost
-      // the rewrite removes is in the server environments, where Vite evaluates the barrel.
-      if (this.environment?.name === "client") return;
-      const file = id.split("?")[0];
-      if (file.includes("/node_modules/") || !SOURCE_RE.test(file)) return;
-      if (!code.includes("import")) return;
-      let mentions = false;
-      for (const name of options.packages) {
-        if (code.includes(name)) {
-          mentions = true;
-          break;
+    transform: {
+      filter: { code: mentionsPackage },
+      async handler(code, id) {
+        if (packages.size === 0) return;
+        const file = id.split("?")[0];
+        if (!SOURCE_RE.test(file)) return;
+        if (!bundle) {
+          // The browser gets these packages pre-bundled and tree-shaken already; a deep import
+          // there would bypass the optimizer and load the package's own dependencies unbundled.
+          // The cost the rewrite removes is in the server environments, where Vite evaluates the
+          // barrel.
+          if (this.environment?.name === "client" || file.includes("/node_modules/")) return;
+          const rewritten = rewriteFarmPackageImports(code, packages, barrel);
+          return rewritten === null ? undefined : { code: rewritten, map: null };
         }
-      }
-      if (!mentions) return;
-      const rewritten = rewriteFarmPackageImports(code, options.packages, barrel);
-      return rewritten === null ? undefined : { code: rewritten, map: null };
+        const found = new Map<string, FarmPackageBarrel | null>();
+        for (const match of code.matchAll(NAMED_IMPORT_RE)) {
+          const specifier = match[3];
+          if (!packages.has(specifier) || found.has(specifier)) continue;
+          found.set(specifier, null);
+          const dirKey = `${path.dirname(file)}\0${specifier}`;
+          if (!packageDirs.has(dirKey)) {
+            packageDirs.set(dirKey, findPackageDir(path.dirname(file), specifier));
+          }
+          const dir = packageDirs.get(dirKey);
+          if (!dir) continue;
+          if (!barrelsAt.has(dir)) barrelsAt.set(dir, readFarmPackageBarrelAt(dir));
+          const at = barrelsAt.get(dir);
+          if (!at) continue;
+          const resolved = await this.resolve(specifier, id);
+          if (!resolved || resolved.external) continue;
+          if (toImportPath(resolved.id.split("?")[0]) !== toImportPath(at.entry)) continue;
+          found.set(specifier, at.map);
+        }
+        const rewritten = rewriteFarmPackageImports(
+          code,
+          packages,
+          (name) => found.get(name) ?? null,
+        );
+        return rewritten === null ? undefined : { code: rewritten, map: null };
+      },
     },
   };
 }
