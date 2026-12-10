@@ -109,7 +109,9 @@ process.on("message", async (message) => {
   if (message === "close") {
     await server.close();
     process.send("farm:test:closed");
-    process.disconnect();
+    // Messages sent after the close still arrive, as a load or a request may wait for one, but
+    // the channel no longer holds the process.
+    process.channel.unref();
     // Names what still holds the process if it outlives the close.
     setTimeout(() => console.log("farm:test:alive", process.getActiveResourcesInfo()), 5_000).unref();
   }
@@ -686,7 +688,10 @@ export default { images: { provider: "none" }, theme: { default: "light" } };
     );
     dev.send("edited");
     await loading();
+    const closed = dev.received("farm:test:closed");
     dev.send("close");
+    // The load finishes after the close has.
+    await closed();
     dev.send("release");
 
     await Promise.race([dev.exited, dev.printed("Restarting the dev server")]);
