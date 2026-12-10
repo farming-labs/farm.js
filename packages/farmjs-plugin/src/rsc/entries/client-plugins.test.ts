@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { isFarmBlockedNavigationURL } from "@farm.js/core/internal/client-runtime";
 import { generateClientEntry } from "./client.js";
 import type { EntryContext, FarmRscClientPlugins } from "../types.js";
 
@@ -373,6 +374,7 @@ describe("the RSC browser entry and client plugins", () => {
         history,
         refetch,
         runFarmNavigationDelegates: async () => false,
+        isFarmBlockedNavigationURL,
         URL,
       },
     )("return navigate;") as (href: string, action: "push" | "replace") => Promise<void>;

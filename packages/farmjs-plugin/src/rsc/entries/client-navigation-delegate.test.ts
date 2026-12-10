@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { isFarmBlockedNavigationURL } from "@farm.js/core/internal/client-runtime";
 import { generateClientEntry } from "./client.js";
 import { generateMobileShellNavigation } from "../mobile-client.js";
 import type { EntryContext } from "../types.js";
@@ -62,7 +63,15 @@ function createNavigate(options: { delegate: (context: any) => boolean | Promise
     generateClientEntry(context),
     "async function navigate(href, action) {",
     "farmNavigateRef.current = navigate;",
-    { lastHistoryHref: location.href, location, history, refetch, runFarmNavigationDelegates, URL },
+    {
+      lastHistoryHref: location.href,
+      location,
+      history,
+      refetch,
+      runFarmNavigationDelegates,
+      isFarmBlockedNavigationURL,
+      URL,
+    },
   )("return navigate;") as (href: string, action: "push" | "replace") => Promise<void>;
   return { navigate, location, history, refetch, runFarmNavigationDelegates };
 }
@@ -182,6 +191,30 @@ describe("the RSC router offers in-app navigations to navigation delegates", () 
     await callback!("action-id", []);
     expect(farmNavigateRef.current).toHaveBeenCalledWith("/notes/9", "push");
     expect(history.pushState).not.toHaveBeenCalled();
+  });
+});
+
+describe("the RSC router and URLs the browser would run as script", () => {
+  // A redirect() streamed into a client navigation, a server action's redirect and router.push()
+  // all navigate here, so redirect(searchParams.get("next")) must not run a javascript: URL.
+  it("navigates to none, as Farm.js's other routers refuse them", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const run = createNavigate({ delegate: () => false });
+    await run.navigate("javascript:alert(document.domain)", "replace");
+    await run.navigate(" JavaScript:alert(1)", "push");
+    await run.navigate("data:text/html,<script>alert(1)</script>", "push");
+    expect(run.location.assign).not.toHaveBeenCalled();
+    expect(run.history.pushState).not.toHaveBeenCalled();
+    expect(run.history.replaceState).not.toHaveBeenCalled();
+    expect(run.runFarmNavigationDelegates).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(
+      "[Farm.js] Blocked navigation to a javascript: URL as a security precaution.",
+    );
+    error.mockRestore();
+
+    // Another origin still loads as a document.
+    await run.navigate("https://other.test/next", "push");
+    expect(run.location.assign).toHaveBeenCalledWith("https://other.test/next");
   });
 });
 
