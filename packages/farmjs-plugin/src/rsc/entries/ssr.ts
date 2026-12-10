@@ -180,7 +180,12 @@ ${
       formState: options.formState,
       onShellReady() { pipe(passThrough); resolve(); },
       onShellError: reject,
-      onError(error) { console.error('[RSC] SSR render error:', error); },
+      onError(error) {
+        // React aborts the render when the client disconnects and the response
+        // destroys this stream. That abort is not a render error.
+        if (passThrough.destroyed) return;
+        console.error('[RSC] SSR render error:', error);
+      },
     });
   });
 `
