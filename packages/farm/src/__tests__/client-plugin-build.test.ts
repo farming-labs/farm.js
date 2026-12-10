@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   generateFarmClientPluginEntryCode,
+  isFarmAppClientEntryFile,
   resolveFarmAppClientEntry,
   resolveFarmClientPlugins,
 } from "../client-plugin-build";
@@ -30,6 +31,18 @@ describe("client plugin build boundary", () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("recognizes the application client entry by its path, before the file exists", () => {
+    const root = path.resolve("project");
+    const source = (...parts: string[]) => path.join(root, "source", ...parts);
+    for (const extension of ["ts", "tsx", "js", "jsx", "mts", "mjs"]) {
+      expect(isFarmAppClientEntryFile(source(`client.${extension}`), root, "source")).toBe(true);
+    }
+    expect(isFarmAppClientEntryFile(source("lib", "client.ts"), root, "source")).toBe(false);
+    expect(isFarmAppClientEntryFile(source("client.d.ts"), root, "source")).toBe(false);
+    expect(isFarmAppClientEntryFile(source("client.css"), root, "source")).toBe(false);
+    expect(isFarmAppClientEntryFile(path.join(root, "client.ts"), root, "source")).toBe(false);
   });
 
   it("resolves lifecycle hooks directly from definePlugin", () => {

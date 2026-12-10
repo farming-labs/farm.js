@@ -54,6 +54,20 @@ export function resolveFarmAppClientEntry(
   return undefined;
 }
 
+/** Whether a file is the optional application-owned browser lifecycle entry, `src/client.*`. */
+export function isFarmAppClientEntryFile(
+  file: string,
+  root = process.cwd(),
+  srcDir = "src",
+): boolean {
+  const extension = /^client\.([^.]+)$/.exec(path.basename(file))?.[1];
+  return (
+    extension !== undefined &&
+    (APP_CLIENT_EXTENSIONS as readonly string[]).includes(extension) &&
+    path.resolve(path.dirname(file)) === path.resolve(root, srcDir)
+  );
+}
+
 export function resolveFarmClientPlugins(
   plugins: readonly FarmPlugin[] | undefined,
   _root?: string,
