@@ -25,6 +25,13 @@ function debug(...args) {
   ${debugLog}
 }
 
+// notFound() and redirect() reach SSR as errors carrying their digest, as the browser entry reads
+// them. The request handler answers them with a 404 or a redirect: they are not render errors.
+function isFarmNavigationError(error) {
+  const digest = error && typeof error.digest === 'string' ? error.digest : '';
+  return digest === 'FARM_NOT_FOUND' || digest.startsWith('FARM_REDIRECT;');
+}
+
 const DEV_GLOBAL_CSS_HREF = ${JSON.stringify(globalsCssPath)};
 const CLIENT_CSS_HREF = "__FARM_CLIENT_CSS_HREF__";
 const PLACEHOLDER_CSS_HREF = "__FARM_CLIENT_CSS_HREF__";
@@ -166,7 +173,10 @@ ${
   const htmlStream = await renderToReadableStream(React.createElement(Root), {
     ...(bootstrap && { bootstrapScriptContent: bootstrap }),
     formState: options.formState,
-    onError(error) { console.error('[RSC] SSR render error:', error); },
+    onError(error) {
+      if (isFarmNavigationError(error)) return;
+      console.error('[RSC] SSR render error:', error);
+    },
   });
 `
     : `  // Use renderToPipeableStream so Suspense streams: fallback (loading.tsx) first, then resolved content.
@@ -183,7 +193,7 @@ ${
       onError(error) {
         // React aborts the render when the client disconnects and the response
         // destroys this stream. That abort is not a render error.
-        if (passThrough.destroyed) return;
+        if (passThrough.destroyed || isFarmNavigationError(error)) return;
         console.error('[RSC] SSR render error:', error);
       },
     });
