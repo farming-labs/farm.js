@@ -312,9 +312,9 @@ function debug(...args) {
 ${clientPluginRuntime}
 // A server component that fails while a client navigation renders it: a redirect() becomes a
 // client navigation to its target, and anything else loads the URL as a document, so the server
-// answers with its status and error.tsx. In the first render, a notFound() comes from a Suspense
-// boundary that streamed after the page's 200 shell: the not-found page loads in its place. Other
-// errors in the first render are left to React.
+// answers with its status and error.tsx. In the first render, a notFound() or a redirect() comes
+// from a Suspense boundary that streamed after the page's 200 shell: the not-found page loads in
+// its place, or the redirect replaces the page. Other errors in the first render are left to React.
 class FarmNavigationErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -327,19 +327,19 @@ class FarmNavigationErrorBoundary extends React.Component {
     return { error };
   }
   componentDidCatch(error) {
-    if (!this.props.navigated) {
-      if (isFarmNotFoundError(error)) farmLateNotFoundRef.current?.();
-      return;
-    }
     const digest = error && typeof error.digest === 'string' ? error.digest : '';
     if (digest.startsWith('FARM_REDIRECT;')) {
       farmNavigateRef.current?.(${i18n ? "farmLocalizeRedirect(digest.split(';').slice(2).join(';'))" : "digest.split(';').slice(2).join(';')"}, 'replace');
       return;
     }
+    if (!this.props.navigated) {
+      if (isFarmNotFoundError(error)) farmLateNotFoundRef.current?.();
+      return;
+    }
     location.reload();
   }
   render() {
-    if (this.state.error && !this.props.navigated && !isFarmNotFoundError(this.state.error)) {
+    if (this.state.error && !this.props.navigated && !isFarmLateNavigationError(this.state.error)) {
       throw this.state.error;
     }
     return this.state.error ? null : this.props.children;
@@ -348,6 +348,12 @@ class FarmNavigationErrorBoundary extends React.Component {
 const farmLateNotFoundRef = { current: null };
 function isFarmNotFoundError(error) {
   return Boolean(error) && error.digest === 'FARM_NOT_FOUND';
+}
+function isFarmLateNavigationError(error) {
+  return (
+    isFarmNotFoundError(error) ||
+    (Boolean(error) && typeof error.digest === 'string' && error.digest.startsWith('FARM_REDIRECT;'))
+  );
 }
 
 async function main() {
@@ -507,7 +513,9 @@ ${withPlugins(`
     // A javascript: URL would run as script: redirect(searchParams.get('next')) must not do that.
     if (isFarmBlockedNavigationURL(url)) return;
     if (url.origin !== location.origin${i18n ? " || farmIsLocaleChange(url)" : ""}) {
-      location.assign(url.href);
+      // A redirect replaces the page that called it, so Back skips that page.
+      if (action === 'replace') location.replace(url.href);
+      else location.assign(url.href);
       return;
     }
     const from = location.pathname + location.search;
