@@ -1961,6 +1961,7 @@ import {
   createFarmDeploymentRequestHeaders,
   isFarmDeploymentMismatchResponse,
 } from '@farm.js/core/deployment';
+import { isFarmBlockedNavigationURL } from '@farm.js/core/internal/client-runtime';
 ${serverFnTransportErrorClientRuntime}
 const farmDeploymentId = ${JSON.stringify(entryContext.deploymentId)};
 setServerCallback(async (id, args) => {
@@ -1991,7 +1992,8 @@ setServerCallback(async (id, args) => {
   // This entry hydrates a single page and has no client router, so a redirect
   // from the action becomes a full document navigation.
   if (p?.returnValue?.redirect?.url) {
-    location.assign(p.returnValue.redirect.url);
+    const target = new URL(p.returnValue.redirect.url, location.href);
+    if (!isFarmBlockedNavigationURL(target)) location.assign(target.href);
     return;
   }
   throw createFarmServerFnTransportError(p?.returnValue?.data);

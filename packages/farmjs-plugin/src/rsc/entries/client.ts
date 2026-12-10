@@ -86,6 +86,7 @@ import {
 import {
   createFarmMetadataHeadReconciler,
   createFarmRouteAnnouncer,
+  isFarmBlockedNavigationURL,
   runFarmNavigationDelegates,
 } from '@farm.js/core/internal/client-runtime';
 `;
@@ -503,6 +504,8 @@ ${withPlugins(`
   // Back/forward, refreshes and same-page moves are not offered; other origins load as documents.
   async function navigate(href, action) {
     const url = new URL(href, location.href);
+    // A javascript: URL would run as script: redirect(searchParams.get('next')) must not do that.
+    if (isFarmBlockedNavigationURL(url)) return;
     if (url.origin !== location.origin${i18n ? " || farmIsLocaleChange(url)" : ""}) {
       location.assign(url.href);
       return;
