@@ -57,7 +57,7 @@ import {
   type RenderLifecyclePayload,
 } from "./plugin";
 import { hasFarmServerRuntimePlugins } from "./plugin-server-runtime";
-import { generateFarmClientPluginEntryCode } from "./client-plugin-build";
+import { generateFarmClientPluginEntryCode, isFarmAppClientEntryFile } from "./client-plugin-build";
 import {
   generateClientCachePersistenceCode,
   resolveFarmClientCacheAdapterEntry,
@@ -2763,6 +2763,17 @@ export function farmPlugin(
               .reload()
               .then(() => server.ws.send({ type: "full-reload", path: "*" }))
               .catch((error) => logger.warn(`i18n catalog reload failed: ${error.message}`));
+          }
+          // The client entry imports src/client.* only if the file exists when the entry loads.
+          if (
+            ev !== "change" &&
+            isFarmAppClientEntryFile(file, farmConfig.root, farmConfig.srcDir || "src")
+          ) {
+            for (const clientId of ["/@farm/client", "/@farm/client.js"]) {
+              const clientModule = server.moduleGraph.getModuleById(clientId);
+              if (clientModule) server.moduleGraph.invalidateModule(clientModule);
+            }
+            server.ws.send({ type: "full-reload", path: "*" });
           }
           const isRouteRefreshEvent =
             (ev !== "change" || isStaticMetadataImageFile(file)) &&
