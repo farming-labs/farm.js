@@ -36,9 +36,19 @@ import {
   mergeFarmViteConfig,
 } from "./vite-config";
 import { FARM_VERSION } from "../version";
-import { hasPolyroutePlugin, isPolyrouteRouteFileName } from "../api/route-files";
+import {
+  hasPolyroutePlugin,
+  isFarmAPIRouteFileName,
+  isPolyrouteRouteDeclarationFileName,
+  isPolyrouteRouteFileName,
+} from "../api/route-files";
 import { farmDevDeletedEntriesPlugin } from "../dev-module";
-import { getFarmAppDirectories, getFarmConfigFileDependencies } from "../layers";
+import {
+  getFarmAppDirectories,
+  getFarmConfigFileDependencies,
+  getFarmSourceRoots,
+} from "../layers";
+import { isProgrammaticRoutesFileName } from "../routes-shared";
 import { createCliColors } from "../cli-colors";
 import { resolveFarmImageProviderForRuntime } from "../image-runtime";
 import type { FarmInstrumentationLifecycle, FarmInstrumentationModule } from "../instrumentation";
@@ -343,6 +353,14 @@ export async function createServer(
           port: options.port,
           host: options.host,
         });
+        writeFarmRscTypeArtifacts(
+          rscServer,
+          options.preloadedConfig
+            ? Promise.resolve(options.preloadedConfig.resolvedConfig)
+            : userConfig
+              ? resolveConfig(userConfig, mode)
+              : resolveInlineConfig(config, mode),
+        );
         if (options.onConfigChange) {
           reportFarmConfigEdits(
             rscServer,
@@ -1204,6 +1222,81 @@ function reportFarmRestartFileEdits(
       onConfigChange(path.relative(root, resolved).split(path.sep).join("/"));
     });
   }
+}
+
+/**
+ * Writes the app's route and API types (`farm.d.ts`, `lib/api.generated.ts`) as the server starts,
+ * and again when a file is added to or removed from an app directory, or an API or programmatic
+ * routes file changes. Farm's Vite plugin does this for other apps; the RSC pipeline that serves
+ * an app with `serverComponents` has none. A failure is reported and the server keeps running.
+ */
+function writeFarmRscTypeArtifacts(
+  server: ViteDevServer,
+  config: Promise<ResolvedFarmConfig>,
+): void {
+  const polyroute = hasPolyroutePlugin(server.config.plugins);
+  // One write at a time, so an earlier one never finishes last.
+  let writing = Promise.resolve();
+  const write = () => {
+    writing = writing.then(async () => {
+      try {
+        const farmConfig = await config;
+        const { generateFarmTypeArtifacts } = await import("../type-artifacts");
+        const docsRoutes = farmConfig.docs?.enabled
+          ? (await import("../docs")).getFarmDocsRouteTypeEntries(farmConfig.docs)
+          : [];
+        await generateFarmTypeArtifacts({
+          root: farmConfig.root,
+          srcDir: farmConfig.srcDir,
+          layers: farmConfig.layers,
+          storage: farmConfig.storage,
+          plugins: farmConfig.plugins,
+          extraRoutes: [
+            ...(farmConfig.openapi?.enabled && farmConfig.openapi.route
+              ? [farmConfig.openapi.route]
+              : []),
+            ...docsRoutes,
+          ],
+          suppressLintOnLink: farmConfig.suppressLintOnLink,
+          componentExtensions: farmConfig.renderer.componentExtensions,
+          renderer: farmConfig.renderer,
+          i18nConfig: farmConfig.i18n,
+          polyroute,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logger.warn(`Route type generation failed (farm.d.ts may be stale): ${message}`);
+      }
+    });
+  };
+  write();
+
+  void config.then(
+    (farmConfig) => {
+      const srcDirs = getFarmSourceRoots(farmConfig).map((source) =>
+        path.resolve(source.root, source.srcDir),
+      );
+      const appDirs = getFarmAppDirectories(farmConfig).map((dir) => path.resolve(dir));
+      let scheduled: ReturnType<typeof setTimeout> | undefined;
+      for (const event of ["add", "change", "unlink"] as const) {
+        server.watcher.on(event, (file: string) => {
+          const resolved = path.resolve(file);
+          const name = path.basename(resolved);
+          const within = (dir: string) => resolved.startsWith(dir + path.sep);
+          const routesFile = srcDirs.some(within) && isProgrammaticRoutesFileName(name);
+          const apiFile =
+            appDirs.some((dir) => within(path.join(dir, "api"))) &&
+            (isFarmAPIRouteFileName(name, polyroute) ||
+              (polyroute && isPolyrouteRouteDeclarationFileName(name)));
+          if (!routesFile && !apiFile && (event === "change" || !appDirs.some(within))) return;
+          clearTimeout(scheduled);
+          scheduled = setTimeout(write, 100);
+        });
+      }
+    },
+    // The first write reports the failure.
+    () => {},
+  );
 }
 
 /** Vite watches the app root; a restart file outside it needs a watch of its own. */
