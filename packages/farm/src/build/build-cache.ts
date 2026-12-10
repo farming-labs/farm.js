@@ -267,9 +267,10 @@ function readFarmBuildCacheMode(): FarmBuildCacheMode {
 /**
  * Whether `farm build` may reuse the previous build. A hit skips the entire build, so the cache
  * stamps what the build read: the app's files outside `node_modules` and its output directories,
- * every module its bundles loaded (workspace packages and files in `node_modules` included), the
- * folders its `import.meta.glob` calls list, the files `farm.config` imports, `tsconfig` `extends` chains, the whole resolved config, the
- * environment, and the lockfiles. It does not see a native package the server output copies
+ * every module its bundles loaded (workspace packages and files in `node_modules` included) and
+ * every file Vite read for one, such as a stylesheet's `@import`s, the folders its
+ * `import.meta.glob` calls list, the files `farm.config` imports, `tsconfig` `extends` chains, the
+ * whole resolved config, the environment, and the lockfiles. It does not see a native package the server output copies
  * from `node_modules`, or a file outside the app that the build reads without importing it.
  */
 export function isFarmBuildCacheEnabled(): boolean {

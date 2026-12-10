@@ -350,7 +350,7 @@ When nothing the last build read has changed and its output is still in place, `
 The build records what it read in `.farm/cache/build-manifest.json`:
 
 - the app's files outside `node_modules` and output directories
-- every module its bundles loaded, including workspace packages and files in `node_modules`
+- every module its bundles loaded, including workspace packages and files in `node_modules`, and every file Vite read for one, such as a stylesheet's `@import`s
 - every folder an `import.meta.glob` lists, so a file added under one, even in a new subfolder, rebuilds
 - `farm.config` and the files it imports, every config value, and the tsconfig files it extends
 - the lockfile and the build's environment variables
