@@ -1,0 +1,1 @@
+The newsletter form on the home page posts JSON like `{"email": "ada@example.com"}` to `/api/subscribe`, but that endpoint doesn't exist yet. Add it and save the address with `addSubscriber` from `src/lib/subscribers.ts`. A valid email should get a `201` with `{"email": ...}` as JSON. A missing or invalid email, or a body that isn't JSON, should get a `400` with a JSON error.

@@ -1,0 +1,5 @@
+# Packed @farm.js tarballs (scripts/pack-packages.mjs) and agent-eval run output. agent-eval
+# refuses to start without a results/ directory, so its placeholder is kept.
+.packages/
+results/*
+!results/.gitkeep

@@ -1,0 +1,4 @@
+# The eval runner installs on its own, outside the Farm.js workspace, so its dependencies stay
+# out of every other install. The fixtures under evals/ are apps the sandboxes install with npm.
+packages:
+  - "."
