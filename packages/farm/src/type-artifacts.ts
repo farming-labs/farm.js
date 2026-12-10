@@ -27,6 +27,8 @@ import { resolvePluginRoutes } from "./api/route";
 import { createSyncModelTypeDeclarations } from "./schema-model-types";
 import { FARM_NATIVE_SERVER_FN_PLUGIN } from "./mobile/native-server-fn-names";
 import type { FarmSourceSnapshotStore } from "./utils/source-snapshot";
+import type { ResolvedFarmConfig } from "./config";
+import { logger } from "./utils";
 
 export { generateFarmI18nTypes };
 
@@ -321,6 +323,45 @@ ${unifiedSections.map(normalizeUnifiedTypeSection).join("\n\n")}
   }
 
   return result;
+}
+
+/**
+ * Writes an app's route and API types from its resolved config, with the options `farm generate`
+ * passes. Farm's Vite plugin and build write them for other apps; the RSC pipeline that serves and
+ * builds an app with `serverComponents` has neither. A failure is reported, not thrown: the types
+ * are for the editor and type checks, and the server or build goes on without them.
+ */
+export async function writeFarmTypeArtifactsForConfig(
+  config: ResolvedFarmConfig | Promise<ResolvedFarmConfig>,
+  polyroute: boolean,
+): Promise<void> {
+  try {
+    const farmConfig = await config;
+    const docsRoutes = farmConfig.docs?.enabled
+      ? (await import("./docs")).getFarmDocsRouteTypeEntries(farmConfig.docs)
+      : [];
+    await generateFarmTypeArtifacts({
+      root: farmConfig.root,
+      srcDir: farmConfig.srcDir,
+      layers: farmConfig.layers,
+      storage: farmConfig.storage,
+      plugins: farmConfig.plugins,
+      extraRoutes: [
+        ...(farmConfig.openapi?.enabled && farmConfig.openapi.route
+          ? [farmConfig.openapi.route]
+          : []),
+        ...docsRoutes,
+      ],
+      suppressLintOnLink: farmConfig.suppressLintOnLink,
+      componentExtensions: farmConfig.renderer.componentExtensions,
+      renderer: farmConfig.renderer,
+      i18nConfig: farmConfig.i18n,
+      polyroute,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    logger.warn(`Route type generation failed (farm.d.ts may be stale): ${message}`);
+  }
 }
 
 function createStorageMountDeclarations(

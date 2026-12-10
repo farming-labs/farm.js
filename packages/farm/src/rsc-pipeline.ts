@@ -19,7 +19,8 @@ import type { FarmPlugin } from "./plugin";
 import { resolveFarmPlatform } from "./desktop/config";
 import { farmDesktopDevGuardPlugin } from "./desktop/dev-guard-plugin";
 import { loadFarmReactPlugin } from "./react-refresh";
-import { resolveDeployOutputPath } from "./config";
+import { resolveConfig, resolveDeployOutputPath } from "./config";
+import { hasPolyroutePlugin } from "./api/route-files";
 import { farmPackageImportsPlugin, resolveFarmOptimizedPackageImports } from "./package-imports";
 import {
   FARM_RSC_INSTALL_HINT,
@@ -364,5 +365,12 @@ export async function buildFarmRsc(
   const builder = await createBuilder(
     await createFarmRscViteConfig(userConfig, { ...options, command: "build" }),
   );
+  // The route and API types, which Farm's own build writes beside the app, written as this builds.
+  const { writeFarmTypeArtifactsForConfig } = await import("./type-artifacts");
+  const types = writeFarmTypeArtifactsForConfig(
+    resolveConfig({ ...userConfig, root: options.root }, "production"),
+    hasPolyroutePlugin(builder.config.plugins),
+  );
   await builder.buildApp();
+  await types;
 }
