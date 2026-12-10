@@ -109,7 +109,7 @@ import {
   type ResolvedFarmCspConfig,
   type ResolvedFarmSecurityConfig,
 } from "./security";
-import { isFarmRedirectStatus } from "./navigation-errors";
+import { isFarmRedirectStatus, toFarmRedirectLocation } from "./navigation-errors";
 import { resolveFarmThemeConfig } from "./theme/config";
 import { resolveFarmAgentConfig, type ResolvedFarmAgentConfig } from "./agent-config";
 import type {
@@ -1267,7 +1267,12 @@ function validateRedirectConfigs(redirects: RedirectConfig[], field: string): Re
       );
     }
   }
-  return redirects;
+  return redirects.map(withFarmRedirectLocation);
+}
+
+function withFarmRedirectLocation(redirect: RedirectConfig): RedirectConfig {
+  const destination = toFarmRedirectLocation(redirect.destination);
+  return destination === redirect.destination ? redirect : { ...redirect, destination };
 }
 
 // Compile once while resolving the config so an unsupported matcher string
@@ -1344,7 +1349,7 @@ export async function resolveConfig(
       : userConfig.headers || [];
   validateConfigRouteSources(headers, "headers");
   const routeRules = normalizeRouteRules(userConfig.routeRules);
-  const routeRuleRedirects = routeRulesToRedirects(routeRules);
+  const routeRuleRedirects = routeRulesToRedirects(routeRules).map(withFarmRedirectLocation);
   const routeRuleHeaders = routeRulesToHeaders(routeRules);
   const security = resolveFarmSecurityConfig(userConfig.security);
   const securityHeader = getFarmSecurityHeader(security);

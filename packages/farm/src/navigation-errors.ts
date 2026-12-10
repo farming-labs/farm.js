@@ -65,7 +65,18 @@ export function isFarmNotFoundError(error: unknown): boolean {
   return Boolean(candidate[NOT_FOUND_ERROR_SYMBOL] || candidate.digest === NOT_FOUND_ERROR_CODE);
 }
 
+/**
+ * A redirect URL as a `Location` header carries it. A header value is bytes, so a non-ASCII
+ * character (`/café`, `/日本`) is sent percent-encoded as UTF-8, as a browser encodes a URL before
+ * requesting it. ASCII, escapes and control characters stay as written, for the checks that read
+ * them (a tab in `java\tscript:` still reads as `javascript:`).
+ */
+export function toFarmRedirectLocation(url: string): string {
+  return url.replace(/[\u0080-\uffff]+/g, (characters) => encodeURI(characters));
+}
+
 function createRedirectError(url: string, status: FarmRedirectStatus): FarmNavigationError {
+  url = toFarmRedirectLocation(url);
   const error = new Error(`${REDIRECT_ERROR_CODE};${status};${url}`) as FarmNavigationError;
   error.digest = `${REDIRECT_ERROR_CODE};${status};${url}`;
   error[REDIRECT_ERROR_SYMBOL] = { url, status };

@@ -6,6 +6,7 @@ import type { IncomingMessage, ServerResponse } from "http";
 import type { ViteDevServer } from "vite";
 import type { MiddlewareContext, CookieJar, CookieOptions, FarmMiddlewareRequest } from "./types";
 import type { FarmServerConfig, ResolvedFarmServerConfig } from "../server-http";
+import { toFarmRedirectLocation } from "../navigation-errors";
 import { resolveFarmRequestURL } from "../server/request";
 import {
   parseMiddlewareCookieHeader,
@@ -143,11 +144,12 @@ export function createContext(
       handled = true;
 
       applyResponseHeaders();
+      const location = toFarmRedirectLocation(redirectUrl);
       res.writeHead(status, {
-        Location: redirectUrl,
+        Location: location,
         "Content-Type": "text/plain",
       });
-      res.end(`Redirecting to ${redirectUrl}`);
+      res.end(`Redirecting to ${location}`);
     },
 
     rewrite(rewriteUrl: string): void {
