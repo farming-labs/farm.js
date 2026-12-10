@@ -10306,6 +10306,20 @@ for (const route of pageRoutes) {
     if (!exactPageRoutes.has(exactPath)) exactPageRoutes.set(exactPath, route);
   }
 }
+// A static page's folder names arrive escaped (app/café answers /caf%C3%A9), so an escaped
+// request is compared with them as development compares them: segment by segment, both decoded.
+// Keyed on the first such request, so other requests never decode the table.
+let decodedExactPageRoutes = null;
+function matchDecodedExactPageRoute(pathnameSegments) {
+  if (decodedExactPageRoutes === null) {
+    decodedExactPageRoutes = new Map();
+    for (const [exactPath, route] of exactPageRoutes) {
+      const key = JSON.stringify(splitRuntimePath(exactPath).map(decodeRouteSegment));
+      if (!decodedExactPageRoutes.has(key)) decodedExactPageRoutes.set(key, route);
+    }
+  }
+  return decodedExactPageRoutes.get(JSON.stringify(pathnameSegments));
+}
 
 // Layout routes bundled at build time (sorted by depth, root first)
 const layoutRoutes = [${layoutRegistrations.join(",")}
@@ -12243,17 +12257,16 @@ function matchPageRoute(pathname) {
   const exactRoute = exactPageRoutes.get(normalizeRuntimePath(pathname));
   if (exactRoute) return { route: exactRoute, params: {} };
 
+  const escaped = pathname.includes("%");
+  if (!escaped && patternPageRoutes.length === 0) return null;
   // The page manifest is immutable. Reuse its pattern parts and decode this
   // request once, while each match retains its own params and backtracking state.
   const pathnameSegments = splitRuntimePath(pathname).map(decodeRouteSegment);
-  // A static page is keyed by its folder names, which a URL escapes: app/café answers
-  // /caf%C3%A9. A decoded slash stays inside its segment, so it names no static page.
-  if (pathname.includes("%") && !pathnameSegments.some((segment) => segment.includes("/"))) {
-    const decodedRoute = exactPageRoutes.get("/" + pathnameSegments.join("/"));
+  if (escaped) {
+    const decodedRoute = matchDecodedExactPageRoute(pathnameSegments);
     if (decodedRoute) return { route: decodedRoute, params: {} };
+    if (patternPageRoutes.length === 0) return null;
   }
-
-  if (patternPageRoutes.length === 0) return null;
   for (const { route, segments, prepared } of patternPageRoutes) {
     const params = prepared
       ? matchPreparedRuntimePageSegments(prepared, pathnameSegments)
