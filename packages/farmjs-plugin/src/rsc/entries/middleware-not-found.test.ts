@@ -20,7 +20,11 @@ const context: EntryContext = {
 
 // Runs the entry's generated result handler against core's real runner, so the
 // entry and the runner's result contract cannot drift apart unnoticed.
-function middlewareStep(middleware: (ctx: any) => unknown) {
+function middlewareStep(
+  middleware: (ctx: any) => unknown,
+  // The app's not-found page, or null when it has none.
+  renderFarmNotFoundPage: (request: Request) => Promise<Response | null> = async () => null,
+) {
   const entry = generateRscEntry(context);
   const resultHandling = generateRscMiddlewareResultHandling();
   expect(entry).toContain(resultHandling);
@@ -33,6 +37,7 @@ function middlewareStep(middleware: (ctx: any) => unknown) {
     "request",
     "executeMiddleware",
     "applyProductionMiddlewareHeaders",
+    "renderFarmNotFoundPage",
     `return (async () => {
       const middlewareResult = await executeMiddleware(request);
       ${resultHandling}
@@ -44,6 +49,7 @@ function middlewareStep(middleware: (ctx: any) => unknown) {
       new Request(url),
       (request: Request) => runner(request),
       applyProductionMiddlewareHeaders,
+      renderFarmNotFoundPage,
     ) as Promise<Response | "rendered">;
 }
 
@@ -60,6 +66,25 @@ describe("generated RSC middleware step", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("x-guard")).toBe("account");
     expect(await response.text()).toBe("Not Found");
+  });
+
+  it("answers notFound() with the app's not-found page and the middleware's headers", async () => {
+    const result = await middlewareStep(
+      (ctx) => {
+        ctx.headers.set("x-guard", "account");
+        notFound();
+      },
+      async (request) =>
+        new Response(`<p>missing ${new URL(request.url).pathname}</p>`, {
+          status: 404,
+          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+        }),
+    )("https://app.test/account/9");
+
+    const response = result as Response;
+    expect(response.status).toBe(404);
+    expect(response.headers.get("x-guard")).toBe("account");
+    expect(await response.text()).toBe("<p>missing /account/9</p>");
   });
 
   it("still answers redirect() with the middleware's response", async () => {

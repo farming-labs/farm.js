@@ -303,7 +303,8 @@ export function generateRscMiddlewareResultHandling(): string {
   // the same 404 as a page-level notFound(), plus headers middleware set.
   if (middlewareResult.notFound) {
     return applyProductionMiddlewareHeaders(
-      new Response('Not Found', { status: 404, headers: { 'cache-control': 'no-store' } }),
+      (await renderFarmNotFoundPage(request)) ??
+        new Response('Not Found', { status: 404, headers: { 'cache-control': 'no-store' } }),
       middlewareResult.headers,
     );
   }
@@ -430,6 +431,7 @@ import {
   mergeModuleViewport,
   mergeRouteRenderingDirectiveConfig,
   renderMetadataHead,
+  resolveFarmNotFoundMetadata,
   resolveMetadataTitle,
 } from '@farm.js/core/internal/production-runtime';
 ${
@@ -605,7 +607,7 @@ const serverActionRequestOptions = { trustProxy: ${JSON.stringify(ctx.server?.tr
 `;
   }
 
-  // In development, a page, layout, loading or error file that fails to load
+  // In development, a page, layout, loading, error or not-found file that fails to load
   // fails only the routes that use it. Eager globs would fail the whole entry,
   // so every route returned the same error until the file was fixed. The
   // modules still load once, in order, before the first request. Middleware
@@ -703,6 +705,7 @@ ${routeSourceRoots
 const layouts${index} = ${uiRouteGlob(`${root.glob}/**/layout.{tsx,jsx,ts,js}`)};
 const loadings${index} = ${uiRouteGlob(`${root.glob}/**/loading.{tsx,jsx,ts,js}`)};
 const errors${index} = ${uiRouteGlob(`${root.glob}/**/error.{tsx,jsx,ts,js}`)};
+const notFounds${index} = ${uiRouteGlob(`${root.glob}/not-found.{tsx,jsx,ts,js}`)};
 const middlewares${index} = import.meta.glob(${JSON.stringify(`${root.glob}/**/middleware.{tsx,jsx,ts,js}`)}, { eager: true });
 const apiRouteModules${index} = import.meta.glob(${JSON.stringify(`${root.glob}/api/**/route.{tsx,jsx,ts,js}`)}, { eager: true });
 const routeDefinitionModules${index} = import.meta.glob(${JSON.stringify(
@@ -785,6 +788,10 @@ const loadings = mergeRouteModules([${routeRoots
     .join(", ")}]);
 const errors = mergeRouteModules([${routeRoots
     .map((root, index) => `{ base: ${JSON.stringify(root.base)}, modules: errors${index} }`)
+    .join(", ")}]);
+// Only the root not-found file applies, as in core's servers.
+const notFounds = mergeRouteModules([${routeRoots
+    .map((root, index) => `{ base: ${JSON.stringify(root.base)}, modules: notFounds${index} }`)
     .join(", ")}]);
 const middlewares = mergeRouteModules([${routeRoots
     .map((root, index) => `{ base: ${JSON.stringify(root.base)}, modules: middlewares${index} }`)
@@ -1684,6 +1691,8 @@ ${
         // notFound() is control flow too: the plain 404 a page that calls it gets, not a crash.
         if (isFarmNotFoundError(e)) {
           debug('Form action not found');
+          const notFoundPage = await renderFarmNotFoundPage(request);
+          if (notFoundPage) return notFoundPage;
           return new Response('Not Found', {
             status: 404,
             headers: {
@@ -1736,6 +1745,8 @@ ${
         },
       });
     }
+    const notFoundPage = await renderFarmNotFoundPage(request);
+    if (notFoundPage) return applyProductionMiddlewareHeaders(notFoundPage, middlewareHeaders);
     return new Response('Not Found', { status: 404 });
   }
   
@@ -1981,7 +1992,15 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
         : ""
     }const redirect = getFarmRedirectError(err);
     if (redirect) return new Response(null, { status: redirect.status, headers: { location: ${i18n ? "localizeFarmRedirectUrl(redirect.url)" : "redirect.url"}, 'cache-control': 'no-store' } });
-    if (isFarmNotFoundError(err)) return new Response('Not Found', { status: 404, headers: { 'cache-control': 'no-store' } });
+    if (isFarmNotFoundError(err)) {
+      const notFoundPage = await _runWithCurrentRequest(request, () =>
+        _runWithMiddlewareData(errorData, () =>
+          _runWithMiddlewareContext(errorContext, () => renderFarmNotFoundPage(request))
+        )
+      );
+      if (notFoundPage) return applyProductionMiddlewareHeaders(notFoundPage, errorHeaders);
+      return new Response('Not Found', { status: 404, headers: { 'cache-control': 'no-store' } });
+    }
     console.error('[RSC] Handler error:', err);
     if (request.method === 'POST') {
       if (request.signal.aborted) {
@@ -2064,6 +2083,73 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
       status: 500,
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
     });
+  }
+}
+
+/**
+ * The app's not-found page for a URL no route answers and for notFound(): the root not-found file
+ * inside the root layout, titled as core's servers title it. Null when the app has none, so the
+ * caller answers its plain 404. A client navigation gets null too: on a 404 it loads the URL as a
+ * document, which renders this page.
+ */
+async function renderFarmNotFoundPage(request) {
+  const notFoundModule = getRouteModules('/page.tsx', notFounds, 'not-found')[0];
+  if (!notFoundModule) return null;
+  if ((request.headers.get('accept') || '').includes('text/x-component')) return null;
+  try {
+    const h = React.createElement;
+    const pathname = new URL(request.url).pathname;
+    const layoutModule = getLayoutModules('/page.tsx')[0] ?? null;
+    const notFoundMetadata = await resolveFarmNotFoundMetadata([layoutModule], notFoundModule);
+    const notFoundHead = renderMetadataHead(notFoundMetadata, { pathname });
+    const ownsDocument = Boolean(layoutModule && farmDocumentLayoutModules.has(layoutModule));
+    let content = h(notFoundModule.default, { pathname });
+    if (layoutModule) {
+      const Layout = layoutModule.default;
+      const layoutProps = { params: {}, children: content };
+      content = ${
+        i18n
+          ? `ownsDocument && Layout.$$typeof !== Symbol.for('react.client.reference')
+        ? h(FarmLocaleDocument, { Layout, layoutProps })
+        : `
+          : ""
+      }h(Layout, layoutProps);
+    }
+    const rootInner = ownsDocument
+      ? h(React.Fragment, null, h('meta', { charSet: 'utf-8' }), content)
+      : h('div', { 'data-farm-root': 'true' }, content);
+    ${i18n ? "const farmI18nSnapshot = getFarmI18nClientSnapshot() ?? null;\n    " : ""}const payload = {
+      ownsDocument,
+      root: ownsDocument ? rootInner : h('html', ${i18n ? "farmI18nSnapshot && { lang: farmI18nSnapshot.locale, dir: farmI18nSnapshot.direction }" : "null"},
+        h('head', null,
+          h('meta', { charSet: 'utf-8' }),
+          notFoundHead.hasFavicon ? null : h('link', { rel: 'icon', href: 'data:,' }),
+        ),
+        h('body', null, h('div', { id: 'root' }, rootInner)),
+      ),
+      rootContent: rootInner,
+      metadataHead: '<title>' + notFoundHead.title + '</title>' + notFoundHead.viewport + notFoundHead.tags,
+      metadata: { title: resolveMetadataTitle(notFoundMetadata.title) },${i18n ? "\n      i18n: farmI18nSnapshot," : ""}
+    };
+    const rscStream = renderToReadableStream(payload, { onError: farmRscOnError });
+    let ssr;
+    if (typeof import.meta.viteRsc?.loadModule === 'function') {
+      ssr = await import.meta.viteRsc.loadModule('ssr', 'index');
+    } else if (typeof globalThis.__VITE_RSC_LOAD_SSR__ === 'function') {
+      ssr = await globalThis.__VITE_RSC_LOAD_SSR__();
+    }
+    if (!ssr) {
+      void rscStream.cancel().catch(() => {});
+      return null;
+    }
+    const html = await ssr.renderHTML({ payload, rscStream });
+    return new Response(html, {
+      status: 404,
+      headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+    });
+  } catch (error) {
+    console.error('[RSC] The not-found page failed to render:', error);
+    return null;
   }
 }
 
