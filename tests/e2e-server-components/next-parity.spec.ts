@@ -132,6 +132,13 @@ test("redirect() in a page answers 307 with its location", async ({ request }) =
   expect(response.headers().location).toMatch(/\/next\/target$/);
 });
 
+// navigation: "should redirect in a server component" after the shell streamed.
+test("redirect() after the shell has streamed lands on its target", async ({ page }) => {
+  await page.goto("/next/redirect-stream");
+  await expect(page).toHaveURL(/\/next\/target$/);
+  await expect(page.getByRole("heading", { name: "Redirect target" })).toBeVisible();
+});
+
 // navigation: "should redirect client-side".
 test("a client navigation to a page that redirects lands on its target", async ({ page }) => {
   await page.goto("/next");

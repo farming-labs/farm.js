@@ -153,6 +153,20 @@ return FarmNavigationErrorBoundary;`,
     expect(location.reload).not.toHaveBeenCalled();
   });
 
+  it("follows a redirect() that streamed after the first render's shell, replacing the page", () => {
+    const { Boundary, navigate, location, showNotFound } = setup();
+    const error = Object.assign(new Error("redirect"), {
+      digest: "FARM_REDIRECT;307;/next/target",
+    });
+    const first = new Boundary({ payload: {}, navigated: false, children: "page" });
+    first.state = { ...first.state, ...Boundary.getDerivedStateFromError(error) };
+    expect(first.render()).toBeNull();
+    first.componentDidCatch(error);
+    expect(navigate).toHaveBeenCalledWith("/next/target", "replace");
+    expect(showNotFound).not.toHaveBeenCalled();
+    expect(location.reload).not.toHaveBeenCalled();
+  });
+
   it("renders the next payload after a failed one", () => {
     const { Boundary } = setup();
     const failed = {};

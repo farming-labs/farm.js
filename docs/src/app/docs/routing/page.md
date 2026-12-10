@@ -1754,7 +1754,8 @@ With experimental RSC enabled, failures before the HTML shell is sent render the
 of a form posted without JavaScript) with a `404` and the app's not-found page inside the root
 layout, or a plain `404` when the app has none. When `notFound()` runs after the shell streamed,
 the browser loads the not-found page for the URL in the page's place, inside the root layout, and
-marks the document `noindex`; an app without one gets Farm.js's built-in not-found page. A form
+marks the document `noindex`; an app without one gets Farm.js's built-in not-found page. A
+`redirect()` after the shell streamed replaces the page with its target. A form
 posted without JavaScript whose action calls `redirect()` gets a `303`, so the browser loads the
 target with a `GET`.
 RSC loading and error boundaries follow the selected page's file ancestors, including route

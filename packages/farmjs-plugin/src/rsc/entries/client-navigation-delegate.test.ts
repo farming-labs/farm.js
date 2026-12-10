@@ -46,6 +46,7 @@ function browser(href = "https://app.test/notes?tab=1") {
       return url.hash;
     },
     assign: vi.fn(),
+    replace: vi.fn(),
   };
   const write = (_state: unknown, _title: string, next: string) => {
     const target = new URL(next, url.href);
@@ -215,6 +216,17 @@ describe("the RSC router and URLs the browser would run as script", () => {
     // Another origin still loads as a document.
     await run.navigate("https://other.test/next", "push");
     expect(run.location.assign).toHaveBeenCalledWith("https://other.test/next");
+  });
+});
+
+describe("the RSC router and other origins", () => {
+  it("replaces the page for a redirect, so Back skips the page that redirected", async () => {
+    const run = createNavigate({ delegate: () => false });
+    await run.navigate("https://other.test/login", "replace");
+    expect(run.location.replace).toHaveBeenCalledWith("https://other.test/login");
+    expect(run.location.assign).not.toHaveBeenCalled();
+    await run.navigate("https://other.test/docs", "push");
+    expect(run.location.assign).toHaveBeenCalledWith("https://other.test/docs");
   });
 });
 
