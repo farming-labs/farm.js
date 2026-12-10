@@ -311,7 +311,9 @@ function debug(...args) {
 ${clientPluginRuntime}
 // A server component that fails while a client navigation renders it: a redirect() becomes a
 // client navigation to its target, and anything else loads the URL as a document, so the server
-// answers with its status and error.tsx. Errors in the first render are left to React.
+// answers with its status and error.tsx. In the first render, a notFound() comes from a Suspense
+// boundary that streamed after the page's 200 shell: the not-found page loads in its place. Other
+// errors in the first render are left to React.
 class FarmNavigationErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -324,6 +326,10 @@ class FarmNavigationErrorBoundary extends React.Component {
     return { error };
   }
   componentDidCatch(error) {
+    if (!this.props.navigated) {
+      if (isFarmNotFoundError(error)) farmLateNotFoundRef.current?.();
+      return;
+    }
     const digest = error && typeof error.digest === 'string' ? error.digest : '';
     if (digest.startsWith('FARM_REDIRECT;')) {
       farmNavigateRef.current?.(${i18n ? "farmLocalizeRedirect(digest.split(';').slice(2).join(';'))" : "digest.split(';').slice(2).join(';')"}, 'replace');
@@ -332,9 +338,15 @@ class FarmNavigationErrorBoundary extends React.Component {
     location.reload();
   }
   render() {
-    if (this.state.error && !this.props.navigated) throw this.state.error;
+    if (this.state.error && !this.props.navigated && !isFarmNotFoundError(this.state.error)) {
+      throw this.state.error;
+    }
     return this.state.error ? null : this.props.children;
   }
+}
+const farmLateNotFoundRef = { current: null };
+function isFarmNotFoundError(error) {
+  return Boolean(error) && error.digest === 'FARM_NOT_FOUND';
 }
 
 async function main() {
@@ -507,6 +519,38 @@ ${withPlugins("    const fromHref = location.href;\n")}    if (action === 'repla
   }
   farmNavigateRef.current = navigate;
 ${withPlugins("  farmRefreshRef.current = () => refetch(location.href, { action: 'replace', from: location.href });\n")}
+  // A notFound() after the page's shell streamed: the document is already a 200, so show the
+  // not-found page's payload for this URL in its place, marked noindex, as core's late not-found
+  // recovery does. Once per document: a second one would be the not-found page itself failing.
+  let farmLateNotFoundRequested = false;
+  farmLateNotFoundRef.current = async () => {
+    if (farmLateNotFoundRequested) return;
+    farmLateNotFoundRequested = true;
+    try {
+      // The page's payload URL, as refetch() requests it.
+      const payloadUrl = new URL(location.href);
+      payloadUrl.pathname += payloadUrl.pathname.endsWith('/') ? 'index.rsc' : '.rsc';
+      const res = await fetch(payloadUrl, {
+        headers: createFarmDeploymentRequestHeaders(farmDeploymentId, {
+          Accept: 'text/x-component',
+          'X-Farm-Not-Found': '1',
+        }),
+      });
+      // A newer deployment answers for its own client code: its document recovers the same way.
+      if (isFarmDeploymentMismatchResponse(res, farmDeploymentId)) {
+        location.reload();
+        return;
+      }
+      // Anything else, such as the page's own payload from a cache, would throw again.
+      if (res.status !== 404 || !(res.headers.get('content-type') || '').includes('text/x-component')) {
+        throw new Error('the server answered ' + res.status);
+      }
+      setPayloadRef.current?.(await createFromReadableStream(res.body));
+    } catch (error) {
+      console.error('[Farm.js] The not-found page failed to load:', error);
+    }
+  };
+
   // Fetch new RSC payload for a URL
   async function refetch(url${withPlugins(", navigation")}) {
     debug('Fetching RSC for:', url);

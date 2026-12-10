@@ -17,13 +17,6 @@ async function hydrated(page: Page) {
   await page.waitForLoadState("networkidle");
 }
 
-const mode = process.env.FARM_SERVER_COMPONENTS_MODE === "islands" ? "islands" : "rsc";
-
-/** { mode: "rsc" } can't swap in the not-found page once the shell has streamed; this fails there. */
-function expectNoLateNotFoundPageInRsc() {
-  test.fail(mode === "rsc", "rsc mode does not render not-found.tsx after the shell streams yet");
-}
-
 const ESCAPE_TEXT =
   '</script><script>window.__farmEscaped = 1</script><!--    "quote" & <b>bold</b> -->';
 
@@ -127,7 +120,6 @@ test("a client navigation to a page that calls notFound() shows the not-found pa
 test("notFound() after the shell has streamed shows the not-found page, marked noindex", async ({
   page,
 }) => {
-  expectNoLateNotFoundPageInRsc();
   await page.goto("/next/not-found-stream");
   await expect(page.getByTestId("not-found")).toHaveText("This page does not exist.");
   await expect(page.locator('meta[name="robots"][content*="noindex"]')).toHaveCount(1);

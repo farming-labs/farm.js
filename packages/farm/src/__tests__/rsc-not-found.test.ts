@@ -11,6 +11,8 @@ import { startProductionServer, type ProductionServer } from "./production-serve
 
 // src/app/not-found.tsx on the RSC pipeline: a URL no route answers, and notFound() in a page, in
 // middleware or in a form's action, answer 404 with it inside the root layout, as in core's servers.
+// A notFound() after the page's shell streamed answers 200; the browser then asks for the not-found
+// page as a payload.
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const exampleModules = path.resolve(packageRoot, "../../examples/server-components/node_modules");
@@ -61,6 +63,16 @@ export const dynamic = "force-dynamic";
 export default function Page() {
   return <form action={lookUp}><button type="submit">Look up</button></form>;
 }`,
+  "src/app/late/page.tsx": `import { Suspense } from "react";
+import { notFound } from "@farm.js/core/navigation";
+export const dynamic = "force-dynamic";
+async function Missing() {
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  notFound();
+}
+export default function Page() {
+  return <main><h1>late shell</h1><Suspense fallback={<p>loading</p>}><Missing /></Suspense></main>;
+}`,
   "src/app/private/middleware.ts": `import { notFound } from "@farm.js/core/navigation";
 export default function guard(ctx) {
   ctx.headers.set("x-guard", "private");
@@ -74,7 +86,7 @@ async function link(root: string, name: string, target: string) {
   await fs.symlink(await fs.realpath(target), destination, "junction");
 }
 
-async function createApp(): Promise<string> {
+async function createApp(files: Record<string, string> = FILES): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-rsc-not-found-"));
   roots.add(root);
   await link(root, "@farm.js/core", packageRoot);
@@ -88,7 +100,7 @@ async function createApp(): Promise<string> {
   ]) {
     await link(root, name, path.join(exampleModules, ...name.split("/")));
   }
-  for (const [file, source] of Object.entries(FILES)) {
+  for (const [file, source] of Object.entries(files)) {
     await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
     await fs.writeFile(path.join(root, file), source);
   }
@@ -176,5 +188,57 @@ describe("a production server on the RSC pipeline", () => {
     });
     expect(navigation.status).toBe(404);
     expect(await navigation.text()).toBe("Not Found");
+
+    // notFound() after the shell streamed: the document is already a 200.
+    const late = await fetch(`${server.origin}/late`);
+    expect(late.status).toBe(200);
+    expect(await late.text()).toContain("late shell");
+    // The browser asks for the not-found page's payload for the URL, marked noindex.
+    const latePayload = await fetchLateNotFoundPayload(server.origin, "/late");
+    expect(latePayload.status).toBe(404);
+    expect(latePayload.headers.get("content-type")).toContain("text/x-component");
+    expect(latePayload.headers.get("cache-control")).toBe("no-store");
+    const flight = await latePayload.text();
+    expect(flight).toContain("missing /late");
+    expect(flight).toContain("site nav");
+    expect(flight).toContain("<title>Page not found | Acme</title>");
+    expect(flight).toContain('<meta name=\\"robots\\" content=\\"noindex\\">');
+    expect(flight).not.toContain("late shell");
+    // Middleware runs for it as for the page.
+    const guardedPayload = await fetchLateNotFoundPayload(server.origin, "/private");
+    expect(guardedPayload.status).toBe(404);
+    expect(guardedPayload.headers.get("x-guard")).toBe("private");
+  }, 300_000);
+
+  it("answers a late notFound() with Farm.js's not-found page when the app has none", async () => {
+    const files = Object.fromEntries(
+      Object.entries(FILES).filter(([file]) => file !== "src/app/not-found.tsx"),
+    );
+    const root = await createApp(files);
+    await buildApp(root);
+    const server = await startProductionServer(path.join(root, OUTPUT, "server"), {
+      env: { NODE_ENV: "production", TEST: "" },
+    });
+    servers.add(server);
+
+    // An unmatched URL keeps the plain 404.
+    const unmatched = await fetch(`${server.origin}/nowhere`);
+    expect(unmatched.status).toBe(404);
+    expect(await unmatched.text()).toBe("Not Found");
+
+    const latePayload = await fetchLateNotFoundPayload(server.origin, "/late");
+    expect(latePayload.status).toBe(404);
+    expect(latePayload.headers.get("content-type")).toContain("text/x-component");
+    const flight = await latePayload.text();
+    expect(flight).toContain("Not found");
+    expect(flight).toContain("site nav");
+    expect(flight).toContain('<meta name=\\"robots\\" content=\\"noindex\\">');
   }, 300_000);
 });
+
+/** The request the browser makes when its page called notFound() after the shell streamed. */
+function fetchLateNotFoundPayload(origin: string, pathname: string) {
+  return fetch(`${origin}${pathname}.rsc`, {
+    headers: { accept: "text/x-component", "x-farm-not-found": "1" },
+  });
+}
