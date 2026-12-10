@@ -1185,19 +1185,26 @@ function reportFarmEnvFileEdits(
   onConfigChange: (file: string) => void,
 ): void {
   const files = new Map(farmEnvFileNames(mode).map((name) => [path.resolve(root, name), name]));
-  // Farm's listener runs before Vite's watcher handler gets to its restart.
-  let edited = false;
+  const { envDir, mode: viteMode } = server.config;
+  const viteEnvFiles = new Set(
+    envDir === false ? [] : farmEnvFileNames(viteMode).map((name) => path.resolve(envDir, name)),
+  );
+  // Vite calls the restart once for each event on one of its env files, after this listener: one
+  // save can report several (creating a file reports `add` and `change`). Each is skipped, even
+  // one that comes after the server closed.
+  let skips = 0;
   const restart = server.restart.bind(server);
   server.restart = (forceOptimize?: boolean) => {
-    if (!edited) return restart(forceOptimize);
-    edited = false;
+    if (skips === 0) return restart(forceOptimize);
+    skips -= 1;
     return Promise.resolve();
   };
   for (const event of ["add", "change", "unlink"] as const) {
     server.watcher.on(event, (file: string) => {
-      const name = files.get(path.resolve(file));
+      const resolved = path.resolve(file);
+      const name = files.get(resolved);
       if (!name) return;
-      edited = true;
+      if (viteEnvFiles.has(resolved)) skips += 1;
       onConfigChange(name);
     });
   }
@@ -1317,9 +1324,16 @@ function farmEnvFileEditsPlugin(
 ): import("vite").Plugin {
   return {
     name: "farm:env-file-edits",
-    configureServer(server) {
-      reportFarmEnvFileEdits(server, root, mode, onConfigChange);
-      if (restartFiles) reportFarmRestartFileEdits(server, root, restartFiles, onConfigChange);
+    configureServer: {
+      // Wraps the restart after the dev lifecycle plugin, which comes before this one, wraps it:
+      // a skipped restart never reaches the lifecycle, which refuses one for a closed server.
+      order: "post",
+      handler(server) {
+        return () => {
+          reportFarmEnvFileEdits(server, root, mode, onConfigChange);
+          if (restartFiles) reportFarmRestartFileEdits(server, root, restartFiles, onConfigChange);
+        };
+      },
     },
   };
 }
