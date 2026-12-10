@@ -191,8 +191,13 @@ const MODULE_DIRECTIVE_RE = /^\s*(["'])use (?:client|server)\1/;
 const EXPORT_DECLARATION_RE =
   /\bexport\s+(?:default\b|(?:async\s+)?function\b|class\b|const\b|let\b|var\b|enum\b)/;
 
+/** A quoted name (`{ "a-b" as ab }`) or a comment between the braces of an import or export. */
+const LIST_STRING_OR_COMMENT_RE =
+  /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+
 function specifiers(list: string): Array<{ imported: string; local: string }> {
   return list
+    .replace(LIST_STRING_OR_COMMENT_RE, (match, quoted?: string) => quoted ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter((s) => s && !s.startsWith("type "))
@@ -354,11 +359,14 @@ export function rewriteFarmPackageImports(
       if (!packages.has(specifier)) return statement;
       if (declarations === undefined) declarations = importDeclarationStarts(code);
       if (!declarations?.has(offset)) return statement;
+      const names = specifiers(list);
+      // A quoted name (`{ "a,b" as ab }`) can hold the comma the list is split on.
+      if (names.some((s) => /["']/.test(s.imported))) return statement;
       const map = barrel(specifier);
       if (!map) return statement;
       const kept: string[] = [];
       const deep: string[] = [];
-      for (const s of specifiers(list)) {
+      for (const s of names) {
         const binding = map.get(s.imported);
         if (binding) deep.push(importStatement(binding, s.local));
         else kept.push(s.imported === s.local ? s.imported : `${s.imported} as ${s.local}`);
