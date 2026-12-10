@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { PluginOption } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startDevServer } from "../server/create-server";
 import { logger } from "../utils";
@@ -16,7 +17,7 @@ vi.mock("../rsc-pipeline", () => ({
   resolveFarmRscCheckConfig: async (config: unknown) => config,
   createFarmRscDevServer: async (
     userConfig: { theme?: { default?: string } },
-    options: { root: string; port?: number },
+    options: { root: string; port?: number; plugins?: PluginOption[] },
   ) => {
     const { createServer } = await import("vite");
     return createServer({
@@ -26,6 +27,7 @@ vi.mock("../rsc-pipeline", () => ({
       logLevel: "silent",
       server: { port: options.port, strictPort: true },
       plugins: [
+        ...(options.plugins ?? []),
         {
           name: "test:rsc-theme",
           configureServer(server) {
@@ -126,9 +128,14 @@ describe("development server with serverComponents on a Farm config edit", () =>
     expect(restarts).toHaveLength(1);
     expect(infos.filter((info) => info.includes("Restarting the dev server"))).toHaveLength(1);
 
+    // The page loaded the file from the server the delete restarts. That server sends the page no
+    // reload of its own: the page would load again while no server listens.
+    await restarts[0]!.environments.client.transformRequest("/src/client.ts");
+    const send = vi.spyOn(restarts[0]!.environments.client.hot, "send");
     await fs.rm(file);
     restarts[0]!.watcher.emit("unlink", file);
     await vi.waitFor(() => expect(restarts).toHaveLength(2), { timeout: 30_000 });
     expect(await appClient()).toBe("false");
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "full-reload" }));
   }, 90_000);
 });

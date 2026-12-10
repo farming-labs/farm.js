@@ -9,7 +9,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import type { InlineConfig, ViteDevServer } from "vite";
+import type { InlineConfig, PluginOption, ViteDevServer } from "vite";
 import { createFarmDevLoopbackPlugin } from "./server/dev-loopback";
 import { farmDevDeletedEntriesPlugin } from "./dev-module";
 import { loadTailwindVitePlugin } from "./build/tailwind";
@@ -344,14 +344,14 @@ async function configureFarmRscPlugins(
 /** A Vite dev server for an app with `serverComponents`, not yet listening. */
 export async function createFarmRscDevServer(
   userConfig: FarmConfigInput,
-  options: { root: string; port?: number; host?: string | boolean },
+  options: { root: string; port?: number; host?: string | boolean; plugins?: PluginOption[] },
 ): Promise<ViteDevServer> {
   const { createServer } = await import("vite");
-  const { host, ...configOptions } = options;
+  const { host, plugins = [], ...configOptions } = options;
   const config = await createFarmRscViteConfig(userConfig, { ...configOptions, command: "serve" });
   return createServer({
     ...config,
-    plugins: [...(config.plugins ?? []), createFarmDevLoopbackPlugin()],
+    plugins: [...(config.plugins ?? []), createFarmDevLoopbackPlugin(), ...plugins],
     ...(host === undefined ? {} : { server: { ...config.server, host } }),
   });
 }

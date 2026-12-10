@@ -2,7 +2,7 @@ import {
   readFarmServerComponentsConfig,
   resolveFarmServerComponentsMode,
 } from "../server-components-mode";
-import type { ViteDevServer } from "vite";
+import type { Plugin, ViteDevServer } from "vite";
 import { resolveFarmPlatform, validateFarmDesktopConfig } from "../desktop/config";
 import type { FarmConfig } from "../types";
 import {
@@ -353,6 +353,15 @@ export async function createServer(
           root,
           port: options.port,
           host: options.host,
+          ...(options.restartFiles && options.preloadedConfig
+            ? {
+                plugins: [
+                  farmAppClientEntryHotUpdatePlugin(
+                    getFarmAppClientEntryFiles(root, options.preloadedConfig.resolvedConfig.srcDir),
+                  ),
+                ],
+              }
+            : {}),
         });
         writeFarmRscTypeArtifacts(
           rscServer,
@@ -1219,6 +1228,25 @@ function reportFarmEnvFileEdits(
       onConfigChange(name);
     });
   }
+}
+
+/**
+ * A src/client.* created or deleted restarts an RSC app's dev server, so the server the restart
+ * closes sends no hot update for it. Its page reload would reach the server as it stops listening
+ * and leave the browser's connection error in the tab. Vite's client loads the page again once
+ * the next server answers.
+ */
+function farmAppClientEntryHotUpdatePlugin(files: readonly string[]): Plugin {
+  return {
+    name: "farm:app-client-entry-hot-update",
+    hotUpdate: {
+      // Last, so no plugin adds modules for the file back.
+      order: "post",
+      handler({ type, file }) {
+        if (type !== "update" && files.includes(path.resolve(file))) return [];
+      },
+    },
+  };
 }
 
 /**
