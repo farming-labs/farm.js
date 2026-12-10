@@ -354,7 +354,7 @@ The build records what it read in `.farm/cache/build-manifest.json`:
 - every folder an `import.meta.glob` lists, so a file added under one, even in a new subfolder, rebuilds
 - `farm.config` and the files it imports, every config value, and the tsconfig files it extends
 - the lockfile and the build's environment variables
-- the files in each output directory
+- the files in each output directory, except the code cache the built Node server writes to `.output/server/.compile-cache` when it starts
 
 | `FARM_BUILD_CACHE` | Behavior                                   |
 | ------------------ | ------------------------------------------ |

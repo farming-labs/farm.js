@@ -360,8 +360,10 @@ The cache makes restarts and redeploys of the same build faster. It is written a
 give the server a writable output directory to benefit from it — a container with a read-only
 filesystem, or one replaced on every request, simply starts uncached. Nothing depends on it:
 Node checks each entry against the source and its own version, and a stale, corrupt or missing
-cache compiles as before. Set `NODE_COMPILE_CACHE` yourself to put the cache elsewhere, such
-as a writable volume shared by restarts.
+cache compiles as before. A new build starts with the folder empty. When `farm build` reuses an
+unchanged build, the cache stays, because the code it was written for did not change. Set
+`NODE_COMPILE_CACHE` yourself to put the cache elsewhere, such as a writable volume shared by
+restarts.
 
 ### Hosting platforms
 

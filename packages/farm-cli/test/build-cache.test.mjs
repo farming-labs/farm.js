@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import {
   mkdir,
   mkdtemp,
@@ -178,5 +178,54 @@ test("rebuilds when a module imported from outside the app changes", async () =>
     assert.ok(await outputIncludes(path.join(root, "out"), "outside-value-2"));
   } finally {
     await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("reuses a node build after its server started and wrote V8's compile cache", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "farm-cli-build-cache-compile-cache-"));
+  const serverDir = path.join(root, "out/server");
+
+  try {
+    await makeApp(root, 'export function GET() { return new Response("served"); }\n');
+    await farmBuild(root);
+    assert.match(await farmBuild(root), new RegExp(REUSED));
+
+    // `node out/server/index.mjs` keeps V8's code cache inside the output it starts from.
+    const port = await new Promise((resolve) => {
+      const probe = http.createServer().listen(0, "127.0.0.1", () => {
+        const { port } = probe.address();
+        probe.close(() => resolve(port));
+      });
+    });
+    const env = { ...baseEnv, PORT: String(port), HOST: "127.0.0.1" };
+    delete env.NODE_COMPILE_CACHE;
+    delete env.NODE_DISABLE_COMPILE_CACHE;
+    const server = spawn(process.execPath, [path.join(serverDir, "index.mjs")], {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let log = "";
+    const exited = new Promise((resolve) => server.on("exit", resolve));
+    try {
+      await new Promise((resolve, reject) => {
+        const onData = (chunk) => {
+          log += chunk;
+          if (log.includes("Listening on")) resolve();
+        };
+        server.stdout.on("data", onData);
+        server.stderr.on("data", onData);
+        exited.then((code) => reject(new Error(`the built server exited with ${code}: ${log}`)));
+      });
+      const response = await fetch(`http://127.0.0.1:${port}/api/value`);
+      assert.equal(await response.text(), "served");
+    } finally {
+      server.kill();
+      await exited;
+    }
+    assert.ok((await readdir(path.join(serverDir, ".compile-cache"))).length > 0);
+
+    assert.match(await farmBuild(root), new RegExp(REUSED));
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

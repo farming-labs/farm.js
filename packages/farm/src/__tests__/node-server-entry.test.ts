@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import path from "path";
 import { transform } from "esbuild";
@@ -223,8 +223,9 @@ describe("Farm production compile-cache launcher", () => {
       );
       const entry = await readFile(path.join(dir, "index.mjs"), "utf8");
       expect(entry).toContain('await import("./farm-server.mjs")');
-      // A cache from the previous build describes code this one replaced.
-      await expect(readFile(path.join(dir, ".compile-cache", "stale.bin"))).rejects.toThrow();
+      // A cache from the previous build describes code this one replaced. The folder stays,
+      // empty, so the server's first start changes nothing else in the output.
+      expect(await readdir(path.join(dir, ".compile-cache"))).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

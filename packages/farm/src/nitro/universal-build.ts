@@ -18008,7 +18008,11 @@ export async function installFarmCompileCacheLauncher(
   await fs.writeFile(entryPath, createFarmCompileCacheLauncher(FARM_SERVER_MODULE_FILE));
   // A cache from an earlier build describes code this one replaced. Node would reject
   // those entries anyway; removing them keeps the output from carrying dead bytes.
-  await fs.rm(path.join(serverDir, FARM_COMPILE_CACHE_DIR), { recursive: true, force: true });
+  const cacheDir = path.join(serverDir, FARM_COMPILE_CACHE_DIR);
+  await fs.rm(cacheDir, { recursive: true, force: true });
+  // Created now, empty, so the server's first start writes inside it and leaves the rest of
+  // the output as the build wrote it: the build cache reuses the build only while it is.
+  await fs.mkdir(cacheDir);
   return true;
 }
 
