@@ -13,7 +13,8 @@ import { startProductionServer, type ProductionServer } from "./production-serve
 
 // The same requests against a dev server and a node-server production build of one app: public
 // HTML and directory indexes, `//`-prefixed and empty-segment paths, malformed percent-encoding,
-// file paths with a trailing slash or a non-GET method, and dotted paths with no route.
+// file paths with a trailing slash or a non-GET method, dotted paths with no route, and static
+// pages in folders whose names a URL escapes.
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -46,6 +47,10 @@ async function createFixture(): Promise<string> {
     ["admin/", "admin-page"],
     ["console/about/", "console-about-page"],
     ["blog/[slug]/", "blog-page"],
+    ["café/", "cafe-page"],
+    ["café/menü/", "cafe-menu-page"],
+    ["日本/", "nihon-page"],
+    ["a b/", "space-page"],
   ]) {
     await writeModule(
       root,
@@ -53,6 +58,11 @@ async function createFixture(): Promise<string> {
       `export default function Page() { return <main>${marker}</main>; }`,
     );
   }
+  await writeModule(
+    root,
+    "src/app/café/layout.tsx",
+    `export default function CafeLayout({ children }) { return <section>cafe-layout{children}</section>; }`,
+  );
   await writeModule(
     root,
     "src/app/not-found.tsx",
@@ -143,6 +153,25 @@ const cases: Record<string, (origin: string) => Promise<void>> = {
     const encoded = await request(origin, "/api/items/caf%C3%A9");
     expect(encoded.status).toBe(200);
     expect(JSON.parse(encoded.body)).toEqual({ id: "café" });
+  },
+
+  "renders static pages in folders whose names a URL escapes": async (origin) => {
+    for (const [pathname, marker] of [
+      ["/caf%C3%A9", "cafe-page"],
+      ["/caf%c3%a9", "cafe-page"],
+      ["/caf%C3%A9/men%C3%BC", "cafe-menu-page"],
+      ["/%E6%97%A5%E6%9C%AC", "nihon-page"],
+      ["/a%20b", "space-page"],
+      ["/%61bout", "about-page"],
+    ]) {
+      const response = await request(origin, pathname);
+      expect(response.status, pathname).toBe(200);
+      expect(response.middlewarePath, pathname).toBe(pathname);
+      expect(response.body, pathname).toContain(marker);
+      expect(response.body.includes("cafe-layout"), pathname).toBe(pathname.startsWith("/caf"));
+    }
+    // An escaped slash stays inside its segment, so it names no static page.
+    await expectNotFoundPage(origin, "/caf%C3%A9%2Fmen%C3%BC");
   },
 
   "serves a public file with a trailing slash, and only to GET and HEAD": async (origin) => {

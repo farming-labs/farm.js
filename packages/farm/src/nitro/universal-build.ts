@@ -12243,10 +12243,17 @@ function matchPageRoute(pathname) {
   const exactRoute = exactPageRoutes.get(normalizeRuntimePath(pathname));
   if (exactRoute) return { route: exactRoute, params: {} };
 
-  if (patternPageRoutes.length === 0) return null;
   // The page manifest is immutable. Reuse its pattern parts and decode this
   // request once, while each match retains its own params and backtracking state.
   const pathnameSegments = splitRuntimePath(pathname).map(decodeRouteSegment);
+  // A static page is keyed by its folder names, which a URL escapes: app/café answers
+  // /caf%C3%A9. A decoded slash stays inside its segment, so it names no static page.
+  if (pathname.includes("%") && !pathnameSegments.some((segment) => segment.includes("/"))) {
+    const decodedRoute = exactPageRoutes.get("/" + pathnameSegments.join("/"));
+    if (decodedRoute) return { route: decodedRoute, params: {} };
+  }
+
+  if (patternPageRoutes.length === 0) return null;
   for (const { route, segments, prepared } of patternPageRoutes) {
     const params = prepared
       ? matchPreparedRuntimePageSegments(prepared, pathnameSegments)
