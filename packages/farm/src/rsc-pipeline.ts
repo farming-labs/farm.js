@@ -11,6 +11,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { InlineConfig, ViteDevServer } from "vite";
 import { createFarmDevLoopbackPlugin } from "./server/dev-loopback";
+import { farmDevDeletedEntriesPlugin } from "./dev-module";
 import { loadTailwindVitePlugin } from "./build/tailwind";
 import { generateFarmClientPluginEntryCode } from "./client-plugin-build";
 import { hasFarmServerRuntimePlugins } from "./plugin-server-runtime";
@@ -258,6 +259,8 @@ export async function createFarmRscViteConfig(
           outputDir: options.outputDir && resolveDeployOutputPath(root, options.outputDir),
         },
       }),
+      // Farm.js imports API routes and middleware itself here too, so deleting one reloads nothing.
+      ...(options.command === "serve" ? [farmDevDeletedEntriesPlugin()] : []),
     ],
   });
   for (const key of FARM_RSC_PASSTHROUGH_KEYS) {

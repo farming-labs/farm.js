@@ -1,7 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createServer, type HotUpdateOptions, type InlineConfig } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { loadFarmDevModule } from "../dev-module";
 import {
   createFarmRscViteConfig,
   farmAppUsesRscPipeline,
@@ -416,6 +418,73 @@ describe("experimental.serverComponents from farm.config", () => {
       (plugin) => plugin.name,
     );
     expect(names.filter((name) => name === "vite:react-refresh")).toHaveLength(1);
+  });
+
+  it("reloads nothing in development when an API route file is deleted", async () => {
+    const root = createApp();
+    const config = (await createFarmRscViteConfig(
+      { experimental: { serverComponents: { mode: "rsc" as const } } },
+      { root, command: "serve" },
+    )) as InlineConfig;
+    const files: Record<string, string> = {
+      "src/lib/shared.ts": 'export const shared = "shared";',
+      "src/app/api/gone/route.ts": 'export function GET() { return new Response("gone"); }',
+      "src/app/api/kept/route.ts":
+        'import { shared } from "../../../lib/shared";\nexport function GET() { return new Response(shared); }',
+    };
+    for (const [file, source] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), source);
+    }
+    const server = await createServer({ ...config, logLevel: "silent", server: { watch: null } });
+    try {
+      // Vite keys its module graph by real POSIX paths, Windows included.
+      const realRoot = realpathSync(root);
+      const file = (relative: string) => path.join(realRoot, relative).replace(/\\/g, "/");
+      // As the API and middleware plugins load them: entries nothing in the graph imports.
+      for (const route of ["src/app/api/gone/route.ts", "src/app/api/kept/route.ts"]) {
+        await loadFarmDevModule(server, file(route));
+      }
+
+      // The modules left after each plugin's `hotUpdate` hook; Vite fully reloads any that are.
+      const ssr = server.environments.ssr;
+      const toReload = async (deleted: string) => {
+        const hooks = ssr.plugins.flatMap((plugin) => (plugin.hotUpdate ? [plugin.hotUpdate] : []));
+        const rank = (hook: (typeof hooks)[number]) => {
+          const order = typeof hook === "object" ? hook.order : undefined;
+          return order === "pre" ? 0 : order === "post" ? 2 : 1;
+        };
+        let modules = [...(ssr.moduleGraph.getModulesByFile(deleted) ?? [])];
+        for (const hook of [...hooks].sort((a, b) => rank(a) - rank(b))) {
+          const handler = typeof hook === "function" ? hook : hook.handler;
+          const options: HotUpdateOptions = {
+            type: "delete",
+            file: deleted,
+            timestamp: Date.now(),
+            modules,
+            read: async () => "",
+            server,
+          };
+          modules =
+            (await handler.call(
+              { ...ssr.pluginContainer.minimalContext, environment: ssr },
+              options,
+            )) ?? modules;
+        }
+        return modules.map((node) => node.file);
+      };
+
+      const gone = file("src/app/api/gone/route.ts");
+      expect(ssr.moduleGraph.getModulesByFile(gone)?.size).toBe(1);
+      rmSync(gone);
+      expect(await toReload(gone)).toEqual([]);
+      // A deleted module a route imports still reloads.
+      const shared = file("src/lib/shared.ts");
+      rmSync(shared);
+      expect(await toReload(shared)).toEqual([shared]);
+    } finally {
+      await server.close();
+    }
   });
 
   it("names the packages to install when they are missing", async () => {
