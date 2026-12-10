@@ -511,6 +511,24 @@ describe("whole-build disk cache", () => {
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
   });
 
+  it("reuses a build after its server wrote V8's compile cache into the output", async () => {
+    const { context, outputFile } = await makeTempProject();
+    // The build leaves the folder the launcher in index.mjs points Node at.
+    const compileCache = path.join(path.dirname(outputFile), ".compile-cache");
+    await fs.mkdir(compileCache);
+
+    await recordBuild(context);
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+    // What Node writes there on the server's first start.
+    await fs.mkdir(path.join(compileCache, "v24.0.0-x64-0-501"));
+    await fs.writeFile(path.join(compileCache, "v24.0.0-x64-0-501", "entry"), "bytecode");
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+
+    // Any other change to the output still rebuilds.
+    await fs.writeFile(path.join(path.dirname(outputFile), "extra.mjs"), "export {};\n");
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
   it("tracks linked workspace packages under node_modules and invalidates on edits", async () => {
     const { root, context } = await makeTempProject();
     const workspacePkgRoot = await makeTempDir("farm-linked-pkg-");

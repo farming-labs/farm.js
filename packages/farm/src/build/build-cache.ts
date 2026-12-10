@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ResolvedFarmConfig } from "../config";
 import { createBundledEnv } from "../env";
+import { FARM_COMPILE_CACHE_DIR } from "../nitro/node-server-entry";
 import { getFarmSourceRoots } from "../source-roots";
 import { FARM_VERSION } from "../version";
 import { startFarmBuildRecord, stopFarmBuildRecord, type FarmBuildRecord } from "./build-record";
@@ -1315,7 +1316,9 @@ export async function writeFarmBuildCacheManifest(
 
   const outputSnapshot = walkTreeSnapshot(outputRootDirs, {
     maxFiles: MAX_TRACKED_OUTPUT_FILES,
-    skipDirs: new Set<string>(),
+    // The built server writes V8's code cache there each time it starts, and Node checks every
+    // entry against the code it compiles, so a reused build may keep it.
+    skipDirs: new Set([FARM_COMPILE_CACHE_DIR]),
   });
   if (!outputSnapshot || outputSnapshot.files.length === 0) return;
 
