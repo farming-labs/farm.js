@@ -438,10 +438,28 @@ function sendFarmDirectResponse(req, res, response, activeResponses, nodeServer,
   }
 }
 
+function waitForFarmDirectDrain(res) {
+  if (res.destroyed || res.writableEnded) return false;
+  return new Promise((resolve) => {
+    const settle = (writable) => {
+      res.off("drain", onDrain);
+      res.off("close", onDisconnect);
+      res.off("error", onDisconnect);
+      resolve(writable);
+    };
+    const onDrain = () => settle(true);
+    const onDisconnect = () => settle(false);
+    res.once("drain", onDrain);
+    res.once("close", onDisconnect);
+    res.once("error", onDisconnect);
+  });
+}
+
 async function streamFarmDirectBody(body, res, activeResponses, nodeServer, getShuttingDown) {
   const reader = body.getReader();
   let aborted = false;
   const onClose = () => {
+    if (aborted) return;
     aborted = true;
     reader.cancel().catch(() => {});
   };
@@ -451,15 +469,19 @@ async function streamFarmDirectBody(body, res, activeResponses, nodeServer, getS
       const { done, value } = await reader.read();
       if (done || aborted || res.destroyed) break;
       if (value && value.byteLength > 0 && !res.write(value)) {
-        await new Promise((resolve) => res.once("drain", resolve));
+        if (aborted || !(await waitForFarmDirectDrain(res))) {
+          onClose();
+          break;
+        }
       }
     }
   } catch (error) {
     if (!aborted) sendFarmDirectErrorResponse(res, error);
   } finally {
     res.off("close", onClose);
+    if (aborted) reader.releaseLock();
     activeResponses.delete(res);
-    if (!res.writableEnded && !res.destroyed) res.end();
+    if (!aborted && !res.writableEnded && !res.destroyed) res.end();
     if (getShuttingDown()) nodeServer.closeIdleConnections?.();
   }
 }
