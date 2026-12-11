@@ -1752,7 +1752,9 @@ With experimental RSC enabled, failures before the HTML shell is sent render the
 `error.tsx` through RSC and SSR with status `500` and `Cache-Control: private, no-store`.
 `{ mode: "rsc" }` answers unmatched URLs and `notFound()` (in a page, in middleware, or in the action
 of a form posted without JavaScript) with a `404` and the app's not-found page inside the root
-layout, or a plain `404` when the app has none. When `notFound()` runs after the shell streamed,
+layout, or a plain `404` when the app has none. A client navigation to such a URL renders the
+not-found page in place without loading a document, so Back returns to the previous page; with no
+not-found page, it loads the URL as a document. When `notFound()` runs after the shell streamed,
 the browser loads the not-found page for the URL in the page's place, inside the root layout, and
 marks the document `noindex`; an app without one gets Farm.js's built-in not-found page. A
 `redirect()` after the shell streamed replaces the page with its target. A form

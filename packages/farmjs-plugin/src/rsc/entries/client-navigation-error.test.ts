@@ -33,19 +33,19 @@ function buildBoundary(deps: { farmNavigateRef: unknown; location: unknown }) {
     "React",
     "farmNavigateRef",
     "location",
-    `${entry.slice(start, end)}\nreturn [FarmNavigationErrorBoundary, farmLateNotFoundRef];`,
+    `${entry.slice(start, end)}\nreturn [FarmNavigationErrorBoundary, farmNotFoundRef];`,
   )(React, deps.farmNavigateRef, deps.location);
 }
 
 function setup() {
   const navigate = vi.fn();
   const location = { reload: vi.fn() };
-  const [Boundary, lateNotFoundRef] = buildBoundary({
+  const [Boundary, notFoundRef] = buildBoundary({
     farmNavigateRef: { current: navigate },
     location,
   });
   const showNotFound = vi.fn();
-  lateNotFoundRef.current = showNotFound;
+  notFoundRef.current = showNotFound;
   return { Boundary, navigate, location, showNotFound };
 }
 
@@ -116,13 +116,23 @@ return FarmNavigationErrorBoundary;`,
     ]);
   });
 
-  it("loads any other failure as a document, so the server answers with its status", () => {
-    const { Boundary, navigate, location } = setup();
-    const boundary = new Boundary({ payload: {}, navigated: true });
+  it("shows the not-found page in place for a notFound(), without loading a document", () => {
+    const { Boundary, navigate, location, showNotFound } = setup();
+    const payload = {};
+    const boundary = new Boundary({ payload, navigated: true });
     boundary.componentDidCatch(Object.assign(new Error("not found"), { digest: "FARM_NOT_FOUND" }));
-    boundary.componentDidCatch(new Error("broken page failed"));
-    expect(location.reload).toHaveBeenCalledTimes(2);
+    expect(showNotFound).toHaveBeenCalledWith(payload);
+    expect(location.reload).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("loads any other failure as a document, so the server answers with its status", () => {
+    const { Boundary, navigate, location, showNotFound } = setup();
+    const boundary = new Boundary({ payload: {}, navigated: true });
+    boundary.componentDidCatch(new Error("broken page failed"));
+    expect(location.reload).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(showNotFound).not.toHaveBeenCalled();
   });
 
   it("leaves an error in the first render to React", () => {
@@ -149,6 +159,7 @@ return FarmNavigationErrorBoundary;`,
     expect(first.render()).toBeNull();
     first.componentDidCatch(error);
     expect(showNotFound).toHaveBeenCalledTimes(1);
+    expect(showNotFound).toHaveBeenCalledWith(first.props.payload);
     expect(navigate).not.toHaveBeenCalled();
     expect(location.reload).not.toHaveBeenCalled();
   });

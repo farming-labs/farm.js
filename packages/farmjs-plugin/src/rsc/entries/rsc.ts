@@ -2093,12 +2093,6 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
   }
 }
 
-/**
- * The app's not-found page for a URL no route answers and for notFound(): the root not-found file
- * inside the root layout, titled as core's servers title it. Null when the app has none, so the
- * caller answers its plain 404. A client navigation gets null too: on a 404 it loads the URL as a
- * document, which renders this page.
- */
 // Farm.js's not-found page, for a page that calls notFound() after its shell streamed in an app
 // without not-found.tsx: that document is already a 200, so it has to show something.
 const farmBuiltInNotFoundModule = {
@@ -2109,16 +2103,21 @@ const farmBuiltInNotFoundModule = {
     ),
 };
 
-// { late: true } answers the browser's request for the not-found page as a payload: the page it
-// shows called notFound() after its shell streamed, when the status was already 200. The payload
-// marks the document noindex, as core's late not-found recovery does.
+/**
+ * The app's not-found page for a URL no route answers and for notFound(): the root not-found file
+ * inside the root layout, titled as core's servers title it, with status 404. Null when the app has
+ * none, so the caller answers its plain 404. A client navigation gets it as a payload, which the
+ * browser renders in place, as it renders any page.
+ *
+ * { late: true } answers the browser's request for the not-found page after the page it shows
+ * called notFound() once its shell streamed, when the status was already 200. That payload marks the
+ * document noindex, as core's late not-found recovery does.
+ */
 async function renderFarmNotFoundPage(request, { late = false } = {}) {
   const notFoundModule =
     getRouteModules('/page.tsx', notFounds, 'not-found')[0] ?? (late ? farmBuiltInNotFoundModule : undefined);
   if (!notFoundModule) return null;
-  const wantsPayload = (request.headers.get('accept') || '').includes('text/x-component');
-  // A client navigation to a missing page loads it as a document; only the late request is a payload.
-  if (wantsPayload !== late) return null;
+  const asPayload = late || (request.headers.get('accept') || '').includes('text/x-component');
   try {
     const h = React.createElement;
     const pathname = new URL(request.url).pathname;
@@ -2157,7 +2156,7 @@ async function renderFarmNotFoundPage(request, { late = false } = {}) {
       metadata: { title: resolveMetadataTitle(notFoundMetadata.title) },${i18n ? "\n      i18n: farmI18nSnapshot," : ""}
     };
     const rscStream = renderToReadableStream(payload, { onError: farmRscOnError });
-    if (late) {
+    if (asPayload) {
       return new Response(rscStream, {
         status: 404,
         headers: { 'content-type': 'text/x-component', 'cache-control': 'no-store' },
