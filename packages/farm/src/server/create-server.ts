@@ -183,7 +183,7 @@ function inlineEnvScope(scope: Record<string, unknown> | undefined) {
 }
 
 async function resolveInlineConfig(
-  config: FarmConfig,
+  config: FarmConfig | FarmUserConfig,
   mode: "development" | "production",
 ): Promise<ResolvedFarmConfig> {
   // Programmatic callers can pass resolveConfig's output. Re-resolving it would

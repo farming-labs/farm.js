@@ -1,0 +1,120 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolveConfig } from "../config";
+import { definePlugin, PluginManager } from "../plugin";
+import { logger } from "../utils";
+
+const health = () => definePlugin({ name: "farm:health", runtime: {} });
+
+function userPluginNames(plugins: Array<{ name: string }>) {
+  return plugins.map((plugin) => plugin.name).filter((name) => !name.startsWith("farm:native"));
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("top-level plugins entries", () => {
+  it("drops false, null and undefined so `condition && plugin()` works", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const resolved = await resolveConfig(
+      { plugins: [false, null, undefined, health()] },
+      "production",
+    );
+    expect(userPluginNames(resolved.plugins)).toEqual(["farm:health"]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("flattens nested arrays without a warning", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const resolved = await resolveConfig({ plugins: [[health()]] }, "production");
+    expect(userPluginNames(resolved.plugins)).toEqual(["farm:health"]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("throws with the index for entries that are not named plugin objects", async () => {
+    await expect(resolveConfig({ plugins: [42 as never] }, "production")).rejects.toThrow(
+      "plugins[0] is invalid",
+    );
+    await expect(resolveConfig({ plugins: [health(), {} as never] }, "production")).rejects.toThrow(
+      "plugins[1] is invalid",
+    );
+    await expect(
+      resolveConfig({ plugins: [[health(), "x" as never]] }, "production"),
+    ).rejects.toThrow("plugins[0][1] is invalid");
+    await expect(
+      resolveConfig({ plugins: [{ name: " " } as never] }, "production"),
+    ).rejects.toThrow("plugins[0] requires a name");
+  });
+
+  it("warns once per entry and drops Vite plugins, pointing to vite.plugins", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const resolved = await resolveConfig(
+      {
+        plugins: [
+          [[{ name: "vite:x", transform() {} } as never]],
+          { name: "vite-plugin-svgr", enforce: "pre", load() {} } as never,
+          health(),
+        ],
+      },
+      "production",
+    );
+    expect(userPluginNames(resolved.plugins)).toEqual(["farm:health"]);
+    const messages = warn.mock.calls.map(([message]) => String(message));
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toContain('plugins[0] ("vite:x")');
+    expect(messages[1]).toContain('plugins[1] ("vite-plugin-svgr")');
+    for (const message of messages) expect(message).toContain("`vite.plugins`");
+  });
+
+  it("names every Vite plugin a factory array returns in one warning", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const tailwind = [
+      { name: "@tailwindcss/vite:scan", configureServer() {} },
+      { name: "@tailwindcss/vite:generate:serve", apply: "serve", transform() {} },
+    ];
+    const resolved = await resolveConfig({ plugins: [tailwind as never] }, "production");
+    expect(userPluginNames(resolved.plugins)).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain(
+      '("@tailwindcss/vite:scan", "@tailwindcss/vite:generate:serve")',
+    );
+  });
+
+  it("keeps a Vite-style `config` hook from replacing the Farm.js config", async () => {
+    vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const resolved = await resolveConfig(
+      {
+        root: "/app",
+        plugins: [
+          {
+            name: "vite-plugin-alias",
+            config: () => ({ resolve: { alias: {} } }),
+            transform() {},
+          } as never,
+        ],
+      },
+      "production",
+    );
+    const manager = new PluginManager({ config: resolved, isDev: false, isProd: true });
+    manager.addPlugins(resolved.plugins);
+    const config = await manager.runHookSerial("config", resolved);
+    expect(config.root).toBe("/app");
+  });
+
+  it("does not warn for a Farm.js plugin that uses hooks Vite shares", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const resolved = await resolveConfig(
+      {
+        plugins: [
+          definePlugin({ name: "farm:resolved", configResolved() {} }),
+          // Farm.js-only keys win over Vite-only ones.
+          { name: "farm:hybrid", setup() {}, transform() {} } as never,
+        ],
+      },
+      "production",
+    );
+    expect(userPluginNames(resolved.plugins)).toEqual(["farm:resolved", "farm:hybrid"]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
