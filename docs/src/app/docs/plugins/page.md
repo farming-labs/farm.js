@@ -509,13 +509,13 @@ export default defineConfig({
 
 The built-in redaction list is `authorization`, `cookie`, `set-cookie`, `proxy-authorization`, `x-api-key`, `api_key`, `apikey`, `access_token`, `token`, `password`, and `secret`. It applies to query-string values in the logged path and to any header you select with `headers`; repeated keys and the original encoding of other query values are preserved. `4xx` responses log at level `warn` and `5xx` responses at `error` (written to `stderr`); everything else is `info`.
 
-The `beforeRequest` and `afterResponse` callback options still work as deprecated aliases for the Node-only flat hooks. New code should write a plugin with `runtime.before` or `runtime.after` instead.
+The `beforeRequest` and `afterResponse` callback options are deprecated. They register the flat hooks of the same names, which only `farm dev` calls; a production build never runs them. Write a plugin with `runtime.before` or `runtime.after` instead.
 
 ## Legacy hooks
 
-Existing flat hooks such as `beforeRequest`, `afterResponse`, `beforeApiHandler`, `afterRender`, `beforeBundle`, and `shutdown` remain supported. They are deprecated where a structured equivalent exists. New plugins should use the grouped interface; do not define both versions of the same phase in one plugin because Farm.js will run both.
+The flat request hooks `beforeRequest`, `afterResponse`, `beforeApiHandler`, and `afterApiHandler` run only in `farm dev`, where the Vite development server calls them. The production server never calls them, on Node or any other target, so a plugin that relies on them does nothing once deployed. Move that work to `runtime.before` and `runtime.after`: the production server runs both for pages, API routes, and other responses, not only API handlers. An app on React's own server components engine (`serverComponents: { mode: "rsc" }`) runs neither the flat request hooks nor the `runtime` hooks; see [Server rendering](/docs/server-rendering#react-server-components).
 
-The Node-specific `beforeRequest` and `afterResponse` hooks remain available as compatibility escape hatches. Prefer `runtime.before` and `runtime.after` for portable plugins.
+Other flat hooks such as `afterRender`, `beforeBundle`, and `shutdown` remain supported. They are deprecated where a structured equivalent exists. New plugins should use the grouped interface; do not define both versions of the same phase in one plugin because Farm.js will run both.
 
 ## Production checklist
 

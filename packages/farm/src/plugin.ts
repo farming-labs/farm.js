@@ -709,13 +709,19 @@ export interface FarmPlugin<
     render: RenderLifecyclePayload,
     context: FarmPluginContextFor<TIntegrationInstance, TIntegrationBound>,
   ) => string | Promise<string> | void | Promise<void>;
-  /** @deprecated Use `runtime.before` instead. */
+  /**
+   * @deprecated Use `runtime.before` instead. Only `farm dev` calls this hook; the production
+   * server never does.
+   */
   beforeApiHandler?: (
     request: Request,
     api: APIHandlerLifecyclePayload,
     context: FarmRequestPluginContextFor<TIntegrationInstance, TIntegrationBound>,
   ) => Request | Promise<Request> | void | Promise<void>;
-  /** @deprecated Use `runtime.after` instead. */
+  /**
+   * @deprecated Use `runtime.after` instead. Only `farm dev` calls this hook; the production
+   * server never does.
+   */
   afterApiHandler?: (
     response: Response,
     api: APIHandlerLifecyclePayload,
@@ -755,13 +761,19 @@ export interface FarmPlugin<
     context: FarmPluginContextFor<TIntegrationInstance, TIntegrationBound>,
   ) => void | Promise<void>;
 
-  /** @deprecated Use the Web Request based `runtime.before` hook instead. */
+  /**
+   * @deprecated Use the Web Request based `runtime.before` hook instead. Only `farm dev` calls
+   * this hook; the production server never does, on Node or any other target.
+   */
   beforeRequest?: (
     req: FarmRequest,
     res: FarmResponse,
     context: FarmRequestPluginContextFor<TIntegrationInstance, TIntegrationBound>,
   ) => void | Promise<void>;
-  /** @deprecated Use the Web Response based `runtime.after` hook instead. */
+  /**
+   * @deprecated Use the Web Response based `runtime.after` hook instead. Only `farm dev` calls
+   * this hook; the production server never does, on Node or any other target.
+   */
   afterResponse?: (
     req: FarmRequest,
     res: FarmResponse,
