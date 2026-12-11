@@ -49,15 +49,20 @@ export default defineHandler((event) => {
 	if (encodings.length > 1) {
 		event.res.headers.append("Vary", "Accept-Encoding");
 	}
-	const ifNotMatch = event.req.headers.get("if-none-match") === asset.etag;
-	if (ifNotMatch) {
-		event.res.status = 304;
-		event.res.statusText = "Not Modified";
-		return "";
-	}
-	const ifModifiedSinceH = event.req.headers.get("if-modified-since");
 	const mtimeDate = new Date(asset.mtime);
-	if (ifModifiedSinceH && asset.mtime && new Date(ifModifiedSinceH) >= mtimeDate) {
+	// RFC 9110 13.2.2: If-None-Match (weak comparison) wins; If-Modified-Since only applies without it.
+	const ifNoneMatch = event.req.headers.get("if-none-match");
+	const ifModifiedSince = event.req.headers.get("if-modified-since");
+	const notModified = ifNoneMatch !== null
+		? etagListMatches(ifNoneMatch, asset.etag)
+		: Boolean(ifModifiedSince && asset.mtime && Math.floor(mtimeDate.getTime() / 1000) <= Math.floor(new Date(ifModifiedSince).getTime() / 1000));
+	if (notModified) {
+		if (asset.etag) {
+			event.res.headers.set("ETag", asset.etag);
+		}
+		if (asset.mtime) {
+			event.res.headers.set("Last-Modified", mtimeDate.toUTCString());
+		}
 		event.res.status = 304;
 		event.res.statusText = "Not Modified";
 		return "";
@@ -103,6 +108,17 @@ export default defineHandler((event) => {
 		return data.subarray(range.start, range.end + 1);
 	});
 });
+function etagListMatches(header, etag) {
+	const tags = header.split(",").map((tag) => tag.trim());
+	if (tags.includes("*")) {
+		return true;
+	}
+	if (!etag) {
+		return false;
+	}
+	const opaque = etag.replace(/^W\\//, "");
+	return tags.some((tag) => tag.replace(/^W\\//, "") === opaque);
+}
 // One "bytes=" range; anything else (several ranges, other units) gets the whole file.
 function parseRange(header, size) {
 	const match = RANGE_RE.exec(header);

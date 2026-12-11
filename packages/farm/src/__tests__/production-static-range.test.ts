@@ -44,6 +44,13 @@ async function createFixture(): Promise<string> {
     path.join(root, "src", "app", "page.tsx"),
     `export default function HomePage() { return <main>static-range-home</main>; }`,
   );
+  // Prerendered, so Nitro's static handler serves its HTML.
+  await fs.mkdir(path.join(root, "src", "app", "about"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "src", "app", "about", "page.tsx"),
+    `export const dynamic = "force-static";
+export default function AboutPage() { return <main>static-range-about</main>; }`,
+  );
   await fs.writeFile(path.join(root, "public", "videos", "clip.mp4"), clip);
 
   return root;
@@ -135,6 +142,55 @@ describe("production static files and byte ranges", () => {
         const page = await fetch(production.origin, { headers: { range: "bytes=0-1" } });
         expect(page.status).toBe(200);
         await expect(page.text()).resolves.toContain("static-range-home");
+
+        const aboutUrl = `${production.origin}/about`;
+        const about = await fetch(aboutUrl);
+        expect(about.status).toBe(200);
+        const aboutEtag = about.headers.get("etag");
+        expect(aboutEtag).toBeTruthy();
+        const aboutHtml = await about.text();
+        expect(aboutHtml).toContain("static-range-about");
+
+        // Conditional requests follow RFC 9110 13.2.2 for public files and prerendered pages alike.
+        for (const [target, current, body] of [
+          [url, etag!, clip],
+          [aboutUrl, aboutEtag!, aboutHtml],
+        ] as const) {
+          const served = await fetch(target);
+          const lastModified = served.headers.get("last-modified");
+          expect(lastModified).toBeTruthy();
+          await served.arrayBuffer();
+
+          // A rolled-back deploy has an older mtime: a different ETag must not fall back to dates.
+          const tomorrow = new Date(Date.now() + 86_400_000).toUTCString();
+          const changed = await fetch(target, {
+            headers: { "if-none-match": '"stale"', "if-modified-since": tomorrow },
+          });
+          expect(changed.status).toBe(200);
+          if (typeof body === "string") {
+            await expect(changed.text()).resolves.toBe(body);
+          } else {
+            expect(await readBytes(changed)).toEqual(body);
+          }
+
+          // Last-Modified has whole seconds; echoing it back must match the millisecond mtime.
+          const sameDate = await fetch(target, { headers: { "if-modified-since": lastModified! } });
+          expect(sameDate.status).toBe(304);
+          await sameDate.arrayBuffer();
+
+          for (const ifNoneMatch of [
+            `"x", ${current}`,
+            `W/${current.replace(/^W\//, "")}`,
+            "*",
+            current,
+          ]) {
+            const notModified = await fetch(target, { headers: { "if-none-match": ifNoneMatch } });
+            expect(notModified.status, ifNoneMatch).toBe(304);
+            expect(notModified.headers.get("etag")).toBe(current);
+            expect(notModified.headers.get("last-modified")).toBe(lastModified);
+            await notModified.arrayBuffer();
+          }
+        }
 
         const player = await fetch(`${production.origin}${FARM_VIDEO_PLAYER_PATH}`);
         expect(player.status).toBe(200);
