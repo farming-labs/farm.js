@@ -1,10 +1,11 @@
 // @vitest-environment node
 
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "fs/promises";
+import { EventEmitter, on } from "node:events";
 import { tmpdir } from "os";
 import path from "path";
 import { transform } from "esbuild";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createFarmBunServerEntry,
   createFarmCompileCacheLauncher,
@@ -89,6 +90,65 @@ describe("Farm production Node entry", () => {
     expect(source).toContain('process.env.NITRO_APP_BASE_URL ?? "/app"');
     expect(source).toContain("farmDirectFetch(request, req, res, server.waitUntil)");
   });
+
+  it.each(["drain", "close", "error"])(
+    "settles a backpressured direct response on %s",
+    async (event) => {
+      const source = createFarmNodeServerEntry({
+        nitroEntryFile: "nitro-entry.mjs",
+        nodeAdapterModule: "srvx/node",
+        server: resolveFarmServerConfig({}),
+        websocketAdapterModule: "crossws/adapters/node",
+        directFetch: true,
+      });
+      const helpers = source.slice(
+        source.indexOf("function sendFarmDirectErrorResponse"),
+        source.indexOf("const farmServerConfig"),
+      );
+      const streamBody = new Function(helpers + "\nreturn streamFarmDirectBody;")();
+      const cancel = vi.fn(() => new Promise<void>(() => {}));
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(Uint8Array.of(1));
+          controller.enqueue(Uint8Array.of(2));
+          controller.close();
+        },
+        cancel,
+      });
+      const res = Object.assign(new EventEmitter(), {
+        destroyed: false,
+        writableEnded: false,
+        write: vi.fn().mockReturnValueOnce(false).mockReturnValue(true),
+        end: vi.fn(),
+      });
+      const activeResponses = new Set([res]);
+      const registrations = on(res, "newListener");
+      const sending = streamBody(body, res, activeResponses, {}, () => false);
+      for await (const [name] of registrations) {
+        if (name === "drain") break;
+      }
+      expect(res.listenerCount("drain")).toBe(1);
+      expect(activeResponses.has(res)).toBe(true);
+      expect(res.write.mock.calls).toEqual([[Uint8Array.of(1)]]);
+
+      if (event === "error") res.emit("error", new Error("socket failed"));
+      else res.emit(event);
+      await sending;
+
+      expect(activeResponses.has(res)).toBe(false);
+      expect(res.eventNames()).toEqual([]);
+      if (event === "drain") {
+        expect(res.write.mock.calls).toEqual([[Uint8Array.of(1)], [Uint8Array.of(2)]]);
+        expect(res.end).toHaveBeenCalledOnce();
+        expect(cancel).not.toHaveBeenCalled();
+      } else {
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(body.locked).toBe(false);
+        expect(res.write).toHaveBeenCalledOnce();
+        expect(res.end).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it("gives the Bun entry Farm's startup and shutdown instead of srvx's", async () => {
     const source = createFarmBunServerEntry({
