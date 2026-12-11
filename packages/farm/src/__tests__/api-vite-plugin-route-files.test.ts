@@ -78,4 +78,32 @@ describe("standalone API plugin route files", () => {
     server.watcher.emit("change", freshFile);
     await expect.poll(() => read(`${origin}/api/fresh`), { timeout: 30_000 }).toBe("200 fresh two");
   }, 90_000);
+
+  it("serves a routes file created or deleted while the dev server runs", async () => {
+    const { origin, apiDir, server } = await startApp();
+    // The first request waits for route discovery, which would otherwise find the files below.
+    expect(await read(`${origin}/api/start`)).toBe("200 start");
+    const srcDir = path.dirname(path.dirname(apiDir));
+    const endpoint = (routePath: string, body: string) =>
+      `export const endpoint = Object.assign(() => new Response(${JSON.stringify(body)}), ` +
+      `{ __path: ${JSON.stringify(routePath)}, __method: "GET" });\n`;
+
+    const routesFile = path.join(srcDir, "routes.js");
+    await fs.writeFile(routesFile, endpoint("/api/root", "root"));
+    server.watcher.emit("add", routesFile);
+    const farmRoutesFile = path.join(srcDir, "farm.routes.js");
+    await fs.writeFile(farmRoutesFile, endpoint("/api/farm", "farm"));
+    server.watcher.emit("add", farmRoutesFile);
+    await expect.poll(() => read(`${origin}/api/root`), { timeout: 30_000 }).toBe("200 root");
+    await expect.poll(() => read(`${origin}/api/farm`), { timeout: 30_000 }).toBe("200 farm");
+
+    await fs.rm(routesFile);
+    server.watcher.emit("unlink", routesFile);
+    await expect
+      .poll(async () => (await fetch(`${origin}/api/root`)).status, { timeout: 30_000 })
+      .toBe(404);
+    // The other routes file and the file routes keep serving.
+    expect(await read(`${origin}/api/farm`)).toBe("200 farm");
+    expect(await read(`${origin}/api/start`)).toBe("200 start");
+  }, 90_000);
 });
