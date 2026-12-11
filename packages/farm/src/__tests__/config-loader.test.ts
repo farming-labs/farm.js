@@ -1,11 +1,12 @@
 // @vitest-environment node
 
 import { realpathSync } from "node:fs";
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { loadConfig } from "../config";
 import {
   createFarmConfigResolutionPlugin,
   getFarmConfigFileDependencies,
@@ -17,6 +18,200 @@ const temporaryRoots = new Set<string>();
 afterEach(async () => {
   await Promise.all([...temporaryRoots].map((root) => rm(root, { recursive: true, force: true })));
   temporaryRoots.clear();
+});
+
+describe("config evaluation errors", () => {
+  it("ignores unrelated options passed to the public config file loader", async () => {
+    const { loadFarmConfigFile: loadPublicConfigFile } = await import("../server");
+    const root = await createProject();
+    const configPath = path.join(root, "farm.config.ts");
+    const options = {
+      root,
+      normalize: () => ({ changed: true }),
+      onErrorLocation: () => {
+        throw new Error("unexpected callback");
+      },
+    };
+    await writeFile(configPath, "export default { value: 1 };");
+    await expect(loadPublicConfigFile(configPath, options)).resolves.toEqual({ value: 1 });
+
+    await writeFile(configPath, 'throw new TypeError("bad config");');
+    await expect(loadPublicConfigFile(configPath, options)).rejects.toMatchObject({
+      name: "TypeError",
+      message: "bad config",
+    });
+  });
+
+  it("points through a rewritten helper import and removed TypeScript to the config", async () => {
+    const root = await createProject();
+    await writeFile(
+      path.join(root, "farm.config.ts"),
+      [
+        'import { defineConfig } from "@farm.js/core";',
+        "type Label = string;",
+        "",
+        "function label(): Label { throw new Error('bad label'); }",
+        "export default defineConfig({ label: label() });",
+      ].join("\n"),
+    );
+
+    const error = await loadConfig(root).catch((error) => error);
+    expect(error.message).toContain("bad label (farm.config.ts:4:33)");
+    expect(error.cause.stack).toContain("farm.config.ts:5:38");
+    expect(error.cause.stack).not.toContain("data:text/javascript");
+    await expect(readdir(path.join(root, ".farm", ".config-loader"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("maps the throwing frame when the method name contains parentheses", async () => {
+    const root = await createProject();
+    await writeFile(
+      path.join(root, "farm.config.ts"),
+      [
+        "const checks = {",
+        '  "check (dev)"() {',
+        '    throw new Error("invalid config");',
+        "  }",
+        "};",
+        'checks["check (dev)"]();',
+      ].join("\n"),
+    );
+
+    const error = await loadConfig(root).catch((error) => error);
+    expect(error.message).toBe(
+      "Failed to load config from farm.config.ts: invalid config (farm.config.ts:3:11)",
+    );
+    expect(error.cause.stack).toContain(`check (dev) (${path.join(root, "farm.config.ts")}:3:11)`);
+    expect(error.cause.stack).not.toContain("data:text/javascript");
+  });
+
+  it("points to the throwing local module and its caller after the bundle is removed", async () => {
+    const root = await createProject();
+    await mkdir(path.join(root, "src"));
+    await writeFile(
+      path.join(root, "src", "site.ts"),
+      "export function site(): string {\n\n    throw new Error('bad site');\n}",
+    );
+    await writeFile(
+      path.join(root, "farm.config.ts"),
+      "import { site } from './src/site';\nexport default { site: site() };",
+    );
+
+    const error = await loadConfig(root).catch((error) => error);
+    expect(error.message).toContain("bad site (src/site.ts:3:11)");
+    expect(error.cause.stack).toContain("farm.config.ts:2:24");
+    expect(error.cause.stack).not.toContain(".config-loader");
+    expect(await readdir(path.join(root, ".farm", ".config-loader"))).toEqual([]);
+  });
+
+  it("maps a getter invoked while copying a config with no root", async () => {
+    const root = await createProject();
+    await writeFile(
+      path.join(root, "farm.config.ts"),
+      [
+        "type Env = string;",
+        "export default {",
+        "  get env(): Env {",
+        '    throw new Error("missing env");',
+        "  }",
+        "};",
+      ].join("\n"),
+    );
+
+    const error = await loadConfig(root).catch((error) => error);
+    expect(error.message).toBe(
+      "Failed to load config from farm.config.ts: missing env (farm.config.ts:4:11)",
+    );
+    expect(error.cause.stack).toContain("farm.config.ts:4:11");
+    expect(error.cause.stack).not.toContain("data:text/javascript");
+  });
+
+  it("maps a root getter from an imported config before removing its bundle", async () => {
+    const root = await createProject();
+    await writeFile(path.join(root, "farm.config.ts"), 'export { default } from "./site";');
+    await writeFile(
+      path.join(root, "site.ts"),
+      'export default {\n  get root(): string {\n    throw new Error("missing root");\n  }\n};',
+    );
+
+    const error = await loadConfig(root).catch((error) => error);
+    expect(error.message).toBe(
+      "Failed to load config from farm.config.ts: missing root (site.ts:3:11)",
+    );
+    expect(error.cause.stack).toContain("site.ts:3:11");
+    expect(error.cause.stack).not.toContain(".config-loader");
+    expect(await readdir(path.join(root, ".farm", ".config-loader"))).toEqual([]);
+  });
+
+  it("includes the location of a frozen error and preserves the original cause", async () => {
+    const root = await createProject();
+    await writeFile(
+      path.join(root, "farm.config.ts"),
+      "type Label = string;\nthrow Object.freeze(new TypeError('frozen'));",
+    );
+
+    const error = await loadConfig(root).catch((error) => error);
+    expect(error.message).toContain("frozen (farm.config.ts:2:21)");
+    expect(error.cause.name).toBe("TypeError");
+    expect(Object.isFrozen(error.cause)).toBe(true);
+  });
+
+  it("keeps the original failure when the thrown value has an unreadable stack", async () => {
+    const root = await createProject();
+    await writeFile(
+      path.join(root, "farm.config.ts"),
+      'throw { message: "bad config", get stack() { throw new Error("unreadable stack"); } };',
+    );
+
+    const error = await loadConfig(root).catch((error) => error);
+    expect(error.message).toBe("Failed to load config from farm.config.ts: bad config");
+    expect(error.cause.message).toBe("bad config");
+  });
+
+  it("reports a location without invoking a custom stack setter", async () => {
+    const root = await createProject();
+    await writeFile(
+      path.join(root, "farm.config.ts"),
+      [
+        'const error = new Error("original failure");',
+        "const stack = error.stack;",
+        'Object.defineProperty(error, "stack", {',
+        "  get() { return stack; },",
+        '  set() { error.message = "stack setter ran"; }',
+        "});",
+        "throw error;",
+      ].join("\n"),
+    );
+
+    const error = await loadConfig(root).catch((error) => error);
+    expect(error.message).toBe(
+      "Failed to load config from farm.config.ts: original failure (farm.config.ts:1:15)",
+    );
+    expect(error.cause.message).toBe("original failure");
+    expect(Object.getOwnPropertyDescriptor(error.cause, "stack")?.set).toBeTypeOf("function");
+  });
+
+  it("formats a structured error from the first read of its stack", async () => {
+    const root = await createProject();
+    await writeFile(
+      path.join(root, "farm.config.ts"),
+      [
+        "throw {",
+        '  name: "ConfigError",',
+        "  reads: 0,",
+        "  get stack() {",
+        '    if (++this.reads === 1) return "missing config value";',
+        '    throw new Error("stack already read");',
+        "  }",
+        "};",
+      ].join("\n"),
+    );
+
+    const error = await loadConfig(root).catch((error) => error);
+    expect(error.message).toBe("Failed to load config from farm.config.ts: missing config value");
+    expect(error.cause.reads).toBe(1);
+  });
 });
 
 describe("Farm config helper import fast path", () => {

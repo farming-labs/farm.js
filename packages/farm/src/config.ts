@@ -57,13 +57,14 @@ import {
   type ResolvedFarmServerConfig,
 } from "./server-http";
 import {
-  loadFarmConfigFile,
+  evaluateFarmConfigFile,
   resolveFarmLayers,
   setFarmConfigFileDependencies,
   type FarmLayerEntry,
   type ResolvedFarmLayer,
 } from "./layers";
 import { bundleNodeModule } from "./build/node-module-bundle";
+import type { ConfigLoadDiagnostic } from "./config-load-error";
 import path from "path";
 import { logger } from "./utils";
 import { setFarmProjectSourceDir } from "./utils/source-dir";
@@ -1544,11 +1545,12 @@ export async function resolveConfig(
   return resolved;
 }
 
-function formatConfigLoadError(error: unknown): string {
+function formatConfigLoadError(error: unknown, diagnostic?: ConfigLoadDiagnostic): string {
   if (error && (typeof error === "object" || typeof error === "function")) {
     for (const property of ["message", "stack", "name"] as const) {
       try {
-        const value = Reflect.get(error, property);
+        const value =
+          property === "stack" && diagnostic ? diagnostic.stack : Reflect.get(error, property);
         if (typeof value === "string" && value) return value;
       } catch {
         // Continue to the next diagnostic when an exotic getter throws.
@@ -1620,6 +1622,7 @@ export async function loadConfig(
   ].filter(Boolean) as string[];
 
   for (const relativePath of searchPaths) {
+    let diagnostic: ConfigLoadDiagnostic | undefined;
     try {
       // Use path.join for proper path construction
       const absolutePath = path.isAbsolute(relativePath)
@@ -1634,11 +1637,20 @@ export async function loadConfig(
         continue;
       }
 
-      const loadedConfig = await loadFarmConfigFile<FarmUserConfig>(normalizedPath, { root });
-      return loadedConfig.root === undefined ? { ...loadedConfig, root } : loadedConfig;
+      return await evaluateFarmConfigFile<FarmUserConfig>(
+        normalizedPath,
+        { root },
+        {
+          normalize: (config) => (config.root === undefined ? { ...config, root } : config),
+          onError: (value) => {
+            diagnostic = value;
+          },
+        },
+      );
     } catch (error) {
+      const location = diagnostic?.location;
       const configError = new Error(
-        `Failed to load config from ${relativePath}: ${formatConfigLoadError(error)}`,
+        `Failed to load config from ${relativePath}: ${formatConfigLoadError(error, diagnostic)}${location ? ` (${location})` : ""}`,
       );
       (configError as Error & { cause?: unknown }).cause = error;
       throw configError;
