@@ -210,13 +210,14 @@ async function resolveInlineConfig(
     "enabled" in auth.emailAndPassword
       ? auth
       : undefined;
+  const { layers, ...userConfig } = config;
   const resolved = await resolveConfig(
     {
-      ...config,
+      ...userConfig,
       ...(resolvedDocs ? { docs: false } : {}),
       ...(resolvedI18n ? { i18n: false } : {}),
       ...(resolvedAuth ? { auth: false } : {}),
-      ...(config.layers ? { extends: [] } : {}),
+      ...(layers ? { extends: [] } : {}),
       // FarmConfig also accepts literal runtime env values. Adapt only inline
       // input; file/layer config keeps the normal parser validation contract.
       env: config.env && {
@@ -229,9 +230,9 @@ async function resolveInlineConfig(
   if (resolvedDocs) resolved.docs = resolvedDocs as ResolvedFarmConfig["docs"];
   if (resolvedI18n) resolved.i18n = resolvedI18n;
   if (resolvedAuth) resolved.auth = resolvedAuth as ResolvedFarmConfig["auth"];
-  if (config.layers) {
+  if (layers) {
     resolved.extends = config.extends || [];
-    resolved.layers = [...config.layers];
+    resolved.layers = [...layers];
   }
   return resolved;
 }

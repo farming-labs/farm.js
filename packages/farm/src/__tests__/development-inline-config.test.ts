@@ -285,10 +285,11 @@ describe("development inline config", () => {
     }
   }, 60_000);
 
-  it("preserves resolved fields in a partial runtime config", async () => {
-    const { config } = await createProject();
+  it("preserves resolved fields in a partial runtime config", async ({ onTestFinished }) => {
+    const { config, root } = await createProject();
+    await fs.mkdir(path.join(root, "base"));
     const resolved = await resolveConfig(
-      { ...config, auth: { enabled: false, emailAndPassword: false } },
+      { ...config, extends: ["./base"], auth: { enabled: false, emailAndPassword: false } },
       "development",
     );
     const runtimeConfig: FarmConfig = {
@@ -296,8 +297,11 @@ describe("development inline config", () => {
       i18n: resolved.i18n,
       docs: resolved.docs,
       auth: resolved.auth,
+      extends: resolved.extends,
       layers: resolved.layers,
     };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
     const server = await createServer(runtimeConfig);
     servers.add(server);
     const actual = (server as ViteDevServer & { __farmResolvedConfig: FarmConfig })
@@ -305,6 +309,11 @@ describe("development inline config", () => {
     expect(actual.i18n).toEqual(resolved.i18n);
     expect(actual.docs).toEqual(resolved.docs);
     expect(actual.auth).toEqual(resolved.auth);
+    expect(actual.layers).toEqual(resolved.layers);
+    expect(actual.extends).toEqual(["./base"]);
+    expect(warn).not.toHaveBeenCalledWith(
+      expect.stringContaining("is not a Farm.js config option"),
+    );
   }, 60_000);
 
   it("preserves literal environment values accepted by the runtime config type", async () => {

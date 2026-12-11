@@ -39,6 +39,12 @@ export default defineConfig({
 
 `defineConfig` is the canonical Farm.js helper. `defineFarmConfig` remains available as a deprecated exact alias for existing applications.
 
+When `farm dev`, `farm build`, or another command resolves the config, Farm.js checks the
+top-level keys and the keys directly under `experimental` after merging layers. It warns once
+per unknown key and suggests a correction when there is one close match. For example,
+`trailingSlashes` suggests `trailingSlash`. A build cache hit can skip config resolution.
+Use `FARM_BUILD_CACHE=0 farm build` to see the warnings on stderr.
+
 ### Programmatic development servers
 
 Without a config file, `createServer` and `startDevServer` from `@farm.js/core/server`
@@ -1209,6 +1215,10 @@ fold.
 ## Layers
 
 Use `extends` to compose ordinary Farm.js-shaped directories and packages. Entries apply from left to right, and project files and configuration have final priority.
+
+Farm.js fills in `layers` on the resolved config. Setting `layers` in the app or a layer's own config file produces an unknown-option warning. A programmatic `createServer` call can pass the resolved layer graph directly.
+
+Farm.js warns once about the unsupported Next.js `output` option whether the app, a layer, or both declare it.
 
 ```ts
 export default defineConfig({
