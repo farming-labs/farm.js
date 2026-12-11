@@ -8,6 +8,7 @@ export {
   farmPathGuardCoversPage,
 } from "../middleware/may-handle";
 export { farmSecretsMatch } from "../secret-compare";
+export { normalizeFarmUserPlugins as _normalizeFarmUserPlugins } from "../plugin-config";
 export { createFarmLayoutSelector } from "../routing/layout-selector";
 export {
   createFarmDocsLayoutTree,
