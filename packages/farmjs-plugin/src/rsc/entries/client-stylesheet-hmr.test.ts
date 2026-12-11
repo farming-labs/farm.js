@@ -56,8 +56,11 @@ async function hotPayloadsAfterEdit(block: string): Promise<string[]> {
   });
   servers.push(server);
   const client = server.environments.client;
-  // The browser loads the entry (which imports the ?url module) and the <link> stylesheet.
+  // The browser loads the entry, the ?url module it imports, and the <link> stylesheet. Await the
+  // ?url module explicitly: HMR stops at a module Vite has not analyzed yet, and the background
+  // pre-transform of the entry's imports may not have finished before the edit.
   await client.transformRequest("/entry.js");
+  await client.transformRequest("/src/app/globals.css?url");
   await client.transformRequest("/src/app/globals.css?direct");
   const payloads: string[] = [];
   const send = client.hot.send.bind(client.hot);
