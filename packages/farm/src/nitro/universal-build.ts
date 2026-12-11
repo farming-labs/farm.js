@@ -3863,6 +3863,85 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
 `.trim();
 }
 
+export function generateConfiguredRouteMatchersSource(hasI18nRuntime: boolean): string {
+  // Redirect and rewrite tables are immutable build output, so their sources are
+  // split and prepared once, like preparedHeaderRoutes. Fixed-length sources use
+  // the page matcher's length test and string compares; wildcard and catch-all
+  // sources keep the complete matcher. Table order still decides the first match.
+  // Depends on generateRuntimePathMatcherSource() and
+  // generateRedirectInterpolationSource().
+  return `
+function prepareConfiguredRouteSources(routes) {
+  return routes.map(function(route) {
+    const segments = splitRuntimePath(route.source);
+    return { route, segments, prepared: prepareRuntimePageSegments(segments) };
+  });
+}
+
+const preparedRedirectRoutes = prepareConfiguredRouteSources(redirectRoutes);
+const preparedRewriteRoutes = prepareConfiguredRouteSources(configuredRewriteRoutes);
+
+// A request that misses every redirect then scans the rewrites with the same
+// pathname; keyed by that string, the decoded segments are reused, not redone.
+let lastConfiguredRoutePathname;
+let lastConfiguredRoutePathSegments;
+
+function decodeConfiguredRoutePath(pathname) {
+  if (pathname !== lastConfiguredRoutePathname || !lastConfiguredRoutePathSegments) {
+    lastConfiguredRoutePathSegments = splitRuntimePath(pathname).map(decodeRouteSegment);
+    lastConfiguredRoutePathname = pathname;
+  }
+  return lastConfiguredRoutePathSegments;
+}
+
+function matchConfiguredRouteSources(preparedRoutes, pathname) {
+  if (preparedRoutes.length === 0) return null;
+  const pathnameSegments = decodeConfiguredRoutePath(pathname);
+  for (const entry of preparedRoutes) {
+    const params = entry.prepared
+      ? matchPreparedRuntimePageSegments(entry.prepared, pathnameSegments)
+      : matchRuntimePathSegments(entry.segments, pathnameSegments);
+    if (params) return { route: entry.route, params };
+  }
+  return null;
+}
+
+function matchRedirectRoute(pathname, locale, search) {
+  const match = matchConfiguredRouteSources(preparedRedirectRoutes, pathname);
+  if (!match) return null;
+  const redirect = match.route;
+  const destination = interpolateRedirectDestination(redirect.destination, match.params);
+  // Sources match the app-relative path, so an internal destination is app-relative
+  // too: send the browser to it inside the basePath, as a localized one already is.
+  const localizedDestination =
+    ${
+      hasI18nRuntime
+        ? `locale && destination.startsWith("/") && !destination.startsWith("//")
+      ? localizeFarmHref(destination, locale, farmI18nConfig)
+      : applyFarmBasePath(destination)`
+        : "applyFarmBasePath(destination)"
+    };
+  return {
+    destination: appendFarmRedirectQuery(localizedDestination, search),
+    statusCode: redirect.statusCode ?? (redirect.permanent ? 308 : 307),
+  };
+}
+
+function matchRewriteRoute(pathname, locale) {
+  const match = matchConfiguredRouteSources(preparedRewriteRoutes, pathname);
+  if (!match) return null;
+  const destination = interpolateRedirectDestination(match.route.destination, match.params);
+  return ${
+    hasI18nRuntime
+      ? `locale && destination.startsWith("/") && !destination.startsWith("//")
+    ? localizeFarmHref(destination, locale, farmI18nConfig)
+    : destination`
+      : "destination"
+  };
+}
+`.trim();
+}
+
 export function generateRedirectInterpolationSource(): string {
   // Interpolates redirect/rewrite destinations from the params produced by
   // matchRuntimePathPattern. Must stay in parity with the development path in
@@ -12164,44 +12243,7 @@ ${
 
 ${generateRedirectInterpolationSource()}
 
-function matchRedirectRoute(pathname, locale, search) {
-  for (const redirect of redirectRoutes) {
-    const params = matchRuntimePathPattern(redirect.source, pathname);
-    if (!params) continue;
-    const destination = interpolateRedirectDestination(redirect.destination, params);
-    // Sources match the app-relative path, so an internal destination is app-relative
-    // too: send the browser to it inside the basePath, as a localized one already is.
-    const localizedDestination =
-      ${
-        hasI18nRuntime
-          ? `locale && destination.startsWith("/") && !destination.startsWith("//")
-        ? localizeFarmHref(destination, locale, farmI18nConfig)
-        : applyFarmBasePath(destination)`
-          : "applyFarmBasePath(destination)"
-      };
-    return {
-      destination: appendFarmRedirectQuery(localizedDestination, search),
-      statusCode: redirect.statusCode ?? (redirect.permanent ? 308 : 307),
-    };
-  }
-  return null;
-}
-
-function matchRewriteRoute(pathname, locale) {
-  for (const rewrite of configuredRewriteRoutes) {
-    const params = matchRuntimePathPattern(rewrite.source, pathname);
-    if (!params) continue;
-    const destination = interpolateRedirectDestination(rewrite.destination, params);
-    return ${
-      hasI18nRuntime
-        ? `locale && destination.startsWith("/") && !destination.startsWith("//")
-      ? localizeFarmHref(destination, locale, farmI18nConfig)
-      : destination`
-        : "destination"
-    };
-  }
-  return null;
-}
+${generateConfiguredRouteMatchersSource(hasI18nRuntime)}
 
 // The URL the browser asked for, for a request a configured rewrite replaced.
 const farmRequestedUrls = new WeakMap();
