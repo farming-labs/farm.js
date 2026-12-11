@@ -1,9 +1,10 @@
 // @vitest-environment node
 
-import { createServer, type Server } from "node:http";
+import { EventEmitter } from "node:events";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { sendWebResponse } from "../server/response";
 
 const servers: Server[] = [];
@@ -41,6 +42,24 @@ async function listen(server: Server): Promise<number> {
 }
 
 describe("sendWebResponse", () => {
+  it.each([1, 128])(
+    "streams a %i-chunk body without racing each read against disconnect",
+    async (count) => {
+      const res = Object.assign(new EventEmitter(), { write: vi.fn(() => true), end: vi.fn() });
+      const response = new Response(createChunkStream(count, 1));
+      const race = vi.spyOn(Promise, "race");
+      try {
+        await sendWebResponse(res as unknown as ServerResponse, response);
+        expect(res.write).toHaveBeenCalledTimes(count);
+        expect(res.end).toHaveBeenCalledTimes(1);
+        expect(res.eventNames()).toEqual([]);
+        expect(race).toHaveBeenCalledTimes(0);
+      } finally {
+        race.mockRestore();
+      }
+    },
+  );
+
   it("settles when the client disconnects while the body is waiting for data", async () => {
     let bodyCancelled = false;
     let settleHandler!: (result: "returned" | "threw") => void;

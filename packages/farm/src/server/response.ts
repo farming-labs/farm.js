@@ -161,35 +161,28 @@ export async function sendWebResponse(res: ServerResponse, response: Response): 
   }
 
   const reader = response.body.getReader();
-  const disconnectWatcher = watchResponseEvent(res, [
-    ["close", true],
-    ["error", true],
-  ]);
+  let disconnected = false;
+  const onDisconnect = () => {
+    if (disconnected) return;
+    disconnected = true;
+    // Cancellation settles a pending read even if the producer's cleanup never finishes.
+    void reader.cancel().catch(() => {});
+  };
+  const canWatchDisconnect =
+    typeof res.once === "function" && typeof res.removeListener === "function";
 
   try {
-    while (true) {
-      if (res.destroyed) {
-        // The client disconnected mid-response; drop the rest of the body so
-        // the handler can return.
-        void reader.cancel().catch(() => {});
-        return;
-      }
+    if (canWatchDisconnect) {
+      res.once("close", onDisconnect);
+      res.once("error", onDisconnect);
+    }
 
-      const read = reader.read().then((result) => ({ type: "read" as const, result }));
-      const next = disconnectWatcher
-        ? await Promise.race([
-            read,
-            disconnectWatcher.promise.then(() => ({ type: "disconnect" as const })),
-          ])
-        : await read;
-      if (next.type === "disconnect") {
-        void reader.cancel().catch(() => {});
-        return;
-      }
-
-      const { done, value } = next.result;
+    while (!disconnected && !res.destroyed) {
+      const { done, value } = await reader.read();
+      if (disconnected || res.destroyed) break;
       if (done) {
-        break;
+        res.end();
+        return;
       }
 
       if (!value || value.byteLength === 0) {
@@ -197,14 +190,11 @@ export async function sendWebResponse(res: ServerResponse, response: Response): 
       }
 
       if (!res.write(value)) {
-        if (!(await waitForWritable(res))) {
-          void reader.cancel().catch(() => {});
-          return;
-        }
+        if (disconnected || !(await waitForWritable(res))) break;
       }
     }
 
-    res.end();
+    onDisconnect();
   } catch (error) {
     // Releasing the lock does not stop the producer. Cancel it when the
     // downstream write fails, without waiting on app-owned cleanup or letting
@@ -220,13 +210,14 @@ export async function sendWebResponse(res: ServerResponse, response: Response): 
     }
     throw error;
   } finally {
-    disconnectWatcher?.dispose();
+    if (canWatchDisconnect) {
+      res.removeListener("close", onDisconnect);
+      res.removeListener("error", onDisconnect);
+    }
     try {
       reader.releaseLock();
     } catch {
-      // A disconnect can win the race with a pending read. Cancelling the
-      // reader settles it asynchronously, so there may be no lock to release
-      // synchronously here.
+      // Preserve the original outcome if a body adapter throws during cleanup.
     }
   }
 }

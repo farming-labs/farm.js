@@ -60,6 +60,49 @@ it.each(["destroyed", "close", "error"])(
   },
 );
 
+it.each(["chunk", "end-of-stream"])(
+  "ignores a settled %s read when the response errors before the writer resumes",
+  async (result) => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (result === "chunk") controller.enqueue(Uint8Array.of(1));
+        controller.close();
+      },
+    });
+    const response = Object.assign(new EventEmitter(), { write: vi.fn(() => true), end: vi.fn() });
+    const sending = sendWebResponse(response as unknown as ServerResponse, new Response(stream));
+    response.emit("error", new Error("Socket closed."));
+    await sending;
+
+    expect(response.write).not.toHaveBeenCalled();
+    expect(response.end).not.toHaveBeenCalled();
+    expect(stream.locked).toBe(false);
+  },
+);
+
+it("returns without waiting for drain if write emits close before returning false", async () => {
+  const cancel = vi.fn();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1]));
+    },
+    cancel,
+  });
+  const response = Object.assign(new EventEmitter(), {
+    write() {
+      response.emit("close");
+      return false;
+    },
+    end: vi.fn(),
+  });
+
+  await sendWebResponse(response as unknown as ServerResponse, new Response(stream));
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(response.end).not.toHaveBeenCalled();
+  expect(stream.locked).toBe(false);
+  expect(response.eventNames()).toEqual([]);
+});
+
 it("handles rejecting producer cleanup without an unhandled rejection", async () => {
   const stream = new ReadableStream({
     cancel() {
