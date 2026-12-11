@@ -83,6 +83,34 @@ describe("farm devtools", () => {
     expect(JSON.stringify(snapshot)).not.toContain("not-for-the-inspector");
     expect(JSON.stringify(snapshot)).not.toContain("removed-during-configure");
   });
+  it("reports Next.js route files the route manager ignored", async () => {
+    const snapshot = await createFarmDevtoolsSnapshot({
+      root: "/app",
+      srcDir: "src",
+      env: {},
+      routeManager: {
+        getRoutes: () => new Map(),
+        getLayouts: () => new Map(),
+        getLoadings: () => new Map(),
+        getErrors: () => new Map(),
+        getIgnoredRouteFiles: () => [
+          { filePath: "/app/src/app/blog/not-found.tsx", kind: "not-found" },
+          { filePath: "/app/src/app/feed.xml/route.ts", kind: "route" },
+        ],
+      },
+      apiRouteManager: { getRoutes: () => new Map() },
+      middlewareManager: { getMiddlewares: () => [] },
+      config: {},
+    });
+    const ignored = snapshot.diagnostics.filter(
+      (diagnostic) => diagnostic.code === "IGNORED_ROUTE_FILES",
+    );
+    expect(ignored).toHaveLength(1);
+    expect(ignored[0]).toMatchObject({ severity: "warning" });
+    expect(ignored[0]!.message).toContain("src/app/blog/not-found.tsx, src/app/feed.xml/route.ts");
+    expect(ignored[0]!.action).toContain("defineRoutes");
+  });
+
   it("collects the effective application runtime", async () => {
     const snapshot = await createFarmDevtoolsSnapshot({
       root: "/repo/app",

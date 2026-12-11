@@ -140,7 +140,8 @@ export default function DashboardError({ error, reset }: { error: Error; reset: 
 
 Add `not-found.tsx` at the root of `src/app` to replace Farm.js's built-in 404 page. It renders inside
 the root layout for `notFound()` calls and for URLs that match no route. Farm.js reads only the root
-file; a `not-found.tsx` inside a nested folder is ignored.
+file; a `not-found.tsx` inside a nested folder is ignored, and `farm dev` and `farm doctor` warn
+about it.
 
 **src/app/not-found.tsx**
 

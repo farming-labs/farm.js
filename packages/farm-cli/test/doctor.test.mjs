@@ -941,6 +941,52 @@ test("recognizes routes using the configured renderer extension", async () => {
   }
 });
 
+test("warns once about Next.js route files Farm.js ignores", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "farm-cli-doctor-ignored-"));
+
+  try {
+    const files = {
+      "src/app/layout.tsx": "export default function Layout({ children }) { return children; }\n",
+      "src/app/page.tsx": "export default function Page() { return null; }\n",
+      "src/app/not-found.tsx": "export default function NotFound() { return null; }\n",
+      "src/app/global-error.tsx": "export default function GlobalError() { return null; }\n",
+      "src/app/template.tsx":
+        "export default function Template({ children }) { return children; }\n",
+      "src/app/blog/page.tsx": "export default function Blog() { return null; }\n",
+      "src/app/blog/not-found.tsx": "export default function NotFound() { return null; }\n",
+      "src/app/feed.xml/route.ts": "export function GET() { return new Response(''); }\n",
+      "src/app/api/users/route.ts": "export function GET() { return Response.json([]); }\n",
+    };
+    for (const [file, contents] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+      await writeFile(path.join(root, file), contents);
+    }
+    await writeFile(
+      path.join(root, "package.json"),
+      JSON.stringify({ name: "ignored-doctor", dependencies: { "@farm.js/core": "workspace:*" } }),
+    );
+    await writeFile(path.join(root, "farm.config.mjs"), "export default {};\n");
+
+    const report = await runFarmDoctor({ root, offline: true });
+    const ignored = report.checks.filter((check) => check.code === "IGNORED_ROUTE_FILES");
+
+    assert.equal(ignored.length, 1);
+    assert.equal(ignored[0].status, "warn");
+    for (const file of [
+      "src/app/blog/not-found.tsx",
+      "src/app/feed.xml/route.ts",
+      "src/app/global-error.tsx",
+      "src/app/template.tsx",
+    ]) {
+      assert.match(ignored[0].message, new RegExp(`${file.replaceAll(".", "\\.")}:`), file);
+    }
+    assert.doesNotMatch(ignored[0].message, /src\/app\/not-found\.tsx|api\/users/);
+    assert.match(ignored[0].action, /defineRoutes/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("treats a renderer: false app as API-only", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "farm-cli-doctor-backend-"));
 

@@ -75,6 +75,54 @@ describe("scanAppRouteFiles", () => {
     ]);
   });
 
+  it("reports Next.js route files Farm.js ignores", () => {
+    const appDir = createTempAppDir({
+      "layout.tsx": "",
+      "page.tsx": "",
+      "not-found.tsx": "",
+      "global-error.tsx": "",
+      "template.tsx": "",
+      "blog/page.tsx": "",
+      "blog/not-found.tsx": "",
+      "blog/template-card.tsx": "",
+      "feed.xml/route.ts": "",
+      "api/x/route.ts": "",
+      "dashboard/@slot/default.tsx": "",
+      "loose/template.tsx": "",
+      "nested/global-error.tsx": "",
+      "_lib/route.ts": "",
+      "blog/_parts/not-found.tsx": "",
+    });
+
+    const result = scanAppRouteFiles(appDir, exts);
+
+    expect(result.ignoredFiles).toEqual([
+      { path: "blog/not-found.tsx", kind: "not-found" },
+      { path: "feed.xml/route.ts", kind: "route" },
+      { path: "global-error.tsx", kind: "global-error" },
+      { path: "template.tsx", kind: "template" },
+    ]);
+    expect(result.slotDefaultFiles).toEqual(["dashboard/@slot/default.tsx"]);
+    expect(result.pageFiles).toEqual(["blog/page.tsx", "page.tsx"]);
+  });
+
+  it("does not report the configured not-found component or renderer-owned routes", () => {
+    const appDir = createTempAppDir({
+      "page.tsx": "",
+      "ui/not-found.tsx": "",
+      "feed.xml/route.ts": "",
+    });
+
+    expect(
+      scanAppRouteFiles(appDir, exts, {
+        notFoundComponent: path.join(appDir, "ui/not-found.tsx"),
+      }).ignoredFiles,
+    ).toEqual([{ path: "feed.xml/route.ts", kind: "route" }]);
+    expect(scanAppRouteFiles(appDir, exts, { rendererOwnedCoreRoutes: true }).ignoredFiles).toEqual(
+      [],
+    );
+  });
+
   it("limits pages to @slot subtrees and skips core route conventions when rendererOwnedCoreRoutes is true", () => {
     const appDir = createTempAppDir({
       "page.tsx": "",
@@ -166,6 +214,7 @@ describe("scanAppRouteFiles", () => {
       errorFiles: [],
       metadataImageFiles: [],
       metadataRouteFiles: [],
+      ignoredFiles: [],
     });
   });
 });

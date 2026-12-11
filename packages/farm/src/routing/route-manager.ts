@@ -58,7 +58,11 @@ import {
 import fs from "fs";
 import path from "path";
 import type { ViteDevServer } from "vite";
-import { scanAppRouteFiles } from "./scan-app-dir";
+import {
+  describeIgnoredAppRouteFile,
+  scanAppRouteFiles,
+  type IgnoredAppRouteFileKind,
+} from "./scan-app-dir";
 import { toFileModuleUrl } from "../utils/file-module";
 import {
   enforceFarmIsolatedHydrationRouteBudget,
@@ -156,6 +160,28 @@ import {
  * descriptor, so runtime code always reads a `FarmRenderer`.
  */
 export type FarmRendererResolvedConfig = Required<FarmConfig> & { renderer: FarmRenderer };
+
+export interface IgnoredRouteFile {
+  /** Absolute path of the file. */
+  filePath: string;
+  kind: IgnoredAppRouteFileKind;
+}
+
+// Files already reported, so rediscovery after each route edit does not repeat the warning.
+const warnedIgnoredRouteFiles = new Set<string>();
+
+function warnIgnoredRouteFile(
+  projectRoot: string,
+  source: FarmSourceRoot,
+  filePath: string,
+  kind: IgnoredAppRouteFileKind,
+): void {
+  if (warnedIgnoredRouteFiles.has(filePath)) return;
+  warnedIgnoredRouteFiles.add(filePath);
+  const { reason, action } = describeIgnoredAppRouteFile(kind, source.srcDir);
+  const displayPath = path.relative(projectRoot, filePath).split(path.sep).join("/");
+  logger.warn(`[Farm.js] ${displayPath} is ignored: ${reason} ${action}`);
+}
 
 interface RouteEntry {
   route: ParsedRoute;
@@ -344,6 +370,8 @@ export class RouteManager {
   // separators.
   private rendererRouteDirs: string[] = [];
   private rendererRouteModules = new Set<string>();
+  // Next.js route files under an app directory that Farm.js does not read, by absolute path.
+  private ignoredRouteFiles: IgnoredRouteFile[] = [];
   private discovery: Promise<void> = Promise.resolve();
   private rendererRuntime?: FarmRendererServerModule;
   private viteServer?: ViteDevServer;
@@ -439,6 +467,7 @@ export class RouteManager {
         this.rendererRouteHydration = next.rendererRouteHydration;
         this.rendererRouteDirs = next.rendererRouteDirs;
         this.rendererRouteModules = next.rendererRouteModules;
+        this.ignoredRouteFiles = next.ignoredRouteFiles;
         this.recordRendererHydration();
       });
     this.discovery = discovery;
@@ -475,6 +504,14 @@ export class RouteManager {
       renderer,
       routeModules,
     );
+  }
+
+  /**
+   * Next.js route files (a nested `not-found`, `global-error`, `template`, or a `route.ts` outside
+   * `app/api/`) the last discovery found and Farm.js does not read.
+   */
+  getIgnoredRouteFiles(): readonly IgnoredRouteFile[] {
+    return this.ignoredRouteFiles;
   }
 
   /**
@@ -1901,9 +1938,13 @@ export class RouteManager {
       );
       metadataRouteFiles = await safeGlob("**/{sitemap,robots,manifest,llms,llms-full}.{ts,js}");
     } else {
+      const notFoundComponent = this.config.notFound?.component?.trim();
       const scan = () =>
         scanAppRouteFiles(appDir, componentExtensions, {
           rendererOwnedCoreRoutes: Boolean(rendererRoutes),
+          notFoundComponent: notFoundComponent
+            ? path.resolve(this.config.root, notFoundComponent)
+            : undefined,
         });
       const scanned = this.sourceSnapshot
         ? withFarmSourceSnapshot(scan, this.sourceSnapshot)
@@ -1918,6 +1959,11 @@ export class RouteManager {
       errorFiles = rendererRoutes ? rendererFiles("error") : scanned.errorFiles;
       metadataImageFiles = scanned.metadataImageFiles;
       metadataRouteFiles = scanned.metadataRouteFiles;
+      for (const ignored of scanned.ignoredFiles) {
+        const filePath = path.join(appDir, ignored.path);
+        this.ignoredRouteFiles.push({ filePath, kind: ignored.kind });
+        warnIgnoredRouteFile(this.config.root, source, filePath, ignored.kind);
+      }
     }
 
     const canonicalPageGroups = new Map<

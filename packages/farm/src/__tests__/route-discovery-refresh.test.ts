@@ -1,10 +1,11 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { APIRouteManager } from "../api/route-manager";
 import { RouteManager } from "../routing/route-manager";
 import type { FarmConfig } from "../types";
+import { logger } from "../utils";
 
 // A dev server discovers routes again whenever a watcher reports a page, layout, or route file,
 // while it keeps serving requests. These tests pin what a request sees during that discovery.
@@ -65,6 +66,37 @@ describe("page route discovery", () => {
     await expect(manager.discoverRoutes()).rejects.toThrow('Duplicate page route "/about"');
     expect(manager.matchRoute("/").route?.pattern).toBe("/");
     expect(manager.matchRoute("/about").route?.pattern).toBe("/about");
+  });
+});
+
+describe("ignored Next.js route files", () => {
+  it("warns once per file across rediscoveries and lists the files for diagnostics", async () => {
+    const page = "export default function Page() { return null; }\n";
+    const root = await createRoot({
+      "src/app/page.tsx": page,
+      "src/app/blog/page.tsx": page,
+      "src/app/blog/not-found.tsx": page,
+    });
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    try {
+      const manager = new RouteManager({ root, srcDir: "src" } as Required<FarmConfig>);
+      await manager.discoverRoutes();
+      await manager.discoverRoutes();
+
+      const warnings = warn.mock.calls.filter(([message]) =>
+        String(message).includes("is ignored"),
+      );
+      expect(warnings).toHaveLength(1);
+      expect(String(warnings[0]![0])).toMatch(
+        /^\[Farm\.js\] src\/app\/blog\/not-found\.tsx is ignored: .*Move segment-specific UI into the page/,
+      );
+      expect(manager.getIgnoredRouteFiles()).toEqual([
+        { filePath: path.join(root, "src/app/blog/not-found.tsx"), kind: "not-found" },
+      ]);
+      expect(manager.matchRoute("/blog").route?.pattern).toBe("/blog");
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
