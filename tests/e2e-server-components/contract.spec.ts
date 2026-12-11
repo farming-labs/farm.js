@@ -54,8 +54,10 @@ test("links inherit the document target and can override it on the anchor", asyn
   }
 
   await next.evaluate((anchor) => anchor.setAttribute("target", "_self"));
+  const documents = documentRequests(page);
   await next.click();
   await expect(page.locator("h1")).toHaveText("Waiting b");
+  expect(documents).toEqual([]);
 });
 
 test("links with a download attribute download the destination", async ({ page }) => {

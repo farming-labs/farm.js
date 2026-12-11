@@ -108,6 +108,7 @@ setFarmTrailingSlashPreference(true);
   if (i18n) {
     imports += `import { localizeFarmHref, resolveFarmLocalePath } from '@farm.js/core/i18n';
 import { _setFarmI18nClientSnapshot } from '@farm.js/core/i18n/client';
+import { rememberFarmLinkLocale } from '@farm.js/core/internal/client-runtime';
 
 // A link to another locale loads as a document, as Farm's <Link> does in other apps, so the page
 // and the catalog its client components read change together.
@@ -461,9 +462,9 @@ ${withPlugins(`
       const handleClick = (e) => {
         if (e.defaultPrevented) return;
         const a = e.target.closest?.('a');
-        if (a?.href && a.origin === location.origin && !a.hasAttribute('download') && !a.target) {
-          const baseTarget = a.ownerDocument.querySelector('base[target]')?.target;
-          if (baseTarget && baseTarget.toLowerCase() !== '_self') return;
+        if (a?.href && a.origin === location.origin && !a.hasAttribute('download')) {
+          const linkTarget = a.target || a.ownerDocument.querySelector('base[target]')?.target;
+          if (linkTarget && linkTarget.toLowerCase() !== '_self') return;
           // Check for special attributes that should skip SPA navigation
           if (a.hasAttribute('data-native') || a.hasAttribute('data-reload')) {
             return;
@@ -471,8 +472,28 @@ ${withPlugins(`
           if (e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
           if (e.button !== 0) return;
 
+          if (a.target) {
+            // Explicit targets on absolute URLs used the browser, even on the same origin.
+            const href = a.getAttribute('href').trim();
+            if (!href || href.startsWith('//') || /^[a-z][a-z\\d+.-]*:/i.test(href)) return;
+${
+  i18n
+    ? `            if (a.hasAttribute('data-farm-link') && farmIsLocaleChange(a)) {
+              e.preventDefault();
+              rememberFarmLinkLocale(a);
+              location.assign(a.href);
+              return;
+            }
+`
+    : ""
+}          }
+
           // The hash getter is empty for a trailing '#', which still scrolls to the top.
           if (a.href.includes('#') && a.pathname === location.pathname && a.search === location.search) {
+            if (a.target && a.hasAttribute('data-farm-link') && a.hasAttribute('data-replace')) {
+              e.preventDefault();
+              location.replace(a.href);
+            }
             return;
           }
 

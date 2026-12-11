@@ -30,6 +30,7 @@ export default function RootLayout({
               </a>
               <a
                 href="/about"
+                target="_self"
                 className="text-slate-300 hover:text-white transition-colors"
               >
                 About
