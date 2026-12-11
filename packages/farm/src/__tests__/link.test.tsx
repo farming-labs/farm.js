@@ -45,6 +45,7 @@ describe("Link", () => {
       });
     }
     container?.remove();
+    vi.unstubAllGlobals();
     delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
     delete (window as any).__FARM_SPA_ROUTER__;
     delete (window as any).__FARM_MANIFEST__;
@@ -356,6 +357,28 @@ describe("Link", () => {
         scroll: true,
         viewTransition: false,
       });
+    });
+
+    it("leaves a _self click to the hydrated RSC document listener", () => {
+      delete (window as any).__FARM_SPA_ROUTER__;
+      vi.stubGlobal("__FARM_RSC_HYDRATED", true);
+      const el = render(createElement(Link, { href: "/about", target: "_self" }))!;
+      const before = window.location.href;
+      vi.stubGlobal("location", { href: before });
+      let alreadyPrevented: boolean | undefined;
+      document.addEventListener(
+        "click",
+        (event) => {
+          alreadyPrevented = event.defaultPrevented;
+          event.preventDefault();
+        },
+        { once: true },
+      );
+
+      el.click();
+
+      expect(alreadyPrevented).toBe(false);
+      expect(window.location.href).toBe(before);
     });
 
     it("leaves internal download links to the browser", () => {
