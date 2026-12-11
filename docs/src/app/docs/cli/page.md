@@ -20,9 +20,7 @@ pnpm create @farm.js/app stripe-app --template stripe --typescript
 pnpm create @farm.js/app --list-templates
 ```
 
-The create-app CLI includes Basic, Farm.js Auth, Better Auth, and one ready-to-configure starter
-for every provider supported by `farm add integration --ui`. See [Getting Started](/docs/getting-started#choose-a-starter)
-for the complete template catalog.
+See [Getting Started](/docs/getting-started#choose-a-starter) for the complete create-app template catalog.
 
 React is the default renderer. `--renderer preact`, `--renderer solid`, `--renderer vue`, and
 `--renderer svelte` are available with the Basic starter; integration starters currently target React. See
@@ -63,6 +61,7 @@ Run `farm agent commands` for a plain-text list.
 | farm doctor --registry                | Verify the public Farm.js beta tags against the npm registry.         |
 | farm doctor --fix                     | Apply safe, additive project corrections.                             |
 | farm explain /products/42             | Explain the files and runtime behavior for one URL.                   |
+| farm agent commands --json            | List the installed CLI commands, arguments, and flags as JSON.        |
 | farm agent check                      | Check how AI agents can read and use the running app.                 |
 | farm preview                          | Create a public URL for a running local app.                          |
 | farm login                            | Sign in to Farm.js Preview without starting a preview.                |
@@ -75,11 +74,15 @@ Run `farm agent commands` for a plain-text list.
 | farm migrate next --write             | Apply a deterministic Next.js App Router migration.                   |
 | farm migrate tanstack --write         | Apply a deterministic TanStack Router file-route migration.           |
 | farm migrate                          | Run one-shot schema or provider migration commands.                   |
+| farm auth migrate                     | Apply the [auth schema](/docs/auth#database-and-deployment).          |
 | farm schema check                     | Check every declared table and reference against the live database.   |
 | farm schema migrate --apply           | Create every plugin's tables, dependencies first.                     |
 | farm add integration stripe --ui      | Add integration wiring and optional UI.                               |
+| farm storage plan                     | List [managed databases](/docs/storage#provision-and-connect).        |
+| farm storage apply                    | Provision or reuse [databases](/docs/storage#provision-and-connect).  |
 | farm cron list                        | List configured UTC schedules and target routes.                      |
 | farm cron run dailyCleanup            | Invoke one cron route on a running app.                               |
+| farm cron sync --url `<url>`          | Plan the app's [Infra schedules](/docs/cron#run-by-farmjs-infra).     |
 | farm dev --host                       | Listen on every interface, for a phone, emulator, or LAN device.      |
 | farm dev --cron                       | Start the dev server with the opt-in in-memory cron scheduler.        |
 | farm dev --desktop                    | Open the app in its desktop shell, guarded like the packaged app.     |
@@ -95,6 +98,7 @@ Run `farm agent commands` for a plain-text list.
 | farm telemetry enable                 | Enable anonymous Farm.js product telemetry.                           |
 | farm telemetry disable                | Opt out and delete the local anonymous installation ID.               |
 | farm mcp connect [target]             | Discover a Farm.js or standard MCP server and cache its catalog.      |
+| farm mcp status                       | Show the active MCP profile and its cached catalog status.            |
 | farm mcp search [query]               | Search tools, resources, prompts, and skills locally (0-RTT).         |
 | farm mcp help `<tool>`                | Print 0-RTT local `--help` and generated flags for one MCP tool.      |
 | farm mcp call `<tool>` [args...]      | Call an MCP tool with `--flags`, `--input`, or stdin JSON.            |
@@ -130,7 +134,7 @@ CLI's copy, as do `farm dev --desktop` and `--mobile`. Keep the two on the same 
 
 ## Provider names
 
-The integration generator supports ai, stripe, supabase, workos, auth0, clerk, better-auth, authjs, autumn, polar, resend, jobs-trigger, jobs-inngest, and unkey.
+The integration generator supports ai, stripe, supabase, workos, auth0, clerk, better-auth, authjs, autumn, polar, resend, sanity, strapi, jobs-trigger, jobs-inngest, and unkey.
 
 ## Add integrations
 

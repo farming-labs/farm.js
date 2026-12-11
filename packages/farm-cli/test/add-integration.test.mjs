@@ -27,6 +27,24 @@ test("lists official integration providers", () => {
   assert.ok(providers.includes("strapi"));
 });
 
+test("the CLI reference lists the integration generator's providers", async () => {
+  const reference = await readFile(
+    new URL("../../../docs/src/app/docs/cli/page.md", import.meta.url),
+    "utf8",
+  );
+  const list = reference.match(
+    /^## Provider names\s+The integration generator supports ([^.]+)\./m,
+  );
+  assert.ok(list, "Expected the provider list under 'Provider names' in the CLI reference.");
+  const documented = list[1].split(/,\s*(?:and\s+)?/);
+  assert.deepEqual(
+    documented.sort(),
+    listFarmIntegrationProviders()
+      .map(({ name }) => name)
+      .sort(),
+  );
+});
+
 test("all official integration providers expose opt-in UI metadata", () => {
   for (const provider of listFarmIntegrationProviders()) {
     assert.ok(provider.ui, `${provider.name} should expose a --ui feature pack`);
