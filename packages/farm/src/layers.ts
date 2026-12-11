@@ -36,6 +36,8 @@ export {
 export interface ResolveFarmLayersOptions {
   root: string;
   mode: "development" | "production";
+  /** Checks merged values and authored keys, including options that layers cannot override. */
+  checkUserConfig?: (mergedConfig: Record<string, unknown>, authoredKeys: Iterable<string>) => void;
 }
 
 export interface FarmLayerResolution<TConfig extends Record<string, any>> {
@@ -101,6 +103,7 @@ export async function resolveFarmLayers<TConfig extends Record<string, any>>(
   const entries = normalizeLayerEntries(projectConfig.extends, "project config");
 
   if (entries.length === 0) {
+    options.checkUserConfig?.(projectConfig, Object.keys(projectConfig));
     return {
       config: {
         ...projectConfig,
@@ -176,6 +179,13 @@ export async function resolveFarmLayers<TConfig extends Record<string, any>>(
     mergedConfig = mergeFarmLayerConfig(mergedConfig, getLayerDefaults(config));
   }
   mergedConfig = mergeFarmLayerConfig(mergedConfig, projectConfig);
+  options.checkUserConfig?.(
+    mergedConfig,
+    new Set([
+      ...loadedLayers.flatMap(({ config }) => Object.keys(config)),
+      ...Object.keys(projectConfig),
+    ]),
+  );
 
   const layers = loadedLayers.map(({ config: _config, ...layer }) => layer);
   return {

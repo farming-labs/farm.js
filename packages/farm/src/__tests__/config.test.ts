@@ -123,6 +123,7 @@ describe("config helpers", () => {
     );
 
     expect(config).not.toHaveProperty("typescript");
+    expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('top-level "typescript" option is not supported'),
     );
@@ -135,6 +136,7 @@ describe("config helpers", () => {
     const config = await resolveConfig({ output: "export" }, "production");
 
     expect(config).not.toHaveProperty("output");
+    expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('top-level "output" option is not supported'),
     );
@@ -360,6 +362,116 @@ describe("loadConfig", () => {
 });
 
 describe("resolveConfig", () => {
+  it("warns once per unknown path after merging JavaScript config and layers", async ({
+    onTestFinished,
+  }) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-config-warnings-"));
+    onTestFinished(() => fs.rm(root, { recursive: true, force: true }));
+    await fs.mkdir(path.join(root, "base"));
+    await fs.writeFile(
+      path.join(root, "base", "farm.config.mjs"),
+      "export default { trailingSlashes: true, experimental: { pprr: false } };",
+    );
+    await fs.writeFile(
+      path.join(root, "farm.config.mjs"),
+      'export default { extends: ["./base"], experimental: { pprr: true } };',
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const input = await loadConfig(root);
+    expect(input).toBeDefined();
+    for (const mode of ["development", "production"] as const) {
+      const config = await resolveConfig(input!, mode);
+      expect(config.trailingSlash).toBe(false);
+      expect(config.experimental).toMatchObject({ ppr: false, pprr: true });
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "`trailingSlashes` is not a Farm.js config option. Did you mean `trailingSlash`?",
+        ),
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "`experimental.pprr` is not a Farm.js config option. Did you mean `experimental.ppr`?",
+        ),
+      );
+      warn.mockClear();
+    }
+  });
+
+  it("links Next.js leftovers to the migration guide", async ({ onTestFinished }) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const experimental = { ppr: false, typedRoutes: true };
+    await resolveConfig({ reactStrictMode: true, experimental }, "production");
+    expect(warn).toHaveBeenCalledTimes(2);
+    for (const path of ["reactStrictMode", "experimental.typedRoutes"]) {
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(`\`${path}\` is not a Farm.js config option.`),
+      );
+    }
+    for (const [message] of warn.mock.calls) {
+      expect(message).toContain("https://farmjs.dev/docs/migrations/nextjs");
+    }
+  });
+
+  it("warns once for an authored layers key before generating layer metadata", async ({
+    onTestFinished,
+  }) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-config-layers-key-"));
+    onTestFinished(() => fs.rm(root, { recursive: true, force: true }));
+    await fs.mkdir(path.join(root, "base"));
+    await fs.writeFile(
+      path.join(root, "base", "farm.config.mjs"),
+      "export default { layers: [] };",
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+
+    for (const input of [
+      { root, layers: ["ignored"] },
+      { root, extends: ["./base"] },
+      { root, extends: ["./base"], layers: ["ignored"] },
+    ]) {
+      const config = await resolveConfig(input, "development");
+      expect(config.layers.map((layer) => layer.source)).toEqual(input.extends ?? []);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("`layers` is not a Farm.js config option."),
+      );
+      warn.mockClear();
+    }
+  });
+
+  it("omits suggestions for ties, distant names and generated layer metadata", async ({
+    onTestFinished,
+  }) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    await resolveConfig({ mp: true, unknownSetting: true, layerz: [] }, "development");
+    expect(warn).toHaveBeenCalledTimes(3);
+    for (const [message] of warn.mock.calls) {
+      expect(message).not.toContain("Did you mean");
+    }
+  });
+
+  it("accepts declared options and leaves nested user-defined keys alone", async ({
+    onTestFinished,
+  }) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    await resolveConfig(
+      {
+        extends: [],
+        telemetry: false,
+        trailingSlash: true,
+        experimental: { ppr: true, optimizePackageImports: false },
+        publicRuntimeConfig: { trailingSlashes: true },
+      },
+      "production",
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('defaults srcDir to "src" and preserves an explicit override', async () => {
     const defaults = await resolveConfig({}, "development");
     const configured = await resolveConfig({ srcDir: "app" }, "development");

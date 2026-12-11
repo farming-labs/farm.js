@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { APIRouteManager } from "../api/route-manager";
 import { loadConfig, resolveConfig } from "../config";
 import {
@@ -17,7 +17,7 @@ import { MiddlewareManager } from "../middleware/manager";
 import { discoverMiddlewareRoutes, hasFarmRuntimeConfigModule } from "../nitro/universal-build";
 import { RouteManager } from "../routing/route-manager";
 import { createProgrammaticRouteModuleId } from "../routes-shared";
-import { toViteModuleId } from "../utils";
+import { logger, toViteModuleId } from "../utils";
 import { farmAppUsesRscPipeline, resolveFarmRscCheckConfig } from "../server-components-status";
 import { farmPlugin } from "../vite";
 
@@ -30,6 +30,25 @@ afterEach(() => {
 });
 
 describe("Farm layers", () => {
+  it("warns once for a layer's output option without inheriting it", async ({ onTestFinished }) => {
+    const root = createProject();
+    createLayer(root, "base", { config: 'export default { output: "export" };' });
+    const project = { root, extends: ["./layers/base"] };
+    const merged = await resolveFarmLayers(project, { root, mode: "production" });
+    expect(merged.config).not.toHaveProperty("output");
+
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    for (const input of [project, { ...project, output: "standalone" }]) {
+      const config = await resolveConfig(input, "production");
+      expect(config).not.toHaveProperty("output");
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        'The top-level "output" option is not supported and has no effect. Configure `deploy.target`, `deploy.preset`, or `deploy.outputDir` for deployment output, and use route rendering configuration for static pages.',
+      );
+      warn.mockClear();
+    }
+  });
+
   it("replaces a schema-bound mount without merging its models into the new driver", async () => {
     const root = createProject();
     createLayer(root, "base", {

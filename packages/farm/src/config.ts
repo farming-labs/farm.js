@@ -1,4 +1,5 @@
 import { resolveFarmRendererServerComponentsIslands } from "./renderer-islands";
+import { warnUnknownConfigOptions } from "./config-warnings";
 import {
   normalizeFarmServerComponentsConfig,
   readFarmServerComponentsConfig,
@@ -1300,6 +1301,7 @@ export async function resolveConfig(
   const layerResolution = await resolveFarmLayers(userConfig, {
     root: projectRoot,
     mode,
+    checkUserConfig: warnUnknownConfigOptions,
   });
   userConfig = layerResolution.config;
   // Throws for a renderer without islands; see `resolveFarmRendererServerComponentsIslands`.
@@ -1309,18 +1311,6 @@ export async function resolveConfig(
     ? false
     : ((readFarmServerComponentsConfig(userConfig) as FarmServerComponentsConfig | undefined) ??
       false);
-
-  if ((userConfig as Record<string, unknown>).typescript !== undefined) {
-    logger.warn(
-      'The top-level "typescript" option is not supported and has no effect. Configure TypeScript in `tsconfig.json` and run `tsc --noEmit` separately when builds must enforce project type errors.',
-    );
-  }
-
-  if ((userConfig as Record<string, unknown>).output !== undefined) {
-    logger.warn(
-      'The top-level "output" option is not supported and has no effect. Configure `deploy.target`, `deploy.preset`, or `deploy.outputDir` for deployment output, and use route rendering configuration for static pages.',
-    );
-  }
 
   // The detected adapter's UI is React's. An app with another renderer keeps the embedded docs
   // handler without any migration notice, or wires an adapter for its renderer with withDocs().
