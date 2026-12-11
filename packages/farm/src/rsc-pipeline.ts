@@ -16,6 +16,8 @@ import { loadTailwindVitePlugin } from "./build/tailwind";
 import { generateFarmClientPluginEntryCode } from "./client-plugin-build";
 import { hasFarmServerRuntimePlugins } from "./plugin-server-runtime";
 import type { FarmPlugin } from "./plugin";
+import { normalizeFarmUserPlugins } from "./plugin-config";
+import { logger } from "./utils";
 import { resolveFarmPlatform } from "./desktop/config";
 import { farmDesktopDevGuardPlugin } from "./desktop/dev-guard-plugin";
 import { loadFarmReactPlugin } from "./react-refresh";
@@ -168,7 +170,7 @@ export async function createFarmRscViteConfig(
     {
       ...userConfig,
       vite: typeof userConfig.vite === "function" ? userConfig.vite({}) : userConfig.vite,
-      plugins: layered?.plugins ?? [],
+      plugins: normalizeFarmUserPlugins(layered?.plugins, logger),
       publicRuntimeConfig: layered?.publicRuntimeConfig ?? {},
     },
     options.command,

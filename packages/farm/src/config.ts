@@ -121,6 +121,7 @@ import type {
 import type { FarmMobileConfigInput } from "./mobile/config";
 import type { ResolvedFarmThemeConfig } from "./theme/types";
 import type { OpenAPIPathItemObject, OpenAPISecurityMode } from "./openapi/types";
+import { normalizeFarmUserPlugins, type FarmUserPluginOption } from "./plugin-config";
 import { isFarmRendererDisabled, isReactRenderer, resolveFarmRenderer } from "./renderer";
 import type { FarmRenderer } from "./renderer";
 import {
@@ -426,11 +427,14 @@ export interface ResolvedFarmDeployConfig extends Omit<FarmDeployConfig, "output
   outputDir: string;
 }
 
-export interface FarmUserConfig extends Omit<BaseFarmConfig, "vite" | "docs" | "env" | "layers"> {
+export interface FarmUserConfig extends Omit<
+  BaseFarmConfig,
+  "vite" | "docs" | "env" | "layers" | "plugins"
+> {
   /** Reusable Farm directories or installed packages, applied from left to right. */
   extends?: readonly FarmLayerEntry[];
   /** Global plugins. Integration-bound plugins must be contributed through an integration. */
-  plugins?: FarmPlugin<any, any, any, any, unknown, false>[];
+  plugins?: FarmUserPluginOption[];
   integrations?: FarmIntegrationsUserConfig;
   /**
    * Farm-native authentication. `true` enables email/password auth with
@@ -614,7 +618,7 @@ export function hasCustomFarmRouteContext(config: ResolvedFarmConfig): boolean {
 }
 
 /** @internal Every resolveConfig result carries this marker, including the default context. */
-export function isResolvedFarmConfig(config: BaseFarmConfig): config is ResolvedFarmConfig {
+export function isResolvedFarmConfig(config: object): config is ResolvedFarmConfig {
   return Object.prototype.hasOwnProperty.call(config, FARM_RESOLVED_CUSTOM_CONTEXT);
 }
 
@@ -1385,7 +1389,8 @@ export async function resolveConfig(
     mode,
   });
   const nativeMCPPlugin = await resolveFarmMCPPlugin(mcp, { root });
-  if (nativeMCPPlugin && userConfig.plugins?.some((plugin) => plugin?.name === "farm:api-mcp")) {
+  const userPlugins = normalizeFarmUserPlugins(userConfig.plugins, logger);
+  if (nativeMCPPlugin && userPlugins.some((plugin) => plugin.name === "farm:api-mcp")) {
     throw new Error(
       "Choose either the top-level `mcp` config or `apiMcp()` in `plugins`; they configure the same MCP transport.",
     );
@@ -1487,7 +1492,7 @@ export async function resolveConfig(
       ...(nativeServerFnPlugin ? [nativeServerFnPlugin] : []),
       ...resolveIntegrationPlugins(integrations),
       ...(nativeMCPPlugin ? [nativeMCPPlugin] : []),
-      ...(userConfig.plugins || []),
+      ...userPlugins,
     ],
     integrations,
     trailingSlash: userConfig.trailingSlash ?? false,

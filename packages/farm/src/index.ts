@@ -357,6 +357,7 @@ export type {
   ShutdownPayload,
 } from "./plugin";
 export type { MiddlewareProps, PagePropsWithMiddleware, PageProps } from "./types";
+export type { FarmUserPluginOption } from "./plugin-config";
 export type { FarmSearchParams } from "./search-params";
 export type {
   FarmUserConfig,

@@ -330,6 +330,26 @@ describe("experimental.serverComponents from farm.config", () => {
     ]);
   });
 
+  it("skips null plugin entries and warns about Vite plugins in `plugins`", async () => {
+    const root = createApp();
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    try {
+      const config = (await createFarmRscViteConfig(
+        {
+          experimental: { serverComponents: { mode: "rsc" as const } },
+          plugins: [null, { name: "vite:x", transform() {} }, { name: "app-plugin" }],
+        },
+        { root, command: "serve", preset: "node-server" },
+      )) as Record<string, any>;
+      expect(config.farm.clientPlugins).toBeDefined();
+      expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
+        expect.stringContaining('plugins[1] ("vite:x")'),
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("refuses config a plugin's `configure` adds that RSC would not run", async () => {
     const root = createApp();
     const addsRouteRules = {

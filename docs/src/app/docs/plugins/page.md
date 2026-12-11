@@ -10,6 +10,26 @@ Plugins are Farm.js's framework extension surface. Use a plugin to change how Fa
 
 Use an [integration](/docs/integrations) for a product or service such as authentication, payments, email, analytics, or a database. Integrations own product config, endpoints, typed callers, and providers. Plugins own framework lifecycle behavior.
 
+## Farm.js plugins and Vite plugins
+
+Farm.js plugins go in the top-level `plugins` array. Vite plugins, such as `@tailwindcss/vite` or `vite-plugin-svgr`, go in `vite.plugins`:
+
+```ts title="farm.config.ts"
+import { analyzer } from "@farm.js/analyzer";
+import { defineConfig } from "@farm.js/core";
+import { health } from "@farm.js/health";
+import svgr from "vite-plugin-svgr";
+
+export default defineConfig({
+  plugins: [health(), process.env.ANALYZE === "1" && analyzer()],
+  vite: {
+    plugins: [svgr()],
+  },
+});
+```
+
+Like Vite, `plugins` skips `false`, `null`, and `undefined` entries, so `condition && plugin()` works, and flattens nested arrays. Any other entry must be a plugin object with a `name`. A Vite plugin placed in `plugins` is skipped with a warning that points to `vite.plugins`, because Farm.js does not run Vite's transform hooks and calls hooks with shared names, such as `config`, with the Farm.js config instead.
+
 ## Official plugins
 
 | Plugin                                 | Purpose                                                                                           |
