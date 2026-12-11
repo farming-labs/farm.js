@@ -141,6 +141,11 @@ release, so replace them while you upgrade.
 | `afterApiHandler`, `afterResponse`                              | `runtime.after`                  |
 | `requestContext` on the plugin context                          | `ctx.req`                        |
 
+`beforeRequest`, `afterResponse`, `beforeApiHandler`, and `afterApiHandler` run only in `farm dev`;
+the production server never calls them, so move them before you deploy. `runtime.before` and
+`runtime.after` run in development and production, for pages and every other response as well as
+API handlers.
+
 ### Integrations and schemas
 
 | Deprecated                                               | Use instead                           |

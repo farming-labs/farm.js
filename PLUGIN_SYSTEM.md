@@ -379,6 +379,11 @@ the same phase in one plugin: Farm runs both.
 | `hmrUpdate`                                                     | `dev.update`                     |
 | `context.requestContext`                                        | `req` in request hooks           |
 
+`beforeRequest`, `afterResponse`, `beforeApiHandler`, and `afterApiHandler` run only in `farm dev`;
+the production server never calls them, so move them before you deploy. `runtime.before` and
+`runtime.after` run in development and production, for pages and every other response as well as
+API handlers.
+
 ## Testing a plugin
 
 - Check `state` and `ctx` types with a type test.

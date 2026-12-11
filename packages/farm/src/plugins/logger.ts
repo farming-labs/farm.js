@@ -42,13 +42,19 @@ export interface LoggerPluginOptions {
    * are always logged, so sampling thins routine traffic without hiding failures.
    */
   sample?: number;
-  /** @deprecated Use the request log, or `runtime.before` in a plugin of your own. */
+  /**
+   * @deprecated Use the request log, or `runtime.before` in a plugin of your own. Registers the
+   * flat `beforeRequest` hook, which only `farm dev` calls; production never runs it.
+   */
   beforeRequest?: (
     req: FarmRequest,
     res: FarmResponse,
     context: FarmPluginContext,
   ) => void | Promise<void>;
-  /** @deprecated Use the request log, or `runtime.after` in a plugin of your own. */
+  /**
+   * @deprecated Use the request log, or `runtime.after` in a plugin of your own. Registers the
+   * flat `afterResponse` hook, which only `farm dev` calls; production never runs it.
+   */
   afterResponse?: (
     req: FarmRequest,
     res: FarmResponse,
@@ -129,8 +135,9 @@ function write(entry: FarmRequestLogEntry, format: FarmRequestLogFormat): void {
 
 /**
  * Logs one line per request through the portable `runtime.after` hook, so it behaves the same
- * in development, Node production output, and edge runtimes. The callback options remain as
- * deprecated aliases for the Node-only flat hooks and run alongside the request log.
+ * in development, Node production output, and edge runtimes. The deprecated `beforeRequest` and
+ * `afterResponse` callback options register flat hooks that only `farm dev` calls; production
+ * output never runs them.
  */
 export function createLoggerPlugin({
   format,

@@ -675,7 +675,7 @@ Request-driven serverless and edge hosts may initialize lazily and may not expos
 
 ## Legacy compatibility
 
-Flat hooks continue to work for existing plugins:
+Flat hooks continue to work for existing plugins, with the request-hook exception below:
 
 | Legacy hook                                                       | Structured hook                   |
 | ----------------------------------------------------------------- | --------------------------------- |
@@ -694,6 +694,11 @@ Flat hooks continue to work for existing plugins:
 | `buildEnd` / `afterBundle`                                        | `build.after`                     |
 | `beforeNitroBuild`                                                | `build.configure`                 |
 | `devServerCreated` / `hmrUpdate`                                  | `dev.server` / `dev.update`       |
+
+`beforeRequest`, `afterResponse`, `beforeApiHandler`, and `afterApiHandler` run only in `farm dev`;
+the production server never calls them, so move them before you deploy. `runtime.before` and
+`runtime.after` run in development and production, for pages and every other response as well as
+API handlers.
 
 Do not define both the legacy and structured form of the same phase in one plugin. Farm.js intentionally executes both for compatibility.
 
