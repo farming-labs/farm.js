@@ -12,10 +12,12 @@ import { logger } from "../utils";
 import { createFarmApp } from "../app";
 import { APIRouteManager } from "../api/route-manager";
 import { resolveFarmAPIServerBasePath } from "../api/server-path";
+import { getFarmIntegrationPluginServerRuntime } from "../integrations";
 import { getFarmAppDirectories } from "../layers";
 import { resolveFarmImageProviderForRuntime } from "../image-runtime";
 import { hasPolyroutePluginOption } from "../api/route-files";
 import { PluginManager } from "../plugin";
+import { warnOnRuntimeEndpointShadows } from "../plugin-runtime-endpoint-shadows";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import { farmFontImportsPlugin, isFarmLayoutModule } from "../font-vite";
 import { createFarmSourceAlias, mergeFarmViteConfig } from "../server/vite-config";
@@ -293,6 +295,10 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
 
     // Use universal build pattern if enabled
     if (options.universal !== false) {
+      const runtimePlugins = (config.plugins ?? []).filter(
+        (plugin) => getFarmIntegrationPluginServerRuntime(plugin) !== false,
+      );
+      warnOnRuntimeEndpointShadows(runtimePlugins, config, routeManager, apiRouteManager);
       const { buildUniversal } = await universalBuildModulePromise!;
       // Default to universal build (new pattern)
       await buildUniversal(config, routeManager, apiRouteManager, serverRenderer, {

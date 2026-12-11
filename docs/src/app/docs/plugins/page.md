@@ -235,7 +235,9 @@ requests, including Farm.js's built-in endpoints (`/.well-known/farmjs.json`, th
 `/mcp`, `llms.txt`, `sitemap.xml`, Markdown mirrors, and OpenAPI routes), in development and
 production. Use `runtime.endpoints` when a plugin owns a small exact URL and should not make unrelated
 static pages dynamic. Endpoint paths are application-relative, automatically honor `basePath`, and
-do not accept route parameters or wildcards.
+do not accept route parameters or wildcards. If an endpoint shadows an app page or API route with a
+fixed path, route discovery warns with the plugin name, public path, and source file. If different
+files supply the API route's methods, each gets one warning. The endpoint still answers that URL.
 
 Direct `api` calls from [`createApiClients()`](/docs/api-client#server-callers) invoke an endpoint
 inside the current request; they do not create another plugin request lifecycle. Endpoint
