@@ -2,6 +2,7 @@ import {
   FARM_RSC_INSTALL_HINT,
   formatFarmRscBlockingMessage,
   formatFarmRscFallbackMessage,
+  describeIgnoredAppRouteFile,
   generateFarmTypeArtifacts,
   getFarmSourceRoots,
   getFarmDocsRouteTypeEntries,
@@ -9,6 +10,8 @@ import {
   inspectFarmServerComponents,
   loadConfig,
   resolveConfig,
+  resolveFarmComponentExtensions,
+  scanAppRouteFiles,
 } from "@farm.js/core/internal/cli-runtime";
 import type { FarmCronJob, ResolvedFarmConfig } from "@farm.js/core";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -1443,6 +1446,54 @@ function collectRouterChecks(config: ResolvedFarmConfig, checks: FarmDoctorCheck
           action: `Add ${config.srcDir}/app/layout${suggestedRouteExtension}.`,
         },
   );
+
+  collectIgnoredRouteFileCheck(config, sources, checks);
+}
+
+// Next.js route files Farm.js does not read: a nested `not-found`, `global-error`, `template`, or a
+// `route.ts` outside `app/api/`. The same scan RouteManager runs, so doctor and `farm dev` agree.
+function collectIgnoredRouteFileCheck(
+  config: ResolvedFarmConfig,
+  sources: ReturnType<typeof getFarmSourceRoots>,
+  checks: FarmDoctorCheck[],
+): void {
+  // A renderer with its own route rules owns these file names.
+  if (typeof config.renderer.routes === "function") return;
+  const componentExtensions = resolveFarmComponentExtensions(
+    config.renderer.componentExtensions,
+  ).map((extension) => extension.slice(1));
+  const configuredNotFound = config.notFound?.component?.trim();
+  const notFoundComponent = configuredNotFound
+    ? path.resolve(config.root, configuredNotFound)
+    : undefined;
+  const ignored = sources.flatMap((source) => {
+    const appDirectory = path.join(source.root, source.srcDir, "app");
+    return scanAppRouteFiles(appDirectory, componentExtensions, {
+      notFoundComponent,
+    }).ignoredFiles.map((file) => ({
+      kind: file.kind,
+      path: path
+        .relative(config.root, path.join(appDirectory, file.path))
+        .split(path.sep)
+        .join("/"),
+    }));
+  });
+  if (ignored.length === 0) return;
+  checks.push({
+    status: "warn",
+    code: "IGNORED_ROUTE_FILES",
+    title: "Next.js route files are ignored",
+    message: ignored
+      .map(
+        (file) => `${file.path}: ${describeIgnoredAppRouteFile(file.kind, config.srcDir).reason}`,
+      )
+      .join(" "),
+    action: [
+      ...new Set(
+        ignored.map((file) => describeIgnoredAppRouteFile(file.kind, config.srcDir).action),
+      ),
+    ].join(" "),
+  });
 }
 
 function escapeRegExp(value: string): string {

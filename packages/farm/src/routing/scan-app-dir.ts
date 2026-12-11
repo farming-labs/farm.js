@@ -10,6 +10,52 @@ export interface ScannedAppRouteFiles {
   errorFiles: string[];
   metadataImageFiles: string[];
   metadataRouteFiles: string[];
+  /** Next.js route files Farm.js does not read, so they can be reported instead of dropped. */
+  ignoredFiles: IgnoredAppRouteFile[];
+}
+
+/** A Next.js App Router file kind that Farm.js does not read. */
+export type IgnoredAppRouteFileKind = "not-found" | "global-error" | "template" | "route";
+
+export interface IgnoredAppRouteFile {
+  /** POSIX path relative to the app directory. */
+  path: string;
+  kind: IgnoredAppRouteFileKind;
+}
+
+const ROUTE_HANDLER_EXTS = new Set(["ts", "tsx", "js", "jsx"]);
+
+/**
+ * Why Farm.js ignores an `IgnoredAppRouteFile` and what to do instead, as the Next.js migration
+ * guide gives it. `srcDir` names the source directory in the advice (`src`).
+ */
+export function describeIgnoredAppRouteFile(
+  kind: IgnoredAppRouteFileKind,
+  srcDir = "src",
+): { reason: string; action: string } {
+  switch (kind) {
+    case "not-found":
+      return {
+        reason: `Farm.js reads only the root ${srcDir}/app/not-found file.`,
+        action: "Move segment-specific UI into the page and render it when data is missing.",
+      };
+    case "global-error":
+      return {
+        reason: "Farm.js has no global-error boundary.",
+        action: `Use a root ${srcDir}/app/error file; failures before page selection use the root boundary.`,
+      };
+    case "template":
+      return {
+        reason: "Farm.js has no template files.",
+        action:
+          'In a "use client" wrapper in the layout, render <div key={usePathname()}>{children}</div> to remount per navigation.',
+      };
+    case "route":
+      return {
+        reason: `Farm.js only discovers route handlers under ${srcDir}/app/api/.`,
+        action: `Move it out of ${srcDir}/app and register it with defineRoutes in ${srcDir}/routes.ts.`,
+      };
+  }
 }
 
 export interface ScannedAppTypeRouteFiles {
@@ -100,7 +146,11 @@ function walkAppDirectory(
 export function scanAppRouteFiles(
   appDir: string,
   componentExtensions: readonly string[],
-  options?: { rendererOwnedCoreRoutes?: boolean },
+  options?: {
+    rendererOwnedCoreRoutes?: boolean;
+    /** Absolute path of the configured `notFound.component`, which is never reported. */
+    notFoundComponent?: string;
+  },
 ): ScannedAppRouteFiles {
   const componentExts = new Set(componentExtensions);
   const pageExts = new Set([...componentExtensions, "md", "mdx"]);
@@ -113,12 +163,37 @@ export function scanAppRouteFiles(
   const errorFiles: string[] = [];
   const metadataImageFiles: string[] = [];
   const metadataRouteFiles: string[] = [];
+  const ignoredFiles: IgnoredAppRouteFile[] = [];
+  // A `template.*` only matters in a route folder, so it is reported once the walk knows which
+  // folders have a page or layout.
+  const templateFiles: string[] = [];
+  const routeDirs = new Set<string>();
+  const notFoundComponent = options?.notFoundComponent
+    ? path.resolve(options.notFoundComponent)
+    : undefined;
 
   walkAppDirectory(appDir, (relPath, name, inSlotSubtree) => {
     const dot = name.lastIndexOf(".");
     if (dot <= 0) return;
     const base = name.slice(0, dot);
     const ext = name.slice(dot + 1);
+
+    if (!rendererOwned) {
+      if ((base === "page" && pageExts.has(ext)) || (base === "layout" && componentExts.has(ext))) {
+        routeDirs.add(parentDir(relPath));
+      } else {
+        const kind = classifyIgnoredAppRouteFile(relPath, base, ext, componentExts);
+        // Next.js private folders (`_lib`) are not routes, so their files are not reported.
+        if (kind && !relPath.split("/").some((segment) => segment.startsWith("_"))) {
+          if (kind === "template") {
+            templateFiles.push(relPath);
+          } else if (kind !== "not-found" || notFoundComponent !== path.resolve(appDir, relPath)) {
+            ignoredFiles.push({ path: relPath, kind });
+          }
+          return;
+        }
+      }
+    }
 
     if (base === "page") {
       if (pageExts.has(ext) && (!rendererOwned || inSlotSubtree)) {
@@ -169,6 +244,12 @@ export function scanAppRouteFiles(
   errorFiles.sort();
   metadataImageFiles.sort();
   metadataRouteFiles.sort();
+  for (const relPath of templateFiles) {
+    if (routeDirs.has(parentDir(relPath))) ignoredFiles.push({ path: relPath, kind: "template" });
+  }
+  ignoredFiles.sort((left, right) =>
+    left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
+  );
 
   return {
     pageFiles,
@@ -178,7 +259,28 @@ export function scanAppRouteFiles(
     errorFiles,
     metadataImageFiles,
     metadataRouteFiles,
+    ignoredFiles,
   };
+}
+
+function parentDir(relPath: string): string {
+  return relPath.slice(0, Math.max(0, relPath.lastIndexOf("/")));
+}
+
+function classifyIgnoredAppRouteFile(
+  relPath: string,
+  base: string,
+  ext: string,
+  componentExts: ReadonlySet<string>,
+): IgnoredAppRouteFileKind | null {
+  const nested = relPath.includes("/");
+  if (base === "not-found") return nested && componentExts.has(ext) ? "not-found" : null;
+  if (base === "global-error") return !nested && componentExts.has(ext) ? "global-error" : null;
+  if (base === "template") return componentExts.has(ext) ? "template" : null;
+  if (base === "route") {
+    return ROUTE_HANDLER_EXTS.has(ext) && !relPath.startsWith("api/") ? "route" : null;
+  }
+  return null;
 }
 
 /**

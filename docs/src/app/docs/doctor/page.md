@@ -146,6 +146,7 @@ Common diagnostic codes include:
 | ------------------------------ | --------------------------------------------------------------- |
 | `NO_PAGE_ROUTES`               | Farm.js found no page modules or programmatic page router.      |
 | `ROOT_LAYOUT_MISSING`          | The app has no shared root layout.                              |
+| `IGNORED_ROUTE_FILES`          | Farm.js ignores a Next.js route file in `src/app`.              |
 | `CRON_ROUTE_MISSING`           | A configured schedule targets an API route Farm.js cannot find. |
 | `CRON_SECRET_NOT_SET`          | Scheduled production requests do not yet have `CRON_SECRET`.    |
 | `EPHEMERAL_PRODUCTION_STORAGE` | A serverless deployment uses in-memory root KV storage.         |

@@ -10,6 +10,8 @@ import {
   type ResolvedFarmRouteRuntimeConfig,
 } from "./route-runtime";
 import type { FarmConfig } from "./types";
+import type { IgnoredRouteFile } from "./routing/route-manager";
+import { describeIgnoredAppRouteFile } from "./routing/scan-app-dir";
 import type { FarmPlugin } from "./plugin";
 import type { FarmDiscoveredWorkflow } from "./workflows";
 
@@ -23,6 +25,7 @@ type RouteManagerLike = {
   getLayouts(): Map<string, RouteMapEntry>;
   getLoadings(): Map<string, RouteMapEntry>;
   getErrors(): Map<string, RouteMapEntry>;
+  getIgnoredRouteFiles?(): readonly IgnoredRouteFile[];
   resolveRouteRuntimeConfig?(
     pattern: string,
   ): Promise<ResolvedFarmRouteRuntimeConfig> | ResolvedFarmRouteRuntimeConfig;
@@ -543,6 +546,24 @@ export async function createFarmDevtoolsSnapshot(
       title: "No page routes found",
       message: `Farm did not discover a page under ${input.srcDir}/app.`,
       action: `Add ${input.srcDir}/app/page.tsx or a programmatic page route.`,
+    });
+  }
+  const ignoredRouteFiles = input.routeManager.getIgnoredRouteFiles?.() ?? [];
+  if (ignoredRouteFiles.length > 0) {
+    diagnostics.push({
+      severity: "warning",
+      code: "IGNORED_ROUTE_FILES",
+      title: "Next.js route files are ignored",
+      message: `Farm.js does not read ${ignoredRouteFiles
+        .map((file) => toProjectPath(input.root, file.filePath))
+        .join(", ")}.`,
+      action: [
+        ...new Set(
+          ignoredRouteFiles.map(
+            (file) => describeIgnoredAppRouteFile(file.kind, input.srcDir).action,
+          ),
+        ),
+      ].join(" "),
     });
   }
   if (servesPages && layoutRoutes.length === 0) {
