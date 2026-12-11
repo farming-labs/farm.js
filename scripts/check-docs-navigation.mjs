@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, globSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,6 +12,8 @@ const { slugs: navigation, sections: sectionLinks } = readNavigationSlugs(config
 const visiblePages = new Set(pages.filter((page) => !page.hidden).map((page) => page.slug));
 const hiddenPages = new Set(pages.filter((page) => page.hidden).map((page) => page.slug));
 const officialPluginSlugs = collectOfficialPluginSlugs(packagesRoot);
+const exampleFolders = collectExampleFolders(path.join(repositoryRoot, "examples"));
+const listedExamples = readExampleCatalog(path.join(docsRoot, "examples", "page.md"));
 
 const missing = [...visiblePages].filter((slug) => !navigation.has(slug)).sort();
 const unknown = [...navigation]
@@ -21,6 +23,7 @@ const missingPluginPages = officialPluginSlugs.filter(
   (slug) => !visiblePages.has(slug) && !hiddenPages.has(slug),
 );
 const missingPluginNavigation = officialPluginSlugs.filter((slug) => !navigation.has(slug));
+const missingExamples = exampleFolders.filter((name) => !listedExamples.has(`examples/${name}`));
 // A section link (`slug: "cron#run-by-farmjs-infra"`) must name a visible page and a heading on it.
 const anchorsBySlug = new Map(pages.map((page) => [page.slug, page.anchors]));
 const brokenSections = sectionLinks
@@ -35,6 +38,7 @@ if (
   unknown.length ||
   missingPluginPages.length ||
   missingPluginNavigation.length ||
+  missingExamples.length ||
   brokenSections.length
 ) {
   const messages = ["Farm docs navigation coverage failed."];
@@ -66,6 +70,13 @@ if (
       ...missingPluginNavigation.map((slug) => `  - /docs/${slug}`),
     );
   }
+  if (missingExamples.length) {
+    messages.push(
+      "",
+      `Example folders missing from /docs/examples (${missingExamples.length}):`,
+      ...missingExamples.map((name) => `  - examples/${name}`),
+    );
+  }
   if (brokenSections.length) {
     messages.push(
       "",
@@ -79,6 +90,45 @@ if (
   console.log(
     `Docs navigation covers ${visiblePages.size} visible pages, ${sectionLinks.length} section links, and ${officialPluginSlugs.length} official plugins (${hiddenPages.size} explicitly hidden).`,
   );
+  console.log(`The examples catalog covers ${exampleFolders.length} public example folders.`);
+}
+
+function collectExampleFolders(directory) {
+  const manifests = globSync(["*/package.json", "*/*/package.json"], {
+    cwd: directory,
+    exclude: (name) => path.basename(name) === "node_modules",
+  });
+  const folders = new Set(manifests.map((file) => file.split(path.sep)[0]));
+  folders.delete("simple-demo"); // React 18 test fixture.
+  folders.delete("react-compiler-js-framework-benchmark"); // Upstream benchmark adapter.
+  return [...folders].sort();
+}
+
+function readExampleCatalog(filePath) {
+  const source = readFileSync(filePath, "utf8")
+    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*\r?$/gm, "\n\n")
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  const catalog = source.split(/^## /m).find((section) => /^Example apps\r?\n/.test(section));
+  if (!catalog) throw new Error(`Could not locate the Example apps section in ${filePath}.`);
+
+  const listed = new Set();
+  const lines = catalog.split(/\r?\n/);
+  let inTable = false;
+  for (const [index, line] of lines.entries()) {
+    if (!line.startsWith("|")) {
+      inTable = false;
+      continue;
+    }
+    if (!inTable) {
+      inTable =
+        /^\|(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*$/.test(line) && lines[index - 1]?.startsWith("|");
+      continue;
+    }
+    const firstCell = line.split("|", 2)[1];
+    const label = firstCell.trim().replace(/^\[([^\]]+)\]\([^)]+\)$/, "$1");
+    listed.add(label.replace(/\/\\?\*$/, ""));
+  }
+  return listed;
 }
 
 function collectOfficialPluginSlugs(directory) {
