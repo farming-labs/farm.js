@@ -7,6 +7,7 @@ import { createRequire, isBuiltin } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Plugin } from "rolldown";
+import type { ConfigLoadDiagnostic, TransformedFarmConfig } from "./config-load-error";
 import { init as initModuleLexer, parse as lexModule } from "es-module-lexer";
 
 type OxcTransform = (typeof import("rolldown/utils"))["transform"];
@@ -342,7 +343,7 @@ function resolveCoreConfigEntryFromFile(configPath: string): string | null {
 async function tryTransformSimpleFarmConfig(
   resolvedConfigPath: string,
   transform: OxcTransform,
-): Promise<string | null> {
+): Promise<TransformedFarmConfig | null> {
   const ext = path.extname(resolvedConfigPath);
   if (ext !== ".ts" && ext !== ".mts" && ext !== ".tsx" && ext !== ".js" && ext !== ".mjs") {
     return null;
@@ -357,19 +358,21 @@ async function tryTransformSimpleFarmConfig(
     return null;
   }
 
-  let transformedCode: string;
+  let transformed: Awaited<ReturnType<OxcTransform>>;
   try {
-    const transformed = await transform(resolvedConfigPath, source, {
+    transformed = await transform(resolvedConfigPath, source, {
       lang: getSourceLang(resolvedConfigPath),
       sourceType: "module",
       jsx: { runtime: "automatic" },
+      sourcemap: true,
     });
     if (transformed.errors.length > 0) return null;
-    transformedCode = transformed.code;
   } catch {
     return null;
   }
 
+  const transformedCode = transformed.code;
+  const edits: TransformedFarmConfig["edits"] = [];
   await initModuleLexer;
   let imports: ReturnType<typeof lexModule>[0];
   try {
@@ -379,7 +382,7 @@ async function tryTransformSimpleFarmConfig(
   }
 
   if (imports.length === 0) {
-    return transformedCode;
+    return { code: transformedCode, map: transformed.map, edits };
   }
 
   const configEntry = resolveCoreConfigEntryFromFile(resolvedConfigPath);
@@ -409,11 +412,14 @@ async function tryTransformSimpleFarmConfig(
     if ((openQuote !== '"' && openQuote !== "'") || transformedCode[entry.e] !== openQuote) {
       return null;
     }
-    rewritten += transformedCode.slice(cursor, entry.s - 1) + externalSpecifier;
+    rewritten += transformedCode.slice(cursor, entry.s - 1);
+    const start = rewritten.length;
+    rewritten += externalSpecifier;
+    edits.push({ start, end: rewritten.length, originalLength: entry.e - entry.s + 2 });
     cursor = entry.e + 1;
   }
   rewritten += transformedCode.slice(cursor);
-  return rewritten;
+  return { code: rewritten, map: transformed.map, edits };
 }
 
 let fastConfigLoadSeq = 0;
@@ -434,22 +440,38 @@ export function setFarmConfigFileDependencies(configFile: string, files: readonl
   farmConfigFileDependencies.set(path.resolve(configFile), files);
 }
 
-export async function loadFarmConfigFile<TConfig = Record<string, any>>(
+interface FarmConfigFileOptions {
+  root: string;
+  cacheRoot?: string;
+}
+
+export function loadFarmConfigFile<TConfig = Record<string, any>>(
   configPath: string,
-  options: { root: string; cacheRoot?: string },
+  options: FarmConfigFileOptions,
+): Promise<TConfig> {
+  return evaluateFarmConfigFile<TConfig>(configPath, options);
+}
+
+export async function evaluateFarmConfigFile<TConfig>(
+  configPath: string,
+  options: FarmConfigFileOptions,
+  hooks?: {
+    normalize: (config: TConfig) => TConfig;
+    onError: (diagnostic: ConfigLoadDiagnostic) => void;
+  },
 ): Promise<TConfig> {
   const { transform } = await import("rolldown/utils");
   const cacheRoot = path.resolve(options.cacheRoot || options.root);
   const resolvedEntry = path.resolve(configPath);
-  const fastCode = await tryTransformSimpleFarmConfig(resolvedEntry, transform);
+  const fastConfig = await tryTransformSimpleFarmConfig(resolvedEntry, transform);
 
   let modulePath: string | null = null;
   let moduleUrl: string;
-  if (fastCode !== null) {
+  let files = [resolvedEntry];
+  if (fastConfig !== null) {
     // Bust Node's ESM module cache across .env or config reloads, matching ?t=... on temp files.
-    const taggedCode = `${fastCode}\n// ${++fastConfigLoadSeq}`;
+    const taggedCode = `${fastConfig.code}\n// ${++fastConfigLoadSeq}`;
     moduleUrl = `data:text/javascript;base64,${Buffer.from(taggedCode, "utf8").toString("base64")}`;
-    farmConfigFileDependencies.set(resolvedEntry, [resolvedEntry]);
   } else {
     const configCacheDir = path.join(cacheRoot, ".farm", ".config-loader");
     await mkdir(configCacheDir, { recursive: true });
@@ -458,32 +480,48 @@ export async function loadFarmConfigFile<TConfig = Record<string, any>>(
       `farm-config-${Date.now()}-${Math.random().toString(36).slice(2)}.mjs`,
     );
     const { bundleNodeModule } = await import("./build/node-module-bundle");
-    // Recorded before the import runs, so a fix to an imported module that throws applies too.
-    farmConfigFileDependencies.set(
-      resolvedEntry,
-      await bundleNodeModule({
-        root: path.resolve(options.root),
-        entry: resolvedEntry,
-        outfile: modulePath,
-        target: `node${process.versions.node.split(".")[0]}`,
-        plugins: [createFarmConfigResolutionPlugin({ transform })],
-      }),
-    );
+    files = await bundleNodeModule({
+      root: path.resolve(options.root),
+      entry: resolvedEntry,
+      outfile: modulePath,
+      target: `node${process.versions.node.split(".")[0]}`,
+      plugins: [createFarmConfigResolutionPlugin({ transform })],
+      // Node treats relative map sources as URLs, but preserves literal filenames in absolute paths.
+      sourcemapPathTransform: (source) => path.resolve(configCacheDir, source),
+    });
     moduleUrl = `${pathToFileURL(modulePath).href}?t=${Date.now()}`;
   }
+  // Recorded before evaluation so an edit to a module that throws triggers a reload.
+  farmConfigFileDependencies.set(resolvedEntry, files);
 
   const configRootState = globalThis as typeof globalThis & { [FARM_CONFIG_ROOT]?: string };
   const previousConfigRoot = configRootState[FARM_CONFIG_ROOT];
   configRootState[FARM_CONFIG_ROOT] = cacheRoot;
   try {
-    const loaded = await import(/* @vite-ignore */ moduleUrl);
-    const config = loaded.default || loaded;
-    if (!config || typeof config !== "object" || Array.isArray(config)) {
-      throw new TypeError(`Farm config ${configPath} must export an object`);
+    let config: TConfig;
+    try {
+      const loaded = await import(/* @vite-ignore */ moduleUrl);
+      config = loaded.default || loaded;
+      if (!config || typeof config !== "object" || Array.isArray(config)) {
+        throw new TypeError(`Farm config ${configPath} must export an object`);
+      }
+    } finally {
+      configRootState[FARM_CONFIG_ROOT] = previousConfigRoot;
     }
-    return config as TConfig;
+    const resolvedConfig = await config;
+    return hooks ? await hooks.normalize(resolvedConfig) : resolvedConfig;
+  } catch (error) {
+    const { mapConfigLoadError } = await import("./config-load-error");
+    const diagnostic = mapConfigLoadError(error, {
+      moduleUrl,
+      modulePath,
+      fastConfig,
+      files,
+      root: cacheRoot,
+    });
+    hooks?.onError(diagnostic);
+    throw error;
   } finally {
-    configRootState[FARM_CONFIG_ROOT] = previousConfigRoot;
     if (modulePath) await unlink(modulePath).catch(() => undefined);
   }
 }

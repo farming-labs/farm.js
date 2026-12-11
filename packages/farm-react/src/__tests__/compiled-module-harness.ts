@@ -6,7 +6,8 @@ import { compileReactModule } from "../compiler";
 import { normalizeReactCompilerOptions, type ReactCompilerReactivity } from "../index";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const tmpRoot = join(here, "tmp");
+// The package type-check includes every TSX file under src, even during a test run.
+const tmpRoot = join(here, "..", "..", "tmp");
 // A reused worker can reevaluate this module while Vite still caches its old
 // file paths. Give each harness lifetime its own directory and cleanup owner.
 let tmpDirectory: Promise<string> | undefined;

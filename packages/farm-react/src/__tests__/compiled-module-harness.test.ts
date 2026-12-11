@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -74,6 +75,8 @@ it("gives concurrent loads distinct files in one owned directory", async () => {
   const files = writes.mock.calls.map(([file]) => String(file));
   expect(new Set(files).size).toBe(6);
   expect(new Set(files.map((file) => dirname(file))).size).toBe(1);
+  const sourceDir = dirname(dirname(fileURLToPath(import.meta.url)));
+  expect(relative(sourceDir, files[0]).split(sep)[0]).toBe("..");
   for (const [index, name] of names.entries()) {
     expect(typeof results[index].compiled[name]).toBe("function");
     expect(typeof results[index].original[name]).toBe("function");
