@@ -8,7 +8,7 @@ Repository architecture, package boundaries, verification expectations, and pull
 
 ### Prerequisites
 
-- Node.js 22.12 or newer
+- Node.js 22.13 or newer for core development. Use Node.js 24 or newer for the full workspace test suite (`pnpm test`), which includes `@farm.js/eve`.
 - pnpm 8+
 
 ### Getting Started
