@@ -12894,6 +12894,18 @@ async function handleFarmRequestInContext(
   return _withFarmGuardedResponseCache(response);
 }
 
+${
+  config.mobileClient
+    ? `
+// The client CSS this build emitted, by href (FARM_NATIVE_STYLESHEETS). Parsed on the first
+// native-tier request, not on every request: browser pages and APIs never read it.
+let farmNativeStylesheets;
+function getFarmNativeStylesheets() {
+  return (farmNativeStylesheets ??= JSON.parse(${JSON.stringify(FARM_NATIVE_STYLESHEETS_PLACEHOLDER)}));
+}
+`
+    : ""
+}
 async function resolveFarmRequestInContext(
   farmCacheGuard,
   request,
@@ -13282,7 +13294,6 @@ ${
       ? `
   // The mobile app's native-tier screens: the page, rendered as for a browser, read into a
   // tree of native views.
-  const farmNativeStylesheets = JSON.parse(${JSON.stringify(FARM_NATIVE_STYLESHEETS_PLACEHOLDER)});
   // A POST is a form a native-tier screen submitted (native-tree.ts).
   if (
     (request.method === "GET" || request.method === "HEAD" || request.method === "POST") &&
@@ -13292,7 +13303,7 @@ ${
       request,
       renderPage: (targetRequest) => fetchFarmInnerRequest(targetRequest, adapterContext),
       // The client CSS this build emitted, embedded once it settled (FARM_NATIVE_STYLESHEETS).
-      loadStylesheet: (href) => farmNativeStylesheets[href],
+      loadStylesheet: (href) => getFarmNativeStylesheets()[href],
       // Behind a TLS-terminating proxy, links and form actions use the forwarded origin.
       origin: resolveFarmWebRequestOrigin(request, {
         trustProxy: farmServerConfig.trustProxy === true,

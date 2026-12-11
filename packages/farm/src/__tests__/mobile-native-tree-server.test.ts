@@ -1,5 +1,6 @@
 // @vitest-environment node
 
+import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -97,6 +98,27 @@ function expectNotesTree(tree: any) {
     expect.objectContaining({ href: "https://notes.example.com/notes/2", children: ["Second"] }),
   ]);
 }
+
+describe("native tier stylesheets in the production handler", () => {
+  const source = readFileSync(path.join(packageRoot, "src/nitro/universal-build.ts"), "utf8");
+  const placeholder = "JSON.parse(${JSON.stringify(FARM_NATIVE_STYLESHEETS_PLACEHOLDER)})";
+
+  it("parses the embedded CSS once, on first use, not inside the per-request handler", () => {
+    const start = source.indexOf("\nasync function resolveFarmRequestInContext(");
+    const end = source.indexOf("\nasync function handleFarmPluginRequest(", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const perRequest = source.slice(start, end);
+    expect(perRequest).toContain("loadStylesheet: (href) => getFarmNativeStylesheets()[href]");
+    expect(perRequest).not.toContain(placeholder);
+    expect(perRequest).not.toContain("FARM_NATIVE_STYLESHEETS_PLACEHOLDER");
+
+    const moduleScope = source.slice(source.lastIndexOf("\n${", start), start);
+    expect(moduleScope).toContain("config.mobileClient");
+    expect(moduleScope).toContain("let farmNativeStylesheets;");
+    expect(moduleScope).toContain(`return (farmNativeStylesheets ??= ${placeholder});`);
+  });
+});
 
 describe("native tier screens from the web server", () => {
   it("answers in development, and only for apps with a mobile block", async () => {
