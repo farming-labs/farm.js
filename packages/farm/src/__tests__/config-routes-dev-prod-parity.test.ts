@@ -95,8 +95,9 @@ const ECHO_ANY_METHOD_ROUTE = `export function GET(request: Request) {
 export const POST = GET;
 export const DELETE = GET;`;
 
-// Encoded captures, and requests for a public file that production's static handler does not
-// answer (it serves only GET and HEAD), so config routes see them.
+// Encoded captures, redirects to URLs a Location header carries escaped, and requests for a
+// public file that production's static handler does not answer (it serves only GET and HEAD), so
+// config routes see them.
 const EDGE_APP: Fixture = {
   "farm.config.ts": `export default {
   images: { provider: "none" },
@@ -107,6 +108,8 @@ const EDGE_APP: Fixture = {
     { source: "/moved.txt", destination: "/new-place" },
     { source: "/src/:path*", destination: "/gone" },
     { source: "/package.json", destination: "/", permanent: false },
+    { source: "/to-cafe", destination: "/café" },
+    { source: "/to-nihon", destination: "/日本?from=café" },
   ],
   rewrites: () => [
     { source: "/rewritten.txt", destination: "/api/echo" },
@@ -127,6 +130,13 @@ const EDGE_APP: Fixture = {
   "src/app/layout.tsx": `export default function Layout({ children }) { return <main>{children}</main>; }`,
   "src/app/page.tsx": `export default function Page() { return <h1>home page</h1>; }`,
   "src/app/api/echo/route.ts": ECHO_ANY_METHOD_ROUTE,
+  "src/app/go/page.tsx": `import { redirect } from "@farm.js/core/navigation";
+export default function Page() { redirect("/日本?q=café"); }`,
+  "src/app/api/go/route.ts": `import { redirect } from "@farm.js/core/navigation";
+export function GET() { redirect("/café"); }`,
+  "src/app/middleware.ts": `import { middleware } from "@farm.js/core/middleware";
+export default middleware().redirect("/mw-cafe", "/café");
+export const config = { matcher: ["/mw-cafe"] };`,
   "src/app/api/files/[slug]/route.ts": `export async function GET(request: Request, context: { params: Promise<{ slug: string }> }) {
   const { slug } = await context.params;
   return Response.json({ slug, path: new URL(request.url).pathname });
@@ -281,6 +291,21 @@ const expectEdgeApp: Run = async (origin) => {
     expect(redirected.response.status, pathname).toBe(307);
     expect(redirected.response.headers.get("location"), pathname).toBe(`${location}?q=1`);
     expect(redirected.response.headers.get("x-config"), pathname).toBe("on");
+  }
+
+  // A destination written with non-ASCII characters, which a header can't carry, is sent
+  // percent-encoded as UTF-8 from a config redirect, redirect() in a page or an API route, and
+  // middleware.
+  for (const [pathname, location] of [
+    ["/to-cafe", "/caf%C3%A9"],
+    ["/to-nihon", "/%E6%97%A5%E6%9C%AC?from=caf%C3%A9"],
+    ["/go", "/%E6%97%A5%E6%9C%AC?q=caf%C3%A9"],
+    ["/api/go", "/caf%C3%A9"],
+    ["/mw-cafe", "/caf%C3%A9"],
+  ]) {
+    const redirected = await get(origin, pathname);
+    expect(redirected.response.status, pathname).toBe(307);
+    expect(redirected.response.headers.get("location"), pathname).toBe(location);
   }
 
   // A literal second slash is a collapsed separator, never a capture.

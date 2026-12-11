@@ -22,6 +22,7 @@ import {
   getFarmRedirectError,
   isFarmNotFoundError,
   isFarmRedirectError,
+  toFarmRedirectLocation,
 } from "../navigation-errors";
 import { normalizeMiddlewareModule } from "./module";
 import { stripFarmLocaleFromPathname } from "../i18n/routing";
@@ -424,12 +425,13 @@ function createWebMiddlewareContext(
     redirect(redirectUrl: string, status = 307): void {
       ctx._redirectUrl = redirectUrl;
       ctx._handled = true;
+      const location = toFarmRedirectLocation(redirectUrl);
       handledResponse = createHandledResponse(
-        `Redirecting to ${redirectUrl}`,
+        `Redirecting to ${location}`,
         {
           status,
           headers: {
-            Location: redirectUrl,
+            Location: location,
             "Content-Type": "text/plain",
           },
         },
