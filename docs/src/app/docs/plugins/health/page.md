@@ -231,9 +231,9 @@ Farm.js automatically prefixes the configured `basePath`. With `basePath: "/stor
 readiness URL is `/store/health/ready`. Configure the hosting platform with the final public path.
 
 Health paths must be distinct safe absolute paths. They are reserved by the plugin's runtime
-endpoints, so do not create application pages or API routes at the same locations. The plugin
-rejects a collision with core's `server.health` paths because core owns those handlers before plugin
-endpoints run.
+endpoints. Farm.js warns during route discovery if a probe shadows an app page or API route with a
+fixed path. The plugin rejects a collision with core's `server.health` paths because core owns
+those handlers before plugin endpoints run.
 
 ## Options
 

@@ -101,6 +101,7 @@ import {
   resolveMarkdownMirrorTarget,
 } from "./markdown";
 import { applyFarmBasePath, stripFarmBasePath } from "./base-path";
+import { warnOnRuntimeEndpointShadows } from "./plugin-runtime-endpoint-shadows";
 import { resolveFarmTrailingSlashRedirect, toFarmTrailingSlashPageRequest } from "./trailing-slash";
 import { toBakedMarkdownSourcePath } from "./markdown-source-path";
 import { FARM_NATIVE_TREE_CONTENT_TYPE } from "./mobile/native-tree-type";
@@ -2882,7 +2883,20 @@ export function farmPlugin(
           return dispatchToDevServer(new Request(url, request));
         },
       });
-      await apiRouteManager.discoverRoutes();
+      let endpointShadows: Set<string> | undefined;
+      const discoverAPIRoutes = async () => {
+        await apiRouteManager.discoverRoutes();
+        if (pm) {
+          endpointShadows = warnOnRuntimeEndpointShadows(
+            pm.getPlugins(),
+            farmConfig,
+            routeManager,
+            apiRouteManager,
+            endpointShadows,
+          );
+        }
+      };
+      await discoverAPIRoutes();
       // The default MCP server steps aside for an app API route at /api/mcp.
       farmApp
         .getServerRenderer()
@@ -3011,7 +3025,7 @@ export function farmPlugin(
 
       refreshRouteDiscovery = async (reason: string) => {
         await routeManager.discoverRoutes();
-        await apiRouteManager.discoverRoutes();
+        await discoverAPIRoutes();
         invalidateProgrammaticClientRouteModules(server);
         const manifestModule = server.moduleGraph.getModuleById("/@farm/manifest");
         if (manifestModule) {

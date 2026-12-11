@@ -113,10 +113,15 @@ export class APIRouteManager {
     this.sourceSnapshot = options.sourceSnapshot;
   }
 
-  /** Every file the current handlers were loaded from: route files and root routes files. */
-  getSourceFiles(): Set<string> {
+  /** Files that supply the current app handlers, optionally for one canonical route path. */
+  getSourceFiles(routePath?: string): Set<string> {
     const files = new Set<string>();
-    for (const sources of this.endpointSources.values()) {
+    const routes =
+      routePath === undefined
+        ? this.endpointSources.values()
+        : [this.endpointSources.get(routePath)];
+    for (const sources of routes) {
+      if (!sources) continue;
       // A routes file's handler is recorded under its module id, `routes.tsx?farm-route=…`.
       for (const { filePath } of sources.values()) {
         files.add(parseProgrammaticRouteModuleId(filePath)?.filePath ?? filePath);
