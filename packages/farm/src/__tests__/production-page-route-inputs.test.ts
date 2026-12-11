@@ -40,9 +40,18 @@ function runtime(pageRoutes: readonly Route[]) {
     ${emit(source.slice(tableStart, tableEnd))}
     ${emit(source.slice(selectStart, selectEnd))}
     const previousPatternRoutes = pageRoutes.filter(route => /[\\[\\]*:]/.test(route.pattern));
+    const previousStaticRoutes = pageRoutes.filter(route => !/[\\[\\]*:]/.test(route.pattern));
     function previous(pathname) {
       const exactRoute = exactPageRoutes.get(normalizeRuntimePath(pathname));
       if (exactRoute) return { route: exactRoute, params: {} };
+      // A static route matches an escaped request when their decoded segments are equal.
+      const parts = splitRuntimePath(pathname).map(decodeRouteSegment);
+      for (const route of previousStaticRoutes) {
+        const routeParts = splitRuntimePath(route.pattern).map(decodeRouteSegment);
+        if (routeParts.length === parts.length && routeParts.every((part, i) => part === parts[i])) {
+          return { route, params: {} };
+        }
+      }
       for (const route of previousPatternRoutes) {
         const params = matchRuntimePathPattern(route.pattern, pathname);
         if (params !== null) return { route, params };
@@ -81,6 +90,9 @@ const patterns = [
   "/a%20b/[id]",
   "/café/[id]",
   "/[section]/last",
+  "/café",
+  "/a b",
+  "/a%2Fb",
 ];
 
 describe("production page route input preparation", () => {
@@ -107,6 +119,12 @@ describe("production page route input preparation", () => {
     "/other/last",
     "/missing/a/b",
     "/docs//a///",
+    "/caf%C3%A9",
+    "/caf%c3%a9",
+    "/a%20b",
+    "/a%2Fb",
+    "/a%252Fb",
+    "/%75sers/settings",
   ])("preserves route identity, params and hidden catch-all captures for %s", (pathname) => {
     const r = runtime(routes(patterns));
     const expected = r.previous(pathname);
@@ -135,6 +153,17 @@ describe("production page route input preparation", () => {
     r.reset();
     expect(r.select("/known/")?.route.pattern).toBe("/known");
     expect(r.counts()).toEqual({ splits: 0, decodes: 0 });
+  });
+
+  it("matches an escaped request with a static route on decoded segments, before patterns", () => {
+    const r = runtime(routes(["/users/[id]", "/users/settings", "/café", "/a%2Fb"]));
+    expect(r.select("/%75sers/settings")?.route.pattern).toBe("/users/settings");
+    expect(r.select("/caf%C3%A9")?.route.pattern).toBe("/café");
+    expect(r.select("/caf%c3%a9")?.route.pattern).toBe("/café");
+    // A folder named a%2Fb decodes to "a/b": one segment holding a slash, never "a%2Fb".
+    expect(r.select("/a%2fb")?.route.pattern).toBe("/a%2Fb");
+    expect(r.select("/a%252Fb")).toBeNull();
+    expect(r.select("/a/b")).toBeNull();
   });
 
   it("does not prepare request parts for empty or static-only misses", () => {
