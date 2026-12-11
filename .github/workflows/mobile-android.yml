@@ -32,6 +32,10 @@ jobs:
     name: Android emulator (${{ matrix.label || matrix.example }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # bash -eo pipefail: a failing command piped into tee fails its step.
+    defaults:
+      run:
+        shell: bash
     strategy:
       # One example's failure keeps the other's evidence.
       fail-fast: false
@@ -170,7 +174,8 @@ jobs:
           boot=""
           for _ in $(seq 1 90); do
             kill -0 "$EMULATOR_PID" 2>/dev/null || { tail -50 "$EVIDENCE/emulator.txt"; exit 1; }
-            boot=$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            # adb fails until the device is up; the loop tries again.
+            boot=$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
             [ "$boot" = "1" ] && break
             sleep 5
           done
