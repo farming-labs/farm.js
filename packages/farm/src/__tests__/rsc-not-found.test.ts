@@ -181,13 +181,20 @@ describe("a production server on the RSC pipeline", () => {
     expect(posted.status).toBe(404);
     expect(await posted.text()).toContain("missing /lookup");
 
-    // A client navigation falls back to loading the URL as a document on a 404, which renders
-    // the page above, so its payload request gets the plain 404.
-    const navigation = await fetch(`${server.origin}/nowhere`, {
-      headers: { accept: "text/x-component" },
-    });
-    expect(navigation.status).toBe(404);
-    expect(await navigation.text()).toBe("Not Found");
+    // A client navigation gets the not-found page as a payload, which the browser renders in
+    // place, so it keeps its history and loads no document.
+    for (const pathname of ["/nowhere", "/gone", "/private"]) {
+      const navigation = await fetch(`${server.origin}${pathname}.rsc`, {
+        headers: { accept: "text/x-component" },
+      });
+      expect(navigation.status).toBe(404);
+      expect(navigation.headers.get("content-type")).toContain("text/x-component");
+      expect(navigation.headers.get("cache-control")).toBe("no-store");
+      const payload = await navigation.text();
+      expect(payload).toContain(`missing ${pathname}`);
+      expect(payload).toContain("site nav");
+      if (pathname === "/private") expect(navigation.headers.get("x-guard")).toBe("private");
+    }
 
     // notFound() after the shell streamed: the document is already a 200.
     const late = await fetch(`${server.origin}/late`);
@@ -221,10 +228,16 @@ describe("a production server on the RSC pipeline", () => {
     });
     servers.add(server);
 
-    // An unmatched URL keeps the plain 404.
+    // An unmatched URL keeps the plain 404, for a document and for a client navigation, which
+    // then loads the URL as a document.
     const unmatched = await fetch(`${server.origin}/nowhere`);
     expect(unmatched.status).toBe(404);
     expect(await unmatched.text()).toBe("Not Found");
+    const navigation = await fetch(`${server.origin}/nowhere.rsc`, {
+      headers: { accept: "text/x-component" },
+    });
+    expect(navigation.status).toBe(404);
+    expect(await navigation.text()).toBe("Not Found");
 
     const latePayload = await fetchLateNotFoundPayload(server.origin, "/late");
     expect(latePayload.status).toBe(404);

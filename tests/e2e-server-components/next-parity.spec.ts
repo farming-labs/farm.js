@@ -17,6 +17,8 @@ async function hydrated(page: Page) {
   await page.waitForLoadState("networkidle");
 }
 
+const mode = process.env.FARM_SERVER_COMPONENTS_MODE === "islands" ? "islands" : "rsc";
+
 const ESCAPE_TEXT =
   '</script><script>window.__farmEscaped = 1</script><!--    "quote" & <b>bold</b> -->';
 
@@ -107,12 +109,17 @@ test("a client navigation to a page that calls notFound() shows the not-found pa
 }) => {
   await page.goto("/next");
   await hydrated(page);
+  const documents: string[] = [];
+  page.on("request", (request) => {
+    if (request.resourceType() === "document") documents.push(request.url());
+  });
   await page.getByRole("link", { name: "To not found" }).click();
   await expect(page.getByTestId("not-found")).toHaveText("This page does not exist.");
-  // In { mode: "rsc" } the not-found page is a reloaded document whose router handles the back.
-  await hydrated(page);
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Next behaviors" })).toBeVisible();
+  // { mode: "rsc" } renders the not-found page in place, so Back works before any document
+  // hydrates; { mode: "islands" } loads it as a document.
+  if (mode === "rsc") expect(documents).toEqual([]);
 });
 
 // navigation: "should trigger not-found while streaming"; SEO: "should emit noindex meta tag for
