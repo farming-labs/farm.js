@@ -80,7 +80,14 @@ export function mapConfigLoadError(
       });
     }
     const projectRoot = realpathSync(root);
-    const sources = [...generated, ...files];
+    // Vite's module runner applies the bundle's map itself and reports Windows paths with `/`.
+    const localFiles = new Map(
+      files.flatMap((file) => [
+        [file, file],
+        [file.split(path.sep).join("/"), file],
+      ]),
+    );
+    const sources = [...generated, ...localFiles.keys()];
     const frames = stack.split("\n").flatMap((frame) => {
       const match = /^(\s*at .+):(\d+):(\d+)(\)?)$/.exec(frame);
       if (!match) return frame;
@@ -93,7 +100,7 @@ export function mapConfigLoadError(
       let line = Number(lineText);
       let column = Number(columnText);
       if (line < 1 || column < 1) return frame;
-      let file = id;
+      let file = localFiles.get(id);
       if (generated.has(id)) {
         const adjusted = fastConfig
           ? columnBeforeImportEdits(fastConfig, line, column - 1)
@@ -107,12 +114,14 @@ export function mapConfigLoadError(
         if (!files.includes(file)) return [];
         line = pos.line;
         column = pos.column + 1;
-      } else if (!files.includes(file)) {
+      } else if (!file) {
         return frame;
       }
       const relative = path.relative(projectRoot, realpathSync(file)).split(path.sep).join("/");
       diagnostic.location ??= `${relative}:${line}:${column}`;
-      return `${callSite.slice(0, -id.length)}${file}:${line}:${column}${suffix}`;
+      return generated.has(id)
+        ? `${callSite.slice(0, -id.length)}${file}:${line}:${column}${suffix}`
+        : frame;
     });
     const mappedStack = frames.join("\n");
     diagnostic.stack = mappedStack;
