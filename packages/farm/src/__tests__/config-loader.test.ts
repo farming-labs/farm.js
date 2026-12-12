@@ -212,6 +212,20 @@ describe("config evaluation errors", () => {
     expect(error.message).toBe("Failed to load config from farm.config.ts: missing config value");
     expect(error.cause.reads).toBe(1);
   });
+
+  it("puts the location after the first line of a stack that stands in for an empty message", async () => {
+    const root = await createProject();
+    await writeFile(path.join(root, "farm.config.ts"), "type Label = string;\nthrow new Error();");
+
+    const error = await loadConfig(root).catch((error) => error);
+    const [first, ...frames] = error.message.split("\n");
+    // Node prints the header of an error with no message as "Error", Vitest as "Error: ".
+    expect(first).toMatch(
+      /^Failed to load config from farm\.config\.ts: Error(?:: )? \(farm\.config\.ts:2:7\)$/,
+    );
+    expect(frames[0]).toContain("farm.config.ts:2:7");
+    expect(frames.at(-1)).not.toContain("(farm.config.ts:2:7)");
+  });
 });
 
 describe("Farm config helper import fast path", () => {
