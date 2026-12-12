@@ -12,10 +12,27 @@ function findItem(context: QueryCtx, key: string) {
     .unique();
 }
 
+// Convex orders strings by UTF-8 bytes, so `${prefix}\uFFFF` sorts before a key whose next
+// character is outside the BMP, such as an emoji. The keys with a prefix end instead before the
+// prefix with its last code point incremented. An empty prefix, or one of only U+10FFFF, has no end.
+function prefixRangeEnd(prefix: string): string | undefined {
+  const codePoints = Array.from(prefix);
+  while (codePoints.length > 0) {
+    const last = codePoints.pop()!.codePointAt(0)!;
+    if (last < 0x10ffff) {
+      // No valid string contains a surrogate code point, so skip over them.
+      return codePoints.join("") + String.fromCodePoint(last === 0xd7ff ? 0xe000 : last + 1);
+    }
+  }
+  return undefined;
+}
+
 function queryItemsWithPrefix(context: QueryCtx, prefix: string) {
-  return context.db
-    .query("storageItems")
-    .withIndex("by_key", (index) => index.gte("key", prefix).lt("key", `${prefix}￿`));
+  const end = prefixRangeEnd(prefix);
+  return context.db.query("storageItems").withIndex("by_key", (index) => {
+    const start = index.gte("key", prefix);
+    return end === undefined ? start : start.lt("key", end);
+  });
 }
 
 export const getItem = query({
