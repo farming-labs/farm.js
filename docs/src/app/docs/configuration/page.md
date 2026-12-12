@@ -45,6 +45,8 @@ per unknown key and suggests a correction when there is one close match. For exa
 `trailingSlashes` suggests `trailingSlash`. A build cache hit can skip config resolution.
 Use `FARM_BUILD_CACHE=0 farm build` to see the warnings on stderr.
 
+When the config or a local module it imports throws during loading, `farm dev` and `farm build` include the first source location they can map in the error message, such as `src/site.ts:3:11`. The same location appears when a config edit fails to load.
+
 ### Programmatic development servers
 
 Without a config file, `createServer` and `startDevServer` from `@farm.js/core/server`

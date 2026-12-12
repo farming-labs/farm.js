@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -15,6 +15,47 @@ const { withProductionNodeEnv: withCliProductionNodeEnv } = require("../dist/bui
 const execFileAsync = promisify(execFile);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const cliBin = path.resolve(testDir, "../bin/farm.js");
+
+test("reports the helper's source location with native source maps and a symlinked app", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "farm-build-config-error-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = path.join(dir, "nested", "app");
+  const link = path.join(dir, "app");
+  await mkdir(app, { recursive: true });
+  await symlink(app, link, "junction");
+  await writeFile(path.join(app, "farm.config.ts"), 'import "./site.ts";');
+  await writeFile(path.join(app, "site.ts"), 'type Site = string;\n\nthrow new Error("bad site");');
+
+  await assert.rejects(
+    execFileAsync(process.execPath, ["--enable-source-maps", cliBin, "build", "--root", link]),
+    { code: 1, stderr: /Failed to load config from farm\.config\.ts: bad site \(site\.ts:3:7\)/ },
+  );
+});
+
+test("keeps distinct helper filenames when Node applies the config source map", async (t) => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "farm-config-source-url-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    path.join(root, "site config.ts"),
+    'import { check } from "./site%20config.ts";\nexport function site() { return check(); }',
+  );
+  await writeFile(
+    path.join(root, "site%20config.ts"),
+    'export function check() {\n  throw new Error("bad site");\n}',
+  );
+  await writeFile(
+    path.join(root, "farm.config.ts"),
+    'import { site } from "./site config.ts";\nexport default { value: site() };',
+  );
+
+  await assert.rejects(
+    execFileAsync(process.execPath, ["--enable-source-maps", cliBin, "build", "--root", root]),
+    {
+      code: 1,
+      stderr: /Failed to load config from farm\.config\.ts: bad site \(site%20config\.ts:2:9\)/,
+    },
+  );
+});
 
 function deferred() {
   let resolve;

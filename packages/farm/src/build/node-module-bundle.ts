@@ -1,7 +1,7 @@
 import { isBuiltin } from "node:module";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import type { ExternalOption, Plugin } from "rolldown";
+import type { ExternalOption, OutputOptions, Plugin } from "rolldown";
 import { farmBuildRecordPlugin } from "./build-record";
 
 export interface BundleNodeModuleOptions {
@@ -18,6 +18,7 @@ export interface BundleNodeModuleOptions {
   externalPackages?: boolean;
   external?: ExternalOption;
   plugins?: Plugin[];
+  sourcemapPathTransform?: OutputOptions["sourcemapPathTransform"];
 }
 
 // Relative, absolute (POSIX or Windows), subpath (`#x`) and virtual ids.
@@ -116,6 +117,7 @@ export async function bundleNodeModule(options: BundleNodeModuleOptions): Promis
         file: options.outfile,
         format: "esm",
         sourcemap: "inline",
+        sourcemapPathTransform: options.sourcemapPathTransform,
         codeSplitting: false,
       });
       return files;
