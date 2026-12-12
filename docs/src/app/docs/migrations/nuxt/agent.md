@@ -774,7 +774,7 @@ Canonical docs: [/docs/plugins/client](/docs/plugins/client), [/docs/project-str
 | `@nuxt/eslint`                           | Plain ESLint or oxlint config                                                                                                                                                                                                                                   | `none`      |
 
 For a working Vue reference of Better Auth, generate one in a scratch directory:
-`pnpm create @farm.js/app ref-auth --template better-auth --renderer vue --typescript`. Docs:
+`pnpm create @farm.js/app ref-auth --template better-auth --renderer vue`. Docs:
 [/docs/integrations/auth/better-auth](/docs/integrations/auth/better-auth), [/docs/images](/docs/images),
 [/docs/fonts](/docs/fonts), [/docs/plugins/content](/docs/plugins/content),
 [/docs/internationalization](/docs/internationalization).

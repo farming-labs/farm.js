@@ -156,6 +156,42 @@ test("lists every integration starter from the CLI", () => {
   }
 });
 
+test("current docs match the renderers, flags, and templates the CLI accepts", async () => {
+  const repoRoot = path.resolve(packageDir, "..", "..");
+  const docsDir = path.join(repoRoot, "docs/src/app/docs");
+  const sources = [path.join(repoRoot, "README.md"), path.join(repoRoot, "skills/farmjs/SKILL.md")];
+  for (const entry of await readdir(docsDir, { withFileTypes: true, recursive: true })) {
+    if (entry.isFile() && /\.mdx?$/.test(entry.name)) {
+      sources.push(path.join(entry.parentPath ?? entry.path, entry.name));
+    }
+  }
+
+  for (const source of sources) {
+    const relative = path.relative(repoRoot, source);
+    const content = await readFile(source, "utf8");
+    // `--typescript` is a deprecated no-op; current copy-paste commands should not teach it.
+    assert.doesNotMatch(content, /create @farm\.js\/app[^\n]*--typescript/, relative);
+    // Basic and Better Auth both ship every renderer (templates/_integrations/better-auth/*).
+    assert.doesNotMatch(
+      content,
+      /available (?:with|for) the Basic starter;|The Basic starter can instead use/,
+      relative,
+    );
+  }
+
+  const readme = await readFile(path.join(packageDir, "README.md"), "utf8");
+  const listed = execFileSync(
+    process.execPath,
+    [path.join(packageDir, "bin/create-farm-app.js"), "--list-templates"],
+    { encoding: "utf8" },
+  );
+  const names = [...listed.matchAll(/^\S*\s{2,}([a-z][a-z0-9-]*)\s+\S/gm)].map((match) => match[1]);
+  assert.ok(names.includes("react-compiler") && names.includes("stripe"), listed);
+  for (const name of names) {
+    assert.match(readme, new RegExp("`" + name + "`"), `README lists ${name}`);
+  }
+});
+
 test("tracks the create-app list-templates command with the generator package identity", async () => {
   const configDir = await mkdtemp(path.join(os.tmpdir(), "create-farm-app-telemetry-"));
   const events = [];

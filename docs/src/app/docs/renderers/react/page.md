@@ -12,7 +12,7 @@ do not need a renderer option or an additional adapter package.
 ## Create an app
 
 ```bash
-pnpm create @farm.js/app my-app --template basic --typescript
+pnpm create @farm.js/app my-app --template basic
 ```
 
 Omitting `renderer` keeps React active:
@@ -173,7 +173,7 @@ Start from the focused compiler starter when you want the compiler option, share
 UI, a live AOT-versus-React comparison, and a reproducible browser check already wired together:
 
 ```bash
-pnpm create @farm.js/app compiler-app --template react-compiler --typescript
+pnpm create @farm.js/app compiler-app --template react-compiler
 ```
 
 You can also clone the standalone

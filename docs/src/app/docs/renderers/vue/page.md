@@ -13,7 +13,7 @@ Vue.
 ## Create an app
 
 ```bash
-pnpm create @farm.js/app my-vue-app --template basic --renderer vue --typescript
+pnpm create @farm.js/app my-vue-app --template basic --renderer vue
 ```
 
 For an existing Basic app, install the adapter and Vue runtime:
@@ -190,7 +190,7 @@ see [Docs adapters on any renderer](/docs/docs-engine#docs-adapters-on-any-rende
 The Better Auth starter includes native Vue SFC routes, composables, and forms:
 
 ```bash
-pnpm create @farm.js/app my-auth-app --template better-auth --renderer vue --typescript
+pnpm create @farm.js/app my-auth-app --template better-auth --renderer vue
 ```
 
 Other integration starter templates currently target React, so add their renderer-neutral provider

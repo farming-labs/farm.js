@@ -52,7 +52,7 @@ pnpm create @farm.js/app --list-templates
 
 Available templates:
 
-- Core: `basic`, `auth`, `better-auth`
+- Core: `basic`, `react-compiler`, `auth`, `better-auth`
 - Auth: `auth0`, `authjs`, `clerk`, `supabase`, `workos`
 - Billing: `autumn`, `polar`, `stripe`
 - Product integrations: `ai`, `jobs-inngest`, `jobs-trigger`, `resend`, `unkey`

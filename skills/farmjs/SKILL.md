@@ -58,8 +58,8 @@ Use `"use client"` when a component uses React hooks, browser APIs, or client-on
 Scaffold with `pnpm create`, not `pnpm add`:
 
 ```bash
-pnpm create @farm.js/app my-app --template basic --typescript
-pnpm create @farm.js/app my-app --template basic --renderer vue --typescript
+pnpm create @farm.js/app my-app --template basic
+pnpm create @farm.js/app my-app --template basic --renderer vue
 pnpm create @farm.js/app --list-templates
 ```
 
