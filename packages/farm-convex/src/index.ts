@@ -88,6 +88,7 @@ export function convex(input: ConvexIntegrationInput = {}) {
         homes: input.home ?? {},
         functionsDirectory,
         extensions,
+        detect: input.detect !== false,
       }),
     ],
   });

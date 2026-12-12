@@ -135,7 +135,9 @@ The component receives the deployment URL as `url`. Use `readConvexReactClient(u
 
 Convex apps often run auth, billing, and email inside Convex as components. `convex()` reads the
 components installed in `convex/convex.config.ts` and wires the ones it knows, so nothing else is
-registered in Farm.js. With `@convex-dev/better-auth` installed, this is the whole config:
+registered in Farm.js. `farm build` records what it found in the server bundle, so the built server
+does not need the `convex/` folder where it runs. With `@convex-dev/better-auth` installed, this is
+the whole config:
 
 **farm.config.ts**
 

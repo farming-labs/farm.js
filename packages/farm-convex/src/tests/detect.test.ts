@@ -31,6 +31,7 @@ function useAppRoot(convexConfig = CONVEX_CONFIG): string {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("detecting services from convex.config.ts", () => {
@@ -106,5 +107,31 @@ describe("a new app without a deployment", () => {
       expect.stringContaining("farm dev connects to it once it is in .env.local"),
     );
     expect(warn).not.toHaveBeenCalledWith(expect.stringMatching(/restart/i));
+  });
+});
+
+describe("detecting services in a built server", () => {
+  function useBuiltServer(components: readonly string[]): void {
+    // The server runs where the app's source is absent, as on a serverless platform.
+    vi.spyOn(process, "cwd").mockReturnValue(mkdtempSync(path.join(tmpdir(), "farm-convex-out-")));
+    vi.stubGlobal("__FARM_CONVEX_COMPONENTS__", components);
+  }
+
+  it("uses the components the build found in convex.config.ts", () => {
+    useBuiltServer(["@convex-dev/better-auth"]);
+    const integration = convex({ url, dev: false });
+    expect(integration.routes?.map((route) => route.path)).toEqual(["/api/auth/[...auth]"]);
+    expect(integration.providers?.[0]?.props).toEqual({ url, tokenPath: "/api/auth/convex/token" });
+  });
+
+  it("applies homes and `use` to the components the build found", () => {
+    useBuiltServer(["@convex-dev/better-auth", "@convex-dev/stripe"]);
+    const integration = convex({
+      url,
+      dev: false,
+      home: { auth: "farm" },
+      use: [component("@convex-dev/stripe", { webhooks: true })],
+    });
+    expect(integration.routes?.map((route) => route.path)).toEqual(["/api/webhooks/stripe"]);
   });
 });

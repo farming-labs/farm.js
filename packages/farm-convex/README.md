@@ -49,8 +49,9 @@ Pages that preload Convex data are kept out of Farm.js's shared page cache.
 
 `convex()` reads `convex/convex.config.ts` and wires the components it knows: Better Auth
 (`/api/auth/*` on your domain and the visitor's token), Polar, Stripe, Autumn, Resend and WorkOS
-AuthKit. `@farm.js/convex` knows them as data and depends on none of them. List a component with
-`component()` to change what Farm.js does for it:
+AuthKit. `@farm.js/convex` knows them as data and depends on none of them. `farm build` records
+the components it found, so the built server runs without the `convex/` folder. List a component
+with `component()` to change what Farm.js does for it:
 
 ```ts
 import { component, convex } from "@farm.js/convex";
