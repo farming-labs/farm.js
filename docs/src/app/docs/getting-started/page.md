@@ -20,7 +20,7 @@ Farm.js keeps the first project small: an app directory, a config file, package 
 **Terminal**
 
 ```bash
-pnpm create @farm.js/app my-app --template basic --typescript
+pnpm create @farm.js/app my-app --template basic
 cd my-app
 pnpm dev
 ```
@@ -37,7 +37,7 @@ both for the shell, then run the command again:
 ```bash
 export PNPM_CONFIG_DLX_CACHE_MAX_AGE=0
 export PNPM_CONFIG_MINIMUM_RELEASE_AGE_EXCLUDE='["@farm.js/*"]'
-pnpm create @farm.js/app my-app --template basic --typescript
+pnpm create @farm.js/app my-app --template basic
 ```
 
 In PowerShell:
@@ -45,20 +45,22 @@ In PowerShell:
 ```powershell
 $env:PNPM_CONFIG_DLX_CACHE_MAX_AGE = "0"
 $env:PNPM_CONFIG_MINIMUM_RELEASE_AGE_EXCLUDE = '["@farm.js/*"]'
-pnpm create @farm.js/app my-app --template basic --typescript
+pnpm create @farm.js/app my-app --template basic
 ```
 
-React is the default renderer. The Basic starter can instead use Preact, Solid, Vue, or Svelte:
+React is the default renderer. The Basic and Better Auth starters can instead use Preact, Solid, Vue,
+or Svelte:
 
 ```bash
-pnpm create @farm.js/app my-preact-app --template basic --renderer preact --typescript
-pnpm create @farm.js/app my-solid-app --template basic --renderer solid --typescript
-pnpm create @farm.js/app my-vue-app --template basic --renderer vue --typescript
-pnpm create @farm.js/app my-svelte-app --template basic --renderer svelte --typescript
+pnpm create @farm.js/app my-preact-app --template basic --renderer preact
+pnpm create @farm.js/app my-solid-app --template basic --renderer solid
+pnpm create @farm.js/app my-vue-app --template basic --renderer vue
+pnpm create @farm.js/app my-svelte-app --template basic --renderer svelte
+pnpm create @farm.js/app my-auth-app --template better-auth --renderer vue
 ```
 
-See [Renderers](/docs/renderers) before choosing an adapter. Integration starters currently use
-React because their generated UI and provider packages are React-oriented.
+See [Renderers](/docs/renderers) before choosing an adapter. The other starters use React because
+their generated UI and provider packages are React-oriented.
 
 ## Choose a starter
 
@@ -91,7 +93,7 @@ and drop the `@farm.js/devtools` dev dependency if you do not want it.
 For example:
 
 ```bash
-pnpm create @farm.js/app stripe-app --template stripe --typescript
+pnpm create @farm.js/app stripe-app --template stripe
 ```
 
 The generated README lists the required environment values and links to the provider guide.
@@ -99,7 +101,7 @@ The generated README lists the required environment values and links to the prov
 To explore Farm.js's React AOT compiler with the shared dark starter UI:
 
 ```bash
-pnpm create @farm.js/app compiler-app --template react-compiler --typescript
+pnpm create @farm.js/app compiler-app --template react-compiler
 ```
 
 The same project is available as the standalone

@@ -57,7 +57,7 @@ No install needed: [open the playground on StackBlitz](https://stackblitz.com/gi
 ### Create a New App
 
 ```bash
-pnpm create @farm.js/app my-app --template basic --typescript
+pnpm create @farm.js/app my-app --template basic
 cd my-app
 pnpm dev
 ```

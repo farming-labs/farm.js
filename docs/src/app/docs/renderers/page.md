@@ -591,7 +591,7 @@ renderers; rewrite component and client-state code using the selected renderer's
 The Basic and Better Auth templates support every renderer directly:
 
 ```bash
-pnpm create @farm.js/app my-auth-app --template better-auth --renderer vue --typescript
+pnpm create @farm.js/app my-auth-app --template better-auth --renderer vue
 ```
 
 Other integration starter templates currently target React. Add their renderer-neutral server

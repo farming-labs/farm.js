@@ -12,7 +12,7 @@ the FARMJS renderer contract. React remains the default unless the application s
 ## Create an app
 
 ```bash
-pnpm create @farm.js/app my-svelte-app --template basic --renderer svelte --typescript
+pnpm create @farm.js/app my-svelte-app --template basic --renderer svelte
 ```
 
 For an existing Basic app, install the adapter and Svelte 5:
@@ -146,7 +146,7 @@ Svelte, and an `opengraph-image.svelte` component draws a
 The Better Auth starter includes native Svelte routes, runes, and forms:
 
 ```bash
-pnpm create @farm.js/app my-auth-app --template better-auth --renderer svelte --typescript
+pnpm create @farm.js/app my-auth-app --template better-auth --renderer svelte
 ```
 
 Other integration starter templates currently target React, so add their renderer-neutral provider

@@ -11,19 +11,20 @@ Use the Farm.js CLI to run, build, generate types, migrate apps, deploy output, 
 ## Create an app
 
 ```bash
-pnpm create @farm.js/app my-app --template basic --typescript
-pnpm create @farm.js/app my-preact-app --template basic --renderer preact --typescript
-pnpm create @farm.js/app my-solid-app --template basic --renderer solid --typescript
-pnpm create @farm.js/app my-vue-app --template basic --renderer vue --typescript
-pnpm create @farm.js/app my-svelte-app --template basic --renderer svelte --typescript
-pnpm create @farm.js/app stripe-app --template stripe --typescript
+pnpm create @farm.js/app my-app --template basic
+pnpm create @farm.js/app my-preact-app --template basic --renderer preact
+pnpm create @farm.js/app my-solid-app --template basic --renderer solid
+pnpm create @farm.js/app my-vue-app --template basic --renderer vue
+pnpm create @farm.js/app my-svelte-app --template basic --renderer svelte
+pnpm create @farm.js/app my-auth-app --template better-auth --renderer vue
+pnpm create @farm.js/app stripe-app --template stripe
 pnpm create @farm.js/app --list-templates
 ```
 
 See [Getting Started](/docs/getting-started#choose-a-starter) for the complete create-app template catalog.
 
 React is the default renderer. `--renderer preact`, `--renderer solid`, `--renderer vue`, and
-`--renderer svelte` are available with the Basic starter; integration starters currently target React. See
+`--renderer svelte` are available with the Basic and Better Auth starters; the other starters use React. See
 [Renderers](/docs/renderers) for setup and feature compatibility.
 
 ## Discover commands from an agent

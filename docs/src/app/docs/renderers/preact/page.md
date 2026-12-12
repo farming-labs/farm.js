@@ -13,7 +13,7 @@ application selects Preact.
 ## Create an app
 
 ```bash
-pnpm create @farm.js/app my-preact-app --template basic --renderer preact --typescript
+pnpm create @farm.js/app my-preact-app --template basic --renderer preact
 ```
 
 For an existing Basic app, install the adapter and Preact:
@@ -138,7 +138,7 @@ in both the browser and the server build. The compiler is off by default.
 The Better Auth starter includes native Preact routes and forms:
 
 ```bash
-pnpm create @farm.js/app my-auth-app --template better-auth --renderer preact --typescript
+pnpm create @farm.js/app my-auth-app --template better-auth --renderer preact
 ```
 
 Other integration starter templates currently target React, so add their renderer-neutral provider

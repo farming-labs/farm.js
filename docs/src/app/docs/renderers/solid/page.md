@@ -12,7 +12,7 @@ the FARMJS renderer contract. React remains the default unless the application s
 ## Create an app
 
 ```bash
-pnpm create @farm.js/app my-solid-app --template basic --renderer solid --typescript
+pnpm create @farm.js/app my-solid-app --template basic --renderer solid
 ```
 
 For an existing Basic app, install the adapter and Solid runtime:
@@ -122,7 +122,7 @@ do [generated metadata images](/docs/routing#generated-metadata-images) written 
 The Better Auth starter includes native Solid routes, signals, and forms:
 
 ```bash
-pnpm create @farm.js/app my-auth-app --template better-auth --renderer solid --typescript
+pnpm create @farm.js/app my-auth-app --template better-auth --renderer solid
 ```
 
 Other integration starter templates currently target React, so add their renderer-neutral provider
