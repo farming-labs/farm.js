@@ -121,7 +121,40 @@ describe("static production API route index", () => {
     const match = createStaticAPIRouteMatcher(routes);
     expect(match("/api/café/one")).toEqual(matchAPIRoute(table, "/api/café/one"));
     expect(match("/api/café/one")?.route.marker).toBe(4);
-    expect(match("/api/caf%C3%A9/[second]")?.params).toEqual({});
+    // The literal pattern spelling decodes to `café/[second]`, which both café
+    // routes match at equal specificity, so the first-inserted key wins.
+    expect(match("/api/caf%C3%A9/[second]")).toEqual(
+      matchAPIRoute(table, "/api/caf%C3%A9/[second]"),
+    );
+    expect(match("/api/caf%C3%A9/[second]")).toMatchObject({
+      route: { marker: 4 },
+      params: { first: "[second]" },
+    });
+  });
+
+  it("binds params when the URL literally spells a dynamic route pattern", () => {
+    const routes = [
+      { path: "/api/users/[id]" },
+      { path: "/api/docs/[...slug]" },
+      { path: "/api/users/me" },
+    ];
+    const table = new Map(routes.map((route) => [route.path, route]));
+    const match = createStaticAPIRouteMatcher(routes);
+    const cases: Array<[string, string, Record<string, string | string[]>]> = [
+      ["/api/users/[id]", "/api/users/[id]", { id: "[id]" }],
+      ["/api/users/%5Bid%5D", "/api/users/[id]", { id: "[id]" }],
+      ["/api/users/[id]/", "/api/users/[id]", { id: "[id]" }],
+      ["/api/docs/[...slug]", "/api/docs/[...slug]", { slug: ["[...slug]"] }],
+      ["/api/docs/[...slug]/", "/api/docs/[...slug]", { slug: ["[...slug]"] }],
+      ["/api/users/me", "/api/users/me", {}],
+      ["/api/users/me/", "/api/users/me", {}],
+    ];
+    for (const [pathname, path, params] of cases) {
+      for (const result of [match(pathname), matchAPIRoute(table, pathname)]) {
+        expect(result?.route.path, pathname).toBe(path);
+        expect(result?.params, pathname).toEqual(params);
+      }
+    }
   });
 
   it("owns a fixed snapshot without changing the public mutable matcher", () => {

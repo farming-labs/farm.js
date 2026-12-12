@@ -16,6 +16,7 @@ interface CompiledAPIRouteSegment {
 interface CompiledAPIRouteEntry {
   path: string;
   segments: CompiledAPIRouteSegment[];
+  isStatic: boolean;
   specificity: RouteSegmentSpecificity[];
 }
 
@@ -40,10 +41,14 @@ interface APIRoutePrefix<T extends { path: string }> {
  */
 export function createStaticAPIRouteMatcher<T extends { path: string }>(routes: readonly T[]) {
   const table = new Map(routes.map((route) => [route.path, Object.freeze({ ...route })]));
+  // A literal request such as `/api/users/[id]` must bind params like its
+  // encoded spelling, so only fully static routes may skip segment matching.
+  const exactTable = new Map<string, T>();
   const root: APIRoutePrefix<T> = { children: new Map(), candidates: [] };
   let order = 0;
   for (const route of table.values()) {
     const compiled = compileRouteEntry(route.path);
+    if (compiled.isStatic) exactTable.set(route.path, route);
     let node = root;
     // Only prune by a proven static prefix. Dynamic/catch-all tails still use
     // the authoritative matcher, including its existing specificity rules.
@@ -60,11 +65,11 @@ export function createStaticAPIRouteMatcher<T extends { path: string }>(routes: 
   }
 
   return (pathname: string): APIRouteMatch<T> | null => {
-    const exactRoute = table.get(pathname);
+    const exactRoute = exactTable.get(pathname);
     if (exactRoute) return { route: exactRoute, params: {} };
     const normalizedPathname = normalizePathname(pathname);
     if (normalizedPathname !== pathname) {
-      const normalizedRoute = table.get(normalizedPathname);
+      const normalizedRoute = exactTable.get(normalizedPathname);
       if (normalizedRoute) return { route: normalizedRoute, params: {} };
     }
     const segments = getPathSegments(normalizedPathname).map(decodePathSegment);
@@ -95,24 +100,23 @@ export function matchAPIRoute<T extends { path: string }>(
   pathname: string,
 ): APIRouteMatch<T> | null {
   const exactRoute = routes.get(pathname);
-  if (exactRoute) return { route: exactRoute, params: {} };
+  if (exactRoute && getCompiledRouteEntry(exactRoute).isStatic) {
+    return { route: exactRoute, params: {} };
+  }
 
   const normalizedPathname = normalizePathname(pathname);
   if (normalizedPathname !== pathname) {
     const normalizedRoute = routes.get(normalizedPathname);
-    if (normalizedRoute) return { route: normalizedRoute, params: {} };
+    if (normalizedRoute && getCompiledRouteEntry(normalizedRoute).isStatic) {
+      return { route: normalizedRoute, params: {} };
+    }
   }
 
   const pathnameSegments = getPathSegments(normalizedPathname).map(decodePathSegment);
   let bestMatch: APIRouteMatch<T> | null = null;
   let bestSpecificity: RouteSegmentSpecificity[] | null = null;
   for (const route of routes.values()) {
-    const routePath = route.path;
-    let entry = compiledEntries.get(route);
-    if (!entry || entry.path !== routePath) {
-      entry = compileRouteEntry(routePath);
-      compiledEntries.set(route, entry);
-    }
+    const entry = getCompiledRouteEntry(route);
     const params = matchRouteEntry(entry, pathnameSegments);
     if (!params) continue;
     if (
@@ -126,6 +130,16 @@ export function matchAPIRoute<T extends { path: string }>(
   return bestMatch;
 }
 
+function getCompiledRouteEntry(route: { path: string }): CompiledAPIRouteEntry {
+  const routePath = route.path;
+  let entry = compiledEntries.get(route);
+  if (!entry || entry.path !== routePath) {
+    entry = compileRouteEntry(routePath);
+    compiledEntries.set(route, entry);
+  }
+  return entry;
+}
+
 function compileRouteEntry(path: string): CompiledAPIRouteEntry {
   const segments = getPathSegments(path).map((segment) => {
     const dynamic = parseDynamicSegment(segment);
@@ -134,6 +148,7 @@ function compileRouteEntry(path: string): CompiledAPIRouteEntry {
   return {
     path,
     segments,
+    isStatic: segments.every((segment) => !segment.dynamic),
     specificity: segments.map((segment) => {
       const dynamic = segment.dynamic;
       if (!dynamic) return "static";
