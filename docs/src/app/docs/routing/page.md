@@ -203,6 +203,10 @@ Make an intercepting slot a Client Component when it needs event handlers such a
 with `router.back()`. Farm.js falls back to canonical document navigation if it cannot safely mount the
 intercepted slot in the current page.
 
+Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`) render no named slots yet, so their
+layouts get no prop for an `@name` folder. `farm dev`, `farm build` and `farm doctor` name each one.
+Islands mode renders slots.
+
 ## Dynamic params
 
 **src/app/users/[id]/page.tsx**

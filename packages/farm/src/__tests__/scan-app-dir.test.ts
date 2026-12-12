@@ -2,7 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { scanAppRouteFiles, scanAppTypeRouteFiles } from "../routing/scan-app-dir";
+import {
+  scanAppRouteFiles,
+  scanAppTypeRouteFiles,
+  scanFarmRscIgnoredRouteFiles,
+} from "../routing/scan-app-dir";
 
 const tempDirs: string[] = [];
 
@@ -263,5 +267,49 @@ describe("scanAppTypeRouteFiles", () => {
     });
     expect(platformOnly.routeModuleFiles).toEqual([]);
     expect(platformOnly.platformRouteFiles).toEqual(withPlatform.platformRouteFiles);
+  });
+});
+
+describe("scanFarmRscIgnoredRouteFiles", () => {
+  const exts = ["tsx", "ts", "jsx", "js"];
+
+  it("lists the route files the RSC pipeline does not serve", () => {
+    const appDir = createTempAppDir({
+      "layout.tsx": "",
+      "page.tsx": "",
+      "template.tsx": "",
+      "notes/page.md": "",
+      "guide/page.mdx": "",
+      "shop/layout.tsx": "",
+      "shop/page.tsx": "",
+      "shop/@aside/page.tsx": "",
+      "shop/@aside/default.tsx": "",
+      "shop/@aside/deals/page.mdx": "",
+      "feed/@modal/(.)photo/[id]/page.tsx": "",
+      "feed/page.tsx": "",
+      "about/page.tsx": "",
+    });
+
+    expect(scanFarmRscIgnoredRouteFiles(appDir, exts)).toEqual([
+      { path: "feed/@modal", kind: "slot" },
+      { path: "guide/page.mdx", kind: "markdown-page" },
+      { path: "notes/page.md", kind: "markdown-page" },
+      { path: "shop/@aside", kind: "slot" },
+      { path: "template.tsx", kind: "template" },
+    ]);
+  });
+
+  it("lists nothing for an app the RSC pipeline serves whole", () => {
+    const appDir = createTempAppDir({
+      "layout.tsx": "",
+      "page.tsx": "",
+      "not-found.tsx": "",
+      "blog/[slug]/page.tsx": "",
+      "blog/loading.tsx": "",
+      "blog/error.tsx": "",
+      "api/x/route.ts": "",
+    });
+
+    expect(scanFarmRscIgnoredRouteFiles(appDir, exts)).toEqual([]);
   });
 });
