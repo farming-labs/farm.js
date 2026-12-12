@@ -107,17 +107,30 @@ export function hmacKey(
   return crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, [usage]);
 }
 
-/** True when `signature` is the HMAC-SHA256 of `content` with any secret. Constant-time. */
+/** Constant-time for equal lengths; a signature's length is no secret. */
+function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let difference = 0;
+  for (let index = 0; index < a.length; index += 1) difference |= a[index]! ^ b[index]!;
+  return difference === 0;
+}
+
+/**
+ * True when any of `signatures` is the HMAC-SHA256 of `content` with any secret. The body is
+ * hashed once per secret, not once per listed signature: the sender chooses how many entries a
+ * header lists, and before checking any of them, so each one must cost a compare, not a hash.
+ */
 export async function matchesAnySecret(
   secrets: readonly Uint8Array<ArrayBuffer>[],
   signatures: readonly Uint8Array<ArrayBuffer>[],
   content: Uint8Array<ArrayBuffer>,
 ): Promise<boolean> {
+  if (signatures.length === 0) return false;
   for (const secret of secrets) {
-    const key = await hmacKey(secret, "verify");
-    for (const signature of signatures) {
-      if (await crypto.subtle.verify("HMAC", key, signature, content)) return true;
-    }
+    const expected = new Uint8Array(
+      await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"), content),
+    );
+    if (signatures.some((signature) => equalBytes(signature, expected))) return true;
   }
   return false;
 }
