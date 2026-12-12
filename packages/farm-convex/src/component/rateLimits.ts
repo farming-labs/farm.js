@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 
-import { mutation, query } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { internalMutation, mutation, query } from "./_generated/server";
 import { rateLimitResultValidator } from "./validators";
 
 export const increment = mutation({
@@ -14,7 +15,10 @@ export const increment = mutation({
       .unique();
     if (!existing) {
       const resetAt = now + windowMs;
-      await context.db.insert("rateLimits", { key, count: 1, resetAt });
+      const id = await context.db.insert("rateLimits", { key, count: 1, resetAt });
+      // Keys are usually client addresses, so most are never seen again: delete each row once its
+      // window ends instead of keeping one per address forever.
+      await context.scheduler.runAt(resetAt, internal.rateLimits.expire, { id });
       return { count: 1, resetAt };
     }
     if (existing.resetAt <= now) {
@@ -38,5 +42,21 @@ export const read = query({
       .unique();
     if (!existing || existing.resetAt <= now) return null;
     return { count: existing.count, resetAt: existing.resetAt };
+  },
+});
+
+/** Deletes a row whose window has ended; a row renewed since then is checked again at its reset. */
+export const expire = internalMutation({
+  args: { id: v.id("rateLimits") },
+  returns: v.null(),
+  handler: async (context, { id }) => {
+    const row = await context.db.get(id);
+    if (!row) return null;
+    if (row.resetAt <= Date.now()) {
+      await context.db.delete(id);
+      return null;
+    }
+    await context.scheduler.runAt(row.resetAt, internal.rateLimits.expire, { id });
+    return null;
   },
 });
