@@ -147,7 +147,16 @@ async function getSession(
     sessionData,
     cookiePassword,
   });
-  const authentication = await session.authenticate();
+  let authentication: Awaited<ReturnType<typeof session.authenticate>>;
+  try {
+    authentication = await session.authenticate();
+  } catch {
+    // The SDK maps most unreadable cookies to "not authenticated" but rethrows
+    // others (a malformed seal fails with "Invalid expiration"). Treat them the
+    // same way: a signed-out visitor, not a 500 that also keeps sign-out from
+    // clearing the cookie.
+    return null;
+  }
 
   if (!authentication.authenticated) {
     return null;
