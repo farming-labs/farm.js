@@ -17089,6 +17089,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     ]),
     config.basePath,
     resolveFarmAPIServerBasePath(config.api),
+    config.trailingSlash,
   );
   // Visitors request a page below the basePath, and the platform serves a prerendered file
   // only at the URL it was written for, so the page is rendered at its public URL. Farm's

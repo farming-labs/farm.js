@@ -159,12 +159,14 @@ export function routeRulesToNitroRouteRules(routeRules: FarmRouteRules): Record<
  * `redirect` rule written for `/about` must cover the `/console/about` visitors request. The app
  * path keeps its rule, as before. Local API routes are not served below the basePath, so a rule for
  * the API path is not copied, and an app-relative redirect target moves below the basePath as
- * Farm's own redirects do.
+ * Farm's own redirects do. A target of `/` becomes the base path spelled as the app answers it,
+ * which depends on `trailingSlash`.
  */
 export function nitroRouteRulesBelowBasePath(
   nitroRules: Record<string, any>,
   basePath: string | undefined,
   apiServerBasePath: string,
+  trailingSlash = false,
 ): Record<string, any> {
   const prefix = normalizeFarmBasePath(basePath);
   if (!prefix) return nitroRules;
@@ -174,13 +176,16 @@ export function nitroRouteRulesBelowBasePath(
   const rules: Record<string, any> = { ...nitroRules };
   for (const [source, rule] of Object.entries(nitroRules)) {
     if (isAPISource(source)) continue;
-    const publicSource = applyFarmBasePath(source, prefix);
+    const publicSource = applyFarmBasePath(source, prefix, true);
     // A rule the app wrote for the public path itself is kept as written.
     if (publicSource in nitroRules) continue;
     const to = rule.redirect?.to;
     rules[publicSource] =
       typeof to === "string" && to.startsWith("/") && !to.startsWith("//")
-        ? { ...rule, redirect: { ...rule.redirect, to: applyFarmBasePath(to, prefix) } }
+        ? {
+            ...rule,
+            redirect: { ...rule.redirect, to: applyFarmBasePath(to, prefix, trailingSlash) },
+          }
         : rule;
   }
   return rules;
