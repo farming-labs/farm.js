@@ -381,3 +381,58 @@ test("reports a build failure once, without repeating its message", async () => 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("reports the build's own failure when a plugin's failure hooks throw too", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "farm-cli-build-failure-hooks-"));
+
+  try {
+    await mkdir(path.join(root, "src/app/api/ping"), { recursive: true });
+    await mkdir(path.join(root, "node_modules/@farm.js"), { recursive: true });
+    await symlink(
+      path.resolve(testDir, "../../farm"),
+      path.join(root, "node_modules/@farm.js/core"),
+      "junction",
+    );
+    await writeFile(
+      path.join(root, "package.json"),
+      '{ "name": "failing-hooks-app", "type": "module" }\n',
+    );
+    // onError and build.after run while the build fails; an upload step that expects output
+    // throws there. Their errors must not replace the build's own.
+    await writeFile(
+      path.join(root, "farm.config.mjs"),
+      [
+        'export default { renderer: false, telemetry: false, images: { provider: "none" },',
+        '  plugins: [{ name: "test:fail-nitro-build",',
+        '    onError() { throw new Error("reporter-down"); },',
+        "    build: {",
+        '      configure() { throw new Error("nitro-build-refused: set storage"); },',
+        '      after() { throw new Error("upload-found-no-output"); },',
+        "    },",
+        "  }],",
+        "};",
+        "",
+      ].join("\n"),
+    );
+    await writeFile(
+      path.join(root, "src/app/api/ping/route.mjs"),
+      'export function GET() { return new Response("pong"); }\n',
+    );
+
+    await assert.rejects(
+      execFileAsync(process.execPath, [cliBin, "build", "--root", root], {
+        env: { ...process.env, FARM_TELEMETRY_DISABLED: "1" },
+      }),
+      (error) => {
+        const output = `${error.stdout || ""}\n${error.stderr || ""}`;
+        assert.match(output, /^❌ Build failed: nitro-build-refused: set storage$/m, output);
+        // The hooks' own failures are still reported, beside the build's.
+        assert.match(output, /reporter-down/, output);
+        assert.match(output, /upload-found-no-output/, output);
+        return true;
+      },
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -26,6 +26,7 @@ import { loadFarmProductionVite, type FarmProductionViteRuntime } from "./produc
 import { withProductionNodeEnv } from "./production-node-env";
 import { createFarmProjectModuleSsrEnvironment } from "./project-module-runner";
 import { closeFarmDevModuleServer, createLazyFarmDevModuleServer } from "../dev-module";
+import { runFarmBuildFailureHook } from "./failure-hooks";
 import {
   beginFarmBuildCache,
   checkFarmBuildCacheHit,
@@ -363,22 +364,26 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
   } catch (error) {
     const { root, preset, distDir, deployOutputDir } =
       targets ?? resolveBuildTargets(config, options, targetBaseline);
-    await pluginManager.runHookParallel("onError", {
-      phase: "build",
-      error,
-      meta: {
+    await runFarmBuildFailureHook(() =>
+      pluginManager.runHookParallel("onError", {
+        phase: "build",
+        error,
+        meta: {
+          root,
+          preset,
+        },
+      }),
+    );
+    await runFarmBuildFailureHook(() =>
+      pluginManager.runHookParallel("afterBundle", {
         root,
         preset,
-      },
-    });
-    await pluginManager.runHookParallel("afterBundle", {
-      root,
-      preset,
-      universal: options.universal !== false,
-      distDir,
-      outputDir: deployOutputDir,
-      success: false,
-    });
+        universal: options.universal !== false,
+        distDir,
+        outputDir: deployOutputDir,
+        success: false,
+      }),
+    );
     // The CLI reports the failure once; logging it here too printed it at every layer.
     throw error;
   } finally {

@@ -291,6 +291,7 @@ import {
 } from "../build/build-record";
 import { farmPackageImportsPlugin, resolveFarmOptimizedPackageImports } from "../package-imports";
 import { createReactProductionModePlugin } from "../build/production-node-env";
+import { runFarmBuildFailureHook } from "../build/failure-hooks";
 import type { FarmPlatform } from "../platform";
 import {
   createFarmBunServerEntry,
@@ -2127,14 +2128,16 @@ export async function buildUniversal(
     // The completion summary is printed once, by the build orchestrator.
   } catch (error) {
     if (lifecyclePluginManager) {
-      await lifecyclePluginManager.runHookParallel("onError", {
-        phase: "buildUniversal",
-        error,
-        meta: {
-          root,
-          preset,
-        },
-      });
+      await runFarmBuildFailureHook(() =>
+        lifecyclePluginManager.runHookParallel("onError", {
+          phase: "buildUniversal",
+          error,
+          meta: {
+            root,
+            preset,
+          },
+        }),
+      );
     }
     // The CLI reports the failure once; logging it here too printed it at every layer.
     throw error;
