@@ -74,7 +74,7 @@ routes, so hooks are typed without passing generics. Annotating the value as the
 | `configure`  | `(config, context) => config \| void` | dev, build        | Change the Farm config before the pipeline is created.                          |
 | `setup`      | `(context) => state`                  | dev, build, start | Create the plugin's private state, passed to every hook as `state`.             |
 | `runtime`    | object of hooks                       | dev, production   | Handle requests: own endpoints, add context, rewrite requests and responses.    |
-| `router`     | object of hooks                       | dev, build        | Observe route discovery and page-route matching.                                |
+| `router`     | object of hooks                       | by hook           | Discovery in dev and build (middleware in dev only). Page matching on requests. |
 | `render`     | object of hooks                       | dev, production   | Run before a page renders, or rewrite its HTML.                                 |
 | `build`      | object of hooks                       | production build  | Run around the production build and change the Nitro build config.              |
 | `dev`        | object of hooks                       | development       | Use the Vite dev server and react to file updates.                              |
@@ -221,6 +221,11 @@ Don't use `waitUntil` for work the response depends on; await it in the hook ins
 | `after`      | `{ pathname, matched, routePattern, params, layoutPatterns }`                                                                                                           | After matching                                 |
 
 Router hooks observe; their return values are ignored. Each also receives `{ state, config, isDev, isProd }`.
+
+In `farm dev` and `farm build`, `discovered` reports pages and layouts, `generated` summarizes
+them, then `discovered` reports API routes. Only `farm dev` reports middleware and its handler
+count. A whole-build cache hit skips discovery. Configuring a plugin disables that cache.
+`before` and `after` run only when the dev or production server handles a page request.
 
 ## `render`: page hooks
 
