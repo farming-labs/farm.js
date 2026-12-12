@@ -4128,7 +4128,10 @@ export function farmPlugin(
             const docsBodyInit: RequestInit & { duplex?: "half" } =
               requestMethod === "GET" || requestMethod === "HEAD"
                 ? {}
-                : { body: createFarmNodeRequestBodyStream(req), duplex: "half" };
+                : {
+                    body: createFarmNodeRequestBodyStream(req, currentServerConfig.bodySizeLimit),
+                    duplex: "half",
+                  };
             const docsHandlerRequest = new Request(docsRequest, docsBodyInit);
             // Tool calls to a docs runtime's MCP server emit mcp.tool.complete, as in production.
             const registeredMCPCalls = await _readFarmRegisteredMCPCalls(
@@ -4212,7 +4215,10 @@ export function farmPlugin(
             const { createFarmNativeTreeResponse } = await import("./mobile/native-tree");
             const treeBodyInit: RequestInit & { duplex?: "half" } =
               requestMethod === "POST"
-                ? { body: createFarmNodeRequestBodyStream(req), duplex: "half" }
+                ? {
+                    body: createFarmNodeRequestBodyStream(req, currentServerConfig.bodySizeLimit),
+                    duplex: "half",
+                  }
                 : {};
             const treeResponse = await createFarmNativeTreeResponse({
               request: new Request(fullUrl, {

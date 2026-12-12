@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ViteDevServer } from "vite";
+import { registerFarmMCPServer } from "../mcp-catalog";
 import { createServer } from "../server/create-server";
 import { getAvailablePort } from "./dev-server-port";
 
@@ -131,5 +132,30 @@ describe("development docs request body", () => {
     });
     expect(echo.status).toBe(200);
     expect(await echo.json()).toEqual({ body: "still here" });
+  }, 30_000);
+
+  it("keeps a JSON body for the app's routes when an MCP server is registered", async () => {
+    const origin = await startDocsAdapterApp();
+    // With one registered MCP server, Farm reads every JSON POST to the docs handler for tools/call
+    // messages to observe. The docs runtime then declines this path, and the route reads the body.
+    // An app with @farm.js/agent and the docs the basic starter enables got here and hung.
+    const unregister = registerFarmMCPServer({
+      name: "Farm.js Docs",
+      version: "1.0.0",
+      path: "/api/docs/mcp",
+    });
+    try {
+      const body = JSON.stringify({ input: { name: "farm" } });
+      const echo = await fetch(`${origin}/api/echo`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        signal: AbortSignal.timeout(10_000),
+      });
+      expect(echo.status).toBe(200);
+      expect(await echo.json()).toEqual({ body });
+    } finally {
+      unregister();
+    }
   }, 30_000);
 });
