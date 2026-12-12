@@ -683,7 +683,8 @@ export async function createServer(
       );
       await attempt("shut down instrumentation", () => instrumentation?.shutdown());
     }
-    logger.error(`Failed to create server: ${error}`);
+    // The caller reports the failure: the CLI, the restart after a config edit, or farm build.
+    // Logging it here too printed it twice.
   }
 }
 

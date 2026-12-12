@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import { createRequire, register } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 const require = createRequire(import.meta.url);
+const execFileAsync = promisify(execFile);
+const cliBin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../bin/farm.js");
 
 const loadedCliRuntime = () =>
   Object.keys(require.cache).filter((file) => /[\\/]internal[\\/]cli-runtime\.c?js$/.test(file));
@@ -108,4 +112,33 @@ test("`farm dev` runs the app's own @farm.js/core when it differs from the CLI's
   });
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /app's @farm\.js\/core 0\.0\.0-app/);
+});
+
+test("`farm dev` reports a failed start once", async (t) => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-cli-dev-fail-")));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.mkdir(path.join(dir, "node_modules", "@farm.js"), { recursive: true });
+  await fs.symlink(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../farm"),
+    path.join(dir, "node_modules", "@farm.js", "core"),
+    "junction",
+  );
+  await fs.writeFile(path.join(dir, "package.json"), '{"name":"app","type":"module"}');
+  await fs.writeFile(
+    path.join(dir, "farm.config.mjs"),
+    'throw new Error("DATABASE_URL is required");\n',
+  );
+
+  await assert.rejects(
+    execFileAsync(process.execPath, [cliBin, "dev", "--root", dir], {
+      env: { ...process.env, FARM_TELEMETRY_DISABLED: "1" },
+    }),
+    (error) => {
+      const output = `${error.stdout || ""}\n${error.stderr || ""}`;
+      // Core used to log "Failed to create server" before the CLI reported the same error.
+      assert.equal(output.match(/Failed to (?:create|start)/g)?.length, 1, output);
+      assert.match(output, /^Failed to start development server: .*DATABASE_URL is required/m);
+      return true;
+    },
+  );
 });
