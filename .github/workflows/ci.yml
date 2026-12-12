@@ -557,6 +557,13 @@ jobs:
             pnpm test:packed-app --renderer "$renderer"
           done
 
+      # No model runs here: each agent eval's grader must fail its starter app and pass its
+      # reference solution, installed from packed artifacts as the eval sandboxes install them.
+      # Node 24, like the sandboxes: the npm in Node 22 cannot install the graders' vitest 5.
+      - name: Check the agent eval graders against packed artifacts
+        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '24'
+        run: node evals/scripts/check-fixtures.mjs
+
       - name: Check committed generated types
         if: matrix.os == 'ubuntu-latest' && matrix.node-version == '22.13'
         run: pnpm --dir docs exec farm generate --check

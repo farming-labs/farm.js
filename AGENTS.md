@@ -49,6 +49,7 @@ Follow established repository patterns unless the task exposes a concrete reason
 - `examples` - maintained end-to-end usage and deployment fixtures. Prefer the closest current example over invented usage.
 - `tests` and root Playwright configs - cross-package and production browser coverage.
 - `scripts` - workspace test, generated-artifact, release, and publishing workflows.
+- `evals` - coding agent evals: small Farm.js apps, task prompts, hidden graders, and reference solutions, run with `@vercel/agent-eval` outside the workspace. See `evals/README.md`.
 
 ## Architecture and public boundaries
 
@@ -112,6 +113,7 @@ Start with the smallest test that can disprove the change, then broaden accordin
 - Renderers: `pnpm test:renderers`; for React compiler/runtime changes also run `pnpm --filter @farm.js/react test:compat` and `pnpm --filter @farm.js/react test:runtime-size`
 - Docs: `pnpm docs:check-navigation`, generated-type check when applicable, and `pnpm docs:build`
 - Production/browser behavior: the narrowest relevant Playwright config or package/example build before `pnpm test:e2e:framework`
+- Agent evals: after `pnpm build`, `node evals/scripts/check-fixtures.mjs <eval>` with Node 24 when you add or change an eval, or change behavior an eval grades; it needs no model
 - Formatting and lint: use `pnpm exec oxfmt <changed-files>` and `pnpm exec oxlint <changed-js-or-ts-files>` for a focused change; use `pnpm format:check` and `pnpm lint` for a broad check
 - Broad changes or release preparation: `pnpm build`, `pnpm test -- --skip-incompatible`, and `pnpm type-check`
 
