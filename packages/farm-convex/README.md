@@ -5,6 +5,9 @@ server-rendered pages a per-request Convex client, starts `convex dev` with `far
 Better Auth running in Convex through your own domain, and backs Farm's rate-limit and KV storage
 slots with Convex.
 
+This package is stable as of 0.2.0 and is versioned independently from `@farm.js/core`. See
+[Stability and Support](https://farmjs.dev/docs/stability).
+
 ## Install
 
 ```bash

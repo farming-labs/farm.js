@@ -12,9 +12,9 @@ the app in a Convex provider, gives server-rendered pages a Convex client for th
 starts `convex dev` with `farm dev`, and plugs Convex into Farm.js's auth, rate-limit, and KV storage
 slots.
 
-> **Experimental**
->
-> `@farm.js/convex` is new. Its API can change in a minor release while it settles.
+`@farm.js/convex` is stable as of 0.2.0 and is versioned independently from `@farm.js/core`. Its
+provider and preloaded queries come from `convex/react`, so live data in the browser needs the React
+renderer. See [Stability and Support](/docs/stability).
 
 ## Install
 

@@ -45,12 +45,13 @@ An integration's stable surface is its Farm.js API: the factory, options, mounte
 
 - `@farm.js/react`, the React compiler and runtime package (the default React path lives in core)
 - Renderer packages, stable as of 0.2.0: `@farm.js/preact`, `@farm.js/solid`, `@farm.js/vue`, `@farm.js/svelte`
+- Integrations, stable as of 0.2.0: `@farm.js/convex` (its browser provider needs the React renderer) and `@farm.js/webhooks`
 
 **Beta, versioned independently:**
 
 - Plugins: `@farm.js/analyzer`, `@farm.js/bot`, `@farm.js/cache-redis`, `@farm.js/content`, `@farm.js/hints`, `@farm.js/msw`, `@farm.js/otel`, `@farm.js/partytown`, `@farm.js/preview-tunnel`, `@farm.js/progress`, `@farm.js/pwa`, `@farm.js/scripts`, `@farm.js/search`, `@farm.js/stylex`, `@farm.js/sync`
 
-**Experimental packages:** `@farm.js/convex`, `@farm.js/desktop`, `@farm.js/federation`, `@farm.js/mcp`, `@farm.js/mobile`, `@farm.js/native`, `@farm.js/wasm`, `@farm.js/webmcp`.
+**Experimental packages:** `@farm.js/desktop`, `@farm.js/federation`, `@farm.js/mcp`, `@farm.js/mobile`, `@farm.js/native`, `@farm.js/wasm`, `@farm.js/webmcp`.
 
 ## Renderers
 

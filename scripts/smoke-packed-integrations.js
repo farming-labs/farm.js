@@ -14,6 +14,7 @@ const targetPackageNames = [
   "@farm.js/strapi",
   "@farm.js/convex",
   "@farm.js/agent",
+  "@farm.js/webhooks",
 ];
 const supportPackageNames = ["@farm.js/core", "@farm.js/integration-utils"];
 
