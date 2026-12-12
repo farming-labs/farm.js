@@ -50,6 +50,17 @@ export default defineHandler((event) => {
 		event.res.headers.append("Vary", "Accept-Encoding");
 	}
 	const mtimeDate = new Date(asset.mtime);
+	// RFC 9110 13.2.2 steps 1-2, ahead of any 304 or range: a failed If-Match (strong comparison),
+	// or without it an If-Unmodified-Since older than the file, is 412. An invalid date is ignored.
+	const ifMatch = event.req.headers.get("if-match");
+	const ifUnmodifiedSince = event.req.headers.get("if-unmodified-since");
+	const preconditionFailed = ifMatch !== null
+		? !etagListMatches(ifMatch, asset.etag, true)
+		: Boolean(ifUnmodifiedSince && asset.mtime && Math.floor(mtimeDate.getTime() / 1000) > Math.floor(new Date(ifUnmodifiedSince).getTime() / 1000));
+	if (preconditionFailed) {
+		event.res.headers.delete("Cache-Control");
+		throw new HTTPError({ status: 412 });
+	}
 	// RFC 9110 13.2.2: If-None-Match (weak comparison) wins; If-Modified-Since only applies without it.
 	const ifNoneMatch = event.req.headers.get("if-none-match");
 	const ifModifiedSince = event.req.headers.get("if-modified-since");
@@ -108,13 +119,17 @@ export default defineHandler((event) => {
 		return data.subarray(range.start, range.end + 1);
 	});
 });
-function etagListMatches(header, etag) {
+function etagListMatches(header, etag, strong = false) {
 	const tags = header.split(",").map((tag) => tag.trim());
 	if (tags.includes("*")) {
 		return true;
 	}
 	if (!etag) {
 		return false;
+	}
+	// Strong comparison (If-Match): a weak tag never matches, on either side.
+	if (strong) {
+		return !etag.startsWith("W/") && tags.includes(etag);
 	}
 	const opaque = etag.replace(/^W\\//, "");
 	return tags.some((tag) => tag.replace(/^W\\//, "") === opaque);
