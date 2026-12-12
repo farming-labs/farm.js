@@ -180,5 +180,8 @@ Autumn customers. To keep the existing ones while you move them, return
   usage, start a checkout or open the portal for your visitor. Calls with no `Origin` (your own
   server, a script) are unaffected. If your frontend runs on another origin, list it in
   `allowedOrigins`, using the same syntax as `serverActions.allowedOrigins`.
+- When `resolveOwner` returns no owner, the POST routes (`usage`, `meter-usage`, `report-usage`,
+  `check`, `checkout` and `portal`) answer `401` with `{ error }`. The read routes, such as
+  `status` and `limits`, answer with the `free` plan.
 - Treat webhooks as the source of truth for subscription state.
 - Test free-plan reads, checkout redirects, portal redirects, usage limits, and webhook sync.
