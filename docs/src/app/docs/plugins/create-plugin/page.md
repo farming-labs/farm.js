@@ -512,8 +512,9 @@ Do not use `waitUntil()` for work the response depends on. Await required writes
 ## Observe routes
 
 `farm dev` and `farm build` report pages and layouts through `router.discovered`, call
-`router.generated` with their counts and records, then report API routes. A whole-build cache hit
-skips discovery. Apps with configured plugins always run the full build.
+`router.generated` with their counts and records, then report API routes. Both report them after
+`setup` has run, so the hooks receive its state. A whole-build cache hit skips discovery. Apps with
+configured plugins always run the full build.
 
 ```ts
 export const routeReportPlugin = definePlugin({
