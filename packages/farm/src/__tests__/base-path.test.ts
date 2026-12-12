@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyFarmBasePath, stripFarmBasePath } from "../base-path";
 import { FarmApp } from "../app";
+import { localizeFarmPathname } from "../i18n/routing";
 import { resolveConfigRedirectDestination } from "../plugins/route-pattern";
 import { setFarmTrailingSlashPreference } from "../trailing-slash";
 
@@ -72,5 +73,24 @@ describe("Farm base paths", () => {
 
     expect(config.basePath).toBe("/docs/guides");
     expect(config.theme.cookiePath).toBe("/docs/guides");
+  });
+
+  it("spells the root with a FarmApp's trailingSlash before any page renders", () => {
+    try {
+      setFarmTrailingSlashPreference(false);
+      const config = new FarmApp({
+        basePath: "/console",
+        trailingSlash: true,
+        i18n: { locales: ["en", "fr"], defaultLocale: "en" },
+      }).getConfig();
+
+      // What a dev config redirect or a build-time docs page writes, before any render.
+      expect(applyFarmBasePath("/", config.basePath)).toBe("/console/");
+      // The default locale's home, from the i18n config the app resolved itself.
+      expect(config.i18n.trailingSlash).toBe(true);
+      expect(localizeFarmPathname("/", "en", config.i18n)).toBe("/console/");
+    } finally {
+      setFarmTrailingSlashPreference(false);
+    }
   });
 });

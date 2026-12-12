@@ -34,6 +34,7 @@ import { configureFarmCache } from "./cache";
 import { resolveFarmAuthConfig, type ResolvedFarmAuthConfig } from "./auth-config";
 import { resolveFarmPerformanceConfig, type ResolvedFarmPerformanceConfig } from "./preload";
 import { normalizeFarmConfigBasePath } from "./base-path";
+import { setFarmTrailingSlashPreference } from "./trailing-slash";
 import { resolveFarmSecurityConfig, type ResolvedFarmSecurityConfig } from "./security";
 import { resolveFarmThemeConfig } from "./theme/config";
 import { _setDefaultFarmThemeConfig } from "./theme/server";
@@ -98,6 +99,10 @@ export class FarmApp {
     this.config = this.normalizeConfig(config);
     configureFarmObservability(this.config.observability);
     _setDefaultFarmThemeConfig(this.config.theme);
+    // A link to the base path root is spelled by trailingSlash ("/console" or "/console/"). Code
+    // that writes one before any page renders, such as a dev config redirect or the docs an edge
+    // build compiles, reads the preference too, so it is published with the app, not per render.
+    setFarmTrailingSlashPreference(this.config.trailingSlash);
     this.i18nRuntime = createFarmI18nRuntime(this.config.i18n);
     _setDefaultFarmI18nRuntime(this.i18nRuntime);
     this.viteServer = viteServer;
@@ -198,6 +203,7 @@ export class FarmApp {
             root,
             mode: process.env.NODE_ENV === "production" ? "production" : "development",
             basePath,
+            trailingSlash: config.trailingSlash,
           }),
       deploymentId: config.deploymentId || "development",
       notFound: config.notFound || {},

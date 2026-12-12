@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ViteDevServer } from "vite";
 import { createServer } from "../server/create-server";
+import { setFarmTrailingSlashPreference } from "../trailing-slash";
 import { getAvailablePort } from "./dev-server-port";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -30,7 +31,9 @@ async function writeModule(root: string, relativePath: string, source: string): 
   await fs.writeFile(filePath, source);
 }
 
-async function startApp(): Promise<string> {
+async function startApp(
+  config = `{ basePath: "/app", images: { provider: "none" } }`,
+): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-development-base-path-"));
   temporaryRoots.add(root);
 
@@ -43,10 +46,7 @@ async function startApp(): Promise<string> {
     );
   }
   await fs.writeFile(path.join(root, "package.json"), '{"private":true,"type":"module"}');
-  await fs.writeFile(
-    path.join(root, "farm.config.ts"),
-    `export default { basePath: "/app", images: { provider: "none" } };`,
-  );
+  await fs.writeFile(path.join(root, "farm.config.ts"), `export default ${config};`);
   await writeModule(
     root,
     "src/app/layout.tsx",
@@ -105,5 +105,22 @@ describe("development basePath routing", () => {
     );
     expect(pageData.status).toBe(200);
     expect(await pageData.text()).toContain("about page");
+  }, 30_000);
+
+  it("redirects to the trailing-slash root before any page has rendered", async () => {
+    // A fresh dev server has rendered nothing, so nothing has published the app's trailingSlash
+    // the way a page render does.
+    setFarmTrailingSlashPreference(false);
+    const origin = await startApp(
+      `{ basePath: "/app", trailingSlash: true, images: { provider: "none" }, redirects: [{ source: "/old", destination: "/", permanent: false }] }`,
+    );
+
+    // The first request: a config redirect to the app root lands on the URL the app answers,
+    // not on "/app", which would 308 to "/app/".
+    const redirect = await fetch(`${origin}/app/old/`, { redirect: "manual" });
+    expect(redirect.status).toBe(307);
+    expect(redirect.headers.get("location")).toBe("/app/");
+    const home = await fetch(`${origin}/app/`, { redirect: "manual" });
+    expect(home.status).toBe(200);
   }, 30_000);
 });
