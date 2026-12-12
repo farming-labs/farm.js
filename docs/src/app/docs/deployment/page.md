@@ -312,7 +312,9 @@ pnpm build
 HOST=0.0.0.0 PORT=3000 pnpm start
 ```
 
-`farm start` is equivalent for the `node` target and adds `--port`/`--host` flags plus clear errors when the configured target has no local server. After a build, `farm start` reads the target and output directory from `.farm/start.json` and runs the server in its own process. Keep that manifest with custom output directories when moving a build. Older builds use config-based output discovery. Production dotenv files and host environment variables still apply. It runs through the `farm` CLI, which is a devDependency, so on hosts that remove devDependencies before starting the app, use the `node` command instead. New starters use it as their `start` script.
+New starters use `node .farm/.output/server/index.mjs` for `pnpm start`. The example above uses `node .output/server/index.mjs` because it sets `deploy.output` to `".output"`. Both Node commands use the host environment and skip `.env` files. They also work on hosts that prune devDependencies.
+
+To load the app's [production dotenv files](#environment-variables), run `pnpm exec farm start` with the CLI devDependency installed. It accepts `--port` and `--host` and reports an error if the target has no local server. After a build, `farm start` reads the target and output directory from `.farm/start.json` and runs the server in its own process. Keep that manifest with custom output directories when moving a build. Older builds use config-based output discovery.
 
 For a VPS, run the same start command behind nginx, Caddy, systemd, or a process manager such as PM2. Environment variables should be provided by the host at runtime, not committed into the bundle.
 
@@ -519,7 +521,7 @@ Use `farm deploy --plan` before a release when you want to verify the selected t
 
 ## Environment variables
 
-Keep environment variables in the platform's environment manager or local `.env` files. Farm.js config can reference `process.env`, and integrations should validate required provider keys during setup.
+At startup, `farm start` loads `.env`, `.env.local`, `.env.production`, and `.env.production.local` from the app root into `process.env`. Values already set by the host take precedence. When you run the built server directly with Node (the starter's `pnpm start`), supply runtime values through the shell or the platform's environment manager. Farm.js config can reference `process.env`, and integrations should validate required provider keys during setup.
 
 Server values declared under `env.server` are validated when the app builds, but they are not
 stored in the build output. The production server reads them from its own environment when code

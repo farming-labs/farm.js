@@ -78,7 +78,7 @@ Never commit `.env.local` or expose the database connection string.
 
 The starter uses `pg` with a small connection pool suitable for a pooled Neon endpoint. Add
 `DATABASE_URL`, `BETTER_AUTH_SECRET`, and the production `BETTER_AUTH_URL` to your deployment
-environment before building.
+environment for both build and runtime.
 
 Run `pnpm auth:migrate` (or `farm migrate`) as an explicit deployment step before serving traffic.
 The production build itself never runs database migrations.
@@ -87,6 +87,11 @@ The production build itself never runs database migrations.
 outputs for that platform; anywhere else it builds a Node server that `pnpm start` runs, so the app
 also deploys to Dokploy, Railway, or your own server. Set `deploy.target` in
 [`farm.config.ts`](./farm.config.ts) to pin one.
+
+The `start` script runs `node .farm/.output/server/index.mjs`. This Node command skips dotenv
+files and inherits any values your shell or package manager already loaded. To use `.env.local`
+after `pnpm build`, set `BETTER_AUTH_URL` in that file to your local origin and run
+`pnpm exec farm start`.
 
 ## Commands
 
