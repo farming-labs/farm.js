@@ -444,6 +444,8 @@ definePlugin({ name: "response-reporting", enforce: "post" });
 
 Farm.js runs `pre` plugins first, normal plugins second, and `post` plugins last. Hooks that transform a shared value run serially in that order.
 
+Omit `enforce` for normal order. If a plugin supplies another value, such as `"normal"`, Farm.js warns when loading the config and runs it with the normal plugins in registration order.
+
 ## Plugin or integration
 
 | Choose      | When                                                                                                                                           |
