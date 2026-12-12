@@ -26,7 +26,7 @@ Every option a plugin can set. The sections below show each one in use.
 | [`configure`](#transform-config)            | dev, build        | Change the Farm.js config before the pipeline is created.                       |
 | [`setup`](#a-complete-runtime-plugin)       | dev, build, start | Create private state, passed to every hook as `state`.                          |
 | [`runtime`](#runtime-hooks)                 | dev, production   | Own endpoints, add request context, rewrite requests and responses.             |
-| [`router`](#observe-routes)                 | dev, build        | Observe route discovery and page-route matching.                                |
+| [`router`](#observe-routes)                 | by hook           | Discovery in dev and build (middleware in dev only). Page matching on requests. |
 | [`render`](#transform-rendered-html)        | dev, production   | Run before a page renders, or rewrite its HTML.                                 |
 | [`build`](#extend-builds)                   | production build  | Run around the build and change the Nitro build config.                         |
 | [`dev`](#development-hooks)                 | development       | Use the Vite dev server and react to file updates.                              |
@@ -75,7 +75,7 @@ These hooks receive their payload, then a context with `state`, `config`, `isDev
 
 | Hook                | Receives                                                       | Returns                      |
 | ------------------- | -------------------------------------------------------------- | ---------------------------- |
-| `router.discovered` | One page, layout, middleware, or API route as Farm.js scans it | Nothing                      |
+| `router.discovered` | One page, layout, or API route record (middleware in dev only) | Nothing                      |
 | `router.generated`  | `{ routes, pageCount, layoutCount }`                           | Nothing                      |
 | `router.before`     | `{ pathname, method }` before page-route matching              | Nothing                      |
 | `router.after`      | `{ pathname, matched, routePattern, params, layoutPatterns }`  | Nothing                      |
@@ -511,7 +511,9 @@ Do not use `waitUntil()` for work the response depends on. Await required writes
 
 ## Observe routes
 
-The router group handles discovery and page-route matching.
+`farm dev` and `farm build` report pages and layouts through `router.discovered`, call
+`router.generated` with their counts and records, then report API routes. A whole-build cache hit
+skips discovery. Apps with configured plugins always run the full build.
 
 ```ts
 export const routeReportPlugin = definePlugin({
@@ -545,7 +547,9 @@ export const routeReportPlugin = definePlugin({
 });
 ```
 
-`discovered` receives page, layout, middleware, and API route records. Narrow with `route.kind` before reading kind-specific fields.
+Narrow with `route.kind` before reading kind-specific fields. Only the dev server reports
+middleware and its handler count. `router.before` and `router.after` run only when the dev or
+production server handles a page request.
 
 ## Transform rendered HTML
 

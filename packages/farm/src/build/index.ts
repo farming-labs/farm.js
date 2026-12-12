@@ -17,6 +17,7 @@ import { getFarmAppDirectories } from "../layers";
 import { resolveFarmImageProviderForRuntime } from "../image-runtime";
 import { hasPolyroutePluginOption } from "../api/route-files";
 import { PluginManager } from "../plugin";
+import { emitAPIRouteDiscovery, emitPageRouteDiscovery } from "../plugin-route-discovery";
 import { warnOnRuntimeEndpointShadows } from "../plugin-runtime-endpoint-shadows";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import { farmFontImportsPlugin, isFarmLayoutModule } from "../font-vite";
@@ -136,6 +137,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
   pluginManager.addPlugins(config.plugins || []);
   let projectModuleServer: ViteDevServer | undefined;
   let buildCacheSession: FarmBuildCacheSession | undefined;
+  let typeArtifacts: Promise<void> | undefined;
   const rendererBuild = new AbortController();
 
   try {
@@ -246,7 +248,7 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
     const serverRenderer = farmApp.getServerRenderer();
     const buildSourceSnapshot = routeManager.peekBuildSourceSnapshot();
 
-    const typeArtifacts = (async () => {
+    typeArtifacts = (async () => {
       const { generateFarmTypeArtifacts } = await import("../type-artifacts");
       const extraDocsRoutes = config.docs?.enabled
         ? (await import("../docs")).getFarmDocsRouteTypeEntries(config.docs)
@@ -293,6 +295,8 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
       },
     );
     await apiRouteManager.discoverRoutes();
+    await emitPageRouteDiscovery(pluginManager, routeManager);
+    await emitAPIRouteDiscovery(pluginManager, apiRouteManager);
 
     // Use universal build pattern if enabled
     if (options.universal !== false) {
@@ -362,6 +366,8 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
     logger.success(`✅ Build completed successfully! (preset: ${preset})`);
     logger.info(`📁 Output directory: ${deployOutputDir}`);
   } catch (error) {
+    // Failure hooks can clean up the project as soon as they run.
+    await typeArtifacts;
     const { root, preset, distDir, deployOutputDir } =
       targets ?? resolveBuildTargets(config, options, targetBaseline);
     await runFarmBuildFailureHook(() =>

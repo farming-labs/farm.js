@@ -1,11 +1,13 @@
 // @vitest-environment node
 
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { build } from "../build";
 import { loadConfig, resolveConfig } from "../config";
+import * as typeArtifacts from "../type-artifacts";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE_PREFIX = ".tmp-configure-hook-";
@@ -31,7 +33,7 @@ async function createFixture(configSource: string): Promise<string> {
 
 async function buildFixture(
   root: string,
-  options: { preset?: string } = { preset: "vercel" },
+  options: { preset?: string; universal?: boolean } = { preset: "vercel" },
 ): Promise<void> {
   const userConfig = await loadConfig(root, undefined, "production");
   const config = await resolveConfig({ ...userConfig, root }, "production");
@@ -181,4 +183,124 @@ export default {
     });
     expect(await exists(path.join(root, ".custom-output"))).toBe(true);
   }, 300000);
+});
+
+describe("plugin router hooks during build", () => {
+  async function createRouterFixture(configSource: string) {
+    const root = await createFixture(configSource);
+    const app = path.join(root, "src", "app");
+    await fs.writeFile(path.join(app, "layout.tsx"), "export default ({ children }) => children;");
+    await fs.mkdir(path.join(app, "api", "hello"), { recursive: true });
+    await fs.writeFile(
+      path.join(app, "api", "hello", "route.ts"),
+      'export function GET() { return new Response("hello"); }',
+    );
+    return root;
+  }
+
+  it("reports pages and layouts, their summary, then API routes", async () => {
+    const root = await createRouterFixture(`import fs from "node:fs/promises";
+import path from "node:path";
+
+export default {
+  plugins: [{
+    name: "test:route-report",
+    setup() { return []; },
+    router: {
+      discovered(route, { state }) { state.push(route); },
+      generated(summary, { state }) { state.push(summary); },
+    },
+    build: {
+      async after(bundle, { state }) {
+        await fs.writeFile(path.join(bundle.root, "routes.json"), JSON.stringify(state));
+      },
+    },
+  }],
+};`);
+    await buildFixture(root);
+
+    const app = path.join(root, "src", "app");
+    const page = { kind: "page", pattern: "/", modulePath: path.join(app, "page.tsx") };
+    const layout = { kind: "layout", pattern: "/", modulePath: path.join(app, "layout.tsx") };
+    expect(JSON.parse(await fs.readFile(path.join(root, "routes.json"), "utf8"))).toEqual([
+      page,
+      layout,
+      { routes: [page, layout], pageCount: 1, layoutCount: 1 },
+      {
+        kind: "api",
+        path: "/api/hello",
+        filePath: path.join(app, "api", "hello", "route.ts"),
+        methods: ["GET"],
+      },
+    ]);
+  }, 300000);
+
+  it("finishes pending type writes before reporting a route discovery failure", async () => {
+    const root = await createFixture("export default {};");
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const failure = new Error("Route report rejected");
+    let typesPresentOnError: boolean | undefined;
+    const config = await resolveConfig(
+      {
+        root,
+        plugins: [
+          {
+            name: "test:reject-route-report",
+            router: {
+              async generated() {
+                await started.promise;
+                // Reject the route while type generation is still paused.
+                setImmediate(release.resolve);
+                throw failure;
+              },
+            },
+            onError() {
+              typesPresentOnError = existsSync(path.join(root, "src", "farm.d.ts"));
+            },
+          },
+        ],
+      },
+      "production",
+    );
+    const generate = typeArtifacts.generateFarmTypeArtifacts;
+    const generation = vi
+      .spyOn(typeArtifacts, "generateFarmTypeArtifacts")
+      .mockImplementationOnce(async (options) => {
+        started.resolve();
+        await release.promise;
+        return generate(options);
+      });
+    try {
+      await expect(build(config, { root })).rejects.toBe(failure);
+      expect(typesPresentOnError).toBe(true);
+    } finally {
+      release.resolve();
+      await generation.mock.results[0]?.value;
+      generation.mockRestore();
+    }
+  });
+
+  it.each([true, false])(
+    "rejects when a route guard throws (universal: %s)",
+    async (universal) => {
+      const root = await createRouterFixture(`export default {
+  plugins: [{
+    name: "test:route-guard",
+    router: {
+      discovered(route) {
+        if (route.kind === "api" && route.path === "/api/hello") {
+          throw new Error("Reserved API route: " + route.path);
+        }
+      },
+    },
+  }],
+};`);
+
+      await expect(buildFixture(root, { universal })).rejects.toThrow(
+        "Reserved API route: /api/hello",
+      );
+    },
+    300000,
+  );
 });
