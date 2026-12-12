@@ -34,7 +34,12 @@ for (const [count, sharedPrefix] of [
         `/api/resources/last/item-${count - 1}`,
         "/api/resources/missing",
       ]
-    : ["/api/resources-0/first", `/api/resources-${count - 1}/a%2Fb`, "/api/missing"];
+    : [
+        "/api/resources-0/first",
+        `/api/resources-${count - 1}/a%2Fb`,
+        "/api/missing",
+        "/api/resources-0/[id]",
+      ];
   for (const pathname of requests)
     assert.deepEqual(indexed(pathname), matchAPIRoute(table, pathname));
   test(`${count} routes, ${sharedPrefix ? "shared dynamic prefix" : "distinct static prefixes"}, first/last/miss batch`, async ({
