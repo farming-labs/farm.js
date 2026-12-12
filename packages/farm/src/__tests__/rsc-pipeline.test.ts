@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createServer, type HotUpdateOptions, type InlineConfig } from "vite";
@@ -10,6 +10,7 @@ import {
   farmConfigUsesServerComponents,
 } from "../rsc-pipeline";
 import { logger } from "../utils";
+import { getAvailablePort } from "./dev-server-port";
 
 const roots: string[] = [];
 
@@ -330,25 +331,61 @@ describe("experimental.serverComponents from farm.config", () => {
     ]);
   });
 
-  it("skips null plugin entries and warns about Vite plugins in `plugins`", async () => {
+  it("skips null plugin entries and Vite plugins in `plugins`", async () => {
     const root = createApp();
-    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
-    try {
-      const config = (await createFarmRscViteConfig(
-        {
-          experimental: { serverComponents: { mode: "rsc" as const } },
-          plugins: [null, { name: "vite:x", transform() {} }, { name: "app-plugin" }],
-        },
-        { root, command: "serve", preset: "node-server" },
-      )) as Record<string, any>;
-      expect(config.farm.clientPlugins).toBeDefined();
-      expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
-        expect.stringContaining('plugins[1] ("vite:x")'),
-      ]);
-    } finally {
-      warn.mockRestore();
-    }
+    const config = (await createFarmRscViteConfig(
+      {
+        experimental: { serverComponents: { mode: "rsc" as const } },
+        plugins: [null, { name: "vite:x", transform() {} }, { name: "app-plugin" }],
+      },
+      { root, command: "serve", preset: "node-server" },
+    )) as Record<string, any>;
+    expect(config.farm.clientPlugins).toBeDefined();
   });
+
+  // Every RSC dev server and build also runs resolveConfig, which warns about a Vite plugin in
+  // `plugins`; the pipeline's own pass over the same entries must not warn a second time.
+  it.each([
+    ["restarting on a config edit", true],
+    ["started once", false],
+  ])(
+    "warns once about a Vite plugin in `plugins` under farm dev, %s",
+    async (_name, restart) => {
+      const root = realpathSync(createApp());
+      mkdirSync(path.join(root, "src", "app"), { recursive: true });
+      writeFileSync(
+        path.join(root, "src", "app", "page.tsx"),
+        "export default function Page() { return null; }\n",
+      );
+      writeFileSync(
+        path.join(root, "farm.config.ts"),
+        `export default {
+  serverComponents: { mode: "rsc" },
+  plugins: [{ name: "vite:x", transform() {} }],
+};\n`,
+      );
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+      const { startDevServer } = await import("../server/create-server");
+      const server = await startDevServer({ root }, await getAvailablePort(), {
+        restartOnConfigChange: restart,
+      });
+      try {
+        // Without a restart loop, resolveConfig runs beside the server, for its type artifacts.
+        await vi.waitFor(() => expect(existsSync(path.join(root, "src", "farm.d.ts"))).toBe(true), {
+          timeout: 30_000,
+        });
+        const warnings = warn.mock.calls
+          .map(([message]) => String(message))
+          .filter((message) => message.includes('("vite:x")'));
+        expect(warnings).toEqual([
+          expect.stringContaining('plugins[0] ("vite:x") is a Vite plugin'),
+        ]);
+      } finally {
+        await server.close();
+      }
+    },
+    60_000,
+  );
 
   it("refuses config a plugin's `configure` adds that RSC would not run", async () => {
     const root = createApp();

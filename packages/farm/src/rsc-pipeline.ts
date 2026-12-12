@@ -17,7 +17,6 @@ import { generateFarmClientPluginEntryCode } from "./client-plugin-build";
 import { hasFarmServerRuntimePlugins } from "./plugin-server-runtime";
 import type { FarmPlugin } from "./plugin";
 import { normalizeFarmUserPlugins } from "./plugin-config";
-import { logger } from "./utils";
 import { resolveFarmPlatform } from "./desktop/config";
 import { farmDesktopDevGuardPlugin } from "./desktop/dev-guard-plugin";
 import { loadFarmReactPlugin } from "./react-refresh";
@@ -170,7 +169,9 @@ export async function createFarmRscViteConfig(
     {
       ...userConfig,
       vite: typeof userConfig.vite === "function" ? userConfig.vite({}) : userConfig.vite,
-      plugins: normalizeFarmUserPlugins(layered?.plugins, logger),
+      // Silent: every RSC dev server and build also runs resolveConfig, which warns about a Vite
+      // plugin in `plugins`. Invalid entries still throw here.
+      plugins: normalizeFarmUserPlugins(layered?.plugins, { warn() {} }),
       publicRuntimeConfig: layered?.publicRuntimeConfig ?? {},
     },
     options.command,
