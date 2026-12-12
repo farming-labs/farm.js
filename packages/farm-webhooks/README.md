@@ -16,4 +16,6 @@ const event = await verifyWebhook(request, { secret: process.env.WEBHOOK_SECRET!
 
 It doesn't store endpoints, queue deliveries, retry them or dedupe event ids yet. Dedupe on `event.id` yourself.
 
+This package is stable as of 0.2.0 and is versioned independently from `@farm.js/core`. See [Stability and Support](https://farmjs.dev/docs/stability).
+
 Docs: https://farmjs.dev/docs/integrations/webhooks
