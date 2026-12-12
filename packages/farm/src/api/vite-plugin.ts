@@ -421,7 +421,19 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
       const routesModule = await loadFarmDevModule(server, file);
       removeEndpointsFromFile(file);
 
-      for (const exportValue of Object.values(routesModule)) {
+      // As startup discovery and production do, read `__path` exports only from the first of
+      // src/routes.ts, routes.tsx and routes.js. Other routes files (farm.routes.ts, routes.jsx,
+      // a second routes file beside the first) define their routes with a manifest.
+      const srcRoot = server.config?.root
+        ? nodePath.join(server.config.root, srcDir)
+        : nodePath.dirname(file);
+      const rootRoutesFile = ["routes.ts", "routes.tsx", "routes.js"]
+        .map((name) => nodePath.join(srcRoot, name))
+        .find((candidate) => fs.existsSync(candidate));
+      const readsPathExports =
+        rootRoutesFile !== undefined && nodePath.resolve(rootRoutesFile) === nodePath.resolve(file);
+
+      for (const exportValue of readsPathExports ? Object.values(routesModule) : []) {
         const endpoint = exportValue as any;
 
         if (endpoint && endpoint.__path) {

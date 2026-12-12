@@ -87,12 +87,16 @@ describe("standalone API plugin route files", () => {
     const endpoint = (routePath: string, body: string) =>
       `export const endpoint = Object.assign(() => new Response(${JSON.stringify(body)}), ` +
       `{ __path: ${JSON.stringify(routePath)}, __method: "GET" });\n`;
+    // farm.routes.* files define routes with a manifest; only src/routes.* has `__path` exports.
+    const manifest = (routePath: string, body: string) =>
+      `export default { __farmRoutes: true, routes: [{ kind: "api", path: ${JSON.stringify(routePath)}, ` +
+      `methods: { GET: () => new Response(${JSON.stringify(body)}) } }] };\n`;
 
     const routesFile = path.join(srcDir, "routes.js");
     await fs.writeFile(routesFile, endpoint("/api/root", "root"));
     server.watcher.emit("add", routesFile);
     const farmRoutesFile = path.join(srcDir, "farm.routes.js");
-    await fs.writeFile(farmRoutesFile, endpoint("/api/farm", "farm"));
+    await fs.writeFile(farmRoutesFile, manifest("/api/farm", "farm"));
     server.watcher.emit("add", farmRoutesFile);
     await expect.poll(() => read(`${origin}/api/root`), { timeout: 30_000 }).toBe("200 root");
     await expect.poll(() => read(`${origin}/api/farm`), { timeout: 30_000 }).toBe("200 farm");
@@ -105,5 +109,40 @@ describe("standalone API plugin route files", () => {
     // The other routes file and the file routes keep serving.
     expect(await read(`${origin}/api/farm`)).toBe("200 farm");
     expect(await read(`${origin}/api/start`)).toBe("200 start");
+  }, 90_000);
+
+  // Startup discovery and production read `__path` exports only from the first of src/routes.ts,
+  // routes.tsx and routes.js, so a dev edit must not serve them from any other routes file.
+  it("serves `__path` exports only from the routes file startup would read", async () => {
+    const { origin, apiDir, server } = await startApp();
+    expect(await read(`${origin}/api/start`)).toBe("200 start");
+    const srcDir = path.dirname(path.dirname(apiDir));
+    const endpoint = (routePath: string, body: string) =>
+      `export const endpoint = Object.assign(() => new Response(${JSON.stringify(body)}), ` +
+      `{ __path: ${JSON.stringify(routePath)}, __method: "GET" });\n`;
+    const manifest = (routePath: string, body: string) =>
+      `export default { __farmRoutes: true, routes: [{ kind: "api", path: ${JSON.stringify(routePath)}, ` +
+      `methods: { GET: () => new Response(${JSON.stringify(body)}) } }] };\n`;
+
+    const rootFile = path.join(srcDir, "routes.ts");
+    await fs.writeFile(rootFile, endpoint("/api/root", "root"));
+    server.watcher.emit("add", rootFile);
+    await expect.poll(() => read(`${origin}/api/root`), { timeout: 30_000 }).toBe("200 root");
+
+    // routes.js sits beside routes.ts, which startup reads instead. Each file's manifest route
+    // answers once its refresh is done, and its `__path` export must not.
+    for (const name of ["farm.routes.js", "routes.js"]) {
+      const slug = name.replace(/\W/g, "-");
+      const file = path.join(srcDir, name);
+      await fs.writeFile(
+        file,
+        endpoint(`/api/${slug}-path`, name) + manifest(`/api/${slug}-manifest`, name),
+      );
+      server.watcher.emit("add", file);
+      await expect
+        .poll(() => read(`${origin}/api/${slug}-manifest`), { timeout: 30_000 })
+        .toBe(`200 ${name}`);
+      expect((await fetch(`${origin}/api/${slug}-path`)).status).toBe(404);
+    }
   }, 90_000);
 });
