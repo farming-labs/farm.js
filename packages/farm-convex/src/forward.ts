@@ -16,6 +16,13 @@ function createForwardHeaders(request: Request, incomingURL: URL): Headers {
   headers.set("x-forwarded-proto", readProtocol(incomingURL));
   headers.set("x-better-auth-forwarded-host", incomingURL.host);
   headers.set("x-better-auth-forwarded-proto", readProtocol(incomingURL));
+  // Better Auth keys its sign-in rate limit on the first x-forwarded-for entry. Send the address
+  // Farm.js resolved from the connection or a trusted proxy, not one the browser wrote, which would
+  // give every attempt its own bucket.
+  const address = (request as Request & { socket?: { remoteAddress?: string } }).socket
+    ?.remoteAddress;
+  if (address) headers.set("x-forwarded-for", address);
+  else headers.delete("x-forwarded-for");
   return headers;
 }
 
