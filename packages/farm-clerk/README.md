@@ -71,7 +71,8 @@ without adding a provider of its own.
 
 For a request matching `protectedRoutes`, Farm calls `authenticateRequest` from `@clerk/backend`:
 
-- an authenticated request continues to the page or API handler;
+- an authenticated request continues to the page or API handler, and session cookies Clerk
+  refreshes along the way are set on its response;
 - Clerk handshake and cookie responses are forwarded as they are;
 - a signed-out request gets a `307` redirect to `signInUrl`, with the original pathname in
   Clerk's `redirect_url`.

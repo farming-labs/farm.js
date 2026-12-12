@@ -137,7 +137,7 @@ clerk({
 
 For a matched request, Farm.js calls `authenticateRequest` from `@clerk/backend`:
 
-- authenticated requests continue to the page or API handler;
+- authenticated requests continue to the page or API handler, and session cookies Clerk refreshes along the way are set on its response;
 - Clerk handshake and cookie responses are forwarded;
 - signed-out requests receive a `307` redirect to `signInUrl`;
 - the original pathname is sent as Clerk's `redirect_url`.
