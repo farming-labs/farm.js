@@ -101,6 +101,7 @@ import {
   resolveMarkdownMirrorTarget,
 } from "./markdown";
 import { applyFarmBasePath, stripFarmBasePath } from "./base-path";
+import { emitAPIRouteDiscovery, emitPageRouteDiscovery } from "./plugin-route-discovery";
 import { warnOnRuntimeEndpointShadows } from "./plugin-runtime-endpoint-shadows";
 import { resolveFarmTrailingSlashRedirect, toFarmTrailingSlashPageRequest } from "./trailing-slash";
 import { toBakedMarkdownSourcePath } from "./markdown-source-path";
@@ -2833,35 +2834,7 @@ export function farmPlugin(
       // Initialize API route manager
       const appDirs = getFarmAppDirectories(farmConfig);
       const routeManager = farmApp.getRouteManager();
-      const discoveredRoutes: Array<{
-        kind: "page" | "layout";
-        pattern: string;
-        modulePath: string;
-      }> = [];
-      for (const [pattern, entry] of routeManager.getRoutes()) {
-        discoveredRoutes.push({
-          kind: "page",
-          pattern,
-          modulePath: entry.modulePath,
-        });
-      }
-      for (const [pattern, entry] of routeManager.getLayouts()) {
-        discoveredRoutes.push({
-          kind: "layout",
-          pattern,
-          modulePath: entry.modulePath,
-        });
-      }
-      if (pm) {
-        for (const route of discoveredRoutes) {
-          await pm.runHookParallel("routeDiscovered", route);
-        }
-        await pm.runHookParallel("routesGenerated", {
-          routes: discoveredRoutes,
-          pageCount: discoveredRoutes.filter((r) => r.kind === "page").length,
-          layoutCount: discoveredRoutes.filter((r) => r.kind === "layout").length,
-        });
-      }
+      if (pm) await emitPageRouteDiscovery(pm, routeManager);
 
       const [
         { createFarmDevServerDispatch: loadDevServerDispatch },
@@ -2990,15 +2963,7 @@ export function farmPlugin(
           return workflowRefresh;
         };
       }
-      if (pm) {
-        for (const [, apiRoute] of apiRouteManager.getRoutes()) {
-          await pm.runHookParallel("apiRouteDiscovered", {
-            path: apiRoute.path,
-            filePath: apiRoute.filePath,
-            methods: apiRoute.methods,
-          });
-        }
-      }
+      if (pm) await emitAPIRouteDiscovery(pm, apiRouteManager);
 
       middlewareManager = new MiddlewareManager(
         appDirs,

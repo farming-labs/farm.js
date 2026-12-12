@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
 import { createRouteFactory, resolvePluginRoutes, type PluginAPIRouter } from "../api/route";
-import { definePlugin } from "../plugin";
+import { definePlugin, PluginManager } from "../plugin";
+import { emitAPIRouteDiscovery } from "../plugin-route-discovery";
 import { defineConfig } from "../config-entry";
 import { APIRouteManager } from "../api/route-manager";
 import { createAPIClient } from "../api/client";
@@ -60,6 +61,29 @@ describe("plugin API routes", () => {
     expect(await response.json()).toEqual({ id: "u1", projectId: "p1", format: "short" });
     await manager.discoverRoutes();
     expect(manager.getRoutes().size).toBe(2);
+  });
+
+  it("keeps registered methods when a discovery hook mutates its report", async () => {
+    const reported: string[] = [];
+    const plugin = definePlugin({
+      name: "test:route-report",
+      routes: ({ route }) => [route.get("/api/hello", { handler: () => "hello" })],
+      router: {
+        discovered(route) {
+          if (route.kind === "api") reported.push(...route.methods.splice(0));
+        },
+      },
+    });
+    const plugins = new PluginManager({ config: {}, isDev: false, isProd: true });
+    plugins.addPlugin(plugin);
+    const manager = new APIRouteManager("/nonexistent-farm-plugin-test-app", undefined, {
+      plugins: [plugin],
+    });
+    await manager.discoverRoutes();
+    await emitAPIRouteDiscovery(plugins, manager);
+
+    expect(reported).toEqual(["GET"]);
+    expect(manager.getRoutes().get("/api/hello")?.methods).toEqual(["GET"]);
   });
 
   it("uses the same endpoints in the production registration table", async () => {
