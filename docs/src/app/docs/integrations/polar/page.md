@@ -158,4 +158,7 @@ Polar works especially well when the product is developer-facing, open-source, s
   usage, start a checkout or open the portal for your visitor. Calls with no `Origin` (your own
   server, a script) are unaffected. If your frontend runs on another origin, list it in
   `allowedOrigins`, using the same syntax as `serverActions.allowedOrigins`.
+- When `resolveOwner` returns no owner, the routes that act for the owner, such as `status`,
+  `report-usage`, `checkout` and `portal`, answer `401` with `{ error }`. `products` needs no
+  owner, and `current-charges` returns an empty `free` summary.
 - Test checkout return URLs, portal return URLs, webhook signatures, and entitlement checks.

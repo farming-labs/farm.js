@@ -835,6 +835,7 @@ async function resolveUsageValue(input: {
   return findStateMeter(input.state, meterId)?.consumedUnits ?? 0;
 }
 
+/** Resolves the signed-in billing owner, or answers 401 when there is none. */
 async function requireOwner(
   ctx: FarmIntegrationHandlerContext,
   billing: PolarBillingOptions,
@@ -844,7 +845,10 @@ async function requireOwner(
   const owner = await billing.resolveOwner(ctx);
 
   if (!owner) {
-    throw new Error("Polar billing owner could not be resolved for this request.");
+    return Response.json(
+      { error: "You need to sign in before using Polar billing." },
+      { status: 401 },
+    );
   }
 
   const externalCustomerId = await getOwnerExternalCustomerId(owner, billing, tools);
@@ -1136,6 +1140,7 @@ export function polar<TInput extends PolarIntegrationInput>(
         responseFormat: "json",
         async handler(_request, ctx) {
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.state, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1165,8 +1170,8 @@ export function polar<TInput extends PolarIntegrationInput>(
       integrationRoute.get(currentChargesPath, {
         responseFormat: "json",
         async handler(_request, ctx) {
-          const owner = await billing.resolveOwner(ctx);
-          if (!owner) {
+          const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) {
             return Response.json({
               owner: null,
               externalCustomerId: null,
@@ -1185,7 +1190,6 @@ export function polar<TInput extends PolarIntegrationInput>(
             } satisfies PolarBillingCurrentChargesResult);
           }
 
-          const resolved = await requireOwner(ctx, billing, sdk);
           const active = resolveActiveProduct(resolved.state, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1323,6 +1327,7 @@ export function polar<TInput extends PolarIntegrationInput>(
         responseFormat: "json",
         async handler(_request, ctx) {
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.state, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1337,6 +1342,7 @@ export function polar<TInput extends PolarIntegrationInput>(
         responseFormat: "json",
         async handler(_request, ctx) {
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.state, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1358,6 +1364,7 @@ export function polar<TInput extends PolarIntegrationInput>(
           }
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.state, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1405,6 +1412,7 @@ export function polar<TInput extends PolarIntegrationInput>(
           }
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.state, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1563,6 +1571,7 @@ export function polar<TInput extends PolarIntegrationInput>(
           }
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.state, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1695,6 +1704,7 @@ export function polar<TInput extends PolarIntegrationInput>(
               : 1;
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const active = resolveActiveProduct(resolved.state, products);
           const planId = active.product?.planId ?? "free";
           const plan = plans[planId] ?? {};
@@ -1740,6 +1750,7 @@ export function polar<TInput extends PolarIntegrationInput>(
           }
 
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const successPath =
             resolveAppPath(body.successPath ?? "/success", "Polar checkout successPath") ??
             "/success";
@@ -1773,6 +1784,7 @@ export function polar<TInput extends PolarIntegrationInput>(
           if (rejected) return rejected;
           const body = (await request.json().catch(() => ({}))) as PolarPortalInput;
           const resolved = await requireOwner(ctx, billing, sdk);
+          if (resolved instanceof Response) return resolved;
           const returnPath = resolveAppPath(body.returnTo ?? "/", "Polar portal returnTo") ?? "/";
           const returnUrl = toAbsoluteUrl(returnPath, request, appBaseUrl);
           const session = await sdk.customerSessions.create({
