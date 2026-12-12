@@ -60,6 +60,11 @@ second client.
 The previous `client` option remains supported as a deprecated alias, making this change
 backward-compatible. Routes and protection settings still belong in `unkey(...)` in either mode.
 
+When Unkey returns an HTTP error, calls on the client returned by `createUnkeyClient` throw an
+`UnkeyAPIError`. Its message uses `error.detail`, falling back to `error.title` when the detail is
+missing or empty. The error exposes the HTTP `status`, the `requestId` when available, and the
+parsed response body in `data`.
+
 ## Create and verify keys
 
 **Caller**

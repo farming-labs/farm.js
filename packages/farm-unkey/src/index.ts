@@ -244,6 +244,8 @@ function createUnkeyError(response: Response, payload: unknown): UnkeyAPIError {
   const data = isRecord(payload) ? payload : undefined;
   const error = isRecord(data?.error) ? data.error : undefined;
   const message =
+    getString(error?.detail) ||
+    getString(error?.title) ||
     getString(error?.message) ||
     getString(data?.message) ||
     response.statusText ||
