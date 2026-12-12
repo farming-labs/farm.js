@@ -129,15 +129,18 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
       });
     });
   } catch (error: any) {
-    const message = `❌ Build failed: ${error.message}`;
+    // Core rethrows a build failure without logging it, so this is its only report.
+    const name = error?.name && error.name !== "Error" ? `${error.name}: ` : "";
+    const message = `Build failed: ${name}${error?.message ?? error}`;
     if (logError) {
       logError(message);
     } else {
       console.error(`❌ ${message}`);
     }
-    if (error.stack) {
-      console.error(error.stack);
-    }
+    // The stack opens with the message just printed; show only its frames.
+    const stack = typeof error?.stack === "string" ? error.stack : "";
+    const frames = stack.indexOf("\n    at ");
+    if (frames !== -1) console.error(stack.slice(frames + 1));
     process.exit(1);
   }
 }

@@ -2136,7 +2136,7 @@ export async function buildUniversal(
         },
       });
     }
-    logger.error(`❌ Build failed: ${error}`);
+    // The CLI reports the failure once; logging it here too printed it at every layer.
     throw error;
   } finally {
     rendererBuild?.abort();

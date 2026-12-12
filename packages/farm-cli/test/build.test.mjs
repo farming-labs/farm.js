@@ -291,3 +291,52 @@ test("records the built target, preset and output directory for farm start", asy
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("reports a build failure once, without repeating its message", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "farm-cli-build-failure-"));
+
+  try {
+    await mkdir(path.join(root, "src/app/api/ping"), { recursive: true });
+    await mkdir(path.join(root, "node_modules/@farm.js"), { recursive: true });
+    await symlink(
+      path.resolve(testDir, "../../farm"),
+      path.join(root, "node_modules/@farm.js/core"),
+      "junction",
+    );
+    await writeFile(
+      path.join(root, "package.json"),
+      '{ "name": "failing-app", "type": "module" }\n',
+    );
+    // build.configure runs inside the Nitro build, the innermost layer that used to log too.
+    await writeFile(
+      path.join(root, "farm.config.mjs"),
+      [
+        'export default { renderer: false, telemetry: false, images: { provider: "none" },',
+        '  plugins: [{ name: "test:fail-nitro-build", build: { configure() {',
+        '    throw new Error("nitro-build-refused: set storage");',
+        "  } } }],",
+        "};",
+        "",
+      ].join("\n"),
+    );
+    await writeFile(
+      path.join(root, "src/app/api/ping/route.mjs"),
+      'export function GET() { return new Response("pong"); }\n',
+    );
+
+    await assert.rejects(
+      execFileAsync(process.execPath, [cliBin, "build", "--root", root], {
+        env: { ...process.env, FARM_TELEMETRY_DISABLED: "1" },
+      }),
+      (error) => {
+        const output = `${error.stdout || ""}\n${error.stderr || ""}`;
+        assert.equal(output.match(/nitro-build-refused/g)?.length, 1, output);
+        assert.match(output, /^❌ Build failed: nitro-build-refused: set storage$/m);
+        assert.match(output, /^\s+at /m, "keeps the stack frames");
+        return true;
+      },
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
