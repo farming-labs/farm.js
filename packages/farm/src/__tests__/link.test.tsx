@@ -345,6 +345,43 @@ describe("Link", () => {
       expect(el.getAttribute("href")).toBe("/about");
     });
 
+    it("honors a root link's slash override when the default locale has no prefix", () => {
+      setFarmBasePath("/console");
+      setFarmTrailingSlashPreference(true);
+      window.__FARM_I18N__ = {
+        locale: "en",
+        defaultLocale: "en",
+        locales: ["en", "fr"],
+        routing: "prefix-except-default",
+        basePath: "/console",
+        trailingSlash: true,
+        source: "default",
+        messages: {},
+        direction: "ltr",
+        cookie: { name: "farm_locale", path: "/", maxAge: 3600, sameSite: "lax", secure: false },
+      };
+      try {
+        const el = render(createElement(Link, { href: "/?tab=home#top", trailingSlash: false }));
+        expect(el?.getAttribute("href")).toBe("/console?tab=home#top");
+      } finally {
+        delete window.__FARM_I18N__;
+      }
+    });
+
+    it.each([
+      [true, "/console/?tab=home#top"],
+      [false, "/console?tab=home#top"],
+    ] as const)(
+      "honors trailingSlash=%s on a link to the base path root",
+      (trailingSlash, href) => {
+        setFarmBasePath("/console");
+        setFarmTrailingSlashPreference(!trailingSlash);
+
+        const el = render(createElement(Link, { href: "/?tab=home#top", trailingSlash }));
+        expect(el?.getAttribute("href")).toBe(href);
+      },
+    );
+
     it("internal click prevents default and calls router.navigate", () => {
       const el = render(createElement(Link, { href: "/dashboard" })) as HTMLAnchorElement;
       const e = new MouseEvent("click", { bubbles: true, button: 0, cancelable: true });
