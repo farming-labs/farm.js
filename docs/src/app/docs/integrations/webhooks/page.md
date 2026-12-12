@@ -100,7 +100,7 @@ const sharedToken: WebhookScheme = {
 
 ## Send a webhook
 
-`signWebhook` returns Standard Webhooks headers for a body. Your users verify it with any Standard Webhooks library, or with `verifyWebhook`.
+`signWebhook` returns Standard Webhooks headers for a body. Your users verify it with `verifyWebhook`, or, when the secret is a `whsec_` secret, with any Standard Webhooks library. Those libraries read a secret as base64, so they reject a signature made with a plain string secret (see [Secrets and rotation](#secrets-and-rotation)).
 
 ```ts
 import { safeFetch } from "@farm.js/core/safe-fetch";

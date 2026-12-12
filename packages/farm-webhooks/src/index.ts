@@ -160,7 +160,8 @@ export type StandardWebhookHeaders = {
 
 /**
  * Sign a body with Standard Webhooks `v1`, for sending webhooks to your own users. Send the body
- * with the returned headers; any Standard Webhooks library can verify it.
+ * with the returned headers. `verifyWebhook` verifies it with any secret; other Standard Webhooks
+ * libraries verify it only when the secret is a `whsec_` secret.
  */
 export async function signWebhook(options: SignWebhookOptions): Promise<StandardWebhookHeaders> {
   const secrets = resolveSecrets(options.secret, "sign");
