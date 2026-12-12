@@ -1981,7 +1981,8 @@ function createStripeAdapterFromSdk(stripe: Stripe): StripeIntegrationAdapter {
         throw new Error("Stripe webhook secret is required to verify webhook events.");
       }
 
-      const event = stripe.webhooks.constructEvent(
+      // Stripe's Bun, Deno and worker builds can only verify asynchronously.
+      const event = await stripe.webhooks.constructEventAsync(
         input.payload,
         input.signature || "",
         input.secret,
