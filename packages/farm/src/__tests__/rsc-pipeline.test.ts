@@ -279,6 +279,7 @@ describe("experimental.serverComponents from farm.config", () => {
   it("runs the app's plugin `configure` hooks first, as Farm's other pipelines do", async () => {
     const root = createApp();
     const contexts: Array<{ isDev: boolean; isProd: boolean }> = [];
+    const viteEnvs: Array<{ command: string; mode: string }> = [];
     const addsVitePlugin = {
       name: "adds-vite-plugin",
       configure(config: Record<string, any>, context: { isDev: boolean; isProd: boolean }) {
@@ -308,7 +309,10 @@ describe("experimental.serverComponents from farm.config", () => {
         {
           experimental: { serverComponents: { mode: "rsc" as const } },
           // Called the way Farm's config resolution calls it.
-          vite: () => ({ plugins: [{ name: "app-plugin" }] }),
+          vite: (env: { command: string; mode: string }) => {
+            viteEnvs.push(env);
+            return { plugins: [{ name: "app-plugin" }] };
+          },
           plugins: [addsVitePlugin, devOnly],
         },
         { root, command, preset: "node-server" },
@@ -328,6 +332,10 @@ describe("experimental.serverComponents from farm.config", () => {
     expect(contexts).toEqual([
       { isDev: false, isProd: true },
       { isDev: true, isProd: false },
+    ]);
+    expect(viteEnvs.map(({ command, mode }) => ({ command, mode }))).toEqual([
+      { command: "build", mode: "production" },
+      { command: "serve", mode: "development" },
     ]);
   });
 

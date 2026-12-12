@@ -364,6 +364,11 @@ export interface FarmConfig {
      */
     staticPages?: FarmStaticPagesMode;
   };
+  /**
+   * Vite config merged into Farm.js's own. Also accepts a function, which may be async and
+   * receives Vite's `ConfigEnv`: `{ command: "build" | "serve", mode, isSsrBuild, isPreview }`.
+   * `command` is `"build"` in `farm build` and `"serve"` in `farm dev`.
+   */
   vite?: any;
 }
 

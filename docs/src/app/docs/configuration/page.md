@@ -405,6 +405,21 @@ Farm.js keeps the options it needs to produce its production output: `root`, `ba
 `build.watch`, and `build.rollupOptions.input`), and any `build`, `define`, or `esbuild` value
 Farm.js sets for that build. Use `basePath` and `publicDir` in Farm.js's config instead.
 
+### Conditional Vite config
+
+`vite` can also be a function, as in Vite's own config. It may be async, and it receives Vite's
+`{ command, mode, isSsrBuild, isPreview }`: `command` is `"build"` with mode `"production"` in
+`farm build`, and `"serve"` with mode `"development"` in `farm dev`. It must return a Vite config
+object.
+
+```ts
+export default defineConfig({
+  vite: async ({ command }) => ({
+    define: { __DEV_TOOLS__: JSON.stringify(command === "serve") },
+  }),
+});
+```
+
 ### Client output and chunking
 
 `vite.build.rolldownOptions.output` (or its older name `rollupOptions.output`) applies to the
