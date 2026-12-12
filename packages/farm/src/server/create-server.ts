@@ -490,6 +490,7 @@ export async function createServer(
       await loadFarmDocsEngine();
     }
     const deferredSetup: FarmDeferredDevSetup | undefined = options.deferSetup ? {} : undefined;
+    let reportDiscoveredRoutes: (() => Promise<void>) | undefined;
     const shouldUseProjectPostcss = hasProjectPostcssConfig(projectRoot);
     if (shouldUseProjectPostcss) {
       logger.info("📦 Using project PostCSS/Tailwind configuration");
@@ -550,6 +551,9 @@ export async function createServer(
             farmIslandContainersPlugin(finalConfig),
             farmPlugin(finalConfig, pluginManager, deferredSetup, {
               onConfigChange: options.onConfigChange,
+              onRoutesDiscovered(report) {
+                reportDiscoveredRoutes = report;
+              },
             }),
             farmEnvironmentFunctionsPlugin(finalConfig),
             createBrandingPlugin(),
@@ -624,6 +628,8 @@ export async function createServer(
       // Update plugin manager with vite server
       createdPluginManager.updateContext({ config: finalConfig, viteServer: createdServer });
       await createdPluginManager.setupPlugins();
+      // The router hooks read the state setup() returned, as they do in farm build.
+      await reportDiscoveredRoutes?.();
       await createdPluginManager.runHookParallel("devServerCreated", createdServer);
 
       // Run configResolved hooks

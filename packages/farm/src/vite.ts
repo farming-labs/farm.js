@@ -2153,6 +2153,12 @@ export interface FarmDevServerHooks {
    * the dev server needs a restart.
    */
   onConfigChange?: (file: string) => void;
+  /**
+   * Farm.js found the app's pages, API routes and middleware. The caller runs `report` once the
+   * plugins' `setup()` has run, so the router hooks receive its state as they do in `farm build`.
+   * Without this hook the routes are reported right away.
+   */
+  onRoutesDiscovered?: (report: () => Promise<void>) => void;
 }
 
 export function farmPlugin(
@@ -2834,7 +2840,6 @@ export function farmPlugin(
       // Initialize API route manager
       const appDirs = getFarmAppDirectories(farmConfig);
       const routeManager = farmApp.getRouteManager();
-      if (pm) await emitPageRouteDiscovery(pm, routeManager);
 
       const [
         { createFarmDevServerDispatch: loadDevServerDispatch },
@@ -2963,7 +2968,6 @@ export function farmPlugin(
           return workflowRefresh;
         };
       }
-      if (pm) await emitAPIRouteDiscovery(pm, apiRouteManager);
 
       middlewareManager = new MiddlewareManager(
         appDirs,
@@ -2982,13 +2986,20 @@ export function farmPlugin(
           middlewareManager.getMiddlewares().filter((entry) => entry.source !== "config"),
         );
       if (pm) {
-        for (const middleware of middlewareManager.getMiddlewares()) {
-          await pm.runHookParallel("middlewareDiscovered", {
-            path: middleware.path,
-            filePath: middleware.filePath,
-            handlerCount: middleware.handlers.length,
-          });
-        }
+        const discoveredMiddleware = middlewareManager;
+        const reportRoutes = async () => {
+          await emitPageRouteDiscovery(pm, routeManager);
+          await emitAPIRouteDiscovery(pm, apiRouteManager);
+          for (const middleware of discoveredMiddleware.getMiddlewares()) {
+            await pm.runHookParallel("middlewareDiscovered", {
+              path: middleware.path,
+              filePath: middleware.filePath,
+              handlerCount: middleware.handlers.length,
+            });
+          }
+        };
+        if (devServer.onRoutesDiscovered) devServer.onRoutesDiscovered(reportRoutes);
+        else await reportRoutes();
       }
 
       // Initialize OpenAPI manager if enabled
