@@ -71,7 +71,7 @@ describe("checkServiceHomes", () => {
     const root = createAppRoot(POLAR_AND_BETTER_AUTH_CONFIG);
     const integrations = { billing: { type: "polar" } };
     expect(() => checkServiceHomes({ root, integrations }, "convex", {})).toThrow(
-      /billing is set up in Convex \(@convex-dev\/polar\) and in Farm \(polar\).*home: \{ billing/,
+      /billing is set up in Convex \(@convex-dev\/polar\) and in Farm\.js \(polar\).*home: \{ billing/,
     );
   });
 
@@ -106,7 +106,9 @@ describe("checkServiceHomes", () => {
       checkServiceHomes({ root, integrations }, "convex", {}, [
         component("@convex-dev/better-auth"),
       ]),
-    ).toThrow(/auth is set up in Convex \(@convex-dev\/better-auth\) and in Farm \(better-auth\)/);
+    ).toThrow(
+      /auth is set up in Convex \(@convex-dev\/better-auth\) and in Farm\.js \(better-auth\)/,
+    );
   });
 
   it("lets WorkOS AuthKit in Convex run with Farm's WorkOS sign-in", () => {
@@ -124,7 +126,7 @@ describe("checkServiceHomes", () => {
     const integrations = { billing: { type: "stripe" } };
     expect(() =>
       checkServiceHomes({ root, integrations }, "convex", {}, [component("@convex-dev/stripe")]),
-    ).toThrow(/billing is set up in Convex \(@convex-dev\/stripe\) and in Farm \(stripe\)/);
+    ).toThrow(/billing is set up in Convex \(@convex-dev\/stripe\) and in Farm\.js \(stripe\)/);
   });
 
   it("warns when an extension's component is not in convex.config.ts", () => {

@@ -22,7 +22,9 @@ export function requireAdapterSecret(secret: string): void {
     throw new Error(`${SECRET_ENVIRONMENT_NAME} is not set on this Convex deployment.`);
   }
   if (!areStringsEqual(secret, expected)) {
-    throw new Error(`The ${SECRET_ENVIRONMENT_NAME} sent by Farm does not match this deployment.`);
+    throw new Error(
+      `The ${SECRET_ENVIRONMENT_NAME} sent by Farm.js does not match this deployment.`,
+    );
   }
 }
 
