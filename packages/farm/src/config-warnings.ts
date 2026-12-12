@@ -7,7 +7,7 @@ type DeclaredOptions<T> = {
   [K in keyof T as string extends K ? never : number extends K ? never : K]-?: true;
 };
 
-const configKeys = new Set(
+export const farmConfigOptionNames: ReadonlySet<string> = new Set(
   Object.keys({
     agent: true,
     analytics: true,
@@ -148,7 +148,7 @@ export function warnUnknownConfigOptions(
   authoredKeys: Iterable<string>,
 ): void {
   for (const key of authoredKeys) {
-    if (configKeys.has(key)) continue;
+    if (farmConfigOptionNames.has(key)) continue;
     if (key === "typescript") {
       logger.warn(
         'The top-level "typescript" option is not supported and has no effect. Configure TypeScript in `tsconfig.json` and run `tsc --noEmit` separately when builds must enforce project type errors.',
@@ -158,7 +158,7 @@ export function warnUnknownConfigOptions(
         'The top-level "output" option is not supported and has no effect. Configure `deploy.target`, `deploy.preset`, or `deploy.outputDir` for deployment output, and use route rendering configuration for static pages.',
       );
     } else {
-      warnUnknownOption(key, configKeys);
+      warnUnknownOption(key, farmConfigOptionNames);
     }
   }
 

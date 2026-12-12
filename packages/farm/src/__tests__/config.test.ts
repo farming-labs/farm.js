@@ -16,6 +16,7 @@ import {
   resolveMigrationsConfig,
 } from "../config";
 import { resolveFarmAgentConfig } from "../agent-config";
+import { farmConfigOptionNames } from "../config-warnings";
 import { getResolvedEnv, setEnv } from "../env";
 import { routeRulesToNitroRouteRules } from "../route-rules";
 
@@ -41,6 +42,22 @@ afterEach(() => {
 });
 
 describe("config helpers", () => {
+  it("documents every top-level Farm.js configuration option", async () => {
+    const reference = await fs.readFile(
+      new URL("../../../../docs/src/app/docs/configuration/page.md", import.meta.url),
+      "utf8",
+    );
+    const section = reference.split(/^## Important options\s*$/m)[1].split(/^## /m)[0];
+    const table = section.match(/^\|.*(?:\r?\n\|.*)*/m);
+    expect(table, "Expected the configuration options table").not.toBeNull();
+    const documented = table![0]
+      .split(/\r?\n/)
+      .slice(2)
+      .map((row) => row.split("|")[1].trim());
+
+    expect(documented.sort()).toEqual([...farmConfigOptionNames].sort());
+  });
+
   it("keeps defineFarmConfig as an exact compatibility alias", () => {
     const config = {
       srcDir: "app",
