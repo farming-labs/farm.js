@@ -2256,6 +2256,32 @@ function getInvoiceSubscriptionId(invoice: Record<string, unknown>): string | nu
 }
 
 /**
+ * Whether a `customer.subscription.updated` event may move the owner's billing state. Stripe does
+ * not deliver events in order, and a late or retried delivery carries the subscription as it was
+ * when the event was created. An update for another subscription than the owner's is ignored, as
+ * its deletion and invoices are. With none on file (never subscribed, or the last one ended), the
+ * event may be an update sent before the deletion, so the subscription is adopted only while Stripe
+ * still reports it live; without the Stripe SDK to ask, the event is not trusted.
+ */
+async function isOwnerSubscriptionUpdate(
+  existing: StripeBillingSnapshot,
+  subscription: Record<string, unknown>,
+  stripeSdk: Stripe | null,
+): Promise<boolean> {
+  if (typeof subscription.id !== "string") {
+    return false;
+  }
+  if (existing.stripeSubscriptionId) {
+    return subscription.id === existing.stripeSubscriptionId;
+  }
+  if (!stripeSdk) {
+    return false;
+  }
+  const { status } = await stripeSdk.subscriptions.retrieve(subscription.id);
+  return status !== "canceled" && status !== "incomplete_expired";
+}
+
+/**
  * The snapshot features and limits are read from. A subscription that is canceled, unpaid, or
  * never completed its first payment grants the free plan, whatever plan it was for; `past_due`
  * keeps the plan while Stripe retries the payment.
@@ -3983,7 +4009,12 @@ export function stripe<TInput extends StripeIntegrationInput = {}>(
                 } else if (
                   event.type === "customer.subscription.updated" &&
                   "status" in event.data &&
-                  typeof event.data.status === "string"
+                  typeof event.data.status === "string" &&
+                  (await isOwnerSubscriptionUpdate(
+                    existing,
+                    event.data as Record<string, unknown>,
+                    stripeSdk,
+                  ))
                 ) {
                   const nextStatus = normalizeBillingStatus(event.data.status, existing.status);
                   const subscriptionProduct = resolveSubscriptionEventProduct(

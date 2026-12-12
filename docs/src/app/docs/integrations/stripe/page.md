@@ -214,6 +214,13 @@ The same `ctx` includes `ctx.args.db`, `ctx.data`, request params, the raw reque
   whose `priceId` or `lookupKey` the subscription now bills. Seat add-on and meter prices never
   count as the plan. A subscription that bills no configured product drops to the `free` plan with
   a warning, so give every subscription product a `priceId` or `lookupKey`.
+- Stripe does not deliver events in order, so an update only applies to the owner's current
+  subscription; one for another subscription of the same customer is ignored. When the owner has
+  none on file (never subscribed, or it ended), Farm.js retrieves the subscription from Stripe and
+  adopts it only while it is live, so an update delivered after `customer.subscription.deleted`
+  cannot restore the plan. That lookup needs the Stripe SDK (`STRIPE_SECRET_KEY` or a `Stripe`
+  `instance`); with a custom `instance`, such an update is ignored and checkout links the next
+  subscription.
 - Subscribe it to `customer.subscription.deleted`, `invoice.paid`, and `invoice.payment_failed` as
   well. When the subscription ends, the owner moves to the `free` plan with status `canceled`.
   Invoice events change the status only for the owner's current subscription, so a one-off invoice
