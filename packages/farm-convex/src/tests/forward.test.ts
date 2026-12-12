@@ -93,6 +93,23 @@ describe("forwardRequest", () => {
     expect(recorded?.headers["webhook-signature"]).toBe("v1,abc");
     expect(recorded?.body).toBe('{"type":"order.paid"}');
   });
+
+  it("sends the client address Farm.js resolved, not the browser's x-forwarded-for", async () => {
+    const signIn = () =>
+      new Request("https://app.example.com/api/auth/sign-in/email", {
+        method: "POST",
+        headers: { "x-forwarded-for": "198.51.100.23, 10.0.0.1" },
+        body: "{}",
+      });
+
+    // Farm.js sets socket.remoteAddress from the connection, or a trusted proxy's last hop.
+    const resolved = Object.assign(signIn(), { socket: { remoteAddress: "203.0.113.7" } });
+    await forwardRequest(resolved, convexSite.url);
+    expect(convexSite.requests.at(-1)?.headers["x-forwarded-for"]).toBe("203.0.113.7");
+
+    await forwardRequest(signIn(), convexSite.url);
+    expect(convexSite.requests.at(-1)?.headers).not.toHaveProperty("x-forwarded-for");
+  });
 });
 
 describe("createSiteTokenReader", () => {
