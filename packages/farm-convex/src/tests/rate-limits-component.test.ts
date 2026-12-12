@@ -51,11 +51,41 @@ describe("rate limit rows", () => {
     ]);
   });
 
-  it("does nothing for a row that is already gone", async () => {
-    const { context, scheduled } = createComponentContext();
+  it("keeps a long window until its original deadline across scheduled checks", async () => {
+    const { context, rows, scheduled } = createComponentContext();
+    const yearMs = 365 * 24 * 60 * 60 * 1000;
+    const windowMs = 11 * yearMs;
+    const counter = { count: 1, resetAt: start + windowMs };
+
     await expect(
-      runHandler(rateLimits.expire, context, { id: "rateLimits:404" }),
-    ).resolves.toBeNull();
+      runHandler(rateLimits.increment, context, { key: "203.0.113.7", windowMs }),
+    ).resolves.toEqual(counter);
+
+    for (const year of [5, 10]) {
+      const check = scheduled.shift()!;
+      expect(check.runAt).toBe(start + year * yearMs);
+      vi.setSystemTime(check.runAt);
+      await runHandler(rateLimits.expire, context, check.args);
+      expect(rows("rateLimits")).toMatchObject([counter]);
+    }
+
+    const expiry = scheduled.shift()!;
+    expect(expiry.runAt).toBe(counter.resetAt);
+    vi.setSystemTime(expiry.runAt);
+    await runHandler(rateLimits.expire, context, expiry.args);
+    expect(rows("rateLimits")).toEqual([]);
+    expect(scheduled).toEqual([]);
+  });
+
+  it("does nothing for a row that is already gone", async () => {
+    const { context, rows, scheduled } = createComponentContext();
+    const other = { key: "203.0.113.8", count: 1, resetAt: start + 60_000 };
+    const otherId = await context.db.insert("rateLimits", other);
+    const id = "rateLimits:404";
+
+    await context.db.delete(id);
+    await expect(runHandler(rateLimits.expire, context, { id })).resolves.toBeNull();
+    expect(rows("rateLimits")).toEqual([{ ...other, _id: otherId }]);
     expect(scheduled).toEqual([]);
   });
 });

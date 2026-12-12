@@ -68,10 +68,8 @@ export function createComponentContext() {
     },
     async delete(id: string) {
       const rows = table(id.split(":")[0]!);
-      rows.splice(
-        rows.findIndex((row) => row._id === id),
-        1,
-      );
+      const index = rows.findIndex((row) => row._id === id);
+      if (index !== -1) rows.splice(index, 1);
     },
   };
 
