@@ -134,6 +134,12 @@ describe("production static files and byte ranges", () => {
         expect(currentIfRange.status).toBe(206);
         await currentIfRange.arrayBuffer();
 
+        const currentIfMatch = await fetch(url, {
+          headers: { range: "bytes=0-1", "if-match": etag! },
+        });
+        expect(currentIfMatch.status).toBe(206);
+        expect(await readBytes(currentIfMatch)).toEqual(clip.subarray(0, 2));
+
         const head = await fetch(url, { method: "HEAD", headers: { range: "bytes=0-1" } });
         expect(head.status).toBe(200);
         expect(head.headers.get("accept-ranges")).toBe("bytes");
@@ -177,6 +183,35 @@ describe("production static files and byte ranges", () => {
           const sameDate = await fetch(target, { headers: { "if-modified-since": lastModified! } });
           expect(sameDate.status).toBe(304);
           await sameDate.arrayBuffer();
+
+          // A failed If-Match, or without it a failed If-Unmodified-Since, is 412 ahead of a 304
+          // or a range (13.2.2 steps 1-2), so a resumed download never mixes two versions.
+          const dayBefore = new Date(Date.parse(lastModified!) - 86_400_000).toUTCString();
+          for (const headers of [
+            { "if-match": '"stale"' },
+            { "if-match": '"stale"', range: "bytes=0-1" },
+            { "if-match": '"stale"', "if-none-match": current },
+            { "if-match": `W/${current.replace(/^W\//, "")}` },
+            { "if-unmodified-since": dayBefore },
+            { "if-unmodified-since": dayBefore, range: "bytes=0-1" },
+          ]) {
+            const failed = await fetch(target, { headers });
+            expect(failed.status, JSON.stringify(headers)).toBe(412);
+            await failed.arrayBuffer();
+          }
+          // If-Match takes the place of If-Unmodified-Since, and an invalid date is ignored.
+          for (const headers of [
+            { "if-match": current },
+            { "if-match": `"x", ${current}` },
+            { "if-match": "*" },
+            { "if-match": current, "if-unmodified-since": dayBefore },
+            { "if-unmodified-since": lastModified! },
+            { "if-unmodified-since": "not a date" },
+          ]) {
+            const passed = await fetch(target, { headers });
+            expect(passed.status, JSON.stringify(headers)).toBe(200);
+            await passed.arrayBuffer();
+          }
 
           for (const ifNoneMatch of [
             `"x", ${current}`,
