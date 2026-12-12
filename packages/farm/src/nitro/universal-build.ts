@@ -9303,6 +9303,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   _hasPrivateFarmRequestHeaders,
   _withFarmGuardedResponseCache,
   _farmPluginsKeepResponsesPrivate,
+  normalizeFarmUserPlugins,
   emitFarmEvent,
   getFarmDataCache,
   getFarmRedirectError,
@@ -9948,8 +9949,12 @@ const configuredPlugins = [
   }
   ${
     hasConfiguredRuntimePlugins
-      ? `...farmRuntimeConfigs.flatMap((runtimeConfig) =>
-    Array.isArray(runtimeConfig.plugins) ? runtimeConfig.plugins : [],
+      ? `// As in dev: false, null and undefined entries are skipped and nested arrays flattened. The
+  // build already warned about Vite plugins, which are skipped here too.
+  ...farmRuntimeConfigs.flatMap((runtimeConfig) =>
+    Array.isArray(runtimeConfig.plugins)
+      ? normalizeFarmUserPlugins(runtimeConfig.plugins, { warn() {} })
+      : [],
   ),`
       : ""
   }
