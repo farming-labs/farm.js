@@ -570,31 +570,24 @@ async function readNodeRequestBodyOnce(
 }
 
 /**
- * A Web body over a Node request that reads nothing until it is pulled, so a handler that
- * declines the request without reading its body leaves the stream to the next handler.
+ * A Web body over a Node request that reads nothing until it is pulled. It reads through
+ * readNodeRequestBody, so whatever reads it first (the handler, or the MCP observer that looks
+ * for tools/call messages before it) leaves the same bytes to the routes that run after a
+ * handler declines the request.
  */
 export function createFarmNodeRequestBodyStream(
-  request: AsyncIterable<unknown>,
+  request: Parameters<typeof readNodeRequestBody>[0],
+  limit: number,
 ): ReadableStream<Uint8Array> {
-  let iterator: AsyncIterator<unknown> | undefined;
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
-        iterator ??= request[Symbol.asyncIterator]();
-        const { value, done } = await iterator.next();
-        if (done) {
-          controller.close();
-          return;
-        }
-        controller.enqueue(
-          value instanceof Uint8Array ? value : new TextEncoder().encode(String(value)),
-        );
-      },
-      async cancel(reason) {
-        await iterator?.return?.(reason);
+        const bytes = await readNodeRequestBody(request, limit);
+        if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes));
+        controller.close();
       },
     },
-    // No eager pull: the request stays untouched until the handler reads it.
+    // No eager pull: the request stays untouched until something reads the body.
     { highWaterMark: 0 },
   );
 }
