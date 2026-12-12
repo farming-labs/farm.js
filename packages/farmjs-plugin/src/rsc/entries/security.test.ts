@@ -709,6 +709,7 @@ describe("RSC client link interceptor respects modified and non-primary clicks",
     return {
       href: `${origin}/page`,
       origin,
+      protocol: "https:",
       download: false,
       target: "",
       ownerDocument: { querySelector: () => null },
