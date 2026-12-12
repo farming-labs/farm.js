@@ -1,12 +1,50 @@
 import { describe, expect, it } from "vitest";
 import { applyFarmBasePath, stripFarmBasePath } from "../base-path";
 import { FarmApp } from "../app";
+import { resolveConfigRedirectDestination } from "../plugins/route-pattern";
+import { setFarmTrailingSlashPreference } from "../trailing-slash";
 
 describe("Farm base paths", () => {
   it("applies the base path only to app-relative hrefs", () => {
     expect(applyFarmBasePath("/reports", "/console")).toBe("/console/reports");
     expect(applyFarmBasePath("/console/reports", "/console")).toBe("/console/reports");
     expect(applyFarmBasePath("//cdn.example/reports", "/console")).toBe("//cdn.example/reports");
+  });
+
+  it("links the app root to the base path the server answers without a redirect", () => {
+    expect(applyFarmBasePath("/", "/console", false)).toBe("/console");
+    expect(applyFarmBasePath("/?a=1", "/console", false)).toBe("/console?a=1");
+    expect(applyFarmBasePath("/#top", "/console", false)).toBe("/console#top");
+    expect(applyFarmBasePath("/", "/console", true)).toBe("/console/");
+    expect(applyFarmBasePath("/?a=1", "/console", true)).toBe("/console/?a=1");
+    expect(applyFarmBasePath("/reports/", "/console", false)).toBe("/console/reports/");
+    expect(applyFarmBasePath("/", "/")).toBe("/");
+  });
+
+  it("follows the app trailing-slash preference for the root by default", () => {
+    try {
+      setFarmTrailingSlashPreference(false);
+      expect(applyFarmBasePath("/", "/console")).toBe("/console");
+      setFarmTrailingSlashPreference(true);
+      expect(applyFarmBasePath("/", "/console")).toBe("/console/");
+    } finally {
+      setFarmTrailingSlashPreference(false);
+    }
+  });
+
+  it("redirects a configured root destination to the base path the app answers", () => {
+    try {
+      setFarmTrailingSlashPreference(false);
+      expect(resolveConfigRedirectDestination("/", undefined, undefined, "/console")).toBe(
+        "/console",
+      );
+      setFarmTrailingSlashPreference(true);
+      expect(resolveConfigRedirectDestination("/", undefined, undefined, "/console")).toBe(
+        "/console/",
+      );
+    } finally {
+      setFarmTrailingSlashPreference(false);
+    }
   });
 
   it("canonicalizes app-relative hrefs before applying the base path", () => {

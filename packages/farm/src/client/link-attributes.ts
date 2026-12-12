@@ -331,12 +331,12 @@ export function resolveFarmLink(
   });
   // A locale home ("/" localized to "/fr") gets the slash the link asked for too.
   const localizedHref = withLinkTrailingSlash(
-    localizeActiveFarmHref(baseHref, locale),
+    localizeActiveFarmHref(baseHref, locale, linkTrailingSlash),
     linkTrailingSlash,
   );
   const resolvedHref = isExternalUrl(localizedHref)
     ? localizedHref
-    : applyFarmBasePath(localizedHref, basePath);
+    : applyFarmBasePath(localizedHref, basePath, linkTrailingSlash);
   // Rendered without an href, so neither a click nor "open in new tab" runs it.
   const script = isFarmScriptURL(resolvedHref);
   return {

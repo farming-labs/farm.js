@@ -91,6 +91,14 @@ describe("development basePath routing", () => {
     expect(trailingSlash.status).toBe(308);
     expect(trailingSlash.headers.get("location")).toBe("/app");
 
+    // The default not-found page links home; that link must be the URL the server answers.
+    const notFound = await fetch(`${origin}/app/missing`, { redirect: "manual" });
+    expect(notFound.status).toBe(404);
+    const homeHref = /<a[^>]*href="([^"]+)"/.exec(await notFound.text())?.[1];
+    expect(homeHref).toBe("/app");
+    const home = await fetch(`${origin}${homeHref}`, { redirect: "manual" });
+    expect(home.status).toBe(200);
+
     const pageData = await fetch(
       `${origin}/__farm/page-data?path=${encodeURIComponent("/app/about")}`,
       { headers: { Accept: "application/json", "X-Farm-SPA": "1" } },

@@ -145,7 +145,7 @@ export function listFarmMCPServerCards(
       version: server.version,
       description,
       ...(server.title ? { title: server.title } : {}),
-      websiteUrl: `${origin}${applyFarmBasePath("/", input.basePath).replace(/(.)\/$/, "$1")}`,
+      websiteUrl: `${origin}${applyFarmBasePath("/", input.basePath, false)}`,
       remotes: [
         {
           type: "streamable-http",

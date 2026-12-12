@@ -36,10 +36,18 @@ export function _hydrateFarmI18n(snapshot: FarmI18nClientSnapshot | undefined): 
   for (const listener of listeners) listener();
 }
 
-export function localizeActiveFarmHref(href: string, locale?: FarmI18nLocale): string {
+export function localizeActiveFarmHref(
+  href: string,
+  locale?: FarmI18nLocale,
+  trailingSlash?: boolean,
+): string {
   const snapshot = getFarmI18nClientState();
   if (!snapshot) return href;
-  return localizeFarmHref(href, locale || snapshot.locale, snapshot);
+  const config =
+    trailingSlash !== undefined && trailingSlash !== snapshot.trailingSlash
+      ? { ...snapshot, trailingSlash }
+      : snapshot;
+  return localizeFarmHref(href, locale || snapshot.locale, config);
 }
 
 export function isFarmLocaleChangeHref(href: string): boolean {

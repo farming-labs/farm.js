@@ -1609,7 +1609,7 @@ describe("custom not-found rendering", () => {
       await renderer.renderPage(createMockRequest("/console/missing"), response);
 
       expect(response.statusCode).toBe(404);
-      expect(response.body).toContain('href="/console/"');
+      expect(response.body).toContain('href="/console"');
     } finally {
       setFarmBasePath("/");
     }

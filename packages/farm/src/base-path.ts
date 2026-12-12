@@ -1,3 +1,5 @@
+import { getFarmTrailingSlashPreference } from "./trailing-slash";
+
 const FARM_BASE_PATH = Symbol.for("farm.basePath");
 
 function getFarmGlobalState(): Record<PropertyKey, unknown> {
@@ -14,7 +16,16 @@ export function getFarmBasePath(): string {
   return (getFarmGlobalState()[FARM_BASE_PATH] as string | undefined) ?? "";
 }
 
-export function applyFarmBasePath(href: string, basePath = getFarmBasePath()): string {
+/**
+ * Prefix an app-relative href with the base path. The app root renders as the base path itself
+ * (`/console`), or `/console/` with `trailingSlash`, so a link to it is the URL the server answers
+ * rather than the one it 308s.
+ */
+export function applyFarmBasePath(
+  href: string,
+  basePath = getFarmBasePath(),
+  trailingSlash = getFarmTrailingSlashPreference(),
+): string {
   const normalizedBasePath = normalizeFarmBasePath(basePath);
   if (!normalizedBasePath || !href.startsWith("/") || href.startsWith("//")) return href;
   const canonicalHref = canonicalizeAppRelativeHref(href);
@@ -25,6 +36,9 @@ export function applyFarmBasePath(href: string, basePath = getFarmBasePath()): s
     canonicalHref.startsWith(`${normalizedBasePath}#`)
   ) {
     return canonicalHref;
+  }
+  if (!trailingSlash && (canonicalHref === "/" || /^\/[?#]/.test(canonicalHref))) {
+    return `${normalizedBasePath}${canonicalHref.slice(1)}`;
   }
   return `${normalizedBasePath}${canonicalHref}`;
 }
