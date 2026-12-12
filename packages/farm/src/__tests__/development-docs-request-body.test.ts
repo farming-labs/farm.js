@@ -31,7 +31,7 @@ async function writeModule(root: string, relativePath: string, source: string): 
   await fs.writeFile(filePath, source);
 }
 
-async function startDocsAdapterApp(): Promise<string> {
+async function startDocsAdapterApp(config = ""): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-development-docs-body-"));
   temporaryRoots.add(root);
 
@@ -71,7 +71,7 @@ async function startDocsAdapterApp(): Promise<string> {
     contentDir: "docs",
     adapter: { id: "test-docs", protocol: 1, server: ${JSON.stringify(adapterServer)}, react: "react" },
   },
-  images: { provider: "none" },
+  images: { provider: "none" },${config}
 };`,
   );
   await writeModule(
@@ -157,5 +157,27 @@ describe("development docs request body", () => {
     } finally {
       unregister();
     }
+  }, 30_000);
+
+  it("leaves the routes' bodySizeLimit to the routes, as production does", async () => {
+    const origin = await startDocsAdapterApp('\n  server: { bodySizeLimit: "1kb" },');
+    const large = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping", pad: "x".repeat(4096) });
+
+    // Production gives the docs handler its own copy of the request, without the routes' limit.
+    const mcp = await fetch(`${origin}/api/docs/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: large,
+    });
+    expect(mcp.status).toBe(200);
+    expect((await mcp.json()).body).toBe(large);
+
+    // An app route the docs runtime declines still refuses a body over the limit.
+    const echo = await fetch(`${origin}/api/echo`, {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "x".repeat(4096),
+    });
+    expect(echo.status).toBe(413);
   }, 30_000);
 });
