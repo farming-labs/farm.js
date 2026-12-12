@@ -19,7 +19,11 @@ afterEach(async () => {
  * does, and returns what the plugin answers. The route reads the request's locale where
  * getLocale() reads it.
  */
-async function requestLocale(i18n: unknown, headers: Record<string, string>) {
+async function requestLocale(
+  i18n: unknown,
+  headers: Record<string, string>,
+  { viteConfig = {}, url = "/api/locale" }: { viteConfig?: object; url?: string } = {},
+) {
   const root = await mkdtemp(path.join(tmpdir(), "farm-api-i18n-"));
   tempDirs.add(root);
   await mkdir(path.join(root, "src/messages"), { recursive: true });
@@ -29,8 +33,11 @@ async function requestLocale(i18n: unknown, headers: Record<string, string>) {
   await mkdir(path.join(root, "src/api/locale"), { recursive: true });
   await writeFile(
     path.join(root, "src/api/locale/route.js"),
-    `export const GET = async () => {
+    `export const GET = async (request) => {
   const state = globalThis[Symbol.for("farm.i18n.requestStore")]?.getStore();
+  if (new URL(request.url).searchParams.has("snapshot")) {
+    return Response.json({ trailingSlash: state.snapshot.trailingSlash });
+  }
   return Response.json({ locale: state ? state.resolution.locale : null });
 };\n`,
   );
@@ -38,7 +45,7 @@ async function requestLocale(i18n: unknown, headers: Record<string, string>) {
   const plugin = farmApiPlugin({}) as any;
   let handler: ((req: any, res: any, next: () => void) => Promise<void>) | undefined;
   const server: any = {
-    config: { root, server: {}, i18n },
+    config: { root, server: {}, i18n, ...viteConfig },
     environments: {
       ssr: { runner: { import: (file: string) => import(pathToFileURL(file).href) } },
     },
@@ -77,11 +84,7 @@ async function requestLocale(i18n: unknown, headers: Record<string, string>) {
     once() {},
     emit() {},
   };
-  await handler!(
-    { url: "/api/locale", method: "GET", headers: { host: "localhost", ...headers } },
-    res,
-    () => {},
-  );
+  await handler!({ url, method: "GET", headers: { host: "localhost", ...headers } }, res, () => {});
   for (let waited = 0; waited < 200 && !res.writableEnded; waited += 5) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
@@ -104,5 +107,15 @@ describe("dev API routes with i18n", () => {
   it("leave an app without i18n outside any locale", async () => {
     const response = await requestLocale(undefined, { "accept-language": "fr" });
     expect(response.body).toEqual({ locale: null });
+  });
+
+  it("localize with the app's trailingSlash, as its pages do", async () => {
+    const i18n = { locales: ["en", "fr"], defaultLocale: "en" };
+    const response = await requestLocale(
+      i18n,
+      {},
+      { viteConfig: { basePath: "/console", trailingSlash: true }, url: "/api/locale?snapshot" },
+    );
+    expect(response.body).toEqual({ trailingSlash: true });
   });
 });

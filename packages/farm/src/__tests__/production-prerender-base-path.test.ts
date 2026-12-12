@@ -10,6 +10,7 @@ import {
   buildFarmVercelRoutes,
   createFarmVercelCanonicalSlashRoutes,
 } from "../nitro/vercel-assets";
+import { setFarmTrailingSlashPreference } from "../trailing-slash";
 import { startProductionServer } from "./production-server";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -204,6 +205,50 @@ describe("prerendering with trailingSlash: true", () => {
       });
     }, 180_000);
   }
+
+  it("links the docs an edge build compiles to the trailing-slash base path root", async () => {
+    // The build renders no page, so nothing published the app's trailingSlash the way a page
+    // render does before the docs compiler wrote its home links.
+    setFarmTrailingSlashPreference(false);
+    const root = await createFixture();
+    for (const [file, title] of [
+      ["src/app/docs/page.md", "Docs"],
+      ["src/app/docs/guide/page.md", "Guide"],
+    ]) {
+      await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+      await fs.writeFile(path.join(root, file), `---\ntitle: ${title}\n---\n\n# ${title}\n`);
+    }
+    const config = await resolveConfig(
+      {
+        root,
+        srcDir: "src",
+        basePath: "/console",
+        trailingSlash: true,
+        images: { provider: "none" },
+        telemetry: false,
+        docs: { adapter: false, entry: "/docs", contentDir: "src/app/docs" },
+        deploy: { target: "cloudflare", preset: "cloudflare-module" },
+      },
+      "production",
+    );
+    await build(config, { root, preset: "cloudflare-module" });
+
+    const serverDir = path.join(root, config.deploy.outputDir, "server");
+    const files = await fs.readdir(serverDir, { recursive: true });
+    const output = (
+      await Promise.all(
+        files
+          .filter((file) => /\.m?js$/.test(file))
+          .map((file) => fs.readFile(path.join(serverDir, file), "utf8")),
+      )
+    ).join("\n");
+    // The compiled page's home link, as the manifest stores it (quotes may be escaped).
+    const homeHrefs = [...output.matchAll(/fd-header-title\\*" href=\\*"([^"\\]+)/g)].map(
+      (match) => match[1],
+    );
+    expect(homeHrefs.length).toBeGreaterThan(0);
+    expect(new Set(homeHrefs)).toEqual(new Set(["/console/"]));
+  }, 180_000);
 
   it("writes Vercel's static file and headers for the trailing-slash URL", async () => {
     const root = await createFixture();

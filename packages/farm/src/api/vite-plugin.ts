@@ -96,7 +96,11 @@ function createDevI18n(server: ViteDevServer):
       run: typeof import("../i18n/server")._runWithFarmI18nRequest;
     }>
   | undefined {
-  const farmConfig = server.config as { i18n?: FarmI18nUserConfig | false; basePath?: string };
+  const farmConfig = server.config as {
+    i18n?: FarmI18nUserConfig | false;
+    basePath?: string;
+    trailingSlash?: boolean;
+  };
   if (!farmConfig.i18n) return undefined;
   return loadDevI18n(
     server,
@@ -104,6 +108,7 @@ function createDevI18n(server: ViteDevServer):
       root: server.config.root,
       mode: "development",
       basePath: farmConfig.basePath ?? "/",
+      trailingSlash: farmConfig.trailingSlash,
     }),
   );
 }
