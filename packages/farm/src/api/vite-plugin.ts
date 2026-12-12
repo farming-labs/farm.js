@@ -347,8 +347,26 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
     }
   };
 
+  // One file's refreshes run one after another, in event order. A delete that arrived while the
+  // file's add or edit was still loading its module used to find nothing to remove, and the load
+  // then served the deleted file until a restart.
+  const pendingFileRefreshes = new Map<string, Promise<void>>();
+  const refreshInOrder = (file: string, refresh: () => Promise<void>): Promise<void> => {
+    // The watcher reports native paths and handleHotUpdate POSIX ones, so key on the resolved path.
+    const key = nodePath.resolve(file);
+    const current = (pendingFileRefreshes.get(key) ?? Promise.resolve()).then(refresh, refresh);
+    pendingFileRefreshes.set(key, current);
+    const forget = () => {
+      if (pendingFileRefreshes.get(key) === current) pendingFileRefreshes.delete(key);
+    };
+    current.then(forget, forget);
+    return current;
+  };
+
   // Serves a route file's endpoints as the file now is: edited, created, or deleted.
-  const refreshFileRoute = async (server: ViteDevServer, file: string): Promise<void> => {
+  const refreshFileRoute = (server: ViteDevServer, file: string): Promise<void> =>
+    refreshInOrder(file, () => refreshFileRouteNow(server, file));
+  const refreshFileRouteNow = async (server: ViteDevServer, file: string): Promise<void> => {
     if (await recoverFailedDiscovery?.()) return;
 
     const previousState = snapshotRouteState();
@@ -385,7 +403,9 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
 
   // Serves the endpoints of a routes file (`src/routes.ts`, `src/farm.routes.ts`, ...) as the file
   // now is: edited, created, or deleted.
-  const refreshRoutesFile = async (server: ViteDevServer, file: string): Promise<void> => {
+  const refreshRoutesFile = (server: ViteDevServer, file: string): Promise<void> =>
+    refreshInOrder(file, () => refreshRoutesFileNow(server, file));
+  const refreshRoutesFileNow = async (server: ViteDevServer, file: string): Promise<void> => {
     if (await recoverFailedDiscovery?.()) return;
 
     const previousState = snapshotRouteState();

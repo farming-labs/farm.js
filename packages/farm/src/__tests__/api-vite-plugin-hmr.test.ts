@@ -53,6 +53,7 @@ async function createHMRHarness(options: { withRootPost?: boolean } = {}) {
   return {
     plugin,
     rootPostEndpoint,
+    rootRoutesFile,
     routeFile,
     server,
     ssrLoadModule,
@@ -140,5 +141,45 @@ describe("standalone API route HMR", () => {
     expect(route?.methods).toEqual(["POST"]);
     expect(route?.endpoints.POST).toBe(harness.rootPostEndpoint);
     expect(harness.server.__farmApi__.getHandler()).not.toBeNull();
+  });
+});
+
+describe("API route refreshes for one file", () => {
+  it.each([
+    ["a route file", "GET"],
+    ["a routes file", "POST"],
+  ])("stop serving %s deleted while its earlier refresh still loads", async (kind, method) => {
+    const harness = await createHMRHarness({ withRootPost: true });
+    const file = kind === "a route file" ? harness.routeFile : harness.rootRoutesFile;
+    expect(harness.server.__farmApi__.getRoutes().get("/api/users")?.methods).toContain(method);
+
+    // The first refresh (an add or an edit) waits on its module, as a slow import would.
+    let started!: () => void;
+    const loading = new Promise<void>((resolve) => (started = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const load = harness.ssrLoadModule.getMockImplementation()!;
+    harness.ssrLoadModule.mockImplementationOnce(async (filePath: string) => {
+      started();
+      await gate;
+      return load(filePath);
+    });
+    const update = () =>
+      harness.plugin.handleHotUpdate({ file, modules: [], server: harness.server });
+
+    const loaded = update();
+    await loading;
+    await unlink(file);
+    const deleted = update();
+    // Unordered, the delete finishes here, before the load, and finds nothing to remove. Ordered,
+    // it waits for the load, so it cannot signal; the bound only gives the unordered delete time
+    // to run, and an ordered refresh ends the same however long it is.
+    await Promise.race([deleted, new Promise((resolve) => setTimeout(resolve, 50))]);
+    release();
+    await Promise.all([loaded, deleted]);
+
+    expect(harness.server.__farmApi__.getRoutes().get("/api/users")?.methods ?? []).not.toContain(
+      method,
+    );
   });
 });
