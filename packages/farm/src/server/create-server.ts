@@ -175,7 +175,9 @@ function inlineEnvScope(scope: Record<string, unknown> | undefined) {
     Object.entries(scope || {}).map(([key, value]) => [
       key,
       typeof value === "function" ||
-      (value && typeof value === "object" && "parse" in value && typeof value.parse === "function")
+      (value &&
+        typeof value === "object" &&
+        (("parse" in value && typeof value.parse === "function") || "~standard" in value))
         ? (value as EnvParser)
         : () => value,
     ]),

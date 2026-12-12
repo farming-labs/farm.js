@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APIRouteManager } from "../api/route-manager";
 import { loadConfig, resolveConfig } from "../config";
+import { resolveEnv } from "../env";
 import {
   getFarmAppDirectories,
   getFarmLayerAliases,
@@ -68,6 +69,43 @@ describe("Farm layers", () => {
     expect(config.storage.mounts.replace).toBe(next);
     expect(config.storage.mounts.raw).toEqual(raw);
     expect(config.storage.mounts).toHaveProperty("keep.schema.models.legacy");
+  });
+
+  it("keeps an app's parse-only env override over a layer's Standard Schema", async () => {
+    const root = createProject();
+    createLayer(root, "base", {
+      config: `export default { env: { server: { PORT: {
+        limits: { min: 1024 },
+        parse(value) { return Number(value); },
+        "~standard": { version: 1, vendor: "layer", validate: (value) => ({ value: Number(value) }) },
+      } } } };`,
+    });
+    const { config } = await resolveFarmLayers(
+      {
+        extends: ["./layers/base"],
+        env: {
+          server: {
+            PORT: {
+              limits: { max: 8080 },
+              parse(this: { limits: { min: number; max: number } }, value: unknown) {
+                const port = Number(value);
+                if (port < this.limits.min || port > this.limits.max)
+                  throw new Error("out of range");
+                return port;
+              },
+            },
+          },
+        },
+      },
+      { root, mode: "development" },
+    );
+
+    expect(config.env.server.PORT.limits).toEqual({ min: 1024, max: 8080 });
+    expect(config.env.server.PORT).not.toHaveProperty("~standard");
+    expect(() => resolveEnv(config.env, { PORT: "80" })).toThrow(
+      'Invalid server env "PORT": out of range',
+    );
+    expect(resolveEnv(config.env, { PORT: "3000" }).server.PORT).toBe(3000);
   });
 
   it("lets the RSC check see the protections a layer adds", async () => {

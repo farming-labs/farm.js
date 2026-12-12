@@ -1,8 +1,13 @@
 // @vitest-environment node
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import { z } from "zod";
 import { farmPlugin } from "../vite";
 import {
+  type EnvParser,
+  type EnvStandardSchema,
+  type FarmEnvConfig,
+  type InferEnv,
   createBundledEnv,
   env,
   getEnv,
@@ -83,6 +88,129 @@ describe("env", () => {
     expect(() => resolveEnv(envConfig, { PORT: "nope" })).toThrow(
       'Invalid server env "PORT": expected integer',
     );
+  });
+
+  describe("Standard Schema parsers", () => {
+    function standardSchema<TOutput>(
+      validate: (value: unknown) => unknown,
+    ): EnvStandardSchema<TOutput> {
+      return {
+        "~standard": {
+          version: 1,
+          vendor: "test",
+          validate: validate as EnvStandardSchema<TOutput>["~standard"]["validate"],
+          types: { input: undefined as unknown, output: undefined as TOutput },
+        },
+      };
+    }
+
+    it("lists every invalid var across server and public in one error", () => {
+      const fail = (message: string) => () => {
+        throw new Error(message);
+      };
+      expect(() =>
+        resolveEnv(
+          {
+            server: { DATABASE_URL: fail("missing database url"), PORT: () => 3000 },
+            public: { PUBLIC_APP_URL: { parse: fail("expected url") } },
+          },
+          {},
+        ),
+      ).toThrow(
+        new Error(
+          "Invalid env:\n  - server DATABASE_URL: missing database url\n  - public PUBLIC_APP_URL: expected url",
+        ),
+      );
+    });
+
+    it("prints a Zod schema's issue messages instead of its JSON", () => {
+      const config = {
+        server: { DATABASE_URL: z.string().url(), PORT: z.coerce.number().int() },
+      };
+
+      expect(() => resolveEnv(config, { PORT: "80" })).toThrow(
+        new Error(
+          'Invalid server env "DATABASE_URL": Invalid input: expected string, received undefined',
+        ),
+      );
+      expect(() => resolveEnv(config, { DATABASE_URL: "nope", PORT: "x" })).toThrow(
+        new Error(
+          "Invalid env:\n  - server DATABASE_URL: Invalid URL\n  - server PORT: Invalid input: expected number, received NaN",
+        ),
+      );
+      const resolved = resolveEnv(config, { DATABASE_URL: "postgres://db", PORT: "80" });
+      expect(resolved.server).toEqual({ DATABASE_URL: "postgres://db", PORT: 80 });
+      expectTypeOf(resolved.server.PORT).toEqualTypeOf<number>();
+    });
+
+    it("resolves an object that only implements ~standard", () => {
+      const config = {
+        public: {
+          PUBLIC_REGION: standardSchema<string>((value) =>
+            typeof value === "string"
+              ? { value: value.toUpperCase() }
+              : { issues: [{ message: "required" }] },
+          ),
+        },
+      };
+
+      expect(resolveEnv(config, { PUBLIC_REGION: "iad1" }).public.PUBLIC_REGION).toBe("IAD1");
+      expect(() => resolveEnv(config, {})).toThrow(
+        new Error('Invalid public env "PUBLIC_REGION": required'),
+      );
+    });
+
+    it("throws the issues of a callable schema instead of storing its return value", () => {
+      const errors = { summary: "must be a number" };
+      // Like an ArkType type: callable, and it returns its errors rather than throwing.
+      const parser = Object.assign(() => errors, {
+        "~standard": {
+          version: 1 as const,
+          vendor: "test",
+          validate: () => ({ issues: [{ message: "must be a number", path: ["port"] }] }),
+        },
+      });
+
+      expect(() => resolveEnv({ server: { PORT: parser } }, { PORT: "x" })).toThrow(
+        new Error('Invalid server env "PORT": port: must be a number'),
+      );
+    });
+
+    it("rejects a schema that validates asynchronously", () => {
+      const parser = standardSchema<string>(async (value) => ({ value }));
+
+      expect(() => resolveEnv({ server: { TOKEN: parser } }, { TOKEN: "x" })).toThrow(
+        'Invalid server env "TOKEN": Env schemas must validate synchronously',
+      );
+    });
+
+    it("infers env types from Standard Schemas, Zod, and parsers", () => {
+      const config = {
+        server: {
+          REGION: standardSchema<string>((value) => ({ value })),
+          PORT: z.coerce.number(),
+          FLAG: (value: string | undefined) => value === "on",
+          NAME: { parse: (value: unknown) => String(value) },
+        },
+      };
+      type Env = InferEnv<typeof config>;
+
+      expectTypeOf<Env["server"]["REGION"]>().toEqualTypeOf<string>();
+      expectTypeOf<Env["server"]["PORT"]>().toEqualTypeOf<number>();
+      expectTypeOf<Env["server"]["FLAG"]>().toEqualTypeOf<boolean>();
+      expectTypeOf<Env["server"]["NAME"]>().toEqualTypeOf<string>();
+    });
+
+    it("keeps the default FarmEnvConfig parser shape for existing callers", () => {
+      const config: FarmEnvConfig = {
+        server: { PORT: { parse: (value: unknown) => Number(value) } },
+      };
+      const parser = config.server?.PORT;
+      expectTypeOf(parser).toEqualTypeOf<EnvParser<any> | undefined>();
+      if (!parser || typeof parser === "function") throw new Error("expected a parse() schema");
+
+      expect(parser.parse("3000")).toBe(3000);
+    });
   });
 
   it("only exposes public env to browser bundles", () => {

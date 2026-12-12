@@ -532,6 +532,30 @@ or JSON value, such as splitting a list or scaling a number, Farm.js cannot repe
 parsed value stays in the build output. Values declared under `env.public` are part of the client
 bundle, so never put a secret there.
 
+Each key takes a parser function, a schema with `parse()`, or any Standard Schema validator such as
+Zod, Valibot, or ArkType. Standard Schemas must validate synchronously, because env resolves while
+the config loads. When several values are invalid, `farm dev` and `farm build` list all of them in
+one error:
+
+```ts
+import { defineConfig } from "@farm.js/core";
+import { z } from "zod";
+
+export default defineConfig({
+  env: {
+    server: { DATABASE_URL: z.string().url(), PORT: z.coerce.number().int() },
+    public: { PUBLIC_APP_URL: z.string().url() },
+  },
+});
+```
+
+```txt
+Invalid env:
+  - server DATABASE_URL: Invalid input: expected string, received undefined
+  - server PORT: Invalid input: expected number, received NaN
+  - public PUBLIC_APP_URL: Invalid input: expected string, received undefined
+```
+
 On Cloudflare Pages and Workers, server code reads the worker's vars and secrets through `getEnv`,
 `serverEnv`, and `process.env`, at module scope too, and storage mounts on a binding driver such as
 `cloudflare-kv-binding` read their binding. The Wrangler config Farm.js generates

@@ -184,8 +184,12 @@ describe("development inline config", () => {
     const apiPath = vi.fn(({ env }) =>
       env.public.APP_LABEL === "public-value" ? "/service" : "/wrong",
     );
+    const validate = vi.fn(() => ({ value: "standard-value" }));
     config.env = {
-      public: { APP_LABEL: parse },
+      public: {
+        APP_LABEL: parse,
+        APP_MODE: { "~standard": { version: 1, vendor: "test", validate } },
+      },
       server: { INLINE_CONFIG_SECRET: { parse: parseSecret } },
     };
     config.api = { basePath: apiPath };
@@ -196,8 +200,11 @@ describe("development inline config", () => {
       status: 200,
       body: '{"ok":true}',
     });
-    expect(server.config.define?.__FARM_PUBLIC_ENV__).toBe('{"APP_LABEL":"public-value"}');
+    expect(server.config.define?.__FARM_PUBLIC_ENV__).toBe(
+      '{"APP_LABEL":"public-value","APP_MODE":"standard-value"}',
+    );
     expect(parse).toHaveBeenCalledTimes(1);
+    expect(validate).toHaveBeenCalledTimes(1);
     expect(parseSecret).toHaveBeenCalledExactlyOnceWith("server-only-value");
     expect(getResolvedEnv().server.INLINE_CONFIG_SECRET).toBe("server-only-value");
     expect(apiPath).toHaveBeenCalledTimes(1);

@@ -7,9 +7,15 @@
  * rejects bad options while the config loads instead of deep inside a hook.
  */
 
+import {
+  formatIssuePath,
+  isPromiseLike,
+  type StandardSchemaIssuePathSegment,
+} from "./standard-schema-issues";
+
 type MaybePromise<T> = T | Promise<T>;
 
-type FarmPluginOptionsIssuePathSegment = PropertyKey | { readonly key: PropertyKey };
+type FarmPluginOptionsIssuePathSegment = StandardSchemaIssuePathSegment;
 
 export interface FarmPluginOptionsIssue {
   readonly message: string;
@@ -59,24 +65,6 @@ export class FarmPluginOptionsError extends TypeError {
     this.name = "FarmPluginOptionsError";
     this.issues = issues;
   }
-}
-
-function formatIssuePath(path: FarmPluginOptionsIssue["path"]): string {
-  if (!path?.length) return "";
-  return path
-    .map((segment) => {
-      const key = typeof segment === "object" && segment !== null ? segment.key : segment;
-      return typeof key === "symbol" ? key.toString() : String(key);
-    })
-    .join(".");
-}
-
-function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
-  return (
-    (typeof value === "object" || typeof value === "function") &&
-    value !== null &&
-    typeof (value as PromiseLike<unknown>).then === "function"
-  );
 }
 
 /** True for a Standard Schema: an object exposing `~standard.validate`. */
