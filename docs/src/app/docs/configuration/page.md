@@ -321,40 +321,68 @@ mount, and shortcut together.
 
 ## Important options
 
-| Option        | Use it for                                                                             |
-| ------------- | -------------------------------------------------------------------------------------- |
-| extends       | Composing local or package Farm.js layers with project-first overrides.                |
-| srcDir        | Changing the app source folder from the default src.                                   |
-| renderer      | Selecting React (default) or an adapter such as Preact, Svelte, Vue, or Solid.         |
-| api           | Configuring the public root used by Farm.js's typed browser API client.                |
-| integrations  | Registering built-in or custom integrations.                                           |
-| auth          | Enabling Farm.js's built-in email/password auth, sessions, helpers, and hooks.         |
-| mcp           | Composing API routes and standalone tools in one authenticated MCP server.             |
-| agent         | Agent readiness: llms.txt and JSON-LD by default, crawler rules, and an API catalog.   |
-| theme         | Enabling light, dark, and system modes with client and server APIs.                    |
-| storage       | Configuring KV drivers/mounts and, in the current beta, an integration DB client.      |
-| migrations    | Running one-shot schema/provider commands with `farm migrate`.                         |
-| schema        | Allowing plugins to add columns (`allowExtend`) and foreign keys (`allowForeignKeys`). |
-| cron          | Mapping portable UTC schedules to ordinary GET API routes.                             |
-| i18n          | Configuring locale routes, detection, message catalogs, typing, and direction.         |
-| docs          | Serving the built-in docs runtime and docs API.                                        |
-| md            | Restricting or disabling automatic markdown mirrors like /pricing.md.                  |
-| mdx           | Rendering `page.md` and `page.mdx` app routes, plus MDX components.                    |
-| telemetry     | Controlling automatic production-site reporting to Farm.js's usage dashboard.          |
-| analytics     | Turning off request and MCP analytics for an app linked to a Farm.js Infra project.    |
-| deploy        | Selecting a target, preset, and output directory.                                      |
-| desktop       | The native desktop app `--desktop` builds ([Desktop Apps](/docs/desktop)).             |
-| mobile        | Preview: the mobile app config ([Mobile Apps](/docs/mobile)).                          |
-| deploymentId  | Detecting stale browser requests during rolling deployments.                           |
-| trailingSlash | Choosing the canonical URL shape for application page routes and links.                |
-| routeRules    | Applying rendering, cache, redirect, CORS, and header behavior to route patterns.      |
-| security      | Applying an app-wide CSP with an enforcing or report-only response header.             |
-| serverActions | Restricting trusted action origins and request body size.                              |
-| images        | Configuring responsive widths, remote allowlists, formats, and optimizer limits.       |
-| performance   | Budgeting image and font preload hints without changing the rendered resources.        |
-| experimental  | Auditing or enabling opt-in rendering experiments such as islands and PPR.             |
-| openapi       | Publishing API reference docs.                                                         |
-| vite          | Passing extra Vite options such as plugins, `define`, `resolve.alias`, and `css`.      |
+This table lists every top-level option accepted in `farm.config.ts`.
+
+| Option              | Use it for                                                                                                                                                                                            |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| agent               | Agent readiness: llms.txt and JSON-LD by default, crawler rules, and an API catalog.                                                                                                                  |
+| analytics           | Turning off request and MCP analytics for an app linked to a Farm.js Infra project.                                                                                                                   |
+| api                 | Configuring the public root used by Farm.js's typed browser API client.                                                                                                                               |
+| auth                | Enabling Farm.js's built-in email/password auth, sessions, helpers, and hooks.                                                                                                                        |
+| basePath            | Serving the app under a [URL prefix](#application-base-path) such as `/console`.                                                                                                                      |
+| cache               | Choosing the adapter, namespace, and entry limit for the [shared cache](/docs/cache-ppr#configure-a-shared-cache).                                                                                    |
+| compress            | Compressing eligible [production responses](/docs/plugins#built-in-plugins) by default (`true`). Set `false` to leave compression to the platform.                                                    |
+| context             | Creating [request-scoped dependencies](/docs/routing#route-context) for route guards and data hooks.                                                                                                  |
+| cron                | Mapping portable UTC schedules to ordinary GET API routes.                                                                                                                                            |
+| deploy              | Selecting a target, preset, and output directory.                                                                                                                                                     |
+| deploymentId        | Detecting stale browser requests during rolling deployments.                                                                                                                                          |
+| desktop             | The native desktop app `--desktop` builds ([Desktop Apps](/docs/desktop)).                                                                                                                            |
+| devIndicators       | Showing or positioning the [build activity indicator](/docs/devtools#configure-the-build-activity-indicator) during development.                                                                      |
+| devtools            | Enabling the [development dashboard](/docs/devtools#configure-devtools) and configuring its keyboard shortcut.                                                                                        |
+| distDir             | Choosing where Farm.js writes build artifacts (default `.farm`).                                                                                                                                      |
+| docs                | Serving the built-in docs runtime and docs API.                                                                                                                                                       |
+| env                 | Declaring schemas for [server and public environment variables](/docs/deployment#environment-variables).                                                                                              |
+| experimental        | Auditing or enabling opt-in rendering experiments such as isolated client hydration and PPR.                                                                                                          |
+| extends             | Composing local or package Farm.js layers with project-first overrides.                                                                                                                               |
+| generateBuildId     | Supplying a function that returns the [production deployment ID](#deployment-identity) when no ID is configured or provided by the platform.                                                          |
+| headers             | Adding [response headers](#route-rules) for matching request paths.                                                                                                                                   |
+| i18n                | Configuring locale routes, detection, message catalogs, typing, and direction.                                                                                                                        |
+| images              | Configuring responsive widths, remote allowlists, formats, and optimizer limits.                                                                                                                      |
+| integrations        | Registering built-in or custom integrations.                                                                                                                                                          |
+| mcp                 | Composing API routes and standalone tools in one authenticated MCP server.                                                                                                                            |
+| md                  | Restricting or disabling automatic markdown mirrors like /pricing.md.                                                                                                                                 |
+| mdx                 | Rendering `page.md` and `page.mdx` app routes, plus MDX components.                                                                                                                                   |
+| middleware          | Registering [request handlers and path matchers](/docs/middleware#config-middleware).                                                                                                                 |
+| migrations          | Running one-shot schema/provider commands with `farm migrate`.                                                                                                                                        |
+| mobile              | Preview: the mobile app config ([Mobile Apps](/docs/mobile)).                                                                                                                                         |
+| notFound            | Setting `notFound.component` to the project-relative path of the [404 page](/docs/routing#redirect-and-notfound) for unmatched URLs.                                                                  |
+| observability       | Tracing requests, logging [framework events](/docs/observability), and subscribing to them with `onEvent`.                                                                                            |
+| openapi             | Publishing API reference docs.                                                                                                                                                                        |
+| outDir              | Choosing where the server renderer looks for prerendered pages and their manifest (default `dist`).                                                                                                   |
+| performance         | Budgeting image and font preload hints without changing the rendered resources.                                                                                                                       |
+| plugins             | Registering [Farm.js plugins](/docs/plugins#register-a-plugin) that hook into the framework lifecycle.                                                                                                |
+| preset              | Selecting a Nitro preset. This is shorthand for [`deploy.preset`](#deployment-config), which takes precedence when both are set.                                                                      |
+| publicDir           | Choosing the directory of static assets served as-is (default `public`).                                                                                                                              |
+| publicRuntimeConfig | Passing serializable values to the browser through the `public` field of [client setup](/docs/project-structure#html-first-client-lifecycle).                                                         |
+| redirects           | Sending an HTTP redirect for a [matching path](#route-rules).                                                                                                                                         |
+| renderer            | Selecting React (default) or an adapter such as Preact, Svelte, Vue, or Solid.                                                                                                                        |
+| rewrites            | Serving a [different destination](#route-rules) for an unmatched path while keeping the requested URL.                                                                                                |
+| root                | Resolving app paths from a project directory. Defaults to the current working directory.                                                                                                              |
+| routeRules          | Applying rendering, cache, redirect, CORS, and header behavior to [route patterns](#route-rules).                                                                                                     |
+| schema              | Allowing plugins to add columns (`allowExtend`) and foreign keys (`allowForeignKeys`).                                                                                                                |
+| security            | Applying an app-wide CSP with an enforcing or report-only response header.                                                                                                                            |
+| server              | Configuring [HTTP request limits, timeouts, trusted proxies, and health checks](#server-http-policy).                                                                                                 |
+| serverActions       | Restricting trusted action origins and request body size.                                                                                                                                             |
+| serverComponents    | Selecting `true` for [islands](/docs/server-rendering/islands) or `{ mode: "rsc" }` for [React Server Components with Flight](/docs/server-rendering#react-server-components).                        |
+| serverRuntimeConfig | Storing server-only application values, available through `app.getConfig().serverRuntimeConfig`.                                                                                                      |
+| srcDir              | Changing the app source folder from the default src.                                                                                                                                                  |
+| storage             | Configuring KV drivers/mounts and, in the current beta, an integration DB client.                                                                                                                     |
+| suppressLintOnLink  | Setting `true` during migration to temporarily allow any string in a [`Link` href](/docs/routing#typed-navigation).                                                                                   |
+| telemetry           | Controlling automatic production-site reporting to Farm.js's usage dashboard.                                                                                                                         |
+| theme               | Enabling light, dark, and system modes with client and server APIs.                                                                                                                                   |
+| trailingSlash       | Choosing the canonical URL shape for application page routes and links.                                                                                                                               |
+| vite                | Passing extra Vite options such as plugins, `define`, `resolve.alias`, and `css`.                                                                                                                     |
+| workflows           | Configuring [workflow module discovery and HTTP triggers](/docs/cron#cron-jobs-and-post-response-work). For durable steps and retries, see [Durable Workflows](/docs/integrations/durable-workflows). |
 
 ## Vite config
 
