@@ -2,7 +2,7 @@
 
 [Convex](https://convex.dev) integration for Farm.js. It wraps the app in a Convex provider, gives
 server-rendered pages a per-request Convex client, starts `convex dev` with `farm dev`, forwards
-Better Auth running in Convex through your own domain, and backs Farm's rate-limit and KV storage
+Better Auth running in Convex through your own domain, and backs Farm.js's rate-limit and KV storage
 slots with Convex.
 
 This package is stable as of 0.2.0 and is versioned independently from `@farm.js/core`. See
@@ -43,14 +43,14 @@ export default async function HomePage() {
 }
 ```
 
-Pages that preload Convex data are kept out of Farm's shared page cache.
+Pages that preload Convex data are kept out of Farm.js's shared page cache.
 
 ## Auth, billing and other services in Convex
 
 `convex()` reads `convex/convex.config.ts` and wires the components it knows: Better Auth
 (`/api/auth/*` on your domain and the visitor's token), Polar, Stripe, Autumn, Resend and WorkOS
 AuthKit. `@farm.js/convex` knows them as data and depends on none of them. List a component with
-`component()` to change what Farm does for it:
+`component()` to change what Farm.js does for it:
 
 ```ts
 import { component, convex } from "@farm.js/convex";

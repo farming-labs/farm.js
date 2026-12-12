@@ -108,7 +108,7 @@ export function findHomeConflicts(
 }
 
 export function describeHomeConflict(conflict: ConvexHomeConflict): string {
-  return `${conflict.service} is set up in Convex (${conflict.component}) and in Farm (${conflict.integration}). Remove one, or set convex({ home: { ${conflict.service}: "convex" } }) or "farm" to say which side owns it.`;
+  return `${conflict.service} is set up in Convex (${conflict.component}) and in Farm.js (${conflict.integration}). Remove one, or set convex({ home: { ${conflict.service}: "convex" } }) or "farm" to say which side owns it.`;
 }
 
 export function checkServiceHomes(

@@ -32,7 +32,7 @@ function withoutUndefined(extension: ConvexExtension): ConvexExtension {
 }
 
 /**
- * Any Convex component, wired into Farm by convex({ use }). Well-known components, such as
+ * Any Convex component, wired into Farm.js by convex({ use }). Well-known components, such as
  * "@convex-dev/better-auth" or "@convex-dev/stripe", come with their routes and defaults.
  */
 export function component(
