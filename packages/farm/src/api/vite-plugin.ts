@@ -383,16 +383,85 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
     }
   };
 
+  // Serves the endpoints of a routes file (`src/routes.ts`, `src/farm.routes.ts`, ...) as the file
+  // now is: edited, created, or deleted.
+  const refreshRoutesFile = async (server: ViteDevServer, file: string): Promise<void> => {
+    if (await recoverFailedDiscovery?.()) return;
+
+    const previousState = snapshotRouteState();
+
+    try {
+      const fs = await import("fs");
+      if (!fs.existsSync(file)) {
+        removeEndpointsFromFile(file);
+        await createRouter();
+        log(`Root routes file removed: ${nodePath.basename(file)}`);
+        return;
+      }
+      const routesModule = await loadFarmDevModule(server, file);
+      removeEndpointsFromFile(file);
+
+      for (const exportValue of Object.values(routesModule)) {
+        const endpoint = exportValue as any;
+
+        if (endpoint && endpoint.__path) {
+          const routePath = endpoint.__path;
+          const method = String(endpoint.__method || "GET").toUpperCase();
+
+          addEndpoint(routePath, file, method, endpoint);
+          log(`Root route reloaded: ${method} ${routePath}`);
+        }
+      }
+
+      const { getProgrammaticRouteManifest } = await import("../routes");
+      const manifest = getProgrammaticRouteManifest(routesModule);
+      if (manifest) {
+        for (const definition of manifest.routes) {
+          if (definition.kind !== "api") continue;
+
+          for (const [method, endpoint] of Object.entries(definition.methods)) {
+            if (endpoint) {
+              addEndpoint(definition.path, file, method, endpoint);
+              log(`Programmatic route reloaded: ${method} ${definition.path}`);
+            }
+          }
+        }
+      }
+
+      await createRouter();
+      log(`API router recreated`);
+    } catch (e: any) {
+      restoreRouteState(previousState);
+      if (e instanceof APIRouteConflictError || e instanceof AmbiguousRouteError) throw e;
+      log(`Root routes.ts HMR failed: ${e.message}`);
+    }
+  };
+
   return {
     name: "@farm.js/core:api",
     enforce: "pre",
 
     configureServer(server: ViteDevServer) {
-      // Vite calls `handleHotUpdate` for an edit only, so a route file created or deleted while
-      // the server runs reaches the router through the watcher.
+      // Vite calls `handleHotUpdate` for an edit only, so a route or routes file created or deleted
+      // while the server runs reaches the router through the watcher.
       const apiDir = nodePath.join(server.config.root, apiDirFromRoot);
+      const srcRoot = nodePath.join(server.config.root, srcDir);
       for (const event of ["add", "unlink"] as const) {
         server.watcher?.on?.(event, (file: string) => {
+          if (
+            nodePath.relative(srcRoot, nodePath.dirname(file)) === "" &&
+            isProgrammaticRoutesFileName(file)
+          ) {
+            void Promise.resolve(discoveryPromise)
+              .then(() => refreshRoutesFile(server, file))
+              .catch((error: unknown) => {
+                console.error(
+                  `[FARM] Could not reload the routes file ${nodePath.basename(file)}:`,
+                  error,
+                );
+              });
+            return;
+          }
           const relative = nodePath.relative(apiDir, file);
           if (relative.startsWith("..") || nodePath.isAbsolute(relative)) return;
           if (
@@ -802,49 +871,7 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
           server.moduleGraph.invalidateModule(mod);
         }
 
-        if (await recoverFailedDiscovery?.()) return [];
-
-        const previousState = snapshotRouteState();
-
-        try {
-          const routesModule = await loadFarmDevModule(server, file);
-          removeEndpointsFromFile(file);
-
-          for (const [exportName, exportValue] of Object.entries(routesModule)) {
-            const endpoint = exportValue as any;
-
-            if (endpoint && endpoint.__path) {
-              const routePath = endpoint.__path;
-              const method = String(endpoint.__method || "GET").toUpperCase();
-
-              addEndpoint(routePath, file, method, endpoint);
-              log(`Root route reloaded: ${method} ${routePath}`);
-            }
-          }
-
-          const { getProgrammaticRouteManifest } = await import("../routes");
-          const manifest = getProgrammaticRouteManifest(routesModule);
-          if (manifest) {
-            for (const definition of manifest.routes) {
-              if (definition.kind !== "api") continue;
-
-              for (const [method, endpoint] of Object.entries(definition.methods)) {
-                if (endpoint) {
-                  addEndpoint(definition.path, file, method, endpoint);
-                  log(`Programmatic route reloaded: ${method} ${definition.path}`);
-                }
-              }
-            }
-          }
-
-          await createRouter();
-          log(`API router recreated`);
-        } catch (e: any) {
-          restoreRouteState(previousState);
-          if (e instanceof APIRouteConflictError || e instanceof AmbiguousRouteError) throw e;
-          log(`Root routes.ts HMR failed: ${e.message}`);
-        }
-
+        await refreshRoutesFile(server, file);
         return [];
       }
 

@@ -37,6 +37,7 @@ describe("Windows HMR paths", () => {
   });
 
   it("recognizes root route files through the standalone API plugin", async () => {
+    existsSync.mockReturnValueOnce(true);
     const ssrLoadModule = vi.fn(async () => ({
       health: {
         __path: "/api/health",
