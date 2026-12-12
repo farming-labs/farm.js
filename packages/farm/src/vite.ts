@@ -4125,11 +4125,14 @@ export function farmPlugin(
             });
             // The docs handler gets the body (MCP, feedback, AI) as in production. It is read
             // lazily, so a path the docs runtime declines keeps its body for the app's routes.
+            // As in production, where the docs handler reads its own copy of the request, the
+            // routes' bodySizeLimit is not the docs runtime's: the app's routes still apply it
+            // when they read the kept bytes.
             const docsBodyInit: RequestInit & { duplex?: "half" } =
               requestMethod === "GET" || requestMethod === "HEAD"
                 ? {}
                 : {
-                    body: createFarmNodeRequestBodyStream(req, currentServerConfig.bodySizeLimit),
+                    body: createFarmNodeRequestBodyStream(req, Number.POSITIVE_INFINITY),
                     duplex: "half",
                   };
             const docsHandlerRequest = new Request(docsRequest, docsBodyInit);
