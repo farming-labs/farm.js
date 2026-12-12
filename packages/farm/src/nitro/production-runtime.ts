@@ -156,6 +156,7 @@ export {
   withoutFarmDeploymentCookie,
 } from "../deployment";
 export { _farmPluginsKeepResponsesPrivate } from "../plugin-runtime-endpoint";
+export { normalizeFarmUserPlugins } from "../plugin-config";
 export { _runWithMiddlewareContext, _runWithMiddlewareData } from "../middleware/server";
 export {
   getFarmRedirectError,
