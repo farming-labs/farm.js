@@ -17,13 +17,18 @@ export interface DevStyleModule {
   file?: string | null;
 }
 
+/** The app's global stylesheet, `<srcDir>/app/globals.css`, which every page gets, imported or not. */
+export function getFarmAppGlobalStylesheetFile(root: string, srcDir = "src"): string {
+  return path.resolve(root, srcDir, "app", "globals.css");
+}
+
 /**
  * The URL of the app's `<srcDir>/app/globals.css`, or undefined when the app has
  * none. Dev links it only when it exists, as the production build imports it
  * only when it exists; an app without one gets no link rather than a 500.
  */
 export function resolveDevGlobalStylesheetHref(root: string, srcDir = "src"): string | undefined {
-  const file = path.join(root, srcDir, "app", "globals.css");
+  const file = getFarmAppGlobalStylesheetFile(root, srcDir);
   if (!fs.existsSync(file)) return undefined;
   return `/${path.relative(root, file).split(path.sep).join("/")}`;
 }

@@ -27,15 +27,20 @@ my-app/
 
 ## Common folders
 
-| Path           | Purpose                                                                      |
-| -------------- | ---------------------------------------------------------------------------- |
-| src/app        | Pages, nested layouts, API routes, route boundaries, middleware.             |
-| src/client.ts  | Optional typed browser lifecycle for HTML-first application enhancements.    |
-| src/lib        | Shared server and client utilities.                                          |
-| src/components | Reusable UI and client components.                                           |
-| layers         | Optional local Farm.js layers consumed through `extends`.                    |
-| src/farm.d.ts  | Generated project types for routes, env, and i18n.                           |
-| farm.config.ts | Framework config, integrations, docs, KV storage, databases, and deployment. |
+| Path                | Purpose                                                                      |
+| ------------------- | ---------------------------------------------------------------------------- |
+| src/app             | Pages, nested layouts, API routes, route boundaries, middleware.             |
+| src/client.ts       | Optional typed browser lifecycle for HTML-first application enhancements.    |
+| src/app/globals.css | Optional app-wide stylesheet.                                                |
+| src/lib             | Shared server and client utilities.                                          |
+| src/components      | Reusable UI and client components.                                           |
+| layers              | Optional local Farm.js layers consumed through `extends`.                    |
+| src/farm.d.ts       | Generated project types for routes, env, and i18n.                           |
+| farm.config.ts      | Framework config, integrations, docs, KV storage, databases, and deployment. |
+
+Every page gets `src/app/globals.css`, whether a layout imports it or not. `farm dev` reloads open
+pages when you add or delete it. With `serverComponents: { mode: "rsc" }`, it restarts the dev
+server instead, since the RSC entries link the file only if it exists as the server starts.
 
 ## Optional files stay optional
 
