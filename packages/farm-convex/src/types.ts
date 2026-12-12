@@ -187,6 +187,8 @@ export interface ConvexPluginInput {
   homes: ConvexHomes;
   functionsDirectory: string;
   extensions: readonly ConvexExtension[];
+  /** convex() detects components from convex.config.ts, so a build bakes in what it found. */
+  detect?: boolean;
   /** No deployment yet: farm dev runs convex dev to create one. */
   waitingForDeployment?: boolean;
 }

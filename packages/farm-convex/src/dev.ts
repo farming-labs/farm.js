@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { styleText } from "node:util";
 import { definePlugin } from "@farm.js/core/plugin";
 
+import { BUILT_COMPONENTS_DEFINE, findInstalledComponents } from "./detect.js";
 import { checkServiceHomes } from "./homes.js";
 
 import type { ConvexDevOptions, ConvexDevState, ConvexFarmConfigView } from "./types.js";
@@ -168,6 +169,22 @@ interface ConvexDevServerView {
   __farmNextConfig?: { plugins?: ReadonlyArray<{ name?: string }> };
 }
 
+type ViteConfig = Record<string, unknown> & { define?: Record<string, unknown> };
+type FarmConfigWithVite = { vite?: ViteConfig | ((config: ViteConfig) => ViteConfig) };
+
+function withViteDefine<T extends object>(config: T, key: string, value: string): T {
+  const { vite } = config as FarmConfigWithVite;
+  const define = (options: ViteConfig = {}): ViteConfig => ({
+    ...options,
+    define: { ...options.define, [key]: value },
+  });
+  return {
+    ...config,
+    vite:
+      typeof vite === "function" ? (options: ViteConfig) => define(vite(options)) : define(vite),
+  };
+}
+
 export function createConvexPlugin(input: ConvexPluginInput) {
   let root = process.cwd();
   let devServer: ConvexDevServerView | undefined;
@@ -179,11 +196,15 @@ export function createConvexPlugin(input: ConvexPluginInput) {
   };
   return definePlugin<ConvexDevState>({
     name: CONVEX_PLUGIN_NAME,
-    configure(config) {
+    configure(config, { isProd }) {
       const view = config as ConvexFarmConfigView;
       root = path.resolve(view.root ?? root);
       if (input.waitingForDeployment) return;
       checkServiceHomes({ ...view, root }, input.functionsDirectory, input.homes, input.extensions);
+      if (!isProd || !input.detect) return;
+      // The built server evaluates convex() again, where convex.config.ts may not exist.
+      const components = findInstalledComponents(root, input.functionsDirectory);
+      return withViteDefine(config, BUILT_COMPONENTS_DEFINE, JSON.stringify(components));
     },
     setup: () => ({}),
     dev: {
