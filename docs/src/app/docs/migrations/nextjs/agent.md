@@ -709,7 +709,7 @@ Docs: [/docs/environment-functions](/docs/environment-functions), [/docs/deploym
 
 | Next.js                                    | Farm.js                                                                                             | Status      |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------- | ----------- |
-| `.env`, `.env.local`, `.env.[mode]`        | Same files, loaded into `process.env` for `farm dev` and `farm build`                               | `same`      |
+| `.env`, `.env.local`, `.env.[mode]`        | Loaded into `process.env` by `farm dev`, `farm build`, and `farm start`                             | `different` |
 | `process.env.SECRET` in server code        | Same                                                                                                | `same`      |
 | `process.env.NEXT_PUBLIC_*` in client code | `env.public` schema in `farm.config.ts` plus `getPublicEnv` or `publicEnv` from `@farm.js/core/env` | `different` |
 | `next.config` `env`                        | `env.server` / `env.public`                                                                         | `different` |
@@ -736,7 +736,7 @@ import { getPublicEnv } from "@farm.js/core/env";
 const apiUrl = getPublicEnv("NEXT_PUBLIC_API_URL");
 ```
 
-Server code can use `getEnv("DATABASE_URL")` from the same entry. Production servers read the host's environment at runtime; do not rely on `.env` files there.
+Server code can use `getEnv("DATABASE_URL")` from the same entry. If you relied on `next start` to load `.env.production`, use `pnpm exec farm start` for a local Node build. The starter's `pnpm start` runs the built server directly with Node and reads only the host environment.
 
 ### next.config
 

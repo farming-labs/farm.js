@@ -1368,6 +1368,7 @@ test("uses the invoking package manager throughout generated guidance", async ()
       dev: "npm run dev",
       migrate: "npm run auth:migrate",
       start: "npm run start",
+      farmStart: "npm exec -- farm start",
       check: "npm run type-check && npm run build",
     },
     {
@@ -1376,6 +1377,7 @@ test("uses the invoking package manager throughout generated guidance", async ()
       dev: "pnpm dev",
       migrate: "pnpm auth:migrate",
       start: "pnpm start",
+      farmStart: "pnpm exec farm start",
       check: "pnpm type-check && pnpm build",
     },
     {
@@ -1384,6 +1386,7 @@ test("uses the invoking package manager throughout generated guidance", async ()
       dev: "yarn dev",
       migrate: "yarn auth:migrate",
       start: "yarn start",
+      farmStart: "yarn run farm start",
       check: "yarn type-check && yarn build",
     },
     {
@@ -1392,6 +1395,7 @@ test("uses the invoking package manager throughout generated guidance", async ()
       dev: "bun run dev",
       migrate: "bun run auth:migrate",
       start: "bun run start",
+      farmStart: "bun run farm start",
       check: "bun run type-check && bun run build",
     },
   ];
@@ -1427,11 +1431,14 @@ test("uses the invoking package manager throughout generated guidance", async ()
       assert.match(readme, new RegExp(escapeRegExp(packageManager.dev)));
       assert.match(readme, new RegExp(escapeRegExp(packageManager.migrate)));
       assert.match(readme, new RegExp(escapeRegExp(packageManager.start)));
+      assert.match(readme, new RegExp(escapeRegExp(packageJson.scripts.start)));
+      assert.ok(readme.includes(`\`${packageManager.farmStart}\``), packageManager.farmStart);
       assert.match(farmConfig, new RegExp(escapeRegExp(packageManager.migrate)));
       assert.equal(packageJson.scripts.check, packageManager.check);
       assert.match(output, new RegExp(escapeRegExp(packageManager.dev)));
       if (packageManager.name !== "pnpm") {
         assert.doesNotMatch(homePage, /<code>pnpm dev<\/code>/);
+        assert.doesNotMatch(readme, /\bpnpm exec farm start\b/);
       }
     }
 

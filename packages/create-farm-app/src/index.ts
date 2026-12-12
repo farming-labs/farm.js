@@ -897,8 +897,16 @@ function getRunCommand(packageManager: PackageManagerName, script: string) {
   return `${packageManager} ${script}`;
 }
 
+const localFarmCommand: Record<PackageManagerName, string> = {
+  npm: "npm exec -- farm",
+  pnpm: "pnpm exec farm",
+  yarn: "yarn run farm",
+  bun: "bun run farm",
+};
+
 function rewritePackageManagerCommands(content: string, packageManager: PackageManagerName) {
   let output = content.replace(/\bpnpm install\b/g, `${packageManager} install`);
+  output = output.replace(/\bpnpm exec farm\b/g, localFarmCommand[packageManager]);
   output = output.replace(
     /\bpnpm run (dev|auth:migrate|type-check|build|check|deploy|experiment|start)\b/g,
     (match, script: string) =>
