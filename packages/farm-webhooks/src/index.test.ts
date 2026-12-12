@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { Webhook } from "standardwebhooks";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
   github,
@@ -140,6 +140,38 @@ describe("verifyWebhook with Standard Webhooks", () => {
     expect((await refusal(verifyWebhook(request(headers), { secret: "whsec_" }))).code).toBe(
       "INVALID_SECRET",
     );
+  });
+
+  it("hashes the body once per secret, however many signatures the header lists", async () => {
+    // Anyone can send a current timestamp and a header full of `v1,` entries; each must cost a
+    // compare, not another HMAC over the whole body.
+    const headers = referenceHeaders(secret);
+    const junk = Array.from({ length: 200 }, () => "v1,AAAA").join(" ");
+    const sign = vi.spyOn(crypto.subtle, "sign");
+    const verify = vi.spyOn(crypto.subtle, "verify");
+    try {
+      await verifyWebhook(
+        request({ ...headers, "webhook-signature": `${junk} ${headers["webhook-signature"]}` }),
+        { secret },
+      );
+      expect(sign).toHaveBeenCalledTimes(1);
+
+      sign.mockClear();
+      const error = await refusal(
+        verifyWebhook(request({ ...headers, "webhook-signature": junk }), {
+          secret: [
+            secret,
+            `whsec_${Buffer.from("a second key, as during rotation").toString("base64")}`,
+          ],
+        }),
+      );
+      expect(error.code).toBe("INVALID_SIGNATURE");
+      expect(sign).toHaveBeenCalledTimes(2);
+      expect(verify).not.toHaveBeenCalled();
+    } finally {
+      sign.mockRestore();
+      verify.mockRestore();
+    }
   });
 
   it("accepts either secret during a rotation", async () => {
