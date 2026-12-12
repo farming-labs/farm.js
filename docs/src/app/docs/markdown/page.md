@@ -448,7 +448,9 @@ export default defineConfig({
 });
 ```
 
-`md: false` turns mirrors off. `page.md` sources are not part of the RSC pipeline yet.
+`md: false` turns mirrors off. `page.md` and `page.mdx` pages are not part of the RSC pipeline
+(`serverComponents: { mode: "rsc" }`) yet: their URLs answer 404, and `farm dev`, `farm build` and
+`farm doctor` name each one. Islands mode serves them.
 
 RSC apps also serve `/llms.txt` by default, listing their static pages with links to these mirrors.
 It is answered after middleware, like a page, and lists the same pages as in other Farm.js apps. Under

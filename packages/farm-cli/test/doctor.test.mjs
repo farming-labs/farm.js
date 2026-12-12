@@ -525,6 +525,33 @@ test("reports whether serverComponents runs React Server Components", async () =
       "pass",
     );
 
+    // Named slots and Markdown pages, which the RSC pipeline leaves out, get a warning.
+    const unservedFiles = {
+      "src/app/shop/layout.tsx": "export default function L({ children }) { return children; }\n",
+      "src/app/shop/page.tsx": "export default function Shop() { return null; }\n",
+      "src/app/shop/@aside/page.tsx": "export default function Aside() { return null; }\n",
+      "src/app/notes/page.md": "# Notes\n",
+    };
+    for (const [file, contents] of Object.entries(unservedFiles)) {
+      await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+      await writeFile(path.join(root, file), contents);
+    }
+    const unserved = (await runFarmDoctor({ root, offline: true })).checks.find(
+      (entry) => entry.code === "RSC_UNSERVED_ROUTE_FILES",
+    );
+    assert.equal(unserved?.status, "warn");
+    assert.match(
+      unserved?.message || "",
+      /src\/app\/notes\/page\.md: The RSC pipeline serves no page\.md/,
+    );
+    assert.match(
+      unserved?.message || "",
+      /src\/app\/shop\/@aside: The RSC pipeline renders no named slots/,
+    );
+    assert.match(unserved?.action || "", /mode: "islands"/);
+    await rm(path.join(root, "src/app/shop"), { recursive: true, force: true });
+    await rm(path.join(root, "src/app/notes"), { recursive: true, force: true });
+
     // RSC runs the configure and client hooks of plugins, and the check says so.
     await writeConfig(['  plugins: [{ name: "app:recorder", client: { setup() {} } }],']);
     const withPlugins = await runFarmDoctor({ root, offline: true });

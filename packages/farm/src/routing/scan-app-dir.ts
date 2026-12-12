@@ -263,6 +263,75 @@ export function scanAppRouteFiles(
   };
 }
 
+/**
+ * A route file the RSC pipeline (`serverComponents: { mode: "rsc" }`) does not serve: a Next.js
+ * file Farm.js ignores everywhere, a named slot (`@name` folder), or a Markdown page.
+ */
+export type FarmRscIgnoredRouteFileKind = IgnoredAppRouteFileKind | "slot" | "markdown-page";
+
+export interface FarmRscIgnoredRouteFile {
+  /** POSIX path relative to the app directory; a slot's `@name` folder for `"slot"`. */
+  path: string;
+  kind: FarmRscIgnoredRouteFileKind;
+}
+
+/**
+ * The app directory's files the RSC pipeline does not serve, sorted by path. The RSC entry
+ * discovers `page`, `layout`, `loading` and `error` component files outside `@name` folders, so
+ * those folders and `page.md`/`page.mdx` pages are left out without an error.
+ */
+export function scanFarmRscIgnoredRouteFiles(
+  appDir: string,
+  componentExtensions: readonly string[],
+  options?: { notFoundComponent?: string },
+): FarmRscIgnoredRouteFile[] {
+  const scanned = scanAppRouteFiles(appDir, componentExtensions, options);
+  const ignored: FarmRscIgnoredRouteFile[] = [...scanned.ignoredFiles];
+  const slots = new Set<string>();
+  for (const file of [
+    ...scanned.pageFiles,
+    ...scanned.slotDefaultFiles,
+    ...scanned.layoutFiles,
+    ...scanned.loadingFiles,
+    ...scanned.errorFiles,
+  ]) {
+    const segments = file.split("/");
+    const slot = segments.findIndex((segment) => segment.startsWith("@"));
+    if (slot >= 0) slots.add(segments.slice(0, slot + 1).join("/"));
+  }
+  for (const slot of slots) ignored.push({ path: slot, kind: "slot" });
+  for (const file of scanned.pageFiles) {
+    if (/\.mdx?$/.test(file) && !file.split("/").some((segment) => segment.startsWith("@"))) {
+      ignored.push({ path: file, kind: "markdown-page" });
+    }
+  }
+  return ignored.sort((left, right) =>
+    left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
+  );
+}
+
+/** Why the RSC pipeline leaves out a `FarmRscIgnoredRouteFile`, and what to do instead. */
+export function describeFarmRscIgnoredRouteFile(
+  kind: FarmRscIgnoredRouteFileKind,
+  srcDir = "src",
+): { reason: string; action: string } {
+  switch (kind) {
+    case "slot":
+      return {
+        reason: "The RSC pipeline renders no named slots yet, so the layout gets no prop for it.",
+        action:
+          'Render that content from the layout or a page, or use serverComponents: { mode: "islands" }, which renders slots.',
+      };
+    case "markdown-page":
+      return {
+        reason: "The RSC pipeline serves no page.md or page.mdx pages yet, so its URL answers 404.",
+        action: 'Write the page as page.tsx, or use serverComponents: { mode: "islands" }.',
+      };
+    default:
+      return describeIgnoredAppRouteFile(kind, srcDir);
+  }
+}
+
 function parentDir(relPath: string): string {
   return relPath.slice(0, Math.max(0, relPath.lastIndexOf("/")));
 }

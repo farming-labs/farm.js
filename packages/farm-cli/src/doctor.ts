@@ -2,6 +2,7 @@ import {
   FARM_RSC_INSTALL_HINT,
   formatFarmRscBlockingMessage,
   formatFarmRscFallbackMessage,
+  describeFarmRscIgnoredRouteFile,
   describeIgnoredAppRouteFile,
   generateFarmTypeArtifacts,
   getFarmSourceRoots,
@@ -12,6 +13,7 @@ import {
   resolveConfig,
   resolveFarmComponentExtensions,
   scanAppRouteFiles,
+  scanFarmRscIgnoredRouteFiles,
 } from "@farm.js/core/internal/cli-runtime";
 import type { FarmCronJob, ResolvedFarmConfig } from "@farm.js/core";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -1118,6 +1120,30 @@ function collectServerComponentsChecks(
             )
             .join(", ")}.`
         : "farm dev and farm build run the RSC pipeline.",
+  });
+
+  // Named slots and Markdown pages, which the RSC pipeline leaves out without an error. The
+  // Next.js route files it ignores are in IGNORED_ROUTE_FILES, as for every app.
+  const srcDir = typeof userConfig.srcDir === "string" ? userConfig.srcDir : "src";
+  const appDirectory = path.join(root, srcDir, "app");
+  const unserved = scanFarmRscIgnoredRouteFiles(appDirectory, ["tsx", "jsx", "ts", "js"]).filter(
+    (file) => file.kind === "slot" || file.kind === "markdown-page",
+  );
+  if (unserved.length === 0) return;
+  const display = (file: { path: string }) =>
+    path.relative(root, path.join(appDirectory, file.path)).split(path.sep).join("/");
+  checks.push({
+    status: "warn",
+    code: "RSC_UNSERVED_ROUTE_FILES",
+    title: "The RSC pipeline does not serve some route files",
+    message: unserved
+      .map(
+        (file) => `${display(file)}: ${describeFarmRscIgnoredRouteFile(file.kind, srcDir).reason}`,
+      )
+      .join(" "),
+    action: [
+      ...new Set(unserved.map((file) => describeFarmRscIgnoredRouteFile(file.kind, srcDir).action)),
+    ].join(" "),
   });
 }
 

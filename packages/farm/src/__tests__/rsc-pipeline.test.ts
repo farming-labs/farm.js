@@ -5,6 +5,7 @@ import { createServer, type HotUpdateOptions, type InlineConfig } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadFarmDevModule } from "../dev-module";
 import {
+  createFarmRscDevServer,
   createFarmRscViteConfig,
   farmAppUsesRscPipeline,
   farmConfigUsesServerComponents,
@@ -539,6 +540,74 @@ describe("experimental.serverComponents from farm.config", () => {
       const shared = file("src/lib/shared.ts");
       rmSync(shared);
       expect(await toReload(shared)).toEqual([shared]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("warns once about each route file the RSC pipeline does not serve", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const root = createApp();
+    const files: Record<string, string> = {
+      "src/app/layout.tsx": "",
+      "src/app/page.tsx": "",
+      "src/app/notes/page.md": "# Notes",
+      "src/app/shop/layout.tsx": "",
+      "src/app/shop/page.tsx": "",
+      "src/app/shop/@aside/page.tsx": "",
+      "src/app/blog/page.tsx": "",
+      "src/app/blog/template.tsx": "",
+    };
+    for (const [file, source] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), source);
+    }
+    const userConfig = { experimental: { serverComponents: { mode: "rsc" as const } } };
+    await createFarmRscViteConfig(userConfig, { root, command: "serve" });
+    const warnings = () =>
+      warn.mock.calls.map(([message]) => String(message)).filter((m) => m.includes(" is ignored:"));
+    expect(warnings()).toEqual([
+      expect.stringContaining(
+        "src/app/blog/template.tsx is ignored: Farm.js has no template files.",
+      ),
+      expect.stringContaining(
+        "src/app/notes/page.md is ignored: The RSC pipeline serves no page.md or page.mdx pages yet",
+      ),
+      expect.stringContaining(
+        "src/app/shop/@aside is ignored: The RSC pipeline renders no named slots yet",
+      ),
+    ]);
+
+    // A restart or `farm build` in the same process does not repeat them.
+    await createFarmRscViteConfig(userConfig, { root, command: "build" });
+    expect(warnings()).toHaveLength(3);
+  });
+
+  it("warns about a route file the RSC pipeline does not serve when farm dev sees it added", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const root = createApp();
+    for (const file of ["src/app/layout.tsx", "src/app/page.tsx"]) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), "");
+    }
+    const server = await createFarmRscDevServer(
+      { experimental: { serverComponents: { mode: "rsc" as const } } },
+      { root },
+    );
+    try {
+      const warnings = () =>
+        warn.mock.calls
+          .map(([message]) => String(message))
+          .filter((m) => m.includes(" is ignored:"));
+      expect(warnings()).toEqual([]);
+
+      const slot = path.join(root, "src/app/shop/@aside/page.tsx");
+      mkdirSync(path.dirname(slot), { recursive: true });
+      writeFileSync(slot, "");
+      server.watcher.emit("add", slot);
+      // A file outside the app directory is not checked.
+      server.watcher.emit("add", path.join(root, "src/lib/page.md"));
+      expect(warnings()).toEqual([expect.stringContaining("src/app/shop/@aside is ignored:")]);
     } finally {
       await server.close();
     }

@@ -9,7 +9,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import type { InlineConfig, PluginOption, ViteDevServer } from "vite";
+import type { InlineConfig, Plugin, PluginOption, ViteDevServer } from "vite";
 import { createFarmDevLoopbackPlugin } from "./server/dev-loopback";
 import { farmDevDeletedEntriesPlugin } from "./dev-module";
 import { loadTailwindVitePlugin } from "./build/tailwind";
@@ -21,6 +21,11 @@ import { resolveFarmPlatform } from "./desktop/config";
 import { farmDesktopDevGuardPlugin } from "./desktop/dev-guard-plugin";
 import { loadFarmReactPlugin } from "./react-refresh";
 import { resolveConfig, resolveDeployOutputPath } from "./config";
+import { logger } from "./utils";
+import {
+  describeFarmRscIgnoredRouteFile,
+  scanFarmRscIgnoredRouteFiles,
+} from "./routing/scan-app-dir";
 import { hasPolyroutePlugin } from "./api/route-files";
 import { farmPackageImportsPlugin, resolveFarmOptimizedPackageImports } from "./package-imports";
 import {
@@ -47,6 +52,54 @@ const FARM_RSC_ENTRIES = {
   ssr: "./.farm/rsc-entries/entry.ssr.tsx",
   client: "./.farm/rsc-entries/entry.browser.tsx",
 };
+
+// Files already reported, so a restart or a later scan does not repeat the warning.
+const warnedRscIgnoredRouteFiles = new Set<string>();
+
+/**
+ * Warn once about each file in the app directory the RSC pipeline does not serve: a Next.js
+ * route file Farm.js ignores, a named slot, or a Markdown page. Farm's other pipelines warn about
+ * the Next.js files from their router; the RSC entry has none to warn from.
+ */
+export function warnFarmRscIgnoredRouteFiles(
+  root: string,
+  config: { srcDir?: unknown; notFound?: { component?: unknown } },
+): void {
+  const srcDir = typeof config.srcDir === "string" ? config.srcDir : "src";
+  const appDir = path.join(root, srcDir, "app");
+  const notFound = config.notFound?.component;
+  const ignored = scanFarmRscIgnoredRouteFiles(appDir, ["tsx", "jsx", "ts", "js"], {
+    notFoundComponent:
+      typeof notFound === "string" && notFound.trim() ? path.resolve(root, notFound) : undefined,
+  });
+  for (const file of ignored) {
+    const filePath = path.join(appDir, file.path);
+    if (warnedRscIgnoredRouteFiles.has(filePath)) continue;
+    warnedRscIgnoredRouteFiles.add(filePath);
+    const { reason, action } = describeFarmRscIgnoredRouteFile(file.kind, srcDir);
+    const displayPath = path.relative(root, filePath).split(path.sep).join("/");
+    logger.warn(`[Farm.js] ${displayPath} is ignored: ${reason} ${action}`);
+  }
+}
+
+/** Reports a route file the RSC pipeline does not serve when it is added while `farm dev` runs. */
+function farmRscIgnoredRouteFilesPlugin(
+  root: string,
+  config: Parameters<typeof warnFarmRscIgnoredRouteFiles>[1],
+): Plugin {
+  const appDir = path.join(root, typeof config.srcDir === "string" ? config.srcDir : "src", "app");
+  return {
+    name: "farm:rsc-ignored-route-files",
+    apply: "serve",
+    configureServer(server) {
+      server.watcher.on("add", (file) => {
+        const relative = path.relative(appDir, file);
+        if (relative.startsWith("..") || path.isAbsolute(relative)) return;
+        warnFarmRscIgnoredRouteFiles(root, config);
+      });
+    },
+  };
+}
 
 /** Farm config keys `defineConfig` from `@farm.js/plugin/rsc` takes as they are. */
 const FARM_RSC_CONFIG_KEYS = [
@@ -180,6 +233,7 @@ export async function createFarmRscViteConfig(
   if (blockingKeys.length > 0) {
     throw new Error(`[Farm.js] ${formatFarmRscBlockingMessage(blockingKeys)}`);
   }
+  warnFarmRscIgnoredRouteFiles(root, config);
 
   const { plugins: vitePlugins = [], ...viteOptions } = (config.vite ?? {}) as Record<string, any>;
   const rscConfig: Record<string, unknown> = {};
@@ -354,7 +408,12 @@ export async function createFarmRscDevServer(
   const config = await createFarmRscViteConfig(userConfig, { ...configOptions, command: "serve" });
   return createServer({
     ...config,
-    plugins: [...(config.plugins ?? []), createFarmDevLoopbackPlugin(), ...plugins],
+    plugins: [
+      ...(config.plugins ?? []),
+      createFarmDevLoopbackPlugin(),
+      farmRscIgnoredRouteFilesPlugin(path.resolve(options.root), userConfig),
+      ...plugins,
+    ],
     ...(host === undefined ? {} : { server: { ...config.server, host } }),
   });
 }
