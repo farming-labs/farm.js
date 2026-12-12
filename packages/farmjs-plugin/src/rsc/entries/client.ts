@@ -462,7 +462,12 @@ ${withPlugins(`
       const handleClick = (e) => {
         if (e.defaultPrevented) return;
         const a = e.target.closest?.('a');
-        if (a?.href && a.origin === location.origin && !a.hasAttribute('download')) {
+        // Only http(s) links: a same-origin blob: URL loads as a document, as Link and Farm.js's
+        // other routers leave it, instead of reaching navigate(), which refuses it.
+        if (
+          a?.href && a.origin === location.origin &&
+          (a.protocol === 'http:' || a.protocol === 'https:') && !a.hasAttribute('download')
+        ) {
           const linkTarget = a.target || a.ownerDocument.querySelector('base[target]')?.target;
           if (linkTarget && linkTarget.toLowerCase() !== '_self') return;
           // Check for special attributes that should skip SPA navigation
@@ -476,21 +481,23 @@ ${withPlugins(`
             // Explicit targets on absolute URLs used the browser, even on the same origin.
             const href = a.getAttribute('href').trim();
             if (!href || href.startsWith('//') || /^[a-z][a-z\\d+.-]*:/i.test(href)) return;
+          }
 ${
   i18n
-    ? `            if (a.hasAttribute('data-farm-link') && farmIsLocaleChange(a)) {
-              e.preventDefault();
-              rememberFarmLinkLocale(a);
-              location.assign(a.href);
-              return;
-            }
+    ? `          // Link leaves every current-context click to this listener once the app hydrates, so
+          // the requested locale is remembered here before its document loads.
+          if (a.hasAttribute('data-farm-link') && farmIsLocaleChange(a)) {
+            e.preventDefault();
+            rememberFarmLinkLocale(a);
+            location.assign(a.href);
+            return;
+          }
 `
     : ""
-}          }
-
+}
           // The hash getter is empty for a trailing '#', which still scrolls to the top.
           if (a.href.includes('#') && a.pathname === location.pathname && a.search === location.search) {
-            if (a.target && a.hasAttribute('data-farm-link') && a.hasAttribute('data-replace')) {
+            if (a.hasAttribute('data-farm-link') && a.hasAttribute('data-replace')) {
               e.preventDefault();
               location.replace(a.href);
             }

@@ -140,6 +140,7 @@ describe("the RSC router offers in-app navigations to navigation delegates", () 
       const anchor = {
         href: url.href,
         origin: url.origin,
+        protocol: url.protocol,
         pathname: url.pathname,
         search: url.search,
         hash: url.hash,
@@ -179,59 +180,67 @@ describe("the RSC router offers in-app navigations to navigation delegates", () 
     ]) {
       expect(click([], "_self", undefined, href).preventDefault).not.toHaveBeenCalled();
     }
+    // A same-origin blob: URL loads as a document with or without a target; navigate() would
+    // refuse it and leave the click doing nothing.
+    expect(
+      click([], "", undefined, "blob:https://app.test/id").preventDefault,
+    ).not.toHaveBeenCalled();
     // data-native and data-reload links stay document navigations.
     expect(click(["data-reload"]).preventDefault).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it("remembers the requested locale before a _self Link loads its new document", ({
-    onTestFinished,
-  }) => {
-    const { location } = browser("https://app.test/fr/notes");
-    const i18n = resolveFarmI18nConfig({ locales: ["en", "fr"], defaultLocale: "en" });
-    const entry = generateClientEntry({ ...context, i18n });
-    const document = { cookie: "farm_locale=fr" };
-    vi.stubGlobal("window", { __FARM_I18N__: { ...i18n, locale: "fr" } });
-    vi.stubGlobal("document", document);
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-    });
-    const farmIsLocaleChange = extract(
-      entry,
-      "function farmIsLocaleChange(url) {",
-      "function farmLocalizeRedirect(url) {",
-      {
-        resolveFarmLocalePath,
-      },
-    )("return farmIsLocaleChange;");
-    const navigate = vi.fn();
-    const handleClick = extract(
-      entry,
-      "const handleClick = (e) => {",
-      "document.addEventListener('click', handleClick);",
-      { location, navigate, rememberFarmLinkLocale, farmIsLocaleChange },
-    )("return handleClick;");
-    const attributes = new Map([
-      ["href", "/notes"],
-      ["data-farm-locale", "en"],
-      ["data-farm-link", ""],
-      ["data-replace", ""],
-    ]);
-    const anchor = {
-      href: "https://app.test/notes",
-      origin: location.origin,
-      pathname: "/notes",
-      target: "_self",
-      getAttribute: (name: string) => attributes.get(name) ?? null,
-      hasAttribute: (name: string) => attributes.has(name),
-    };
-    const event = { target: { closest: () => anchor }, button: 0, preventDefault: vi.fn() };
-    handleClick(event);
-    expect(event.preventDefault).toHaveBeenCalled();
-    expect(document.cookie).toContain("farm_locale=en");
-    expect(location.assign).toHaveBeenCalledWith(anchor.href);
-    expect(navigate).not.toHaveBeenCalled();
-  });
+  it.for(["_self", ""])(
+    "remembers the requested locale before a Link loads its new document (target %j)",
+    (target, { onTestFinished }) => {
+      const { location } = browser("https://app.test/fr/notes");
+      const i18n = resolveFarmI18nConfig({ locales: ["en", "fr"], defaultLocale: "en" });
+      const entry = generateClientEntry({ ...context, i18n });
+      const document = { cookie: "farm_locale=fr" };
+      vi.stubGlobal("window", { __FARM_I18N__: { ...i18n, locale: "fr" } });
+      vi.stubGlobal("document", document);
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+      const farmIsLocaleChange = extract(
+        entry,
+        "function farmIsLocaleChange(url) {",
+        "function farmLocalizeRedirect(url) {",
+        {
+          resolveFarmLocalePath,
+        },
+      )("return farmIsLocaleChange;");
+      const navigate = vi.fn();
+      const handleClick = extract(
+        entry,
+        "const handleClick = (e) => {",
+        "document.addEventListener('click', handleClick);",
+        { location, navigate, rememberFarmLinkLocale, farmIsLocaleChange },
+      )("return handleClick;");
+      const attributes = new Map([
+        ["href", "/notes"],
+        ["data-farm-locale", "en"],
+        ["data-farm-link", ""],
+        ["data-replace", ""],
+      ]);
+      const anchor = {
+        href: "https://app.test/notes",
+        origin: location.origin,
+        protocol: "https:",
+        pathname: "/notes",
+        target,
+        ownerDocument: { querySelector: () => null },
+        getAttribute: (name: string) => attributes.get(name) ?? null,
+        hasAttribute: (name: string) => attributes.has(name),
+      };
+      const event = { target: { closest: () => anchor }, button: 0, preventDefault: vi.fn() };
+      handleClick(event);
+      expect(event.preventDefault).toHaveBeenCalled();
+      expect(document.cookie).toContain("farm_locale=en");
+      expect(location.assign).toHaveBeenCalledWith(anchor.href);
+      expect(navigate).not.toHaveBeenCalled();
+    },
+  );
 
   it("hands a redirect from a server action to the same navigation", async () => {
     const entry = generateClientEntry(context);

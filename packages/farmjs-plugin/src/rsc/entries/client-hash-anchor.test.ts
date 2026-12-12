@@ -44,6 +44,7 @@ function clickEvent(anchor: Record<string, unknown>) {
 const anchor = (over: Record<string, unknown>) => ({
   href: "https://app.test/",
   origin: "https://app.test",
+  protocol: "https:",
   pathname: "/",
   search: "",
   hash: "",
@@ -101,23 +102,26 @@ describe("RSC client navigation and same-document fragment links", () => {
     expect(nav).toHaveBeenCalledWith("https://app.test/guide#intro", "push");
   });
 
-  it("replaces a _self Link fragment without refetching or pushing a history entry", () => {
-    const replace = vi.fn();
-    const nav = vi.fn();
-    const handleClick = buildHandleClick({ ...location, replace }, {}, nav);
-    const href = location.href + "#usage";
-    const event = clickEvent(
-      anchor({
-        href,
-        pathname: location.pathname,
-        target: "_self",
-        getAttribute: (name: string) => (name === "href" ? "#usage" : null),
-        hasAttribute: (name: string) => name === "data-farm-link" || name === "data-replace",
-      }),
-    );
-    handleClick(event);
-    expect(event.preventDefault).toHaveBeenCalled();
-    expect(replace).toHaveBeenCalledWith(href);
-    expect(nav).not.toHaveBeenCalled();
-  });
+  it.each(["_self", ""])(
+    "replaces a Link fragment without refetching or pushing a history entry (target %j)",
+    (target) => {
+      const replace = vi.fn();
+      const nav = vi.fn();
+      const handleClick = buildHandleClick({ ...location, replace }, {}, nav);
+      const href = location.href + "#usage";
+      const event = clickEvent(
+        anchor({
+          href,
+          pathname: location.pathname,
+          target,
+          getAttribute: (name: string) => (name === "href" ? "#usage" : null),
+          hasAttribute: (name: string) => name === "data-farm-link" || name === "data-replace",
+        }),
+      );
+      handleClick(event);
+      expect(event.preventDefault).toHaveBeenCalled();
+      expect(replace).toHaveBeenCalledWith(href);
+      expect(nav).not.toHaveBeenCalled();
+    },
+  );
 });
