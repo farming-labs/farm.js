@@ -50,7 +50,7 @@ describe("DefaultNotFoundPage", () => {
     try {
       const html = renderToStaticMarkup(<DefaultNotFoundPage />);
 
-      expect(html).toContain('href="/console/"');
+      expect(html).toContain('href="/console"');
     } finally {
       setFarmBasePath("/");
     }

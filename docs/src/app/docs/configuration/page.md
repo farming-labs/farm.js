@@ -525,6 +525,10 @@ Farm.js accepts a leading-slash or bare pathname and removes duplicate and trail
 URLs, query strings, hashes, backslashes, control characters, and `.` or `..` segments because a
 browser could otherwise resolve a different path than Farm.js's server router.
 
+A link to the app root, such as `<Link href="/">` or `router.push("/")`, renders as `/console`,
+or `/console/` with `trailingSlash: true`, so it points at the URL the server answers instead of
+one it redirects.
+
 Apps on the RSC pipeline route the same way: `app/about/page.tsx` answers at `/console/about`.
 Pages that earlier RSC apps nested under `app/console/` keep their URLs; see
 [React Server Components](/docs/server-rendering#react-server-components) for the precedence.

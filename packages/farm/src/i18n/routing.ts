@@ -72,14 +72,13 @@ export function localizeFarmPathname(
 ): string {
   const internalPathname = resolveFarmLocalePath(pathname, config).pathname;
   let localizedPathname = internalPathname;
-  if (config.routing === "none") {
-    return applyFarmBasePath(localizedPathname, config.basePath);
+  if (
+    config.routing === "prefix-always" ||
+    (config.routing === "prefix-except-default" && locale !== config.defaultLocale)
+  ) {
+    localizedPathname = internalPathname === "/" ? `/${locale}` : `/${locale}${internalPathname}`;
   }
-  if (config.routing === "prefix-except-default" && locale === config.defaultLocale) {
-    return applyFarmBasePath(localizedPathname, config.basePath);
-  }
-  localizedPathname = internalPathname === "/" ? `/${locale}` : `/${locale}${internalPathname}`;
-  return applyFarmBasePath(localizedPathname, config.basePath);
+  return applyFarmBasePath(localizedPathname, config.basePath, config.trailingSlash);
 }
 
 export function localizeFarmHref(

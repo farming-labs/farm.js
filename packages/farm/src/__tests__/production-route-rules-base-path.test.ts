@@ -48,6 +48,16 @@ describe("Nitro route rules below a basePath", () => {
     });
   });
 
+  it("redirects a root target to the base path the app answers", () => {
+    const rules = { "/old": { redirect: { to: "/", status: 307 } } };
+    expect(nitroRouteRulesBelowBasePath(rules, "/console", "/api")["/console/old"]).toEqual({
+      redirect: { to: "/console", status: 307 },
+    });
+    expect(nitroRouteRulesBelowBasePath(rules, "/console", "/api", true)["/console/old"]).toEqual({
+      redirect: { to: "/console/", status: 307 },
+    });
+  });
+
   it("keeps a rule the app wrote for the public path, and changes nothing without a basePath", () => {
     const written = { "/about": { swr: 60 }, "/console/about": { swr: false } };
     expect(nitroRouteRulesBelowBasePath(written, "/console", "/api")["/console/about"]).toEqual({
