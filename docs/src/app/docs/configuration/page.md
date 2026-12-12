@@ -823,8 +823,8 @@ replaces the generated file.
 
 Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`) serve the same
 generated `/sitemap.xml`, on by default, with the same options in `agent.sitemap`. `farm dev` reads
-each page's `<lastmod>` when it starts. A `public/sitemap.xml` still replaces it; `sitemap.ts` is
-not supported in RSC apps yet.
+each page's `<lastmod>` when it starts. A `public/sitemap.xml` or a root
+[`sitemap.ts`](/docs/routing#application-metadata-routes) replaces it, as in other apps.
 
 ### Default MCP server
 
