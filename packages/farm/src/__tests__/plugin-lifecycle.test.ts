@@ -282,6 +282,24 @@ describe("plugin lifecycle hooks", () => {
     expect(setup).not.toHaveBeenCalled();
   });
 
+  it("runs setup and request guards for an unrecognized enforce value", async () => {
+    const manager = createManager();
+    const setup = vi.fn();
+    const handler = vi.fn(() => new Response("ok"));
+    manager.addPlugin({
+      name: "guard",
+      enforce: "normal" as any,
+      setup,
+      runtime: { before: () => new Response(null, { status: 403 }) },
+    });
+
+    expect(manager.hasRuntimeHook("before")).toBe(true);
+    const response = await manager.runRuntimeRequest(new Request("http://localhost"), handler);
+    expect(response.status).toBe(403);
+    expect(handler).not.toHaveBeenCalled();
+    expect(setup).toHaveBeenCalledTimes(1);
+  });
+
   it("supports runtime short circuits and reports errors", async () => {
     const manager = createManager();
     const handler = vi.fn(() => new Response("handler"));
@@ -724,6 +742,14 @@ describe("plugin lifecycle hooks", () => {
     const manager = createManager();
     const order: string[] = [];
 
+    manager.addPlugin({
+      name: "unknown",
+      enforce: "PRE" as never,
+      beforeBundle() {
+        order.push("unknown");
+      },
+    });
+    expect(manager.getSortedPlugins().map((plugin) => plugin.name)).toEqual(["unknown"]);
     manager.addPlugin(
       definePlugin({
         name: "normal",
@@ -751,6 +777,7 @@ describe("plugin lifecycle hooks", () => {
       }),
     );
 
+    manager.getSortedPlugins().reverse();
     await manager.runHookParallel("beforeBundle", {
       root: "/tmp/app",
       preset: "node-server",
@@ -758,7 +785,64 @@ describe("plugin lifecycle hooks", () => {
       distDir: ".farm",
     });
 
-    expect(order).toEqual(["pre", "normal", "post"]);
+    expect(order).toEqual(["pre", "unknown", "normal", "post"]);
+  });
+
+  it("uses the plugin manager subclass's order for setup and request hooks", async () => {
+    class ReversePluginManager extends PluginManager {
+      override getSortedPlugins() {
+        return super.getSortedPlugins().reverse();
+      }
+    }
+
+    const manager = new ReversePluginManager({ config: {}, isDev: true, isProd: false });
+    const setupOrder: string[] = [];
+    for (const name of ["first", "second"]) {
+      manager.addPlugin({
+        name,
+        setup() {
+          setupOrder.push(name);
+        },
+        runtime: { before: () => new Response(name) },
+      });
+    }
+
+    const response = await manager.runRuntimeRequest(
+      new Request("http://localhost"),
+      () => new Response("handler"),
+    );
+    expect(await response.text()).toBe("second");
+    expect(setupOrder).toEqual(["second", "first"]);
+  });
+
+  it("uses enforce changes from configure when running later hooks", async () => {
+    const manager = createManager();
+    const order: string[] = [];
+    const second = definePlugin({
+      name: "second",
+      configure() {
+        second.enforce = "pre";
+      },
+      beforeBundle() {
+        order.push("second");
+      },
+    });
+    manager.addPlugins([
+      {
+        name: "first",
+        beforeBundle() {
+          order.push("first");
+        },
+      },
+      second,
+    ]);
+
+    await manager.runHookSerial("config", {});
+    await manager.runHookParallel("beforeBundle");
+    expect(order).toEqual(["second", "first"]);
+
+    delete second.enforce;
+    expect(manager.getSortedPlugins().map((plugin) => plugin.name)).toEqual(["first", "second"]);
   });
 
   it("runs request hooks sequentially and can short-circuit", async () => {

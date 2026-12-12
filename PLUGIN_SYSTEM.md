@@ -102,11 +102,14 @@ Optional. The plugin's own version string, shown in diagnostics. It does not aff
 
 ### `enforce`
 
-Optional, `"pre"` or `"post"`. Farm runs plugin hooks in three groups: `pre` plugins, then
-plugins without `enforce`, then `post` plugins. Within a group, plugins run in the order they
+Optional, `"pre"` or `"post"`. Farm.js runs `pre` plugins first, normal plugins second, and
+`post` plugins last. Omit `enforce` for normal order. Other values produce a config warning
+and run in the normal group. Within a group, plugins run in the order they
 appear in `plugins`. Use `pre` for plugins others build on (for example one that sets request
 context) and `post` for ones that should see everyone else's changes (for example one that
 measures the final response).
+
+If `configure` changes a registered plugin's `enforce`, the plugin manager uses the new order for its next hook.
 
 ## Options and setup
 

@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import type { FarmPlugin } from "./plugin";
 
 /**
@@ -105,6 +106,16 @@ export function normalizeFarmUserPlugins(
       if (isVitePlugin(plugin)) {
         vitePlugins.push(plugin.name);
         return;
+      }
+      const { enforce } = plugin;
+      if (enforce !== undefined && enforce !== "pre" && enforce !== "post") {
+        const value =
+          typeof enforce === "string"
+            ? JSON.stringify(enforce)
+            : inspect(enforce, { customInspect: false });
+        logger.warn(
+          `[Farm.js] ${path} (${JSON.stringify(plugin.name)}) enforce ${value} is not "pre" or "post"; it runs in normal order.`,
+        );
       }
       result.push(plugin);
     };

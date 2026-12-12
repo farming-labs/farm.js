@@ -32,6 +32,24 @@ describe("top-level plugins entries", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it("warns only for unrecognized enforce values and includes the nested index", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const resolved = await resolveConfig(
+      {
+        plugins: [
+          { name: "first", enforce: "pre" },
+          [health(), { name: "guard", enforce: "normal" as never }],
+          { name: "last", enforce: "post" },
+        ],
+      },
+      "production",
+    );
+    expect(userPluginNames(resolved.plugins)).toEqual(["first", "farm:health", "guard", "last"]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      '[Farm.js] plugins[1][1] ("guard") enforce "normal" is not "pre" or "post"; it runs in normal order.',
+    );
+  });
+
   it("throws with the index for entries that are not named plugin objects", async () => {
     await expect(resolveConfig({ plugins: [42 as never] }, "production")).rejects.toThrow(
       "plugins[0] is invalid",

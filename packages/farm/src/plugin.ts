@@ -793,8 +793,14 @@ export interface FarmPlugin<
   ) => any | Promise<any>;
 }
 
+function getPluginEnforceRank({ enforce }: FarmPlugin) {
+  return enforce === "pre" ? 0 : enforce === "post" ? 2 : 1;
+}
+
 export class PluginManager {
+  private static readonly defaultGetSortedPlugins = PluginManager.prototype.getSortedPlugins;
   private plugins: FarmPlugin[] = [];
+  private pluginOrder?: { plugins: FarmPlugin[]; ranks: number[] };
   private hookPresence = new Map<keyof FarmPlugin, boolean>();
   private runtimeHookPresence = new Map<"context" | "before" | "after" | "error", boolean>();
   private runtimeEndpoints?: Array<{
@@ -953,7 +959,7 @@ export class PluginManager {
     }> = [];
     const owners = new Map<string, string>();
 
-    for (const plugin of this.getSortedPlugins()) {
+    for (const plugin of this.getPluginsForHooks()) {
       const configured = plugin.runtime?.endpoints;
       if (configured === undefined) continue;
       if (!Array.isArray(configured)) {
@@ -1049,7 +1055,7 @@ export class PluginManager {
     const values: Record<string, unknown> = {};
     const owners = new Map<string, string>();
 
-    for (const plugin of this.getSortedPlugins()) {
+    for (const plugin of this.getPluginsForHooks()) {
       const createContext = plugin.runtime?.context;
       if (!createContext) continue;
 
@@ -1086,7 +1092,7 @@ export class PluginManager {
     options: FarmPluginRuntimeRequestOptions,
     waitUntil: (promise: Promise<unknown>) => void,
   ): Promise<void> {
-    for (const plugin of this.getSortedPlugins()) {
+    for (const plugin of this.getPluginsForHooks()) {
       const onError = plugin.runtime?.error;
       if (!onError) continue;
 
@@ -1279,6 +1285,7 @@ export class PluginManager {
 
   addPlugin(plugin: FarmPlugin) {
     this.plugins.push(plugin);
+    this.pluginOrder = undefined;
     this.hookPresence.clear();
     this.runtimeHookPresence.clear();
     this.runtimeEndpoints = undefined;
@@ -1295,10 +1302,35 @@ export class PluginManager {
   }
 
   getSortedPlugins(): FarmPlugin[] {
-    const pre = this.plugins.filter((p) => p.enforce === "pre");
-    const normal = this.plugins.filter((p) => !p.enforce);
-    const post = this.plugins.filter((p) => p.enforce === "post");
-    return [...pre, ...normal, ...post];
+    return [...this.getCachedSortedPlugins()];
+  }
+
+  private getPluginsForHooks(): readonly FarmPlugin[] {
+    const getSortedPlugins = this.getSortedPlugins;
+    return getSortedPlugins === PluginManager.defaultGetSortedPlugins
+      ? this.getCachedSortedPlugins()
+      : getSortedPlugins.call(this);
+  }
+
+  private getCachedSortedPlugins(): readonly FarmPlugin[] {
+    const cached = this.pluginOrder;
+    if (
+      cached &&
+      this.plugins.every((plugin, index) => getPluginEnforceRank(plugin) === cached.ranks[index])
+    ) {
+      return cached.plugins;
+    }
+
+    const groups: FarmPlugin[][] = [[], [], []];
+    const ranks: number[] = [];
+    for (const plugin of this.plugins) {
+      const rank = getPluginEnforceRank(plugin);
+      groups[rank].push(plugin);
+      ranks.push(rank);
+    }
+    const plugins = groups.flat();
+    this.pluginOrder = { plugins, ranks };
+    return plugins;
   }
 
   hasHook(hookName: keyof FarmPlugin): boolean {
@@ -1339,7 +1371,7 @@ export class PluginManager {
   async setupPlugins(): Promise<void> {
     if (this.setupComplete) return;
 
-    for (const plugin of this.getSortedPlugins()) {
+    for (const plugin of this.getPluginsForHooks()) {
       if (!plugin.setup) continue;
       const state = await plugin.setup({
         ...this.createPluginHookContext(plugin),
@@ -1423,7 +1455,7 @@ export class PluginManager {
     ctx: Readonly<Record<string, unknown>>,
   ): Promise<{ request: Request; response?: Response }> {
     let activeRequest = request;
-    for (const plugin of this.getSortedPlugins()) {
+    for (const plugin of this.getPluginsForHooks()) {
       const before = plugin.runtime?.before;
       if (!before) continue;
 
@@ -1555,7 +1587,7 @@ export class PluginManager {
     let response = initialResponse;
 
     try {
-      for (const plugin of this.getSortedPlugins()) {
+      for (const plugin of this.getPluginsForHooks()) {
         const after = plugin.runtime?.after;
         if (!after) continue;
 
@@ -1655,7 +1687,7 @@ export class PluginManager {
   }
 
   async runHook<K extends keyof FarmPlugin>(hookName: K, ...args: any[]): Promise<any> {
-    const plugins = this.getSortedPlugins();
+    const plugins = this.getPluginsForHooks();
 
     for (const plugin of plugins) {
       for (const hook of this.getPluginHooks(plugin, hookName)) {
@@ -1673,7 +1705,7 @@ export class PluginManager {
     initialValue: any,
     ...args: any[]
   ): Promise<any> {
-    const plugins = this.getSortedPlugins();
+    const plugins = this.getPluginsForHooks();
     let value = initialValue;
 
     for (const plugin of plugins) {
@@ -1715,7 +1747,7 @@ export class PluginManager {
       return false;
     }
 
-    const plugins = this.getSortedPlugins().filter(include);
+    const plugins = this.getPluginsForHooks().filter((plugin) => include(plugin));
 
     if (hookName === "onError") {
       // Reporters must not suppress each other or let cleanup race a pending
