@@ -734,6 +734,20 @@ const FARM_SSR_OUTPUT_DIR = "farm-ssr";
 const PREBUILT_SSR_PRESETS = new Set(["node-server", "vercel"]);
 const FARM_CLIENT_BUILD_TARGET = ["es2020", "edge88", "firefox78", "chrome87", "safari14"];
 
+// Every `nitro/*` export a server module can import at runtime. The root `nitro` entry is left
+// out: an alias on it would also rewrite every `nitro/…` id.
+const NITRO_RUNTIME_SPECIFIERS = [
+  "nitro/app",
+  "nitro/cache",
+  "nitro/context",
+  "nitro/database",
+  "nitro/h3",
+  "nitro/meta",
+  "nitro/runtime-config",
+  "nitro/storage",
+  "nitro/task",
+];
+
 function resolveNitroRuntimeDependency(root: string, specifier: string): string {
   return createRequire(resolveNitroPackageEntry(root)).resolve(specifier).split(path.sep).join("/");
 }
@@ -749,11 +763,13 @@ function resolveNitroInternalRuntimeAliases(root: string): Record<string, string
         path.join(runtimeDir, "internal", `${moduleName}.mjs`).split(path.sep).join("/"),
       ]),
     ),
-    // Farm's generated workflow and cron wrappers live under `.farm/` and
-    // import these. An app that only depends on @farm.js/core (pnpm) cannot
-    // resolve them from there, and an unresolved id ships as a bare import.
+    // Nitro's runtime entry points. Farm's generated workflow and cron wrappers live under
+    // `.farm/` and import them, and so do server modules that integrations add to the build,
+    // such as agent-unit's (`nitro/storage`). An app that only depends on @farm.js/core (pnpm)
+    // cannot resolve them from there, and an unresolved id ships as a bare import that fails
+    // once the output is deployed without Nitro installed beside it.
     ...Object.fromEntries(
-      ["nitro/app", "nitro/h3", "nitro/task"].map((specifier) => [
+      NITRO_RUNTIME_SPECIFIERS.map((specifier) => [
         specifier,
         nitroRequire.resolve(specifier).split(path.sep).join("/"),
       ]),

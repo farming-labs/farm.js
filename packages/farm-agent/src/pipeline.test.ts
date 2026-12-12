@@ -114,10 +114,10 @@ async function createApp(
   await fs.mkdir(path.join(modules, "@farm.js"), { recursive: true });
   await fs.symlink(coreRoot, path.join(modules, "@farm.js/core"), "junction");
   await fs.symlink(packageRoot, path.join(modules, "@farm.js/agent"), "junction");
+  // As in an app installed with pnpm, nitro is core's dependency and not linked here. agent-unit's
+  // generated server imports nitro/storage and nitro/task by name, so the build must resolve them.
   const links: Array<[string, string]> = [
     ["agent-unit", path.join(packageRoot, "node_modules/agent-unit")],
-    // agent-unit's generated server imports nitro/storage and nitro/task by name.
-    ["nitro", path.join(coreRoot, "node_modules/nitro")],
     ["react", path.join(coreRoot, "node_modules/react")],
     ["react-dom", path.join(coreRoot, "node_modules/react-dom")],
   ];
