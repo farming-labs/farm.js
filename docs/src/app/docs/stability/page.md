@@ -1,27 +1,27 @@
 ---
 title: "Stability and Support"
-description: "What Farm.js 0.1 treats as stable, beta, and experimental, which renderers and deployment targets are verified, and how breaking changes are introduced."
+description: "What Farm.js 0.2 treats as stable, beta, and experimental, which renderers and deployment targets are verified, and how breaking changes are introduced."
 section: "Start"
 ---
 
 # Stability and Support
 
-Farm.js 0.1 is the first release line with a compatibility promise. This page states what the promise covers, how each package, renderer, deployment target, and feature is classified, and how changes are introduced.
+Farm.js 0.2 is the current release line with a compatibility promise. This page states what the promise covers, how each package, renderer, deployment target, and feature is classified, and how changes are introduced.
 
 ## Stability levels
 
 | Level            | What you can rely on                                                                                                                                              |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Stable**       | Covered by the versioning policy below. Breaking changes follow a deprecation in an earlier minor release.                                                        |
-| **Beta**         | Supported and tested, but the API can still change in a minor release without a deprecation cycle. Beta packages keep publishing `0.1.0-beta.N` versions.         |
+| **Beta**         | Supported and tested, but the API can still change in a minor release without a deprecation cycle. Beta packages publish prerelease (`-beta.N`) versions.         |
 | **Experimental** | Opt-in only, behind an `experimental` option or an explicit flag. It can change or be removed in any release. Disabled experimental features add no runtime cost. |
 
 ## Versioning policy
 
 Farm.js follows semantic versioning with the usual rules for `0.x` releases:
 
-- **Patch releases** (`0.1.1`, `0.1.2`) fix bugs and security issues. They do not remove or change stable APIs, configuration, generated route types, or production output contracts.
-- **Minor releases** (`0.2.0`) may change stable APIs. A stable API is deprecated in an earlier minor release first, keeps working with a runtime or type-level warning, and the release notes include migration steps.
+- **Patch releases** (`0.2.1`, `0.2.2`) fix bugs and security issues. They do not remove or change stable APIs, configuration, generated route types, or production output contracts.
+- **Minor releases** (`0.3.0`) may change stable APIs. A stable API is deprecated in an earlier minor release first, keeps working with a runtime or type-level warning, and the release notes include migration steps.
 - **Experimental APIs** can change in any release. The release notes call out those changes.
 - Security fixes may tighten behavior in a patch release when the previous behavior was unsafe. The release notes say so explicitly.
 
@@ -49,9 +49,11 @@ An integration's stable surface is its Farm.js API: the factory, options, mounte
 
 **Beta, versioned independently:**
 
-- Plugins: `@farm.js/analyzer`, `@farm.js/bot`, `@farm.js/cache-redis`, `@farm.js/content`, `@farm.js/hints`, `@farm.js/msw`, `@farm.js/otel`, `@farm.js/partytown`, `@farm.js/preview-tunnel`, `@farm.js/progress`, `@farm.js/pwa`, `@farm.js/scripts`, `@farm.js/search`, `@farm.js/stylex`, `@farm.js/sync`
+- Plugins: `@farm.js/analyzer`, `@farm.js/bot`, `@farm.js/cache-redis`, `@farm.js/content`, `@farm.js/health`, `@farm.js/hints`, `@farm.js/msw`, `@farm.js/otel`, `@farm.js/partytown`, `@farm.js/prefetch`, `@farm.js/preview-tunnel`, `@farm.js/progress`, `@farm.js/pwa`, `@farm.js/scripts`, `@farm.js/scroll-restoration`, `@farm.js/search`, `@farm.js/stylex`, `@farm.js/sync`, `@farm.js/view-transitions`
+- Integrations: `@farm.js/agent` and `@farm.js/webhook` (the Farm.js Infra webhook client, separate from the stable `@farm.js/webhooks`)
+- Testing: `@farm.js/renderer-tests`, the shared renderer conformance suite
 
-**Experimental packages:** `@farm.js/desktop`, `@farm.js/federation`, `@farm.js/mcp`, `@farm.js/mobile`, `@farm.js/native`, `@farm.js/wasm`, `@farm.js/webmcp`.
+**Experimental packages:** `@farm.js/desktop`, `@farm.js/federation`, `@farm.js/mcp`, `@farm.js/mobile`, `@farm.js/native`, `@farm.js/ui`, `@farm.js/wasm`, `@farm.js/webmcp`.
 
 ## Renderers
 
@@ -107,7 +109,7 @@ These are off by default and outside the stability promise:
 | Module federation         | `@farm.js/federation`                                                                                                                |
 | WebAssembly components    | `@farm.js/wasm`                                                                                                                      |
 
-## Known limits in 0.1
+## Known limits in 0.2
 
 - **Runtime-only docs features on edge.** Farm.js can precompile the built-in renderer and external adapters that publish an edge compiler, but adapter features that require live server callbacks or mutable sessions still need a Node target. The official adapter reports the exact unsupported features during the build.
 - **Node.js 22.13 or newer** is required for development and for Node deployment targets.
