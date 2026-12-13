@@ -1400,6 +1400,38 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
           const code = requestUrl.searchParams.get("code");
           const returnTo = getReturnTo(requestUrl.searchParams.get("returnTo"), "/dashboard");
 
+          /**
+           * Send a failed sign-in back to the sign-in page with the reason, as
+           * the email and password routes do. The built-in route starts
+           * `defaultProvider` on every visit, so it could not show the error and
+           * a provider that fails at once would loop; answer it here instead.
+           */
+          function rejectSignIn(message: string, setCookies: string[] = []) {
+            const error = normalizeSupabaseMessage(message);
+            if (signInViewPath === loginPath && input.defaultProvider) {
+              const headers = new Headers({ "content-type": "text/plain; charset=utf-8" });
+              appendSetCookies(headers, setCookies);
+              return new Response(error, { status: 400, headers });
+            }
+
+            return redirectToPage(
+              signInViewPath,
+              context,
+              env.appBaseUrl,
+              { returnTo, error },
+              setCookies,
+            );
+          }
+
+          // The provider or Supabase Auth reports a cancelled consent or an
+          // expired email link as `?error=` with no code.
+          const providerError =
+            requestUrl.searchParams.get("error_description") ||
+            requestUrl.searchParams.get("error");
+          if (providerError) {
+            return rejectSignIn(providerError);
+          }
+
           if (!code) {
             return new Response("Missing Supabase authorization code.", { status: 400 });
           }
@@ -1407,7 +1439,8 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
           const { supabase, setCookies } = createSupabaseHandler(context, env, input.instance);
           const { error } = await supabase.auth.exchangeCodeForSession(code);
           if (error) {
-            return new Response(error.message, { status: 500 });
+            // The exchange can refresh an expired session first; keep those cookies.
+            return rejectSignIn(error.message, setCookies);
           }
 
           const headers = new Headers();
