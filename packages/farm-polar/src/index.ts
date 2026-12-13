@@ -170,7 +170,13 @@ export interface PolarBillingMeter {
 }
 
 export interface PolarBillingProduct {
+  /** Listed in the product catalog. Default `true`. */
   public?: boolean;
+  /**
+   * Lets checkout sell a product with `public: false`. Hidden products are
+   * refused otherwise, so knowing an id is not enough to buy one.
+   */
+  purchasable?: boolean;
   name?: string;
   description?: string;
   kind: PolarBillingProductKind;
@@ -1735,7 +1741,9 @@ export function polar<TInput extends PolarIntegrationInput>(
           }
 
           const product = products.find((entry) => entry.id === body.productId);
-          if (!product) {
+          // A hidden product (grandfathered price, sales-only plan) is not for sale
+          // to whoever knows its id unless the app says so.
+          if (!product || (!product.public && !product.purchasable)) {
             return new Response(`Unknown Polar product "${body.productId}".`, { status: 404 });
           }
 
