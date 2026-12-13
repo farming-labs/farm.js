@@ -1,6 +1,6 @@
 import { createClerkClient, type ClerkClient } from "@clerk/backend";
-import type { FarmIntegrationLogger } from "@farm.js/core";
-import { defineIntegration } from "@farm.js/core/integrations";
+import type { FarmIntegrationHandlerContext, FarmIntegrationLogger } from "@farm.js/core";
+import { defineIntegration, forwardIntegrationSetCookies } from "@farm.js/core/integrations";
 import {
   createDocumentNavigationMatchers,
   integrationConfig,
@@ -128,7 +128,7 @@ export function clerk(input: ClerkIntegrationInput = {}) {
         ? [
             {
               matcher: protectedMatchers,
-              async handler(request: Request) {
+              async handler(request: Request, context: FarmIntegrationHandlerContext) {
                 const clerkClient = getClient();
                 const requestUrl = new URL(request.url);
                 const requestState = await clerkClient.authenticateRequest(request, {
@@ -167,6 +167,14 @@ export function clerk(input: ClerkIntegrationInput = {}) {
                   redirectUrl.searchParams.set("redirect_url", signInReturnPath(requestUrl));
                   return Response.redirect(redirectUrl, 307);
                 }
+
+                // A signed-in state can still carry cookies: when the session
+                // token has expired and a refresh cookie is present, Clerk
+                // refreshes the session through its Backend API and returns the
+                // new session cookies. The request continues to the page, so
+                // hand them to the runtime; dropping them makes every document
+                // request refresh again.
+                forwardIntegrationSetCookies(context, headers.getSetCookie());
               },
             },
           ]
