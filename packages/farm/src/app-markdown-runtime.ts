@@ -5,6 +5,7 @@ import {
   FARM_MARKDOWN_PAGE_CHECK_HEADER,
   _getFarmMarkdownPageCheckToken,
   _getFarmMarkdownPath,
+  _isFarmMarkdownPageCheck,
   _resolveFarmMarkdownIndexAlias,
   requestAcceptsMarkdown,
   type FarmMarkdownRoutePathname,
@@ -352,9 +353,10 @@ export function isFarmMarkdownPublicSourceResponse(response: Response): boolean 
 
 /**
  * Request headers that carry no caller identity: what browsers send on their own, conditional
- * request validators, and the proxy's description of the transport. `Cookie`, `Authorization`,
- * the client address a proxy reports (`Forwarded`, `Via`, `X-Forwarded-For`, `X-Real-IP` and
- * the like), and every custom header are left out: an IP allowlist is a guard too.
+ * request validators, trace context, and the proxy's description of the transport. `Cookie`,
+ * `Authorization`, the client address a proxy reports (`Forwarded`, `Via`, `X-Forwarded-For`,
+ * `X-Real-IP` and the like), and every custom header are left out: an IP allowlist is a guard
+ * too. So is `Baggage`, which carries whatever the app propagates, a user or session ID included.
  */
 const ANONYMOUS_REQUEST_HEADERS = new Set([
   "accept",
@@ -379,6 +381,7 @@ const ANONYMOUS_REQUEST_HEADERS = new Set([
   "save-data",
   "sec-gpc",
   "sec-purpose",
+  "sentry-trace",
   "te",
   "traceparent",
   "tracestate",
@@ -433,7 +436,9 @@ async function anonymousVisitorOpensPage(
   pageUrl.pathname = targetPathname;
   const headers = new Headers();
   for (const [name, value] of options.request.headers) {
-    if (!PAGE_CHECK_DROPPED_HEADERS.has(name.toLowerCase())) headers.append(name, value);
+    if (isAnonymousRequestHeader(name) && !PAGE_CHECK_DROPPED_HEADERS.has(name.toLowerCase())) {
+      headers.append(name, value);
+    }
   }
   headers.set("accept", "text/html");
   headers.set(FARM_MARKDOWN_PAGE_CHECK_HEADER, _getFarmMarkdownPageCheckToken());
@@ -522,8 +527,14 @@ export async function createFarmMarkdownSourceResponse(options: {
   // Any header a browser does not send on its own (an API key, a custom session
   // header, a client certificate from the proxy) may be what a guard trusts, so
   // only the standard request headers come along.
+  //
+  // That request carries this process's page-check token. `farm dev` sends it over HTTP,
+  // where tracing instrumentation adds headers of its own (`baggage`, a vendor's trace IDs);
+  // checked as a caller with credentials, it would ask again, without end. The token vouches
+  // for the headers only, not the client address, and only anonymous headers reach the page.
   const anonymous =
-    hasOnlyAnonymousHeaders(options.request.headers) &&
+    (hasOnlyAnonymousHeaders(options.request.headers) ||
+      _isFarmMarkdownPageCheck(options.request.headers.get(FARM_MARKDOWN_PAGE_CHECK_HEADER))) &&
     (!options.clientAddress || options.clientAddress === FARM_MARKDOWN_ANONYMOUS_CLIENT_ADDRESS);
   if (options.renderPage && (hasMarkdownExtension || !anonymous)) {
     const publicUrl = new URL(url);
@@ -533,6 +544,7 @@ export async function createFarmMarkdownSourceResponse(options: {
       if (isAnonymousRequestHeader(name)) publicHeaders.append(name, value);
     }
     publicHeaders.set("accept", "text/markdown");
+    publicHeaders.set(FARM_MARKDOWN_PAGE_CHECK_HEADER, _getFarmMarkdownPageCheckToken());
     const publicResponse = await options.renderPage(
       new Request(publicUrl, {
         method: options.request.method,
