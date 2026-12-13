@@ -188,6 +188,14 @@ function routeMatchPathname(ctx: MiddlewareContext): string {
  * by its route path. `redirect()` used to compare the raw request path only, so a rule such as
  * `.redirect("/old", "/old/")` or `.redirect("/old", "/fr/old")` stopped after one hop. Its
  * route-path matches skip such a landing, so they never turn a terminating redirect into a loop.
+ * A landing on another hostname never reaches this middleware again, so it is never a loop. The
+ * scheme and port are ignored: behind a TLS-terminating proxy `ctx.url` may say `http:` while
+ * the client used `https:`, and both reach the same app.
+ *
+ * The context does not carry the basePath or locale the router stripped, so the prefix is
+ * recovered as the canonical request path minus its route-path suffix. When the two do not line
+ * up (for example a dot segment the router resolved), no prefix is stripped and the landing is
+ * compared by its raw and canonical paths only.
  */
 function redirectLandsOnSource(
   source: string,
@@ -200,6 +208,7 @@ function redirectLandsOnSource(
   } catch {
     return false;
   }
+  if (landing.hostname !== ctx.url.hostname) return false;
   const landingPathname = withoutTrailingSlash(canonicalizeRequestPathname(landing.pathname));
   // Strip the prefix the router stripped from this request (basePath and locale) from the
   // landing too, so the landing is compared as the route it would be served as.

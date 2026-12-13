@@ -373,6 +373,37 @@ describe("Middleware Chain", () => {
       expect(await location(toFrench, "/fr/old", { i18n })).toBeNull();
     });
 
+    it("redirects to another origin that keeps the path", async () => {
+      const toOtherHost = () => middleware().redirect("/old", "https://other.test/old");
+      expect(await location(toOtherHost(), "/store/old", { basePath: "/store" })).toBe(
+        "https://other.test/old",
+      );
+      expect(await location(toOtherHost(), "/old/")).toBe("https://other.test/old");
+      expect(await location(toOtherHost(), "/%6Fld")).toBe("https://other.test/old");
+      const docs = middleware().redirect("/docs/**", "https://docs.example.com/docs/");
+      expect(
+        await location(docs, "/fr/docs/intro", {
+          i18n: { locales: ["en", "fr"], defaultLocale: "en" },
+        }),
+      ).toBe("https://docs.example.com/docs/");
+    });
+
+    it("strips both basePath and locale when checking a same-origin landing", async () => {
+      const i18n = { locales: ["en", "fr"], defaultLocale: "en" };
+      const chain = () => middleware().redirect("/old", "/store/fr/old/");
+      expect(await location(chain(), "/store/old", { basePath: "/store", i18n })).toBe(
+        "/store/fr/old/",
+      );
+      expect(await location(chain(), "/store/fr/old", { basePath: "/store", i18n })).toBeNull();
+      expect(await location(chain(), "/st%6Fre/fr/old", { basePath: "/store", i18n })).toBeNull();
+      expect(
+        await location(middleware().redirect("/old", "/new"), "/store/fr/old", {
+          basePath: "/store",
+          i18n,
+        }),
+      ).toBe("/new");
+    });
+
     it("redirects a trailing-slash spelling whose landing the source does not match", async () => {
       const chain = middleware().when(
         (ctx) => ctx.pathname.endsWith("/"),
