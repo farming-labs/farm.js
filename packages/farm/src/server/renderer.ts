@@ -4101,7 +4101,11 @@ window.__FARM_I18N__ = ${serializedI18n};
         });
       }
     } catch (error) {
-      emitFarmRenderError(req, route, error);
+      // A thrown Response, redirect() or notFound() answers the request (the page's catch sends
+      // it), as on the streaming path and in production: none of them is a render error.
+      if (!isWebResponse(error) && !isFarmRedirectError(error) && !isFarmNotFoundError(error)) {
+        emitFarmRenderError(req, route, error);
+      }
       throw error;
     } finally {
       clearMiddlewareData?.();
