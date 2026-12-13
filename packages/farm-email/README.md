@@ -103,6 +103,7 @@ The send, schedule, and preview routes spend the app's Resend credits and send f
 domain, so they refuse anonymous callers.
 
 - Pass `authorize(request, { route })`. Return `true` to allow, `false` for `401`, or a `Response`.
+  The request is a copy, so `authorize` can read its body, for example to check `to`.
 - Without `authorize`, the routes answer `401` unless `allowUnauthenticated: true` is set, which is
   only for apps that already gate the base path in middleware.
 - Requests from other origins get `403` unless listed in `allowedOrigins`.

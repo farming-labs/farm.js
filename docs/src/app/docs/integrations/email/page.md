@@ -273,8 +273,9 @@ origin, and `resend()` adds `/schedule`. Those routes send from your domain and 
 provider's quota, so they refuse anonymous callers: without `authorize` they answer `401` and
 nothing is sent.
 
-`authorize` receives the request and the route being called. Return `true` to allow, `false` for a
-generic `401`, or a `Response` to answer the caller yourself.
+`authorize` receives a copy of the request and the route being called, so it can read the body
+without consuming the one the route sends from. Return `true` to allow, `false` for a generic `401`,
+or a `Response` to answer the caller yourself.
 
 ```ts
 export const email = resend({
@@ -304,12 +305,23 @@ resend({ templates, allowUnauthenticated: true });
 
 The recipient (`to`) and template data come from the request body, so `authorize` is where you
 decide who may address mail to whom. `to` may be an array, so check every recipient there, not
-only the first. The sender, copy, and attachment fields (`from`, `replyTo`, `cc`, `bcc`,
-`attachments`, `tags`, `topicId`) come from your template and `defaults` configuration: a request
-that sets any of them is rejected with `400`, so a caller allowed to send a template cannot send
-it as someone else, copy it to extra recipients, or attach files. Resend fetches an attachment's
-`path` URL itself, so a caller-chosen attachment can pull any URL into your mail. To let trusted
-callers choose these fields, opt in:
+only the first:
+
+```ts
+authorize: async (request) => {
+  const user = await getSessionUser(request);
+  if (!user) return false;
+  const { to } = await request.json();
+  return [to].flat().every((address) => address === user.email);
+},
+```
+
+The sender, copy, and attachment fields (`from`, `replyTo`, `cc`, `bcc`, `attachments`, `tags`,
+`topicId`) come from your template and `defaults` configuration: a request that sets any of them
+is rejected with `400`, so a caller allowed to send a template cannot send it as someone else, copy
+it to extra recipients, or attach files. Resend fetches an attachment's `path` URL itself, so a
+caller-chosen attachment can pull any URL into your mail. To let trusted callers choose these
+fields, opt in:
 
 ```ts
 resend({ templates, authorize, allowCallerHeaders: true });
