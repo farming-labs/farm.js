@@ -158,6 +158,8 @@ if (result.data) {
 
 `defaultProvider` can start one provider when `/auth/login` is opened without a `provider` query.
 
+When the provider or Supabase Auth reports an error, for example because the visitor cancelled consent or the code or email link expired, `/auth/callback` redirects to the sign-in page with the reason in `error` and the original `returnTo`. The built-in page shows the message. With the built-in page and `defaultProvider`, the callback answers `400` with the reason instead, because opening that page would start the provider again.
+
 ## Session and logout
 
 ```ts

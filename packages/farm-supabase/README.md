@@ -84,6 +84,10 @@ redirects a signed-out request to the sign-in page with the original path in `re
 A session cookie Supabase cannot decode, such as a truncated or edited `sb-<ref>-auth-token`, reads
 as signed out instead of failing the request, and the response expires it.
 
+When OAuth or an email link fails, for example a cancelled consent or an expired code, the callback
+redirects to the sign-in page with the reason in `error`. With the built-in page and
+`defaultProvider`, it answers `400` with the reason instead, so the provider is not started again.
+
 ## Typed calls
 
 ```ts
