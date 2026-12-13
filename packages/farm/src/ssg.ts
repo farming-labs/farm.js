@@ -161,9 +161,33 @@ export async function resolveRouteRenderingConfigFromFile(
   const source =
     preloadedSource !== undefined
       ? preloadedSource
-      : ((hasActiveFarmSourceSnapshot() ? readFarmSnapshotSource(filePath) : null) ??
-        (await readFile(filePath, "utf8").catch(() => undefined)));
+      : await readFile(filePath, "utf8").catch(() => undefined);
   return resolveRouteRenderingConfig(mod, source, options);
+}
+
+/**
+ * `resolveRouteRenderingConfigFromFile` for a long-lived dev renderer, remembered per loaded
+ * route module. An edit to the page or anything it imports makes Vite evaluate a new module
+ * object, which misses the cache and reads the file again.
+ */
+export function createRouteRenderingConfigResolver() {
+  const cache = new WeakMap<object, Map<string, RouteRenderingConfig>>();
+  return async (
+    mod: RouteModule | null | undefined,
+    filePath: string,
+    options?: RouteRenderingOptions,
+  ): Promise<RouteRenderingConfig> => {
+    const key = `${filePath}\0${options?.experimentalPPR === true ? "1" : "0"}`;
+    const byModule = mod && typeof mod === "object" ? cache.get(mod) : undefined;
+    const cached = byModule?.get(key);
+    if (cached) return cached;
+    const resolved = await resolveRouteRenderingConfigFromFile(mod, filePath, options);
+    if (mod && typeof mod === "object") {
+      if (byModule) byModule.set(key, resolved);
+      else cache.set(mod, new Map([[key, resolved]]));
+    }
+    return resolved;
+  };
 }
 
 /**

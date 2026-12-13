@@ -10,14 +10,8 @@ import {
   collectSSGPages,
   parseRouteRenderingDirective,
   resolveRouteRenderingConfig,
-  resolveRouteRenderingConfigFromFile,
+  createRouteRenderingConfigResolver,
 } from "../ssg";
-import {
-  FarmSourceSnapshotStore,
-  readFarmSnapshotSource,
-  withFarmSourceSnapshot,
-  withFarmSourceSnapshotOf,
-} from "../utils/source-snapshot";
 import type { RouteModule, StaticPathParams } from "../types";
 
 const tempDirs = new Set<string>();
@@ -757,33 +751,23 @@ describe("dynamic SSG path materialization", () => {
     expect(messages).toContain('required parameter "id" is missing or empty');
   });
 
-  it("reuses active build source snapshots in resolveRouteRenderingConfigFromFile", async () => {
-    const dir = await createTempDir("farm-ssg-snapshot-");
-    try {
-      const pagePath = path.join(dir, "page.tsx");
-      await writeFile(
-        pagePath,
-        '"use ssg; 30";\nexport default function Page() { return null; }\n',
-      );
-      const store = new FarmSourceSnapshotStore(false);
-      withFarmSourceSnapshot(() => {
-        expect(readFarmSnapshotSource(pagePath)).toContain('"use ssg; 30"');
-      }, store);
+  it("remembers a module's rendering config until the module is evaluated again", async () => {
+    const dir = await createTempDir("farm-ssg-rendering-cache-");
+    const pagePath = path.join(dir, "page.tsx");
+    await writeFile(pagePath, '"use ssg; 30";\nexport default function Page() { return null; }\n');
+    const resolve = createRouteRenderingConfigResolver();
+    const firstModule = { default: () => null };
 
-      // Remove the file on disk so a snapshot miss would fail to read the directive.
-      await rm(pagePath);
+    expect(await resolve(firstModule, pagePath)).toMatchObject({ ssg: true, revalidate: 30 });
 
-      const resolved = await withFarmSourceSnapshotOf(store, () =>
-        resolveRouteRenderingConfigFromFile({}, pagePath),
-      );
-      expect(resolved).toMatchObject({
-        ssg: true,
-        revalidate: 30,
-        dynamic: "force-static",
-      });
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-      tempDirs.delete(dir);
-    }
+    await writeFile(pagePath, "export default function Page() { return null; }\n");
+    // The same module object reads nothing new: the request path stays off the disk.
+    expect(await resolve(firstModule, pagePath)).toMatchObject({ ssg: true, revalidate: 30 });
+    // An edit makes Vite evaluate a new module object, which reads the edited file.
+    expect(await resolve({ default: () => null }, pagePath)).toMatchObject({ ssg: false });
+    // The PPR option is part of the key.
+    expect(await resolve(firstModule, pagePath, { experimentalPPR: true })).toMatchObject({
+      ssg: false,
+    });
   });
 });

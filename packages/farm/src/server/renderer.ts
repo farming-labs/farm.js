@@ -52,11 +52,7 @@ import {
 } from "../middleware/server";
 import { farmPathGuardCoversPage } from "../middleware/may-handle";
 import { getRequestContextSnapshot } from "../request-context";
-import {
-  matchSSGPage,
-  resolveRouteRenderingConfigFromFile,
-  type RouteRenderingConfig,
-} from "../ssg";
+import { createRouteRenderingConfigResolver, matchSSGPage } from "../ssg";
 import {
   FARM_MARKDOWN_CONTENT_TYPE,
   createFarmMarkdownErrorBody,
@@ -812,7 +808,7 @@ export class ServerRenderer {
   private viteServer?: ViteDevServer;
   private rendererRuntime!: FarmRendererServerModule;
   private rendererServerModuleCurrent: () => boolean = () => true;
-  private routeRenderingConfigCache = new WeakMap<object, Map<string, RouteRenderingConfig>>();
+  private resolveRouteRenderingConfig = createRouteRenderingConfigResolver();
   private reactRenderer?: typeof import("../renderer/react/server");
   private appliedAppSetupModule: unknown;
   private security: ResolvedFarmSecurityConfig;
@@ -1659,31 +1655,6 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
     }
   }
 
-  private async resolveCachedRouteRenderingConfig(
-    routeModule: RouteModule | null | undefined,
-    modulePath: string,
-    experimentalPPR: boolean,
-  ): Promise<RouteRenderingConfig> {
-    const cacheKey = `${modulePath}\0${experimentalPPR ? "1" : "0"}`;
-    if (routeModule && typeof routeModule === "object") {
-      const cached = this.routeRenderingConfigCache.get(routeModule)?.get(cacheKey);
-      if (cached) return cached;
-    }
-
-    const resolved = await resolveRouteRenderingConfigFromFile(routeModule, modulePath, {
-      experimentalPPR,
-    });
-    if (routeModule && typeof routeModule === "object") {
-      let byPath = this.routeRenderingConfigCache.get(routeModule);
-      if (!byPath) {
-        byPath = new Map();
-        this.routeRenderingConfigCache.set(routeModule, byPath);
-      }
-      byPath.set(cacheKey, resolved);
-    }
-    return resolved;
-  }
-
   private getPPRShellBypassReason(
     req: FarmRequest,
     middlewareMap: Map<string, any>,
@@ -2267,10 +2238,10 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
         }
       }
 
-      const renderingConfig = await this.resolveCachedRouteRenderingConfig(
+      const renderingConfig = await this.resolveRouteRenderingConfig(
         routeModule,
         route.modulePath,
-        this.config.experimental?.ppr === true,
+        { experimentalPPR: this.config.experimental?.ppr === true },
       );
       const pprBypassReason = renderingConfig.ppr
         ? this.getPPRShellBypassReason(req, middlewareMap, middlewareContext, pluginExposedContext)
