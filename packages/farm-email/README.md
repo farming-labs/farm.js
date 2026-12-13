@@ -154,6 +154,9 @@ with `400`, so `authorize` can gate scheduling by `route`.
 defaulting to `RESEND_WEBHOOK_SECRET`. A failed verification gets `400`, and `onError` can return a
 response of its own.
 
+When Resend refuses a send or schedule, the route answers with Resend's status and message. When
+Resend can't be reached or answers without an email id, it answers `502`.
+
 ## Entry points
 
 `@farm.js/email/smtp` exports `smtp`, `template`, `SMTP_SERVICES`, and the SMTP types without

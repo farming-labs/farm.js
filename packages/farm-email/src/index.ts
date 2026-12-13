@@ -422,13 +422,15 @@ export function resend<const TTemplates extends EmailTemplates>(
             body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : undefined,
           );
 
+          // Resend's own errors keep their status. With none, Resend was not reached
+          // or sent no id: a gateway failure the caller can retry, not a bad request.
           if (result.error || !result.data?.id) {
             return Response.json(
               {
                 error: result.error?.message ?? "Resend email send failed.",
               },
               {
-                status: result.error?.statusCode ?? 400,
+                status: result.error?.statusCode ?? 502,
               },
             );
           }
@@ -550,13 +552,15 @@ export function resend<const TTemplates extends EmailTemplates>(
             body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : undefined,
           );
 
+          // Resend's own errors keep their status. With none, Resend was not reached
+          // or sent no id: a gateway failure the caller can retry, not a bad request.
           if (result.error || !result.data?.id) {
             return Response.json(
               {
                 error: result.error?.message ?? "Resend email scheduling failed.",
               },
               {
-                status: result.error?.statusCode ?? 400,
+                status: result.error?.statusCode ?? 502,
               },
             );
           }
