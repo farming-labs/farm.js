@@ -151,6 +151,8 @@ An authenticated response contains:
 
 The organization ID is useful for looking up your app's tenant record. Authorization roles and permissions still need to be resolved by your application.
 
+WorkOS access tokens are short-lived. When one has expired, Farm.js uses the refresh token in the sealed cookie to get a new one and sends the updated cookie with the response, from both this route and protected-route checks. If WorkOS has ended the session, the request is treated as signed out.
+
 ## Logout
 
 ```ts
