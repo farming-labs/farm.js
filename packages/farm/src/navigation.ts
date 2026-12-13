@@ -4,7 +4,7 @@ import {
   useSearchParams,
   type FarmRouterNavigateOptions,
 } from "./client/router";
-import { getActiveFarmSPARouter } from "./client/router-runtime";
+import { getActiveFarmSPARouter, loadFarmSPARouter } from "./client/router-runtime";
 import { applyFarmBasePath, getFarmBasePath } from "./base-path";
 
 export {
@@ -38,13 +38,16 @@ export function useRouter() {
     },
     refresh() {
       if (typeof window === "undefined") return Promise.resolve();
-      return getActiveFarmSPARouter()?.refresh() ?? Promise.resolve();
+      const router = getActiveFarmSPARouter();
+      return router ? router.refresh() : loadFarmSPARouter().then((loaded) => loaded.refresh());
     },
     prefetch(href: string) {
       if (typeof window === "undefined") return Promise.resolve();
-      return (
-        getActiveFarmSPARouter()?.prefetch(applyFarmBasePath(href, basePath)) ?? Promise.resolve()
-      );
+      const target = applyFarmBasePath(href, basePath);
+      const router = getActiveFarmSPARouter();
+      return router
+        ? router.prefetch(target)
+        : loadFarmSPARouter().then((loaded) => loaded.prefetch(target));
     },
   };
 }

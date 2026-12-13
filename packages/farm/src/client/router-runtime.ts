@@ -5,8 +5,11 @@ import type {
   FarmNavigationState,
   SPARouter,
 } from "./spa-router";
+import { resolveFarmNavigationURL } from "./navigation-url";
 
 export const FARM_PAGE_STATE_KEY = "__farmPageState";
+const FARM_HISTORY_KEY = "__farmHistoryKey";
+const FARM_HISTORY_INDEX_KEY = "__farmHistoryIndex";
 
 export const IDLE_NAVIGATION_STATE: FarmNavigationState = {
   state: "idle",
@@ -48,6 +51,7 @@ interface PendingScrollElement {
 }
 
 let fallbackSPARouter: FarmInstalledSPARouter | undefined;
+let fallbackSPARouterLoad: Promise<FarmInstalledSPARouter> | undefined;
 const pendingNavigationListeners = new Set<PendingNavigationListener>();
 const pendingBlockers = new Set<PendingBlocker>();
 const pendingScrollElements = new Set<PendingScrollElement>();
@@ -59,13 +63,40 @@ export function getInstalledFarmSPARouter(): SPARouter | undefined {
 
 /**
  * Returns the browser-installed SPA router (`window.__FARM_SPA_ROUTER__`), or the
- * fallback `SPARouter` singleton if `./spa-router` was explicitly instantiated.
+ * fallback `SPARouter` singleton once `./spa-router` has been loaded.
  * Production builds install `window.__FARM_SPA_ROUTER__` and never load `./spa-router`,
  * keeping the dev router out of production client bundles.
  */
 export function getActiveFarmSPARouter(): FarmInstalledSPARouter | undefined {
   if (typeof window === "undefined") return undefined;
   return getInstalledFarmSPARouter() ?? fallbackSPARouter;
+}
+
+/**
+ * The active router, loading `./spa-router` when the page installed none (RSC apps, embedded
+ * use). Every router hook imported it statically before; it is now a chunk that only those
+ * pages fetch. Registrations made while it loads are handed to it.
+ */
+export function loadFarmSPARouter(): Promise<FarmInstalledSPARouter> {
+  const active = getActiveFarmSPARouter();
+  if (active) return Promise.resolve(active);
+  fallbackSPARouterLoad ??= import("./spa-router").then(
+    ({ getRouter }) => {
+      const router = getRouter();
+      attachFallbackFarmSPARouter(router);
+      return router;
+    },
+    (error: unknown) => {
+      fallbackSPARouterLoad = undefined;
+      throw error;
+    },
+  );
+  return fallbackSPARouterLoad;
+}
+
+function startFarmSPARouterLoad(): void {
+  if (typeof window === "undefined") return;
+  void loadFarmSPARouter();
 }
 
 export function attachFallbackFarmSPARouter(router: FarmInstalledSPARouter): void {
@@ -110,6 +141,7 @@ export function subscribeFarmNavigation(listener: FarmNavigationListener): () =>
   const entry: PendingNavigationListener = { listener };
   pendingNavigationListeners.add(entry);
   listener(IDLE_NAVIGATION_STATE);
+  startFarmSPARouterLoad();
   return () => {
     pendingNavigationListeners.delete(entry);
     entry.unsubscribe?.();
@@ -127,6 +159,7 @@ export function addFarmNavigationBlocker(
   }
   const entry: PendingBlocker = { blocker, shouldBlockUnload };
   pendingBlockers.add(entry);
+  startFarmSPARouterLoad();
   return () => {
     pendingBlockers.delete(entry);
     entry.unsubscribe?.();
@@ -141,6 +174,7 @@ export function registerFarmScrollElement(key: string, element: HTMLElement): ()
   }
   const entry: PendingScrollElement = { key, element };
   pendingScrollElements.add(entry);
+  startFarmSPARouterLoad();
   return () => {
     pendingScrollElements.delete(entry);
     entry.unsubscribe?.();
@@ -161,12 +195,14 @@ export function writeFallbackPageState(
   href?: string,
 ): void {
   if (typeof window === "undefined") return;
-  const url = href ? new URL(href, window.location.href).toString() : window.location.href;
+  const url = href
+    ? resolveFarmNavigationURL(href, window.location.href).toString()
+    : window.location.href;
   const parsed = new URL(url);
   const path = parsed.pathname + parsed.search + parsed.hash;
   const base =
     window.history.state && typeof window.history.state === "object"
-      ? { ...(window.history.state as object) }
+      ? { ...(window.history.state as Record<string, unknown>) }
       : {};
   const nextState: Record<string, unknown> = {
     ...base,
@@ -175,7 +211,12 @@ export function writeFallbackPageState(
   };
   if (action === "replace") {
     window.history.replaceState(nextState, "", url);
-  } else {
-    window.history.pushState(nextState, "", url);
+    return;
   }
+  // A pushed entry is new: it must not share the current entry's scroll key, as SPARouter's
+  // own push guarantees.
+  delete nextState[FARM_HISTORY_KEY];
+  const index = base[FARM_HISTORY_INDEX_KEY];
+  if (typeof index === "number") nextState[FARM_HISTORY_INDEX_KEY] = index + 1;
+  window.history.pushState(nextState, "", url);
 }

@@ -4,16 +4,13 @@ import { createFarmRouter, type FarmRouter, type FarmRouterRouteInput } from "./
 import {
   getActiveFarmSPARouter,
   IDLE_NAVIGATION_STATE,
+  loadFarmSPARouter,
   readPageState,
   subscribeFarmNavigation,
   writeFallbackPageState,
+  type FarmInstalledSPARouter,
 } from "./client/router-runtime";
 import type { FarmNavigationState, FarmNavigateOptions } from "./client/spa-router";
-import {
-  isFarmBlockedNavigationURL,
-  isFarmExternalNavigationURL,
-  resolveFarmNavigationURL,
-} from "./client/navigation-url";
 import { notifyHistoryChange, subscribeHistoryChange } from "./client/history-sync";
 import { _peekCurrentRequestUrl } from "./server/request-bridge";
 import { getFarmClientDataCache, type FarmClientCacheStatus } from "./client-cache";
@@ -115,6 +112,13 @@ export interface FarmRendererRouter extends FarmClientStore<FarmRendererRouterSn
   replaceState<TState>(state: TState, href?: string): void;
 }
 
+/** Run `use` on the page's router, loading the SPA router first when the page installed none. */
+function withRouter(use: (router: FarmInstalledSPARouter) => Promise<void>): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve();
+  const router = getActiveFarmSPARouter();
+  return router ? use(router) : loadFarmSPARouter().then(use);
+}
+
 export function createRendererRouter(options: FarmRendererRouterOptions = {}): FarmRendererRouter {
   const basePath =
     options.basePath === undefined ? getFarmBasePath() : normalizeFarmBasePath(options.basePath);
@@ -145,49 +149,18 @@ export function createRendererRouter(options: FarmRendererRouterOptions = {}): F
       };
     },
     push(href, navigateOptions) {
-      if (typeof window === "undefined") return Promise.resolve();
       const target = resolveRendererHref(href, basePath);
-      const router = getActiveFarmSPARouter();
-      if (router) return router.navigate(target, navigateOptions);
-      const url = resolveFarmNavigationURL(target, window.location.href);
-      if (isFarmBlockedNavigationURL(url)) return Promise.resolve();
-      if (isFarmExternalNavigationURL(url, window.location.origin)) {
-        window.location.assign(url.toString());
-        return Promise.resolve();
-      }
-      window.history.pushState(null, "", target);
-      notifyHistoryChange("url-search");
-      return Promise.resolve();
+      return withRouter((router) => router.navigate(target, navigateOptions));
     },
     replace(href, navigateOptions) {
-      if (typeof window === "undefined") return Promise.resolve();
       const target = resolveRendererHref(href, basePath);
-      const router = getActiveFarmSPARouter();
-      if (router) {
-        return router.navigate(target, {
-          ...navigateOptions,
-          replace: true,
-        });
-      }
-      const url = resolveFarmNavigationURL(target, window.location.href);
-      if (isFarmBlockedNavigationURL(url)) return Promise.resolve();
-      if (isFarmExternalNavigationURL(url, window.location.origin)) {
-        window.location.replace(url.toString());
-        return Promise.resolve();
-      }
-      window.history.replaceState(null, "", target);
-      notifyHistoryChange("url-search");
-      return Promise.resolve();
+      return withRouter((router) => router.navigate(target, { ...navigateOptions, replace: true }));
     },
-    refresh: (refreshOptions) =>
-      typeof window === "undefined"
-        ? Promise.resolve()
-        : (getActiveFarmSPARouter()?.refresh(refreshOptions) ?? Promise.resolve()),
-    prefetch: (href) =>
-      typeof window === "undefined"
-        ? Promise.resolve()
-        : (getActiveFarmSPARouter()?.prefetch(resolveRendererHref(href, basePath)) ??
-          Promise.resolve()),
+    refresh: (refreshOptions) => withRouter((router) => router.refresh(refreshOptions)),
+    prefetch: (href) => {
+      const target = resolveRendererHref(href, basePath);
+      return withRouter((router) => router.prefetch(target));
+    },
     back() {
       if (typeof window !== "undefined") window.history.back();
     },
