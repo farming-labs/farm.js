@@ -649,6 +649,16 @@ describe("local() jobs runtime", () => {
     ).toThrowError(/pollIntervalMs[\s\S]*leaseMs[\s\S]*tickLimit[\s\S]*retryDelayMs[\s\S]*storage/);
   });
 
+  it("refuses timer options longer than a timer can wait", () => {
+    // setTimeout and setInterval run a longer delay after 1 ms, which aborted every attempt.
+    expect(() =>
+      local({ leaseMs: 2 ** 31, pollIntervalMs: 30 * 24 * 60 * 60 * 1000 }),
+    ).toThrowError(
+      /pollIntervalMs` must be at most 2147483647[\s\S]*leaseMs` must be at most 2147483647/,
+    );
+    expect(() => local({ leaseMs: 2 ** 31 - 1, pollIntervalMs: 2 ** 31 - 1 })).not.toThrow();
+  });
+
   it("refuses the in-memory default storage in production", async () => {
     vi.stubEnv("NODE_ENV", "production");
     const integration = jobs({

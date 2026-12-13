@@ -31,7 +31,7 @@ export interface LocalJobsRuntimeOptions {
   /**
    * How often this process looks for runs that are due, or `false` to rely on
    * the tick route alone. Serverless functions do not stay alive between
-   * requests, so schedule the tick route with `cron` there.
+   * requests, so schedule the tick route with `cron` there. At most 2147483647.
    * @default 1000
    */
   pollIntervalMs?: number | false;
@@ -39,7 +39,7 @@ export interface LocalJobsRuntimeOptions {
    * How long one attempt holds its run. When it ends, the attempt's `signal`
    * aborts and the task should stop. A run whose lease ended without a result
    * is attempted again, but never while this process still runs its previous
-   * attempt.
+   * attempt. At most 2147483647 (about 24.8 days), the longest timer delay.
    * @default 300000
    */
   leaseMs?: number;
@@ -122,6 +122,8 @@ const RUN_ID_PATTERN = /^run_[a-f0-9]{32}$/;
 const TIME_WIDTH = 15;
 /** How long `dispose()` waits for a task it aborted to return. */
 const DISPOSE_WAIT_MS = 5_000;
+/** The longest delay setTimeout and setInterval honor. A longer one runs after 1 ms. */
+const MAX_TIMER_MS = 2_147_483_647;
 
 function readNodeEnv(): string | undefined {
   return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
@@ -228,8 +230,17 @@ function validateOptions(options: LocalJobsRuntimeOptions) {
       );
     }
   };
-  if (options.pollIntervalMs !== false) positive("pollIntervalMs", options.pollIntervalMs);
-  positive("leaseMs", options.leaseMs);
+  // These two become timer delays, so they must fit in one.
+  const timer = (name: keyof LocalJobsRuntimeOptions, value: unknown) => {
+    positive(name, value);
+    if (typeof value === "number" && Number.isFinite(value) && value > MAX_TIMER_MS) {
+      issues.push(
+        `\`${name}\` must be at most ${MAX_TIMER_MS} (about 24.8 days), the longest delay a timer supports; received ${value}.`,
+      );
+    }
+  };
+  if (options.pollIntervalMs !== false) timer("pollIntervalMs", options.pollIntervalMs);
+  timer("leaseMs", options.leaseMs);
   positive("retentionMs", options.retentionMs);
   positive("tickLimit", options.tickLimit, true);
   const retry = options.retryDelayMs;
