@@ -73,8 +73,8 @@ For a request matching `protectedRoutes`, Farm calls `authenticateRequest` from 
 
 - an authenticated request continues to the page or API handler;
 - Clerk handshake and cookie responses are forwarded as they are;
-- a signed-out request gets a `307` redirect to `signInUrl`, with the original pathname in
-  Clerk's `redirect_url`.
+- a signed-out request gets a `307` redirect to `signInUrl`, with the original path and query
+  string in Clerk's `redirect_url`.
 
 Clerk accepts the request origin as the only authorized party by default. List every trusted origin
 when there are several:
