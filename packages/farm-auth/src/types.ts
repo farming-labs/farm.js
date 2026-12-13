@@ -1,5 +1,10 @@
 export interface FarmAuthEmailAndPasswordConfig {
-  /** Require a verified email before creating a session. @default false */
+  /**
+   * @deprecated Farm.js Auth sends no email, so it cannot verify addresses and `true` is a
+   * configuration error. Use `integrations.auth` with `betterAuth()` and Better Auth's
+   * `emailVerification.sendVerificationEmail` to require verified emails.
+   * @default false
+   */
   requireEmailVerification?: boolean;
   /** Smallest accepted password length. @default 8 */
   minPasswordLength?: number;
