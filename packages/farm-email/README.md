@@ -57,6 +57,8 @@ What SMTP doesn't do:
 - No schedule route. `idempotencyKey`, `scheduledAt`, `tags`, and `topicId` are refused with `400`.
 - Attachments are inline base64 `content` only; the integration never reads a file path or fetches
   a URL.
+- One address string never names several recipients. A comma-separated list or a group in `to`,
+  `cc`, `bcc`, or `replyTo` is refused with `400`; pass an array.
 - Mail to a remote server always uses TLS. Only loopback hosts such as a local Mailpit may skip it.
 - Delivery webhooks stay with your provider.
 - It needs a runtime with TCP sockets. It is tested on Node.

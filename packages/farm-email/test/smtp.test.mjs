@@ -447,6 +447,66 @@ test("delivers bcc copies and attachments over SMTP without header injection", a
   assert.match(message.raw, /\r\naGVsbG8=\r\n/);
 });
 
+test("each address entry names one recipient, so authorize sees where the mail goes", async (t) => {
+  const server = await startSmtpServer();
+  t.after(server.close);
+  const fields = ["to", "cc", "bcc", "replyTo"];
+  // The docs' advice, for every address field: check each recipient.
+  const guarded = smtp({
+    host: "127.0.0.1",
+    port: server.port,
+    defaults: { from: "noreply@app.test" },
+    templates,
+    allowCallerHeaders: true,
+    authorize: async (request) => {
+      const body = await request.clone().json();
+      return fields.every(
+        (field) =>
+          body[field] === undefined ||
+          [body[field]]
+            .flat()
+            .every((address) => typeof address === "string" && address.endsWith("@app.test")),
+      );
+    },
+  });
+
+  for (const field of fields) {
+    for (const value of [
+      "victim@evil.test, ok@app.test",
+      "victim@evil.test;ok@app.test",
+      "Friends: victim@evil.test, ok@app.test",
+      "victim@evil.test\r\nX: ok@app.test",
+      "victim@evil.test ok@app.test",
+      ["ok@app.test", "victim@evil.test,ok@app.test"],
+    ]) {
+      // Each value passes the check above, so a 400 here is the route's own.
+      const response = await send(guarded, { [field]: value });
+      assert.equal(response.status, 400, `should refuse ${field}: ${JSON.stringify(value)}`);
+      assert.match((await response.json()).error, new RegExp(`${field} .*as an array`));
+    }
+  }
+  assert.equal(server.messages.length, 0);
+
+  const listed = await send(guarded, { to: ["a@app.test", "b@app.test"] });
+  assert.equal(listed.status, 200);
+  assert.deepEqual((await listed.json()).to, ["a@app.test", "b@app.test"]);
+  assert.deepEqual(server.messages[0].to, ["a@app.test", "b@app.test"]);
+
+  // A display name is still one recipient.
+  const named = smtp({
+    host: "127.0.0.1",
+    port: server.port,
+    defaults: { from: "noreply@app.test" },
+    templates,
+    allowUnauthenticated: true,
+  });
+  const to = ["Ada <ada@app.test>", '"Lovelace, Ada" <lovelace@app.test>'];
+  const response = await send(named, { to });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).to, to);
+  assert.deepEqual(server.messages[1].to, ["ada@app.test", "lovelace@app.test"]);
+});
+
 test("validates recipients and templates before contacting the server", async () => {
   let sends = 0;
   const integration = smtp({
