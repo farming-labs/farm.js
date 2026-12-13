@@ -215,7 +215,12 @@ import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { FarmUserConfig } from "./config";
-import { getFarmAppDirectories, getFarmLayerAliases, getFarmSourceRoots } from "./layers";
+import {
+  getFarmAppDirectories,
+  getFarmLayerAliases,
+  getFarmSourceRoots,
+  isFarmConfigFile,
+} from "./layers";
 import { createFarmDevClientManifest } from "./server/dev-client-manifest";
 import { farmEnvironmentFunctionsPlugin } from "./environment-vite";
 import { FARM_VERSION } from "./version";
@@ -834,25 +839,6 @@ export function farmServerOnlyEntriesPlugin(
     },
   };
 }
-
-const FARM_CONFIG_FILENAMES = new Set([
-  "farm.config.ts",
-  "farm.config.tsx",
-  "farm.config.mts",
-  "farm.config.cts",
-  "farm.config.js",
-  "farm.config.jsx",
-  "farm.config.mjs",
-  "farm.config.cjs",
-  "config.ts",
-  "config.tsx",
-  "config.mts",
-  "config.cts",
-  "config.js",
-  "config.jsx",
-  "config.mjs",
-  "config.cjs",
-]);
 
 function serializeFarmInlineValue(value: unknown): string {
   return JSON.stringify(value)
@@ -1947,16 +1933,6 @@ const VITE_CONFIG_FILENAMES = new Set([
   "vite.config.mts",
   "vite.config.cts",
 ]);
-
-function isFarmConfigFile(file: string, root: string): boolean {
-  const normalized = file.replace(/\\/g, "/");
-  const rootSlug = root.replace(/\\/g, "/").replace(/\/+$/, "");
-  const relative = normalized.startsWith(`${rootSlug}/`)
-    ? normalized.slice(rootSlug.length + 1)
-    : normalized;
-
-  return FARM_CONFIG_FILENAMES.has(relative);
-}
 
 const warnedClientBoundaryIds = new Set<string>();
 

@@ -1,4 +1,5 @@
 import {
+  FARM_CONFIG_FILENAMES,
   FARM_RSC_INSTALL_HINT,
   formatFarmRscBlockingMessage,
   formatFarmRscFallbackMessage,
@@ -135,16 +136,6 @@ type WorkspaceContext = {
 
 const REGISTRY_TIMEOUT_MS = 10_000;
 const ROUTE_EXTENSIONS = ["ts", "tsx", "js", "jsx", "vue", "md", "mdx"];
-const CONFIG_FILES = [
-  "farm.config.ts",
-  "farm.config.mts",
-  "farm.config.js",
-  "farm.config.mjs",
-  "config.ts",
-  "config.mts",
-  "config.js",
-  "config.mjs",
-];
 const PACKAGE_MANAGER_LOCKFILES: ReadonlyArray<readonly [FarmPackageManager, readonly string[]]> = [
   ["pnpm", ["pnpm-lock.yaml"]],
   ["yarn", ["yarn.lock"]],
@@ -1650,7 +1641,7 @@ function describeRootStorageDriver(storage: unknown): string {
 }
 
 function findConfigFile(root: string, configPath?: string): string | undefined {
-  const candidates = configPath ? [configPath, ...CONFIG_FILES] : CONFIG_FILES;
+  const candidates = configPath ? [configPath, ...FARM_CONFIG_FILENAMES] : FARM_CONFIG_FILENAMES;
   return candidates
     .map((candidate) => (path.isAbsolute(candidate) ? candidate : path.join(root, candidate)))
     .find(existsSync);

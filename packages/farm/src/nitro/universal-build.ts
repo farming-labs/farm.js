@@ -176,7 +176,7 @@ import {
   prepareFarmCronForNitro,
 } from "../cron";
 import { nitroRouteRulesBelowBasePath, routeRulesToNitroRouteRules } from "../route-rules";
-import { getFarmAppDirectories } from "../layers";
+import { findFarmConfigFile, getFarmAppDirectories } from "../layers";
 import { HOISTED_HEAD_ELEMENT } from "../server/full-document";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import type { ProgrammaticClientRoutes } from "../programmatic-routes-client";
@@ -1669,32 +1669,6 @@ function hasProjectPostcssConfig(root: string): boolean {
       return false;
     }
   });
-}
-
-async function findFarmConfigPath(root: string): Promise<string | null> {
-  const fs = await import("fs/promises");
-  const candidates = [
-    "farm.config.ts",
-    "farm.config.mts",
-    "farm.config.js",
-    "farm.config.mjs",
-    "config.ts",
-    "config.mts",
-    "config.js",
-    "config.mjs",
-  ];
-
-  for (const candidate of candidates) {
-    const resolvedPath = path.join(root, candidate);
-    try {
-      await fs.access(resolvedPath);
-      return resolvedPath;
-    } catch {
-      // Continue checking the next supported config path.
-    }
-  }
-
-  return null;
 }
 
 function hasFarmPluginRoutes(config: ResolvedFarmConfig): boolean {
@@ -7631,7 +7605,7 @@ async function buildSSRInMemory(
     hasServerCacheConfig ||
     hasFarmServerStorageConfig(config.storage) ||
     hasIntegrationProviders
-      ? await findFarmConfigPath(root)
+      ? (findFarmConfigFile(root) ?? null)
       : null;
   const hasRuntimeConfigModule = hasFarmRuntimeConfigModule(config, configModulePath);
   const hasRuntimeIntegrationConfig = hasRuntimeConfigModule && hasAnyConfiguredIntegrations;

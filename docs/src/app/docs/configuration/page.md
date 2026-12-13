@@ -39,6 +39,13 @@ export default defineConfig({
 
 `defineConfig` is the canonical Farm.js helper. `defineFarmConfig` remains available as a deprecated exact alias for existing applications.
 
+Farm.js reads the first of these files it finds in the app root, in this order:
+`farm.config.ts`, `farm.config.mts`, `farm.config.js`, `farm.config.mjs`, `config.ts`,
+`config.mts`, `config.js`, `config.mjs`, `farm.config.tsx`, `farm.config.cts`,
+`farm.config.jsx`, `farm.config.cjs`, `config.tsx`, `config.cts`, `config.jsx`, and `config.cjs`.
+A `.cjs` config may assign `module.exports` instead of using `export default`. When
+none exists, `farm build` names the folder it searched and these file names.
+
 When `farm dev`, `farm build`, or another command resolves the config, Farm.js checks the
 top-level keys and the keys directly under `experimental` after merging layers. It warns once
 per unknown key and suggests a correction when there is one close match. For example,
