@@ -1546,12 +1546,18 @@ export async function resolveConfig(
 }
 
 function formatConfigLoadError(error: unknown, diagnostic?: ConfigLoadDiagnostic): string {
+  const location = diagnostic?.location ? ` (${diagnostic.location})` : "";
   if (error && (typeof error === "object" || typeof error === "function")) {
     for (const property of ["message", "stack", "name"] as const) {
       try {
         const value =
           property === "stack" && diagnostic ? diagnostic.stack : Reflect.get(error, property);
-        if (typeof value === "string" && value) return value;
+        if (typeof value !== "string" || !value) continue;
+        if (property !== "stack") return value + location;
+        // A stack stands in for an empty message: the location follows its first line, as it
+        // follows a message, rather than its last frame.
+        const [first, ...frames] = value.split("\n");
+        return [first + location, ...frames].join("\n");
       } catch {
         // Continue to the next diagnostic when an exotic getter throws.
       }
@@ -1648,9 +1654,8 @@ export async function loadConfig(
         },
       );
     } catch (error) {
-      const location = diagnostic?.location;
       const configError = new Error(
-        `Failed to load config from ${relativePath}: ${formatConfigLoadError(error, diagnostic)}${location ? ` (${location})` : ""}`,
+        `Failed to load config from ${relativePath}: ${formatConfigLoadError(error, diagnostic)}`,
       );
       (configError as Error & { cause?: unknown }).cause = error;
       throw configError;
