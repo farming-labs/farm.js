@@ -9,13 +9,14 @@ export function getOrigin(request: Request, configuredBaseUrl?: string): string 
   return configuredBaseUrl || new URL(request.url).origin;
 }
 
-export function getReturnTo(rawValue: string | null | undefined, fallback = "/"): string {
+export function getReturnTo(rawValue: unknown, fallback = "/"): string {
   // Must be a same-origin, root-relative path. A bare startsWith("/") check is
   // not enough: "//evil.com" (protocol-relative) and "/\evil.com" (browsers
   // and the URL parser treat "\" as "/") both begin with "/" yet resolve to a
   // foreign origin when passed to `new URL(returnTo, origin)`, giving an open
-  // redirect after a legitimate login.
-  if (!rawValue || !isSameOriginRootRelativePath(rawValue)) {
+  // redirect after a legitimate login. A JSON body can also carry a number,
+  // array, or object here, which falls back too.
+  if (typeof rawValue !== "string" || !isSameOriginRootRelativePath(rawValue)) {
     return fallback;
   }
 
