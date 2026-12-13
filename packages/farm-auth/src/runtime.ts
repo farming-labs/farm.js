@@ -24,7 +24,10 @@ interface FarmAuthRuntimeOptions {
 interface BetterAuthRuntime {
   handler(request: Request): Promise<Response>;
   api: {
-    getSession(input: { headers: Headers }): Promise<unknown>;
+    getSession(input: {
+      headers: Headers;
+      query?: { disableCookieCache?: boolean; disableRefresh?: boolean };
+    }): Promise<unknown>;
   };
 }
 

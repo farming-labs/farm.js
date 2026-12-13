@@ -67,6 +67,8 @@ const user = await auth.user({ required: true });
 
 An anonymous request throws a `401` response with the stable code `FARM_AUTH_REQUIRED`. There is no separate `requireUser` API to learn.
 
+The server helpers read the session without extending it, because extending it sends a new cookie and a helper has no response to put it on. Sessions are extended by the auth route: once per `session.updateAge`, the client's next session read (`useAuth` or `getSession`) moves the expiry forward and refreshes the cookie with it.
+
 Farm.js Auth does not configure or inspect pages. Authentication answers who made the current request; each page, server function, or API route decides what that user may do.
 
 ## React hook
