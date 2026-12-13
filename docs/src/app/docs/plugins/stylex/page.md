@@ -138,5 +138,5 @@ HMR runtime are either enabled together or omitted together.
   call.
 
 Because the development stylesheet must be present in the managed document before paint, the
-plugin uses Farm.js's final HTML transform during development. This buffers streamed development HTML;
-production streaming is unchanged.
+plugin uses Farm.js's final HTML transform during development. This buffers streamed development HTML.
+The plugin registers that transform only in `farm dev`, so production HTML still streams.
