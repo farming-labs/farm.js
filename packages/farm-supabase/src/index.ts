@@ -1,4 +1,11 @@
-import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import {
+  combineChunks,
+  createServerClient,
+  DEFAULT_COOKIE_OPTIONS,
+  isChunkLike,
+  stringFromBase64URL,
+  type CookieOptions,
+} from "@supabase/ssr";
 import type { FarmIntegrationHandlerContext, FarmIntegrationLogger } from "@farm.js/core";
 import {
   api as clientApi,
@@ -763,12 +770,72 @@ function renderCheckEmailPage(
   });
 }
 
+const SUPABASE_BASE64_PREFIX = "base64-";
+const SUPABASE_AUTH_COOKIE = /^sb-.+-auth-token/;
+
+/**
+ * Read the request cookies for `@supabase/ssr`, leaving out any cookie group it
+ * could not decode.
+ *
+ * `@supabase/ssr` stores a session as `base64-<base64url>`, split into `.0`,
+ * `.1`, ... chunks when large, and decodes it with a strict decoder that throws
+ * on an invalid character or UTF-8 sequence. supabase-js rethrows that from
+ * getUser() and signOut(), and from the session recovery it starts on its own
+ * where nothing awaits it. One tampered or truncated cookie would then fail
+ * every auth route, including sign-out, and crash a dev server through an
+ * unhandled rejection. Without the group the request reads as signed out.
+ *
+ * Supabase reads only its own keys from this list, so hiding any undecodable
+ * group is safe whatever storage key the client uses. Expiring one changes the
+ * browser's cookies, so only Supabase's `sb-<ref>-auth-token` names are expired.
+ */
+async function readSupabaseRequestCookies(request: Request, setCookies: string[]) {
+  const cookies = parseCookieHeaderList(request.headers.get("cookie"));
+  const checked = new Set<string>();
+  const unreadable: string[] = [];
+
+  for (const { name } of cookies) {
+    const key = name.replace(/\.\d+$/, "");
+    if (checked.has(key)) continue;
+    checked.add(key);
+
+    // Combine the chunks exactly as `@supabase/ssr` does before it decodes them.
+    const value = await combineChunks(
+      key,
+      (chunkName) => cookies.find((cookie) => cookie.name === chunkName)?.value,
+    );
+    if (!value?.startsWith(SUPABASE_BASE64_PREFIX)) continue;
+    try {
+      stringFromBase64URL(value.slice(SUPABASE_BASE64_PREFIX.length));
+    } catch {
+      unreadable.push(key);
+    }
+  }
+
+  if (unreadable.length === 0) {
+    return cookies;
+  }
+
+  const dropped = new Set(
+    cookies
+      .filter((cookie) => unreadable.some((key) => isChunkLike(cookie.name, key)))
+      .map((cookie) => cookie.name),
+  );
+  for (const name of dropped) {
+    if (SUPABASE_AUTH_COOKIE.test(name)) {
+      setCookies.push(serializeCookie(name, "", request, { ...DEFAULT_COOKIE_OPTIONS, maxAge: 0 }));
+    }
+  }
+  return cookies.filter((cookie) => !dropped.has(cookie.name));
+}
+
 function createSupabaseHandler(
   context: Pick<FarmIntegrationHandlerContext, "request" | "req">,
   env: ResolvedSupabaseEnv,
   instance?: SupabaseIntegrationInstance,
 ) {
   const setCookies: string[] = [];
+  let requestCookies: ReturnType<typeof readSupabaseRequestCookies> | undefined;
 
   const options: SupabaseIntegrationClientOptions = {
     auth: {
@@ -777,7 +844,9 @@ function createSupabaseHandler(
     },
     cookies: {
       getAll() {
-        return parseCookieHeaderList(context.request.headers.get("cookie"));
+        // Read once per client so an unreadable cookie is expired only once.
+        requestCookies ??= readSupabaseRequestCookies(context.request, setCookies);
+        return requestCookies;
       },
       setAll(cookiesToSet) {
         for (const cookie of cookiesToSet) {

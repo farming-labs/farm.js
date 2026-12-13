@@ -190,6 +190,8 @@ supabase({
 
 The middleware checks the current Supabase cookie session. Signed-out requests redirect to the configured sign-in page with a root-relative `returnTo`.
 
+A session cookie Supabase cannot decode, such as a truncated or edited `sb-<ref>-auth-token`, counts as signed out on every route, including sign-out, and the response expires it.
+
 ## Options
 
 | Option            | Default                       | Use                                            |
