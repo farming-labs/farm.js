@@ -70,6 +70,45 @@ describe("jobs integration", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("rejects scalar batch items, as trigger rejects a scalar body", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => jsonResponse({ id: "batch_1", runs: ["run_1"] }));
+    const integration = jobs({
+      runtime: trigger({ apiKey: "tr_dev_test" }),
+      tasks: defineTasks({
+        countTokens: task({
+          async run(input: number) {
+            return input;
+          },
+        }),
+      }),
+      authorize: () => true,
+    });
+    const routes = integration.routes as JobsTestRoute[];
+    const batchRoute = routes.find((route) => route.path.endsWith("/batch-trigger"));
+
+    for (const [items, index] of [
+      [[42], 0],
+      [[{ $value: 1 }, "hello"], 1],
+      [[{ $value: 1 }, { $value: 2 }, null], 2],
+    ] as const) {
+      const response = await batchRoute!.handler(
+        new Request("https://farmjs.dev/api/jobs/count-tokens/batch-trigger", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ items }),
+        }),
+        httpContext,
+      );
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toBe(
+        `Batch item ${index} must be a JSON object or array. Send a scalar input as { "$value": ... }.`,
+      );
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("answers HTTP requests only when authorize allows them", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const tasks = defineTasks({
