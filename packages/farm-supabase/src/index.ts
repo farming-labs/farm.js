@@ -127,6 +127,8 @@ interface RenderAuthPageInput {
   providers: string[];
   defaultProvider?: string;
   feedback?: SupabasePageFeedback;
+  /** Cookies the Supabase client wrote while handling this request. */
+  setCookies?: string[];
 }
 
 function createSupabaseApi(input: SupabaseAPIInput = {}) {
@@ -251,13 +253,16 @@ function redirectToPage(
   context: FarmIntegrationHandlerContext,
   configuredBaseUrl: string | undefined,
   params: Record<string, string | null | undefined>,
+  setCookies: string[] = [],
 ) {
   const targetUrl = withSearchParams(
     toAbsoluteUrl(pagePath, context.request, configuredBaseUrl),
     params,
   );
+  const headers = new Headers({ location: targetUrl.toString() });
+  appendSetCookies(headers, setCookies);
 
-  return Response.redirect(targetUrl, 302);
+  return new Response(null, { status: 302, headers });
 }
 
 function readPageFeedback(
@@ -671,12 +676,7 @@ function renderAuthPage(input: RenderAuthPageInput): Response {
   </body>
 </html>`;
 
-  return new Response(html, {
-    status: 200,
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-    },
-  });
+  return htmlResponse(html, input.setCookies);
 }
 
 function renderCheckEmailPage(
@@ -684,6 +684,7 @@ function renderCheckEmailPage(
   signInViewPath: string,
   email: string,
   returnTo: string,
+  setCookies: string[],
 ): Response {
   const requestUrl = context.url;
   const signInUrl = new URL(signInViewPath, requestUrl.origin);
@@ -762,12 +763,13 @@ function renderCheckEmailPage(
   </body>
 </html>`;
 
-  return new Response(html, {
-    status: 200,
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-    },
-  });
+  return htmlResponse(html, setCookies);
+}
+
+function htmlResponse(html: string, setCookies: string[] = []): Response {
+  const headers = new Headers({ "content-type": "text/html; charset=utf-8" });
+  appendSetCookies(headers, setCookies);
+  return new Response(html, { status: 200, headers });
 }
 
 const SUPABASE_BASE64_PREFIX = "base64-";
@@ -1286,17 +1288,29 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
             },
           });
 
+          // signUp() stores the PKCE code verifier the confirmation link needs,
+          // and can refresh an existing session first, so every response from
+          // here on carries the cookies the client wrote.
+          const headers = new Headers();
+          appendSetCookies(headers, setCookies);
+
           if (error) {
             const message = normalizeSupabaseMessage(error.message);
             if (clientRequest) {
-              return jsonError(message, 400);
+              return jsonError(message, 400, headers);
             }
 
             if (pages.signUp && pages.signUp !== signupPath) {
-              return redirectToPage(pages.signUp, context, env.appBaseUrl, {
-                returnTo: parsedRequest.returnTo,
-                error: message,
-              });
+              return redirectToPage(
+                pages.signUp,
+                context,
+                env.appBaseUrl,
+                {
+                  returnTo: parsedRequest.returnTo,
+                  error: message,
+                },
+                setCookies,
+              );
             }
 
             return renderAuthPage({
@@ -1311,11 +1325,9 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
                 tone: "error",
                 message,
               },
+              setCookies,
             });
           }
-
-          const headers = new Headers();
-          appendSetCookies(headers, setCookies);
 
           if (data.session) {
             const redirectTo = new URL(
@@ -1358,11 +1370,17 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
           }
 
           if (pages.signIn && pages.signIn !== loginPath) {
-            return redirectToPage(pages.signIn, context, env.appBaseUrl, {
-              returnTo: parsedRequest.returnTo,
-              message: "check-email",
-              email: parsedRequest.email,
-            });
+            return redirectToPage(
+              pages.signIn,
+              context,
+              env.appBaseUrl,
+              {
+                returnTo: parsedRequest.returnTo,
+                message: "check-email",
+                email: parsedRequest.email,
+              },
+              setCookies,
+            );
           }
 
           return renderCheckEmailPage(
@@ -1370,6 +1388,7 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
             signInViewPath,
             parsedRequest.email,
             parsedRequest.returnTo,
+            setCookies,
           );
         },
       },
