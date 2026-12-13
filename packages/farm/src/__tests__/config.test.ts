@@ -379,6 +379,30 @@ describe("loadConfig", () => {
 });
 
 describe("resolveConfig", () => {
+  it("calls a function-valued `vite` with Vite's command and mode", async () => {
+    const vite = ({ mode, command }: { mode: string; command: string }) => ({
+      define: { M: JSON.stringify(mode), C: JSON.stringify(command) },
+    });
+    const production = await resolveConfig({ vite }, "production");
+    expect(production.vite.define).toEqual({ M: '"production"', C: '"build"' });
+    const development = await resolveConfig({ vite }, "development");
+    expect(development.vite.define).toEqual({ M: '"development"', C: '"serve"' });
+  });
+
+  it("awaits an async `vite` function", async () => {
+    const resolved = await resolveConfig(
+      { vite: async () => ({ plugins: [{ name: "x" }] }) },
+      "production",
+    );
+    expect(resolved.vite.plugins[0].name).toBe("x");
+  });
+
+  it("rejects a `vite` function that does not return a config object", async () => {
+    await expect(resolveConfig({ vite: () => 42 }, "production")).rejects.toThrow(
+      /`vite` in farm\.config is a function that returned number/,
+    );
+  });
+
   it("warns once per unknown path after merging JavaScript config and layers", async ({
     onTestFinished,
   }) => {

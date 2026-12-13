@@ -1298,6 +1298,29 @@ function validateConfigRouteSources<T extends { source: string }>(routes: T[], f
   return routes;
 }
 
+/**
+ * Resolves the `vite` option of farm.config. A function is called with Vite's `ConfigEnv`
+ * and may be async, the same contract as a function-valued `vite.config`.
+ */
+export async function resolveFarmViteOption(
+  value: unknown,
+  env: {
+    command: "build" | "serve";
+    mode: string;
+    isSsrBuild: boolean;
+    isPreview: boolean;
+  },
+): Promise<Record<string, any>> {
+  if (typeof value !== "function") return (value as Record<string, any>) || {};
+  const result = (await value(env)) ?? {};
+  if (typeof result !== "object" || Array.isArray(result)) {
+    throw new TypeError(
+      `[Farm.js] \`vite\` in farm.config is a function that returned ${Array.isArray(result) ? "an array" : typeof result}. Return a Vite config object, for example \`vite: ({ command }) => ({ define: {} })\`.`,
+    );
+  }
+  return result;
+}
+
 export async function resolveConfig(
   userConfig: FarmUserConfig,
   mode: "development" | "production",
@@ -1534,7 +1557,12 @@ export async function resolveConfig(
     serverRuntimeConfig: userConfig.serverRuntimeConfig || {},
     publicRuntimeConfig: userConfig.publicRuntimeConfig || {},
     env,
-    vite: typeof userConfig.vite === "function" ? userConfig.vite({}) : userConfig.vite || {},
+    vite: await resolveFarmViteOption(userConfig.vite, {
+      command: mode === "production" ? "build" : "serve",
+      mode,
+      isSsrBuild: false,
+      isPreview: false,
+    }),
   };
 
   // Every plugin is known now, including those integrations contribute.
