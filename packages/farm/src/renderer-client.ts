@@ -2,12 +2,16 @@
 
 import { createFarmRouter, type FarmRouter, type FarmRouterRouteInput } from "./router";
 import {
-  getRouter as getSPARouter,
+  getActiveFarmSPARouter,
+  IDLE_NAVIGATION_STATE,
+  loadFarmSPARouter,
   readPageState,
-  type FarmNavigationState,
-  type FarmNavigateOptions,
-} from "./client/spa-router";
-import { subscribeHistoryChange } from "./client/history-sync";
+  subscribeFarmNavigation,
+  writeFallbackPageState,
+  type FarmInstalledSPARouter,
+} from "./client/router-runtime";
+import type { FarmNavigationState, FarmNavigateOptions } from "./client/spa-router";
+import { notifyHistoryChange, subscribeHistoryChange } from "./client/history-sync";
 import { _peekCurrentRequestUrl } from "./server/request-bridge";
 import { getFarmClientDataCache, type FarmClientCacheStatus } from "./client-cache";
 import { attachRevalidationListeners } from "./client-revalidation";
@@ -108,15 +112,23 @@ export interface FarmRendererRouter extends FarmClientStore<FarmRendererRouterSn
   replaceState<TState>(state: TState, href?: string): void;
 }
 
+/** Run `use` on the page's router, loading the SPA router first when the page installed none. */
+function withRouter(use: (router: FarmInstalledSPARouter) => Promise<void>): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve();
+  const router = getActiveFarmSPARouter();
+  return router ? use(router) : loadFarmSPARouter().then(use);
+}
+
 export function createRendererRouter(options: FarmRendererRouterOptions = {}): FarmRendererRouter {
   const basePath =
     options.basePath === undefined ? getFarmBasePath() : normalizeFarmBasePath(options.basePath);
   const matcher = options.routes?.length ? createFarmRouter([...options.routes]) : null;
-  const router = getSPARouter();
-  let snapshot = readRendererRouterSnapshot(basePath, matcher, router.getNavigationState());
+  const readNavigationState = () =>
+    getActiveFarmSPARouter()?.getNavigationState() ?? IDLE_NAVIGATION_STATE;
+  let snapshot = readRendererRouterSnapshot(basePath, matcher, readNavigationState());
 
   const read = () => {
-    snapshot = readRendererRouterSnapshot(basePath, matcher, router.getNavigationState());
+    snapshot = readRendererRouterSnapshot(basePath, matcher, readNavigationState());
     return snapshot;
   };
 
@@ -128,7 +140,7 @@ export function createRendererRouter(options: FarmRendererRouterOptions = {}): F
         read();
         listener();
       };
-      const unsubscribeNavigation = router.subscribeNavigation(notify);
+      const unsubscribeNavigation = subscribeFarmNavigation(notify);
       const unsubscribeHistory = subscribeHistoryChange(notify);
       read();
       return () => {
@@ -137,24 +149,18 @@ export function createRendererRouter(options: FarmRendererRouterOptions = {}): F
       };
     },
     push(href, navigateOptions) {
-      return typeof window === "undefined"
-        ? Promise.resolve()
-        : router.navigate(resolveRendererHref(href, basePath), navigateOptions);
+      const target = resolveRendererHref(href, basePath);
+      return withRouter((router) => router.navigate(target, navigateOptions));
     },
     replace(href, navigateOptions) {
-      return typeof window === "undefined"
-        ? Promise.resolve()
-        : router.navigate(resolveRendererHref(href, basePath), {
-            ...navigateOptions,
-            replace: true,
-          });
+      const target = resolveRendererHref(href, basePath);
+      return withRouter((router) => router.navigate(target, { ...navigateOptions, replace: true }));
     },
-    refresh: (refreshOptions) =>
-      typeof window === "undefined" ? Promise.resolve() : router.refresh(refreshOptions),
-    prefetch: (href) =>
-      typeof window === "undefined"
-        ? Promise.resolve()
-        : router.prefetch(resolveRendererHref(href, basePath)),
+    refresh: (refreshOptions) => withRouter((router) => router.refresh(refreshOptions)),
+    prefetch: (href) => {
+      const target = resolveRendererHref(href, basePath);
+      return withRouter((router) => router.prefetch(target));
+    },
     back() {
       if (typeof window !== "undefined") window.history.back();
     },
@@ -163,13 +169,27 @@ export function createRendererRouter(options: FarmRendererRouterOptions = {}): F
     },
     pushState(state, href) {
       if (typeof window !== "undefined") {
-        router.pushState(state, href && resolveRendererHref(href, basePath));
+        const resolvedHref = href && resolveRendererHref(href, basePath);
+        const router = getActiveFarmSPARouter();
+        if (router) {
+          router.pushState(state, resolvedHref);
+        } else {
+          writeFallbackPageState("push", state, resolvedHref);
+          notifyHistoryChange("page-state");
+        }
         read();
       }
     },
     replaceState(state, href) {
       if (typeof window !== "undefined") {
-        router.replaceState(state, href && resolveRendererHref(href, basePath));
+        const resolvedHref = href && resolveRendererHref(href, basePath);
+        const router = getActiveFarmSPARouter();
+        if (router) {
+          router.replaceState(state, resolvedHref);
+        } else {
+          writeFallbackPageState("replace", state, resolvedHref);
+          notifyHistoryChange("page-state");
+        }
         read();
       }
     },

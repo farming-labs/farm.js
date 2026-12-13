@@ -30,7 +30,7 @@ const SERVER_ONLY = new Set(["observability.ts", "tracing.ts"]);
 const SERVER_ONLY_PACKAGES = new Set(["@opentelemetry/api"]);
 
 /** Runtime imports of a module: type-only imports and exports are erased. */
-function runtimeImports(file: string): string[] {
+function runtimeImports(file: string, includeDynamic = true): string[] {
   const source = ts.createSourceFile(
     file,
     fs.readFileSync(file, "utf8"),
@@ -60,6 +60,7 @@ function runtimeImports(file: string): string[] {
           node.exportClause.elements.every((element) => element.isTypeOnly));
       if (!typeOnly) specifiers.push((node.moduleSpecifier as ts.StringLiteral).text);
     } else if (
+      includeDynamic &&
       ts.isCallExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ImportKeyword &&
       node.arguments[0] &&
@@ -92,6 +93,7 @@ function findImportChain(
   entry: string,
   forbiddenPackage: (specifier: string) => boolean,
   forbiddenFiles: ReadonlySet<string> = new Set(),
+  includeDynamic = true,
 ): string[] | undefined {
   const start = path.join(SRC, entry);
   const parent = new Map<string, string | null>([[start, null]]);
@@ -105,7 +107,7 @@ function findImportChain(
   };
   while (queue.length > 0) {
     const file = queue.shift()!;
-    for (const specifier of runtimeImports(file)) {
+    for (const specifier of runtimeImports(file, includeDynamic)) {
       if (forbiddenPackage(specifier)) return chainTo(file, specifier);
       if (!specifier.startsWith(".")) continue;
       const resolved = resolveLocal(file, specifier);
@@ -126,6 +128,17 @@ describe("browser entries", () => {
       findImportChain(entry, (specifier) => SERVER_ONLY_PACKAGES.has(specifier), SERVER_ONLY),
     ).toBeUndefined();
   });
+
+  // Production builds install window.__FARM_SPA_ROUTER__ and never instantiate the dev SPARouter.
+  // A page without an installed router loads it on demand, through a dynamic import.
+  it.each(["navigation.ts", "client/router.ts", "client/history-sync.ts", "renderer-client.ts"])(
+    "%s does not statically import client/spa-router.ts",
+    (entry) => {
+      expect(
+        findImportChain(entry, () => false, new Set(["client/spa-router.ts"]), false),
+      ).toBeUndefined();
+    },
+  );
 });
 
 // Solid, Vue, Svelte, and custom-renderer apps load these without React installed.
