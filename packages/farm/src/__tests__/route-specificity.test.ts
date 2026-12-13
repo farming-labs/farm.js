@@ -1,7 +1,14 @@
 // @vitest-environment node
 
+import path from "node:path";
+import { rolldown } from "rolldown";
 import { describe, expect, it } from "vitest";
-import { compareRoutePatternSpecificity } from "../routing/specificity";
+import {
+  compareRoutePatternSpecificity,
+  compareRouteSpecificity,
+  getRouteSpecificityKey,
+  type RouteSegmentSpecificity,
+} from "../routing/specificity";
 
 function mostSpecificFirst(patterns: readonly string[]): string[] {
   return [...patterns].sort((left, right) => compareRoutePatternSpecificity(left, right));
@@ -39,5 +46,51 @@ describe("route pattern specificity ordering", () => {
     const forward = mostSpecificFirst(patterns);
     const reversed = mostSpecificFirst([...patterns].reverse());
     expect(reversed).toEqual(forward);
+  });
+
+  it("keeps specificity keys aligned with compareRouteSpecificity and tree-shakes unused key tables", async () => {
+    const sequences: RouteSegmentSpecificity[][] = [
+      [],
+      ["static"],
+      ["dynamic"],
+      ["catch-all"],
+      ["optional-catch-all"],
+      ["static", "dynamic"],
+      ["static", "catch-all"],
+      ["dynamic", "optional-catch-all"],
+    ];
+
+    for (const left of sequences) {
+      for (const right of sequences) {
+        const cmp = Math.sign(compareRouteSpecificity(left, right));
+        const keyCmp = Math.sign(
+          getRouteSpecificityKey(left).localeCompare(getRouteSpecificityKey(right)),
+        );
+        expect(keyCmp).toBe(cmp);
+      }
+    }
+
+    const specificityEntry = path.resolve(process.cwd(), "src/routing/specificity.ts");
+    const bundle = await rolldown({
+      input: "\0entry",
+      plugins: [
+        {
+          name: "virtual-entry",
+          resolveId: (id) => (id === "\0entry" ? id : null),
+          load: (id) =>
+            id === "\0entry"
+              ? `import { assertUniqueRouteParameter } from ${JSON.stringify(specificityEntry)}; console.log(assertUniqueRouteParameter);`
+              : null,
+        },
+      ],
+    });
+    try {
+      const { output } = await bundle.generate({ format: "es", minify: true });
+      const code = output[0]?.code ?? "";
+      expect(code).not.toContain("Object.fromEntries");
+      expect(code).not.toContain("fromCharCode");
+    } finally {
+      await bundle.close();
+    }
   });
 });
