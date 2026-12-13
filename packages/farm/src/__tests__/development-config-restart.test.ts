@@ -499,8 +499,13 @@ export default {
     );
     restarts[1]!.watcher.emit("unlink", docsConfigFile);
     restarts[1]!.watcher.emit("add", docsJsonFile);
-    await vi.waitFor(() => expect(restarts).toHaveLength(3), { timeout: 30_000 });
-    expect(await docsTitle()).toBe("Docs four");
+    // The move is two file changes. A watcher that reports the removal before docs.json is
+    // written starts a restart without it, and the restart that picks docs.json up follows: the
+    // server serving "Docs four" may be the fourth one, and the third may close while it answers.
+    await vi.waitFor(() => expect(restarts.length).toBeGreaterThanOrEqual(3), { timeout: 30_000 });
+    await vi.waitFor(async () => expect(await docsTitle()).toBe("Docs four"), {
+      timeout: 30_000,
+    });
   }, 120_000);
   it("tells a server it closes for a restart which config the next server runs", async () => {
     const root = await createProject();
