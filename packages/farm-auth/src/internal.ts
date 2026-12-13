@@ -54,9 +54,15 @@ export function createFarmAuthIntegration(
       },
     ],
     // Farm's session contract: who the request's cookies sign in. Mobile session tokens use it.
+    // It is a check, not a visit: answer from the database, never a cookie cache, so a revoked
+    // session ends its device tokens, and leave the refresh, whose cookie it would drop, to the
+    // auth route.
     async session(request) {
       const runtime = await getFarmAuthRuntime();
-      const result = (await runtime.api.getSession({ headers: request.headers })) as {
+      const result = (await runtime.api.getSession({
+        headers: request.headers,
+        query: { disableCookieCache: true, disableRefresh: true },
+      })) as {
         session?: { id?: unknown; userId?: unknown; expiresAt?: unknown };
       } | null;
       const session = result?.session;
