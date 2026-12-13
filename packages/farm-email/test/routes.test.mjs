@@ -50,6 +50,62 @@ test("rejects malformed and non-object JSON before calling Resend", async () => 
   assert.equal(sendCalls, 0);
 });
 
+test("authorize can read the request body without breaking the route", async () => {
+  const sent = [];
+  const seen = [];
+  const integration = resend({
+    instance: {
+      emails: {
+        async send(payload) {
+          sent.push(payload);
+          return { data: { id: `email_${sent.length}` }, error: null };
+        },
+      },
+      webhooks: { verify() {} },
+    },
+    defaults: { from: "noreply@app.test" },
+    templates: { welcome: { component: () => null, subject: "Welcome" } },
+    // The docs' advice: check the recipient in authorize.
+    authorize: async (request, { route }) => {
+      const body = await request.json();
+      seen.push([route, body.to ?? null]);
+      return body.to === undefined || body.to === "ok@app.test";
+    },
+  });
+  const call = (path, body) =>
+    integration.routes
+      .find((entry) => entry.path === path)
+      .handler(
+        new Request(`http://app.test${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "http://app.test" },
+          body: JSON.stringify({ templateId: "welcome", data: {}, ...body }),
+        }),
+        { req: new Map() },
+      );
+
+  assert.equal((await call("/api/email/send", { to: "ok@app.test" })).status, 200);
+  assert.equal(
+    (await call("/api/email/schedule", { to: "ok@app.test", when: "in 1 hour" })).status,
+    200,
+  );
+  const preview = await call("/api/email/preview", {});
+  assert.equal(preview.status, 200);
+  assert.equal((await preview.json()).subject, "Welcome");
+  assert.equal((await call("/api/email/send", { to: "other@evil.test" })).status, 401);
+
+  assert.deepEqual(seen, [
+    ["send", "ok@app.test"],
+    ["schedule", "ok@app.test"],
+    ["preview", null],
+    ["send", "other@evil.test"],
+  ]);
+  assert.deepEqual(
+    sent.map((payload) => payload.to),
+    ["ok@app.test", "ok@app.test"],
+  );
+});
+
 test("callers cannot set the sender, copy, or attachment fields unless the app opts in", async () => {
   const sent = [];
   const create = (options = {}) =>

@@ -95,7 +95,7 @@ export interface SmtpEmailAuthorizeContext {
 /**
  * Decide whether a caller may use the mounted email routes. Return `true` to
  * allow, `false` for a generic 401, or a `Response` to answer the caller
- * directly.
+ * directly. The request is a copy, so its body can be read.
  */
 export type SmtpEmailAuthorize = (
   request: Request,

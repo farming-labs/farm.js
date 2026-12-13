@@ -74,7 +74,8 @@ export interface ResendEmailAuthorizeContext {
 /**
  * Decide whether a caller may use the mounted email routes. Return `true` to
  * allow, `false` for a generic 401, or a `Response` to answer the caller
- * directly (for example a redirect or a domain-specific error body).
+ * directly (for example a redirect or a domain-specific error body). The
+ * request is a copy, so its body can be read.
  */
 export type ResendEmailAuthorize = (
   request: Request,

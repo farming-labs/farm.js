@@ -320,6 +320,41 @@ test("refuses anonymous callers unless the app opts out", async () => {
   assert.equal(sends, 0);
 });
 
+test("authorize can read the request body and the message still goes out", async (t) => {
+  const server = await startSmtpServer();
+  t.after(server.close);
+  const integration = smtp({
+    host: "127.0.0.1",
+    port: server.port,
+    defaults: { from: "noreply@app.test" },
+    templates,
+    // The docs' advice: check the recipient in authorize.
+    authorize: async (request) => {
+      const { to } = await request.json();
+      return to === undefined || to === "ok@app.test";
+    },
+  });
+  t.after(() => integration.dispose?.());
+
+  const sent = await send(integration, { to: "ok@app.test" });
+  assert.equal(sent.status, 200);
+  assert.deepEqual((await sent.json()).to, ["ok@app.test"]);
+  assert.deepEqual(
+    server.messages.map((message) => message.to),
+    [["ok@app.test"]],
+  );
+
+  const preview = await call(integration, "/api/email/preview", {
+    templateId: "welcome",
+    data: { name: "Ada" },
+  });
+  assert.equal(preview.status, 200);
+  assert.equal((await preview.json()).subject, "Welcome Ada");
+
+  assert.equal((await send(integration, { to: "other@evil.test" })).status, 401);
+  assert.equal(server.messages.length, 1);
+});
+
 test("refuses Resend-only options instead of dropping them", async () => {
   let sends = 0;
   const integration = smtp({
