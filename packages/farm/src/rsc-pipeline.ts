@@ -20,7 +20,7 @@ import { normalizeFarmUserPlugins } from "./plugin-config";
 import { resolveFarmPlatform } from "./desktop/config";
 import { farmDesktopDevGuardPlugin } from "./desktop/dev-guard-plugin";
 import { loadFarmReactPlugin } from "./react-refresh";
-import { resolveConfig, resolveDeployOutputPath } from "./config";
+import { resolveConfig, resolveDeployOutputPath, resolveFarmViteOption } from "./config";
 import { logger } from "./utils";
 import {
   describeFarmRscIgnoredRouteFile,
@@ -213,15 +213,20 @@ export async function createFarmRscViteConfig(
 
   // The app's plugins (a layer's come first) get their `configure` hooks, as in Farm's other
   // pipelines, so what those add, such as Vite plugins or client settings, reaches this one too.
-  const layered = await resolveFarmRscCheckConfig(
-    userConfig,
-    root,
-    options.command === "build" ? "production" : "development",
-  );
+  const mode = options.command === "build" ? "production" : "development";
+  const layered = await resolveFarmRscCheckConfig(userConfig, root, mode);
   const config = await configureFarmRscPlugins(
     {
       ...userConfig,
-      vite: typeof userConfig.vite === "function" ? userConfig.vite({}) : userConfig.vite,
+      vite:
+        typeof userConfig.vite === "function"
+          ? await resolveFarmViteOption(userConfig.vite, {
+              command: options.command,
+              mode,
+              isSsrBuild: false,
+              isPreview: false,
+            })
+          : userConfig.vite,
       // Silent: every RSC dev server and build also runs resolveConfig, which warns about a Vite
       // plugin in `plugins`. Invalid entries still throw here.
       plugins: normalizeFarmUserPlugins(layered?.plugins, { warn() {} }),
