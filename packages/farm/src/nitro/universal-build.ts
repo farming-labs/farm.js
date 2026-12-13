@@ -15638,10 +15638,6 @@ function escapeRoutePattern(value: string): string {
   return value.replace(/[|\\{}()[\]^$+?.*]/g, "\\$&");
 }
 
-function middlewarePatternMatches(pattern: string | RegExp, pathname: string): boolean {
-  return createMiddlewarePatternMatcher(pattern)(pathname);
-}
-
 /** `middlewarePatternMatches` for one pattern, compiled once for every pathname it tests. */
 function createMiddlewarePatternMatcher(pattern: string | RegExp): (pathname: string) => boolean {
   if (pattern instanceof RegExp) {
@@ -15699,11 +15695,48 @@ function routePatternSpecificity(pattern: string): number {
     }, 0);
 }
 
+const compiledRouteRulesCache = new WeakMap<
+  ResolvedFarmConfig["routeRules"],
+  Array<{
+    matches: (pathname: string) => boolean;
+    rule: ResolvedFarmConfig["routeRules"][string];
+  }>
+>();
+
+const compiledSourceMatchersCache = new WeakMap<
+  readonly string[],
+  Array<(pathname: string) => boolean>
+>();
+
+function getCompiledSourceMatchers(
+  sources: readonly string[],
+): Array<(pathname: string) => boolean> {
+  let compiled = compiledSourceMatchersCache.get(sources);
+  if (!compiled) {
+    compiled = sources.map((source) => createMiddlewarePatternMatcher(source));
+    compiledSourceMatchersCache.set(sources, compiled);
+  }
+  return compiled;
+}
+
 function getEffectiveRouteRule(config: ResolvedFarmConfig, pathname: string) {
-  return Object.entries(config.routeRules)
-    .filter(([pattern]) => middlewarePatternMatches(pattern, pathname))
-    .sort(([left], [right]) => routePatternSpecificity(left) - routePatternSpecificity(right))
-    .reduce<Record<string, unknown>>((resolved, [, rule]) => Object.assign(resolved, rule), {});
+  let compiled = compiledRouteRulesCache.get(config.routeRules);
+  if (!compiled) {
+    compiled = Object.entries(config.routeRules)
+      .sort(([left], [right]) => routePatternSpecificity(left) - routePatternSpecificity(right))
+      .map(([pattern, rule]) => ({
+        matches: createMiddlewarePatternMatcher(pattern),
+        rule,
+      }));
+    compiledRouteRulesCache.set(config.routeRules, compiled);
+  }
+  const resolved: Record<string, unknown> = {};
+  for (const entry of compiled) {
+    if (entry.matches(pathname)) {
+      Object.assign(resolved, entry.rule);
+    }
+  }
+  return resolved;
 }
 
 interface ManifestPageMatcher {
@@ -15867,10 +15900,10 @@ function getPhysicalPrerenderBypassReason(options: {
   } = options;
   if (prerenderWouldChangePageUrl(pathname)) return "an escaped character in its URL";
   if (config.i18n.enabled) return "request-sensitive i18n";
-  if (redirectSources.some((source) => middlewarePatternMatches(source, pathname))) {
+  if (getCompiledSourceMatchers(redirectSources).some((matches) => matches(pathname))) {
     return "redirect";
   }
-  if (rewriteSources.some((source) => middlewarePatternMatches(source, pathname))) {
+  if (getCompiledSourceMatchers(rewriteSources).some((matches) => matches(pathname))) {
     return "rewrite";
   }
   if (appMiddlewareMayHandlePath(middlewareRoutes, pathname)) return "app middleware";
@@ -17109,6 +17142,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       applyFarmBasePath(route, config.basePath),
       config.trailingSlash === true,
     );
+  const edgeGuardedPrerenderRouteSet = new Set(edgeGuardedPrerenderRoutes);
   const prerenderNitroRouteRules = Object.fromEntries(
     prerenderRoutes.map((route) => {
       const configuredRule = configuredNitroRouteRules[route] || {};
@@ -17118,7 +17152,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
           ...getPrerenderRouteHeaders(route, configuredHeaderRoutes),
           ...configuredHeaders,
         },
-        edgeGuardedPrerenderRoutes.includes(route),
+        edgeGuardedPrerenderRouteSet.has(route),
       );
       return [
         toPrerenderPublicPath(route),
@@ -17686,7 +17720,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       });
     });
   }
-  if (isVercel && docsPrerenderPages.some((pathname) => prerenderRoutes.includes(pathname))) {
+  if (isVercel && docsPrerenderPages.some((pathname) => prerenderRouteSet.has(pathname))) {
     // The deployed function reads docs content, and its pages' "Last updated" dates, from the
     // copy bundled beside it. Give the temporary server the same copy, so a prerendered page
     // shows the date the function would, not the time the build checked the file out.
