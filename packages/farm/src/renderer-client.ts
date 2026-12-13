@@ -2,12 +2,19 @@
 
 import { createFarmRouter, type FarmRouter, type FarmRouterRouteInput } from "./router";
 import {
-  getRouter as getSPARouter,
+  getActiveFarmSPARouter,
+  IDLE_NAVIGATION_STATE,
   readPageState,
-  type FarmNavigationState,
-  type FarmNavigateOptions,
-} from "./client/spa-router";
-import { subscribeHistoryChange } from "./client/history-sync";
+  subscribeFarmNavigation,
+  writeFallbackPageState,
+} from "./client/router-runtime";
+import type { FarmNavigationState, FarmNavigateOptions } from "./client/spa-router";
+import {
+  isFarmBlockedNavigationURL,
+  isFarmExternalNavigationURL,
+  resolveFarmNavigationURL,
+} from "./client/navigation-url";
+import { notifyHistoryChange, subscribeHistoryChange } from "./client/history-sync";
 import { _peekCurrentRequestUrl } from "./server/request-bridge";
 import { getFarmClientDataCache, type FarmClientCacheStatus } from "./client-cache";
 import { attachRevalidationListeners } from "./client-revalidation";
@@ -112,11 +119,12 @@ export function createRendererRouter(options: FarmRendererRouterOptions = {}): F
   const basePath =
     options.basePath === undefined ? getFarmBasePath() : normalizeFarmBasePath(options.basePath);
   const matcher = options.routes?.length ? createFarmRouter([...options.routes]) : null;
-  const router = getSPARouter();
-  let snapshot = readRendererRouterSnapshot(basePath, matcher, router.getNavigationState());
+  const readNavigationState = () =>
+    getActiveFarmSPARouter()?.getNavigationState() ?? IDLE_NAVIGATION_STATE;
+  let snapshot = readRendererRouterSnapshot(basePath, matcher, readNavigationState());
 
   const read = () => {
-    snapshot = readRendererRouterSnapshot(basePath, matcher, router.getNavigationState());
+    snapshot = readRendererRouterSnapshot(basePath, matcher, readNavigationState());
     return snapshot;
   };
 
@@ -128,7 +136,7 @@ export function createRendererRouter(options: FarmRendererRouterOptions = {}): F
         read();
         listener();
       };
-      const unsubscribeNavigation = router.subscribeNavigation(notify);
+      const unsubscribeNavigation = subscribeFarmNavigation(notify);
       const unsubscribeHistory = subscribeHistoryChange(notify);
       read();
       return () => {
@@ -137,24 +145,49 @@ export function createRendererRouter(options: FarmRendererRouterOptions = {}): F
       };
     },
     push(href, navigateOptions) {
-      return typeof window === "undefined"
-        ? Promise.resolve()
-        : router.navigate(resolveRendererHref(href, basePath), navigateOptions);
+      if (typeof window === "undefined") return Promise.resolve();
+      const target = resolveRendererHref(href, basePath);
+      const router = getActiveFarmSPARouter();
+      if (router) return router.navigate(target, navigateOptions);
+      const url = resolveFarmNavigationURL(target, window.location.href);
+      if (isFarmBlockedNavigationURL(url)) return Promise.resolve();
+      if (isFarmExternalNavigationURL(url, window.location.origin)) {
+        window.location.assign(url.toString());
+        return Promise.resolve();
+      }
+      window.history.pushState(null, "", target);
+      notifyHistoryChange("url-search");
+      return Promise.resolve();
     },
     replace(href, navigateOptions) {
-      return typeof window === "undefined"
-        ? Promise.resolve()
-        : router.navigate(resolveRendererHref(href, basePath), {
-            ...navigateOptions,
-            replace: true,
-          });
+      if (typeof window === "undefined") return Promise.resolve();
+      const target = resolveRendererHref(href, basePath);
+      const router = getActiveFarmSPARouter();
+      if (router) {
+        return router.navigate(target, {
+          ...navigateOptions,
+          replace: true,
+        });
+      }
+      const url = resolveFarmNavigationURL(target, window.location.href);
+      if (isFarmBlockedNavigationURL(url)) return Promise.resolve();
+      if (isFarmExternalNavigationURL(url, window.location.origin)) {
+        window.location.replace(url.toString());
+        return Promise.resolve();
+      }
+      window.history.replaceState(null, "", target);
+      notifyHistoryChange("url-search");
+      return Promise.resolve();
     },
     refresh: (refreshOptions) =>
-      typeof window === "undefined" ? Promise.resolve() : router.refresh(refreshOptions),
+      typeof window === "undefined"
+        ? Promise.resolve()
+        : (getActiveFarmSPARouter()?.refresh(refreshOptions) ?? Promise.resolve()),
     prefetch: (href) =>
       typeof window === "undefined"
         ? Promise.resolve()
-        : router.prefetch(resolveRendererHref(href, basePath)),
+        : (getActiveFarmSPARouter()?.prefetch(resolveRendererHref(href, basePath)) ??
+          Promise.resolve()),
     back() {
       if (typeof window !== "undefined") window.history.back();
     },
@@ -163,13 +196,27 @@ export function createRendererRouter(options: FarmRendererRouterOptions = {}): F
     },
     pushState(state, href) {
       if (typeof window !== "undefined") {
-        router.pushState(state, href && resolveRendererHref(href, basePath));
+        const resolvedHref = href && resolveRendererHref(href, basePath);
+        const router = getActiveFarmSPARouter();
+        if (router) {
+          router.pushState(state, resolvedHref);
+        } else {
+          writeFallbackPageState("push", state, resolvedHref);
+          notifyHistoryChange("page-state");
+        }
         read();
       }
     },
     replaceState(state, href) {
       if (typeof window !== "undefined") {
-        router.replaceState(state, href && resolveRendererHref(href, basePath));
+        const resolvedHref = href && resolveRendererHref(href, basePath);
+        const router = getActiveFarmSPARouter();
+        if (router) {
+          router.replaceState(state, resolvedHref);
+        } else {
+          writeFallbackPageState("replace", state, resolvedHref);
+          notifyHistoryChange("page-state");
+        }
         read();
       }
     },

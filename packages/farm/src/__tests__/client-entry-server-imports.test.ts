@@ -126,6 +126,16 @@ describe("browser entries", () => {
       findImportChain(entry, (specifier) => SERVER_ONLY_PACKAGES.has(specifier), SERVER_ONLY),
     ).toBeUndefined();
   });
+
+  // Production builds install window.__FARM_SPA_ROUTER__ and never instantiate the dev SPARouter.
+  it.each(["navigation.ts", "client/router.ts", "client/history-sync.ts", "renderer-client.ts"])(
+    "%s does not statically import client/spa-router.ts",
+    (entry) => {
+      expect(
+        findImportChain(entry, () => false, new Set(["client/spa-router.ts"])),
+      ).toBeUndefined();
+    },
+  );
 });
 
 // Solid, Vue, Svelte, and custom-renderer apps load these without React installed.

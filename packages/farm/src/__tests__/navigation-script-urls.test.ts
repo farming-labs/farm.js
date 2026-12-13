@@ -131,6 +131,8 @@ describe("renderer router bindings (Vue, Solid, Svelte, Preact)", () => {
     }
     expect(window.location.assign).not.toHaveBeenCalled();
     expect(window.location.replace).not.toHaveBeenCalled();
+    expect(window.history.pushState).not.toHaveBeenCalled();
+    expect(window.history.replaceState).not.toHaveBeenCalled();
     expect(window.location.href).toBe(PAGE);
   });
 });

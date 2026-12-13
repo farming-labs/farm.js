@@ -27,9 +27,17 @@ import {
 } from "../navigation/page-data-redirect";
 import { getFarmIslandValueHeaders } from "./island-value-protocol";
 import { runFarmNavigationDelegates } from "./navigation-delegate";
+import {
+  attachFallbackFarmSPARouter,
+  detachFallbackFarmSPARouter,
+  FARM_PAGE_STATE_KEY,
+  getInstalledFarmSPARouter,
+  readPageState,
+} from "./router-runtime";
 
 export { getHashTargetElement } from "./hash-target";
 export { isFarmExternalNavigationURL } from "./navigation-url";
+export { getInstalledFarmSPARouter, readPageState } from "./router-runtime";
 
 /**
  * Farm.js SPA Router
@@ -165,7 +173,6 @@ export interface FarmNavigationState {
 
 export type FarmNavigationListener = (state: FarmNavigationState) => void;
 
-const FARM_PAGE_STATE_KEY = "__farmPageState";
 const FARM_INTERCEPT_FROM_KEY = "__farmInterceptFrom";
 const FARM_HISTORY_INDEX_KEY = "__farmHistoryIndex";
 const FARM_HISTORY_KEY = "__farmHistoryKey";
@@ -361,6 +368,7 @@ export class SPARouter {
     this.viewportPrefetchTasksByElement.clear();
     window.removeEventListener("popstate", this.onPopState);
     window.removeEventListener("beforeunload", this.onBeforeUnload);
+    detachFallbackFarmSPARouter(this);
   }
 
   /**
@@ -1544,11 +1552,6 @@ function dispatchDeploymentMismatch(error: Error): void {
 /**
  * Get or create the global router instance
  */
-export function getInstalledFarmSPARouter(): SPARouter | undefined {
-  if (typeof window === "undefined") return undefined;
-  return (window as Window & { __FARM_SPA_ROUTER__?: SPARouter }).__FARM_SPA_ROUTER__;
-}
-
 export function getRouter(): SPARouter {
   if (typeof window === "undefined") {
     // Return a no-op router for SSR
@@ -1564,6 +1567,7 @@ export function getRouter(): SPARouter {
   if (!routerInstance) {
     routerInstance = new SPARouter();
   }
+  attachFallbackFarmSPARouter(routerInstance);
 
   return routerInstance;
 }
@@ -1588,13 +1592,6 @@ export function pushState(state: unknown, href?: string): void {
 
 export function replaceState(state: unknown, href?: string): void {
   getRouter().replaceState(state, href);
-}
-
-export function readPageState<TState = unknown>(): TState | null {
-  if (typeof window === "undefined") return null;
-  const state = window.history.state;
-  if (!state || typeof state !== "object") return null;
-  return ((state as Record<string, unknown>)[FARM_PAGE_STATE_KEY] as TState | undefined) ?? null;
 }
 
 function createHistoryState(
