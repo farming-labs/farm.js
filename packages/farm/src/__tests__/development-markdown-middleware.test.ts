@@ -883,4 +883,80 @@ export default function Page() { return <main>Rendered doc page</main>; }`,
       expect(open.body).toContain("OPEN-SOURCE");
     }
   }, 60_000);
+
+  it("ends the page check when tracing instrumentation adds headers to its requests", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-development-md-traced-"));
+    temporaryRoots.add(root);
+    await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
+    await fs.symlink(packageRoot, path.join(root, "node_modules", "@farm.js", "core"), "junction");
+    for (const pkg of ["react", "react-dom"]) {
+      await fs.symlink(
+        await fs.realpath(path.join(packageRoot, "node_modules", pkg)),
+        path.join(root, "node_modules", pkg),
+        "junction",
+      );
+    }
+    await fs.writeFile(path.join(root, "package.json"), '{"private":true,"type":"module"}');
+    for (const [file, source] of Object.entries(GUARDED_SOURCE_FILES)) {
+      await writeModule(
+        root,
+        file,
+        file.endsWith(".tsx") ? `import React from "react";\n${source}` : source,
+      );
+    }
+    const server = await createServer({ root, images: { provider: "none" } });
+    servers.add(server);
+    await server.listen(await getAvailablePort());
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("Missing dev server address");
+
+    // The check's requests go to this server over HTTP. Tracing instrumentation (Sentry,
+    // OpenTelemetry, Datadog) wraps http.request and adds its own headers to each one.
+    const request = http.request;
+    let dispatched = 0;
+    vi.spyOn(http, "request").mockImplementation(((
+      options: http.RequestOptions,
+      callback?: (response: http.IncomingMessage) => void,
+    ) => {
+      // Without an end, each request would start another: fail the request instead.
+      if (++dispatched > 20) throw new Error("The Markdown page check did not end");
+      return request(
+        {
+          ...options,
+          headers: {
+            ...options.headers,
+            "sentry-trace": "0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-1",
+            baggage: "sentry-trace_id=0af7651916cd43dd8448eb211c80319c",
+            "x-datadog-trace-id": "1",
+          },
+        },
+        callback,
+      );
+    }) as typeof http.request);
+
+    const origin = `http://localhost:${address.port}`;
+    const get = async (pathname: string, headers: Record<string, string> = {}) => {
+      dispatched = 0;
+      const response = await fetch(`${origin}${pathname}`, { headers, redirect: "manual" });
+      return {
+        status: response.status,
+        cacheControl: response.headers.get("cache-control") ?? "",
+        body: await response.text(),
+      };
+    };
+
+    // The anonymous Markdown request, then the anonymous render of the page's HTML.
+    const open = await get("/open.md");
+    expect({ status: open.status, dispatched }).toEqual({ status: 200, dispatched: 2 });
+    expect(open.body).toContain("OPEN-SOURCE");
+    expect(open.cacheControl).toContain("public");
+
+    // The guards still decide: the headers instrumentation adds never sign the check in.
+    for (const page of ["/staff", "/ledger"]) {
+      const source = await get(`${page}.md`, { cookie: "session=1" });
+      expect({ page, status: source.status }).toEqual({ page, status: 404 });
+      expect(source.body).not.toContain("ONLY-SOURCE");
+      expect(dispatched).toBeLessThanOrEqual(3);
+    }
+  }, 60_000);
 });

@@ -340,14 +340,23 @@ describe("app markdown pages", () => {
       [negotiated({ "x-forwarded-for": "10.0.0.5", forwarded: "for=10.0.0.5" }), undefined],
       [negotiated({ via: "1.1 office-proxy" }), undefined],
       [negotiated(), "10.0.0.5"],
+      // A page-check header without this process's token marks nothing, and the token
+      // vouches for headers only, never for the caller's address.
+      [negotiated({ [FARM_MARKDOWN_PAGE_CHECK_HEADER]: "1", "x-real-ip": "10.0.0.5" }), undefined],
+      [
+        negotiated({ [FARM_MARKDOWN_PAGE_CHECK_HEADER]: _getFarmMarkdownPageCheckToken() }),
+        "10.0.0.5",
+      ],
     ] as const) {
       expect(await respond(request, clientAddress)).toBeNull();
     }
     expect(
       await (await respond(new Request("https://farm.test/office.md"), "10.0.0.5"))!.status,
     ).toBe(404);
-    // Only the anonymous visitor's own headers reach the check.
-    expect(seen.map((entry) => entry.headers)).toEqual(Array(5).fill(["accept"]));
+    // Only the anonymous visitor's own headers reach the check, marked as Farm.js's own.
+    expect(seen.map((entry) => entry.headers)).toEqual(
+      Array(7).fill(["accept", "x-farm-markdown-page-check"]),
+    );
 
     // The check's own request is already the anonymous visitor's: it renders the page's HTML
     // as that visitor, and the allowlist refuses it.
@@ -358,6 +367,22 @@ describe("app markdown pages", () => {
     );
     expect(inner).toBeNull();
     expect(seen).toEqual([{ headers: ["accept", "x-farm-markdown-page-check"] }]);
+
+    // It stays the anonymous visitor's when tracing instrumentation adds headers to it on the
+    // way (`farm dev` sends it over HTTP), and only anonymous headers reach the page's render.
+    seen.length = 0;
+    const instrumented = await respond(
+      negotiated({
+        [FARM_MARKDOWN_PAGE_CHECK_HEADER]: _getFarmMarkdownPageCheckToken(),
+        "sentry-trace": "0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-1",
+        baggage: "sentry-trace_id=0af7651916cd43dd8448eb211c80319c,user.id=42",
+        "x-datadog-trace-id": "1",
+        cookie: "session=staff",
+      }),
+      appMarkdownRuntime.FARM_MARKDOWN_ANONYMOUS_CLIENT_ADDRESS,
+    );
+    expect(instrumented).toBeNull();
+    expect(seen).toEqual([{ headers: ["accept", "sentry-trace", "x-farm-markdown-page-check"] }]);
   });
 
   it("serves an anonymous visitor the source only when the page itself renders", async () => {
