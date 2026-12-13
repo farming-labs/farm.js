@@ -642,7 +642,9 @@ test("checks beta registry tags only when requested and reports a stale beta", a
       "https://registry.npmjs.org/%40farm.js%2Fcreate-app",
     ]);
     assert.ok(report.checks.some((check) => check.code === "REGISTRY_BETA_RESOLVED"));
-    assert.ok(report.checks.some((check) => check.code === "FARM_BETA_STALE"));
+    const stale = report.checks.find((check) => check.code === "FARM_BETA_STALE");
+    assert.match(stale?.action || "", /^Run farm upgrade --beta,/);
+    await assertSuggestedUpgradeRuns(stale?.action, root, /Farm upgrade: latest beta/);
     assert.equal(await readFile(typesPath, "utf8"), before);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -679,7 +681,8 @@ test("compares registry versions by precedence across the beta and latest tags",
     const stale = await runWithDeclared("0.1.16");
     assert.equal(stale?.status, "warn");
     assert.match(stale?.message || "", /declares 0\.1\.16; registry latest is 0\.1\.17/);
-    assert.match(stale?.action || "", /^Run farm upgrade,/);
+    assert.match(stale?.action || "", /^Run farm upgrade --latest,/);
+    await assertSuggestedUpgradeRuns(stale?.action, root, /Farm upgrade: latest stable/);
 
     assert.ok(signals.length > 0);
     assert.ok(signals.every((signal) => signal instanceof AbortSignal));
@@ -1130,6 +1133,23 @@ test("applies safe fixes inside a configured project root", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+// Runs the upgrade command a doctor action suggests through the real CLI, so the
+// advice cannot drift from the flags `farm upgrade` accepts.
+async function assertSuggestedUpgradeRuns(action, root, expectedPlan) {
+  const command = /^Run (farm upgrade[^,]*),/.exec(action || "")?.[1];
+  assert.ok(command, `Expected a farm upgrade command in: ${action}`);
+  const args = command.split(" ").slice(1);
+  const { stdout } = await execFileAsync(process.execPath, [
+    cliBin,
+    ...args,
+    "--root",
+    root,
+    "--dry-run",
+  ]);
+  assert.match(stdout, expectedPlan);
+  assert.match(stdout, /Dry run only\. No packages were changed\./);
+}
 
 async function createTempProject(options = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "farm-cli-doctor-"));
