@@ -168,6 +168,11 @@ When the server refuses some recipients, the send still succeeds and lists them 
 it refuses all of them or can't be reached, the route answers `502` with the SMTP error code, such
 as `EENVELOPE` or `ESOCKET`. The server's full reply goes to the server log, not to the caller.
 
+Each entry in `to`, `cc`, `bcc`, and `replyTo` names one recipient, such as `ada@example.com` or
+`Ada <ada@example.com>`. A string that holds a comma-separated list or an address group is refused
+with `400`, so the recipients `authorize` checks are the ones the mail goes to. Pass several
+recipients as an array.
+
 ## Send through Resend
 
 `resend()` lives in `@farm.js/email` and takes the same templates, defaults, and `authorize`.

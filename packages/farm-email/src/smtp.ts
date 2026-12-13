@@ -1,4 +1,5 @@
 import { createTransport } from "nodemailer";
+import addressparser from "nodemailer/lib/addressparser";
 import { defineIntegration, integrationRoute, type FarmIntegrationLogger } from "@farm.js/core";
 import { integrationConfig } from "@farm.js/integration-utils";
 import {
@@ -200,15 +201,35 @@ const UNSUPPORTED_FIELDS = ["idempotencyKey", "scheduledAt", "tags", "topicId"] 
 const ATTACHMENT_FIELDS = new Set(["filename", "content", "contentType"]);
 const BASE64 = /^[A-Za-z0-9+/\r\n]*={0,2}[\r\n]*$/;
 
+/**
+ * Whether an entry names exactly one recipient, written so the string a caller
+ * (and `authorize`) reads is where the mail goes: `ada@example.com` or
+ * `Ada <ada@example.com>`. nodemailer would otherwise send one string that holds
+ * a comma list or an RFC 5322 group to every address in it, and it reads
+ * `victim@evil.test ok@app.test` as a mailbox for the first address.
+ */
+function isOneMailbox(entry: string) {
+  if (/[\r\n]/.test(entry)) return false;
+  const value = entry.trim();
+  const parsed = addressparser(value);
+  if (parsed.length !== 1) return false;
+  const [mailbox] = parsed;
+  if (mailbox.group || !mailbox.address) return false;
+  return (
+    value === mailbox.address ||
+    (value.endsWith(`<${mailbox.address}>`) && !mailbox.name.includes("@"))
+  );
+}
+
 function readAddressList(value: unknown): string[] | null | undefined {
   if (value === undefined || value === null) return undefined;
-  if (typeof value === "string" && value.trim()) return [value];
+  const entries = typeof value === "string" ? [value] : value;
   if (
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.every((entry) => typeof entry === "string" && entry.trim())
+    Array.isArray(entries) &&
+    entries.length > 0 &&
+    entries.every((entry) => typeof entry === "string" && isOneMailbox(entry))
   ) {
-    return value as string[];
+    return entries as string[];
   }
   return null;
 }
@@ -401,7 +422,10 @@ export function smtp<const TTemplates extends EmailTemplates>(
           if (invalid.length > 0 || !to) {
             return Response.json(
               {
-                error: `Email request needs ${invalid.join(", ")} as an email address or a non-empty list of addresses.`,
+                error:
+                  `Email request needs ${invalid.join(", ")} as an email address or a non-empty list of addresses. ` +
+                  'Each entry names one recipient, such as "ada@example.com" or "Ada <ada@example.com>": ' +
+                  "pass several recipients as an array, not as one comma-separated string or group.",
               },
               { status: 400 },
             );
