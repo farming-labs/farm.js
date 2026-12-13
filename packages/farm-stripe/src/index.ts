@@ -3550,11 +3550,15 @@ async function resolveBillingSnapshotForSession(
     return null;
   }
 
-  // A one-time product without a plan (credits, add-ons) sells no access: the purchase reaches
-  // the app through onCheckoutCompleted, and the plan, status and subscription stay as they were.
-  // Writing the session over them let a past_due owner buy anything to become active again.
+  // Only a subscription, or a payment for a configured product with a plan, sells access. Anything
+  // else (credits, add-ons, a product missing from billing.products, a setup-mode session saving a
+  // card) reaches the app through onCheckoutCompleted, and the plan, status and subscription stay as
+  // they were. Writing the session over them let a past_due owner become active again and dropped
+  // the subscription id, so its later deletion no longer ended the plan.
   const purchased = findConfiguredProduct(products, resolveProductIdFromSession(session));
-  if (session.mode === "payment" && purchased && !purchased.planId) {
+  const sellsAccess =
+    session.mode === "subscription" || (session.mode === "payment" && Boolean(purchased?.planId));
+  if (!sellsAccess) {
     const base: StripeBillingSnapshot = existingSnapshot ?? {
       owner,
       planId: "free",
