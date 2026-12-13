@@ -1,6 +1,6 @@
 ---
 title: "Auth.js Integration"
-description: "Mount an Auth.js handler at Farm.js's catch-all auth route and keep using Auth.js native helpers."
+description: "Mount Auth.js at Farm.js's catch-all auth route and read its sessions on the server."
 section: "Integrations"
 ---
 
@@ -28,24 +28,46 @@ Farm.js-owned configuration path can use [Farm.js Auth](/docs/auth) instead.
 farm add integration authjs --ui
 ```
 
-Install Auth.js and the provider packages used by the app.
+The command installs `@farm.js/authjs` and `@auth/core`, writes a GitHub OAuth instance to `src/lib/auth.ts`, and registers it. To set it up by hand, install both packages plus any provider packages the app uses:
+
+```bash
+pnpm add @farm.js/authjs @auth/core
+```
 
 ## Create the Auth.js instance
 
 **src/lib/auth.ts**
 
 ```ts
-import NextAuth from "next-auth";
-import GitHub from "next-auth/providers/github";
+import { Auth } from "@auth/core";
+import GitHub from "@auth/core/providers/github";
 
-export const authInstance = NextAuth({
-  providers: [GitHub],
-});
+const config = {
+  providers: [
+    GitHub({
+      clientId: process.env.AUTH_GITHUB_ID!,
+      clientSecret: process.env.AUTH_GITHUB_SECRET!,
+    }),
+  ],
+  secret: process.env.AUTH_SECRET,
+  trustHost: true,
+  // @farm.js/authjs serves Auth.js at /api/auth; Auth.js expects /auth otherwise.
+  basePath: "/api/auth",
+};
 
-export const { auth, handlers, signIn, signOut } = authInstance;
+const handler = (request: Request) => Auth(request, config);
+
+export const auth = {
+  handlers: {
+    GET: handler,
+    POST: handler,
+  },
+};
 ```
 
-The Farm.js adapter only requires the `handlers` property, so the normal object returned by `NextAuth(...)` can be passed directly.
+The Farm.js adapter only requires the `handlers` property: `GET` and `POST` functions that take a `Request` and return a `Response`.
+
+Build the instance with `@auth/core`, not the `next-auth` package. `next-auth` is the Next.js wrapper around Auth.js. Its `latest` release, v4, returns a Next.js API route handler from `NextAuth(...)`, with no `handlers` object and no `auth()` helper. `authjs(...)` throws a `TypeError` when the instance has no `handlers.GET` or `handlers.POST` function, so this mistake fails when the config loads instead of on every `/api/auth/*` request.
 
 ## Register it
 
@@ -53,11 +75,11 @@ The Farm.js adapter only requires the `handlers` property, so the normal object 
 
 ```ts
 import { authjs } from "@farm.js/authjs";
-import { authInstance } from "./auth";
+import { auth } from "./auth";
 
 export const appIntegrations = {
   auth: authjs({
-    instance: authInstance,
+    instance: auth,
   }),
 } as const;
 ```
@@ -69,31 +91,59 @@ GET  /api/auth/[...nextauth]
 POST /api/auth/[...nextauth]
 ```
 
-Requests such as `/api/auth/session`, `/api/auth/signin`, and provider callbacks are handled by that catch-all route and delegated to Auth.js.
+Requests such as `/api/auth/session`, `/api/auth/signin`, and provider callbacks are handled by that catch-all route and delegated to Auth.js. Link to `/api/auth/signin` and `/api/auth/signout` for Auth.js's built-in sign-in and sign-out pages.
 
-## Use Auth.js helpers
+## Read the session
 
-Use the native helpers exported from the same instance:
-
-```ts
-import { auth } from "@/lib/auth";
-
-const session = await auth();
-```
-
-Use the browser helpers supplied by the Auth.js client package that matches your installed version. You can also call provider-owned endpoints directly when that fits the Auth.js API:
+In the browser, call the Auth.js session endpoint:
 
 ```ts
 const response = await fetch("/api/auth/session", {
   credentials: "include",
 });
+const session = await response.json();
 ```
+
+On the server, ask Auth.js for the session of the incoming request. Add a helper next to the instance:
+
+**src/lib/auth.ts**
+
+```ts
+import type { Session } from "@auth/core/types";
+
+export async function getSession(request: Request): Promise<Session | null> {
+  const response = await Auth(
+    new Request(new URL("/api/auth/session", request.url), {
+      headers: { cookie: request.headers.get("cookie") ?? "" },
+    }),
+    config,
+  );
+
+  return response.ok ? await response.json() : null;
+}
+```
+
+`getSession(request)` returns `null` for a signed-out request.
 
 There is no generated `api.auth.session` operation because the integration mounts a provider catch-all route without declaring a separate Farm.js caller contract.
 
 ## Protect application routes
 
-`authjs(...)` does not accept `protectedRoutes`. Protect pages using the Auth.js `auth()` helper or add [Farm.js middleware](/docs/middleware) that calls your Auth.js instance.
+`authjs(...)` does not accept `protectedRoutes`. Protect pages with [Farm.js middleware](/docs/middleware) that reads the session:
+
+**src/app/dashboard/middleware.ts**
+
+```ts
+import { getSession } from "../../lib/auth";
+
+export async function middleware(request: Request) {
+  const session = await getSession(request);
+
+  if (!session?.user) {
+    return Response.redirect(new URL("/api/auth/signin", request.url));
+  }
+}
+```
 
 Keep authentication and authorization separate:
 
@@ -108,6 +158,7 @@ Keep authentication and authorization separate:
 | `POST` under the catch-all path | Delegated to `instance.handlers.POST`.                 |
 | Missing matching handler        | Returns `405 Method Not Allowed`.                      |
 | Provider callback               | Auth.js processes it through the same catch-all route. |
+| No `GET` or `POST` function     | `authjs(...)` throws a `TypeError` at setup.           |
 
 ## Adapter options
 

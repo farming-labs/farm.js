@@ -17,7 +17,35 @@ export interface AuthJsIntegrationInput {
   log?: FarmIntegrationLogger;
 }
 
+const AUTHJS_METHODS = ["GET", "POST"] as const;
+
+// next-auth v4's NextAuth() is typed `any` and returns a Next.js API handler with no `handlers`,
+// so check the shape here instead of failing on every request.
+function assertAuthJsInstance(instance: unknown): asserts instance is AuthJsInstance {
+  const handlers = (instance as { handlers?: Record<string, unknown> } | null | undefined)
+    ?.handlers;
+  const present = AUTHJS_METHODS.filter((method) => handlers?.[method] != null);
+
+  if (present.length > 0 && present.every((method) => typeof handlers?.[method] === "function")) {
+    return;
+  }
+
+  throw new TypeError(
+    "@farm.js/authjs: instance must have handlers.GET and handlers.POST functions that take a " +
+      "Request and return a Response. With @auth/core, pass { handlers: { GET: handler, POST: " +
+      "handler } } where handler = (request) => Auth(request, config) and config.basePath is " +
+      '"/api/auth".' +
+      (typeof instance === "function"
+        ? " The instance is a function: next-auth v4's NextAuth() returns a Next.js API route " +
+          "handler, which Farm.js cannot mount."
+        : "") +
+      " See https://farmjs.dev/docs/integrations/auth/authjs.",
+  );
+}
+
 export function authjs(input: AuthJsIntegrationInput) {
+  assertAuthJsInstance(input?.instance);
+
   return createAuthRouteIntegration({
     type: "authjs",
     instance: input.instance,
