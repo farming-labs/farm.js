@@ -19,6 +19,17 @@ describe("Farm auth config", () => {
     expect(resolveFarmAuthConfig({ enabled: true }).enabled).toBe(true);
   });
 
+  // Farm.js Auth sends no verification email, so Better Auth would refuse every sign-in.
+  it("rejects requireEmailVerification: true", () => {
+    expect(() =>
+      resolveFarmAuthConfig({ emailAndPassword: { requireEmailVerification: true } }),
+    ).toThrow(/requireEmailVerification cannot be true: Farm\.js Auth sends no email/);
+    expect(
+      resolveFarmAuthConfig({ emailAndPassword: { requireEmailVerification: false } })
+        .emailAndPassword.requireEmailVerification,
+    ).toBe(false);
+  });
+
   it("rejects base paths that URL parsing could reinterpret", () => {
     for (const basePath of [
       "//example.com/auth",

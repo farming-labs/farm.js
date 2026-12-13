@@ -117,7 +117,6 @@ export default defineConfig({
     enabled: true,
     appName: "Acme",
     emailAndPassword: {
-      requireEmailVerification: true,
       minPasswordLength: 12,
     },
     session: {
@@ -133,13 +132,15 @@ export default defineConfig({
 | `enabled`                       | `true`              | Temporarily disable configured auth.              |
 | `appName`                       | `"Farm app"`        | Name used in auth metadata and messages.          |
 | `basePath`                      | `"/api/auth"`       | Route prefix for auth actions.                    |
-| `emailAndPassword`              | enabled             | Email verification and password length policy.    |
+| `emailAndPassword`              | enabled             | Password length policy, or `false` to disable.    |
 | `session`                       | 7 days              | Session lifetime and refresh interval in seconds. |
 | `database.url`                  | `DATABASE_URL`      | Explicit Postgres connection string.              |
 | `database.path`                 | `.farm/auth.sqlite` | Local SQLite path.                                |
 | `database.migrateInDevelopment` | `true`              | Update the local schema lazily on first auth use. |
 
 This interface stays at application-policy level. It does not expose a Better Auth instance or require Better Auth imports in application code.
+
+Farm.js Auth sends no email, so it cannot require verified email addresses: `emailAndPassword.requireEmailVerification: true` is a configuration error rather than a setting that refuses every sign-in. To verify addresses, use the [Better Auth integration](/docs/integrations/auth/better-auth) and configure Better Auth's `emailVerification.sendVerificationEmail`.
 
 `basePath` accepts a stable application pathname, with or without its leading slash. URLs, query
 strings, fragments, dot segments, backslashes, control characters, and encoded path separators are

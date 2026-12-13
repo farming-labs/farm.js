@@ -124,22 +124,25 @@ do not run in the browser.
 
 ## Options
 
-| Option                                      | Default             | Notes                                       |
-| ------------------------------------------- | ------------------- | ------------------------------------------- |
-| `enabled`                                   | `true`              | Set `false` to disable without removing it. |
-| `appName`                                   | `"Farm app"`        | Name used in auth metadata and emails.      |
-| `basePath`                                  | `"/api/auth"`       | Route prefix. Must be a plain pathname.     |
-| `emailAndPassword`                          | enabled             | Set `false` to disable.                     |
-| `emailAndPassword.requireEmailVerification` | `false`             |                                             |
-| `emailAndPassword.minPasswordLength`        | `8`                 |                                             |
-| `emailAndPassword.maxPasswordLength`        | `128`               |                                             |
-| `session.expiresIn`                         | `604800`            | Session lifetime in seconds.                |
-| `session.updateAge`                         | `86400`             | Refresh interval in seconds.                |
-| `database.url`                              | `DATABASE_URL`      | Postgres connection string.                 |
-| `database.path`                             | `.farm/auth.sqlite` | Local SQLite file.                          |
-| `database.migrateInDevelopment`             | `true`              | Update the local schema on first use.       |
+| Option                               | Default             | Notes                                       |
+| ------------------------------------ | ------------------- | ------------------------------------------- |
+| `enabled`                            | `true`              | Set `false` to disable without removing it. |
+| `appName`                            | `"Farm app"`        | Name used in auth metadata and emails.      |
+| `basePath`                           | `"/api/auth"`       | Route prefix. Must be a plain pathname.     |
+| `emailAndPassword`                   | enabled             | Set `false` to disable.                     |
+| `emailAndPassword.minPasswordLength` | `8`                 |                                             |
+| `emailAndPassword.maxPasswordLength` | `128`               |                                             |
+| `session.expiresIn`                  | `604800`            | Session lifetime in seconds.                |
+| `session.updateAge`                  | `86400`             | Refresh interval in seconds.                |
+| `database.url`                       | `DATABASE_URL`      | Postgres connection string.                 |
+| `database.path`                      | `.farm/auth.sqlite` | Local SQLite file.                          |
+| `database.migrateInDevelopment`      | `true`              | Update the local schema on first use.       |
 
 `auth: { enabled: true }` is equivalent to `auth: true`.
+
+Farm.js Auth sends no email, so it cannot require verified email addresses:
+`emailAndPassword.requireEmailVerification: true` is a configuration error. Use
+`@farm.js/better-auth` with Better Auth's `emailVerification.sendVerificationEmail` to verify them.
 
 ## Environment and deployment
 

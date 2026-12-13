@@ -103,6 +103,11 @@ function hasUnstablePathCharacters(value: string): boolean {
 }
 
 function validateFarmAuthConfig(config: ResolvedFarmAuthConfig): void {
+  if (config.emailAndPassword.requireEmailVerification) {
+    throw new Error(
+      "auth.emailAndPassword.requireEmailVerification cannot be true: Farm.js Auth sends no email, so no user could verify an address and every sign-in would be refused. Remove the option, or use integrations.auth with betterAuth() and configure Better Auth's emailVerification.sendVerificationEmail (https://farmjs.dev/docs/integrations/auth/better-auth).",
+    );
+  }
   const { minPasswordLength, maxPasswordLength } = config.emailAndPassword;
   if (!Number.isInteger(minPasswordLength) || minPasswordLength < 1) {
     throw new Error("auth.emailAndPassword.minPasswordLength must be a positive integer.");
