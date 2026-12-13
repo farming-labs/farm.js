@@ -777,7 +777,7 @@ The wrapped driver can be mounted or used as the root Farm.js storage client jus
 
 ## Integration database clients
 
-The current beta config groups two different inputs under the `storage` key:
+The config groups two different inputs under the `storage` key:
 
 - `storage.driver`, `storage.mounts`, and a Farm.js storage client configure the KV system used by `getStorage()`.
 - A raw database or ORM object passed to `storage.client` is the runtime client for schema-backed integrations. That object is not returned by `getStorage(name)` or `getDatabase(name)`.
