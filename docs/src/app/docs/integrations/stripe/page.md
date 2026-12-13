@@ -217,8 +217,10 @@ The same `ctx` includes `ctx.args.db`, `ctx.data`, request params, the raw reque
 - Subscribe it to `customer.subscription.deleted`, `invoice.paid`, and `invoice.payment_failed` as
   well. When the subscription ends, the owner moves to the `free` plan with status `canceled`.
   Invoice events change the status only for the owner's current subscription, so a one-off invoice
-  never reactivates a canceled one. Features and limits come from the plan only while the status is
-  `active`, `trialing`, or `past_due`; `canceled`, `unpaid`, and `incomplete` get the `free` plan's.
+  never reactivates a canceled one. A trialing subscription's first invoice, which Stripe pays at
+  signup ($0, or a setup fee), leaves it `trialing`; the trial ends with a later paid invoice.
+  Features and limits come from the plan only while the status is `active`, `trialing`, or
+  `past_due`; `canceled`, `unpaid`, and `incomplete` get the `free` plan's.
   A Stripe `paused` subscription is stored as `incomplete` and `incomplete_expired` as `canceled`.
 - Checkout only sells products with `public: false` when they also set `purchasable: true`. A
   hidden product is otherwise refused, so knowing its id is not enough to buy it.

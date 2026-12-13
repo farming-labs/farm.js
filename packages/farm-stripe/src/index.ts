@@ -3949,7 +3949,16 @@ export function stripe<TInput extends StripeIntegrationInput = {}>(
                     ...existing,
                     status: "past_due",
                   };
-                } else if (event.type === "invoice.paid" && invoiceForSubscription) {
+                } else if (
+                  event.type === "invoice.paid" &&
+                  invoiceForSubscription &&
+                  // A trialing subscription's first invoice ($0, or only a setup fee) is paid
+                  // at signup; the trial ends with a later invoice.
+                  !(
+                    existing.status === "trialing" &&
+                    (event.data as Record<string, unknown>).billing_reason === "subscription_create"
+                  )
+                ) {
                   nextSnapshot = {
                     ...existing,
                     status: "active",
