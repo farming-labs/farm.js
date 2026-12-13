@@ -642,7 +642,8 @@ test("checks beta registry tags only when requested and reports a stale beta", a
       "https://registry.npmjs.org/%40farm.js%2Fcreate-app",
     ]);
     assert.ok(report.checks.some((check) => check.code === "REGISTRY_BETA_RESOLVED"));
-    assert.ok(report.checks.some((check) => check.code === "FARM_BETA_STALE"));
+    const stale = report.checks.find((check) => check.code === "FARM_BETA_STALE");
+    assert.match(stale?.action || "", /^Run farm upgrade --beta,/);
     assert.equal(await readFile(typesPath, "utf8"), before);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -679,10 +680,47 @@ test("compares registry versions by precedence across the beta and latest tags",
     const stale = await runWithDeclared("0.1.16");
     assert.equal(stale?.status, "warn");
     assert.match(stale?.message || "", /declares 0\.1\.16; registry latest is 0\.1\.17/);
-    assert.match(stale?.action || "", /^Run farm upgrade,/);
+    assert.match(stale?.action || "", /^Run farm upgrade --latest,/);
 
     assert.ok(signals.length > 0);
     assert.ok(signals.every((signal) => signal instanceof AbortSignal));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("suggests farm upgrade commands that the CLI accepts", async () => {
+  const root = await createTempProject();
+  const packagePath = path.join(root, "package.json");
+  const packageJson = JSON.parse(await readFile(packagePath, "utf8"));
+  packageJson.dependencies["@farm.js/core"] = "0.1.0";
+  await writeFile(packagePath, JSON.stringify(packageJson), "utf8");
+
+  try {
+    for (const distTags of [{ beta: "0.1.1-beta.0" }, { beta: "0.1.1-beta.0", latest: "0.1.2" }]) {
+      const report = await runFarmDoctor({
+        root,
+        offline: true,
+        registry: true,
+        fetch: async () =>
+          Response.json({
+            "dist-tags": distTags,
+            versions: Object.fromEntries(Object.values(distTags).map((version) => [version, {}])),
+          }),
+      });
+      const action = report.checks.find((check) => check.code === "FARM_BETA_STALE")?.action;
+      const command = /^Run farm (upgrade[^,]*),/.exec(action || "")?.[1];
+      assert.ok(command, `Expected an upgrade command in ${action}`);
+
+      const { stdout } = await execFileAsync(process.execPath, [
+        cliBin,
+        ...command.split(" "),
+        "--root",
+        root,
+        "--dry-run",
+      ]);
+      assert.match(stdout, /Dry run only\. No packages were changed\./);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

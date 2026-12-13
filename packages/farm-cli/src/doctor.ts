@@ -1329,7 +1329,7 @@ async function collectRegistryChecks(
             `${name} declares ${String(dependencies[name])}; registry ${newest === beta ? "beta" : "latest"} is ${newest}`,
         )
         .join(", "),
-      action: `Run ${stale.some(({ beta, newest }) => newest !== beta) ? "farm upgrade" : "farm upgrade --beta"}, or refresh the scaffold command with PNPM_CONFIG_DLX_CACHE_MAX_AGE=0.`,
+      action: `Run ${stale.some(({ beta, newest }) => newest !== beta) ? "farm upgrade --latest" : "farm upgrade --beta"}, or refresh the scaffold command with PNPM_CONFIG_DLX_CACHE_MAX_AGE=0.`,
     });
   }
 }
