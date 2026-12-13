@@ -15,6 +15,7 @@ export { getTheme, getThemeSnapshot } from "./theme/server";
 export * from "./server-action-security";
 export {
   createFarmConfigResolutionPlugin,
+  FARM_CONFIG_FILENAMES,
   findFarmConfigFile,
   getFarmAppDirectories,
   getFarmConfigFileDependencies,

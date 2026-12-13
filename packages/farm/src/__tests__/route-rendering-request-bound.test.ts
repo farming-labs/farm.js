@@ -59,6 +59,37 @@ describe("the build detects what makes a route request bound", () => {
     expect(findRequestBoundSourceBlockers(source).length).toBeGreaterThan(0);
   });
 
+  it.each([
+    [
+      "an aliased import",
+      "import { cookies as readCookies } from '@farm.js/core/headers';\nexport default function P(){ readCookies(); }",
+      "the route reads request cookies",
+    ],
+    [
+      "a namespace import called optionally",
+      "import * as request from '@farm.js/core/headers';\nexport default function P(){ request?.headers?.(); }",
+      "the route reads request headers",
+    ],
+    [
+      "destructured route props",
+      "export default function P({ searchParams }){ return searchParams.q; }",
+      "the route reads URL search parameters",
+    ],
+    [
+      "a props member",
+      "export default function P(props){ return props.context; }",
+      "the route reads request context",
+    ],
+  ])("flags %s", (_name, source, blocker) => {
+    expect(findRequestBoundSourceBlockers(source)).toContain(blocker);
+  });
+
+  it("does not flag prose that only names a request API", () => {
+    const mdx =
+      "# Reading headers\n\nYou can't read cookies or headers here, and the context isn't the request's.\n\nexport default function P(){ return null; }";
+    expect(findRequestBoundSourceBlockers(mdx)).toEqual([]);
+  });
+
   it("does not flag an ordinary static route", () => {
     expect(findRequestBoundSourceBlockers("export default function P(){ return null; }")).toEqual(
       [],

@@ -61,24 +61,46 @@ const FARM_SINGLE_HELPER_IMPORT_STATEMENT_RE =
 const FARM_UNSAFE_FAST_CONFIG_TOKEN_RE =
   /\b(?:require|import\.meta|__dirname|__filename|module|exports)\b/;
 
-const CONFIG_FILENAMES = [
+/**
+ * The config file names Farm.js accepts in an app or layer root, in the order it picks them.
+ * `loadConfig`, layer discovery, the dev restart watcher and the RSC plugin all use this list.
+ */
+export const FARM_CONFIG_FILENAMES = [
   "farm.config.ts",
-  "farm.config.tsx",
   "farm.config.mts",
-  "farm.config.cts",
   "farm.config.js",
-  "farm.config.jsx",
   "farm.config.mjs",
-  "farm.config.cjs",
   "config.ts",
-  "config.tsx",
   "config.mts",
-  "config.cts",
   "config.js",
-  "config.jsx",
   "config.mjs",
+  "farm.config.tsx",
+  "farm.config.cts",
+  "farm.config.jsx",
+  "farm.config.cjs",
+  "config.tsx",
+  "config.cts",
+  "config.jsx",
   "config.cjs",
-];
+] as const;
+
+const FARM_CONFIG_FILENAME_SET: ReadonlySet<string> = new Set(FARM_CONFIG_FILENAMES);
+
+/** Whether `file` is a Farm.js config file directly inside `root`. */
+export function isFarmConfigFile(file: string, root: string): boolean {
+  const normalized = file.replace(/\\/g, "/");
+  const rootSlug = root.replace(/\\/g, "/").replace(/\/+$/, "");
+  const relative = normalized.startsWith(`${rootSlug}/`)
+    ? normalized.slice(rootSlug.length + 1)
+    : normalized;
+
+  return FARM_CONFIG_FILENAME_SET.has(relative);
+}
+
+/** The error `farm build` and `farm generate` report when `root` has no Farm.js config. */
+export function formatMissingFarmConfigMessage(root: string): string {
+  return `No Farm.js config found in ${root}. Farm.js looks for ${FARM_CONFIG_FILENAMES.join(", ")}.`;
+}
 
 const LAYER_LOCAL_CONFIG_KEYS = new Set([
   "root",
@@ -664,7 +686,7 @@ function findNearestPackageRoot(entryPath: string): string | null {
 
 export function findFarmConfigFile(root: string, explicitPath?: string): string | undefined {
   if (explicitPath) return explicitPath;
-  for (const fileName of CONFIG_FILENAMES) {
+  for (const fileName of FARM_CONFIG_FILENAMES) {
     const candidate = path.join(root, fileName);
     if (existsSync(candidate)) return candidate;
   }

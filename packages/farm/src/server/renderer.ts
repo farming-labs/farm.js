@@ -52,7 +52,7 @@ import {
 } from "../middleware/server";
 import { farmPathGuardCoversPage } from "../middleware/may-handle";
 import { getRequestContextSnapshot } from "../request-context";
-import { matchSSGPage, resolveRouteRenderingConfigFromFile } from "../ssg";
+import { createRouteRenderingConfigResolver, matchSSGPage } from "../ssg";
 import {
   FARM_MARKDOWN_CONTENT_TYPE,
   createFarmMarkdownErrorBody,
@@ -808,6 +808,7 @@ export class ServerRenderer {
   private viteServer?: ViteDevServer;
   private rendererRuntime!: FarmRendererServerModule;
   private rendererServerModuleCurrent: () => boolean = () => true;
+  private resolveRouteRenderingConfig = createRouteRenderingConfigResolver();
   private reactRenderer?: typeof import("../renderer/react/server");
   private appliedAppSetupModule: unknown;
   private security: ResolvedFarmSecurityConfig;
@@ -2237,7 +2238,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
         }
       }
 
-      const renderingConfig = await resolveRouteRenderingConfigFromFile(
+      const renderingConfig = await this.resolveRouteRenderingConfig(
         routeModule,
         route.modulePath,
         { experimentalPPR: this.config.experimental?.ppr === true },

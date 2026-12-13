@@ -36,6 +36,7 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
 
       const {
         finalizeFarmCliBuildCache,
+        formatMissingFarmConfigMessage,
         loadConfig,
         loadFarmProductionVite,
         logger,
@@ -62,7 +63,7 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
       const userConfig = userConfigResult.value;
 
       if (!userConfig) {
-        throw new Error("No Farm config found. Please create farm.config.ts or config.ts.");
+        throw new Error(formatMissingFarmConfigMessage(root));
       }
 
       // A web build still catches a malformed static `desktop` block; a function-valued block

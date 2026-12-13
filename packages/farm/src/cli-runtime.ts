@@ -13,7 +13,11 @@ export {
   resolveDeployConfig,
   resolveDeployOutputPath,
 } from "./config";
-export { getFarmSourceRoots } from "./layers";
+export {
+  FARM_CONFIG_FILENAMES,
+  formatMissingFarmConfigMessage,
+  getFarmSourceRoots,
+} from "./layers";
 export { resolveFarmComponentExtensions } from "./renderer";
 export { resolveRouteRenderingConfig } from "./ssg";
 export { getFarmPresetRuntime } from "./deployment";

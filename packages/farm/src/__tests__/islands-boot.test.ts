@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { FORM_REF_PREFIX } from "@farm.js/islx";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FARM_DEPLOYMENT_ID_HEADER } from "../deployment";
@@ -9,8 +11,10 @@ import {
   FARM_ISLANDS_BOOT_REPLAYABLE_SELECTOR,
   FARM_ISLANDS_BOOT_VISIBLE_MARGIN,
   type FarmEarlyNavigation,
+  isFarmIslandsBootSameDocumentFragment,
   startFarmIslandsBoot,
 } from "../client/islands-boot";
+import { isFarmSameDocumentFragment } from "../client/navigation-url";
 import { observeIslandVisibility } from "../client/island-triggers";
 import {
   FARM_MAX_HELD_VALUES,
@@ -641,5 +645,27 @@ describe("the boot's request on a link's press", () => {
     await settle();
     press(anchor);
     expect(pageRequests).not.toHaveBeenCalled();
+  });
+
+  it("matches isFarmSameDocumentFragment and keeps zero runtime imports", () => {
+    const pairs: Array<[string, string]> = [
+      ["https://example.com/docs#intro", "https://example.com/docs"],
+      ["https://example.com/docs#", "https://example.com/docs#old"],
+      ["https://example.com/docs?tab=1#a", "https://example.com/docs?tab=1"],
+      ["https://example.com/docs?tab=2#a", "https://example.com/docs?tab=1"],
+      ["https://example.com/other#intro", "https://example.com/docs"],
+      ["https://example.com/docs", "https://example.com/docs"],
+    ];
+    for (const [href, currentHref] of pairs) {
+      expect(isFarmIslandsBootSameDocumentFragment(href, currentHref)).toBe(
+        isFarmSameDocumentFragment(href, currentHref),
+      );
+    }
+
+    const source = readFileSync(resolve(__dirname, "../client/islands-boot.ts"), "utf8");
+    const runtimeImports = source
+      .split(/\r?\n/)
+      .filter((line) => /^\s*import\s+(?!type\b)/.test(line));
+    expect(runtimeImports).toEqual([]);
   });
 });

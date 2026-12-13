@@ -58,6 +58,7 @@ import {
 } from "./server-http";
 import {
   evaluateFarmConfigFile,
+  FARM_CONFIG_FILENAMES,
   resolveFarmLayers,
   setFarmConfigFileDependencies,
   type FarmLayerEntry,
@@ -1615,17 +1616,7 @@ export async function loadConfig(
     }
   }
 
-  const searchPaths = [
-    configPath,
-    "farm.config.ts",
-    "farm.config.mts",
-    "farm.config.js",
-    "farm.config.mjs",
-    "config.ts",
-    "config.mts",
-    "config.js",
-    "config.mjs",
-  ].filter(Boolean) as string[];
+  const searchPaths = [configPath, ...FARM_CONFIG_FILENAMES].filter(Boolean) as string[];
 
   for (const relativePath of searchPaths) {
     let diagnostic: ConfigLoadDiagnostic | undefined;

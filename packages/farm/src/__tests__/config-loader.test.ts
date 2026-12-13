@@ -9,7 +9,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../config";
 import {
   createFarmConfigResolutionPlugin,
+  FARM_CONFIG_FILENAMES,
+  findFarmConfigFile,
+  formatMissingFarmConfigMessage,
   getFarmConfigFileDependencies,
+  isFarmConfigFile,
   loadFarmConfigFile,
 } from "../layers";
 
@@ -225,6 +229,78 @@ describe("config evaluation errors", () => {
     );
     expect(frames[0]).toContain("farm.config.ts:2:7");
     expect(frames.at(-1)).not.toContain("(farm.config.ts:2:7)");
+  });
+});
+
+describe("Farm config file names", () => {
+  it("loads farm.config.cts with an ES default export", async () => {
+    const root = await createProject();
+    await writeFile(
+      path.join(root, "farm.config.cts"),
+      [
+        'import { defineConfig } from "@farm.js/core";',
+        "const srcDir: string = 'app';",
+        "export default defineConfig({ srcDir });",
+      ].join("\n"),
+    );
+
+    await expect(loadConfig(root)).resolves.toMatchObject({ srcDir: "app", root });
+  });
+
+  it("loads farm.config.cjs that assigns module.exports", async () => {
+    const root = await createProject();
+    await writeFile(
+      path.join(root, "farm.config.cjs"),
+      "module.exports = { srcDir: 'app', port: 4321 };\n",
+    );
+
+    await expect(loadConfig(root)).resolves.toMatchObject({ srcDir: "app", port: 4321, root });
+  });
+
+  it("loads farm.config.tsx and farm.config.jsx", async () => {
+    for (const fileName of ["farm.config.tsx", "farm.config.jsx"]) {
+      const root = await createProject();
+      await writeFile(path.join(root, fileName), "export default { srcDir: 'app' };\n");
+
+      await expect(loadConfig(root)).resolves.toMatchObject({ srcDir: "app" });
+    }
+  });
+
+  it("agrees across loadConfig, findFarmConfigFile and the dev watcher on every name", async () => {
+    for (const fileName of FARM_CONFIG_FILENAMES) {
+      const root = await createProject();
+      const configPath = path.join(root, fileName);
+      const source = fileName.endsWith(".cjs")
+        ? `module.exports = { srcDir: ${JSON.stringify(fileName)} };\n`
+        : `export default { srcDir: ${JSON.stringify(fileName)} };\n`;
+      await writeFile(configPath, source);
+
+      expect(isFarmConfigFile(configPath, root), fileName).toBe(true);
+      expect(findFarmConfigFile(root), fileName).toBe(configPath);
+      await expect(loadConfig(root), fileName).resolves.toMatchObject({ srcDir: fileName });
+    }
+  });
+
+  it("picks the same file as loadConfig when a root has more than one config", async () => {
+    const root = await createProject();
+    await writeFile(path.join(root, "farm.config.cts"), "export default { srcDir: 'cts' };\n");
+    await writeFile(path.join(root, "farm.config.mjs"), "export default { srcDir: 'mjs' };\n");
+
+    expect(findFarmConfigFile(root)).toBe(path.join(root, "farm.config.mjs"));
+    await expect(loadConfig(root)).resolves.toMatchObject({ srcDir: "mjs" });
+  });
+
+  it("names the folder and every accepted file when no config exists", async () => {
+    const root = await createProject();
+
+    await expect(loadConfig(root)).resolves.toBeUndefined();
+    const message = formatMissingFarmConfigMessage(root);
+    expect(message).toBe(
+      `No Farm.js config found in ${root}. Farm.js looks for farm.config.ts, farm.config.mts, ` +
+        "farm.config.js, farm.config.mjs, config.ts, config.mts, config.js, config.mjs, " +
+        "farm.config.tsx, farm.config.cts, farm.config.jsx, farm.config.cjs, config.tsx, " +
+        "config.cts, config.jsx, config.cjs.",
+    );
   });
 });
 

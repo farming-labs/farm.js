@@ -176,7 +176,7 @@ import {
   prepareFarmCronForNitro,
 } from "../cron";
 import { nitroRouteRulesBelowBasePath, routeRulesToNitroRouteRules } from "../route-rules";
-import { getFarmAppDirectories } from "../layers";
+import { findFarmConfigFile, getFarmAppDirectories } from "../layers";
 import { HOISTED_HEAD_ELEMENT } from "../server/full-document";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import type { ProgrammaticClientRoutes } from "../programmatic-routes-client";
@@ -1669,32 +1669,6 @@ function hasProjectPostcssConfig(root: string): boolean {
       return false;
     }
   });
-}
-
-async function findFarmConfigPath(root: string): Promise<string | null> {
-  const fs = await import("fs/promises");
-  const candidates = [
-    "farm.config.ts",
-    "farm.config.mts",
-    "farm.config.js",
-    "farm.config.mjs",
-    "config.ts",
-    "config.mts",
-    "config.js",
-    "config.mjs",
-  ];
-
-  for (const candidate of candidates) {
-    const resolvedPath = path.join(root, candidate);
-    try {
-      await fs.access(resolvedPath);
-      return resolvedPath;
-    } catch {
-      // Continue checking the next supported config path.
-    }
-  }
-
-  return null;
 }
 
 function hasFarmPluginRoutes(config: ResolvedFarmConfig): boolean {
@@ -7631,7 +7605,7 @@ async function buildSSRInMemory(
     hasServerCacheConfig ||
     hasFarmServerStorageConfig(config.storage) ||
     hasIntegrationProviders
-      ? await findFarmConfigPath(root)
+      ? (findFarmConfigFile(root) ?? null)
       : null;
   const hasRuntimeConfigModule = hasFarmRuntimeConfigModule(config, configModulePath);
   const hasRuntimeIntegrationConfig = hasRuntimeConfigModule && hasAnyConfiguredIntegrations;
@@ -15638,11 +15612,7 @@ function escapeRoutePattern(value: string): string {
   return value.replace(/[|\\{}()[\]^$+?.*]/g, "\\$&");
 }
 
-function middlewarePatternMatches(pattern: string | RegExp, pathname: string): boolean {
-  return createMiddlewarePatternMatcher(pattern)(pathname);
-}
-
-/** `middlewarePatternMatches` for one pattern, compiled once for every pathname it tests. */
+/** Compile one middleware `matcher` pattern once, for every pathname the build tests against it. */
 function createMiddlewarePatternMatcher(pattern: string | RegExp): (pathname: string) => boolean {
   if (pattern instanceof RegExp) {
     return (pathname) => {
@@ -15699,11 +15669,48 @@ function routePatternSpecificity(pattern: string): number {
     }, 0);
 }
 
+const compiledRouteRulesCache = new WeakMap<
+  ResolvedFarmConfig["routeRules"],
+  Array<{
+    matches: (pathname: string) => boolean;
+    rule: ResolvedFarmConfig["routeRules"][string];
+  }>
+>();
+
+const compiledSourceMatchersCache = new WeakMap<
+  readonly string[],
+  Array<(pathname: string) => boolean>
+>();
+
+function getCompiledSourceMatchers(
+  sources: readonly string[],
+): Array<(pathname: string) => boolean> {
+  let compiled = compiledSourceMatchersCache.get(sources);
+  if (!compiled) {
+    compiled = sources.map((source) => createMiddlewarePatternMatcher(source));
+    compiledSourceMatchersCache.set(sources, compiled);
+  }
+  return compiled;
+}
+
 function getEffectiveRouteRule(config: ResolvedFarmConfig, pathname: string) {
-  return Object.entries(config.routeRules)
-    .filter(([pattern]) => middlewarePatternMatches(pattern, pathname))
-    .sort(([left], [right]) => routePatternSpecificity(left) - routePatternSpecificity(right))
-    .reduce<Record<string, unknown>>((resolved, [, rule]) => Object.assign(resolved, rule), {});
+  let compiled = compiledRouteRulesCache.get(config.routeRules);
+  if (!compiled) {
+    compiled = Object.entries(config.routeRules)
+      .sort(([left], [right]) => routePatternSpecificity(left) - routePatternSpecificity(right))
+      .map(([pattern, rule]) => ({
+        matches: createMiddlewarePatternMatcher(pattern),
+        rule,
+      }));
+    compiledRouteRulesCache.set(config.routeRules, compiled);
+  }
+  const resolved: Record<string, unknown> = {};
+  for (const entry of compiled) {
+    if (entry.matches(pathname)) {
+      Object.assign(resolved, entry.rule);
+    }
+  }
+  return resolved;
 }
 
 interface ManifestPageMatcher {
@@ -15867,10 +15874,10 @@ function getPhysicalPrerenderBypassReason(options: {
   } = options;
   if (prerenderWouldChangePageUrl(pathname)) return "an escaped character in its URL";
   if (config.i18n.enabled) return "request-sensitive i18n";
-  if (redirectSources.some((source) => middlewarePatternMatches(source, pathname))) {
+  if (getCompiledSourceMatchers(redirectSources).some((matches) => matches(pathname))) {
     return "redirect";
   }
-  if (rewriteSources.some((source) => middlewarePatternMatches(source, pathname))) {
+  if (getCompiledSourceMatchers(rewriteSources).some((matches) => matches(pathname))) {
     return "rewrite";
   }
   if (appMiddlewareMayHandlePath(middlewareRoutes, pathname)) return "app middleware";
@@ -17109,6 +17116,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       applyFarmBasePath(route, config.basePath),
       config.trailingSlash === true,
     );
+  const edgeGuardedPrerenderRouteSet = new Set(edgeGuardedPrerenderRoutes);
   const prerenderNitroRouteRules = Object.fromEntries(
     prerenderRoutes.map((route) => {
       const configuredRule = configuredNitroRouteRules[route] || {};
@@ -17118,7 +17126,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
           ...getPrerenderRouteHeaders(route, configuredHeaderRoutes),
           ...configuredHeaders,
         },
-        edgeGuardedPrerenderRoutes.includes(route),
+        edgeGuardedPrerenderRouteSet.has(route),
       );
       return [
         toPrerenderPublicPath(route),
@@ -17686,7 +17694,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       });
     });
   }
-  if (isVercel && docsPrerenderPages.some((pathname) => prerenderRoutes.includes(pathname))) {
+  if (isVercel && docsPrerenderPages.some((pathname) => prerenderRouteSet.has(pathname))) {
     // The deployed function reads docs content, and its pages' "Last updated" dates, from the
     // copy bundled beside it. Give the temporary server the same copy, so a prerendered page
     // shows the date the function would, not the time the build checked the file out.

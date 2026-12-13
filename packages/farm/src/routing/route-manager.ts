@@ -447,6 +447,12 @@ export class RouteManager {
       .catch(() => {})
       .then(async () => {
         const next = new RouteManager(this.config, this.viteServer);
+        // Untracked build snapshots persist directory listings for downstream build consumers
+        // (type artifacts, API discovery, middleware discovery). Tracked dev snapshots stay
+        // unshared so rediscoveries after file creates/deletes always read fresh entries.
+        if (!this.sourceChangeTracking && this.sourceSnapshot) {
+          next.sourceSnapshot = this.sourceSnapshot;
+        }
         await next.discoverInto();
         this.invalidateClientManifest();
         this.routes = next.routes;
