@@ -8,7 +8,12 @@ import { FARM_BROWSER_BUILTIN_PREFIX } from "../browser-builtins";
 import { farmDocsClientConfigPlugin } from "../docs/client-config";
 import { createFarmThemeCssPlugin } from "../theme/vite";
 import { exactIdPattern, fileNamePattern } from "../utils/hook-filters";
+import {
+  createFarmServerModuleSideEffects,
+  extractBarePackageName,
+} from "../nitro/universal-build";
 import { createFarmReactRefreshPlugins } from "../react-refresh";
+import { createDevDependencyStubsPlugin } from "../server/create-server";
 import { farmI18nClientBridgePlugin, farmServerOnlyEntriesPlugin } from "../vite";
 
 const temporaryDirs: string[] = [];
@@ -143,5 +148,48 @@ describe("Farm plugin hook filters", () => {
     expect(passes(hookFilter(preamble, "transform").id, "/@farm/client.js")).toBe(true);
     expect(passes(hookFilter(preamble, "transform").id, "/@farm/client?v=1")).toBe(true);
     expect(passes(hookFilter(preamble, "transform").id, "/app/src/page.tsx")).toBe(false);
+  });
+
+  it("lets every bare package specifier through to farm-ssr-side-effect-tracker", () => {
+    const { plugin } = createFarmServerModuleSideEffects(process.cwd());
+    const filter = plugin.resolveId.filter.id;
+    const includes = (id: string) => filter.include.test(id) && !filter.exclude.test(id);
+
+    for (const id of [
+      "react",
+      "react-dom/server",
+      "@farm.js/core",
+      "@farm.js/core/server",
+      "@vercel/og?v=1",
+      "3d-force-graph",
+      "Buffer",
+    ]) {
+      expect(extractBarePackageName(id), id).not.toBeNull();
+      expect(includes(id), id).toBe(true);
+    }
+    for (const id of [
+      "./page.tsx",
+      "../lib/db",
+      "/app/src/page.tsx",
+      "\0farm:server-only",
+      "node:fs",
+      "virtual:farm-routes",
+    ]) {
+      expect(extractBarePackageName(id), id).toBeNull();
+      expect(includes(id), id).toBe(false);
+    }
+  });
+
+  it("filters farm:dev-dependency-stubs to the stubbed modules and their stub ids", () => {
+    const plugin = createDevDependencyStubsPlugin() as unknown as Plugin;
+    const resolve = hookFilter(plugin, "resolveId");
+    expect(passes(resolve.id, "supports-color")).toBe(true);
+    expect(passes(resolve.id, "supports-color/browser")).toBe(false);
+    expect(passes(resolve.id, "react")).toBe(false);
+
+    const load = hookFilter(plugin, "load");
+    expect(passes(load.id, "\0farm-dev-dependency-stub:supports-color")).toBe(true);
+    expect(passes(load.id, "\0farm-dev-dependency-stub:react")).toBe(false);
+    expect(passes(load.id, "/app/src/page.tsx")).toBe(false);
   });
 });

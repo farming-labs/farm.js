@@ -520,7 +520,7 @@ function resolveRealpathFast(target: string): string {
     : realpathSync(target);
 }
 
-function extractBarePackageName(specifier: string): string | null {
+export function extractBarePackageName(specifier: string): string | null {
   if (
     !specifier ||
     specifier.startsWith(".") ||
@@ -555,7 +555,7 @@ function extractBarePackageName(specifier: string): string | null {
  * Discovery follows only bare imports actually resolved during the SSR build rather than
  * crawling every transitive package in `node_modules` ahead of time.
  */
-function createFarmServerModuleSideEffects(root: string) {
+export function createFarmServerModuleSideEffects(root: string) {
   const installed = new Set<string>();
   const linked: string[] = [];
   const seenDirs = new Set<string>();

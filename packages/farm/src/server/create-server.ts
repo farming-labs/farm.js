@@ -128,7 +128,7 @@ function hasProjectPostcssConfig(root: string): boolean {
   return candidates.some((file) => fs.existsSync(path.join(root, file)));
 }
 
-function createDevDependencyStubsPlugin() {
+export function createDevDependencyStubsPlugin() {
   const stubs: Record<string, string> = {
     "supports-color":
       "const disabled = false; export default { stdout: disabled, stderr: disabled }; export const stdout = disabled; export const stderr = disabled;",
