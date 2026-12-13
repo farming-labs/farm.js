@@ -15638,7 +15638,7 @@ function escapeRoutePattern(value: string): string {
   return value.replace(/[|\\{}()[\]^$+?.*]/g, "\\$&");
 }
 
-/** `middlewarePatternMatches` for one pattern, compiled once for every pathname it tests. */
+/** Compile one middleware `matcher` pattern once, for every pathname the build tests against it. */
 function createMiddlewarePatternMatcher(pattern: string | RegExp): (pathname: string) => boolean {
   if (pattern instanceof RegExp) {
     return (pathname) => {
