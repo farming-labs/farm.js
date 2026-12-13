@@ -1,4 +1,4 @@
-import { definePlugin } from "@farm.js/core/plugin";
+import { definePlugin, type FarmPlugin } from "@farm.js/core/plugin";
 import { isFarmRendererDisabled } from "@farm.js/core/renderer";
 import type { UserOptions } from "@stylexjs/unplugin";
 import { resolveStylexOptions, type StyleXOptions } from "./config.js";
@@ -9,10 +9,17 @@ export type { StyleXOptions };
 /** Compile StyleX and connect its extracted CSS to Farm development and production builds. */
 export function stylex(options: StyleXOptions = {}) {
   const resolved = resolveStylexOptions(options);
-  let development = false;
   let configuredBasePath = "/";
+  const render: NonNullable<FarmPlugin["render"]> = {
+    html(html, _render, context) {
+      return injectStylexDevelopmentAssets(
+        html,
+        readBasePath(context.config.basePath) ?? configuredBasePath,
+      );
+    },
+  };
 
-  return definePlugin({
+  const plugin = definePlugin({
     name: "farm:stylex",
     enforce: "pre",
 
@@ -30,7 +37,10 @@ export function stylex(options: StyleXOptions = {}) {
         throw new Error("[farm:stylex] Configure StyleX in one stylex() plugin instance");
       }
 
-      development = context.isDev;
+      // The production server never runs `configure`, so it sees no `render.html` and keeps
+      // streaming HTML instead of buffering every page for a development-only transform.
+      if (context.isDev) plugin.render = render;
+      else delete plugin.render;
       configuredBasePath = readBasePath(config.basePath) ?? "/";
       // @stylexjs/unplugin documents and implements externalPackages, but its
       // 0.19.0 UserOptions declaration does not include the property yet.
@@ -49,9 +59,9 @@ export function stylex(options: StyleXOptions = {}) {
           ? createStylexBasePathVitePlugin(configuredBasePath)
           : undefined;
 
-      // Loaded here rather than at the top: the server bundle includes this plugin for
-      // its render hook, and a static import would load the compiler (and lightningcss,
-      // which a deployed server doesn't have) every time the server starts.
+      // Loaded here rather than at the top: a server bundle that imports the app config
+      // would otherwise load the compiler (and lightningcss, which a deployed server
+      // doesn't have) every time the server starts.
       return import("@stylexjs/unplugin").then(({ default: stylexUnplugin }) => ({
         ...config,
         vite: {
@@ -64,17 +74,8 @@ export function stylex(options: StyleXOptions = {}) {
         },
       }));
     },
-
-    render: {
-      html(html, _render, context) {
-        if (!development) return html;
-        return injectStylexDevelopmentAssets(
-          html,
-          readBasePath(context.config.basePath) ?? configuredBasePath,
-        );
-      },
-    },
   });
+  return plugin;
 }
 
 function readBasePath(value: unknown): string | undefined {
