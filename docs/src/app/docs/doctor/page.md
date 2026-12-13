@@ -91,7 +91,7 @@ Registry checks are opt-in because ordinary Doctor runs do not contact npm:
 farm doctor --offline --registry
 ```
 
-This verifies that `@farm.js/core@beta` and `@farm.js/create-app@beta` point to published versions. When the project declares an exact Farm.js version, Doctor also warns when that version is behind the current beta tag. A registry outage produces a warning instead of hiding the local project results.
+This verifies that `@farm.js/core@beta` and `@farm.js/create-app@beta` point to published versions. When the project declares an exact Farm.js version, Doctor also warns when that version is behind the newer of the `beta` and `latest` tags, and suggests `farm upgrade --latest` or `farm upgrade --beta` to match. A registry outage produces a warning instead of hiding the local project results.
 
 ## JSON and CI
 
@@ -142,24 +142,24 @@ Use `farm doctor --offline --json` when CI should store or process the report. K
 
 Common diagnostic codes include:
 
-| Code                           | Meaning                                                         |
-| ------------------------------ | --------------------------------------------------------------- |
-| `NO_PAGE_ROUTES`               | Farm.js found no page modules or programmatic page router.      |
-| `ROOT_LAYOUT_MISSING`          | The app has no shared root layout.                              |
-| `IGNORED_ROUTE_FILES`          | Farm.js ignores a Next.js route file in `src/app`.              |
-| `RSC_UNSERVED_ROUTE_FILES`     | RSC does not serve an app's named slot or Markdown page.        |
-| `CRON_ROUTE_MISSING`           | A configured schedule targets an API route Farm.js cannot find. |
-| `CRON_SECRET_NOT_SET`          | Scheduled production requests do not yet have `CRON_SECRET`.    |
-| `EPHEMERAL_PRODUCTION_STORAGE` | A serverless deployment uses in-memory root KV storage.         |
-| `ROUTE_RUNTIME_UNRESOLVED`     | Farm.js could not resolve a page's inherited runtime controls.  |
-| `LIVE_RUNTIME_UNREACHABLE`     | An explicitly selected running app did not answer the probe.    |
-| `PACKAGE_MANAGER_CONFLICT`     | The package-manager field and workspace lockfiles disagree.     |
-| `LOCAL_PACKAGES_MISSING`       | A local or workspace dependency cannot be resolved.             |
-| `GENERATED_ARTIFACTS_STALE`    | Committed generated declarations need `farm generate`.          |
-| `RENDERER_ENTRYPOINTS_MISSING` | A configured renderer export cannot be resolved.                |
-| `OPTIONAL_PACKAGE_MISSING`     | The app uses a feature whose package it has not installed.      |
-| `REGISTRY_BETA_MISSING`        | A required Farm.js package has no usable npm beta tag.          |
-| `FARM_BETA_STALE`              | An exact Farm.js dependency is behind the npm beta tag.         |
+| Code                           | Meaning                                                                      |
+| ------------------------------ | ---------------------------------------------------------------------------- |
+| `NO_PAGE_ROUTES`               | Farm.js found no page modules or programmatic page router.                   |
+| `ROOT_LAYOUT_MISSING`          | The app has no shared root layout.                                           |
+| `IGNORED_ROUTE_FILES`          | Farm.js ignores a Next.js route file in `src/app`.                           |
+| `RSC_UNSERVED_ROUTE_FILES`     | RSC does not serve an app's named slot or Markdown page.                     |
+| `CRON_ROUTE_MISSING`           | A configured schedule targets an API route Farm.js cannot find.              |
+| `CRON_SECRET_NOT_SET`          | Scheduled production requests do not yet have `CRON_SECRET`.                 |
+| `EPHEMERAL_PRODUCTION_STORAGE` | A serverless deployment uses in-memory root KV storage.                      |
+| `ROUTE_RUNTIME_UNRESOLVED`     | Farm.js could not resolve a page's inherited runtime controls.               |
+| `LIVE_RUNTIME_UNREACHABLE`     | An explicitly selected running app did not answer the probe.                 |
+| `PACKAGE_MANAGER_CONFLICT`     | The package-manager field and workspace lockfiles disagree.                  |
+| `LOCAL_PACKAGES_MISSING`       | A local or workspace dependency cannot be resolved.                          |
+| `GENERATED_ARTIFACTS_STALE`    | Committed generated declarations need `farm generate`.                       |
+| `RENDERER_ENTRYPOINTS_MISSING` | A configured renderer export cannot be resolved.                             |
+| `OPTIONAL_PACKAGE_MISSING`     | The app uses a feature whose package it has not installed.                   |
+| `REGISTRY_BETA_MISSING`        | A required Farm.js package has no usable npm beta tag.                       |
+| `FARM_BETA_STALE`              | An exact Farm.js dependency is behind the newest npm beta or latest release. |
 
 Warnings identify behavior that can be valid locally but needs attention before production. Failures mean the project cannot satisfy a basic framework contract.
 
