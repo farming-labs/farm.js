@@ -6,7 +6,6 @@ import {
   scanProgrammaticPagePaths,
 } from "./routes-shared";
 import type { ProgrammaticRouteManifest } from "./routes";
-import { hasActiveFarmSourceSnapshot, readFarmSnapshotSource } from "./utils/source-snapshot";
 
 export interface LoadedProgrammaticRouteManifest {
   filePath: string;
@@ -62,10 +61,8 @@ export async function discoverProgrammaticRoutePaths(
     ...(await findProgrammaticRouteSourceFiles(join(root, srcDir))),
   ]);
 
-  const useSnapshot = hasActiveFarmSourceSnapshot();
   for (const filePath of files) {
-    const source =
-      (useSnapshot ? readFarmSnapshotSource(filePath) : null) ?? readFileSync(filePath, "utf8");
+    const source = readFileSync(filePath, "utf8");
     for (const routePath of scanProgrammaticPagePaths(source)) {
       paths.add(routePath);
     }
