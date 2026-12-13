@@ -10,6 +10,7 @@ import {
   collectSSGPages,
   parseRouteRenderingDirective,
   resolveRouteRenderingConfig,
+  createRouteRenderingConfigResolver,
 } from "../ssg";
 import type { RouteModule, StaticPathParams } from "../types";
 
@@ -748,5 +749,25 @@ describe("dynamic SSG path materialization", () => {
     });
     const messages = error.mock.calls.flat().map(String).join("\n");
     expect(messages).toContain('required parameter "id" is missing or empty');
+  });
+
+  it("remembers a module's rendering config until the module is evaluated again", async () => {
+    const dir = await createTempDir("farm-ssg-rendering-cache-");
+    const pagePath = path.join(dir, "page.tsx");
+    await writeFile(pagePath, '"use ssg; 30";\nexport default function Page() { return null; }\n');
+    const resolve = createRouteRenderingConfigResolver();
+    const firstModule = { default: () => null };
+
+    expect(await resolve(firstModule, pagePath)).toMatchObject({ ssg: true, revalidate: 30 });
+
+    await writeFile(pagePath, "export default function Page() { return null; }\n");
+    // The same module object reads nothing new: the request path stays off the disk.
+    expect(await resolve(firstModule, pagePath)).toMatchObject({ ssg: true, revalidate: 30 });
+    // An edit makes Vite evaluate a new module object, which reads the edited file.
+    expect(await resolve({ default: () => null }, pagePath)).toMatchObject({ ssg: false });
+    // The PPR option is part of the key.
+    expect(await resolve(firstModule, pagePath, { experimentalPPR: true })).toMatchObject({
+      ssg: false,
+    });
   });
 });
