@@ -2236,7 +2236,8 @@ export function Chart() {}
     expect(source).toContain("createHistoryState(");
     expect(source).toContain("revertBlockedPopState: function(from)");
     expect(source).toContain('if (action === "pop") this.revertBlockedPopState(from)');
-    expect(source.match(/spaRouter\.initializeHistory\(\);/g)).toHaveLength(2);
+    // The main web entry records history on its router core, which the router is built on.
+    expect(source.match(/(?:spaRouter|farmRouterCore)\.initializeHistory\(\);/g)).toHaveLength(2);
     expect(source.match(/void spaRouter\.handlePopState\(event\);/g)).toHaveLength(2);
     expect(source).toContain("currentPath: window.location.pathname + window.location.search");
     expect(source).toContain(

@@ -277,6 +277,9 @@ options apply to a click there too, in development and production.
 In a production islands build, the client router loads when a viewport-prefetch link in a hydrated
 island first nears the viewport, or on the first link hover, focus, tap, or navigation, and then
 prefetches. `Link`s in server components follow their modes once the router has loaded.
+Other production web builds with client components prefetch from the page's first script, and load
+the rest of the router, the part that navigates, once the page has loaded and the browser is idle,
+or sooner on a link hover, focus, tap, or navigation.
 The development page-data router reuses a successfully decoded JSON prefetch response when
 navigation overlaps it with the same URL, interception origin, and active layout chain.
 Refreshes and different contexts fetch independently, and failed prefetches are retried by

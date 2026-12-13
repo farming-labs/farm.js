@@ -28,9 +28,9 @@ export interface FarmClientModulePreloadManifest {
    */
   entryCode?: number[];
   /**
-   * The chunks of the modules the entry imports by itself to navigate (islands mode's router and
-   * route table), and their static imports outside `entry`. Islands mode's boot fetches them with
-   * the entry when a link starts it.
+   * The chunks of the modules the entry imports by itself to navigate (the router of a split web
+   * entry, and the route table), and their static imports outside `entry`. Islands mode's boot
+   * fetches them with the entry when a link starts it.
    */
   router: number[];
   /**

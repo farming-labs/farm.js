@@ -1,3 +1,4 @@
+import { parseAst } from "rolldown/parseAst";
 import { describe, expect, it, vi } from "vitest";
 import { generateClientHydrationEntry, splitFarmClientEntry } from "../nitro/universal-build";
 
@@ -116,7 +117,7 @@ describe("splitFarmClientEntry", () => {
     expect(router).toContain("export { spaRouter };");
     expect(entry).not.toContain("go()");
     expect(entry).not.toContain("farm-router-stub");
-    expect(entry).toContain("function loadFarmRouter()");
+    expect(entry).toContain("function loadFarmRouter(");
   });
 
   it("imports only what the router uses, through the entry when the entry uses it too", () => {
@@ -131,7 +132,7 @@ describe("splitFarmClientEntry", () => {
 
   it("leaves the markers inert in an entry that is not split", () => {
     const code = generate(false);
-    expect(code).not.toContain("function loadFarmRouter()");
+    expect(code).not.toContain("function loadFarmRouter(");
     expect(code).toContain("const spaRouter = {");
   });
 });
@@ -609,5 +610,98 @@ describe("the islands web entry's root code (RFC 0013)", () => {
       expect(code).toMatch(/^import Layout0 from "\/app\/src\/app\/layout\.tsx";$/m);
       expect(code).toContain("Component: Layout0,");
     }
+  });
+});
+
+describe("the web entry's router core", () => {
+  const generateWeb = (islandValues: boolean) =>
+    generateClientHydrationEntry(
+      [clientPage],
+      [],
+      [],
+      "/app",
+      "src",
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      false,
+      [],
+      "/",
+      undefined,
+      undefined,
+      islandValues,
+    );
+  const exported = (code: string) =>
+    (/^export \{ ([^}]*) \};$/m.exec(code)?.[1] ?? "").split(", ").filter(Boolean);
+  const importedFrom = (code: string, file: string) =>
+    [...code.matchAll(new RegExp(`^import \\{ ([^}]*) \\} from "${file}";$`, "gm"))].flatMap(
+      (match) => match[1]!.split(", "),
+    );
+
+  it("stays in a classic app's entry, which loads the rest of the router on demand", () => {
+    const { entry, router, root } = splitFarmClientEntry(generateWeb(false), "classic");
+    expect(entry).toMatch(/^const farmRouterCore = \{$/m);
+    // The page's history entry is the router core's from boot, as when the router was eager.
+    expect(entry).toMatch(/^farmRouterCore\.initializeHistory\(\);$/m);
+    expect(entry).toMatch(/^ {2}writeHistoryEntry: function\(/m);
+    expect(entry).toMatch(/^installFarmLinkPrefetch\(\);$/m);
+    expect(entry).toContain("return farmRouterCore.prefetch(href);");
+    expect(entry).toContain("return farmRouterCore.pushState(state, href);");
+    expect(entry).toContain("function loadFarmRouter(");
+    expect(entry).not.toContain("swapContent:");
+    expect(entry).not.toContain("farm-router-core");
+    expect(router).toContain("const spaRouter = Object.assign(farmRouterCore, {");
+    expect(router).toContain("swapContent:");
+    expect(router).not.toContain("const farmRouterCore");
+    expect(router).not.toContain("initializeHistory();");
+    expect(router).not.toContain("installFarmLinkPrefetch");
+    // A classic page hydrates whole, so the code that renders it stays in the entry.
+    expect(root).toBeUndefined();
+    expect(entry).toMatch(/^(?:async )?function hydrateFarmRoute\(/m);
+    expect(entry).not.toContain('import("./farm-client-root")');
+  });
+
+  it("links a classic entry and its router by the names the router uses", () => {
+    const { entry, router } = splitFarmClientEntry(generateWeb(false), "classic");
+    const fromEntry = importedFrom(router, "./farm-client-entry");
+    expect(fromEntry).toContain("farmRouterCore");
+    expect(fromEntry).toContain("readHistoryKey");
+    for (const name of fromEntry) expect(exported(entry)).toContain(name);
+    for (const code of [entry, router]) {
+      expect(() => parseAst(code, { lang: "tsx" })).not.toThrow();
+    }
+  });
+
+  it("goes with the router in islands mode, so an islands page loads neither until it needs them", () => {
+    const { entry, router } = splitFarmClientEntry(generateWeb(true));
+    expect(entry).not.toContain("farmRouterCore");
+    expect(entry).not.toContain("initializeHistory");
+    expect(entry).not.toContain("installFarmLinkPrefetch();");
+    const core = router.indexOf("const farmRouterCore = {");
+    const built = router.indexOf("const spaRouter = Object.assign(farmRouterCore, {");
+    const history = router.indexOf("farmRouterCore.initializeHistory();");
+    const installed = router.indexOf("window.__FARM_SPA_ROUTER__ = spaRouter;");
+    expect(core).toBeGreaterThan(-1);
+    expect(built).toBeGreaterThan(core);
+    // The router records the page's history entry before it becomes the global router, and Link
+    // prefetch starts once it is.
+    expect(history).toBeGreaterThan(built);
+    expect(installed).toBeGreaterThan(history);
+    expect(router.indexOf("installFarmLinkPrefetch();")).toBeGreaterThan(installed);
+    for (const code of [entry, router]) {
+      expect(() => parseAst(code, { lang: "tsx" })).not.toThrow();
+    }
+  });
+
+  it("is the router in an entry that is not split", () => {
+    const code = generateWeb(false);
+    expect(code).toContain("const spaRouter = Object.assign(farmRouterCore, {");
+    expect(code).toMatch(/^farmRouterCore\.initializeHistory\(\);$/m);
+    expect(() => parseAst(code, { lang: "tsx" })).not.toThrow();
   });
 });

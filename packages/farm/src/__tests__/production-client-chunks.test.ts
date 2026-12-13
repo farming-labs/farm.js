@@ -95,6 +95,7 @@ async function buildPages(config?: string) {
     }
     for (const file of manifest.files) expect(files).toContain(file);
     const entryCode = (manifest.entryCode ?? []).map((index) => manifest.files[index]!);
+    const router = manifest.router.map((index) => manifest.files[index]!);
     // The page's modulepreload links, and whether each loads at low priority.
     const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
     let preloads: { file: string; low: boolean }[];
@@ -106,7 +107,7 @@ async function buildPages(config?: string) {
     } finally {
       await production.stop();
     }
-    return { pages, sharedFiles, entryCode, preloads };
+    return { pages, sharedFiles, entryCode, router, preloads };
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
@@ -123,17 +124,30 @@ describe("production client chunks", () => {
     expect(sharedFiles.sort()).toEqual(Object.values(pages).flat().sort());
   }, 120_000);
 
-  it("preloads the runtime an entry imports at the entry's priority", async () => {
-    const { pages, entryCode, preloads } = await buildPages();
+  it("preloads the code a classic entry runs at the entry's priority, and not its router", async () => {
+    const { pages, entryCode, router, preloads } = await buildPages();
 
-    // Strict execution order, which copying chunks turns on, puts Rolldown's runtime in a chunk the
-    // entry imports. The entry's own code is copied into it, so the runtime is all the entry runs
-    // first; it loads at the entry script's priority, and the page's own chunk stays low.
-    expect(entryCode).toEqual([expect.stringMatching(/^chunks\/rolldown-runtime-h[0-9a-f]+\.js$/)]);
-    expect(preloads.filter((preload) => !preload.low).map((preload) => preload.file)).toEqual(
-      entryCode,
-    );
+    // The router, which loads once the page is idle, imports the entry's code, so the entry is a
+    // stub that runs the chunk holding it, beside Rolldown's runtime (strict execution order, which
+    // copying chunks turns on, puts the runtime in a chunk of its own). Both load at the entry
+    // script's priority, and the page's own chunk stays low.
+    expect([...entryCode].sort()).toEqual([
+      expect.stringMatching(/^chunks\/farm-client-entry-h[0-9a-f]+\.js$/),
+      expect.stringMatching(/^chunks\/rolldown-runtime-h[0-9a-f]+\.js$/),
+    ]);
+    expect(
+      preloads
+        .filter((preload) => !preload.low)
+        .map((preload) => preload.file)
+        .sort(),
+    ).toEqual([...entryCode].sort());
     expect(preloads).toContainEqual({ file: pages.a![0], low: true });
+    expect(router).toContainEqual(
+      expect.stringMatching(/^chunks\/farm-client-router-h[0-9a-f]+\.js$/),
+    );
+    for (const file of router) {
+      expect(preloads.map((preload) => preload.file)).not.toContain(file);
+    }
   }, 120_000);
 
   it("preloads the code a stub entry runs at the entry's priority", async () => {

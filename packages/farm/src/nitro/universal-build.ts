@@ -2837,8 +2837,8 @@ async function buildClient(
 
     // Write the client entry to a temporary file
     const clientEntry =
-      islandsMode && platform === "web" && clientHydrationCode.includes("/*farm-router-stub*/")
-        ? splitFarmClientEntry(clientHydrationCode)
+      platform === "web" && clientHydrationCode.includes("/*farm-router-stub*/")
+        ? splitFarmClientEntry(clientHydrationCode, islandsMode ? "islands" : "classic")
         : { entry: clientHydrationCode, router: undefined, root: undefined };
     await fs.writeFile(clientEntryPath, clientEntry.entry);
     // The route table the entry imports on its first navigation (client-route-table.ts).
@@ -3230,6 +3230,8 @@ function scrollElementStorageKey(scrollKey, key) {
   return "farm-scroll-" + scrollKey + ":" + key;
 }
 
+/*farm-router-end*/
+/*farm-router-core-start*/
 // An interceptFrom of null clears the entry's interception origin; undefined keeps it.
 function createHistoryState(path, pageState, currentState, interceptFrom) {
   const base = currentState && typeof currentState === "object" ? { ...currentState } : {};
@@ -3279,14 +3281,6 @@ async function fetchFarmNavigationDocument(url, headers, recover = true, signal)
   return response;
 }
 
-${
-  streamNavigations
-    ? `${FARM_NAVIGATION_STREAM_READER_SOURCE}
-
-${FARM_EARLY_NAVIGATION_SOURCE}`
-    : ""
-}
-
 function clearFarmPrefetchCacheOnDeploymentMismatch(router, error) {
   if (error?.name === "FarmDeploymentMismatchError") {
     router.clearCache();
@@ -3308,6 +3302,16 @@ function readHistoryKey(state) {
 // The time keeps keys unique across the reloads and documents that share a tab's sessionStorage.
 function createHistoryKey() {
   return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+}
+
+/*farm-router-core-end*/
+/*farm-router-start*/
+${
+  streamNavigations
+    ? `${FARM_NAVIGATION_STREAM_READER_SOURCE}
+
+${FARM_EARLY_NAVIGATION_SOURCE}`
+    : ""
 }
 
 // Scroll positions are saved per history entry, so the same URL twice in history keeps two
@@ -3986,44 +3990,110 @@ function interpolateRedirectDestination(destination, params) {
 `.trim();
 }
 
-export function generateUniversalRouterStateProperties(streamNavigations = false): string {
+/**
+ * The production router's members that keep its history state and prefetch a page: the current
+ * entry, the history writes, the page cache, the viewport queue, and the request a prefetch and a
+ * navigation share. A classic app's web entry keeps them when the rest of the router loads on
+ * demand, so history writes and `Link` prefetches work without it (splitFarmClientEntry).
+ */
+export function generateUniversalRouterCoreProperties(streamNavigations = false): string {
   return `
-${
-  streamNavigations
-    ? `  // A streamed navigation swaps in the page's shell; its Suspense content follows flush by flush.
-  navigationStream: null,
-  streamingNavigation: null,
-  takeNavigationStream: function(html) {
-    const stream = this.navigationStream;
-    this.navigationStream = null;
-    if (!stream) return;
-    if (stream.html !== html) {
-      stream.cancel();
+  currentPath: window.location.pathname + window.location.search,
+  currentHistoryIndex: null,
+  currentHistoryState: null,
+
+  initializeHistory: function() {
+    const existingIndex = readHistoryIndex(window.history.state);
+    const existingKey = readHistoryKey(window.history.state);
+    // A document load renders the page, so a reloaded entry that was opened as an
+    // interception is a page now, and Back or Forward to it must not intercept.
+    const intercepted = window.history.state?.[FARM_INTERCEPT_FROM_KEY] !== undefined;
+    if (existingIndex != null && existingKey != null && !intercepted) {
+      this.currentHistoryIndex = existingIndex;
+      this.currentHistoryState = window.history.state;
       return;
     }
-    this.streamingNavigation = stream;
-    void streamFarmNavigation(
-      stream,
-      document.getElementById("root") || document.body,
-      () => this.streamingNavigation === stream,
+    try {
+      const initialState = {
+        ...(window.history.state && typeof window.history.state === "object"
+          ? window.history.state
+          : {}),
+        [FARM_HISTORY_INDEX_KEY]: existingIndex != null ? existingIndex : 0,
+        [FARM_HISTORY_KEY]: existingKey || createHistoryKey(),
+      };
+      delete initialState[FARM_INTERCEPT_FROM_KEY];
+      window.history.replaceState(initialState, "", window.location.href);
+      this.currentHistoryIndex = initialState[FARM_HISTORY_INDEX_KEY];
+      this.currentHistoryState = initialState;
+    } catch {
+      this.currentHistoryIndex = existingIndex;
+      this.currentHistoryState = existingIndex != null ? window.history.state : null;
+    }
+  },
+
+  pushState: function(state, href) {
+    this.writePageState("push", state, href);
+  },
+
+  replaceState: function(state, href) {
+    this.writePageState("replace", state, href);
+  },
+
+  writePageState: function(action, state, href) {
+    const url = new URL(href || window.location.href, window.location.href);
+    this.writeHistoryEntry(action, url.pathname + url.search + url.hash, state, url, "page-state");
+  },
+
+  writeURLSearch: function(action, href) {
+    const url = new URL(href || window.location.href, window.location.href);
+    const currentState = window.history.state;
+    const pageState = currentState && typeof currentState === "object"
+      ? currentState[FARM_PAGE_STATE_KEY]
+      : undefined;
+    this.writeHistoryEntry(
+      action,
+      url.pathname + url.search + url.hash,
+      pageState,
+      url,
+      "url-search",
+      false,
     );
+    this.currentPath = url.pathname + url.search;
   },
-  stopNavigationStream: function() {
-    this.navigationStream?.cancel();
-    this.streamingNavigation?.cancel();
-    this.navigationStream = null;
-    this.streamingNavigation = null;
+
+  writeHistoryEntry: function(
+    action,
+    path,
+    pageState,
+    url,
+    changeKind = "url-search",
+    notify = true,
+    interceptFrom,
+  ) {
+    if (action === "pop") return;
+    const nextState = createHistoryState(path, pageState, window.history.state, interceptFrom);
+    const nextIndex = this.currentHistoryIndex == null
+      ? null
+      : action === "replace"
+        ? this.currentHistoryIndex
+        : this.currentHistoryIndex + 1;
+    if (nextIndex != null) nextState[FARM_HISTORY_INDEX_KEY] = nextIndex;
+    // A push is a new entry; createHistoryState copied the current entry's key into it.
+    nextState[FARM_HISTORY_KEY] =
+      (action === "replace" && readHistoryKey(nextState)) || createHistoryKey();
+    if (action === "replace") window.history.replaceState(nextState, "", url);
+    else window.history.pushState(nextState, "", url);
+    this.currentHistoryIndex = nextIndex;
+    this.currentHistoryState = nextState;
+    // Announce programmatic history writes without synthesizing popstate,
+    // which the router reserves for real back/forward navigation.
+    if (notify) {
+      window.dispatchEvent(
+        new CustomEvent("farm:historychange", { detail: { kind: changeKind } }),
+      );
+    }
   },
-`
-    : `  takeNavigationStream: function() {},
-  stopNavigationStream: function() {},
-`
-}  blockers: new Set(),
-  unloadBlockers: new Map(),
-  navigationListeners: new Set(),
-  navigationState: IDLE_NAVIGATION_STATE,
-  navigationSequence: 0,
-  activeNavigation: null,
+
   pendingPrefetches: new Map(),
   prefetchGeneration: 0,
   prefetchObserver: null,
@@ -4032,10 +4102,6 @@ ${
   viewportPrefetchTasksByHref: new Map(),
   viewportPrefetchTasksByElement: new Map(),
   activeViewportPrefetches: 0,
-  scrollElements: new Map(),
-  currentPath: window.location.pathname + window.location.search,
-  currentHistoryIndex: null,
-  currentHistoryState: null,
 
   getPrefetchObserver: function(rootMargin) {
     if (this.prefetchObserver) return this.prefetchObserver;
@@ -4113,159 +4179,6 @@ ${
           this.drainViewportPrefetchQueue();
         });
     }
-  },
-
-  initializeHistory: function() {
-    const existingIndex = readHistoryIndex(window.history.state);
-    const existingKey = readHistoryKey(window.history.state);
-    // A document load renders the page, so a reloaded entry that was opened as an
-    // interception is a page now, and Back or Forward to it must not intercept.
-    const intercepted = window.history.state?.[FARM_INTERCEPT_FROM_KEY] !== undefined;
-    if (existingIndex != null && existingKey != null && !intercepted) {
-      this.currentHistoryIndex = existingIndex;
-      this.currentHistoryState = window.history.state;
-      return;
-    }
-    try {
-      const initialState = {
-        ...(window.history.state && typeof window.history.state === "object"
-          ? window.history.state
-          : {}),
-        [FARM_HISTORY_INDEX_KEY]: existingIndex != null ? existingIndex : 0,
-        [FARM_HISTORY_KEY]: existingKey || createHistoryKey(),
-      };
-      delete initialState[FARM_INTERCEPT_FROM_KEY];
-      window.history.replaceState(initialState, "", window.location.href);
-      this.currentHistoryIndex = initialState[FARM_HISTORY_INDEX_KEY];
-      this.currentHistoryState = initialState;
-    } catch {
-      this.currentHistoryIndex = existingIndex;
-      this.currentHistoryState = existingIndex != null ? window.history.state : null;
-    }
-  },
-
-  getNavigationState: function() {
-    return this.navigationState;
-  },
-
-  subscribeNavigation: function(listener) {
-    this.navigationListeners.add(listener);
-    listener(this.navigationState);
-    return () => this.navigationListeners.delete(listener);
-  },
-
-  addBlocker: function(blocker, shouldBlockUnload) {
-    this.blockers.add(blocker);
-    this.unloadBlockers.set(blocker, shouldBlockUnload || (() => {
-      const result = blocker({ from: this.currentPath, to: this.currentPath, action: "replace" });
-      if (result && typeof result.then === "function") {
-        result.catch(() => undefined);
-        return true;
-      }
-      return result === true;
-    }));
-    return () => {
-      this.blockers.delete(blocker);
-      this.unloadBlockers.delete(blocker);
-    };
-  },
-
-  shouldBlockNavigation: async function(context) {
-    for (const blocker of this.blockers) {
-      if (await blocker(context)) return true;
-    }
-    return false;
-  },
-
-  shouldBlockUnload: function() {
-    for (const blocker of this.blockers) {
-      try {
-        if (this.unloadBlockers.get(blocker)?.()) return true;
-      } catch {
-        return true;
-      }
-    }
-    return false;
-  },
-
-  handlePopState: function(event) {
-    if (document.documentElement.dataset.farmDocsRuntime === "true") return;
-    return this.navigate(window.location.href, {
-      action: "pop",
-      scroll: false,
-      popState: event.state,
-    });
-  },
-
-  revertBlockedPopState: function(from) {
-    try {
-      const previousState = this.currentHistoryState;
-      const pageState = previousState && typeof previousState === "object"
-        ? previousState[FARM_PAGE_STATE_KEY]
-        : undefined;
-      const restoredState = createHistoryState(from, pageState, previousState);
-      if (this.currentHistoryIndex != null) {
-        restoredState[FARM_HISTORY_INDEX_KEY] = this.currentHistoryIndex;
-      }
-      window.history.pushState(restoredState, "", from);
-      this.currentHistoryState = restoredState;
-    } catch {}
-  },
-
-  startNavigation: function(from, to, action) {
-    this.activeNavigation?.controller.abort("superseded");
-    const navigation = {
-      id: ++this.navigationSequence,
-      controller: new AbortController(),
-      clientNavigation: null,
-    };
-    this.activeNavigation = navigation;
-    this.setNavigationState({
-      state: "loading",
-      pending: true,
-      from,
-      to: createNavigationLocation(to),
-      action,
-      startedAt: Date.now(),
-    });
-    return navigation;
-  },
-
-  isCurrentNavigation: function(navigation, clientNavigation) {
-    return this.activeNavigation?.id === navigation.id &&
-      !navigation.controller.signal.aborted &&
-      !clientNavigation?.signal.aborted;
-  },
-
-  // A prefetch made while a navigation swaps the page (an intent timer after the click, the
-  // incoming page's links) would ask for it as the outgoing page shows it: its layouts, its React
-  // root. It waits for the navigation to settle, and then skips the page it landed on.
-  whenNavigationSettles: function() {
-    return new Promise((resolve) => {
-      const listener = (state) => {
-        if (state.state !== "idle") return;
-        this.navigationListeners.delete(listener);
-        resolve();
-      };
-      this.navigationListeners.add(listener);
-    });
-  },
-
-  finishNavigation: function(navigation) {
-    if (this.activeNavigation?.id !== navigation.id) return;
-    this.activeNavigation = null;
-    this.setNavigationState(IDLE_NAVIGATION_STATE);
-  },
-
-  cancelActiveNavigation: function() {
-    if (!this.activeNavigation) return;
-    farmClientRuntime.cancelNavigation(
-      this.activeNavigation.clientNavigation || undefined,
-      "superseded",
-    );
-    this.activeNavigation.controller.abort("superseded");
-    this.activeNavigation = null;
-    this.setNavigationState(IDLE_NAVIGATION_STATE);
   },
 
   clearPrefetchedPath: function(url) {
@@ -4410,73 +4323,180 @@ ${
       this.prefetchCache.delete(oldest);
     }
   },
+`.trim();
+}
+
+export function generateUniversalRouterStateProperties(streamNavigations = false): string {
+  return `${generateUniversalRouterCoreProperties(streamNavigations)}
+${generateUniversalRouterNavigationProperties(streamNavigations)}`;
+}
+
+export function generateUniversalRouterNavigationProperties(streamNavigations = false): string {
+  return `
+${
+  streamNavigations
+    ? `  // A streamed navigation swaps in the page's shell; its Suspense content follows flush by flush.
+  navigationStream: null,
+  streamingNavigation: null,
+  takeNavigationStream: function(html) {
+    const stream = this.navigationStream;
+    this.navigationStream = null;
+    if (!stream) return;
+    if (stream.html !== html) {
+      stream.cancel();
+      return;
+    }
+    this.streamingNavigation = stream;
+    void streamFarmNavigation(
+      stream,
+      document.getElementById("root") || document.body,
+      () => this.streamingNavigation === stream,
+    );
+  },
+  stopNavigationStream: function() {
+    this.navigationStream?.cancel();
+    this.streamingNavigation?.cancel();
+    this.navigationStream = null;
+    this.streamingNavigation = null;
+  },
+`
+    : `  takeNavigationStream: function() {},
+  stopNavigationStream: function() {},
+`
+}  blockers: new Set(),
+  unloadBlockers: new Map(),
+  navigationListeners: new Set(),
+  navigationState: IDLE_NAVIGATION_STATE,
+  navigationSequence: 0,
+  activeNavigation: null,
+  scrollElements: new Map(),
+  getNavigationState: function() {
+    return this.navigationState;
+  },
+
+  subscribeNavigation: function(listener) {
+    this.navigationListeners.add(listener);
+    listener(this.navigationState);
+    return () => this.navigationListeners.delete(listener);
+  },
+
+  addBlocker: function(blocker, shouldBlockUnload) {
+    this.blockers.add(blocker);
+    this.unloadBlockers.set(blocker, shouldBlockUnload || (() => {
+      const result = blocker({ from: this.currentPath, to: this.currentPath, action: "replace" });
+      if (result && typeof result.then === "function") {
+        result.catch(() => undefined);
+        return true;
+      }
+      return result === true;
+    }));
+    return () => {
+      this.blockers.delete(blocker);
+      this.unloadBlockers.delete(blocker);
+    };
+  },
+
+  shouldBlockNavigation: async function(context) {
+    for (const blocker of this.blockers) {
+      if (await blocker(context)) return true;
+    }
+    return false;
+  },
+
+  shouldBlockUnload: function() {
+    for (const blocker of this.blockers) {
+      try {
+        if (this.unloadBlockers.get(blocker)?.()) return true;
+      } catch {
+        return true;
+      }
+    }
+    return false;
+  },
+
+  handlePopState: function(event) {
+    if (document.documentElement.dataset.farmDocsRuntime === "true") return;
+    return this.navigate(window.location.href, {
+      action: "pop",
+      scroll: false,
+      popState: event.state,
+    });
+  },
+
+  revertBlockedPopState: function(from) {
+    try {
+      const previousState = this.currentHistoryState;
+      const pageState = previousState && typeof previousState === "object"
+        ? previousState[FARM_PAGE_STATE_KEY]
+        : undefined;
+      const restoredState = createHistoryState(from, pageState, previousState);
+      if (this.currentHistoryIndex != null) {
+        restoredState[FARM_HISTORY_INDEX_KEY] = this.currentHistoryIndex;
+      }
+      window.history.pushState(restoredState, "", from);
+      this.currentHistoryState = restoredState;
+    } catch {}
+  },
+
+  startNavigation: function(from, to, action) {
+    this.activeNavigation?.controller.abort("superseded");
+    const navigation = {
+      id: ++this.navigationSequence,
+      controller: new AbortController(),
+      clientNavigation: null,
+    };
+    this.activeNavigation = navigation;
+    this.setNavigationState({
+      state: "loading",
+      pending: true,
+      from,
+      to: createNavigationLocation(to),
+      action,
+      startedAt: Date.now(),
+    });
+    return navigation;
+  },
+
+  isCurrentNavigation: function(navigation, clientNavigation) {
+    return this.activeNavigation?.id === navigation.id &&
+      !navigation.controller.signal.aborted &&
+      !clientNavigation?.signal.aborted;
+  },
+
+  // A prefetch made while a navigation swaps the page (an intent timer after the click, the
+  // incoming page's links) would ask for it as the outgoing page shows it: its layouts, its React
+  // root. It waits for the navigation to settle, and then skips the page it landed on.
+  whenNavigationSettles: function() {
+    return new Promise((resolve) => {
+      const listener = (state) => {
+        if (state.state !== "idle") return;
+        this.navigationListeners.delete(listener);
+        resolve();
+      };
+      this.navigationListeners.add(listener);
+    });
+  },
+
+  finishNavigation: function(navigation) {
+    if (this.activeNavigation?.id !== navigation.id) return;
+    this.activeNavigation = null;
+    this.setNavigationState(IDLE_NAVIGATION_STATE);
+  },
+
+  cancelActiveNavigation: function() {
+    if (!this.activeNavigation) return;
+    farmClientRuntime.cancelNavigation(
+      this.activeNavigation.clientNavigation || undefined,
+      "superseded",
+    );
+    this.activeNavigation.controller.abort("superseded");
+    this.activeNavigation = null;
+    this.setNavigationState(IDLE_NAVIGATION_STATE);
+  },
 
   setNavigationState: function(state) {
     this.navigationState = state;
     for (const listener of this.navigationListeners) listener(state);
-  },
-
-  pushState: function(state, href) {
-    this.writePageState("push", state, href);
-  },
-
-  replaceState: function(state, href) {
-    this.writePageState("replace", state, href);
-  },
-
-  writePageState: function(action, state, href) {
-    const url = new URL(href || window.location.href, window.location.href);
-    this.writeHistoryEntry(action, url.pathname + url.search + url.hash, state, url, "page-state");
-  },
-
-  writeURLSearch: function(action, href) {
-    const url = new URL(href || window.location.href, window.location.href);
-    const currentState = window.history.state;
-    const pageState = currentState && typeof currentState === "object"
-      ? currentState[FARM_PAGE_STATE_KEY]
-      : undefined;
-    this.writeHistoryEntry(
-      action,
-      url.pathname + url.search + url.hash,
-      pageState,
-      url,
-      "url-search",
-      false,
-    );
-    this.currentPath = url.pathname + url.search;
-  },
-
-  writeHistoryEntry: function(
-    action,
-    path,
-    pageState,
-    url,
-    changeKind = "url-search",
-    notify = true,
-    interceptFrom,
-  ) {
-    if (action === "pop") return;
-    const nextState = createHistoryState(path, pageState, window.history.state, interceptFrom);
-    const nextIndex = this.currentHistoryIndex == null
-      ? null
-      : action === "replace"
-        ? this.currentHistoryIndex
-        : this.currentHistoryIndex + 1;
-    if (nextIndex != null) nextState[FARM_HISTORY_INDEX_KEY] = nextIndex;
-    // A push is a new entry; createHistoryState copied the current entry's key into it.
-    nextState[FARM_HISTORY_KEY] =
-      (action === "replace" && readHistoryKey(nextState)) || createHistoryKey();
-    if (action === "replace") window.history.replaceState(nextState, "", url);
-    else window.history.pushState(nextState, "", url);
-    this.currentHistoryIndex = nextIndex;
-    this.currentHistoryState = nextState;
-    // Announce programmatic history writes without synthesizing popstate,
-    // which the router reserves for real back/forward navigation.
-    if (notify) {
-      window.dispatchEvent(
-        new CustomEvent("farm:historychange", { detail: { kind: changeKind } }),
-      );
-    }
   },
 
   registerScrollElement: function(key, element) {
@@ -4555,16 +4575,25 @@ ${
  * the layouts the browser shows, by key: the pattern with its params filled in, so a layout whose
  * params change renders again. The response leaves out the leading layouts the browser keeps.
  */
-// Stands in for the router until the first navigation needs it. A page people read and leave
-// never loads it. Hovering or focusing a Link starts the load, so a click rarely waits for it.
-const FARM_LAZY_ROUTER_STUB = `let farmLoadedRouter = null;
+// Stands in for the router until the first navigation needs it. Hovering or focusing a Link starts
+// the load, so a click rarely waits for it. In islands mode a page people read and leave never
+// loads it. With core (a classic app's entry), the entry keeps the router core the router is built
+// on, so history writes and Link prefetches go through it at once, and the router also loads once
+// the page is idle.
+function farmLazyRouterStub(core: boolean): string {
+  return `let farmLoadedRouter = null;
 let farmRouterLoading = null;
 const farmRouterReady = [];
 const farmRouterObserved = new Set();
+let farmRouteTableRequested = false;
 
-function loadFarmRouter() {
-  // The router's first navigation needs the route table: fetch both at once.
-  if (!farmRouterLoading) prefetchFarmClientRouteTable();
+function loadFarmRouter(withRouteTable) {
+  // The router's first navigation needs the route table: fetch both at once. A load while the page
+  // is idle leaves the table to the first prefetch or navigation.
+  if (withRouteTable !== false && !farmRouteTableRequested) {
+    farmRouteTableRequested = true;
+    prefetchFarmClientRouteTable();
+  }
   return farmRouterLoading || (farmRouterLoading = import("./farm-client-router").then(function(module) {
     farmLoadedRouter = module.spaRouter;
     // The router module installs itself as the global; this object stays it, so a reference taken
@@ -4617,9 +4646,22 @@ function farmRouterSubscribe(name, loadNow) {
 }
 
 const farmRouterStandIn = {
-  get currentPath() {
+${
+  core
+    ? `  get currentPath() {
+    return farmRouterCore.currentPath;
+  },
+  set currentPath(value) {
+    farmRouterCore.currentPath = value;
+  },`
+    : `  get currentPath() {
     return farmLoadedRouter ? farmLoadedRouter.currentPath : window.location.pathname + window.location.search;
   },
+  // The router's methods, called on this object, record the page they show (writeURLSearch).
+  set currentPath(value) {
+    if (farmLoadedRouter) farmLoadedRouter.currentPath = value;
+  },`
+}
   navigate: function(href, options) {
     if (farmLoadedRouter) return farmLoadedRouter.navigate(href, options);
     return loadFarmRouter().then(function(router) {
@@ -4630,7 +4672,18 @@ const farmRouterStandIn = {
     });
   },
   refresh: farmRouterCall("refresh"),
-  prefetch: farmRouterCall("prefetch"),
+${
+  core
+    ? `  prefetch: farmRouterCall("prefetch", function(href) {
+    return farmRouterCore.prefetch(href);
+  }),
+  observeForPrefetch: farmRouterCall("observeForPrefetch", function(element) {
+    farmRouterCore.observeForPrefetch(element);
+  }),
+  unobserveForPrefetch: farmRouterCall("unobserveForPrefetch", function(element) {
+    farmRouterCore.unobserveForPrefetch(element);
+  }),`
+    : `  prefetch: farmRouterCall("prefetch"),
   // A watched link loads the router once it nears the viewport, which then prefetches it.
   observeForPrefetch: farmRouterCall("observeForPrefetch", function(element) {
     if (!("IntersectionObserver" in window)) return;
@@ -4640,10 +4693,37 @@ const farmRouterStandIn = {
   unobserveForPrefetch: farmRouterCall("unobserveForPrefetch", function(element) {
     farmRouterObserved.delete(element);
     if (farmRouterViewport) farmRouterViewport.unobserve(element);
-  }),
-  pushState: farmRouterCall("pushState"),
-  replaceState: farmRouterCall("replaceState"),
-  handlePopState: farmRouterCall("handlePopState"),
+  }),`
+}
+${
+  core
+    ? `  // History writes are the router core's, so they land in order before the router loads.
+  pushState: function(state, href) {
+    return farmRouterCore.pushState(state, href);
+  },
+  replaceState: function(state, href) {
+    return farmRouterCore.replaceState(state, href);
+  },`
+    : `  pushState: farmRouterCall("pushState"),
+  replaceState: farmRouterCall("replaceState"),`
+}
+${
+  core
+    ? `  handlePopState: function(event) {
+    if (farmLoadedRouter) return farmLoadedRouter.handlePopState(event);
+    return loadFarmRouter().then(function(router) {
+      return router.handlePopState(event);
+    }, function() {
+      // Without the router, Back or Forward to another page loads it as a document. The page on
+      // screen is the one the router core last recorded.
+      if (document.documentElement.dataset.farmDocsRuntime === "true") return;
+      if (window.location.pathname + window.location.search !== farmRouterCore.currentPath) {
+        window.location.reload();
+      }
+    });
+  },`
+    : `  handlePopState: farmRouterCall("handlePopState"),`
+}
   getNavigationState: farmRouterCall("getNavigationState", function() { return IDLE_NAVIGATION_STATE; }),
   shouldBlockUnload: farmRouterCall("shouldBlockUnload", function() { return false; }),
   saveScrollPosition: farmRouterCall("saveScrollPosition", function() {}),
@@ -4651,7 +4731,24 @@ const farmRouterStandIn = {
   addBlocker: farmRouterSubscribe("addBlocker", true),
   registerScrollElement: farmRouterSubscribe("registerScrollElement", true),
 };
-// Members only the router has, such as its fetch helpers, read and write through to it once loaded.
+${
+  core
+    ? `// Members only the router has, such as its fetch helpers, read and write through to the router
+// core, which is the router once it loads.
+const spaRouter = new Proxy(farmRouterStandIn, {
+  get: function(target, key) {
+    return key in target ? target[key] : farmRouterCore[key];
+  },
+  set: function(target, key, value) {
+    if (key in target) target[key] = value;
+    else farmRouterCore[key] = value;
+    return true;
+  },
+  has: function(target, key) {
+    return key in target || key in farmRouterCore;
+  },
+});`
+    : `// Members only the router has, such as its fetch helpers, read and write through to it once loaded.
 const spaRouter = new Proxy(farmRouterStandIn, {
   get: function(target, key) {
     if (key in target || !farmLoadedRouter) return target[key];
@@ -4665,7 +4762,8 @@ const spaRouter = new Proxy(farmRouterStandIn, {
   has: function(target, key) {
     return key in target || (farmLoadedRouter !== null && key in farmLoadedRouter);
   },
-});
+});`
+}
 window.__FARM_SPA_ROUTER__ = spaRouter;
 
 // Links in server components have no handlers of their own, so intent is read from the document.
@@ -4682,7 +4780,21 @@ for (const type of farmRouterIntentEvents) document.addEventListener(type, farmR
 // event fired before these listeners existed: a link still under the pointer or focused is it.
 const farmIntendedLink = document.querySelector("a[href]:hover, a[href]:focus");
 if (farmIntendedLink) farmRouterIntent({ target: farmIntendedLink });
-`;
+${
+  core
+    ? `// A classic app navigates in place, so its router also loads once the page has loaded and is
+// idle: off the work that shows the page, and before most first clicks.
+function farmLoadRouterWhenIdle() {
+  const load = function() { void loadFarmRouter(false).catch(function() {}); };
+  if ("requestIdleCallback" in window) window.requestIdleCallback(load);
+  else setTimeout(load, 1);
+}
+if (document.readyState === "complete") farmLoadRouterWhenIdle();
+else window.addEventListener("load", farmLoadRouterWhenIdle, { once: true });
+`
+    : ""
+}`;
+}
 
 function bindingPattern(name: string): RegExp {
   // A name after a single dot is a property; after a spread's three dots it is the binding.
@@ -4755,19 +4867,31 @@ function takeFarmEntryRegions(code: string, kind: string): { rest: string; body:
 }
 
 /**
- * Islands mode: moves code of a generated client entry into modules it loads when something first
- * needs them. Navigation (`farm-router` regions) goes to the router, with a stand-in router left in
- * the entry; what renders a page or layout root (`farm-root` regions) goes to the root module,
- * which the entry and the router load through `loadFarmRoot`.
+ * Moves code of a generated web client entry into modules it loads when something first needs
+ * them. Navigation (`farm-router` regions) goes to the router, with a stand-in router left in the
+ * entry. The router core (`farm-router-core` regions: history state and page prefetching) goes
+ * with it in islands mode; a classic app's entry keeps it, so the page's history writes and Link
+ * prefetches work without the router. Islands mode also moves what
+ * renders a page or layout root (`farm-root` regions) to the root module, which the entry and the
+ * router load through `loadFarmRoot`; a classic page hydrates whole, so its entry keeps that code.
  * @internal Exported for tests.
  */
-export function splitFarmClientEntry(code: string): {
+export function splitFarmClientEntry(
+  code: string,
+  mode: "islands" | "classic" = "islands",
+): {
   entry: string;
   router: string;
   root: string | undefined;
 } {
-  const router = takeFarmEntryRegions(code, "router");
-  const root = takeFarmEntryRegions(router.rest, "root");
+  const islands = mode === "islands";
+  const marked = code.replace(/\/\*farm-router-core-(start|end)\*\//g, (_, edge: string) =>
+    islands ? `/*farm-router-${edge}*/` : "",
+  );
+  const router = takeFarmEntryRegions(marked, "router");
+  const root = islands
+    ? takeFarmEntryRegions(router.rest, "root")
+    : { rest: router.rest, body: "" };
   const splitsRoot = root.body !== "";
   const eager = splitsRoot
     ? root.rest.replace(
@@ -4814,7 +4938,7 @@ export function splitFarmClientEntry(code: string): {
     );
   }
   return {
-    entry: `${eager.replace("/*farm-router-stub*/", FARM_LAZY_ROUTER_STUB)}\nexport { ${[...fromEntry].join(", ")} };\n`,
+    entry: `${eager.replace("/*farm-router-stub*/", () => farmLazyRouterStub(!islands))}\nexport { ${[...fromEntry].join(", ")} };\n`,
     router: [...routerImports, router.body, "export { spaRouter };", ""].join("\n"),
     root: splitsRoot
       ? [...rootImports, root.body, `export { ${FARM_ROOT_MODULE_EXPORTS.join(", ")} };`, ""].join(
@@ -6679,10 +6803,72 @@ ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}function replaceSharedLayoutBou
   return nextTarget;
 }
 
-// SPA Router
-const spaRouter = {
-${generateUniversalRouterStateProperties(islandValues)}
+/*farm-router-end*/
+/*farm-router-core-start*/
+// The router's history state and page prefetching: the current entry, the history writes, the
+// page cache, the viewport queue and the request a prefetch and a navigation share. The router is
+// this object with navigation added (Object.assign). A classic app's web entry keeps it and loads
+// the rest of the router on demand, so the page's history and Link prefetches work without the
+// router (splitFarmClientEntry).
+const farmRouterCore = {
+${generateUniversalRouterCoreProperties(islandValues)}
   prefetchCache: new Map(),
+
+  fetchPage: async function(url, interceptFrom, fresh = false, recover = true, signal, layoutChain = true) {
+    return this.fetchPrefetchedDocument(url, interceptFrom, fresh, recover, signal, true, layoutChain);
+  },
+
+  prefetch: function(href) {
+    const url = new URL(href, window.location.href);
+    if (isFarmExternalNavigationURL(url, window.location.origin)) return;
+    if (isFarmDocsPath(url.pathname)) return;
+    if (this.activeNavigation) {
+      return this.whenNavigationSettles().then(() => {
+        if (url.pathname + url.search !== window.location.pathname + window.location.search) {
+          return this.prefetch(href);
+        }
+      });
+    }
+    if (isFarmSameDocumentFragment(url.href, window.location.href)) return;
+    prefetchFarmClientRouteTable();
+    
+    // A prefetch warms an ordinary future navigation, which reads the bare
+    // URL key. Carrying the intercept identity here both missed every real
+    // navigation (double fetch per prefetched link) and sent
+    // X-Farm-Intercept-From, which bypasses the shared cache server-side.
+    const pathname = url.pathname + url.search;
+    if (this.readFreshPrefetch(this.prefetchRequest(pathname).cacheKey) !== undefined) return;
+    
+    return this.fetchPage(pathname, undefined, false, false)
+      .catch((error) => {
+        clearFarmPrefetchCacheOnDeploymentMismatch(this, error);
+      });
+  },
+  
+  observeForPrefetch: function(element) {
+    if (!("IntersectionObserver" in window)) return;
+
+    const href = element.getAttribute("href");
+    if (!href) return;
+    this.unobserveForPrefetch(element);
+    const observer = this.getPrefetchObserver("50px");
+    this.observedPrefetchLinks.set(element, href);
+    observer.observe(element);
+  },
+
+  unobserveForPrefetch: function(element) {
+    if (this.observedPrefetchLinks.delete(element)) {
+      this.prefetchObserver?.unobserve(element);
+    }
+    this.cancelViewportPrefetch(element);
+  }
+};
+/*farm-router-core-end*/
+
+/*farm-router-start*/
+// SPA Router
+const spaRouter = Object.assign(farmRouterCore, {
+${generateUniversalRouterNavigationProperties(islandValues)}
 ${
   islandValues
     ? `  // Islands mode: navigations name the layouts on screen, and say when this page renders the
@@ -7038,10 +7224,6 @@ ${
     });
   },
   
-  fetchPage: async function(url, interceptFrom, fresh = false, recover = true, signal, layoutChain = true) {
-    return this.fetchPrefetchedDocument(url, interceptFrom, fresh, recover, signal, true, layoutChain);
-  },
-  
   swapContent: async function(html, targetPath, navigation, clientNavigation) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, "text/html");
@@ -7237,52 +7419,8 @@ ${
     }, 0);
 
     return true;
-  },
-  prefetch: function(href) {
-    const url = new URL(href, window.location.href);
-    if (isFarmExternalNavigationURL(url, window.location.origin)) return;
-    if (isFarmDocsPath(url.pathname)) return;
-    if (this.activeNavigation) {
-      return this.whenNavigationSettles().then(() => {
-        if (url.pathname + url.search !== window.location.pathname + window.location.search) {
-          return this.prefetch(href);
-        }
-      });
-    }
-    if (isFarmSameDocumentFragment(url.href, window.location.href)) return;
-    prefetchFarmClientRouteTable();
-    
-    // A prefetch warms an ordinary future navigation, which reads the bare
-    // URL key. Carrying the intercept identity here both missed every real
-    // navigation (double fetch per prefetched link) and sent
-    // X-Farm-Intercept-From, which bypasses the shared cache server-side.
-    const pathname = url.pathname + url.search;
-    if (this.readFreshPrefetch(this.prefetchRequest(pathname).cacheKey) !== undefined) return;
-    
-    return this.fetchPage(pathname, undefined, false, false)
-      .catch(function(error) {
-        clearFarmPrefetchCacheOnDeploymentMismatch(spaRouter, error);
-      });
-  },
-  
-  observeForPrefetch: function(element) {
-    if (!("IntersectionObserver" in window)) return;
-
-    const href = element.getAttribute("href");
-    if (!href) return;
-    this.unobserveForPrefetch(element);
-    const observer = this.getPrefetchObserver("50px");
-    this.observedPrefetchLinks.set(element, href);
-    observer.observe(element);
-  },
-
-  unobserveForPrefetch: function(element) {
-    if (this.observedPrefetchLinks.delete(element)) {
-      this.prefetchObserver?.unobserve(element);
-    }
-    this.cancelViewportPrefetch(element);
   }
-};
+});
 
 /*farm-router-end*/
 /*farm-router-stub*/
@@ -7303,13 +7441,17 @@ window.__FARM_CLIENT_RUNTIME__ = farmClientRuntime;
 void farmClientRuntime.start();
 
 // Expose router globally
+/*farm-router-core-start*/
+farmRouterCore.initializeHistory();
+/*farm-router-core-end*/
 /*farm-router-start*/
-spaRouter.initializeHistory();
 window.__FARM_SPA_ROUTER__ = spaRouter;
+/*farm-router-end*/
+/*farm-router-core-start*/
 // Link anchors on a page that does not hydrate prefetch through the router as Link would. In
 // islands mode this runs once the router loads, so a page still loads it only when it needs it.
 installFarmLinkPrefetch();
-/*farm-router-end*/
+/*farm-router-core-end*/
 
 window.addEventListener("beforeunload", function(event) {
   if (spaRouter.shouldBlockUnload()) {
