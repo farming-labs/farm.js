@@ -115,8 +115,8 @@ first.
 
 ## Deprecated APIs
 
-These still work in 0.2 and log where to move. They are scheduled for removal in a later minor
-release, so replace them while you upgrade.
+These still work in 0.2, except `transformPage` (see below), and log where to move. They are
+scheduled for removal in a later minor release, so replace them while you upgrade.
 
 ### Plugin lifecycle hooks
 
@@ -136,7 +136,7 @@ release, so replace them while you upgrade.
 | `beforeRouteMatch` / `afterRouteMatch`                          | `router.before` / `router.after` |
 | `beforeRender`                                                  | `render.before`                  |
 | `afterRender`, `transformHTML`                                  | `render.html`                    |
-| `transformPage`                                                 | `render.before` or `render.html` |
+| `transformPage` (never runs)                                    | `render.before` or `render.html` |
 | `beforeApiHandler`, `beforeRequest`                             | `runtime.before`                 |
 | `afterApiHandler`, `afterResponse`                              | `runtime.after`                  |
 | `requestContext` on the plugin context                          | `ctx.req`                        |
@@ -145,6 +145,10 @@ release, so replace them while you upgrade.
 the production server never calls them, so move them before you deploy. `runtime.before` and
 `runtime.after` run in development and production, for pages and every other response as well as
 API handlers.
+
+`transformPage` never runs: Farm.js does not call it when rendering pages, and a plugin that declares
+it logs a warning. Move the work to `render.before`, which receives request metadata before a page
+renders, or `render.html`, which transforms the rendered HTML. Neither replaces the page component.
 
 ### Integrations and schemas
 

@@ -120,6 +120,54 @@ describe("top-level plugins entries", () => {
     expect(config.root).toBe("/app");
   });
 
+  it("warns once per plugin that declares transformPage and keeps the plugin", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const resolved = await resolveConfig(
+      {
+        plugins: [
+          health(),
+          [{ name: "legacy-page", transformPage: (component: unknown) => component }],
+          { name: "ordinary", render: { html: (html: string) => html } },
+          { name: "spread", transformPage: undefined },
+        ],
+      },
+      "production",
+    );
+    expect(userPluginNames(resolved.plugins)).toEqual([
+      "farm:health",
+      "legacy-page",
+      "ordinary",
+      "spread",
+    ]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const message = String(warn.mock.calls[0]?.[0]);
+    expect(message).toContain(
+      'plugins[1][0] ("legacy-page") declares the deprecated `transformPage`',
+    );
+    expect(message).toContain("does not call when rendering pages");
+    expect(message).toContain("`render.before`");
+    expect(message).toContain("`render.html`");
+  });
+
+  it("detects a transformPage getter without calling it", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const getter = vi.fn(() => {
+      throw new Error("getter ran");
+    });
+    const plugin = Object.defineProperty({ name: "legacy-getter" }, "transformPage", {
+      get: getter,
+      enumerable: true,
+    });
+    const resolved = await resolveConfig({ plugins: [plugin] }, "production");
+    expect(userPluginNames(resolved.plugins)).toEqual(["legacy-getter"]);
+    expect(getter).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(
+        'plugins[0] ("legacy-getter") declares the deprecated `transformPage`',
+      ),
+    );
+  });
+
   it("does not warn for a Farm.js plugin that uses hooks Vite shares", async () => {
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
     const resolved = await resolveConfig(
