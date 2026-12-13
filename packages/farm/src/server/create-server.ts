@@ -138,7 +138,7 @@ function createDevDependencyStubsPlugin() {
     name: "farm:dev-dependency-stubs",
     enforce: "pre" as const,
     resolveId: {
-      filter: { id: /^supports-color$/ },
+      filter: { id: exactIdPattern(Object.keys(stubs)) },
       handler(id: string) {
         if (id in stubs) {
           return `\0farm-dev-dependency-stub:${id}`;
