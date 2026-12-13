@@ -34,11 +34,15 @@ export interface SentryBrowserClientOptions {
    * DSN: a browser DSN is public by design, a server DSN is a secret.
    */
   browserDsn?: string;
+  /**
+   * Defaults to `sentryOptions.environment`, then the mode Farm.js runs in:
+   * `development` or `production`.
+   */
   environment?: string;
   release?: string;
   /**
    * Error events can carry page URLs and user data, so this stays off unless
-   * the application opts in.
+   * the application opts in, here or with `sentryOptions.sendDefaultPii`.
    */
   sendDefaultPii?: boolean;
   /**
@@ -52,7 +56,8 @@ export interface SentryBrowserClientOptions {
   /**
    * Extra options merged into `Sentry.init`, for anything this client does not
    * model directly such as `debug`, `beforeSend` or `ignoreErrors`. Explicit
-   * options above win over keys repeated here.
+   * options above win over keys repeated here, but their defaults do not:
+   * `sentryOptions.sendDefaultPii: true` is kept.
    */
   sentryOptions?: Record<string, unknown>;
 }
@@ -68,14 +73,20 @@ export interface SentryBrowserClientState {
   ready?: Promise<void>;
 }
 
+/** The mode the browser runs in, from the client setup event's `isDev` and `isProd`. */
+export interface SentryBrowserModeContext {
+  mode?: "development" | "production";
+}
+
 export function buildSentryBrowserInitOptions(
   options: SentryBrowserClientOptions,
+  context?: SentryBrowserModeContext,
 ): Record<string, unknown> {
   const explicit: Record<string, unknown> = {
     dsn: options.browserDsn,
     environment: options.environment,
     release: options.release,
-    sendDefaultPii: options.sendDefaultPii ?? false,
+    sendDefaultPii: options.sendDefaultPii,
   };
 
   // Drop undefined so a passthrough key is not overwritten by an unset option.
@@ -83,7 +94,14 @@ export function buildSentryBrowserInitOptions(
     if (explicit[key] === undefined) delete explicit[key];
   }
 
-  return { ...options.sentryOptions, ...explicit };
+  const init: Record<string, unknown> = { ...options.sentryOptions, ...explicit };
+
+  // Defaults only fill what the application left unset, so `sentryOptions`
+  // can still change them.
+  if (init.environment === undefined && context?.mode) init.environment = context.mode;
+  init.sendDefaultPii ??= false;
+
+  return init;
 }
 
 /**
@@ -130,10 +148,11 @@ export async function requireSentryBrowserSdk(
 export function initSentryBrowserOnce(
   sdk: SentryBrowserSdkLike,
   options: SentryBrowserClientOptions,
+  context?: SentryBrowserModeContext,
 ): boolean {
   if (sdk.getClient?.()) return false;
   if (!options.browserDsn) return false;
-  sdk.init?.(buildSentryBrowserInitOptions(options));
+  sdk.init?.(buildSentryBrowserInitOptions(options, context));
   return true;
 }
 
@@ -151,6 +170,7 @@ export function initSentryBrowserOnce(
  */
 export function startSentryBrowserReporter(
   options: SentryBrowserClientOptions = {},
+  context?: SentryBrowserModeContext,
 ): SentryBrowserClientState {
   const state: SentryBrowserClientState = { sdk: undefined, enabled: false };
   if (options.enabled === false) return state;
@@ -163,7 +183,7 @@ export function startSentryBrowserReporter(
     }
     if (!options.browserDsn) return state;
     try {
-      initSentryBrowserOnce(options.sdk, options);
+      initSentryBrowserOnce(options.sdk, options, context);
     } catch (error) {
       // Browser startup must not fail because reporting could not start.
       console.error(
@@ -183,7 +203,7 @@ export function startSentryBrowserReporter(
     try {
       const sdk = await requireSentryBrowserSdk(options);
       if (!sdk) return;
-      initSentryBrowserOnce(sdk, options);
+      initSentryBrowserOnce(sdk, options, context);
       state.sdk = sdk;
       state.enabled = true;
     } catch (error) {
@@ -207,8 +227,9 @@ export function startSentryBrowserReporter(
  */
 export async function createSentryBrowserReporter(
   options: SentryBrowserClientOptions = {},
+  context?: SentryBrowserModeContext,
 ): Promise<SentryBrowserClientState> {
-  const state = startSentryBrowserReporter(options);
+  const state = startSentryBrowserReporter(options, context);
   await state.ready;
   return state;
 }
@@ -275,9 +296,11 @@ export function sentryClient(
   options: SentryBrowserClientOptions = {},
 ): FarmClientPlugin<SentryBrowserClientState, SentryBrowserClientPublic> {
   return {
-    setup() {
+    setup({ isDev, isProd }) {
       // Start loading the SDK here; hydration must not wait for the download.
-      return startSentryBrowserReporter(options);
+      return startSentryBrowserReporter(options, {
+        mode: isDev ? "development" : isProd ? "production" : undefined,
+      });
     },
     async error(event) {
       await event.state.ready;
