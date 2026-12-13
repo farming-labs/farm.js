@@ -715,6 +715,175 @@ describe("local() jobs runtime", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("aborts a running attempt on dispose and hands its run back uncounted", async () => {
+    const storage = memory();
+    const signals: AbortSignal[] = [];
+    const tasks = defineTasks({
+      report: task({
+        defaults: { retry: false },
+        run(_input: unknown, context) {
+          const signal = context.signal!;
+          signals.push(signal);
+          if (signals.length > 1) return "done";
+          // Stops when its signal aborts, and returns a value that must not be stored.
+          return new Promise<string>((resolve) => {
+            signal.addEventListener("abort", () => resolve("stopped"));
+          });
+        },
+      }),
+    });
+    const first = harness(tasks, { storage, leaseMs: 60_000 });
+    const { body } = await first.trigger("report", {});
+    const ticking = first.tick();
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+
+    const dispose = () =>
+      (first.integration as unknown as { dispose(context: unknown): Promise<void> }).dispose({});
+    await dispose();
+    expect(signals[0]!.aborted).toBe(true);
+    expect((signals[0]!.reason as Error).message).toContain("shutting down");
+    expect((await ticking).body).toMatchObject({ started: 1, completed: 0, failed: 0 });
+    expect((await first.status("report", body.handleId)).body).toMatchObject({
+      status: "queued",
+      startedAt: null,
+      raw: { attempt: 0 },
+    });
+
+    // The next process picks the run up at once, and its only attempt is still left.
+    const next = harness(tasks, { storage, leaseMs: 60_000 });
+    expect((await next.tick()).body).toMatchObject({ started: 1, completed: 1 });
+    expect((await next.status("report", body.handleId)).body).toMatchObject({
+      status: "completed",
+      output: "done",
+      raw: { attempt: 1 },
+    });
+    await dispose();
+    expect((await next.status("report", body.handleId)).body.status).toBe("completed");
+  });
+
+  it("keeps a run handed back on dispose from expiring under its ttl", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+    const storage = memory();
+    let attempts = 0;
+    const tasks = defineTasks({
+      report: task({
+        defaults: { ttl: 60 },
+        run(_input: unknown, context) {
+          attempts += 1;
+          if (attempts > 1) return "done";
+          return new Promise<string>((resolve) => {
+            context.signal!.addEventListener("abort", () => resolve("stopped"));
+          });
+        },
+      }),
+    });
+    const first = harness(tasks, { storage, leaseMs: 600_000 });
+    const { body } = await first.trigger("report", {});
+    void first.tick();
+    await vi.waitFor(() => expect(attempts).toBe(1));
+    await (first.integration as unknown as { dispose(context: unknown): Promise<void> }).dispose(
+      {},
+    );
+
+    // The run started within its ttl, so a restart after the ttl still runs it.
+    vi.setSystemTime(new Date("2026-01-01T00:05:00.000Z"));
+    const next = harness(tasks, { storage, leaseMs: 600_000 });
+    expect((await next.tick()).body).toMatchObject({ started: 1, completed: 1, expired: 0 });
+    expect((await next.status("report", body.handleId)).body.status).toBe("completed");
+  });
+
+  it("reports a run dispose cannot hand back and leaves it to its lease", async () => {
+    const storage = memory();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    let started = false;
+    const jobsHarness = harness(
+      defineTasks({
+        report: task({
+          run(_input: unknown, context) {
+            started = true;
+            return new Promise<string>((resolve) => {
+              context.signal!.addEventListener("abort", () => resolve("stopped"));
+            });
+          },
+        }),
+      }),
+      { storage, leaseMs: 60_000 },
+    );
+    const { body } = await jobsHarness.trigger("report", {});
+    void jobsHarness.tick();
+    await vi.waitFor(() => expect(started).toBe(true));
+
+    // Only the hand-back's write fails; the run's other writes still succeed.
+    const setItem = storage.setItem.bind(storage);
+    let failed = false;
+    vi.spyOn(storage, "setItem").mockImplementation(async (key, value, opts) => {
+      if (!failed && key === `runs:${body.handleId}`) {
+        failed = true;
+        throw new Error("storage is down");
+      }
+      return setItem(key, value, opts);
+    });
+    await (
+      jobsHarness.integration as unknown as { dispose(context: unknown): Promise<void> }
+    ).dispose({});
+    expect(consoleError).toHaveBeenCalledWith(
+      "[farm:jobs:local]",
+      expect.stringContaining(`Run ${body.handleId} could not be handed back at shutdown`),
+      "storage is down",
+    );
+    // What the aborted task returned is not stored as the run's result.
+    expect((await jobsHarness.status("report", body.handleId)).body).toMatchObject({
+      status: "running",
+      output: null,
+      raw: { attempt: 1 },
+    });
+  });
+
+  it("stops waiting for a task that ignores its signal on dispose and drops its late result", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const storage = memory();
+    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const finishes: Array<(value: string) => void> = [];
+    const tasks = defineTasks({
+      stubborn: task({
+        run: () => new Promise<string>((resolve) => finishes.push(resolve)),
+      }),
+    });
+    const first = harness(tasks, { storage, leaseMs: 600_000 });
+    const { body } = await first.trigger("stubborn", {});
+    void first.tick();
+    await vi.waitFor(() => expect(finishes).toHaveLength(1));
+
+    const disposing = (
+      first.integration as unknown as { dispose(context: unknown): Promise<void> }
+    ).dispose({});
+    // The run is handed back before dispose() waits for the task.
+    await vi.waitFor(async () =>
+      expect((await first.status("stubborn", body.handleId)).body.status).toBe("queued"),
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settled(disposing);
+    expect(consoleWarn).toHaveBeenCalledWith(
+      "[farm:jobs:local]",
+      expect.stringContaining(`Run ${body.handleId} did not stop within 5000 ms of shutdown`),
+    );
+
+    // Another process runs the run again; the first task's late result does not overwrite it.
+    const next = harness(tasks, { storage, leaseMs: 600_000 });
+    const second = next.tick();
+    await vi.waitFor(() => expect(finishes).toHaveLength(2));
+    finishes[1]!("second");
+    expect((await second).body).toMatchObject({ started: 1, completed: 1 });
+    finishes[0]!("late");
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await next.status("stubborn", body.handleId)).body).toMatchObject({
+      status: "completed",
+      output: "second",
+      raw: { attempt: 1 },
+    });
+  });
+
   it.each(["reads", "writes"] as const)(
     "starts no attempt when dispose() runs while a claim %s storage",
     async (phase) => {
