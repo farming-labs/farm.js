@@ -49,24 +49,29 @@ describe("route pattern specificity ordering", () => {
   });
 
   it("keeps specificity keys aligned with compareRouteSpecificity and tree-shakes unused key tables", async () => {
-    const sequences: RouteSegmentSpecificity[][] = [
-      [],
-      ["static"],
-      ["dynamic"],
-      ["catch-all"],
-      ["optional-catch-all"],
-      ["static", "dynamic"],
-      ["static", "catch-all"],
-      ["dynamic", "optional-catch-all"],
+    // Every sequence up to three segments, so each hand-written key is compared with every
+    // other key and with the route end at every position.
+    const segments: RouteSegmentSpecificity[] = [
+      "static",
+      "dynamic",
+      "catch-all",
+      "optional-catch-all",
     ];
+    const sequences: RouteSegmentSpecificity[][] = [[]];
+    for (let start = 0; start < sequences.length; start++) {
+      const prefix = sequences[start]!;
+      if (prefix.length === 3) continue;
+      for (const segment of segments) sequences.push([...prefix, segment]);
+    }
 
     for (const left of sequences) {
       for (const right of sequences) {
         const cmp = Math.sign(compareRouteSpecificity(left, right));
-        const keyCmp = Math.sign(
-          getRouteSpecificityKey(left).localeCompare(getRouteSpecificityKey(right)),
-        );
-        expect(keyCmp).toBe(cmp);
+        const leftKey = getRouteSpecificityKey(left);
+        const rightKey = getRouteSpecificityKey(right);
+        // The router compares keys by code unit, not by locale.
+        const keyCmp = leftKey === rightKey ? 0 : leftKey < rightKey ? -1 : 1;
+        expect(keyCmp, `${left.join("/")} vs ${right.join("/")}`).toBe(cmp);
       }
     }
 
