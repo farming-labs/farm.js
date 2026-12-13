@@ -41,11 +41,15 @@ const translate = (key: string, values?: Record<string, unknown>, rich = false):
   return Array.isArray(result) ? result.join("") : String(result);
 };
 
-export const t = ((key: string, values?: Record<string, unknown>) =>
-  translate(key, values)) as FarmTranslator;
-t.rich = (key: string, values?: Record<string, unknown>) => translate(key, values, true);
-t.raw = (key: string) => readOwnMessage(requireSnapshot().messages, key) ?? key;
-t.has = (key: string) => Object.prototype.hasOwnProperty.call(requireSnapshot().messages, key);
+export const t: FarmTranslator = /* @__PURE__ */ (() => {
+  const translator = ((key: string, values?: Record<string, unknown>) =>
+    translate(key, values)) as FarmTranslator;
+  translator.rich = (key: string, values?: Record<string, unknown>) => translate(key, values, true);
+  translator.raw = (key: string) => readOwnMessage(requireSnapshot().messages, key) ?? key;
+  translator.has = (key: string) =>
+    Object.prototype.hasOwnProperty.call(requireSnapshot().messages, key);
+  return translator;
+})();
 
 export function createFarmClientTranslator(): FarmTranslator {
   return (<TKey extends FarmI18nMessageKey>(key: TKey, ...args: FarmI18nMessageArgs<TKey>) =>

@@ -72,9 +72,14 @@ describe.each([
   });
 
   it("takes the server query making the call when it is made, not when its result arrives", async () => {
-    const state = (
-      globalThis as Record<symbol, { active: { provisionalKey: string; owner: object }[] }>
-    )[Symbol.for("farm.serverQueryClientState")]!;
+    const serverQueryGlobal = globalThis as Record<
+      symbol,
+      { active?: { provisionalKey: string; owner: object }[] } | undefined
+    >;
+    const state = (serverQueryGlobal[Symbol.for("farm.serverQueryClientState")] ??= {
+      active: [],
+    });
+    const active = (state.active ??= []);
     const result = (data: string[]) => ({
       __farmAction: { invalidations: [] },
       value: {
@@ -89,13 +94,13 @@ describe.each([
     });
 
     // A query that a newer one has replaced: what its call returns does not fill the cache.
-    state.active.push({ provisionalKey: "todos", owner: {} });
+    active.push({ provisionalKey: "todos", owner: {} });
     let respond!: (value: unknown) => void;
     let pending: Promise<unknown>;
     try {
       pending = interceptor(call, () => new Promise((resolve) => (respond = resolve)));
     } finally {
-      state.active.pop();
+      active.pop();
     }
     respond(result(["stale"]));
     expect(await pending).toEqual(["stale"]);

@@ -297,11 +297,12 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
   );
 }
 
-const LinkWithRef = forwardRef(LinkInner);
-LinkWithRef.displayName = "Link";
-
 type LinkComponentType = <TRoute extends string = DefaultRouteHref, THref extends string = string>(
   props: LinkProps<TRoute, THref> & { ref?: React.ForwardedRef<HTMLAnchorElement> },
 ) => React.ReactElement;
 
-export const Link = LinkWithRef as unknown as LinkComponentType;
+export const Link: LinkComponentType = /* @__PURE__ */ (() => {
+  const LinkWithRef = forwardRef(LinkInner);
+  LinkWithRef.displayName = "Link";
+  return LinkWithRef as unknown as LinkComponentType;
+})();

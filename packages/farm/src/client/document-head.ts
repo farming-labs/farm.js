@@ -1,4 +1,4 @@
-export const FARM_NAVIGATION_HEAD_SELECTOR = [
+export const FARM_NAVIGATION_HEAD_SELECTOR = /* @__PURE__ */ [
   "meta[name]",
   "meta[property]",
   "meta[http-equiv]",
