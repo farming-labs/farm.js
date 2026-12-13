@@ -150,7 +150,7 @@ sentryPlugin({
 
 `browserDsn` must be a separate browser DSN, provided explicitly — never reuse the server DSN. A browser DSN is public by design (it ships in the browser bundle); a server DSN is a secret. Only the browser DSN and scalar options cross into the browser bundle. Without `browserDsn` no browser code is registered and `@sentry/browser` stays out of the browser bundle.
 
-Browser errors are tagged with the Farm.js error phase (`farm.phase`) and the page they happened on, with the route pattern when the error happened during a navigation. Window errors and unhandled rejections are left to Sentry's own handlers, so they are reported once, with Sentry's mechanism — Farm.js reports only the errors it catches. Install the browser SDK for this:
+Browser errors are tagged with the Farm.js error phase (`farm.phase`) and the page they happened on, with the route pattern when the error happened during a navigation. Window errors and unhandled rejections are left to Sentry's own handlers, so they are reported once, with Sentry's mechanism — Farm.js reports only the errors it catches. The exception is a window error or unhandled rejection that happens while the SDK is still loading, before Sentry's handlers exist: Farm.js reports it once the SDK is ready, so it is not lost. Install the browser SDK for this:
 
 ```bash
 pnpm add @sentry/browser

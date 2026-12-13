@@ -76,6 +76,8 @@ code is registered and `@sentry/browser` stays out of the browser bundle.
 Browser errors are tagged with the Farm.js error phase (`farm.phase`) and the page they happened on,
 with the route pattern when the error happened during a navigation. Window errors and unhandled
 rejections are left to Sentry's own handlers, so they are reported once, with Sentry's mechanism.
+One that happens while the SDK is still loading, before Sentry's handlers exist, is reported by
+Farm.js once the SDK is ready, so it is not lost.
 
 Loading starts in the client `setup` hook and hydration does not wait for the SDK download — the
 `error` hook awaits the load instead. If a browser DSN is configured but `@sentry/browser` is not

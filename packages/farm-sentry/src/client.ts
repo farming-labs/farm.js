@@ -238,23 +238,34 @@ export async function createSentryBrowserReporter(
  * Phases Sentry's own GlobalHandlers already capture. Reporting them here
  * would either be dropped by Sentry — so `farm.phase` never attaches — or
  * sent twice, as with non-Error rejections such as `Promise.reject("x")`.
- * Farm leaves them to Sentry and reports only the errors it catches.
+ * Farm.js leaves them to Sentry and reports only the errors it catches,
+ * unless the error happened before the SDK was running.
  */
 const SENTRY_OWNED_PHASES = new Set(["window", "unhandled-rejection"]);
 
+export interface SentryBrowserReportOptions {
+  /**
+   * The error happened before the SDK finished loading. Sentry's global
+   * handlers were not installed yet, so a window error or unhandled
+   * rejection is reported here instead of being left to them.
+   */
+  beforeSdkReady?: boolean;
+}
+
 /**
- * Forward one client error event to the browser SDK, tagged with the Farm
+ * Forward one client error event to the browser SDK, tagged with the Farm.js
  * error phase and the page it happened on. The core client plugin manager
  * already reports each error object once, so no extra dedupe is needed here.
- * Errors Farm catches are unhandled from the application's point of view,
+ * Errors Farm.js catches are unhandled from the application's point of view,
  * so they carry an unhandled mechanism.
  */
 export function reportSentryBrowserError(
   state: SentryBrowserClientState,
   event: Pick<FarmClientPluginErrorEvent, "error" | "phase" | "location" | "navigation">,
+  options: SentryBrowserReportOptions = {},
 ): void {
   if (!state.enabled || !state.sdk) return;
-  if (SENTRY_OWNED_PHASES.has(event.phase)) return;
+  if (SENTRY_OWNED_PHASES.has(event.phase) && !options.beforeSdkReady) return;
 
   const hint = { mechanism: { type: "generic", handled: false } };
   const capture = () => state.sdk?.captureException(event.error, hint);
@@ -303,8 +314,11 @@ export function sentryClient(
       });
     },
     async error(event) {
+      // Read before waiting: Sentry's global handlers only saw this error if
+      // the SDK was already running when it happened.
+      const beforeSdkReady = !event.state.enabled;
       await event.state.ready;
-      reportSentryBrowserError(event.state, event);
+      reportSentryBrowserError(event.state, event, { beforeSdkReady });
     },
   };
 }
