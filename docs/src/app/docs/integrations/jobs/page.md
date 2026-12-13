@@ -163,6 +163,10 @@ returns what it did: `{ started, completed, failed, retried, expired, removed }`
 | `retentionMs`    | `604800000` (7 days)                   | How long a finished run stays readable through `status`.                                     |
 | `tickLimit`      | `25`                                   | Most runs one tick starts.                                                                   |
 
+`pollIntervalMs` and `leaseMs` are timer delays, so `local()` refuses a value above `2147483647`
+(about 24.8 days), the longest delay a JavaScript timer supports. A longer timer would fire after
+1 ms.
+
 If a claim or retry is interrupted between storage writes, a later tick can recover the schedule
 from the previous due entry. The existing lease and attempt limit still apply. If a trigger's
 storage write fails, the trigger removes what it already wrote before it answers with the error,
