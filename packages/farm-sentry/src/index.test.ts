@@ -202,6 +202,58 @@ describe("buildSentryInitOptions", () => {
       buildSentryInitOptions({ environment: "staging" }, { mode: "production" }),
     ).toMatchObject({ environment: "staging" });
   });
+
+  it("lets sentryOptions override the defaults, not only unset options", () => {
+    // The mode and the PII default used to replace what sentryOptions set.
+    const built = buildSentryInitOptions(
+      { sentryOptions: { environment: "staging", sendDefaultPii: true } },
+      { mode: "production" },
+    );
+
+    expect(built).toMatchObject({ environment: "staging", sendDefaultPii: true });
+  });
+
+  it("still lets explicit options win over sentryOptions", () => {
+    const built = buildSentryInitOptions(
+      {
+        environment: "preview",
+        sendDefaultPii: false,
+        sentryOptions: { environment: "staging", sendDefaultPii: true },
+      },
+      { mode: "production" },
+    );
+
+    expect(built).toMatchObject({ environment: "preview", sendDefaultPii: false });
+  });
+
+  it("prefers SENTRY_ENVIRONMENT over the mode, as the SDK itself does", () => {
+    vi.stubEnv("SENTRY_ENVIRONMENT", "staging");
+    try {
+      expect(buildSentryInitOptions({}, { mode: "production" })).toMatchObject({
+        environment: "staging",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("sentryPlugin runtime.start", () => {
+  it("initializes with the mode Farm.js runs in when used without instrumentation", async () => {
+    for (const [context, environment] of [
+      [{ isDev: true, isProd: false }, "development"],
+      [{ isDev: false, isProd: true }, "production"],
+    ] as const) {
+      const fake = createFakeSdk();
+      const { plugin, state } = createPlugin({ sdk: fake.sdk, dsn: "dsn" });
+
+      await plugin.runtime?.start?.({ state, ...context } as never);
+
+      expect(fake.inits).toHaveLength(1);
+      expect(fake.inits[0]).toMatchObject({ environment });
+      await plugin.runtime?.close?.({ state, reason: "test" } as never);
+    }
+  });
 });
 
 describe("registerSentry", () => {
