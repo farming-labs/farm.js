@@ -134,7 +134,8 @@ await apiClient.email.schedule({
 ```
 
 `when` accepts a `Date`, a number of seconds from now, an `emailSchedule` delay or preset, or a
-string, which is passed to Resend as is.
+string, which is passed to Resend as is. The send route always sends now and refuses `scheduledAt`
+with `400`, so `authorize` can gate scheduling by `route`.
 
 ## Routes
 

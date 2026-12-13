@@ -289,6 +289,9 @@ export const email = resend({
 });
 ```
 
+Mail is scheduled only through `/schedule`: `/send` refuses `scheduledAt` with `400`, so a check on
+`route` like this one covers every way to schedule.
+
 `smtp()` has no schedule route, so its `route` is `"send"` or `"preview"`, and checking for
 `"schedule"` is a type error.
 

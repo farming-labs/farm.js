@@ -332,6 +332,18 @@ export function resend<const TTemplates extends EmailTemplates>(
 
           const parsedBody = await readEmailRouteJson(request);
           if (parsedBody instanceof Response) return parsedBody;
+          // Scheduling has its own route so `authorize` can gate it by `route`;
+          // a scheduled send here would get around that check.
+          if (parsedBody.scheduledAt != null) {
+            return Response.json(
+              {
+                error:
+                  `${sendPath} sends now and does not take scheduledAt. ` +
+                  `Schedule mail through ${schedulePath} with \`when\`.`,
+              },
+              { status: 400 },
+            );
+          }
           const rejected = rejectCallerHeaders(parsedBody, input);
           if (rejected) return rejected;
           const body = parsedBody as unknown as ResendEmailSendInput<TTemplates>;
@@ -405,7 +417,6 @@ export function resend<const TTemplates extends EmailTemplates>(
               tags: body.tags,
               attachments: body.attachments,
               topicId: body.topicId,
-              scheduledAt: body.scheduledAt,
             },
             body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : undefined,
           );
