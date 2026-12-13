@@ -231,6 +231,12 @@ await api.email.schedule.post({
 });
 ```
 
+### Handle send failures
+
+When Resend refuses a send or schedule, the route answers with Resend's status and message, such
+as `429` when rate limited. When Resend can't be reached or answers without an email id, the route
+answers `502`, so a client can tell a failure worth retrying from a request it must fix.
+
 ## Preview before sending
 
 Both integrations mount the preview route.
