@@ -608,6 +608,27 @@ describe("local() jobs runtime", () => {
     expect(await storage.getKeys()).toEqual([]);
   });
 
+  it("still removes a finished run after a deploy raised retentionMs", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+    const storage = memory();
+    const tasks = defineTasks({ once: task({ run: () => "done" }) });
+    const before = harness(tasks, { storage, retentionMs: 60_000 });
+    const { body } = await before.trigger("once", { $options: { idempotencyKey: "k" } });
+    await before.tick();
+
+    const after = harness(tasks, { storage, retentionMs: 180_000 });
+    vi.setSystemTime(new Date("2026-01-01T00:01:00.000Z"));
+    // Due under the old retention, but the new one keeps the run for two more minutes.
+    expect((await after.tick()).body.removed).toBe(0);
+    expect((await after.status("once", body.handleId)).body.status).toBe("completed");
+
+    vi.setSystemTime(new Date("2026-01-01T00:03:00.000Z"));
+    expect((await after.tick()).body.removed).toBe(1);
+    expect((await after.status("once", body.handleId)).status).toBe(404);
+    expect(await storage.getKeys()).toEqual([]);
+  });
+
   it("refuses task defaults it cannot honor at setup", () => {
     expect(() =>
       jobs({

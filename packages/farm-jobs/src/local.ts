@@ -608,11 +608,21 @@ function createLocalRuntime(
 
   async function removeExpiredRecord(storage: JobsKeyValueStorage, id: string, gcKey: string) {
     const record = await readRun(storage, id);
-    await storage.removeItem(gcKey);
-    if (!record || !TERMINAL_STATES.has(record.state)) return false;
+    if (!record || !TERMINAL_STATES.has(record.state)) {
+      await storage.removeItem(gcKey);
+      return false;
+    }
     // finishedAt + retentionMs is when the record is due for removal.
     const finishedAt = record.finishedAt ? Date.parse(record.finishedAt) : 0;
-    if (finishedAt + retentionMs > Date.now()) return false;
+    const removeAt = finishedAt + retentionMs;
+    if (removeAt > Date.now()) {
+      // Indexed under a shorter retentionMs, as before a deploy raised it. Index it again for
+      // when it is due, or nothing would ever remove the record and its idempotency key.
+      await storage.setItem(indexKey("gc", removeAt, id), id);
+      await storage.removeItem(gcKey);
+      return false;
+    }
+    await storage.removeItem(gcKey);
     if (record.idempotencyKey) {
       const pointer = `idem:${record.idempotencyKey}`;
       if ((await storage.getItem(pointer)) === id) await storage.removeItem(pointer);
