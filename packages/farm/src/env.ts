@@ -1,3 +1,5 @@
+import type { FarmPluginOptionsSchema } from "./plugin-options";
+import { formatIssuePath, isPromiseLike } from "./standard-schema-issues";
 import { readFarmEnvironmentValue } from "./utils/runtime-env";
 
 export interface EnvSchema<TOutput = unknown> {
@@ -8,22 +10,33 @@ export type EnvParser<TOutput = unknown> =
   | EnvSchema<TOutput>
   | ((value: string | undefined, context: { key: string; scope: "server" | "public" }) => TOutput);
 
+/**
+ * A Standard Schema (Zod, Valibot, ArkType, ...) used to validate one env var.
+ * It must validate synchronously, because env resolves while the config loads.
+ */
+export type EnvStandardSchema<TOutput = unknown> = FarmPluginOptionsSchema<any, TOutput>;
+
 export type EnvShape = Record<string, EnvParser<any>>;
 
-export type InferEnvParser<TParser> =
-  TParser extends EnvSchema<infer TOutput>
-    ? TOutput
-    : TParser extends (value: string | undefined, context: any) => infer TOutput
-      ? TOutput
-      : never;
+/** What `env.server` and `env.public` accept: parsers and Standard Schemas. */
+export type EnvInputShape = Record<string, EnvParser<any> | EnvStandardSchema<any>>;
 
-export type InferEnvShape<TShape> = TShape extends EnvShape
+export type InferEnvParser<TParser> =
+  TParser extends EnvStandardSchema<infer TOutput>
+    ? TOutput
+    : TParser extends EnvSchema<infer TOutput>
+      ? TOutput
+      : TParser extends (value: string | undefined, context: any) => infer TOutput
+        ? TOutput
+        : never;
+
+export type InferEnvShape<TShape> = TShape extends EnvInputShape
   ? { [K in keyof TShape]: InferEnvParser<TShape[K]> }
   : {};
 
 export interface FarmEnvConfig<
-  TServer extends EnvShape = EnvShape,
-  TPublic extends EnvShape = EnvShape,
+  TServer extends EnvInputShape = EnvShape,
+  TPublic extends EnvInputShape = EnvShape,
 > {
   server?: TServer;
   public?: TPublic;
@@ -89,10 +102,20 @@ export function resolveEnv<TConfig extends FarmEnvConfig<any, any> | undefined>(
   config: TConfig,
   source: Record<string, string | undefined> = getProcessEnv(),
 ): InferEnv<NonNullable<TConfig>> {
+  const failures: EnvFailure[] = [];
   const resolved = {
-    server: resolveEnvScope(config?.server, source, "server"),
-    public: resolveEnvScope(config?.public, source, "public"),
+    server: resolveEnvScope(config?.server, source, "server", failures),
+    public: resolveEnvScope(config?.public, source, "public", failures),
   } as InferEnv<NonNullable<TConfig>>;
+
+  if (failures.length === 1) {
+    const [{ scope, key, message }] = failures as [EnvFailure];
+    throw new Error(`Invalid ${scope} env "${key}": ${message}`);
+  }
+  if (failures.length > 1) {
+    const lines = failures.map(({ scope, key, message }) => `  - ${scope} ${key}: ${message}`);
+    throw new Error(`Invalid env:\n${lines.join("\n")}`);
+  }
 
   return resolved;
 }
@@ -171,10 +194,17 @@ export const env = createEnvProxy("server") as FarmServerEnv;
 export const serverEnv = env;
 export const publicEnv = createEnvProxy("public") as FarmPublicEnv;
 
+type EnvFailure = {
+  scope: "server" | "public";
+  key: string;
+  message: string;
+};
+
 function resolveEnvScope(
-  shape: EnvShape | undefined,
+  shape: EnvInputShape | undefined,
   source: Record<string, string | undefined>,
   scope: "server" | "public",
+  failures: EnvFailure[],
 ): Record<string, unknown> {
   if (!shape) {
     return {};
@@ -187,7 +217,7 @@ function resolveEnvScope(
       resolved[key] = parseEnvValue(parser, source[key], key, scope);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`Invalid ${scope} env "${key}": ${message}`);
+      failures.push({ scope, key, message });
     }
   }
 
@@ -195,17 +225,41 @@ function resolveEnvScope(
 }
 
 function parseEnvValue(
-  parser: EnvParser<any>,
+  parser: EnvParser<any> | EnvStandardSchema<any>,
   value: string | undefined,
   key: string,
   scope: "server" | "public",
 ): unknown {
+  // Checked first: Zod 3.24+ and 4 also have parse(), and an ArkType type is callable but
+  // returns its errors instead of throwing them.
+  const standard = (parser as Partial<EnvStandardSchema> | null | undefined)?.["~standard"];
+  if (standard && typeof standard.validate === "function") {
+    const result = standard.validate(value);
+    if (isPromiseLike(result)) {
+      throw new Error(
+        "Env schemas must validate synchronously: env resolves while the config loads. Remove asynchronous refinements or transforms from the schema.",
+      );
+    }
+    if (result.issues) {
+      throw new Error(
+        result.issues
+          .map((issue) => {
+            const path = formatIssuePath(issue.path);
+            return path ? `${path}: ${issue.message}` : issue.message;
+          })
+          .join("; "),
+      );
+    }
+    return result.value;
+  }
+
   if (typeof parser === "function") {
     return parser(value, { key, scope });
   }
 
-  if (parser && typeof parser.parse === "function") {
-    return parser.parse(value);
+  const schema = parser as EnvSchema | null | undefined;
+  if (schema && typeof schema.parse === "function") {
+    return schema.parse(value);
   }
 
   throw new Error("expected a parser function or schema with parse()");

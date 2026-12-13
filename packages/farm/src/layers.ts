@@ -757,6 +757,7 @@ function mergeFarmLayerConfig(
           }
         }
       }
+      if (key === "env") keepEnvParseOverrides(output[key], value, merged);
       output[key] = merged;
       continue;
     }
@@ -765,6 +766,31 @@ function mergeFarmLayerConfig(
   }
 
   return output;
+}
+
+/**
+ * Env resolution prefers a parser's Standard Schema `~standard` over its `parse()`. When an app
+ * overrides a layer's plain-object parser with a parse-only one, the deep merge would otherwise
+ * keep the layer's `~standard` and skip the app's `parse()`.
+ */
+function keepEnvParseOverrides(
+  base: Record<string, any>,
+  override: Record<string, any>,
+  merged: Record<string, any>,
+): void {
+  for (const scope of ["server", "public"] as const) {
+    if (!isPlainObject(base[scope]) || !isPlainObject(override[scope])) continue;
+    for (const [name, parser] of Object.entries(override[scope])) {
+      if (
+        isPlainObject(parser) &&
+        isPlainObject(base[scope][name]) &&
+        typeof parser.parse === "function" &&
+        !("~standard" in parser)
+      ) {
+        delete merged[scope][name]["~standard"];
+      }
+    }
+  }
 }
 
 function mergePlainObjects(base: Record<string, any>, override: Record<string, any>) {
