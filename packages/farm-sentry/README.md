@@ -38,6 +38,12 @@ export default defineConfig({
 });
 ```
 
+Without a `dsn`, for example when `SENTRY_DSN` is unset in local development, the plugin and
+`registerSentry` stay inert: they do not load `@sentry/node`, listen for Farm.js events, or open
+request spans. The plugin still reports to a Sentry client the application initialized itself
+before the server started, such as with `Sentry.init` in `src/instrumentation.ts`, and to an SDK
+passed through `sdk`.
+
 ## Initialize early
 
 The Node SDK patches other modules as they load, so it has to run before the rest of the

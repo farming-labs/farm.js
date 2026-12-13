@@ -44,6 +44,8 @@ export default defineConfig({
 
 The DSN is the only credential needed to report runtime events. A Sentry auth token is only needed for a separate source-map upload workflow.
 
+Without a DSN, for example when `SENTRY_DSN` is unset in local development, the plugin and `registerSentry` stay inert: they do not load `@sentry/node`, listen for Farm.js events, or open request spans. The plugin still reports to a Sentry client the application initialized itself before the server started, such as with `Sentry.init` in `src/instrumentation.ts`, and to an SDK passed through `sdk`.
+
 ## Initialize before application modules
 
 The Node SDK instruments modules as they load. Initialize it from `src/instrumentation.ts` so HTTP and database instrumentation attaches before the rest of the application starts:

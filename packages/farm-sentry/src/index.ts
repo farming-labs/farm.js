@@ -186,6 +186,26 @@ export async function requireSentrySdk(
   return assertSentrySdk(await resolveSentrySdk(options), options);
 }
 
+/**
+ * The SDK to report through, or undefined when there is nothing to report to.
+ *
+ * Without a `dsn` or an `sdk` there is nothing to initialize, which is the
+ * usual state in local development when `SENTRY_DSN` is unset. The only
+ * client left is one the application started itself, for example with
+ * `Sentry.init` in `src/instrumentation.ts`. Every Sentry SDK keeps its client
+ * on the `__SENTRY__` global, so when that is missing no SDK has loaded and
+ * the import, which takes hundreds of milliseconds, is skipped.
+ */
+async function resolveReportingSdk(
+  options: SentryPluginOptions,
+): Promise<SentrySdkLike | undefined> {
+  if (options.sdk || options.dsn) return requireSentrySdk(options);
+  if ((globalThis as { __SENTRY__?: unknown }).__SENTRY__ === undefined) return undefined;
+
+  const sdk = await resolveSentrySdk(options);
+  return sdk?.getClient?.() ? sdk : undefined;
+}
+
 export function buildSentryInitOptions(
   options: SentryPluginOptions,
   context?: Pick<FarmInstrumentationContext, "mode">,
@@ -273,7 +293,7 @@ export function registerSentry(
     // here stops the process from booting. Losing telemetry is acceptable,
     // taking the application down with it is not.
     try {
-      const sdk = await requireSentrySdk(options);
+      const sdk = await resolveReportingSdk(options);
       if (!sdk) return;
 
       initSentryOnce(sdk, options, context);
@@ -393,7 +413,10 @@ export function sentryPlugin(options: SentryPluginOptions = {}) {
         if (!state.enabled) return;
 
         try {
-          state.sdk ??= await requireSentrySdk(state.options);
+          // Without an SDK to report through, the plugin stays inert: no event
+          // listener, which would turn on event building framework-wide, and
+          // no span per request.
+          state.sdk ??= await resolveReportingSdk(state.options);
           // `registerSentry` usually initialized already, and `initSentryOnce`
           // checks for a live client so this does not replace it.
           if (state.sdk) initSentryOnce(state.sdk, state.options);
