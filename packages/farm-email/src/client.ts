@@ -46,11 +46,11 @@ export interface EmailSendBaseInput {
   tags?: Tag[];
   attachments?: Attachment[];
   topicId?: string | null;
-  scheduledAt?: string;
   idempotencyKey?: string;
 }
 
-export interface EmailScheduleBaseInput extends Omit<EmailSendBaseInput, "scheduledAt"> {
+/** Scheduling goes through the schedule route; the send route refuses `scheduledAt`. */
+export interface EmailScheduleBaseInput extends EmailSendBaseInput {
   when: EmailScheduleWhen;
 }
 
