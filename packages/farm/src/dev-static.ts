@@ -25,18 +25,22 @@ export function shouldBypassFarmRouterForDottedPath(
   method = "GET",
 ): boolean {
   if (!pathname.includes(".") || pathname.endsWith(".html")) return false;
+  const servesFiles = method === "GET" || method === "HEAD";
+  // A real file wins over any route for GET and HEAD, so a module request for a source file
+  // (`/src/app/page.tsx`) skips route matching entirely.
+  if (servesFiles && devServableFileExists(pathname, baseDirs)) return true;
   const matchesAppRoute = Boolean(
     routeManager?.matchRoute(pathname)?.route ||
     routeManager?.matchMetadataRoute(pathname) ||
     routeManager?.matchMetadataImage(pathname) ||
     generatedPaths.includes(pathname),
   );
-  if (method !== "GET" && method !== "HEAD") {
+  if (!servesFiles) {
     // Production serves files to GET and HEAD only; any other method reaches the app, which
     // answers a file's path like any path it has no route for. Vite would serve the file.
     return !matchesAppRoute && !devServableFileExists(pathname, baseDirs);
   }
-  return !matchesAppRoute || devServableFileExists(pathname, baseDirs);
+  return !matchesAppRoute;
 }
 
 /**
@@ -162,8 +166,12 @@ export function isViteModuleRequest(
 ): boolean {
   // Vite's flags carry no value (`?url`, `?import=`). A `url` or `raw` with one, as in
   // `/check?url=example.com`, is the app's own query, so the request is routed like any other.
-  if (VITE_MODULE_QUERY_FLAGS.some((flag) => url.searchParams.getAll(flag).includes("")))
+  if (
+    url.search.length > 1 &&
+    VITE_MODULE_QUERY_FLAGS.some((flag) => url.searchParams.getAll(flag).includes(""))
+  ) {
     return true;
+  }
   const destination = headers["sec-fetch-dest"];
   const value = Array.isArray(destination) ? destination[0] : destination;
   return value !== undefined && SCRIPT_FETCH_DESTINATIONS.has(value.toLowerCase());
@@ -186,7 +194,9 @@ export function isViteDevClientRequest(
   headers: Record<string, string | string[] | undefined>,
 ): boolean {
   if (isViteModuleRequest(url, headers)) return true;
-  if (VITE_CLIENT_QUERY_FLAGS.some((flag) => url.searchParams.has(flag))) return true;
+  if (url.search.length > 1 && VITE_CLIENT_QUERY_FLAGS.some((flag) => url.searchParams.has(flag))) {
+    return true;
+  }
   const destination = firstHeaderValue(headers["sec-fetch-dest"]);
   if (destination !== undefined) {
     return !NAVIGATION_FETCH_DESTINATIONS.has(destination.toLowerCase());
