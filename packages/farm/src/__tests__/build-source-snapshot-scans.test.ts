@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APITypeGenerator } from "../type-generator";
+import { resolveConfig } from "../config";
+import { RouteManager } from "../routing/route-manager";
 import { scanRoutePatterns } from "../routing/generate-route-types";
 import { scanAppRouteFiles } from "../routing/scan-app-dir";
 import { discoverMiddlewareRoutes } from "../nitro/universal-build";
@@ -138,5 +140,53 @@ describe("build source snapshot shared scans and source reads", () => {
     });
     expect(result.mdxDirective).toBeUndefined();
     expect(readSpy).not.toHaveBeenCalled();
+  });
+
+  it("populates keepBuildSourceSnapshot during RouteManager.discoverRoutes so downstream build scans do not re-walk src/app", async () => {
+    const root = createTempProject({
+      "src/app/layout.tsx":
+        "export default function Layout({ children }: any) { return children; }",
+      "src/app/page.tsx": "export default function Home() { return null; }",
+      "src/app/docs/intro/page.mdx": "# Intro\n",
+      "src/app/docs/middleware.ts": "export default function middleware() {}",
+      "src/app/api/health/route.ts": "export function GET() { return new Response('ok'); }",
+    });
+    const appDir = path.join(root, "src", "app");
+    const config = await resolveConfig({ root });
+    const routeManager = new RouteManager(config);
+    routeManager.keepBuildSourceSnapshot();
+
+    const readdirSpy = vi.spyOn(fs, "readdirSync");
+    await routeManager.discoverRoutes();
+
+    const store = routeManager.peekBuildSourceSnapshot();
+    expect(store).toBeDefined();
+    expect(
+      readdirSpy.mock.calls.filter(([dir]) => String(dir).startsWith(appDir)).length,
+    ).toBeGreaterThan(0);
+
+    readdirSpy.mockClear();
+
+    const routePatterns = await scanRoutePatterns({
+      root,
+      srcDir: "src",
+      sourceSnapshot: store,
+    });
+    expect([...routePatterns.pages].sort()).toEqual(["/", "/docs/intro"]);
+
+    const middlewareRoutes = await withFarmSourceSnapshotOf(store, () =>
+      discoverMiddlewareRoutes(appDir),
+    );
+    expect(middlewareRoutes).toEqual([
+      { path: "/docs", filePath: path.join(appDir, "docs", "middleware.ts") },
+    ]);
+
+    const apiRoutes = new APITypeGenerator(appDir, { sourceSnapshot: store }).scanAPIRoutes();
+    expect(apiRoutes.map((route) => route.path)).toEqual(["/api/health"]);
+
+    const repeatAppReaddirCalls = readdirSpy.mock.calls.filter(([dir]) =>
+      String(dir).startsWith(appDir),
+    );
+    expect(repeatAppReaddirCalls).toEqual([]);
   });
 });
