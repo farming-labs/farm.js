@@ -1585,14 +1585,38 @@ function isPotentialProgrammaticRouteSourceFile(
   );
 }
 
+const programmaticPageRouteFileCache = new Map<
+  string,
+  { mtimeMs: number; size: number; hasRoute: boolean }
+>();
+
 function fileContainsProgrammaticPageRoute(file: string): boolean {
-  if (!fs.existsSync(file)) {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    programmaticPageRouteFileCache.delete(file);
     return false;
   }
 
+  const cached = programmaticPageRouteFileCache.get(file);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.hasRoute;
+  }
+
   try {
-    return scanProgrammaticPagePaths(fs.readFileSync(file, "utf8")).length > 0;
+    const hasRoute = scanProgrammaticPagePaths(fs.readFileSync(file, "utf8")).length > 0;
+    if (programmaticPageRouteFileCache.size > 1024) {
+      programmaticPageRouteFileCache.clear();
+    }
+    programmaticPageRouteFileCache.set(file, {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      hasRoute,
+    });
+    return hasRoute;
   } catch {
+    programmaticPageRouteFileCache.delete(file);
     return false;
   }
 }

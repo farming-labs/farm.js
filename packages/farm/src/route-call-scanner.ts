@@ -17,65 +17,89 @@
  * are preserved; dynamic templates are excluded.
  */
 
-export function extractProgrammaticPageCallPathLiterals(source: string): string[] {
-  const results = new Set<string>();
-  const length = source.length;
-  let cursor = 0;
-  const controlParentheses: boolean[] = [];
-  let nextParenthesisIsControl = false;
+type PrevKind =
+  | "none"
+  | "identifier"
+  | "keyword"
+  | "value" // string, template, regex, number, or value keyword
+  | "dot" // `.` member access
+  | "questionDot" // `?.` optional member access
+  | "spread" // `...`
+  | "open" // `(`, `[`, `{`
+  | "close" // `)`, `]`, `}`
+  | "operator"; // anything else that may begin an expression
 
-  type PrevKind =
-    | "none"
-    | "identifier"
-    | "keyword"
-    | "value" // string, template, regex, number, or value keyword
-    | "dot" // `.` member access
-    | "questionDot" // `?.` optional member access
-    | "spread" // `...`
-    | "open" // `(`, `[`, `{`
-    | "close" // `)`, `]`, `}`
-    | "operator"; // anything else that may begin an expression
-  let prev: PrevKind = "none";
+// Keywords that are followed by an expression (regex literals may follow).
+const EXPRESSION_KEYWORDS = new Set([
+  "return",
+  "typeof",
+  "delete",
+  "void",
+  "new",
+  "throw",
+  "instanceof",
+  "in",
+  "of",
+  "await",
+  "yield",
+  "else",
+  "do",
+  "case",
+]);
+// Identifier-like keywords that denote a value (division follows).
+const VALUE_KEYWORDS = new Set(["true", "false", "null", "this", "super", "undefined"]);
+const CONTROL_PAREN_KEYWORDS = new Set(["if", "for", "while", "switch", "with", "catch"]);
+const REGEX_CONTEXT: ReadonlySet<PrevKind> = new Set([
+  "none",
+  "open",
+  "operator",
+  "keyword",
+  "spread",
+]);
 
-  const isWhitespace = (char: string): boolean =>
+function isWhitespace(char: string): boolean {
+  return (
     char === " " ||
     char === "\t" ||
     char === "\n" ||
     char === "\r" ||
     char === "\f" ||
-    char === "\v";
-  const isIdentifierStart = (char: string): boolean => /[A-Za-z_$]/.test(char);
-  const isIdentifierPart = (char: string): boolean => /[A-Za-z0-9_$]/.test(char);
-  const isDigit = (char: string): boolean => char >= "0" && char <= "9";
+    char === "\v"
+  );
+}
 
-  // Keywords that are followed by an expression (regex literals may follow).
-  const EXPRESSION_KEYWORDS = new Set([
-    "return",
-    "typeof",
-    "delete",
-    "void",
-    "new",
-    "throw",
-    "instanceof",
-    "in",
-    "of",
-    "await",
-    "yield",
-    "else",
-    "do",
-    "case",
-  ]);
-  // Identifier-like keywords that denote a value (division follows).
-  const VALUE_KEYWORDS = new Set(["true", "false", "null", "this", "super", "undefined"]);
-  const CONTROL_PAREN_KEYWORDS = new Set(["if", "for", "while", "switch", "with", "catch"]);
+function isIdentifierStart(char: string): boolean {
+  const code = char.charCodeAt(0);
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36;
+}
 
-  const REGEX_CONTEXT: ReadonlySet<PrevKind> = new Set([
-    "none",
-    "open",
-    "operator",
-    "keyword",
-    "spread",
-  ]);
+function isIdentifierPart(char: string): boolean {
+  const code = char.charCodeAt(0);
+  return (
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    (code >= 48 && code <= 57) ||
+    code === 95 ||
+    code === 36
+  );
+}
+
+function isDigit(char: string): boolean {
+  const code = char.charCodeAt(0);
+  return code >= 48 && code <= 57;
+}
+
+export function extractProgrammaticPageCallPathLiterals(source: string): string[] {
+  if (!source.includes("page") && !source.includes("createRoute")) {
+    return [];
+  }
+
+  const results = new Set<string>();
+  const length = source.length;
+  let cursor = 0;
+  const controlParentheses: boolean[] = [];
+  let nextParenthesisIsControl = false;
+  let prev: PrevKind = "none";
 
   function readIdentifier(start: number): { end: number; text: string } {
     let end = start;
