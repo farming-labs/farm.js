@@ -487,15 +487,21 @@ export function farmI18nClientBridgePlugin(): Plugin {
   return {
     name: "farm:i18n-client-bridge",
     enforce: "pre",
-    resolveId(id, _importer, options) {
-      if (id === "@farm.js/core/i18n/server" && !options?.ssr) {
-        return FARM_I18N_CLIENT_BRIDGE_ID;
-      }
-      return null;
+    resolveId: {
+      filter: { id: /^@farm\.js\/core\/i18n\/server$/ },
+      handler(id, _importer, options) {
+        if (id === "@farm.js/core/i18n/server" && !options?.ssr) {
+          return FARM_I18N_CLIENT_BRIDGE_ID;
+        }
+        return null;
+      },
     },
-    load(id) {
-      if (id !== FARM_I18N_CLIENT_BRIDGE_ID) return null;
-      return 'export { createTranslator, format, getLocale, getLocaleSource, t } from "@farm.js/core/i18n/client";';
+    load: {
+      filter: { id: exactIdPattern([FARM_I18N_CLIENT_BRIDGE_ID]) },
+      handler(id) {
+        if (id !== FARM_I18N_CLIENT_BRIDGE_ID) return null;
+        return 'export { createTranslator, format, getLocale, getLocaleSource, t } from "@farm.js/core/i18n/client";';
+      },
     },
   };
 }
@@ -6154,9 +6160,9 @@ export { manifest };
       const actionsMode = islxActionsMode();
       if (
         actionsMode !== null &&
-        code.includes("use server") &&
         !id.includes("/node_modules/") &&
-        /\.[cm]?[jt]sx?(?:$|\?)/.test(id)
+        /\.[cm]?[jt]sx?(?:$|\?)/.test(id) &&
+        code.includes("use server")
       ) {
         // A `"use server"` module, or an inline `"use server"` function in a server component.
         const file = id.split("?", 1)[0]!;

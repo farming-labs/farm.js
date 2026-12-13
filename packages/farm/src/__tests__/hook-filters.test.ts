@@ -8,7 +8,8 @@ import { FARM_BROWSER_BUILTIN_PREFIX } from "../browser-builtins";
 import { farmDocsClientConfigPlugin } from "../docs/client-config";
 import { createFarmThemeCssPlugin } from "../theme/vite";
 import { exactIdPattern, fileNamePattern } from "../utils/hook-filters";
-import { farmServerOnlyEntriesPlugin } from "../vite";
+import { createFarmReactRefreshPlugins } from "../react-refresh";
+import { farmI18nClientBridgePlugin, farmServerOnlyEntriesPlugin } from "../vite";
 
 const temporaryDirs: string[] = [];
 
@@ -119,5 +120,28 @@ describe("Farm plugin hook filters", () => {
     for (const id of ["", "/app/docs.config.ts", "/app/src/page.tsx"]) {
       expect(passes(withoutConfig.id, id), id).toBe(false);
     }
+  });
+
+  it("filters farm:i18n-client-bridge and farm:react-refresh-preamble to their exact ids", async () => {
+    const i18nPlugin = farmI18nClientBridgePlugin();
+    const i18nResolve = hookFilter(i18nPlugin, "resolveId");
+    expect(passes(i18nResolve.id, "@farm.js/core/i18n/server")).toBe(true);
+    expect(passes(i18nResolve.id, "@farm.js/core/i18n/client")).toBe(false);
+    expect(passes(i18nResolve.id, "/app/src/page.tsx")).toBe(false);
+
+    const i18nLoad = hookFilter(i18nPlugin, "load");
+    expect(passes(i18nLoad.id, "\0farm-i18n-client-bridge")).toBe(true);
+    expect(passes(i18nLoad.id, "/app/src/page.tsx")).toBe(false);
+
+    const refreshPlugins = await createFarmReactRefreshPlugins();
+    const preamble = refreshPlugins.find((p) => p.name === "farm:react-refresh-preamble")!;
+    expect(passes(hookFilter(preamble, "resolveId").id, "/@farm/react-refresh-preamble")).toBe(
+      true,
+    );
+    expect(passes(hookFilter(preamble, "resolveId").id, "/app/src/page.tsx")).toBe(false);
+    expect(passes(hookFilter(preamble, "load").id, "/@farm/react-refresh-preamble")).toBe(true);
+    expect(passes(hookFilter(preamble, "transform").id, "/@farm/client.js")).toBe(true);
+    expect(passes(hookFilter(preamble, "transform").id, "/@farm/client?v=1")).toBe(true);
+    expect(passes(hookFilter(preamble, "transform").id, "/app/src/page.tsx")).toBe(false);
   });
 });

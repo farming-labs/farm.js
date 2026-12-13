@@ -659,16 +659,19 @@ function createFarmServerModuleSideEffects(root: string) {
   const plugin = {
     name: "farm-ssr-side-effect-tracker",
     enforce: "pre" as const,
-    resolveId(source: string, importer?: string) {
-      const pkgName = extractBarePackageName(source);
-      if (!pkgName || !allowedPackageNames.has(pkgName)) return null;
-      const importerDir =
-        importer && importer.charCodeAt(0) !== 0 && !importer.startsWith("virtual:")
-          ? path.dirname(importer.split("?", 1)[0])
-          : root;
-      resolveAllowedFrom(pkgName, importerDir);
-      if (importerDir !== root) resolveAllowedFrom(pkgName, root);
-      return null;
+    resolveId: {
+      filter: { id: { include: /^[@a-zA-Z0-9]/, exclude: /^(?:node|virtual):/ } },
+      handler(source: string, importer?: string) {
+        const pkgName = extractBarePackageName(source);
+        if (!pkgName || !allowedPackageNames.has(pkgName)) return null;
+        const importerDir =
+          importer && importer.charCodeAt(0) !== 0 && !importer.startsWith("virtual:")
+            ? path.dirname(importer.split("?", 1)[0])
+            : root;
+        resolveAllowedFrom(pkgName, importerDir);
+        if (importerDir !== root) resolveAllowedFrom(pkgName, root);
+        return null;
+      },
     },
   };
 

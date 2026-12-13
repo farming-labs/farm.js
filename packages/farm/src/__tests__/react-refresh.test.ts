@@ -9,6 +9,10 @@ function applies(plugin: Plugin, config: UserConfig, command: "serve" | "build")
   return plugin.apply(config, { command, mode: "development" });
 }
 
+function hookHandler<T extends Function>(hook: unknown): T {
+  return (typeof hook === "function" ? hook : (hook as { handler: T }).handler) as T;
+}
+
 describe("Farm React Fast Refresh plugins", () => {
   it("serves Fast Refresh in development only", async () => {
     const plugins = await createFarmReactRefreshPlugins();
@@ -39,11 +43,9 @@ describe("Farm React Fast Refresh plugins", () => {
       plugins,
     } as unknown as ResolvedConfig;
     (preamble.configResolved as (config: ResolvedConfig) => void)(resolved);
-    const transform = preamble.transform as (
-      this: unknown,
-      code: string,
-      id: string,
-    ) => { code: string } | undefined;
+    const transform = hookHandler<
+      (this: unknown, code: string, id: string) => { code: string } | undefined
+    >(preamble.transform);
     const client = { environment: { config: { consumer: "client" } } };
     const server = { environment: { config: { consumer: "server" } } };
     const entry = "import React from 'react'";
@@ -53,7 +55,7 @@ describe("Farm React Fast Refresh plugins", () => {
     );
     expect(transform.call(server, entry, "/@farm/client.js")).toBeUndefined();
     expect(transform.call(client, entry, "/src/app/page.tsx")).toBeUndefined();
-    const load = preamble.load as (id: string) => string | undefined;
+    const load = hookHandler<(id: string) => string | undefined>(preamble.load);
     expect(load("/@farm/react-refresh-preamble")).toContain(
       "RefreshRuntime.injectIntoGlobalHook(window)",
     );
@@ -69,7 +71,9 @@ describe("Farm React Fast Refresh plugins", () => {
       plugins,
     } as unknown as ResolvedConfig);
     expect(
-      (preamble.load as (id: string) => string | undefined)("/@farm/react-refresh-preamble"),
+      hookHandler<(id: string) => string | undefined>(preamble.load)(
+        "/@farm/react-refresh-preamble",
+      ),
     ).toBe("");
   });
 });

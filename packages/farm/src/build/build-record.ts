@@ -147,22 +147,35 @@ type PluginHookHandler = (this: WatchFileContext, ...args: unknown[]) => unknown
 /** Hooks that can report a file they read with `this.addWatchFile`. */
 const WATCH_FILE_HOOKS = ["buildStart", "resolveId", "load", "transform"] as const;
 const reportingPlugins = new WeakSet<object>();
+const recordingWatchFileContexts = new WeakMap<WatchFileContext, WatchFileContext>();
 
 /** `context`, with the files its hook reports reading added to every active record. */
 function recordingWatchFiles(context: WatchFileContext): WatchFileContext {
-  return new Proxy(context, {
+  let cached = recordingWatchFileContexts.get(context);
+  if (cached) return cached;
+
+  const addWatchFile = (id: string) => {
+    const file = moduleFile(id);
+    if (file) for (const record of activeRecords) record.modules.add(file);
+    context.addWatchFile(id);
+  };
+  const boundMethods = new Map<PropertyKey, { raw: Function; bound: Function }>();
+
+  cached = new Proxy(context, {
     get(target, key) {
-      if (key === "addWatchFile") {
-        return (id: string) => {
-          const file = moduleFile(id);
-          if (file) for (const record of activeRecords) record.modules.add(file);
-          target.addWatchFile(id);
-        };
-      }
+      if (key === "addWatchFile") return addWatchFile;
       const value: unknown = Reflect.get(target, key, target);
-      return typeof value === "function" ? value.bind(target) : value;
+      if (typeof value !== "function") return value;
+      let entry = boundMethods.get(key);
+      if (!entry || entry.raw !== value) {
+        entry = { raw: value, bound: value.bind(target) };
+        boundMethods.set(key, entry);
+      }
+      return entry.bound;
     },
   });
+  recordingWatchFileContexts.set(context, cached);
+  return cached;
 }
 
 /**

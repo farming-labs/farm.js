@@ -13,6 +13,7 @@ import {
   farmServerOnlyEntriesPlugin,
 } from "../vite";
 import { logger } from "../utils";
+import { exactIdPattern } from "../utils/hook-filters";
 import { readSchemaTables } from "../schema-owner";
 import {
   DOCS_CONFIG_FILENAMES,
@@ -136,19 +137,27 @@ function createDevDependencyStubsPlugin() {
   return {
     name: "farm:dev-dependency-stubs",
     enforce: "pre" as const,
-    resolveId(id: string) {
-      if (id in stubs) {
-        return `\0farm-dev-dependency-stub:${id}`;
-      }
-      return null;
-    },
-    load(id: string) {
-      if (!id.startsWith("\0farm-dev-dependency-stub:")) {
+    resolveId: {
+      filter: { id: /^supports-color$/ },
+      handler(id: string) {
+        if (id in stubs) {
+          return `\0farm-dev-dependency-stub:${id}`;
+        }
         return null;
-      }
+      },
+    },
+    load: {
+      filter: {
+        id: exactIdPattern(Object.keys(stubs).map((name) => `\0farm-dev-dependency-stub:${name}`)),
+      },
+      handler(id: string) {
+        if (!id.startsWith("\0farm-dev-dependency-stub:")) {
+          return null;
+        }
 
-      const moduleName = id.slice("\0farm-dev-dependency-stub:".length);
-      return stubs[moduleName] || null;
+        const moduleName = id.slice("\0farm-dev-dependency-stub:".length);
+        return stubs[moduleName] || null;
+      },
     },
   };
 }

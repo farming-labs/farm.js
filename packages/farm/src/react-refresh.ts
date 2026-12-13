@@ -53,29 +53,38 @@ function createFarmReactRefreshPreamblePlugin(): Plugin {
     configResolved(config) {
       active = isFarmReactRefreshActive(config);
     },
-    resolveId(id) {
-      if (id === FARM_REACT_REFRESH_PREAMBLE_ID) return id;
+    resolveId: {
+      filter: { id: /^\/@farm\/react-refresh-preamble$/ },
+      handler(id) {
+        if (id === FARM_REACT_REFRESH_PREAMBLE_ID) return id;
+      },
     },
-    load(id) {
-      if (id !== FARM_REACT_REFRESH_PREAMBLE_ID) return;
-      if (!active) return "";
-      // The runtime must hook into React before react-dom evaluates, so this
-      // runs as its own module ahead of every other client entry import.
-      return `import RefreshRuntime from "/@react-refresh";
+    load: {
+      filter: { id: /^\/@farm\/react-refresh-preamble$/ },
+      handler(id) {
+        if (id !== FARM_REACT_REFRESH_PREAMBLE_ID) return;
+        if (!active) return "";
+        // The runtime must hook into React before react-dom evaluates, so this
+        // runs as its own module ahead of every other client entry import.
+        return `import RefreshRuntime from "/@react-refresh";
 RefreshRuntime.injectIntoGlobalHook(window);
 window.$RefreshReg$ = () => {};
 window.$RefreshSig$ = () => (type) => type;
 window.__vite_plugin_react_preamble_installed__ = true;
 `;
+      },
     },
-    transform(code, id) {
-      if (!active || this.environment?.config.consumer !== "client" || !isFarmClientEntryId(id)) {
-        return;
-      }
-      return {
-        code: `import ${JSON.stringify(FARM_REACT_REFRESH_PREAMBLE_ID)};\n${code}`,
-        map: null,
-      };
+    transform: {
+      filter: { id: /^\/@farm\/client(?:\.js)?(?:\?|$)/ },
+      handler(code, id) {
+        if (!active || this.environment?.config.consumer !== "client" || !isFarmClientEntryId(id)) {
+          return;
+        }
+        return {
+          code: `import ${JSON.stringify(FARM_REACT_REFRESH_PREAMBLE_ID)};\n${code}`,
+          map: null,
+        };
+      },
     },
   };
 }
