@@ -5071,15 +5071,6 @@ export function farmPlugin(
             return next();
           }
 
-          if (
-            viteModuleRequest &&
-            (requestMethod === "GET" || requestMethod === "HEAD") &&
-            requestPathname.includes(".") &&
-            !requestPathname.endsWith(".html")
-          ) {
-            return next();
-          }
-
           // Dotted paths are usually static assets (modules, images, source
           // maps), but dots are also valid inside route segments and in
           // application metadata routes (/manifest.webmanifest, /sitemap.xml,

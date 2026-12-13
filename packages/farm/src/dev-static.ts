@@ -25,18 +25,22 @@ export function shouldBypassFarmRouterForDottedPath(
   method = "GET",
 ): boolean {
   if (!pathname.includes(".") || pathname.endsWith(".html")) return false;
+  const servesFiles = method === "GET" || method === "HEAD";
+  // A real file wins over any route for GET and HEAD, so a module request for a source file
+  // (`/src/app/page.tsx`) skips route matching entirely.
+  if (servesFiles && devServableFileExists(pathname, baseDirs)) return true;
   const matchesAppRoute = Boolean(
     routeManager?.matchRoute(pathname)?.route ||
     routeManager?.matchMetadataRoute(pathname) ||
     routeManager?.matchMetadataImage(pathname) ||
     generatedPaths.includes(pathname),
   );
-  if (method !== "GET" && method !== "HEAD") {
+  if (!servesFiles) {
     // Production serves files to GET and HEAD only; any other method reaches the app, which
     // answers a file's path like any path it has no route for. Vite would serve the file.
     return !matchesAppRoute && !devServableFileExists(pathname, baseDirs);
   }
-  return !matchesAppRoute || devServableFileExists(pathname, baseDirs);
+  return !matchesAppRoute;
 }
 
 /**
