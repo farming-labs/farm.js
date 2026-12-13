@@ -81,6 +81,9 @@ route forwards Supabase's `Set-Cookie` headers, so token refreshes reach the bro
 `protectedRoutes` verifies the session with Supabase Auth (`getUser()`, not just the cookie) and
 redirects a signed-out request to the sign-in page with the original path in `returnTo`.
 
+A session cookie Supabase cannot decode, such as a truncated or edited `sb-<ref>-auth-token`, reads
+as signed out instead of failing the request, and the response expires it.
+
 ## Typed calls
 
 ```ts
