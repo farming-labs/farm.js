@@ -196,6 +196,104 @@ describe("polar billing usage", () => {
     expect(events[0]!.externalId).not.toBe(events[1]!.externalId);
   });
 
+  it("counts a retried usage report once against the hard cap", async () => {
+    // Polar dedupes events by externalId, so its meter only ever counts one copy.
+    const meter = { meterId: "mtr_retry", consumedUnits: 0, creditedUnits: 0, balance: 0 };
+    const sdk = createFakeSdk({ id: "cus_retry", activeSubscriptions: [], activeMeters: [meter] });
+    const onUsageReported = vi.fn();
+    const integration = polar({
+      instance: sdk as unknown as PolarIntegrationInstance,
+      billing: {
+        resolveOwner: () => ({ kind: "user", id: "retry-user" }),
+        meters: {
+          api: {
+            aggregation: "sum",
+            eventName: "api.called",
+            meterId: "mtr_retry",
+            guard: { hardLimit: 100 },
+          },
+        },
+        hooks: { onUsageReported },
+      },
+    });
+
+    const first = await callRoute(integration, "/billing/report-usage", {
+      key: "api",
+      quantity: 40,
+      idempotencyKey: "job-1",
+    });
+    expect(first.status).toBe(200);
+    const firstResult = await first.json();
+    meter.consumedUnits = 40;
+
+    // The caller retries job-1, say after a timeout, and gets the first answer back.
+    const retry = await callRoute(integration, "/billing/report-usage", {
+      key: "api",
+      quantity: 40,
+      idempotencyKey: "job-1",
+    });
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual(firstResult);
+    expect(sdk.events.ingest).toHaveBeenCalledTimes(1);
+    expect(onUsageReported).toHaveBeenCalledTimes(1);
+
+    // 40 used and 30 more stays under the cap of 100.
+    const next = await callRoute(integration, "/billing/report-usage", {
+      key: "api",
+      quantity: 30,
+      idempotencyKey: "job-2",
+    });
+    expect(next.status).toBe(200);
+    expect(await next.json()).toMatchObject({
+      currentPeriodUsed: 40,
+      projectedCurrentPeriodUsed: 70,
+      state: "ok",
+    });
+  });
+
+  it("lets a usage projection lapse after two minutes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // Polar's customer state never shows the reported event.
+      const sdk = createFakeSdk({
+        id: "cus_lapse",
+        activeSubscriptions: [],
+        activeMeters: [{ meterId: "mtr_lapse", consumedUnits: 0, creditedUnits: 0, balance: 0 }],
+      });
+      const integration = polar({
+        instance: sdk as unknown as PolarIntegrationInstance,
+        billing: {
+          resolveOwner: () => ({ kind: "user", id: "lapse-user" }),
+          meters: {
+            api: {
+              aggregation: "sum",
+              eventName: "api.called",
+              meterId: "mtr_lapse",
+              guard: { hardLimit: 100 },
+            },
+          },
+        },
+      });
+      const report = (quantity: number, idempotencyKey: string) =>
+        callRoute(integration, "/billing/report-usage", { key: "api", quantity, idempotencyKey });
+
+      expect(await (await report(60, "job-1")).json()).toMatchObject({
+        projectedCurrentPeriodUsed: 60,
+      });
+      expect((await report(60, "job-2")).status).toBe(409);
+
+      vi.advanceTimersByTime(2 * 60 * 1000);
+      const later = await report(60, "job-3");
+      expect(later.status).toBe(200);
+      expect(await later.json()).toMatchObject({
+        currentPeriodUsed: 0,
+        projectedCurrentPeriodUsed: 60,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("still blocks sum meters whose projection exceeds the hard cap", async () => {
     const sdk = createFakeSdk({
       id: "cus_sum",

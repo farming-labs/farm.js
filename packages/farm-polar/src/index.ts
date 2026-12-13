@@ -278,7 +278,18 @@ interface ResolvedPolarProduct extends PolarBillingProduct {
   productId: string;
 }
 
-const pendingPolarMeterProjection = new Map<string, number>();
+type PendingPolarUsageReport = {
+  projectedUsage: number;
+  result: PolarBillingReportUsageResult;
+  expiresAt: number;
+};
+
+// Usage this process reported that Polar's customer state may not show yet, by customer, meter
+// and billing period, then by idempotency key. As in @farm.js/stripe, a report lapses after two
+// minutes, by which time Polar's own meter has normally caught up.
+const pendingPolarUsageReports = new Map<string, Map<string, PendingPolarUsageReport>>();
+const PENDING_POLAR_USAGE_REPORT_TTL_MS = 2 * 60 * 1000;
+let pendingPolarUsageReportsSweptAt = 0;
 
 type PolarMeteredUnitPrice = {
   amountType: "metered_unit";
@@ -785,34 +796,83 @@ function projectionKey(input: {
   return `${input.externalCustomerId}:${input.meterId}:${input.currentPeriodEnd ?? "none"}`;
 }
 
+function prunePendingUsageReports(
+  key: string,
+  now: number,
+): Map<string, PendingPolarUsageReport> | null {
+  const reports = pendingPolarUsageReports.get(key);
+  if (!reports) {
+    return null;
+  }
+
+  for (const [idempotencyKey, report] of reports) {
+    if (report.expiresAt <= now) {
+      reports.delete(idempotencyKey);
+    }
+  }
+
+  if (reports.size === 0) {
+    pendingPolarUsageReports.delete(key);
+    return null;
+  }
+
+  return reports;
+}
+
 function getProjectedUsage(input: {
   externalCustomerId: string;
   meterId: string;
   currentPeriodEnd: string | null;
   currentPeriodUsed: number;
 }): number {
-  const key = projectionKey(input);
-  const projected = pendingPolarMeterProjection.get(key);
-
-  if (projected == null) {
-    return input.currentPeriodUsed;
+  let projected: number | null = null;
+  // The newest report's projection already counts the ones before it.
+  for (const report of prunePendingUsageReports(projectionKey(input), Date.now())?.values() ?? []) {
+    projected = report.projectedUsage;
   }
 
-  if (input.currentPeriodUsed >= projected) {
-    pendingPolarMeterProjection.delete(key);
-    return input.currentPeriodUsed;
-  }
-
-  return projected;
+  return projected != null && projected > input.currentPeriodUsed
+    ? projected
+    : input.currentPeriodUsed;
 }
 
-function setProjectedUsage(input: {
+function getPendingUsageReport(input: {
   externalCustomerId: string;
   meterId: string;
   currentPeriodEnd: string | null;
+  idempotencyKey: string;
+}): PolarBillingReportUsageResult | null {
+  return (
+    prunePendingUsageReports(projectionKey(input), Date.now())?.get(input.idempotencyKey)?.result ??
+    null
+  );
+}
+
+function rememberUsageReport(input: {
+  externalCustomerId: string;
+  meterId: string;
+  currentPeriodEnd: string | null;
+  idempotencyKey: string;
   projectedUsage: number;
+  result: PolarBillingReportUsageResult;
 }) {
-  pendingPolarMeterProjection.set(projectionKey(input), input.projectedUsage);
+  const now = Date.now();
+  // Drop the periods of callers that have not come back since their reports lapsed.
+  if (now - pendingPolarUsageReportsSweptAt >= PENDING_POLAR_USAGE_REPORT_TTL_MS) {
+    pendingPolarUsageReportsSweptAt = now;
+    for (const key of pendingPolarUsageReports.keys()) {
+      prunePendingUsageReports(key, now);
+    }
+  }
+
+  const key = projectionKey(input);
+  const reports = pendingPolarUsageReports.get(key) ?? new Map<string, PendingPolarUsageReport>();
+  reports.set(input.idempotencyKey, {
+    projectedUsage: input.projectedUsage,
+    result: input.result,
+    expiresAt: now + PENDING_POLAR_USAGE_REPORT_TTL_MS,
+  });
+  pendingPolarUsageReports.set(key, reports);
 }
 
 async function resolveUsageValue(input: {
@@ -1586,10 +1646,23 @@ export function polar<TInput extends PolarIntegrationInput>(
               (entry: CustomerStateSubscription) => entry.id === active.subscriptionId,
             ) ?? null;
           const customerMeter = findStateMeter(resolved.state, meterId);
-          const currentUsed = getProjectedUsage({
+          const reportPeriod = {
             externalCustomerId: resolved.externalCustomerId,
             meterId,
             currentPeriodEnd: subscription?.currentPeriodEnd?.toISOString() ?? null,
+          };
+          // A retry of a report this process already sent: Polar drops the repeated event,
+          // so answer as the first time instead of counting the quantity again.
+          const reported = getPendingUsageReport({
+            ...reportPeriod,
+            idempotencyKey: body.idempotencyKey,
+          });
+          if (reported) {
+            return Response.json(reported);
+          }
+
+          const currentUsed = getProjectedUsage({
+            ...reportPeriod,
             currentPeriodUsed: customerMeter?.consumedUnits ?? 0,
           });
           const includedLimit = plan.limits?.[body.key] ?? null;
@@ -1645,35 +1718,13 @@ export function polar<TInput extends PolarIntegrationInput>(
             ],
           });
 
-          setProjectedUsage({
-            externalCustomerId: resolved.externalCustomerId,
-            meterId,
-            currentPeriodEnd: subscription?.currentPeriodEnd?.toISOString() ?? null,
-            projectedUsage: projectedCurrentPeriodUsed,
-          });
-
-          await billing.hooks?.onUsageReported?.(
-            {
-              owner: resolved.owner,
-              key: body.key,
-              quantity: body.quantity,
-              idempotencyKey: body.idempotencyKey,
-              occurredAt: occurredAt.toISOString(),
-              eventName: meter.eventName,
-              customerId: resolved.state?.id ?? null,
-              projectedCurrentPeriodUsed,
-            },
-            resolved.tools,
-          );
-
           const nextState =
             typeof hardLimit === "number" && projectedCurrentPeriodUsed >= hardLimit
               ? "hard_limit_reached"
               : typeof softLimit === "number" && projectedCurrentPeriodUsed >= softLimit
                 ? "soft_limit_reached"
                 : "ok";
-
-          return Response.json({
+          const result: PolarBillingReportUsageResult = {
             key: body.key,
             quantity: body.quantity,
             customerId: resolved.state?.id ?? null,
@@ -1691,7 +1742,30 @@ export function polar<TInput extends PolarIntegrationInput>(
                 : nextState === "hard_limit_reached"
                   ? "The configured metered hard cap has been reached for the current billing period."
                   : null,
-          } satisfies PolarBillingReportUsageResult);
+          };
+
+          rememberUsageReport({
+            ...reportPeriod,
+            idempotencyKey: body.idempotencyKey,
+            projectedUsage: projectedCurrentPeriodUsed,
+            result,
+          });
+
+          await billing.hooks?.onUsageReported?.(
+            {
+              owner: resolved.owner,
+              key: body.key,
+              quantity: body.quantity,
+              idempotencyKey: body.idempotencyKey,
+              occurredAt: occurredAt.toISOString(),
+              eventName: meter.eventName,
+              customerId: resolved.state?.id ?? null,
+              projectedCurrentPeriodUsed,
+            },
+            resolved.tools,
+          );
+
+          return Response.json(result);
         },
       }),
       integrationRoute.post(checkPath, {

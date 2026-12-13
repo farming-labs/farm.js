@@ -154,7 +154,9 @@ Polar works especially well when the product is developer-facing, open-source, s
 - Checkout only sells products with `public: false` when they also set `purchasable: true`. A
   hidden product is otherwise refused with `404`, so knowing its id is not enough to buy it.
 - `report-usage` sends the caller's `idempotencyKey` to Polar as the event `externalId`
-  `<external customer id>:<key>`, so one customer's key can never claim another's event.
+  `<external customer id>:<key>`, so one customer's key can never claim another's event. Polar
+  drops a repeated event, and a retry with the same key that reaches the same server within two
+  minutes gets the first answer back instead of counting toward the meter's hard cap again.
 - The billing POST routes act for the signed-in caller from its session cookie, so a request a
   browser sends from another origin is refused with `403`: a page on another site cannot report
   usage, start a checkout or open the portal for your visitor. Calls with no `Origin` (your own
