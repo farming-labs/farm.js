@@ -34,6 +34,18 @@ export default {
 };
 `;
 
+/**
+ * Replaces `file` in one step, as editors that save through a temporary file do. A restart that
+ * reads the file meanwhile sees the old text or the new one, never the empty file `writeFile`
+ * leaves between truncating and writing, which a .env file may validly be.
+ */
+async function replaceFile(file: string, text: string) {
+  // Beside the project, on the same filesystem, so no watcher of the project reports it.
+  const staged = `${path.dirname(file)}.${path.basename(file)}.staged`;
+  await fs.writeFile(staged, text);
+  await fs.rename(staged, file);
+}
+
 async function createProject() {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "farm-config-restart-")));
   cleanups.push(() =>
@@ -425,7 +437,7 @@ export default {
 
     // Creating a file reports two events, so Vite calls the restart twice.
     let release = holdWatchChange();
-    await fs.writeFile(file, "FARM_RESTART_THEME=light\n");
+    await replaceFile(file, "FARM_RESTART_THEME=light\n");
     server.watcher.emit("add", file);
     server.watcher.emit("change", file);
     release();
@@ -435,7 +447,9 @@ export default {
 
     // Vite calls the restart after Farm.js closed the server for the edit.
     release = holdWatchChange();
-    await fs.writeFile(file, "FARM_RESTART_THEME=dark\n");
+    // The restart for the first edit checks the files once more after it starts the server. A
+    // file it read half-saved here (empty) would start one more restart behind this one.
+    await replaceFile(file, "FARM_RESTART_THEME=dark\n");
     restarts[0]!.watcher.emit("change", file);
     await vi.waitFor(() => expect(restarts).toHaveLength(2), { timeout: 30_000 });
     release();
