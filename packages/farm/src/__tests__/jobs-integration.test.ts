@@ -109,6 +109,98 @@ describe("jobs integration", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("rejects launch options of the wrong type before dispatching a job", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => jsonResponse({ id: "run_1", runs: ["run_1"] }));
+    const integration = jobs({
+      runtime: trigger({ apiKey: "tr_dev_test" }),
+      tasks: defineTasks({
+        countTokens: task({
+          async run(input: number) {
+            return input;
+          },
+        }),
+      }),
+      authorize: () => true,
+    });
+    const routes = integration.routes as JobsTestRoute[];
+    const send = async (operation: string, body: unknown) => {
+      const route = routes.find((entry) => entry.path.endsWith(`/count-tokens/${operation}`));
+      const response = await route!.handler(
+        new Request(`https://farmjs.dev/api/jobs/count-tokens/${operation}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        httpContext,
+      );
+      return { status: response.status, error: ((await response.json()) as any).error };
+    };
+
+    const refused: Array<[string, unknown, string]> = [
+      [
+        "trigger",
+        { $value: 1, $options: { tags: "urgent" } },
+        "$options.tags must be an array of strings.",
+      ],
+      ["trigger", { $value: 1, $options: "urgent" }, "$options must be an object."],
+      [
+        "trigger",
+        { $value: 1, $options: { tags: [1] } },
+        "$options.tags must be an array of strings.",
+      ],
+      [
+        "trigger",
+        { $value: 1, $options: { idempotencyKey: 5 } },
+        "$options.idempotencyKey must be a string.",
+      ],
+      [
+        "trigger",
+        { $value: 1, $options: { debounce: "1s" } },
+        "$options.debounce must be an object with key and delay.",
+      ],
+      [
+        "trigger",
+        { $value: 1, $options: { debounce: { key: 5, delay: "1s" } } },
+        "$options.debounce.key must be a string.",
+      ],
+      [
+        "trigger",
+        { input: 1, options: { tags: "urgent" } },
+        "options.tags must be an array of strings.",
+      ],
+      [
+        "batch-trigger",
+        { items: [{ $value: 1 }, { $value: 2, $options: { tags: "urgent" } }] },
+        "$options.tags must be an array of strings.",
+      ],
+      [
+        "schedule",
+        { $value: 1, $schedule: { after: "1h", tags: "urgent" } },
+        "$schedule.tags must be an array of strings.",
+      ],
+      [
+        "schedule",
+        { $value: 1, $options: { tags: "urgent" }, $schedule: { after: "1h" } },
+        "$options.tags must be an array of strings.",
+      ],
+      ["schedule", { $value: 1, $schedule: "1h" }, "$schedule must be an object."],
+    ];
+    for (const [operation, body, error] of refused) {
+      expect(await send(operation, body), JSON.stringify(body)).toEqual({ status: 400, error });
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Well-typed options, and options left out with null, still go through.
+    const accepted = await send("trigger", {
+      $value: 1,
+      $options: { tags: ["urgent"], idempotencyKey: null, debounce: null },
+    });
+    expect(accepted.status).toBe(200);
+    expect(JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body)).options.tags).toEqual(["urgent"]);
+  });
+
   it("answers HTTP requests only when authorize allows them", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const tasks = defineTasks({

@@ -259,6 +259,10 @@ const queued = await api.jobs.sendWelcomeEmail.trigger({
 const handleId = queued.data!.handleId;
 ```
 
+An option of the wrong type answers `400` before any run starts. `$options` must be an object,
+`tags` an array of strings, `idempotencyKey` a string, and `debounce` an object with a string
+`key`. The same applies to `$schedule` and to each batch item.
+
 When a task takes a scalar input rather than an object, wrap it in `$value` so it stays distinguishable from inline payload fields:
 
 ```ts

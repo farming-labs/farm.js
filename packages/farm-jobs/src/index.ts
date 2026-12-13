@@ -1785,6 +1785,36 @@ function warnDeprecatedLegacyEnvelope(operation: "trigger" | "schedule"): void {
   );
 }
 
+/**
+ * Reads launch options a caller sent as JSON. A field of the wrong type answers 400: a string
+ * where `tags` takes an array was spread into its characters, and a number for a key threw a
+ * TypeError that answered 500. `delay` and `debounce.delay` are checked where they are resolved.
+ */
+function readLaunchOptions<T extends JobsTriggerOptions | JobsScheduleOptions>(
+  value: unknown,
+  field: string,
+): T | undefined {
+  if (value == null) return undefined;
+  const invalid = (message: string) => new JobsRuntimeError(`${field}${message}`, 400);
+  if (typeof value !== "object" || Array.isArray(value)) throw invalid(" must be an object.");
+  const { tags, idempotencyKey, debounce } = value as Record<string, unknown>;
+  if (tags != null && (!Array.isArray(tags) || !tags.every((tag) => typeof tag === "string"))) {
+    throw invalid(".tags must be an array of strings.");
+  }
+  if (idempotencyKey != null && typeof idempotencyKey !== "string") {
+    throw invalid(".idempotencyKey must be a string.");
+  }
+  if (debounce != null) {
+    if (typeof debounce !== "object" || Array.isArray(debounce)) {
+      throw invalid(".debounce must be an object with key and delay.");
+    }
+    if (typeof (debounce as { key?: unknown }).key !== "string") {
+      throw invalid(".debounce.key must be a string.");
+    }
+  }
+  return value as T;
+}
+
 function normalizeTriggerInput(body: Record<string, unknown> | unknown[] | undefined) {
   if (body === undefined) return { input: undefined, options: undefined };
   if (Array.isArray(body)) return { input: body, options: undefined };
@@ -1792,7 +1822,7 @@ function normalizeTriggerInput(body: Record<string, unknown> | unknown[] | undef
   if (hasOwn(value, "$input")) {
     return {
       input: value.$input,
-      options: value.$options as JobsTriggerOptions | undefined,
+      options: readLaunchOptions<JobsTriggerOptions>(value.$options, "$options"),
     };
   }
 
@@ -1800,13 +1830,13 @@ function normalizeTriggerInput(body: Record<string, unknown> | unknown[] | undef
     warnDeprecatedLegacyEnvelope("trigger");
     return {
       input: value.input,
-      options: value.options as JobsTriggerOptions | undefined,
+      options: readLaunchOptions<JobsTriggerOptions>(value.options, "options"),
     };
   }
 
   return {
     input: readInlinePayload(value, ["$options"]),
-    options: value.$options as JobsTriggerOptions | undefined,
+    options: readLaunchOptions<JobsTriggerOptions>(value.$options, "$options"),
   };
 }
 
@@ -1814,10 +1844,10 @@ function mergeScheduleOptions(
   options: unknown,
   schedule: JobsScheduleConfig | undefined,
 ): JobsScheduleOptions | undefined {
-  if (!options || typeof options !== "object") return schedule;
+  const launch = readLaunchOptions<JobsTriggerOptions>(options, "$options");
+  if (!launch) return schedule;
   // $options carries the same launch options as on trigger; its timing is
   // superseded by $schedule, and values set on $schedule win.
-  const launch = options as JobsTriggerOptions;
   const tags = [
     ...(Array.isArray(launch.tags) ? launch.tags : []),
     ...(Array.isArray(schedule?.tags) ? schedule.tags : []),
@@ -1833,10 +1863,7 @@ function normalizeScheduleInput(body: Record<string, unknown> | undefined) {
   if (body === undefined) return { input: undefined, at: undefined, after: undefined };
   const value = body;
   if (hasOwn(value, "$input")) {
-    const schedule =
-      value.$schedule && typeof value.$schedule === "object"
-        ? (value.$schedule as JobsScheduleConfig)
-        : undefined;
+    const schedule = readLaunchOptions<JobsScheduleConfig>(value.$schedule, "$schedule");
 
     return {
       input: value.$input,
@@ -1852,14 +1879,11 @@ function normalizeScheduleInput(body: Record<string, unknown> | undefined) {
       input: value.input,
       at: value.at as string | Date | undefined,
       after: value.after as string | number | undefined,
-      options: value.options as JobsScheduleOptions | undefined,
+      options: readLaunchOptions<JobsScheduleOptions>(value.options, "options"),
     };
   }
 
-  const schedule =
-    value.$schedule && typeof value.$schedule === "object"
-      ? (value.$schedule as JobsScheduleConfig)
-      : undefined;
+  const schedule = readLaunchOptions<JobsScheduleConfig>(value.$schedule, "$schedule");
 
   return {
     input: readInlinePayload(value, ["$schedule", "$options"]),
