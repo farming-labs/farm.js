@@ -49,9 +49,10 @@ export interface SentryPluginOptions {
   dsn?: string;
   /**
    * Browser project DSN. Reported through the client `error` hook for the
-   * errors Farm catches on the client (for example hydration failures).
+   * errors Farm.js catches on the client (for example hydration failures).
    * Window errors and unhandled rejections are left to Sentry's own
-   * handlers, so they are reported once. Must be provided
+   * handlers, so they are reported once; those that happen before the SDK
+   * finished loading are reported through the hook. Must be provided
    * explicitly — never reuse the server DSN: a browser DSN is public by
    * design, a server DSN is a secret. Without it no browser code is
    * registered and `@sentry/browser` stays out of the browser bundle.
@@ -360,13 +361,20 @@ export function sentryPlugin(options: SentryPluginOptions = {}) {
           },
           async error({ state, error, phase, location, navigation }) {
             // Window errors and unhandled rejections are left to Sentry's own
-            // handlers; reporting them here would double-send or lose
-            // farm.phase.
-            if (phase === "window" || phase === "unhandled-rejection") return;
+            // handlers once the SDK runs; reporting them here would
+            // double-send or lose farm.phase. One that happened while the SDK
+            // was still loading reached no Sentry handler, so it is reported
+            // here. Read this before waiting for the SDK.
+            const beforeSdkReady = !state.enabled;
+            if (!beforeSdkReady && (phase === "window" || phase === "unhandled-rejection")) return;
             await state.ready;
             if (!state.enabled) return;
             const runtime = await import("@farm.js/sentry/client");
-            runtime.reportSentryBrowserError(state, { error, phase, location, navigation });
+            runtime.reportSentryBrowserError(
+              state,
+              { error, phase, location, navigation },
+              { beforeSdkReady },
+            );
           },
         }
       : undefined;

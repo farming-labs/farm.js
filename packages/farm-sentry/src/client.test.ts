@@ -453,11 +453,14 @@ describe("sentryClient with the real @sentry/browser", () => {
     expect(event.exception?.values?.[0]?.value).toBe("real error, reported once");
   });
 
-  it("does not report window errors or unhandled rejections", async () => {
+  it("does not report window errors or unhandled rejections once the SDK runs", async () => {
     const plugin = sentryClient({
       browserDsn: "https://key@example.com/2",
     });
     const state = await plugin.setup?.({} as never);
+    // Sentry's own handlers report these from here on. Ones that happen while
+    // the SDK is still loading are covered in client-early-errors.test.ts.
+    await state?.ready;
 
     const captured: unknown[] = [];
     SentryBrowser.getCurrentScope().addEventProcessor((event) => {
