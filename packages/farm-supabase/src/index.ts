@@ -874,6 +874,38 @@ function createSupabaseHandler(
   };
 }
 
+/**
+ * Expire this browser's Supabase session after a sign-out Supabase could not
+ * complete.
+ *
+ * signOut() keeps the session when it cannot revoke it: Supabase Auth is
+ * unreachable or fails, or the session could not be refreshed first. The
+ * visitor still asked to sign out here, so every cookie of the client's
+ * session, whether the browser sent it or Supabase just rewrote it, is expired
+ * after Supabase's own cookie writes.
+ */
+function expireSupabaseSession(
+  client: SupabaseIntegrationClient,
+  request: Request,
+  setCookies: string[],
+) {
+  // supabase-js keeps the key on the auth client: `sb-<ref>-auth-token`, or
+  // the `cookieOptions.name` an app-owned factory passed.
+  const storageKey = (client.auth as unknown as { storageKey?: unknown }).storageKey;
+  if (typeof storageKey !== "string") return;
+
+  const keys = [storageKey, `${storageKey}-code-verifier`, `${storageKey}-user`];
+  const names = new Set([
+    ...parseCookieHeaderList(request.headers.get("cookie")).map((cookie) => cookie.name),
+    ...setCookies.map((cookie) => decodeURIComponent(cookie.slice(0, cookie.indexOf("=")))),
+  ]);
+  for (const name of names) {
+    if (keys.some((key) => isChunkLike(name, key))) {
+      setCookies.push(serializeCookie(name, "", request, { ...DEFAULT_COOKIE_OPTIONS, maxAge: 0 }));
+    }
+  }
+}
+
 async function readSupabaseJsonObject(
   request: Request,
 ): Promise<Record<string, unknown> | Response> {
@@ -1437,11 +1469,7 @@ export function supabase(input: SupabaseIntegrationInput = {}) {
           const { supabase, setCookies } = createSupabaseHandler(context, env, input.instance);
           const { error } = await supabase.auth.signOut();
           if (error) {
-            if (clientRequest) {
-              return jsonError(error.message, 500);
-            }
-
-            return new Response(error.message, { status: 500 });
+            expireSupabaseSession(supabase, context.request, setCookies);
           }
 
           const headers = new Headers();
