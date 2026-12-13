@@ -33,7 +33,7 @@ That one key:
 - creates and refreshes database-backed sessions;
 - exposes Farm.js server helpers and React APIs;
 - uses `.farm/auth.sqlite` in local development;
-- uses `DATABASE_URL` in production.
+- uses a Postgres `DATABASE_URL` in production.
 
 `auth: { enabled: true }` is also accepted when keeping feature switches in object form. `auth: true` is the canonical shorthand.
 
@@ -164,6 +164,8 @@ DATABASE_URL=postgres://...
 FARM_AUTH_SECRET=...
 FARM_AUTH_URL=https://example.com
 ```
+
+Farm.js Auth uses `DATABASE_URL` only when it is a `postgres://` or `postgresql://` URL. Other tools share the variable, so in development another scheme, such as Prisma's `file:./dev.db` or a `mysql://` URL, is ignored with a log line and auth keeps the local SQLite file. In production it is an error that names the scheme. To give auth a Postgres database of its own, set `auth.database.url`.
 
 `AUTH_SECRET` and `BETTER_AUTH_SECRET` remain accepted as secret aliases. Without one, development generates a random secret once per app in `.farm/auth-secret` (gitignored) and reuses it across restarts.
 

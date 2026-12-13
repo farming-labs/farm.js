@@ -21,8 +21,8 @@ export interface FarmAuthSessionConfig {
 
 export interface FarmAuthDatabaseConfig {
   /**
-   * Postgres connection string. Defaults to DATABASE_URL.
-   * Local development falls back to SQLite when no URL is present.
+   * Postgres connection string. Defaults to DATABASE_URL when that is a postgres:// or
+   * postgresql:// URL. Local development falls back to SQLite without one.
    */
   url?: string;
   /** Local SQLite path. @default ".farm/auth.sqlite" */

@@ -404,7 +404,7 @@ async function createDatabase(
   config: ResolvedFarmAuthConfig,
   options: FarmAuthRuntimeOptions,
 ): Promise<unknown> {
-  const databaseUrl = config.database.url || process.env.DATABASE_URL;
+  const databaseUrl = config.database.url || readPostgresDatabaseUrl(config, options);
   if (databaseUrl) {
     const { Pool } = await import("pg");
     return new Pool({ connectionString: databaseUrl });
@@ -436,4 +436,33 @@ async function createDatabase(
       `Farm Auth could not open its local SQLite database. Install better-sqlite3 or set DATABASE_URL. ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+}
+
+/**
+ * `DATABASE_URL` when it names Postgres, the one server database Farm.js Auth connects to.
+ *
+ * Other tools share the variable: Prisma's SQLite default is `file:./dev.db`, and MySQL or libSQL
+ * apps set their own scheme. Handed to `pg`, those failed every auth request with a driver error,
+ * and `file:` even reached a local Postgres server. Development keeps its local SQLite database
+ * instead, and production refuses with the scheme named, never the rest of the URL.
+ */
+function readPostgresDatabaseUrl(
+  config: ResolvedFarmAuthConfig,
+  options: FarmAuthRuntimeOptions,
+): string | undefined {
+  const url = process.env.DATABASE_URL;
+  if (!url) return undefined;
+  const scheme = /^([a-z][a-z\d+.-]*):/i.exec(url)?.[1]?.toLowerCase();
+  if (scheme === "postgres" || scheme === "postgresql") return url;
+
+  const uses = scheme ? `a ${scheme}: URL` : "no URL scheme";
+  if (options.mode === "production") {
+    throw new Error(
+      `Farm.js Auth needs a Postgres DATABASE_URL (postgres:// or postgresql://), but DATABASE_URL has ${uses}. Give auth its own Postgres connection string with auth.database.url in farm.config.ts, or point DATABASE_URL at Postgres.`,
+    );
+  }
+  console.warn(
+    `[Farm.js Auth] DATABASE_URL has ${uses}, not Postgres, so auth uses the local SQLite database at ${config.database.path}.`,
+  );
+  return undefined;
 }

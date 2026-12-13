@@ -45,6 +45,10 @@ With no other options, Farm:
 - uses `.farm/auth.sqlite` in development and updates its schema on first use;
 - uses Postgres through `DATABASE_URL` in production.
 
+`DATABASE_URL` counts only as a `postgres://` or `postgresql://` URL. Another scheme, such as
+Prisma's `file:./dev.db`, is ignored in development with a log line, keeping the local SQLite file,
+and is an error in production. `database.url` gives auth its own Postgres connection string.
+
 ## Server helpers
 
 Read the current session or user in a Server Component, server function, middleware, or route
