@@ -1875,10 +1875,15 @@ function normalizeBatchTriggerInput<TTask extends JobsTaskDefinition<any, any>>(
   >;
 }
 
-function normalizeBatchTriggerItem(item: unknown) {
-  return normalizeTriggerInput(
-    item && typeof item === "object" ? (item as Record<string, unknown> | unknown[]) : undefined,
-  );
+function normalizeBatchTriggerItem(item: unknown, index: number) {
+  // An item is read like a trigger body, which refuses a bare scalar or null in the same way.
+  if (!item || typeof item !== "object") {
+    throw new JobsRuntimeError(
+      `Batch item ${index} must be a JSON object or array. Send a scalar input as { "$value": ... }.`,
+      400,
+    );
+  }
+  return normalizeTriggerInput(item as Record<string, unknown> | unknown[]);
 }
 
 function normalizeCancelInput(body: unknown) {
@@ -2042,14 +2047,14 @@ export function jobs<
                 );
               }
 
-              const batchItems = items.map((item) => {
-                const normalizedItem = normalizeBatchTriggerItem(item);
+              const batchItems = items.map((item, index) => {
+                const normalizedItem = normalizeBatchTriggerItem(item, index);
                 return {
-                  input: normalizedItem?.input,
+                  input: normalizedItem.input,
                   options: resolveLaunchOptions(
                     task,
-                    normalizedItem?.input,
-                    normalizedItem?.options,
+                    normalizedItem.input,
+                    normalizedItem.options,
                     blocked,
                   ),
                 } satisfies JobsResolvedBatchItem;

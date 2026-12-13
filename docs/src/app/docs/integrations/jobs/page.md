@@ -353,6 +353,8 @@ const batch = await api.jobs.sendWelcomeEmail.batchTrigger({
 });
 ```
 
+Each item takes the same shape as a trigger body, so a scalar input is sent as `{ $value: ... }`. An item that is a bare scalar or `null` answers `400` before any run starts, as a scalar trigger body does.
+
 Each result contains an index, provider handle ID, and queue timestamp. Trigger.dev can also return a provider batch ID; Inngest returns `batchId: null`.
 
 ## Read status
