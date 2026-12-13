@@ -162,8 +162,12 @@ export function isViteModuleRequest(
 ): boolean {
   // Vite's flags carry no value (`?url`, `?import=`). A `url` or `raw` with one, as in
   // `/check?url=example.com`, is the app's own query, so the request is routed like any other.
-  if (VITE_MODULE_QUERY_FLAGS.some((flag) => url.searchParams.getAll(flag).includes("")))
+  if (
+    url.search.length > 1 &&
+    VITE_MODULE_QUERY_FLAGS.some((flag) => url.searchParams.getAll(flag).includes(""))
+  ) {
     return true;
+  }
   const destination = headers["sec-fetch-dest"];
   const value = Array.isArray(destination) ? destination[0] : destination;
   return value !== undefined && SCRIPT_FETCH_DESTINATIONS.has(value.toLowerCase());
@@ -186,7 +190,9 @@ export function isViteDevClientRequest(
   headers: Record<string, string | string[] | undefined>,
 ): boolean {
   if (isViteModuleRequest(url, headers)) return true;
-  if (VITE_CLIENT_QUERY_FLAGS.some((flag) => url.searchParams.has(flag))) return true;
+  if (url.search.length > 1 && VITE_CLIENT_QUERY_FLAGS.some((flag) => url.searchParams.has(flag))) {
+    return true;
+  }
   const destination = firstHeaderValue(headers["sec-fetch-dest"]);
   if (destination !== undefined) {
     return !NAVIGATION_FETCH_DESTINATIONS.has(destination.toLowerCase());

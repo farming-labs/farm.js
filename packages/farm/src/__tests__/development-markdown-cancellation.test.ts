@@ -3,7 +3,11 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { createMarkdownMirrorResponse, resolveMarkdownConfig } from "../markdown";
+import {
+  createMarkdownMirrorResponse,
+  farmRequestWantsMarkdown,
+  resolveMarkdownConfig,
+} from "../markdown";
 import { createFarmNodeRequestAbortSignal } from "../server-http";
 import { toFarmTrailingSlashPageRequest } from "../trailing-slash";
 
@@ -17,7 +21,7 @@ function runtime({
   aborted = false,
 } = {}) {
   const source = fs.readFileSync(path.join(process.cwd(), "src/vite.ts"), "utf8");
-  const start = source.indexOf("          const markdownResponse = viteModuleRequest");
+  const start = source.indexOf("          const markdownResponse =");
   const end = source.indexOf("          if (markdownResponse)", start);
   expect(start).toBeGreaterThan(-1);
   expect(end).toBeGreaterThan(start);
@@ -34,6 +38,7 @@ function runtime({
   const createDispatch = vi.fn((_server: unknown) => fetchPage);
   const run = new Function(
     "createMarkdownMirrorResponse",
+    "farmRequestWantsMarkdown",
     "toFarmTrailingSlashPageRequest",
     "createFarmNodeRequestAbortSignal",
     "createFarmDevServerDispatch",
@@ -46,6 +51,13 @@ function runtime({
     "viteModuleRequest",
     `return async function () {
       const docsHeaders = new Headers({ "accept-encoding": "gzip, br" });
+      const getDocsHeaders = () => docsHeaders;
+      const parsedRequestUrl = new URL(fullUrl);
+      const currentConfig = farmApp.getConfig();
+      const canServeMarkdown =
+        !viteModuleRequest &&
+        (requestMethod === "GET" || requestMethod === "HEAD") &&
+        farmRequestWantsMarkdown(parsedRequestUrl.pathname, docsHeaders.get("accept"));
       const apiServerBasePath = "/api";
       // A local of the development caller: the request path as routes see it.
       const toRoutePathname = (pathname) => pathname;
@@ -54,6 +66,7 @@ function runtime({
     };`,
   )(
     createMarkdownMirrorResponse,
+    farmRequestWantsMarkdown,
     toFarmTrailingSlashPageRequest,
     createSignal,
     createDispatch,

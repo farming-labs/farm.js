@@ -942,12 +942,11 @@ export function withFarmRequestTracing(
 ): Connect.NextHandleFunction {
   const middleware = _withAfterNodeMiddleware(handler);
   return (req, res, next) => {
-    const traceUrl = resolveTraceUrl(req);
     const run = () => {
       if (!hasActiveFarmEvents()) {
         return middleware(req, res, next);
       }
-      const traceRequest = createRequestFromNodeRequest(req, traceUrl);
+      const traceRequest = createRequestFromNodeRequest(req, resolveTraceUrl(req));
       return runWithFarmRequestSpan(traceRequest, () => middleware(req, res, next), {
         getStatusCode: () => res.statusCode || 200,
       });
@@ -3322,6 +3321,20 @@ export function farmPlugin(
         withAPIRequestTracing(async function handleFarmDevRequest(req, res, next) {
           const requestUrl = req.url || "/";
           const requestMethod = req.method || "GET";
+          const configRewriteSource = (req as FarmDevConfigRewriteRequest)[
+            FARM_DEV_CONFIG_REWRITE_SOURCE
+          ];
+          const isInternalViteAssetRequest =
+            (requestMethod === "GET" || requestMethod === "HEAD") &&
+            configRewriteSource === undefined &&
+            (requestUrl.startsWith("/@") || requestUrl.startsWith("/node_modules/"));
+          // Vite's internal endpoints (/@vite/client, /@fs/, /@id/, /@react-refresh) and
+          // dependency modules (/node_modules/.vite/...) bypass Farm routing. When the URL
+          // contains no percent escapes it cannot fail malformed-pathname validation either.
+          if (isInternalViteAssetRequest && !requestUrl.includes("%")) {
+            return next();
+          }
+
           const currentConfig = farmApp?.getConfig() ?? options;
           const currentServerConfig = getServerConfig(currentConfig.server);
           const parsedRequestUrl = _resolveCachedFarmRequestURL(req as FarmRequest, {
@@ -3339,13 +3352,21 @@ export function farmPlugin(
             return;
           }
 
+          if (isInternalViteAssetRequest) {
+            return next();
+          }
+
+          // Vite loading a file as an ESM/CSS module is not a request for public files, config
+          // routes, docs, or Markdown.
+          const viteModuleRequest = isViteModuleRequest(parsedRequestUrl, req.headers);
+
           // A GET or HEAD for a public file, or a public directory's index.html, is served before
           // anything else, as Nitro's static handler does in production. Vite's public-file
           // middleware sends it; it only knows exact file paths, so the URL names the file.
           if (
             (requestMethod === "GET" || requestMethod === "HEAD") &&
-            (req as FarmDevConfigRewriteRequest)[FARM_DEV_CONFIG_REWRITE_SOURCE] === undefined &&
-            !isViteModuleRequest(parsedRequestUrl, req.headers)
+            configRewriteSource === undefined &&
+            !viteModuleRequest
           ) {
             const publicFile = resolveFarmPublicFilePath(requestPathname, publicFileIndex.get());
             if (publicFile) {
@@ -3539,7 +3560,7 @@ export function farmPlugin(
             requestUrl.startsWith("/@") ||
             requestUrl.startsWith("/node_modules/") ||
             requestUrl.startsWith("/__farm/") ||
-            isViteModuleRequest(parsedRequestUrl, req.headers) ||
+            viteModuleRequest ||
             ((requestMethod === "GET" || requestMethod === "HEAD") &&
               requestPathname.includes(".") &&
               (devServableFileExists(requestPathname, [server.config.publicDir]) ||
@@ -3552,9 +3573,6 @@ export function farmPlugin(
           // redirect passes through the plugin runtime like any response. A request a config
           // rewrite re-entered this handler with, or a dotted path back from Vite's file
           // serving, has passed them already.
-          const configRewriteSource = (req as FarmDevConfigRewriteRequest)[
-            FARM_DEV_CONFIG_REWRITE_SOURCE
-          ];
           // A plugin runtime hook that throws fails the request with the generic JSON 500 on an
           // API path or with `renderer: false`, and plain text on a page, as in production.
           const runtimeHookErrorAnswersJSON =
@@ -3639,9 +3657,10 @@ export function farmPlugin(
           const meetsRequestedURLRoutes =
             configRewriteSource === undefined && !deferredDottedRequests.has(req);
           // Production lists route-file redirects before config redirects, so they win.
-          const routeRedirect = meetsRequestedURLRoutes
-            ? farmApp.getRouteManager().matchRedirect(requestPathname, parsedRequestUrl.search)
-            : null;
+          const routeRedirect =
+            meetsRequestedURLRoutes && !viteModuleRequest
+              ? farmApp.getRouteManager().matchRedirect(requestPathname, parsedRequestUrl.search)
+              : null;
           if (
             meetsRequestedURLRoutes &&
             (routeRedirect ||
@@ -4050,7 +4069,10 @@ export function farmPlugin(
           }
 
           // agent.aiCatalog: the AI catalog of MCP servers and each server's card.
-          if (options.agent?.aiCatalog !== false) {
+          if (
+            options.agent?.aiCatalog !== false &&
+            (requestPathname.endsWith("/server-card") || requestPathname.includes("/.well-known/"))
+          ) {
             const aiCatalog = createFarmAiCatalogResponse(
               new Request(parsedRequestUrl, {
                 method: requestMethod,
@@ -4064,6 +4086,7 @@ export function farmPlugin(
                 apiServerBasePath,
                 defaultMCP: () => farmApp.getServerRenderer().getDefaultMCPServer(),
               },
+              parsedRequestUrl,
             );
             if (aiCatalog) {
               await serveBuiltInRoute(() => aiCatalog, { computed: aiCatalog });
@@ -4071,14 +4094,18 @@ export function farmPlugin(
             }
           }
 
-          const docsHeaders = new Headers();
-          for (const [key, value] of Object.entries(req.headers)) {
-            if (value) {
-              docsHeaders.set(key, Array.isArray(value) ? value.join(", ") : value);
+          let cachedDocsHeaders: Headers | undefined;
+          const getDocsHeaders = (): Headers => {
+            if (cachedDocsHeaders) return cachedDocsHeaders;
+            const headers = new Headers();
+            for (const [key, value] of Object.entries(req.headers)) {
+              if (value) {
+                headers.set(key, Array.isArray(value) ? value.join(", ") : value);
+              }
             }
-          }
-          // Vite loading a `.md` file as a module is not a request for docs or Markdown.
-          const viteModuleRequest = isViteModuleRequest(parsedRequestUrl, req.headers);
+            cachedDocsHeaders = headers;
+            return headers;
+          };
           // The request's path as routes see it, without the basePath and locale prefix.
           const toRoutePathname = (pathname: string) =>
             farmApp.getRouteManager().toRoutePathname(pathname);
@@ -4086,18 +4113,18 @@ export function farmPlugin(
           // agent.crawlers, a root llms.ts, llms-full.ts, sitemap.ts, or robots.ts, or a public
           // file) take those paths from the docs engine. Production decides on the route path,
           // so this does too.
-          const appOwnsDocsEnginePath = farmAppOwnsDocsEnginePath(
-            toRoutePathname(requestPathname),
-            {
+          if (
+            farmDocsHandler &&
+            !viteModuleRequest &&
+            !farmAppOwnsDocsEnginePath(toRoutePathname(requestPathname), {
               generatedPaths: farmAgentGeneratedPaths(farmConfig),
               routeManager: farmApp.getRouteManager(),
               publicDir: server.config.publicDir,
-            },
-          );
-          if (farmDocsHandler && !appOwnsDocsEnginePath && !viteModuleRequest) {
+            })
+          ) {
             const docsRequest = new Request(fullUrl, {
               method: requestMethod,
-              headers: docsHeaders,
+              headers: getDocsHeaders(),
             });
             // The docs handler gets the body (MCP, feedback, AI) as in production. It is read
             // lazily, so a path the docs runtime declines keeps its body for the app's routes.
@@ -4202,7 +4229,7 @@ export function farmPlugin(
             const treeResponse = await createFarmNativeTreeResponse({
               request: new Request(fullUrl, {
                 method: requestMethod,
-                headers: docsHeaders,
+                headers: getDocsHeaders(),
                 ...treeBodyInit,
               }),
               // As for the Markdown mirror: this server's own listener, redirects not followed.
@@ -4226,56 +4253,61 @@ export function farmPlugin(
             return;
           }
 
+          const wantsMarkdown =
+            !viteModuleRequest && farmRequestWantsMarkdown(requestPathname, req.headers.accept);
+          const canServeMarkdown =
+            wantsMarkdown && (requestMethod === "GET" || requestMethod === "HEAD");
           const markdownRouteLabel = () =>
             // On the route path, as production labels it: /fr/index.md is /index.md.
             resolveFarmMarkdownRouteLabel(
               toRoutePathname(requestPathname),
               (page) => farmApp.getRouteManager().matchRoute(page).route?.pattern,
             );
-          const markdownSourceResponse = viteModuleRequest
-            ? null
-            : await createFarmMarkdownSourceResponse({
-                request: new Request(fullUrl, {
-                  method: requestMethod,
-                  headers: docsHeaders,
-                }),
-                config: farmApp.getConfig().mdx,
-                routePathname: toRoutePathname,
-                resolveSource: async (pathname) => {
-                  const match = farmApp.getRouteManager().matchRoute(pathname);
-                  const sourcePath =
-                    match.route?.markdownSourcePath ||
-                    (match.route && isFarmMarkdownPageFile(match.route.modulePath)
-                      ? match.route.modulePath
-                      : null);
-                  if (!sourcePath) {
-                    return null;
-                  }
-                  return {
-                    source: await fs.promises.readFile(sourcePath, "utf8"),
-                    // Project-relative, as production sends it: never the machine's path.
-                    filePath: toBakedMarkdownSourcePath(farmApp.getConfig().root, sourcePath),
-                  };
-                },
-                // The anonymous check goes through this server, so its guards and
-                // middleware see the page's own path, as in production. It connects to
-                // this server's own listener, never the host the caller's Host names. The
-                // page is asked for at the URL it answers at, not through the trailing-slash 308.
-                renderPage: async (request) =>
-                  createFarmDevServerDispatch(server)(
-                    new Request(
-                      toFarmTrailingSlashPageRequest(
-                        request,
-                        farmApp.getConfig().trailingSlash === true,
+          const markdownSourceResponse =
+            !canServeMarkdown || currentConfig.mdx?.markdownRoutes === false
+              ? null
+              : await createFarmMarkdownSourceResponse({
+                  request: new Request(fullUrl, {
+                    method: requestMethod,
+                    headers: getDocsHeaders(),
+                  }),
+                  config: currentConfig.mdx,
+                  routePathname: toRoutePathname,
+                  resolveSource: async (pathname) => {
+                    const match = farmApp.getRouteManager().matchRoute(pathname);
+                    const sourcePath =
+                      match.route?.markdownSourcePath ||
+                      (match.route && isFarmMarkdownPageFile(match.route.modulePath)
+                        ? match.route.modulePath
+                        : null);
+                    if (!sourcePath) {
+                      return null;
+                    }
+                    return {
+                      source: await fs.promises.readFile(sourcePath, "utf8"),
+                      // Project-relative, as production sends it: never the machine's path.
+                      filePath: toBakedMarkdownSourcePath(farmApp.getConfig().root, sourcePath),
+                    };
+                  },
+                  // The anonymous check goes through this server, so its guards and
+                  // middleware see the page's own path, as in production. It connects to
+                  // this server's own listener, never the host the caller's Host names. The
+                  // page is asked for at the URL it answers at, not through the trailing-slash 308.
+                  renderPage: async (request) =>
+                    createFarmDevServerDispatch(server)(
+                      new Request(
+                        toFarmTrailingSlashPageRequest(
+                          request,
+                          farmApp.getConfig().trailingSlash === true,
+                        ),
+                        {
+                          signal: res.destroyed
+                            ? AbortSignal.abort()
+                            : createFarmNodeRequestAbortSignal(req, res),
+                        },
                       ),
-                      {
-                        signal: res.destroyed
-                          ? AbortSignal.abort()
-                          : createFarmNodeRequestAbortSignal(req, res),
-                      },
                     ),
-                  ),
-              });
+                });
           if (markdownSourceResponse) {
             await serveBuiltInRoute(() => markdownSourceResponse, {
               computed: markdownSourceResponse,
@@ -4284,44 +4316,46 @@ export function farmPlugin(
             return;
           }
 
-          const markdownResponse = viteModuleRequest
-            ? null
-            : await createMarkdownMirrorResponse({
-                request: new Request(fullUrl, {
-                  method: requestMethod,
-                  headers: docsHeaders,
-                }),
-                config: farmApp.getConfig().md,
-                routePathname: toRoutePathname,
-                routeExists: (pathname) =>
-                  Boolean(farmApp.getRouteManager().matchRoute(pathname).route),
-                // The page is rendered by this server's own listener, never the host the
-                // caller's Host names. Redirects are not followed, so the mirror answers with
-                // the page's own (a sign-in gate, say), as production does. The page is read
-                // at the URL it answers at ('/about/' with trailingSlash), not through the 308.
-                renderPage: async (request) => {
-                  const headers = new Headers(request.headers);
-                  // The mirror reads the HTML itself; the dispatch does not decompress.
-                  headers.delete("accept-encoding");
-                  return createFarmDevServerDispatch(server)(
-                    new Request(
-                      toFarmTrailingSlashPageRequest(
-                        request,
-                        farmApp.getConfig().trailingSlash === true,
+          const markdownResponse =
+            !canServeMarkdown || !currentConfig.md?.enabled
+              ? null
+              : await createMarkdownMirrorResponse({
+                  request: new Request(fullUrl, {
+                    method: requestMethod,
+                    headers: getDocsHeaders(),
+                  }),
+                  requestUrl: parsedRequestUrl,
+                  config: currentConfig.md,
+                  routePathname: toRoutePathname,
+                  routeExists: (pathname) =>
+                    Boolean(farmApp.getRouteManager().matchRoute(pathname).route),
+                  // The page is rendered by this server's own listener, never the host the
+                  // caller's Host names. Redirects are not followed, so the mirror answers with
+                  // the page's own (a sign-in gate, say), as production does. The page is read
+                  // at the URL it answers at ('/about/' with trailingSlash), not through the 308.
+                  renderPage: async (request) => {
+                    const headers = new Headers(request.headers);
+                    // The mirror reads the HTML itself; the dispatch does not decompress.
+                    headers.delete("accept-encoding");
+                    return createFarmDevServerDispatch(server)(
+                      new Request(
+                        toFarmTrailingSlashPageRequest(
+                          request,
+                          farmApp.getConfig().trailingSlash === true,
+                        ),
+                        {
+                          headers,
+                          // Only accepted mirrors need disconnect listeners. An earlier
+                          // close (for example while the docs handler ran) must also abort.
+                          signal: res.destroyed
+                            ? AbortSignal.abort()
+                            : createFarmNodeRequestAbortSignal(req, res),
+                        },
                       ),
-                      {
-                        headers,
-                        // Only accepted mirrors need disconnect listeners. An earlier
-                        // close (for example while the docs handler ran) must also abort.
-                        signal: res.destroyed
-                          ? AbortSignal.abort()
-                          : createFarmNodeRequestAbortSignal(req, res),
-                      },
-                    ),
-                  );
-                },
-                apiServerBasePath,
-              });
+                    );
+                  },
+                  apiServerBasePath,
+                });
           if (markdownResponse) {
             await serveBuiltInRoute(() => markdownResponse, {
               computed: markdownResponse,
@@ -4334,7 +4368,7 @@ export function farmPlugin(
           // asked for Markdown (a `.md` URL or `Accept: text/markdown`) and no
           // page route exists, return a Markdown 404 body rather than letting a
           // `.md` request fall through to a static-asset 404 or an HTML shell.
-          if (!viteModuleRequest && farmRequestWantsMarkdown(requestPathname, req.headers.accept)) {
+          if (wantsMarkdown) {
             const markdownRoute = farmApp
               .getRouteManager()
               .matchRoute(normalizeFarmMarkdownRoutePath(requestPathname, toRoutePathname));
@@ -4357,14 +4391,15 @@ export function farmPlugin(
             }
           }
 
-          const markdownPageTarget = resolveMarkdownMirrorTarget(
-            farmApp.getConfig().md,
-            requestPathname,
-            {
-              accept: "text/markdown",
-              routePathname: toRoutePathname,
-            },
-          );
+          const markdownPageTarget =
+            !viteModuleRequest &&
+            currentConfig.md?.enabled &&
+            !isFarmAPIPathname(requestPathname, apiServerBasePath)
+              ? resolveMarkdownMirrorTarget(currentConfig.md, requestPathname, {
+                  accept: "text/markdown",
+                  routePathname: toRoutePathname,
+                })
+              : null;
           if (
             markdownPageTarget &&
             farmApp.getRouteManager().matchRoute(markdownPageTarget.pathname).route
@@ -4407,7 +4442,7 @@ export function farmPlugin(
             const workflowResponse = await workflowHandler(
               new Request(fullUrl, {
                 method: requestMethod,
-                headers: docsHeaders,
+                headers: getDocsHeaders(),
                 body: toRequestBody(workflowBody),
                 signal: createFarmNodeRequestAbortSignal(req, res),
               }),
@@ -5033,6 +5068,15 @@ export function farmPlugin(
 
           // Skip internal Vite requests
           if (req.url?.startsWith("/@") || req.url?.startsWith("/node_modules")) {
+            return next();
+          }
+
+          if (
+            viteModuleRequest &&
+            (requestMethod === "GET" || requestMethod === "HEAD") &&
+            requestPathname.includes(".") &&
+            !requestPathname.endsWith(".html")
+          ) {
             return next();
           }
 
