@@ -192,13 +192,17 @@ export default defineConfig({
         description: "List projects, optionally filtered by status.",
       },
     ],
-    authorize: ({ request }) =>
-      request.headers.get("authorization") === `Bearer ${process.env.MCP_TOKEN}`
+    authorize: ({ request }) => {
+      const token = process.env.MCP_TOKEN;
+      return Boolean(token) && request.headers.get("authorization") === `Bearer ${token}`
         ? { subject: "chat-agent" }
-        : false,
+        : false;
+    },
   },
 });
 ```
+
+`authorize` checks that `MCP_TOKEN` is set before comparing it. Without the check, a deploy that is missing the variable compares against the literal string `Bearer undefined`, and any caller who sends that header can call the tools.
 
 `listProjects` is an ordinary endpoint:
 
