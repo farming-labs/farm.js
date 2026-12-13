@@ -1,3 +1,4 @@
+import path from "node:path";
 import { federation as viteFederation } from "@module-federation/vite";
 import type { ResolvedFederationOptions } from "./config.js";
 
@@ -46,6 +47,8 @@ type VitePluginOption =
 type HookFunction = (this: unknown, ...args: any[]) => unknown;
 
 const SERVER_RUNTIME_ID = "\0farm:federation:server-runtime";
+/** Upstream's query for a client entry's own code, which its entry wrapper imports. */
+const ENTRY_CODE_QUERY = "?mf-entry-bootstrap";
 /** The upstream plugin that serves server-federation remote entries in development. */
 const SSR_REMOTE_ENTRY_PLUGIN = "mf:ssr-remote-entry";
 
@@ -57,6 +60,8 @@ export function createFarmFederationVitePlugins(
   return [
     serverImportGuard(options.remoteAliases),
     isolateFarmExposes(),
+    // Farm.js builds the client and SSR bundles in parallel: keep the entry list to the client.
+    restrictPluginToClient(importEntryCode()),
     ...upstream,
     repairFarmManifest(),
   ];
@@ -71,6 +76,60 @@ export function restrictPluginOptionToClient(option: VitePluginOption): VitePlug
   }
   if (!option || typeof option !== "object") return option;
   return restrictPluginToClient(option);
+}
+
+/**
+ * In a build, upstream replaces each client entry with a wrapper that starts the federation
+ * runtime and then imports the entry's own code, so the wrapper exports nothing. Islands mode's
+ * entry hands names to the router and page root it loads later, which import them from the entry:
+ * point those imports at the entry's code, the module the wrapper runs. Only an entry upstream
+ * wrapped is redirected; another import of its code would run the entry twice.
+ */
+function importEntryCode(): VitePluginLike {
+  // Wrapped entries by their path, with and without the extension.
+  let wrapped = new Map<string, string>();
+  return {
+    name: "farm:federation:entry-imports",
+    apply: "build",
+    enforce: "pre",
+    buildStart() {
+      wrapped = new Map();
+    },
+    transform: {
+      order: "post",
+      filter: { code: ENTRY_CODE_QUERY },
+      handler(code: string, id: string) {
+        if (id.includes("?") || !code.includes(`${id}${ENTRY_CODE_QUERY}`)) return null;
+        wrapped.set(id, id);
+        wrapped.set(id.replace(/\.[cm]?[jt]sx?$/, ""), id);
+        return null;
+      },
+    },
+    async resolveId(
+      this: {
+        resolve?: (
+          id: string,
+          importer?: string,
+          options?: Record<string, unknown>,
+        ) => Promise<{ id: string; external?: unknown } | null>;
+      },
+      id: string,
+      importer: string | undefined,
+      options?: Record<string, unknown>,
+    ) {
+      if (!importer || !id.startsWith(".") || wrapped.size === 0) return null;
+      const importerFile = importer.split("?")[0]!;
+      const entry = wrapped.get(toPosixPath(path.resolve(path.dirname(importerFile), id)));
+      if (entry === undefined || !this.resolve) return null;
+      const resolved = await this.resolve(id, importer, { ...options, skipSelf: true });
+      if (!resolved || resolved.external || resolved.id !== entry) return null;
+      return `${entry}${ENTRY_CODE_QUERY}`;
+    },
+  };
+}
+
+function toPosixPath(file: string): string {
+  return file.replace(/\\/g, "/");
 }
 
 function isolateFarmExposes(): VitePluginLike {
