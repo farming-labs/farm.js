@@ -64,6 +64,10 @@ response with the code `FARM_AUTH_REQUIRED`:
 const user = await auth.user({ required: true });
 ```
 
+The helpers read the session without extending it, because extending it sends a new cookie and a
+helper has no response to put it on. The auth route extends sessions: once per `session.updateAge`,
+the client's next `useAuth` or `getSession` read moves the expiry forward and refreshes the cookie.
+
 Both helpers also accept an explicit `request`, as in this route middleware:
 
 ```ts
