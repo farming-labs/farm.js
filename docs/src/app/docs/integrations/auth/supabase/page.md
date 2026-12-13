@@ -178,6 +178,8 @@ const logout = await apiClient.auth.logout.post({
 
 Every auth request forwards Supabase's updated `Set-Cookie` headers, allowing token refreshes from the server client to reach the browser.
 
+Logout always clears the browser's Supabase session cookies and redirects to `returnTo`. If Supabase Auth cannot revoke the session, for example because it is unreachable or the session's refresh token was already revoked, the response still signs this browser out. A refresh token Supabase did not revoke stays valid there until it expires.
+
 ## Protect app routes
 
 ```ts
