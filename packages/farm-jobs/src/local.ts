@@ -120,6 +120,8 @@ const DEFAULT_ATTEMPTS = 3;
 const TERMINAL_STATES = new Set<LocalRunState>(["completed", "failed", "canceled", "expired"]);
 const RUN_ID_PATTERN = /^run_[a-f0-9]{32}$/;
 const TIME_WIDTH = 15;
+/** How long `dispose()` waits for a task it aborted to return. */
+const DISPOSE_WAIT_MS = 5_000;
 
 function readNodeEnv(): string | undefined {
   return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
@@ -164,6 +166,22 @@ function indexKey(prefix: "due" | "gc", ms: number, id: string) {
 function parseIndexKey(key: string) {
   const match = /^(?:due|gc):(\d+):(run_[a-f0-9]{32})$/.exec(key);
   return match ? { at: Number(match[1]), id: match[2]! } : undefined;
+}
+
+/** Whether `promise` settles within `ms`. */
+function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const elapsed = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+    (timer as { unref?: () => void }).unref?.();
+  });
+  return Promise.race([
+    promise.then(
+      () => true,
+      () => true,
+    ),
+    elapsed,
+  ]).finally(() => clearTimeout(timer));
 }
 
 function defaultRetryDelay(attempt: number) {
@@ -271,9 +289,10 @@ function createLocalRuntime(
   const tickPath = context.routePath("tick");
 
   const locks = new Map<string, Promise<unknown>>();
-  const inFlight = new Map<string, AbortController>();
+  const inFlight = new Map<string, InFlightAttempt>();
   let poller: ReturnType<typeof setInterval> | undefined;
   let disposed = false;
+  let disposing: Promise<void> | undefined;
   let tickChain: Promise<unknown> = Promise.resolve();
   let pendingTicks = 0;
   let warnedNoStart = false;
@@ -410,14 +429,24 @@ function createLocalRuntime(
     outcome: RunOutcome | "running";
   }
 
-  type Claim =
-    | { kind: "done"; attempt: RunAttempt }
-    | {
-        kind: "claimed";
-        storage: JobsKeyValueStorage;
-        record: LocalRunRecord;
-        previous: LocalRunRecord;
-      };
+  interface ClaimedRun {
+    kind: "claimed";
+    storage: JobsKeyValueStorage;
+    record: LocalRunRecord;
+    previous: LocalRunRecord;
+  }
+
+  type Claim = { kind: "done"; attempt: RunAttempt } | ClaimedRun;
+
+  /** An attempt whose task this process is running. */
+  interface InFlightAttempt {
+    controller: AbortController;
+    claimed: ClaimedRun;
+    /** Set by dispose(): the run was handed back, so what the task returns is not stored. */
+    handedBack: boolean;
+    /** Settles once the task returned and its result was stored or dropped. */
+    settled: Promise<void>;
+  }
 
   /** Takes the lease on run `id` when it is due. Runs inside the run's lock. */
   async function claim(id: string, indexEntry: string | undefined): Promise<Claim> {
@@ -480,10 +509,10 @@ function createLocalRuntime(
   }
 
   /** Hands a claimed run back as it was before the claim. Runs inside the run's lock. */
-  async function releaseClaim(claimed: Extract<Claim, { kind: "claimed" }>) {
+  async function releaseClaim(claimed: ClaimedRun, patch: Partial<LocalRunRecord> = {}) {
     const { storage, record, previous } = claimed;
     if ((await readRun(storage, record.id))?.leaseId !== record.leaseId) return;
-    await writeRun(storage, previous);
+    await writeRun(storage, { ...previous, ...patch });
     await moveIndex(storage, record, previous.dueKey);
   }
 
@@ -500,10 +529,17 @@ function createLocalRuntime(
       await withLock(`run:${id}`, () => releaseClaim(claimed));
       return { started: false, outcome: "skipped" };
     }
-    const { storage, record } = claimed;
-
     const controller = new AbortController();
-    inFlight.set(id, controller);
+    let markSettled!: () => void;
+    const entry: InFlightAttempt = {
+      controller,
+      claimed,
+      handedBack: false,
+      settled: new Promise<void>((resolve) => {
+        markSettled = resolve;
+      }),
+    };
+    inFlight.set(id, entry);
     let leaseEnded!: () => void;
     const pastLease = new Promise<RunAttempt>((resolve) => {
       leaseEnded = () => resolve({ started: true, outcome: "running" });
@@ -514,7 +550,8 @@ function createLocalRuntime(
     }, leaseMs);
     (timer as { unref?: () => void }).unref?.();
 
-    const attempt = runClaimed(id, storage, record, controller.signal, timer);
+    const attempt = runClaimed(id, entry, timer);
+    void attempt.then(markSettled, markSettled);
     const first = await Promise.race([attempt, pastLease]);
     if (first.outcome === "running") {
       void attempt.catch((error: unknown) => {
@@ -529,11 +566,10 @@ function createLocalRuntime(
 
   async function runClaimed(
     id: string,
-    storage: JobsKeyValueStorage,
-    record: LocalRunRecord,
-    signal: AbortSignal,
+    entry: InFlightAttempt,
     timer: ReturnType<typeof setTimeout>,
   ): Promise<RunAttempt> {
+    const { storage, record } = entry.claimed;
     let result: Awaited<ReturnType<JobsRuntimeContext["execute"]>>;
     let retryable = true;
     try {
@@ -541,7 +577,7 @@ function createLocalRuntime(
         task: record.task,
         input: record.input,
         run: { id, attempt: record.attempt },
-        signal,
+        signal: entry.controller.signal,
       });
       if (result.ok) {
         try {
@@ -573,6 +609,8 @@ function createLocalRuntime(
     }
 
     const outcome = await withLock(`run:${id}`, async (): Promise<RunOutcome> => {
+      // dispose() handed the run back: the task was stopped, and the next process attempts it again.
+      if (entry.handedBack) return "skipped";
       const finishedAt = Date.now();
       const current = await readRun(storage, id);
       // Canceled, or reclaimed after the lease ended: the newer state wins.
@@ -629,6 +667,37 @@ function createLocalRuntime(
     }
     await storage.removeItem(`runs:${id}`);
     return true;
+  }
+
+  /**
+   * Stops every attempt this process runs and hands its run back, so the next process attempts it
+   * again without counting the interrupted attempt. An attempt whose lease already ended, or whose
+   * run was canceled, is left as it is. Waits up to DISPOSE_WAIT_MS for the aborted tasks to return.
+   */
+  async function handBackInFlight() {
+    const running = [...inFlight].filter(([, attempt]) => !attempt.controller.signal.aborted);
+    await Promise.all(
+      running.map(async ([id, attempt]) => {
+        attempt.handedBack = true;
+        attempt.controller.abort(
+          new Error("The app is shutting down, so the run is handed back to be attempted again."),
+        );
+        try {
+          // The task started within its ttl, so a later claim must not expire the run.
+          await withLock(`run:${id}`, () => releaseClaim(attempt.claimed, { expiresAt: null }));
+        } catch (error) {
+          context.logger.error(
+            `Run ${id} could not be handed back at shutdown, so it is attempted again once its lease ends:`,
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+        if (!(await settlesWithin(attempt.settled, DISPOSE_WAIT_MS))) {
+          context.logger.warn(
+            `Run ${id} did not stop within ${DISPOSE_WAIT_MS} ms of shutdown. It keeps running until the process exits, and its result is not stored.`,
+          );
+        }
+      }),
+    );
   }
 
   async function tick(): Promise<LocalJobsTickResult> {
@@ -842,7 +911,7 @@ function createLocalRuntime(
         }
         await finish(storage, record, "canceled", Date.now());
       });
-      inFlight.get(handleId)?.abort(new Error("The run was canceled."));
+      inFlight.get(handleId)?.controller.abort(new Error("The run was canceled."));
     },
     routes: [
       {
@@ -864,6 +933,8 @@ function createLocalRuntime(
       disposed = true;
       if (poller) clearInterval(poller);
       poller = undefined;
+      disposing ??= handBackInFlight();
+      return disposing;
     },
   };
 }

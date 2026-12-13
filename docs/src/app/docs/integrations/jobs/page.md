@@ -172,9 +172,9 @@ trigger logs it, and a retry may then run the task twice.
 ### What a task receives
 
 `run(input, context)` receives `context.run` (`{ id, attempt }`), a `context.signal` that aborts when
-the run is canceled or its lease ends, and `context.logger`. The return value is stored as JSON and
-returned by `status` as `output`. A thrown error is stored as `{ name, message }`; the stack is not
-kept.
+the run is canceled, its lease ends, or the app shuts down, and `context.logger`. The return value
+is stored as JSON and returned by `status` as `output`. A thrown error is stored as
+`{ name, message }`; the stack is not kept.
 
 Task defaults map like this:
 
@@ -187,6 +187,7 @@ Task defaults map like this:
 ### Limits
 
 - Delivery is at least once. If a process stops after a task finished but before its result was stored, the run is attempted again, so make tasks safe to repeat.
+- When the app shuts down or the dev server restarts, each running attempt's `signal` aborts and its run is handed back: the next process attempts it again at once, and the interrupted attempt does not count toward `retry`. Shutdown waits up to 5 seconds for the task to return and does not store what it returns. A task that ignores the signal keeps running until the process exits, so it can overlap with the next attempt.
 - In one process a run never executes twice at the same time. Storage has no atomic claim, so instances sharing storage can occasionally both start the same due run. For the same reason, a claim or result that another instance was already writing can overwrite a `cancel`, and a `cancel` aborts `signal` only on the instance that handled it, so an attempt running on another instance continues until it returns. Use a provider runtime for work that must run once across instances.
 - The runs one tick starts go one after another, so a slow task delays the rest of that tick, by at most `leaseMs` per run. Runs started by `after()` don't wait for each other.
 - A task must stop when `signal` aborts. One that ignores it keeps running after its lease ends and holds only its own run: later runs and ticks go on, and that process does not attempt the run again until the task returns. Another instance sharing the storage can attempt it once the lease has ended, if the run has attempts left.
