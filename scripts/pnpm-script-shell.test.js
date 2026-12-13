@@ -63,6 +63,53 @@ test("release:check runs the workspace tests with the heap CI gives them", () =>
   assert.ok(heap >= Math.max(...ciHeaps), `release:check test stage needs CI's heap: ${testStep}`);
 });
 
+test("every core browser test runs in a CI step that requires Chromium", () => {
+  // The Test job has no Chromium, so these tests skip their browser halves
+  // there and pass without checking anything. Only a step that sets
+  // FARM_REQUIRE_TEST_BROWSER=1 and names the file actually runs them.
+  const testsDir = path.join(repoRoot, "packages/farm/src/__tests__");
+  const browserTests = fs
+    .readdirSync(testsDir)
+    .filter((file) => file.endsWith(".test.ts"))
+    .filter((file) =>
+      /from "@playwright\/test"/.test(fs.readFileSync(path.join(testsDir, file), "utf8")),
+    );
+  assert.ok(browserTests.length > 0, "expected core tests that import @playwright/test");
+
+  const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+  const browserRuns = workflow
+    .split(/^\s*- name:/m)
+    .slice(1)
+    .filter((step) => /^\s+FARM_REQUIRE_TEST_BROWSER:\s*["']?1["']?\s*$/m.test(step))
+    .map(stepRunCommand);
+
+  const missing = browserTests.filter(
+    (file) => !browserRuns.some((run) => run.includes(`src/__tests__/${file}`)),
+  );
+  assert.deepEqual(
+    missing,
+    [],
+    `name these browser tests in a ci.yml step with FARM_REQUIRE_TEST_BROWSER: "1": ${missing.join(", ")}`,
+  );
+});
+
+/**
+ * Returns the `run:` command of one workflow step, including a `|` or `>`
+ * block scalar, without its comment lines.
+ */
+function stepRunCommand(step) {
+  const lines = step.split("\n");
+  const start = lines.findIndex((line) => /^\s+run:/.test(line));
+  if (start === -1) return "";
+  const indent = lines[start].search(/\S/);
+  const command = [lines[start].replace(/^\s+run:/, "")];
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() !== "" && line.search(/\S/) <= indent) break;
+    command.push(line);
+  }
+  return command.filter((line) => !/^\s*#/.test(line)).join("\n");
+}
+
 /**
  * Runs a package script through pnpm inside a throwaway package that carries
  * the repository's .npmrc, so the test exercises the same script shell the
