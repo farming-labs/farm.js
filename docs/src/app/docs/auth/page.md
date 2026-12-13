@@ -250,8 +250,10 @@ device. Metro resolves the package's React Native build; web bundles do not chan
   sends (`Origin` or `Sec-Fetch-*` headers), so no web page can mint, refresh, or use a token, and
   browser CSRF protection is unchanged.
 - **Tokens follow the session.** Access tokens last 15 minutes and refresh for up to 30 days, and
-  each refresh checks that the session behind the device still exists. A web sign-out, an expired
-  session, or a reused refresh token ends the device.
+  each refresh checks the database that the session behind the device still exists, even with
+  Better Auth's `session.cookieCache` on. A web sign-out, a revoked or expired session, or a reused
+  refresh token ends the device. A token refresh does not extend the session; a web or native
+  screen reading it through the auth route (`useAuth`, `getSession`) does.
 
 | Auth                             | Signed-in native screens                                          |
 | -------------------------------- | ----------------------------------------------------------------- |
