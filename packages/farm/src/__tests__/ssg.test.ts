@@ -10,7 +10,14 @@ import {
   collectSSGPages,
   parseRouteRenderingDirective,
   resolveRouteRenderingConfig,
+  resolveRouteRenderingConfigFromFile,
 } from "../ssg";
+import {
+  FarmSourceSnapshotStore,
+  readFarmSnapshotSource,
+  withFarmSourceSnapshot,
+  withFarmSourceSnapshotOf,
+} from "../utils/source-snapshot";
 import type { RouteModule, StaticPathParams } from "../types";
 
 const tempDirs = new Set<string>();
@@ -748,5 +755,35 @@ describe("dynamic SSG path materialization", () => {
     });
     const messages = error.mock.calls.flat().map(String).join("\n");
     expect(messages).toContain('required parameter "id" is missing or empty');
+  });
+
+  it("reuses active build source snapshots in resolveRouteRenderingConfigFromFile", async () => {
+    const dir = await createTempDir("farm-ssg-snapshot-");
+    try {
+      const pagePath = path.join(dir, "page.tsx");
+      await writeFile(
+        pagePath,
+        '"use ssg; 30";\nexport default function Page() { return null; }\n',
+      );
+      const store = new FarmSourceSnapshotStore(false);
+      withFarmSourceSnapshot(() => {
+        expect(readFarmSnapshotSource(pagePath)).toContain('"use ssg; 30"');
+      }, store);
+
+      // Remove the file on disk so a snapshot miss would fail to read the directive.
+      await rm(pagePath);
+
+      const resolved = await withFarmSourceSnapshotOf(store, () =>
+        resolveRouteRenderingConfigFromFile({}, pagePath),
+      );
+      expect(resolved).toMatchObject({
+        ssg: true,
+        revalidate: 30,
+        dynamic: "force-static",
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+      tempDirs.delete(dir);
+    }
   });
 });

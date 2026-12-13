@@ -104,6 +104,16 @@ const ROUTE_PROP_LABELS = new Map<string, string>([
   ["context", "request context"],
 ]);
 
+const REQUEST_API_CANDIDATE_PATTERN = new RegExp(
+  `\\b(?:${[...REQUEST_API_LABELS.keys()].join("|")})\\b`,
+);
+const ROUTE_PROP_CANDIDATE_PATTERN = new RegExp(
+  `\\b(?:${[...ROUTE_PROP_LABELS.keys()].join("|")})\\b`,
+);
+const REQUEST_BOUND_CANDIDATE_PATTERN = new RegExp(
+  `\\b(?:${[...REQUEST_API_LABELS.keys(), ...ROUTE_PROP_LABELS.keys()].join("|")})\\b`,
+);
+
 /**
  * Resolve route rendering from Farm exports, Next-compatible exports, and
  * top-of-file directives such as `"use ssg";` or `"use ssg; 60";`.
@@ -151,7 +161,8 @@ export async function resolveRouteRenderingConfigFromFile(
   const source =
     preloadedSource !== undefined
       ? preloadedSource
-      : await readFile(filePath, "utf8").catch(() => undefined);
+      : ((hasActiveFarmSourceSnapshot() ? readFarmSnapshotSource(filePath) : null) ??
+        (await readFile(filePath, "utf8").catch(() => undefined)));
   return resolveRouteRenderingConfig(mod, source, options);
 }
 
@@ -206,48 +217,56 @@ export function analyzeStaticRouteCandidate(
 }
 
 export function findRequestBoundSourceBlockers(source: string): string[] {
+  if (!REQUEST_BOUND_CANDIDATE_PATTERN.test(source)) {
+    return [];
+  }
+
   const blockers = new Set<string>();
   const code = stripCommentsAndLiteralContents(source);
 
-  const sourceWithoutComments = stripComments(source);
-  for (const binding of readRequestApiImportBindings(sourceWithoutComments)) {
-    if (new RegExp(`\\b${escapeRegExp(binding.local)}\\s*(?:\\?\\.\\s*)?\\(`).test(code)) {
-      blockers.add(`the route reads ${binding.label}`);
-    }
-  }
-
-  for (const namespace of readNamespaceImportBindings(sourceWithoutComments)) {
-    for (const [name, label] of REQUEST_API_LABELS) {
-      if (
-        new RegExp(
-          `\\b${escapeRegExp(namespace)}\\s*(?:\\?\\.\\s*|\\.\\s*)${name}\\s*(?:\\?\\.\\s*)?\\(`,
-        ).test(code)
-      ) {
-        blockers.add(`the route reads ${label}`);
-      }
-    }
-  }
-
-  const params = readDefaultRouteParameters(code);
-  if (params) {
-    for (const [name, label] of ROUTE_PROP_LABELS) {
-      if (new RegExp(`\\b${name}\\b`).test(params)) {
-        blockers.add(`the route reads ${label}`);
+  if (REQUEST_API_CANDIDATE_PATTERN.test(code) && /\bimport\b/.test(source)) {
+    const importClauses = readStaticImportClauses(stripComments(source));
+    for (const binding of readRequestApiImportBindings(importClauses)) {
+      if (new RegExp(`\\b${escapeRegExp(binding.local)}\\s*(?:\\?\\.\\s*)?\\(`).test(code)) {
+        blockers.add(`the route reads ${binding.label}`);
       }
     }
 
-    const propsName = params.match(/^\s*([A-Za-z_$][\w$]*)\s*(?::|,|$)/)?.[1];
-    if (propsName) {
-      for (const [name, label] of ROUTE_PROP_LABELS) {
-        if (new RegExp(`\\b${escapeRegExp(propsName)}\\s*\\.\\s*${name}\\b`).test(code)) {
-          blockers.add(`the route reads ${label}`);
-        }
+    for (const namespace of readNamespaceImportBindings(importClauses)) {
+      for (const [name, label] of REQUEST_API_LABELS) {
         if (
-          new RegExp(`\\{[^}]*\\b${name}\\b[^}]*\\}\\s*=\\s*${escapeRegExp(propsName)}\\b`).test(
-            code,
-          )
+          new RegExp(
+            `\\b${escapeRegExp(namespace)}\\s*(?:\\?\\.\\s*|\\.\\s*)${name}\\s*(?:\\?\\.\\s*)?\\(`,
+          ).test(code)
         ) {
           blockers.add(`the route reads ${label}`);
+        }
+      }
+    }
+  }
+
+  if (ROUTE_PROP_CANDIDATE_PATTERN.test(code)) {
+    const params = readDefaultRouteParameters(code);
+    if (params) {
+      for (const [name, label] of ROUTE_PROP_LABELS) {
+        if (new RegExp(`\\b${name}\\b`).test(params)) {
+          blockers.add(`the route reads ${label}`);
+        }
+      }
+
+      const propsName = params.match(/^\s*([A-Za-z_$][\w$]*)\s*(?::|,|$)/)?.[1];
+      if (propsName) {
+        for (const [name, label] of ROUTE_PROP_LABELS) {
+          if (new RegExp(`\\b${escapeRegExp(propsName)}\\s*\\.\\s*${name}\\b`).test(code)) {
+            blockers.add(`the route reads ${label}`);
+          }
+          if (
+            new RegExp(`\\{[^}]*\\b${name}\\b[^}]*\\}\\s*=\\s*${escapeRegExp(propsName)}\\b`).test(
+              code,
+            )
+          ) {
+            blockers.add(`the route reads ${label}`);
+          }
         }
       }
     }
@@ -256,9 +275,11 @@ export function findRequestBoundSourceBlockers(source: string): string[] {
   return [...blockers];
 }
 
-function readRequestApiImportBindings(source: string): Array<{ local: string; label: string }> {
+function readRequestApiImportBindings(
+  importClauses: readonly string[],
+): Array<{ local: string; label: string }> {
   const bindings: Array<{ local: string; label: string }> = [];
-  for (const clause of readStaticImportClauses(source)) {
+  for (const clause of importClauses) {
     const namedGroup = clause.match(/\{([\s\S]*?)\}/)?.[1];
     for (const rawSpecifier of (namedGroup ?? "").split(",")) {
       const specifier = rawSpecifier.trim().replace(/^type\s+/, "");
@@ -278,8 +299,8 @@ function readRequestApiImportBindings(source: string): Array<{ local: string; la
   return bindings;
 }
 
-function readNamespaceImportBindings(source: string): string[] {
-  return readStaticImportClauses(source)
+function readNamespaceImportBindings(importClauses: readonly string[]): string[] {
+  return importClauses
     .map((clause) => clause.match(/\*\s*as\s*([A-Za-z_$][\w$]*)/)?.[1])
     .filter((binding): binding is string => Boolean(binding));
 }
@@ -678,15 +699,21 @@ export async function collectSSGPages(
         continue;
       }
       const configuredRendering = resolveConfiguredRouteRenderingConfig(mod, source);
-      const rendering = resolveRouteRenderingConfig(mod, source);
-
-      if (configuredRendering.ssg && !rendering.ssg && source) {
+      let rendering = configuredRendering;
+      if (configuredRendering.ssg && source) {
         const blockers = findRequestBoundSourceBlockers(source);
-        console.warn(
-          `[Farm.js] Static rendering disabled for "${route.path}" because ${blockers.join(
-            " and ",
-          )}. Farm will render this route on each request instead.`,
-        );
+        if (blockers.length > 0) {
+          rendering = {
+            ...configuredRendering,
+            ssg: false,
+            revalidate: undefined,
+          };
+          console.warn(
+            `[Farm.js] Static rendering disabled for "${route.path}" because ${blockers.join(
+              " and ",
+            )}. Farm will render this route on each request instead.`,
+          );
+        }
       }
 
       // Check if page is marked for SSG
