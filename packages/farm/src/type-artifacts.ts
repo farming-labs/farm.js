@@ -152,20 +152,7 @@ export async function generateFarmTypeArtifacts(
       ...(options.layers ?? [])
         .map((layer) => layer.configFile)
         .filter((file): file is string => Boolean(file)),
-      options.configPath
-        ? resolve(root, options.configPath)
-        : [
-            "farm.config.ts",
-            "farm.config.mts",
-            "farm.config.js",
-            "farm.config.mjs",
-            "farm.config.cts",
-            "farm.config.cjs",
-            "config.ts",
-            "config.js",
-          ]
-            .map((name) => join(root, name))
-            .find((file) => existsSync(file)),
+      options.configPath ? resolve(root, options.configPath) : findFarmConfigFile(root),
     ].filter((file): file is string => Boolean(file));
     if (pluginRoutes.length && !configFiles.length) {
       throw new Error(
