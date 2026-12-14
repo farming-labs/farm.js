@@ -2234,6 +2234,108 @@ export default { basePath: "/workspace", plugins: [${plugin}] };`,
     }
   }, 120_000);
 
+  it("loads the docs adapter UI on the first docs page, not when the server starts", async () => {
+    const root = await createProductionFixture();
+    const adapterDir = path.join(root, "node_modules", "fake-docs-adapter");
+    await fs.mkdir(adapterDir, { recursive: true });
+    await fs.writeFile(
+      path.join(adapterDir, "package.json"),
+      JSON.stringify({
+        name: "fake-docs-adapter",
+        type: "module",
+        exports: { "./server": "./server.js", "./react": "./react.js" },
+      }),
+    );
+    // The UI module counts its evaluations, so the server can say whether boot loaded it.
+    await fs.writeFile(
+      path.join(adapterDir, "react.js"),
+      `globalThis.__fakeDocsUIEvaluations = (globalThis.__fakeDocsUIEvaluations ?? 0) + 1;
+export const uiMarker = "fake-docs-ui";
+export function hydrateFarmDocs() {}`,
+    );
+    await fs.writeFile(
+      path.join(adapterDir, "server.js"),
+      `export function createFarmDocsRuntimeHandler(_config, options) {
+  options.registerMCPServer?.({
+    name: "dev.farmjs/docs",
+    version: "0.2.121",
+    title: "Fixture Docs",
+    path: "/api/docs/mcp",
+  });
+  return async (request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/api/docs/ui-evaluations") {
+      return Response.json({ evaluations: globalThis.__fakeDocsUIEvaluations ?? 0 });
+    }
+    if (pathname !== "/docs") return null;
+    const ui = await options.loadUIModule();
+    const react = await options.loadReactModule();
+    return new Response(
+      "<!doctype html><html><body><main>" + ui.uiMarker + " " + (ui === react) + "</main></body></html>",
+      { headers: { "Content-Type": "text/html; charset=utf-8" } },
+    );
+  };
+}`,
+    );
+    await fs.mkdir(path.join(root, "docs"), { recursive: true });
+    await fs.writeFile(path.join(root, "docs", "index.md"), "# Docs\n");
+
+    try {
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          images: { provider: "none" },
+          telemetry: false,
+          agent: { llmsTxt: { full: false } },
+          docs: {
+            enabled: true,
+            entry: "/docs",
+            contentDir: "docs",
+            adapter: {
+              id: "fake",
+              protocol: 1,
+              server: "fake-docs-adapter/server",
+              react: "fake-docs-adapter/react",
+            },
+          },
+          generateBuildId: () => "production-docs-lazy-ui-test",
+        },
+        "production",
+      );
+
+      await build(config, { root, preset: "node-server" });
+
+      await runProductionRequest(
+        path.join(root, ".farm", ".output", "server"),
+        async (response) => {
+          // The docs MCP server is listed before any docs page loads the UI.
+          expect(response.status).toBe(200);
+          const { entries } = await response.json();
+          expect(entries).toEqual([
+            expect.objectContaining({ identifier: "urn:air:127.0.0.1:mcp:docs" }),
+          ]);
+          const origin = new URL(response.url).origin;
+          const evaluations = async () =>
+            (await (await fetch(`${origin}/api/docs/ui-evaluations`)).json()).evaluations;
+
+          expect((await fetch(`${origin}/`)).status).toBe(200);
+          expect(await evaluations()).toBe(0);
+
+          for (let request = 0; request < 2; request++) {
+            const page = await fetch(`${origin}/docs`);
+            expect(page.status).toBe(200);
+            expect(await page.text()).toContain("fake-docs-ui true");
+            expect(await evaluations()).toBe(1);
+          }
+        },
+        "/.well-known/ai-catalog.json",
+      );
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("prerenders the pages a docs adapter lists and leaves its other surfaces dynamic", async () => {
     const root = await createProductionFixture();
     const adapterDir = path.join(root, "node_modules", "fake-docs-adapter");
