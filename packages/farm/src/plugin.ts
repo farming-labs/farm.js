@@ -659,11 +659,18 @@ export interface FarmPlugin<
     config: FarmConfig,
     context: FarmPluginContextFor<TIntegrationInstance, TIntegrationBound>,
   ) => void | Promise<void>;
-  /** @deprecated Use `build.before` instead. */
+  /**
+   * @deprecated Only `farm dev` calls `buildStart`, once when the dev server starts, while
+   * `build.before` runs only in `farm build`. Use `setup` for startup work both commands need,
+   * or `dev.server` for dev-only work.
+   */
   buildStart?: (
     context: FarmPluginContextFor<TIntegrationInstance, TIntegrationBound>,
   ) => void | Promise<void>;
-  /** @deprecated Use `build.after` instead. */
+  /**
+   * @deprecated Use `build.after` instead. Only `farm build` calls `buildEnd`, after the bundle
+   * is written.
+   */
   buildEnd?: (
     context: FarmPluginContextFor<TIntegrationInstance, TIntegrationBound>,
   ) => void | Promise<void>;

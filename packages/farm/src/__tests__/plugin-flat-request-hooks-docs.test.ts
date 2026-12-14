@@ -56,6 +56,29 @@ describe("flat request hook docs", () => {
     }
   });
 
+  // buildStart runs only in the dev server's setup (create-server.ts), while build.before maps to
+  // beforeBundle, which only farm build runs, so the table's buildStart -> build.before row moves
+  // a hook between commands.
+  it("notes that buildStart and build.before never run in the same command", () => {
+    for (const path of MIGRATION_TABLES) {
+      expect(read(path).replace(/\s+/g, " "), path).toContain(
+        "`buildStart` runs only when `farm dev` starts and `build.before` runs only in `farm build`, so moving one to the other changes which command runs it. Move startup work that both commands need to `setup`, or to `dev.server` when only `farm dev` needs it.",
+      );
+    }
+  });
+
+  it("says which command calls the deprecated buildStart and buildEnd hooks", () => {
+    const plugin = read("packages/farm/src/plugin.ts");
+    for (const [hook, note] of [
+      ["buildStart", "Only `farm dev` calls `buildStart`"],
+      ["buildEnd", "Only `farm build` calls `buildEnd`"],
+    ] as const) {
+      const doc = plugin.match(new RegExp(`/\\*\\*((?:(?!\\*/)[\\s\\S])*)\\*/\\s*${hook}\\?:`));
+      expect(doc?.[1], hook).toMatch(/@deprecated/);
+      expect(doc?.[1].replace(/\s*\*\s*/g, " "), hook).toContain(note);
+    }
+  });
+
   it("marks each flat request hook property as dev-only in its JSDoc", () => {
     const plugin = read("packages/farm/src/plugin.ts");
     for (const hook of FLAT_REQUEST_HOOKS) {
