@@ -39,6 +39,36 @@ describe("config route matchers", () => {
     );
   });
 
+  it("match bracket sources and fill bracket destinations as production does", () => {
+    const redirect = createConfigRedirectMatcher([
+      { source: "/redirect-param/[value]", destination: "/target/[value]" },
+      { source: "/docs/[...path]", destination: "/guides/[...path]" },
+      { source: "/g/[[...path]]", destination: "/groups/[[...path]]" },
+      { source: "/k/[id]", destination: "/keep/[other]" },
+    ]);
+    // The Location production-ssg.test.ts expects from the built server.
+    expect(
+      redirect(new URL("https://farm.test/redirect-param/question%3Fhash%23slash%2Fvalue")),
+    ).toEqual({ destination: "/target/question%3Fhash%23slash%2Fvalue", statusCode: 307 });
+    expect(redirect(new URL("https://farm.test/docs/a/b c"))?.destination).toBe("/guides/a/b%20c");
+    expect(redirect(new URL("https://farm.test/docs"))).toBeNull();
+    expect(redirect(new URL("https://farm.test/g"))?.destination).toBe("/groups/");
+    expect(redirect(new URL("https://farm.test/k/1"))?.destination).toBe("/keep/[other]");
+
+    const rewrite = createConfigRewriteMatcher([
+      { source: "/alias/[...parts]", destination: "/posts/[...parts]" },
+    ]);
+    expect(rewrite(new URL("https://farm.test/alias/a/b?q=1"))?.href).toBe(
+      "https://farm.test/posts/a/b?q=1",
+    );
+
+    const headers = createConfigHeadersMatcher([
+      { source: "/blog/[slug]", headers: [{ key: "x-blog", value: "on" }] },
+    ]);
+    expect(headers(new URL("https://farm.test/blog/hello"))).toHaveLength(1);
+    expect(headers(new URL("https://farm.test/blog/a/b"))).toHaveLength(0);
+  });
+
   it("rewrite to a destination URL in the request's locale", () => {
     const i18n = resolveFarmI18nConfig(
       { locales: ["en", "fr"], defaultLocale: "en" },

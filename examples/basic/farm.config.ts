@@ -197,6 +197,11 @@ export default defineConfig({
         destination: '/posts/:slug*',
         permanent: false,
       },
+      {
+        source: '/legacy/[slug]',
+        destination: '/posts/[slug]',
+        permanent: false,
+      },
     ];
   },
 

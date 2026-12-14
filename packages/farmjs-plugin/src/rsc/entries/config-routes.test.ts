@@ -24,6 +24,7 @@ const configRoutes: NonNullable<EntryContext["configRoutes"]> = {
   redirects: [
     { source: "/old", destination: "/about", permanent: true },
     { source: "/away", destination: "https://example.com/elsewhere" },
+    { source: "/legacy/[slug]", destination: "/posts/[slug]" },
   ],
   rewrites: [
     { source: "/alias", destination: "/about" },
@@ -126,6 +127,16 @@ describe("RSC config redirects, rewrites and headers", () => {
     )) as Response;
     expect(external.status).toBe(307);
     expect(external.headers.get("location")).toBe("https://example.com/elsewhere");
+  });
+
+  it("redirect a bracket source to its bracket destination", async () => {
+    const { resolveFarmConfigRoute } = configRouteRuntime();
+    const response = (await resolveFarmConfigRoute(
+      new Request("https://farm.test/console/legacy/hello%2Fworld"),
+      false,
+    )) as Response;
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("/console/posts/hello%2Fworld");
   });
 
   it("rewrite only a URL no route answers, keeping a payload request one", async () => {

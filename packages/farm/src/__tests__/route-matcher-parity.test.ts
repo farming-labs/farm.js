@@ -63,6 +63,27 @@ const cases: Array<{ pattern: string; path: string; expected: boolean; why: stri
   { pattern: "/blog/:slug", path: "/blog/a/b", expected: false, why: "param is one segment" },
   { pattern: "/files/:path*", path: "/files/a/b/c", expected: true, why: "terminal catch-all" },
   { pattern: "/files/:path*", path: "/files", expected: true, why: "terminal catch-all is empty" },
+
+  // Bracket and `*name` segments: the production matcher has always read them,
+  // and the dev/RSC compiler used to escape them as literal characters.
+  { pattern: "/old/[slug]", path: "/old/a", expected: true, why: "bracket param" },
+  {
+    pattern: "/old/[slug]",
+    path: "/old/a/b",
+    expected: false,
+    why: "bracket param is one segment",
+  },
+  { pattern: "/d/[...p]", path: "/d/a/b", expected: true, why: "required catch-all" },
+  { pattern: "/d/[...p]", path: "/d", expected: false, why: "required catch-all is not empty" },
+  { pattern: "/d/[[...p]]", path: "/d/a/b", expected: true, why: "optional catch-all" },
+  { pattern: "/d/[[...p]]", path: "/d", expected: true, why: "optional catch-all is empty" },
+  { pattern: "/x/[...p]/end", path: "/x/a/b/end", expected: true, why: "inner catch-all" },
+  { pattern: "/x/[...p]/end", path: "/x/end", expected: false, why: "inner catch-all is required" },
+  { pattern: "/x/[[...p]]/end", path: "/x/end", expected: true, why: "inner optional catch-all" },
+  { pattern: "/a/*tail", path: "/a/b/c", expected: true, why: "named star catch-all" },
+  { pattern: "/a/*tail", path: "/a", expected: false, why: "named star catch-all is required" },
+  { pattern: "/a/x[id]", path: "/a/x1", expected: false, why: "partial segment stays literal" },
+  { pattern: "/a/x[id]", path: "/a/x[id]", expected: true, why: "partial segment literal" },
 ];
 
 describe("config route matcher dev/prod parity", () => {
@@ -90,6 +111,12 @@ describe("config route matcher dev/prod parity", () => {
     // literal "%2541BC" segment into "ABC" and can resolve the wrong record.
     { pattern: "/docs/:slug", path: "/docs/%2541BC", name: "slug", expected: "%41BC" },
     { pattern: "/docs/:slug", path: "/docs/a%252Fb", name: "slug", expected: "a%2Fb" },
+    { pattern: "/old/[slug]", path: "/old/hello%20world", name: "slug", expected: "hello world" },
+    { pattern: "/d/[...p]", path: "/d/a/b", name: "p", expected: "a/b" },
+    { pattern: "/d/[[...p]]", path: "/d/a/b", name: "p", expected: "a/b" },
+    { pattern: "/d/[[...p]]", path: "/d", name: "p", expected: "" },
+    { pattern: "/x/[...p]/end", path: "/x/a/b/end", name: "p", expected: "a/b" },
+    { pattern: "/a/*tail", path: "/a/b/c", name: "tail", expected: "b/c" },
   ];
 
   for (const { pattern, path, name, expected } of captureCases) {
