@@ -6,6 +6,7 @@ import {
   createConfigRedirectMatcher,
   createConfigRewriteMatcher,
 } from "../plugins/config-routes";
+import { compileConfigRoutePattern } from "../plugins/route-pattern";
 
 /**
  * The config route matchers servers that answer with Web Responses use (the RSC pipeline): the
@@ -67,6 +68,16 @@ describe("config route matchers", () => {
     ]);
     expect(headers(new URL("https://farm.test/blog/hello"))).toHaveLength(1);
     expect(headers(new URL("https://farm.test/blog/a/b"))).toHaveLength(0);
+  });
+
+  it("keep `**` a zero-or-more glob next to star catch-all sources", () => {
+    const glob = compileConfigRoutePattern("/api/cors/closed/**");
+    expect(glob.regex.test("/api/cors/closed")).toBe(true);
+    expect(glob.regex.test("/api/cors/closed/a/b")).toBe(true);
+
+    const required = compileConfigRoutePattern("/files/*path");
+    expect(required.regex.test("/files")).toBe(false);
+    expect(required.regex.test("/files/a/b")).toBe(true);
   });
 
   it("rewrite to a destination URL in the request's locale", () => {

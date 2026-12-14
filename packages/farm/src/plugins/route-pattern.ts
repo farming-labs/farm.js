@@ -125,7 +125,8 @@ function matchWholeSegmentParameter(
   if (catchAll) return { name: catchAll[1], catchAll: true, required: true };
   const dynamic = segment.match(/^\[(.+)\]$/);
   if (dynamic) return { name: dynamic[1], catchAll: false, required: true };
-  const starCatchAll = segment.match(/^\*([^?]+)(\?)?$/);
+  // A name never starts with `*`, so the `**` glob keeps its zero-or-more meaning.
+  const starCatchAll = segment.match(/^\*([^*?][^?]*)(\?)?$/);
   if (starCatchAll) return { name: starCatchAll[1], catchAll: true, required: !starCatchAll[2] };
   return undefined;
 }
