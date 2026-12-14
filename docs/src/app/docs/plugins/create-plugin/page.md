@@ -680,7 +680,8 @@ Request-driven serverless and edge hosts may initialize lazily and may not expos
 
 ## Legacy compatibility
 
-Flat hooks continue to work for existing plugins, with the request-hook exception below:
+Flat hooks continue to work for existing plugins, with the request-hook and `transformPage`
+exceptions below:
 
 | Legacy hook                                                       | Structured hook                   |
 | ----------------------------------------------------------------- | --------------------------------- |
@@ -694,7 +695,7 @@ Flat hooks continue to work for existing plugins, with the request-hook exceptio
 | `beforeRouteMatch` / `afterRouteMatch`                            | `router.before` / `router.after`  |
 | `beforeRender`                                                    | `render.before`                   |
 | `afterRender` / `transformHTML`                                   | `render.html`                     |
-| `transformPage`                                                   | `render.before` or `render.html`  |
+| `transformPage` (never runs)                                      | `render.before` or `render.html`  |
 | `buildStart` / `beforeBundle`                                     | `build.before`                    |
 | `buildEnd` / `afterBundle`                                        | `build.after`                     |
 | `beforeNitroBuild`                                                | `build.configure`                 |
@@ -709,6 +710,10 @@ to `setup`, or to `dev.server` when only `farm dev` needs it. `farm build` skips
 the production server never calls them, so move them before you deploy. `runtime.before` and
 `runtime.after` run in development and production, for pages and every other response as well as
 API handlers.
+
+`transformPage` never runs: Farm.js does not call it when rendering pages, and a plugin that declares
+it logs a warning. Move the work to `render.before`, which receives request metadata before a page
+renders, or `render.html`, which transforms the rendered HTML. Neither replaces the page component.
 
 Do not define both the legacy and structured form of the same phase in one plugin. Farm.js intentionally executes both for compatibility.
 

@@ -362,8 +362,8 @@ These flat hooks are still supported and have no structured replacement:
 
 ## Deprecated hooks
 
-Older flat hooks still run, but use the structured form in new code. Don't define both forms of
-the same phase in one plugin: Farm runs both.
+Older flat hooks still run, except `transformPage` (see below), but use the structured form in new
+code. Don't define both forms of the same phase in one plugin: Farm runs both.
 
 | Deprecated                                                      | Use instead                      |
 | --------------------------------------------------------------- | -------------------------------- |
@@ -379,7 +379,7 @@ the same phase in one plugin: Farm runs both.
 | `afterRouteMatch`                                               | `router.after`                   |
 | `beforeRender`                                                  | `render.before`                  |
 | `afterRender`, `transformHTML`                                  | `render.html`                    |
-| `transformPage`                                                 | `render.before` or `render.html` |
+| `transformPage` (never runs)                                    | `render.before` or `render.html` |
 | `buildStart`, `beforeBundle`                                    | `build.before`                   |
 | `buildEnd`, `afterBundle`                                       | `build.after`                    |
 | `beforeNitroBuild`                                              | `build.configure`                |
@@ -396,6 +396,10 @@ to `setup`, or to `dev.server` when only `farm dev` needs it. `farm build` skips
 the production server never calls them, so move them before you deploy. `runtime.before` and
 `runtime.after` run in development and production, for pages and every other response as well as
 API handlers.
+
+`transformPage` never runs: Farm.js does not call it when rendering pages, and a plugin that declares
+it logs a warning. Move the work to `render.before`, which receives request metadata before a page
+renders, or `render.html`, which transforms the rendered HTML. Neither replaces the page component.
 
 ## Testing a plugin
 

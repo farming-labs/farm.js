@@ -793,7 +793,11 @@ export interface FarmPlugin<
     html: string,
     context: FarmPluginContextFor<TIntegrationInstance, TIntegrationBound>,
   ) => string | Promise<string>;
-  /** @deprecated Use `render.before` or `render.html` instead. */
+  /**
+   * @deprecated Farm.js never calls this hook, and a plugin in the top-level `plugins` config that
+   * declares it logs a warning. Use `render.before` to read request metadata before a page renders,
+   * or `render.html` to transform the rendered HTML. Neither replaces the page component.
+   */
   transformPage?: (
     component: any,
     context: FarmPluginContextFor<TIntegrationInstance, TIntegrationBound>,
