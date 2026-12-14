@@ -520,7 +520,8 @@ test("farm build --mobile builds the mobile client apart from the web output and
  * dates in its public asset table differ from build to build, so those files count by name.
  * The asset table lives in `server/farm-server.mjs` or its lazy Nitro chunk `server/_chunks/app.mjs`,
  * beside the compile-cache launcher; `server/index.mjs` is that launcher and is hashed, so a build
- * stays reproducible.
+ * stays reproducible. V8 writes different bytes for the same code from run to run, so the code
+ * cache the build writes in `server/.compile-cache` counts by name too: the same modules, cached.
  * The text of the app's own code is kept to show where two builds differ.
  */
 async function snapshot(dir) {
@@ -532,6 +533,10 @@ async function snapshot(dir) {
     const name = path.relative(dir, file).split(path.sep).join("/");
     if (["nitro.json", "server/farm-server.mjs", "server/_chunks/app.mjs"].includes(name)) {
       files[name] = "dated";
+      continue;
+    }
+    if (name.startsWith("server/.compile-cache/")) {
+      files[name] = "V8 code cache";
       continue;
     }
     const bytes = await readFile(file);

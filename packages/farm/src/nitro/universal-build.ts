@@ -298,6 +298,7 @@ import {
   createFarmCompileCacheLauncher,
   createFarmNodeServerEntry,
   FARM_COMPILE_CACHE_DIR,
+  FARM_COMPILE_CACHE_WARM_SOURCE,
   FARM_DESKTOP_ENV_MODULE_FILE,
   FARM_DESKTOP_ENV_MODULE_SOURCE,
   FARM_NODE_ENV_MODULE_FILE,
@@ -17887,9 +17888,11 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
   // exports `start()` rather than listening on import, and a serverless or edge
   // runtime gets a fresh filesystem per cold start, so a cache written at runtime
   // would never be read back.
-  if (preset === "node-server" && !desktopServerEntry) {
-    await installFarmCompileCacheLauncher(path.join(outputDir, "server"), fs);
-  }
+  const compileCacheServerDir = path.join(outputDir, "server");
+  const prewarmCompileCache =
+    preset === "node-server" &&
+    !desktopServerEntry &&
+    (await installFarmCompileCacheLauncher(compileCacheServerDir, fs));
 
   if (preset.startsWith("cloudflare")) {
     await populateCloudflareProcessEnv(nitroInstance.options.output.serverDir, fs);
@@ -17903,6 +17906,18 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       outputDir,
       serverDir: path.resolve(nitroInstance.options.output.serverDir),
     });
+  }
+
+  // After the plugins, which may still change the server's code.
+  if (prewarmCompileCache) {
+    const warmed = await prewarmFarmCompileCache(compileCacheServerDir, fs);
+    if (warmed.status === "compiled") {
+      logger.info(`⚡ Compiled ${warmed.modules} server modules into V8's code cache`);
+    } else if (warmed.status === "failed") {
+      logger.warn(
+        `⚠️  Could not write V8's code cache for the server, so it compiles on its first start instead: ${warmed.reason}`,
+      );
+    }
   }
 
   let staticNotFoundRoutes: FarmVercelRoute[] | undefined;
@@ -18120,6 +18135,59 @@ export async function installFarmCompileCacheLauncher(
   // the output as the build wrote it: the build cache reuses the build only while it is.
   await fs.mkdir(cacheDir);
   return true;
+}
+
+export type FarmCompileCacheWarmResult =
+  | { status: "compiled"; modules: number; skipped: string[]; portable: boolean }
+  /** `NODE_DISABLE_COMPILE_CACHE` is set, or the build does not run on Node. */
+  | { status: "off"; reason: string }
+  | { status: "failed"; reason: string };
+
+/**
+ * Fill the launcher's code cache at build time, so the server's first start reads it too: for a
+ * container started from an image, every start is a first start.
+ *
+ * A separate Node process does it, because a process enables one compile cache and loads each
+ * module once. Nothing depends on the result. When it fails, the folder is left empty and the
+ * server writes the cache when it first starts, as it did before.
+ */
+export async function prewarmFarmCompileCache(
+  serverDir: string,
+  fs: typeof import("fs/promises"),
+): Promise<FarmCompileCacheWarmResult> {
+  if (process.versions.bun || process.versions.deno) {
+    return { status: "off", reason: "The build does not run on Node." };
+  }
+  const env = { ...process.env };
+  // The launcher ignores the output's folder when NODE_COMPILE_CACHE is set, but the deployment
+  // decides that, not the machine that builds it.
+  delete env.NODE_COMPILE_CACHE;
+  // Preloads belong to the app's runtime, and none of its code runs here.
+  delete env.NODE_OPTIONS;
+  const { execFile } = await import("node:child_process");
+  let result: FarmCompileCacheWarmResult;
+  try {
+    const stdout = await new Promise<string>((resolve, reject) => {
+      execFile(
+        process.execPath,
+        ["--input-type=module", "--eval", FARM_COMPILE_CACHE_WARM_SOURCE, serverDir],
+        { env, maxBuffer: 16 * 1024 * 1024 },
+        (error, stdout, stderr) =>
+          error ? reject(new Error(stderr.trim() || error.message)) : resolve(stdout),
+      );
+    });
+    result = JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
+  } catch (error) {
+    result = { status: "failed", reason: error instanceof Error ? error.message : String(error) };
+  }
+  if (result.status === "failed") {
+    // Node checks every entry before it uses one, but a run that failed part way leaves bytes
+    // the output has no use for.
+    const cacheDir = path.join(serverDir, FARM_COMPILE_CACHE_DIR);
+    await fs.rm(cacheDir, { recursive: true, force: true });
+    await fs.mkdir(cacheDir);
+  }
+  return result;
 }
 
 /**

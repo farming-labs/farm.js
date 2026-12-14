@@ -55,7 +55,8 @@ pnpm add -D @farm.js/desktop electrobun
 
 A web build checks a static block's shape and otherwise ignores it: Farm.js removes `desktop` from
 the config module a server bundle imports, so the output is byte-identical to the same app without
-the key. `--desktop` fails with an actionable message when the key or the shell package is missing.
+the key, apart from V8's code cache in `.output/server/.compile-cache`, whose bytes differ from build
+to build. `--desktop` fails with an actionable message when the key or the shell package is missing.
 
 ### Function-valued blocks
 
