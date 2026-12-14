@@ -80,8 +80,11 @@ export function authjs(input: { instance: AuthJsInstance }) {
 
 `normalizeWebhookConfig({ webhooks, defaultName, defaultPath, defaultSecret })` accepts one
 webhook definition or a map of named ones and returns a list with `name`, `path`, and `secret`
-filled in. It throws when a named webhook has no explicit `path` or two webhooks share a path.
-`@farm.js/stripe` and `@farm.js/email` use it for their `webhooks` option.
+filled in. It throws when a named webhook has no explicit `path`, a path is empty, or two webhooks
+share a path. Paths are compared the way the integration router matches them, with empty segments
+ignored, so `/billing/webhook`, `/billing/webhook/`, and `/billing//webhook` count as the same path.
+`@farm.js/stripe`, `@farm.js/polar`, `@farm.js/autumn`, and `@farm.js/email` use it for their
+`webhooks` option.
 
 ## Safe defaults
 

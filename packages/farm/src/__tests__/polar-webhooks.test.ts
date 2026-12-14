@@ -229,4 +229,22 @@ describe("polar webhooks", () => {
     expect(response.status).toBe(403);
     expect(JSON.parse(await response.text()).error).toMatch(/signature/i);
   });
+
+  it("refuses named webhooks whose paths differ only by slashes", () => {
+    // The router ignores empty path segments, so the second route could never be reached.
+    expect(() =>
+      polar({
+        accessToken: "polar_test_token",
+        webhooks: {
+          billing: { path: "/billing/webhook", secret: "whsec_billing" },
+          connect: { path: "/billing/webhook/", secret: "whsec_connect" },
+        },
+        billing: {
+          resolveOwner() {
+            return null;
+          },
+        },
+      }),
+    ).toThrow(/webhooks "billing" and "connect" use the same route/);
+  });
 });
