@@ -111,6 +111,26 @@ function escapeRegexCharacter(character: string): string {
   return /[\\^$.*+?()[\]{}|]/.test(character) ? `\\${character}` : character;
 }
 
+/**
+ * The whole-segment parameter forms the production matcher
+ * (`matchRuntimePathSegments`) recognises besides `:name`, with its exact
+ * name rules: `[[...name]]`, `[...name]`, `[name]`, `*name` and `*name?`.
+ */
+function matchWholeSegmentParameter(
+  segment: string,
+): { name: string; catchAll: boolean; required: boolean } | undefined {
+  const optionalCatchAll = segment.match(/^\[\[\.\.\.(.+)\]\]$/);
+  if (optionalCatchAll) return { name: optionalCatchAll[1], catchAll: true, required: false };
+  const catchAll = segment.match(/^\[\.\.\.(.+)\]$/);
+  if (catchAll) return { name: catchAll[1], catchAll: true, required: true };
+  const dynamic = segment.match(/^\[(.+)\]$/);
+  if (dynamic) return { name: dynamic[1], catchAll: false, required: true };
+  // A name never starts with `*`, so the `**` glob keeps its zero-or-more meaning.
+  const starCatchAll = segment.match(/^\*([^*?][^?]*)(\?)?$/);
+  if (starCatchAll) return { name: starCatchAll[1], catchAll: true, required: !starCatchAll[2] };
+  return undefined;
+}
+
 export function compileConfigRoutePattern(source: string): CompiledConfigRoutePattern {
   validateConfigRouteSource(source);
   const tokens: ConfigRoutePatternToken[] = [];
@@ -119,6 +139,24 @@ export function compileConfigRoutePattern(source: string): CompiledConfigRoutePa
 
   for (let index = 0; index < source.length; ) {
     const rest = source.slice(index);
+    const segment = source[index - 1] === "/" ? rest.split("/", 1)[0] : undefined;
+    const bracket = segment ? matchWholeSegmentParameter(segment) : undefined;
+    if (segment && bracket) {
+      tokens.push({ kind: "param", name: bracket.name, captureIndex, catchAll: bracket.catchAll });
+      if (!bracket.catchAll) {
+        pattern += "([^/]+)";
+      } else if (bracket.required) {
+        // At least one segment, as production's `minConsume = 1`; the slash folds in
+        // the same way `appendCatchAll` folds it, so the capture count is unchanged.
+        pattern = `${pattern.slice(0, -1)}(?:/(.+))`;
+      } else {
+        pattern = appendCatchAll(pattern);
+      }
+      captureIndex += 1;
+      index += segment.length;
+      continue;
+    }
+
     const parameter = rest.match(/^:([A-Za-z0-9_]+)(\*)?/);
     if (parameter) {
       tokens.push({
@@ -174,6 +212,15 @@ export function interpolateConfigRouteDestination(
   let wildcardIndex = 0;
   for (let index = 0; index < destination.length; ) {
     const rest = destination.slice(index);
+    // The bracket references production's `interpolateRedirectDestination` reads.
+    const bracket = rest.match(/^(?:\[\[\.\.\.(\w+)\]\]|\[\.\.\.(\w+)\]|\[(\w+)\])/);
+    if (bracket) {
+      const value = namedCaptures.get(bracket[1] ?? bracket[2] ?? bracket[3]);
+      result += value === undefined ? bracket[0] : value;
+      index += bracket[0].length;
+      continue;
+    }
+
     const parameter = rest.match(/^:([A-Za-z0-9_]+)(\*)?/);
     if (parameter) {
       const value = namedCaptures.get(parameter[1]);
