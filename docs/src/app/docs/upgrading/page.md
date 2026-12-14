@@ -141,6 +141,11 @@ release, so replace them while you upgrade.
 | `afterApiHandler`, `afterResponse`                              | `runtime.after`                  |
 | `requestContext` on the plugin context                          | `ctx.req`                        |
 
+`buildStart` runs only when `farm dev` starts and `build.before` runs only in `farm build`, so
+moving one to the other changes which command runs it. Move startup work that both commands need
+to `setup`, or to `dev.server` when only `farm dev` needs it. `farm build` skips `setup` and
+`build.before` when it reuses a cached build.
+
 `beforeRequest`, `afterResponse`, `beforeApiHandler`, and `afterApiHandler` run only in `farm dev`;
 the production server never calls them, so move them before you deploy. `runtime.before` and
 `runtime.after` run in development and production, for pages and every other response as well as
