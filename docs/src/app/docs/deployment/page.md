@@ -353,19 +353,25 @@ For the `node-server` preset, `.output/server/index.mjs` is a small launcher: it
 Node's on-disk code cache and then loads the built server, `farm-server.mjs`, beside it. Keep
 starting the server through `index.mjs` as before.
 
-Node otherwise recompiles the whole server bundle from source on every start. The launcher
-writes V8's bytecode to `.output/server/.compile-cache` on the first start, and later starts
-read it instead. On the `examples/basic` app, boot to a first rendered page drops from 185 ms
-to 139 ms.
+Node otherwise recompiles the whole server bundle from source on every start. `farm build`
+compiles the server into V8's bytecode in `.output/server/.compile-cache`, so every start reads
+it instead, including the first start of a new container. On the `examples/basic` app, a first
+start reaches its first rendered page with 32% fewer CPU instructions, and the cache adds 3.5 MB
+to the output.
 
-The cache makes restarts and redeploys of the same build faster. It is written at runtime, so
-give the server a writable output directory to benefit from it — a container with a read-only
-filesystem, or one replaced on every request, simply starts uncached. Nothing depends on it:
-Node checks each entry against the source and its own version, and a stale, corrupt or missing
-cache compiles as before. A new build starts with the folder empty. When `farm build` reuses an
-unchanged build, the cache stays, because the code it was written for did not change. Set
-`NODE_COMPILE_CACHE` yourself to put the cache elsewhere, such as a writable volume shared by
-restarts.
+Node uses an entry only when the server runs on the same Node.js release and CPU architecture as
+the build, as the same user (Node.js 24.23 and 26.8 drop this condition), and on Node.js 22 from
+the same path. The Docker image above meets all four. Otherwise the server writes its own entries
+on its first start, as it does for code the build could not load ahead of time, and later starts
+read them. A read-only output still reads the build's entries; the server just cannot add to them.
+
+Nothing depends on the cache: Node checks each entry against the source and its own version, and
+a stale, corrupt or missing cache compiles as before. A new build replaces the folder. When
+`farm build` reuses an unchanged build, the cache stays, because the code it was written for did
+not change. V8 writes different bytes for the same code from build to build, so this folder is
+the one part of the output that is not byte-for-byte reproducible. Build with
+`NODE_DISABLE_COMPILE_CACHE=1` to leave it empty. Set `NODE_COMPILE_CACHE` at runtime to put the
+cache elsewhere, such as a writable volume shared by restarts.
 
 ### Hosting platforms
 

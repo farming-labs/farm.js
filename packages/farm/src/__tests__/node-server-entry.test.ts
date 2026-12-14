@@ -1,6 +1,7 @@
 // @vitest-environment node
 
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "fs/promises";
+import { execFile } from "node:child_process";
 import { EventEmitter, on } from "node:events";
 import { tmpdir } from "os";
 import path from "path";
@@ -14,7 +15,7 @@ import {
   FARM_NODE_ENV_MODULE_SOURCE,
   FARM_SERVER_MODULE_FILE,
 } from "../nitro/node-server-entry";
-import { installFarmCompileCacheLauncher } from "../nitro/universal-build";
+import { installFarmCompileCacheLauncher, prewarmFarmCompileCache } from "../nitro/universal-build";
 import { resolveFarmServerConfig } from "../server-http";
 
 describe("Farm production Node entry", () => {
@@ -266,7 +267,10 @@ describe("Farm production compile-cache launcher", () => {
     const source = createFarmCompileCacheLauncher(FARM_SERVER_MODULE_FILE);
     expect(source).toContain("if (!process.env.NODE_COMPILE_CACHE)");
     expect(source).toContain("try {");
-    expect(source).toContain("enableCompileCache?.(");
+    // Portable where Node has it, so the build's entries match wherever the output is copied;
+    // Node 22 throws on the options object and takes the directory alone.
+    expect(source).toContain("enableCompileCache?.({ directory, portable: true });");
+    expect(source).toContain("enableCompileCache?.(directory);");
   });
 
   it("moves Nitro's server aside and keeps index.mjs as the entry hosts invoke", async () => {
@@ -316,4 +320,92 @@ describe("Farm production compile-cache launcher", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe("Farm production compile-cache prewarm", () => {
+  const fs = { mkdir, readFile, rename, rm, writeFile } as typeof import("fs/promises");
+
+  /** A built server whose every module records that it ran, with a lazy chunk and a broken one. */
+  async function makeBuiltServer(): Promise<string> {
+    const dir = await mkdtemp(path.join(tmpdir(), "farm-compile-cache-"));
+    const ran = (name: string) =>
+      `import { writeFileSync } from "node:fs";\n` +
+      `writeFileSync(new URL(${JSON.stringify(`./ran-${name}`)}, import.meta.url), "");\n`;
+    await mkdir(path.join(dir, "chunks"));
+    await writeFile(
+      path.join(dir, "index.mjs"),
+      `import "./chunks/app.mjs";\n${ran("server")}` +
+        `export const lazy = () => import("./chunks/lazy.mjs");\nexport default {};\n`,
+    );
+    await writeFile(path.join(dir, "chunks", "app.mjs"), ran("app").replaceAll("./ran", "../ran"));
+    await writeFile(
+      path.join(dir, "chunks", "lazy.mjs"),
+      ran("lazy").replaceAll("./ran", "../ran"),
+    );
+    // A chunk for an optional provider SDK the app never installed: it never loads at runtime.
+    await writeFile(
+      path.join(dir, "chunks", "optional.mjs"),
+      'import "farm-test-optional-sdk-that-is-not-installed";\nexport {};\n',
+    );
+    expect(await installFarmCompileCacheLauncher(dir, fs)).toBe(true);
+    return dir;
+  }
+
+  it("compiles every module of the built server without running any of it", async () => {
+    const dir = await makeBuiltServer();
+    try {
+      const warmed = await prewarmFarmCompileCache(dir, fs);
+
+      expect(warmed).toMatchObject({
+        status: "compiled",
+        modules: 3,
+        skipped: [path.join("chunks", "optional.mjs")],
+      });
+      expect((await readdir(dir)).filter((name) => name.startsWith("ran-"))).toEqual([]);
+      expect(await readdir(path.join(dir, ".compile-cache"))).not.toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("is read by the server's first start, from wherever a portable cache is copied", async () => {
+    const dir = await makeBuiltServer();
+    const copy = await mkdtemp(path.join(tmpdir(), "farm-compile-cache-copy-"));
+    try {
+      const warmed = await prewarmFarmCompileCache(dir, fs);
+      expect(warmed.status).toBe("compiled");
+      // Node 22 keys entries by absolute path, so there the output has to start where it was built.
+      const serverDir = warmed.status === "compiled" && warmed.portable ? copy : dir;
+      if (serverDir === copy) await cp(dir, copy, { recursive: true });
+
+      const env: NodeJS.ProcessEnv = { ...process.env, NODE_DEBUG_NATIVE: "COMPILE_CACHE" };
+      delete env.NODE_COMPILE_CACHE;
+      delete env.NODE_DISABLE_COMPILE_CACHE;
+      delete env.NODE_OPTIONS;
+      const stderr = await new Promise<string>((resolve, reject) => {
+        execFile(process.execPath, [path.join(serverDir, "index.mjs")], { env }, (error, _, err) =>
+          error ? reject(error) : resolve(err),
+        );
+      });
+
+      expect(stderr).toMatch(/farm-server\.mjs was accepted/);
+      expect(stderr).toMatch(/chunks\/app\.mjs was accepted/);
+      expect(await readdir(serverDir)).toContain("ran-server");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+      await rm(copy, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("leaves the folder empty when NODE_DISABLE_COMPILE_CACHE turns the cache off", async () => {
+    const dir = await makeBuiltServer();
+    vi.stubEnv("NODE_DISABLE_COMPILE_CACHE", "1");
+    try {
+      expect(await prewarmFarmCompileCache(dir, fs)).toMatchObject({ status: "off" });
+      expect(await readdir(path.join(dir, ".compile-cache"))).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
