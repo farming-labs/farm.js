@@ -175,4 +175,5 @@ Provide only one of `json`, `form`, or `body`. A body defaults the method to `PO
 - Use `farm.route` for route contracts and hook flow. Use a React renderer when the assertion concerns component interactions or DOM output.
 - Use `farm.serverFn` for input validation, handler authorization, form conversion, request access, and cancellation.
 - Add an HTTP E2E test for server-action transport security. Direct server-function tests do not exercise Origin/Host checks, Fetch Metadata, action-reference decoding, or payload-size limits.
+- Test plugins with `createPluginTestHarness`, which runs their hooks through the real plugin runtime. See the [plugin testing checklist](/docs/plugins/create-plugin#testing-checklist).
 - Assert both success and expected failures. A typed result such as `{ ok: false, reason: "forbidden" }` should be tested separately from unexpected thrown errors.

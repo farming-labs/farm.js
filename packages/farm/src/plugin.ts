@@ -1301,6 +1301,11 @@ export class PluginManager {
     return [...this.plugins];
   }
 
+  /** @internal The value `plugin.setup` returned, for `createPluginTestHarness`. */
+  getPluginState(plugin: FarmPlugin): unknown {
+    return this.pluginStates.get(plugin);
+  }
+
   getSortedPlugins(): FarmPlugin[] {
     return [...this.getCachedSortedPlugins()];
   }

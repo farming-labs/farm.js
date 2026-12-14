@@ -709,6 +709,37 @@ Do not define both the legacy and structured form of the same phase in one plugi
 
 ## Testing checklist
 
+`createPluginTestHarness` from `@farm.js/core/testing` runs plugins through the same plugin
+runtime the server uses, so hook order, `setup` state, `runtime.context` merging, short circuits,
+and error hooks behave as they do in an app. It needs no test runner or server.
+
+```ts
+import { createPluginTestHarness } from "@farm.js/core/testing";
+import { expect, it } from "vitest";
+import { securityPlugin } from "./index";
+
+it("adds security headers to every response", async () => {
+  const plugin = securityPlugin({ frameAncestors: "'self'" });
+  const harness = createPluginTestHarness({ plugins: [plugin] });
+
+  const response = await harness.fetch("/admin");
+  expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
+  expect(await harness.state(plugin)).toEqual({ frameAncestors: "'self'" });
+
+  // Runs runtime.close, then lifecycle.onShutdown cleanups in reverse order.
+  await harness.close();
+});
+```
+
+`harness.html(html, render?)` runs `render.before`, the legacy `transformHTML`, and `render.html`
+on a page, with `setup` state, and returns the transformed HTML.
+
+`harness.fetch(path, requestOptions?, { handler, kind, route, waitUntil })` takes the same
+request options as `createTestRequest`, or a `Request`. Without a `handler`, requests that no
+endpoint or `runtime.before` answers get an empty `200`. A hook or handler error is rethrown after
+`runtime.error` runs. `harness.state(plugin)` returns what `setup` returned. Pass `dev: true` to
+run with `isDev`, and `config` to set `context.config`.
+
 - Verify `setup` state and `runtime.context` inference with a type test.
 - Test `pre`, normal, and `post` hook order.
 - Test transformed requests, responses, status codes, headers, and bodies.
