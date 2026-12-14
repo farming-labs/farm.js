@@ -1,0 +1,1 @@
+The home page links to each post at `/posts/<slug>`, but following a link leads nowhere. Add the post page. It should show the post's title as the page heading and its body below it. A slug that doesn't match any post must get a real 404 response, not an empty page.

@@ -1,0 +1,1 @@
+We need to trace requests through our logs. Make every response from the app carry a unique `X-Request-Id` header, including the 404 for a path that doesn't exist, and have the server log the pathname of each request it handles.

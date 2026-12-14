@@ -1,0 +1,24 @@
+{
+  "name": "farm-evals",
+  "private": true,
+  "description": "Coding agent evals for Farm.js apps.",
+  "type": "module",
+  "scripts": {
+    "pack:local": "node scripts/pack-packages.mjs",
+    "check": "node scripts/check-fixtures.mjs",
+    "eval": "agent-eval",
+    "eval:dry": "agent-eval --dry",
+    "eval:smoke": "agent-eval --smoke",
+    "playground": "agent-eval playground",
+    "type-check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "@vercel/agent-eval": "3.0.0",
+    "typescript": "^5.3.3",
+    "vitest": "5.0.5"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}
