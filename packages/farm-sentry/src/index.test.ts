@@ -5,7 +5,7 @@ import {
   resetFarmObservability,
   type FarmEvent,
 } from "@farm.js/core/observability";
-import { PluginManager } from "@farm.js/core/plugin";
+import { createPluginTestHarness } from "@farm.js/core/testing";
 import {
   buildSentryInitOptions,
   claimError,
@@ -292,28 +292,24 @@ describe("registerSentry", () => {
 describe("sentryPlugin runtime hooks", () => {
   it("opens a span per request and closes it on the response", async () => {
     const fake = createFakeSdk();
-    const { plugin, state } = createPlugin({ sdk: fake.sdk });
+    const harness = createPluginTestHarness({ plugins: [sentryPlugin({ sdk: fake.sdk })] });
 
-    const event = runtimeEvent();
-    const ctx = plugin.runtime?.context?.({ ...event, state } as never) as {
-      sentry: { span?: SentrySpanLike; ended: boolean };
-    };
+    await harness.fetch("/users/42", undefined, {
+      kind: "page",
+      route: { pathname: "/users/42", pattern: "/users/[id]" },
+      handler: () => {
+        expect(fake.spans).toHaveLength(1);
+        expect(fake.spans[0]!.ended).toBe(0);
+        return new Response(null, { status: 200 });
+      },
+    });
 
-    expect(fake.spans).toHaveLength(1);
     expect(fake.spans[0]!.name).toBe("GET /users/[id]");
     // Orphan spans are dropped, so the request span has to be a transaction.
     expect(fake.spans[0]!.forceTransaction).toBe(true);
-
-    await plugin.runtime?.after?.({
-      ...event,
-      ctx,
-      state,
-      response: new Response(null, { status: 200 }),
-      durationMs: 5,
-    } as never);
-
     expect(fake.spans[0]!.ended).toBe(1);
     expect(fake.spans[0]!.statuses).toEqual([{ code: 1 }]);
+    await harness.close("test");
   });
 
   it("marks the span as an error for a 5xx response", async () => {
@@ -336,13 +332,19 @@ describe("sentryPlugin runtime hooks", () => {
 
   it("captures the error with route and request context", async () => {
     const fake = createFakeSdk();
-    const { plugin, state } = createPlugin({ sdk: fake.sdk });
-
-    const event = runtimeEvent();
-    const ctx = plugin.runtime?.context?.({ ...event, state } as never);
+    const harness = createPluginTestHarness({ plugins: [sentryPlugin({ sdk: fake.sdk })] });
     const failure = new Error("boom");
 
-    await plugin.runtime?.error?.({ ...event, ctx, state, error: failure, durationMs: 9 } as never);
+    await expect(
+      harness.fetch("https://example.com/users/42", undefined, {
+        kind: "page",
+        route: { pathname: "/users/42", pattern: "/users/[id]" },
+        handler: () => {
+          throw failure;
+        },
+      }),
+    ).rejects.toBe(failure);
+    await harness.close("test");
 
     expect(fake.captured).toEqual([failure]);
     expect(fake.tags).toMatchObject({ "farm.route": "/users/[id]", "farm.kind": "page" });
@@ -849,27 +851,21 @@ describe("a thrown value that is not an Error", () => {
       },
     };
 
-    const manager = new PluginManager({ config: {}, isDev: false, isProd: true });
-    manager.addPlugin(sentryPlugin({ sdk }) as never);
+    const harness = createPluginTestHarness({ plugins: [sentryPlugin({ sdk })] });
     // The first request runs start(), which subscribes to the event stream.
-    await manager.runRuntimeRequest(
-      new Request("http://localhost/warm"),
-      () => new Response("ok"),
-      { kind: "page" },
-    );
+    await harness.fetch("/warm", undefined, { kind: "page" });
 
     emitFarmEvent({ type: "render.error", route: "/boom", error: thrown } as never);
-    await manager
-      .runRuntimeRequest(
-        new Request("http://localhost/boom"),
-        () => {
+    await harness
+      .fetch("/boom", undefined, {
+        kind: "page",
+        handler: () => {
           throw thrown;
         },
-        { kind: "page" },
-      )
+      })
       .catch(() => {});
 
-    await manager.closeRuntime("test");
+    await harness.close("test");
     return captured.length;
   }
 
@@ -931,43 +927,42 @@ describe("a failing flush never reaches the host", () => {
 
   it("hands waitUntil a promise that settles rather than rejects", async () => {
     const restore = silenceConsoleError();
-    const manager = new PluginManager({ config: {}, isDev: false, isProd: true });
-    manager.addPlugin(sentryPlugin({ sdk: failingFlushSdk(), flushOnResponse: true }) as never);
+    const harness = createPluginTestHarness({
+      plugins: [sentryPlugin({ sdk: failingFlushSdk(), flushOnResponse: true })],
+    });
 
     const background: Promise<unknown>[] = [];
     try {
-      await manager.runRuntimeRequest(
-        new Request("http://localhost/products"),
-        () => new Response("ok"),
-        { kind: "page", waitUntil: (p: Promise<unknown>) => background.push(p) },
-      );
+      await harness.fetch("/products", undefined, {
+        kind: "page",
+        waitUntil: (p: Promise<unknown>) => background.push(p),
+      });
 
       // Farm passes this straight to the host when one supplies waitUntil, and
       // an unhandled rejection there can terminate the process.
       expect(background).toHaveLength(1);
       await expect(background[0]).resolves.toBeUndefined();
     } finally {
+      await harness.close("test");
       restore();
     }
   });
 
   it("raises no unhandledRejection when the host fires and forgets", async () => {
     const restore = silenceConsoleError();
-    const manager = new PluginManager({ config: {}, isDev: false, isProd: true });
-    manager.addPlugin(sentryPlugin({ sdk: failingFlushSdk(), flushOnResponse: true }) as never);
+    const harness = createPluginTestHarness({
+      plugins: [sentryPlugin({ sdk: failingFlushSdk(), flushOnResponse: true })],
+    });
 
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
     try {
-      await manager.runRuntimeRequest(
-        new Request("http://localhost/products"),
-        () => new Response("ok"),
-        { kind: "page", waitUntil: () => {} },
-      );
+      await harness.fetch("/products", undefined, { kind: "page", waitUntil: () => {} });
       await new Promise((resolve) => setTimeout(resolve, 50));
     } finally {
       process.off("unhandledRejection", onUnhandled);
+      await harness.close("test");
       restore();
     }
 
@@ -976,14 +971,13 @@ describe("a failing flush never reaches the host", () => {
 
   it("lets the runtime shut down even when the final flush fails", async () => {
     const restore = silenceConsoleError();
-    const manager = new PluginManager({ config: {}, isDev: false, isProd: true });
-    manager.addPlugin(sentryPlugin({ sdk: failingFlushSdk() }) as never);
+    const harness = createPluginTestHarness({
+      plugins: [sentryPlugin({ sdk: failingFlushSdk() })],
+    });
 
     try {
-      await manager.runRuntimeRequest(new Request("http://localhost/"), () => new Response("ok"), {
-        kind: "page",
-      });
-      await expect(manager.closeRuntime("sigterm")).resolves.toBeUndefined();
+      await harness.fetch("/", undefined, { kind: "page" });
+      await expect(harness.close("sigterm")).resolves.toBeUndefined();
     } finally {
       restore();
     }
