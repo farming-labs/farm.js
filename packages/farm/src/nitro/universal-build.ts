@@ -9432,11 +9432,18 @@ import { ${
               ? "createFarmDocsMultiRuntimeHandler as createFarmDocsAdapterMultiRuntimeHandler"
               : "createFarmDocsRuntimeHandler as createFarmDocsAdapterRuntimeHandler"
           } } from ${JSON.stringify(config.docs.adapter!.server)};
-import * as FarmDocsAdapterUI from ${JSON.stringify(getFarmDocsAdapterUIModule(config.docs.adapter))};${
-            docsConfigModulePath
-              ? `\nimport * as farmDocsConfigModule from ${toVirtualEntryImportSpecifier(docsConfigModulePath)};`
-              : ""
-          }`
+// The UI module and its theme are only needed to render a docs page, so they load on the
+// first one instead of on every server boot. A failed import is retried on the next page.
+let farmDocsAdapterUIPromise;
+const loadFarmDocsAdapterUI = () =>
+  (farmDocsAdapterUIPromise ??= import(${JSON.stringify(getFarmDocsAdapterUIModule(config.docs.adapter))}).catch((error) => {
+    farmDocsAdapterUIPromise = undefined;
+    throw error;
+  }));${
+    docsConfigModulePath
+      ? `\nimport * as farmDocsConfigModule from ${toVirtualEntryImportSpecifier(docsConfigModulePath)};`
+      : ""
+  }`
         : `import { createFarmDocsAPIHandler, createFarmDocsHandler, isFarmDocsAPIRequest } from "@farm.js/core/docs";`
     : "";
   const docsFontImport =
@@ -10209,12 +10216,12 @@ const farmDocsAppRenderer = ${
     resolveFarmLayoutFonts(
       getApplicableLayouts(getFarmRoutePathname(pathname)).map((layout) => layout.module),
     ),
-  loadUIModule: async () => FarmDocsAdapterUI,
+  loadUIModule: loadFarmDocsAdapterUI,
   // The app's renderer, for a UI that builds its pages with it.
   loadRenderer: async () => farmDocsAppRenderer,${
     getFarmDocsAdapterRenderer(config.docs.adapter!) === "react"
       ? `
-  loadReactModule: async () => FarmDocsAdapterUI,`
+  loadReactModule: loadFarmDocsAdapterUI,`
       : ""
   }
   // Lists the docs MCP endpoint in /.well-known/ai-catalog.json for the server's lifetime.
