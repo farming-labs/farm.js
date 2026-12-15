@@ -336,10 +336,10 @@ the props the server passed it. This works by default in React apps; it does not
 `async` server component: that component's client components hydrate as islands too.
 
 Under a parent layout that hydrates as a whole route, such as one that wraps the app in a client
-provider, the async page hydrates inside the layout's React tree instead. Farm.js resolves the page on
-the server into its elements and client-component references, embeds that tree in the HTML, and the
-browser rebuilds it under the layout, so the page's client components read the layout's context and
-share its state. Server JSX passed to a client component, as `children` or any other prop, stays
+provider, the async page hydrates inside the layout's React tree instead, and so does a nested async
+layout. Farm.js resolves the page or layout on the server into its elements and client-component
+references, embeds that tree in the HTML, and the browser rebuilds it under the parent layout, so its
+client components read the parent layout's context and share its state. Server JSX passed to a client component, as `children` or any other prop, stays
 server output, Suspense
 content streams in, and the tree is rebuilt after client navigation between pages of that layout.
 A part the server cannot describe this way, such as a server component that calls hooks or a client

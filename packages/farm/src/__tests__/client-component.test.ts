@@ -1605,6 +1605,76 @@ export default function Layout() { return <><Counter />{labels.join(",")}</>; }
       expect(routeWide[1]!.metadata.serverTreeLayout).toBeUndefined();
     });
 
+    it("renders a nested async server layout from its tree below a layout that hydrates as one root", () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-client-async-tree-layout-"));
+      tempDirs.push(root);
+      const appDir = path.join(root, "src", "app");
+      fs.mkdirSync(path.join(appDir, "(catalog)", "[section]"), { recursive: true });
+      fs.writeFileSync(
+        path.join(appDir, "shell.tsx"),
+        '"use client";\nexport function Shell({ nav, children }) { return <div>{nav}{children}</div>; }\n',
+      );
+      fs.writeFileSync(
+        path.join(appDir, "star-button.tsx"),
+        '"use client";\nexport function StarButton({ count }) { return <button>{count}</button>; }\n',
+      );
+      fs.writeFileSync(
+        path.join(appDir, "filter-menu.tsx"),
+        '"use client";\nexport function FilterMenu({ label }) { return <button>{label}</button>; }\n',
+      );
+      fs.writeFileSync(
+        path.join(appDir, "layout.tsx"),
+        'import { Shell } from "./shell";\nexport default function RootLayout({ children }) { return <Shell nav={<nav />}>{children}</Shell>; }\n',
+      );
+      fs.writeFileSync(
+        path.join(appDir, "(catalog)", "layout.tsx"),
+        'import { StarButton } from "../star-button";\nexport default async function CatalogLayout({ children }) { const count = await Promise.resolve(1); return <section><StarButton count={count} />{children}</section>; }\n',
+      );
+      fs.writeFileSync(
+        path.join(appDir, "(catalog)", "[section]", "layout.tsx"),
+        'import { FilterMenu } from "../../filter-menu";\nasync function SectionLayout({ children }) { const label = await Promise.resolve("Filters"); return <div><FilterMenu label={label} />{children}</div>; }\nexport default SectionLayout;\n',
+      );
+      const options = { asyncOwnerIslands: true, serverTreeLayouts: true };
+      const plan = (file: string) =>
+        getClientModuleHydrationPlan(path.join(appDir, file), root, "enabled", options);
+      const layouts = [
+        { pattern: "/", depth: 0, metadata: plan("layout.tsx") },
+        { pattern: "/(catalog)", depth: 1, metadata: plan("(catalog)/layout.tsx") },
+        {
+          pattern: "/(catalog)/[section]",
+          depth: 2,
+          metadata: plan("(catalog)/[section]/layout.tsx"),
+        },
+      ];
+      expect(layouts[1]!.metadata).toMatchObject({ asyncOwnerIslands: true, shouldHydrate: false });
+
+      enforceFarmIsolatedHydrationRouteBudget(layouts, [], () => true, { serverOwners: true });
+
+      // The root's tree awaits an async layout, so its client components hydrate there too.
+      for (const [index, boundary] of [
+        [1, "star-button.tsx"],
+        [2, "filter-menu.tsx"],
+      ] as const) {
+        const metadata = layouts[index]!.metadata;
+        expect(metadata).toMatchObject({
+          shouldHydrate: true,
+          islandStrategy: "load",
+          serverTreeLayout: true,
+          hasIsolatedClientBoundaries: false,
+        });
+        expect(metadata.suppressedAsyncHydration).toBeUndefined();
+        expect(metadata.asyncOwnerIslands).toBeUndefined();
+        expect(metadata.isolatedBoundaries.map((entry) => entry.modulePath)).toEqual([
+          path.join(appDir, boundary),
+        ]);
+      }
+      expect(
+        getFarmServerTreeLayoutPatterns(
+          layouts.map(({ pattern, metadata }) => ({ pattern, ...metadata })),
+        ),
+      ).toEqual(new Set(["/", "/(catalog)", "/(catalog)/[section]"]));
+    });
+
     it("suppresses an overflowing async layout before keeping a route island", () => {
       const { root, pageFile } = asyncPage(
         "<div><StarButton count={1} /><StarButton count={2} /><StarButton count={3} /><StarButton count={4} /><StarButton count={5} /></div>",

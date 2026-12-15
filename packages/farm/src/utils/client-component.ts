@@ -1283,12 +1283,23 @@ export function enforceFarmIsolatedHydrationRouteBudget(
         layoutAppliesToRoute(ancestor.pattern, layout.pattern),
     );
     if (hasRouteWideAncestor && layout.metadata.hasIsolatedClientBoundaries) {
-      if (options.serverOwners && !layout.metadata.asyncOwnerIslands) {
+      if (options.serverOwners) {
         // Islands mode: the ancestor's root rebuilds this server layout from its tree, as
         // getClientModuleHydrationPlan plans a layout that hydrates as one root. Its module stays
         // on the server instead of joining the client entry of every page.
-        layout.metadata.shouldHydrate = layout.metadata.legacyShouldHydrate;
-        layout.metadata.islandStrategy = layout.metadata.legacyIslandStrategy;
+        if (layout.metadata.asyncOwnerIslands) {
+          // The tree awaits an async layout, so its client components hydrate there as well. Its
+          // plan has no route-wide strategy, so it takes its boundaries' (one shared, else load).
+          const strategies = new Set(
+            layout.metadata.isolatedBoundaries.map((boundary) => boundary.islandStrategy),
+          );
+          delete layout.metadata.asyncOwnerIslands;
+          layout.metadata.shouldHydrate = true;
+          layout.metadata.islandStrategy = strategies.size === 1 ? [...strategies][0]! : "load";
+        } else {
+          layout.metadata.shouldHydrate = layout.metadata.legacyShouldHydrate;
+          layout.metadata.islandStrategy = layout.metadata.legacyIslandStrategy;
+        }
         layout.metadata.hasIsolatedClientBoundaries = false;
         layout.metadata.serverTreeLayout = true;
         continue;
