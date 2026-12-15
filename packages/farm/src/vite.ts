@@ -1947,6 +1947,7 @@ async function warnClientBoundaryOnce(
     parse(code: string): unknown;
     resolve(source: string, importer?: string): Promise<{ id: string } | null>;
     getCombinedSourcemap(): unknown;
+    environment?: { config: { define?: Record<string, unknown> } };
   },
   id: string,
   code: string,
@@ -1962,8 +1963,9 @@ async function warnClientBoundaryOnce(
     return;
   }
   const publicKeys = new Set(Object.keys((config as any).env?.public ?? {}));
+  const definedKeys = new Set(Object.keys(context.environment?.config.define ?? {}));
   const findings = [];
-  for (const finding of analyzeClientBoundary(program as any, publicKeys)) {
+  for (const finding of analyzeClientBoundary(program as any, publicKeys, definedKeys)) {
     // A bare specifier counts only when the browser gets Farm's stub for it, not a package the
     // app installed under the builtin's name (`events`, `buffer`).
     if (finding.kind === "builtin" && !finding.name.startsWith("node:")) {

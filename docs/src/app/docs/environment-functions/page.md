@@ -135,3 +135,8 @@ build and the development request for the module.
 Reads and dynamic imports inside function bodies are not reported, because they may run only on
 the server: a lazy `await import("node:fs")` behind a server check is the supported way to keep a
 builtin out of the browser's module scope.
+
+A `process.env` read that Vite replaces is not reported either. When `vite.define` in
+`farm.config.ts` has a `process.env.NAME` key, a read of `process.env.NAME` or
+`process.env["NAME"]` becomes the defined value in the browser. Destructuring `process.env` is
+not replaced, so `const { NAME } = process.env` is still reported.
