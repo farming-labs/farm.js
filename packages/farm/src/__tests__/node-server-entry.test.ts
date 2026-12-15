@@ -19,6 +19,21 @@ import { installFarmCompileCacheLauncher, prewarmFarmCompileCache } from "../nit
 import { resolveFarmServerConfig } from "../server-http";
 
 describe("Farm production Node entry", () => {
+  it.each(["", "   "])("uses port 3000 when PORT is %j", (PORT) => {
+    const source = createFarmNodeServerEntry({
+      nitroEntryFile: "nitro-entry.mjs",
+      nodeAdapterModule: "srvx/node",
+      server: resolveFarmServerConfig({}),
+      websocketAdapterModule: "crossws/adapters/node",
+    });
+    const listenConfig = source.slice(
+      source.indexOf("const cert ="),
+      source.indexOf("const server = serve("),
+    );
+    const port = new Function("process", listenConfig + "\nreturn port;")({ env: { PORT } });
+    expect(port).toBe(3000);
+  });
+
   it("configures timeouts, eager startup, draining, and shutdown disposal", async () => {
     const source = createFarmNodeServerEntry({
       nitroEntryFile: "nitro-entry.mjs",

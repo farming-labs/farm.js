@@ -743,9 +743,12 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
 const host = options.host || "127.0.0.1";`
     : `const cert = process.env.NITRO_SSL_CERT;
 const key = process.env.NITRO_SSL_KEY;
-const configuredPort = Number(process.env.NITRO_PORT || process.env.PORT);
+const rawPort = process.env.NITRO_PORT || process.env.PORT;
+const configuredPort = Number(rawPort);
 // PORT=0 asks the operating system for a free port, as srvx does; "Listening on" names it.
-const port = Number.isFinite(configuredPort) && configuredPort >= 0 ? configuredPort : 3000;
+const port = rawPort === "0" || (Number.isFinite(configuredPort) && configuredPort > 0)
+  ? configuredPort
+  : 3000;
 const host = process.env.NITRO_HOST || process.env.HOST;`
 }
 ${node ? nodeServerSource(Boolean(desktop), directFetch, options.websocketAdapterModule) : bunServerSource(Boolean(desktop))}

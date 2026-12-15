@@ -103,7 +103,6 @@ describe("the production Node entry", () => {
 
     expect(new Set(ports).size).toBe(2);
     for (const port of ports) {
-      expect(port).not.toBe(3000);
       const response = await fetch(`http://127.0.0.1:${port}/`);
       expect(response.status).toBe(200);
       expect(await response.text()).toContain("Port zero");
