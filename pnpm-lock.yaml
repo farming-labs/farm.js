@@ -2462,8 +2462,8 @@ importers:
   packages/farm:
     dependencies:
       '@farm.js/islx':
-        specifier: 0.0.30
-        version: 0.0.30(react-dom@19.3.1)(react@19.3.1)(vite@8.4.1)
+        specifier: 0.0.31
+        version: 0.0.31(react-dom@19.3.1)(react@19.3.1)(vite@8.4.1)
       '@farming-labs/orm':
         specifier: 0.0.66
         version: 0.0.66
@@ -7264,8 +7264,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@farm.js/islx@0.0.30(react-dom@19.3.1)(react@19.3.1)(vite@8.4.1):
-    resolution: {integrity: sha512-Bz8Z3mMNDF69MYNhhJebW5YaO9DyCpTHjuWPZYwoaW2O6eXLj3ZIb2tei6J/E05e/aZIZO/4f1cQEehrH0cGog==}
+  /@farm.js/islx@0.0.31(react-dom@19.3.1)(react@19.3.1)(vite@8.4.1):
+    resolution: {integrity: sha512-tAGkoi3Wr2OFpWOgnViJ7FftmUA6J51rZVt8n6LO9r/cRxQzANDKdXdQ11t0Q5aZiH/vKNrulU7N6G+hn17AQQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@tanstack/react-router': '>=1.170'

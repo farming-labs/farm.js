@@ -895,7 +895,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@farm.js/islx": "0.0.30",
+    "@farm.js/islx": "0.0.31",
     "@farming-labs/orm": "0.0.66",
     "@farming-labs/orm-runtime": "0.0.66",
     "@farming-labs/orm-sql": "0.0.66",

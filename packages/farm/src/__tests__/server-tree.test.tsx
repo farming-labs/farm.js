@@ -14,6 +14,7 @@ import {
 import { getFarmIslandValueStore } from "../client/island-value-store";
 import { installFarmIslandValues } from "../client/island-values";
 import { installFarmIslandsServer } from "../client/islands-server";
+import { Link } from "../client/link";
 import { createFarmServerTreeElement, renderFarmServerTreePage } from "../client/server-tree";
 import { _setCurrentRequestResolver } from "../server/request-bridge";
 
@@ -411,6 +412,57 @@ describe("server tree pages", () => {
     expect(container.querySelector("#page")!.textContent).toBe("tree:open");
   });
 
+  it("holds a Link as its anchor, with no server HTML wrapper between it and its parent", async () => {
+    async function Page() {
+      return (
+        <>
+          <nav className="grid divide-x">
+            <Link href="/docs" className="first:ps-0">
+              Docs
+            </Link>
+            <Link href="/blog" prefetch="intent" replace>
+              <strong>Blog</strong>
+            </Link>
+          </nav>
+          <PageButton label="tree" />
+        </>
+      );
+    }
+    const html = await renderPage(<Page />);
+    expect(html).not.toContain("<f-html");
+    expect(html).toContain(
+      '<nav class="grid divide-x"><a class="first:ps-0" href="/docs" data-farm-link=""',
+    );
+
+    const { container, errors } = await hydratePage(html);
+    expect(errors).toEqual([]);
+    const links = Array.from(container.querySelectorAll("nav > a[data-farm-link]"));
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/docs", "/blog"]);
+    expect(links[1]!.getAttribute("data-farm-prefetch")).toBe("intent");
+    expect(links[1]!.hasAttribute("data-replace")).toBe(true);
+    expect(links[1]!.innerHTML).toBe("<strong>Blog</strong>");
+    await click(container, "#header");
+    expect(container.querySelector("#page")!.textContent).toBe("tree:open");
+  });
+
+  it("keeps a Link given an event handler as server HTML", async () => {
+    async function Page() {
+      return (
+        <>
+          <Link href="/docs" onClick={() => {}}>
+            Docs
+          </Link>
+          <PageButton label="tree" />
+        </>
+      );
+    }
+    const html = await renderPage(<Page />);
+    expect(html).toMatch(/<f-html[^>]*><a href="\/docs" data-farm-link=""/);
+    const { container, errors } = await hydratePage(html);
+    expect(errors).toEqual([]);
+    expect(container.querySelector("a[data-farm-link]")!.textContent).toBe("Docs");
+  });
+
   it("wraps the nearest element outside a table when a cell cannot be represented", async () => {
     function Cell() {
       useState(0);
@@ -541,11 +593,14 @@ describe("server tree pages", () => {
       [...html.matchAll(/<script type="f\/value" name="([0-9a-z]{14})"/g)].map(
         (match) => match[1]!,
       );
-    async function renderValuesPage(headers: Record<string, string> = {}) {
+    async function renderValuesPage(
+      headers: Record<string, string> = {},
+      element: ReactNode = <ShopPage />,
+    ) {
       const request = new Request("http://localhost/shop", { headers });
       _setCurrentRequestResolver(() => request);
       try {
-        const page = await islands.renderFarmServerTreePage(React, <ShopPage />, {
+        const page = await islands.renderFarmServerTreePage(React, element, {
           isolate: (node) => islands.isolateFarmServerPageGraph(React, node),
         });
         const stream = await renderToReadableStream(islandsTree(page));
@@ -589,6 +644,48 @@ describe("server tree pages", () => {
       // The page's client component reads the layout's context.
       await click(container, "#header");
       expect(container.querySelector("#catalog")!.textContent).toBe("120 items, open");
+    });
+
+    it("holds a Link as its anchor, with no server HTML wrapper between it and its parent", async () => {
+      async function NavPage() {
+        await Promise.resolve();
+        return (
+          <nav className="grid divide-x">
+            <Link href="/docs" className="first:ps-0">
+              Docs
+            </Link>
+            <Link href="/blog" prefetch="intent">
+              Blog
+            </Link>
+          </nav>
+        );
+      }
+      const html = await renderValuesPage({}, <NavPage />);
+      expect(html).not.toContain("<f-html");
+      expect(html).toMatch(
+        /<nav class="grid divide-x"[^>]*><a class="first:ps-0" href="\/docs" data-farm-link=""/,
+      );
+
+      const container = document.createElement("div");
+      container.innerHTML = html;
+      document.body.append(container);
+      const page = await islands.createFarmServerTreeElement(
+        React,
+        container.querySelector("#__farm_page__")!,
+        { load, ServerHtml: islandsServerHtml() },
+      );
+      const errors: unknown[] = [];
+      let root!: ReturnType<typeof hydrateRoot>;
+      await act(async () => {
+        root = hydrateRoot(container, islandsTree(page), {
+          onRecoverableError: (error) => errors.push(error),
+        });
+      });
+      mountedRoots.push(root);
+      expect(errors).toEqual([]);
+      const links = Array.from(container.querySelectorAll("nav > a[data-farm-link]"));
+      expect(links.map((link) => link.getAttribute("href"))).toEqual(["/docs", "/blog"]);
+      expect(links[1]!.getAttribute("data-farm-prefetch")).toBe("intent");
     });
 
     it("rebuilds navigation HTML that leaves out the values the browser holds", async () => {
