@@ -11,8 +11,12 @@ import { formatFarmDiagnostic } from "../diagnostics";
 
 const NO_PUBLIC = new Set<string>();
 
-function analyze(code: string, publicKeys: ReadonlySet<string> = NO_PUBLIC) {
-  const findings = analyzeClientBoundary(parseAst(code), publicKeys);
+function analyze(
+  code: string,
+  publicKeys: ReadonlySet<string> = NO_PUBLIC,
+  definedKeys?: ReadonlySet<string>,
+) {
+  const findings = analyzeClientBoundary(parseAst(code), publicKeys, definedKeys);
   const names = (kind: ClientBoundaryFindingKind) =>
     findings.filter((finding) => finding.kind === kind).map((finding) => finding.name);
   return {
@@ -177,6 +181,25 @@ export function later() {
       { kind: "server-env", name: "SECRET", start: code.indexOf("process.env.SECRET") },
       { kind: "builtin", name: "node:fs", start: code.indexOf("import fs") },
     ]);
+  });
+
+  it("skips reads that a Vite define replaces, but not keys destructured from process.env", () => {
+    const code = `
+const url = process.env.PUBLIC_API_URL;
+const region = process.env["REGION"];
+const zone = process.env?.ZONE;
+const { TOKEN } = process.env;
+const secret = process.env.SECRET;
+`;
+    const defined = new Set([
+      "process.env.PUBLIC_API_URL",
+      "process.env.REGION",
+      "process.env.ZONE",
+      "process.env.TOKEN",
+    ]);
+    const findings = analyze(code, new Set(["PUBLIC_API_URL"]), defined);
+    expect(findings.envKeys).toEqual(["TOKEN", "SECRET"]);
+    expect(findings.publicEnvKeys).toEqual([]);
   });
 
   it("ignores other member chains and destructuring of unrelated objects", () => {

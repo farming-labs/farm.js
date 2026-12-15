@@ -263,6 +263,10 @@ export interface ClientBoundaryFinding {
  * signal in noise. Static import/export-from declarations always execute at
  * module scope, so they are always flagged.
  *
+ * A read of a key in `definedKeys` (the environment's Vite `define` keys, such as
+ * `process.env.API_URL`) is not reported, because Vite replaces it with the defined value.
+ * Vite does not replace a key destructured from `process.env`, so that one is reported.
+ *
  * A bare specifier is reported whenever Node has a builtin by that name. The
  * browser may get a real package instead (an installed `events` or `buffer`),
  * so the caller checks how it resolves before reporting it.
@@ -270,6 +274,7 @@ export interface ClientBoundaryFinding {
 export function analyzeClientBoundary(
   program: EstreeNode,
   publicKeys: ReadonlySet<string>,
+  definedKeys: ReadonlySet<string> = new Set(),
 ): ClientBoundaryFinding[] {
   const findings: ClientBoundaryFinding[] = [];
   const seen = new Set<string>();
@@ -298,7 +303,7 @@ export function analyzeClientBoundary(
 
       const key = readProcessEnvKey(estree);
       if (key !== undefined) {
-        addEnvKey(key, estree);
+        if (!definedKeys.has(`process.env.${key}`)) addEnvKey(key, estree);
         return;
       }
 
