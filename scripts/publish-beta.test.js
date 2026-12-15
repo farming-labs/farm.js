@@ -139,6 +139,38 @@ test("detects beta packages that still resolve a prerelease core", () => {
   );
 });
 
+test("accepts a core range that admits a beta line beside a stable floor", () => {
+  const packages = [
+    { name: "@farm.js/core", version: "0.2.9", manifest: {} },
+    { name: "@farm.js/hints", version: "0.1.0-beta.57", manifest: {} },
+  ];
+  const manifest = {
+    peerDependencies: { "@farm.js/core": ">=0.1.78 <0.4.0 || >=0.2.0-beta.0 <0.2.0" },
+  };
+  assert.deepEqual(
+    findStableCoreDependencyMismatches(packages, () => manifest),
+    [],
+  );
+});
+
+test("detects a stable core range that does not accept the stable core", () => {
+  const packages = [
+    { name: "@farm.js/core", version: "0.2.9", manifest: {} },
+    { name: "@farm.js/hints", version: "0.1.0-beta.57", manifest: {} },
+  ];
+  const manifest = { peerDependencies: { "@farm.js/core": ">=0.1.78 <0.2.0" } };
+  assert.deepEqual(
+    findStableCoreDependencyMismatches(packages, () => manifest),
+    [
+      {
+        package: "@farm.js/hints@0.1.0-beta.57",
+        dependency: ">=0.1.78 <0.2.0",
+        stableCore: "0.2.9",
+      },
+    ],
+  );
+});
+
 test("checks peer dependencies even when a stable runtime dependency is present", () => {
   const packages = [
     { name: "@farm.js/core", version: "0.1.0", manifest: {} },
