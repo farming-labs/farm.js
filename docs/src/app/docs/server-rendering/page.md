@@ -344,7 +344,11 @@ server output, Suspense
 content streams in, and the tree is rebuilt after client navigation between pages of that layout.
 A part the server cannot describe this way, such as a server component that calls hooks or a client
 component whose props do not serialize, stays server HTML whose own client components hydrate as
-islands.
+islands. That HTML sits in an `<f-html>` element with `display: contents`, so it lays out as if the
+wrapper were not there, but child selectors on its parent (`> *`, `:first-child`, Tailwind's
+`divide-x`, `space-y` and `first:`) match the wrapper instead of the part. Farm.js's `Link` needs no
+wrapper: it resolves to the anchor it renders, which the router navigates and prefetches without
+hydrating it.
 
 Navigating away cancels pending island work and unmounts its roots without waiting for hydration.
 React's early-update diagnostic during that synchronous cancellation is expected; hydration

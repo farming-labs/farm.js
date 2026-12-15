@@ -2,6 +2,7 @@
 
 import type React from "react";
 import { forwardRef, useEffect, useRef, useCallback, type AnchorHTMLAttributes } from "react";
+import { defineHostElement } from "@farm.js/islx/react";
 import { isFarmBlockedNavigationURL, resolveFarmNavigationURL } from "./navigation-url";
 import { targetsCurrentContext } from "./link-navigation";
 import type { FarmViewTransitionMode } from "./spa-router";
@@ -301,8 +302,42 @@ type LinkComponentType = <TRoute extends string = DefaultRouteHref, THref extend
   props: LinkProps<TRoute, THref> & { ref?: React.ForwardedRef<HTMLAnchorElement> },
 ) => React.ReactElement;
 
+// The anchor `LinkInner` renders on the server: its props with the link's attributes, which the
+// app's router reads to navigate and prefetch. A server tree holds it in place of the Link; an
+// event handler among the props keeps it as server HTML there, where the handler would not run
+// either.
+function renderLinkAnchor({
+  href,
+  params,
+  query,
+  hash,
+  trailingSlash,
+  prefetch,
+  prefetchDelay,
+  replace,
+  scroll,
+  viewTransition,
+  locale,
+  ...props
+}: Record<string, unknown>): React.ReactElement {
+  const link = resolveFarmLink({
+    href,
+    params,
+    query,
+    hash,
+    trailingSlash,
+    prefetch,
+    prefetchDelay,
+    replace,
+    scroll,
+    viewTransition,
+    locale,
+  } as FarmLinkOptions<string>);
+  return <a {...props} {...link.attributes} />;
+}
+
 export const Link: LinkComponentType = /* @__PURE__ */ (() => {
   const LinkWithRef = forwardRef(LinkInner);
   LinkWithRef.displayName = "Link";
-  return LinkWithRef as unknown as LinkComponentType;
+  return defineHostElement(LinkWithRef, renderLinkAnchor) as unknown as LinkComponentType;
 })();
