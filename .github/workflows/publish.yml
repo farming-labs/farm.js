@@ -3,6 +3,12 @@ name: Publish
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish again, such as v0.2.9, with this revision's release scripts
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -20,9 +26,12 @@ jobs:
       contents: read
       # npm trusted publishing exchanges the job's OIDC token for a publish credential.
       id-token: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -32,16 +41,27 @@ jobs:
 
       - name: Check the tag is a release commit on main
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          case "$RELEASE_TAG" in
+            v[0-9]*) ;;
+            *) echo "::error::$RELEASE_TAG is not a release tag such as v0.2.9."; exit 1 ;;
+          esac
+          version="${RELEASE_TAG#v}"
           core="$(node -p 'require("./packages/farm/package.json").version')"
           if [ "$version" != "$core" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match @farm.js/core $core. Tag the release commit with v$core."
+            echo "::error::Tag $RELEASE_TAG does not match @farm.js/core $core. Tag the release commit with v$core."
             exit 1
           fi
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::Tag $GITHUB_REF_NAME points to $GITHUB_SHA, which is not on main. Tag the merged release commit."
+          commit="$(git rev-parse HEAD)"
+          if ! git merge-base --is-ancestor "$commit" origin/main; then
+            echo "::error::Tag $RELEASE_TAG points to $commit, which is not on main. Tag the merged release commit."
             exit 1
           fi
+
+      # A retry of an older tag publishes that tag's packages with the release scripts of the
+      # revision that runs this workflow, so a fix to them applies without a new version.
+      - name: Use this revision's release scripts
+        if: github.event_name == 'workflow_dispatch'
+        run: git checkout "$GITHUB_WORKFLOW_SHA" -- scripts/publish-beta.js scripts/public-packages.js scripts/promote-betas.js
 
       - name: Check npm supports trusted publishing
         run: |
@@ -60,8 +80,9 @@ jobs:
       - name: Build
         run: pnpm run release:build
 
+      # `pnpm run` would drop npm_config_git_checks, so the script runs directly.
       - name: Publish packages missing from npm
-        run: pnpm run publish:latest
+        run: node scripts/publish-beta.js
         env:
           # The tag checkout has no branch, so pnpm cannot check `--publish-branch main`. The step
           # above already checked that the commit is on main.

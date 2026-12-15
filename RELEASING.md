@@ -77,7 +77,9 @@ matches `@farm.js/core`'s version and points to a commit on `main`, builds the w
 dist-tag its own version implies: a stable version such as `0.1.0` goes to `latest`, and an
 independently versioned package that is still `0.1.0-beta.N` goes to `beta`. It then verifies
 registry visibility and promotes betas exactly like a beta release. A failed run can be re-run from
-the Actions tab, because versions already on npm are skipped.
+the Actions tab, because versions already on npm are skipped. When the failure was in the release
+scripts, fix them on `main` and publish the same tag again with those scripts, without a new
+version: `gh workflow run publish.yml --ref main -f tag=v<version>`.
 
 Trusted publishing allows `npm publish` only, not `npm dist-tag`. When a package that has never had
 a stable release gets a new beta, promoting it to `latest` fails after the publish. Finish it from a
