@@ -23,6 +23,7 @@
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const semver = require("semver");
 const { readPublicPackages } = require("./public-packages");
 
 const workspaceRoot = path.resolve(__dirname, "..");
@@ -148,6 +149,25 @@ function readRegistryManifest(name, version, localManifest) {
   };
 }
 
+/**
+ * Whether a beta package's core range works with the stable core: it accepts that version, and its
+ * lowest accepted version is stable, so the package was not built against a beta core. A range
+ * that also admits a beta line beside a stable floor (`>=0.1.78 <0.4.0 || >=0.2.0-beta.0 <0.2.0`)
+ * passes.
+ */
+function acceptsStableCore(range, stableCoreVersion) {
+  try {
+    const lowest = semver.minVersion(range);
+    return (
+      lowest !== null &&
+      lowest.prerelease.length === 0 &&
+      semver.satisfies(stableCoreVersion, range)
+    );
+  } catch {
+    return false;
+  }
+}
+
 function findStableCoreDependencyMismatches(
   packages,
   getManifest = readRegistryManifest,
@@ -173,7 +193,7 @@ function findStableCoreDependencyMismatches(
       manifest?.dependencies?.[coreName],
       manifest?.peerDependencies?.[coreName],
     ]) {
-      if (typeof dependency === "string" && dependency.includes("-")) {
+      if (typeof dependency === "string" && !acceptsStableCore(dependency, stableCore.version)) {
         mismatches.push({
           package: `${pkg.name}@${pkg.version}`,
           dependency,
