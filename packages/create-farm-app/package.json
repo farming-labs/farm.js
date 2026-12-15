@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/create-app",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "description": "Create a new FARMJS application",
   "keywords": [
     "@farm.js/create-app",
