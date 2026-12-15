@@ -52,16 +52,61 @@ continue with the shared release. Unchanged independent packages keep their curr
 
 ## Stable release
 
+A stable release goes through a pull request. GitHub Actions publishes it to npm with
+[trusted publishing](https://docs.npmjs.com/trusted-publishers), so no npm token is stored.
+
+1. On a `chore/release-v<version>` branch from the latest `main`, bump the changed independent
+   packages (above), then the shared group, and sync the starters:
+
+   ```bash
+   pnpm exec bumpp --release <version> --no-commit --no-tag --no-push -x "node scripts/sync-release-versions.js"
+   ```
+
+2. Commit as `chore: release v<version>`, open a pull request, and squash-merge it once CI passes.
+3. Tag the merged commit and push the tag:
+
+   ```bash
+   git fetch origin main
+   git tag v<version> <merged-commit-sha>
+   git push origin v<version>
+   ```
+
+The tag starts the Publish workflow (`.github/workflows/publish.yml`). It checks that the tag
+matches `@farm.js/core`'s version and points to a commit on `main`, builds the workspace, and runs
+`pnpm publish:latest`. That publishes every public package that is not on npm yet under the
+dist-tag its own version implies: a stable version such as `0.1.0` goes to `latest`, and an
+independently versioned package that is still `0.1.0-beta.N` goes to `beta`. It then verifies
+registry visibility and promotes betas exactly like a beta release. A failed run can be re-run from
+the Actions tab, because versions already on npm are skipped.
+
+Trusted publishing allows `npm publish` only, not `npm dist-tag`. When a package that has never had
+a stable release gets a new beta, promoting it to `latest` fails after the publish. Finish it from a
+checkout with an npm login: `pnpm run dist-tags:promote-betas`.
+
+`pnpm release` (an alias for `pnpm release:latest`) still bumps, tags, and publishes from a local
+checkout with an npm login, for when the workflow cannot run.
+
+### Trusted publishers on npm
+
+npm accepts a publish from the workflow only for a package whose trusted publisher names this
+repository and `publish.yml`. Add one for every public package once, from a checkout with
+dependencies installed and an npm account with 2FA that can publish the packages:
+
 ```bash
-pnpm release
+npm login
+for name in $(node -p "require('./scripts/public-packages.js').readPublicPackages().map((p) => p.name).join(' ')"); do
+  npm trust github "$name" --repo farming-labs/farm.js --file publish.yml --allow-publish --yes
+  sleep 2
+done
 ```
 
-`pnpm release` is an alias for `pnpm release:latest`. Choose the next version in the Bumpp
-prompt. After the build and Git release steps pass, `pnpm publish:latest` publishes every public
-package that is not on npm yet under the dist-tag its own version implies: a stable version such as
-`0.1.0` goes to `latest`, and an independently versioned package that is still `0.1.0-beta.N` goes
-to `beta`. It then verifies registry visibility and promotes betas exactly like a beta release.
-An independently versioned package is not bumped by this command.
+The first `npm trust` asks for 2FA in the browser. Choose to skip 2FA for the next five minutes, and
+the rest run without asking. npm keeps one trusted publisher per package; `npm trust list <package>`
+shows it.
+
+npm adds a trusted publisher only to a package that already exists. Before tagging a release that
+adds a public package, publish that package alone from the release commit with an npm login
+(`pnpm --filter <name> publish --access public --tag <dist-tag>`), then add its trusted publisher.
 
 The first stable release moves the shared group from `0.1.0-beta.N` to `0.1.0`. Packages outside
 `bump.config.ts` stay on their own beta line until they are deliberately promoted.
