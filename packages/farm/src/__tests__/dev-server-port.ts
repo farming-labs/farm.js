@@ -21,7 +21,7 @@ const VITE_HMR_PORT = 24_678;
  * one. Farm's dev server also sets `strictPort: true`, so the fallback does not
  * drift upward either: every suite that calls `listen(0)` lands on 5173 and the
  * second one to start fails with "Port 5173 is already in use" once vitest runs
- * their files in parallel. The production entry likewise treats `PORT=0` as unset.
+ * their files in parallel.
  *
  * So the port is picked here and is free between this probe closing and the server
  * binding it. Taking the probe's port from `listen(0)` made that window a race with every
