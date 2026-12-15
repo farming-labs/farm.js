@@ -312,6 +312,8 @@ pnpm build
 HOST=0.0.0.0 PORT=3000 pnpm start
 ```
 
+`PORT=0` lets the operating system pick a free port, which the server prints in its `Listening on` line. Scripts and tests that start several servers at once can use it instead of reserving ports themselves.
+
 New starters use `node .farm/.output/server/index.mjs` for `pnpm start`. The example above uses `node .output/server/index.mjs` because it sets `deploy.output` to `".output"`. Both Node commands use the host environment and skip `.env` files. They also work on hosts that prune devDependencies.
 
 To load the app's [production dotenv files](#environment-variables), run `pnpm exec farm start` with the CLI devDependency installed. It accepts `--port` and `--host` and reports an error if the target has no local server. After a build, `farm start` reads the target and output directory from `.farm/start.json` and runs the server in its own process. Keep that manifest with custom output directories when moving a build. Older builds use config-based output discovery.
