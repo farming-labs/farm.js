@@ -149,20 +149,14 @@ function readRegistryManifest(name, version, localManifest) {
   };
 }
 
-/**
- * Whether a beta package's core range works with the stable core: it accepts that version, and its
- * lowest accepted version is stable, so the package was not built against a beta core. A range
- * that also admits a beta line beside a stable floor (`>=0.1.78 <0.4.0 || >=0.2.0-beta.0 <0.2.0`)
- * passes.
- */
+/** The same alternative must have a stable floor and accept the core being released. */
 function acceptsStableCore(range, stableCoreVersion) {
   try {
-    const lowest = semver.minVersion(range);
-    return (
-      lowest !== null &&
-      lowest.prerelease.length === 0 &&
-      semver.satisfies(stableCoreVersion, range)
-    );
+    return new semver.Range(range).set.some((comparators) => {
+      const alternative = comparators.join(" ");
+      const lowest = semver.minVersion(alternative);
+      return lowest?.prerelease.length === 0 && semver.satisfies(stableCoreVersion, alternative);
+    });
   } catch {
     return false;
   }
