@@ -1190,8 +1190,10 @@ them for the browser.
 
 Farm.js optimizes the packages Next.js optimizes by default (`lucide-react`, `date-fns`, `lodash-es`,
 `ramda`, `@mui/material`, `@mui/icons-material`, `@headlessui/react`, `@heroicons/react/*`,
-`@tabler/icons-react`, `react-icons/*`, `recharts`, `rxjs`, `effect`, ...). Add your own with
-`experimental.optimizePackageImports`, or set it to `false` to keep every import as written:
+`@tabler/icons-react`, `react-icons/*`, `recharts`, `rxjs`, `effect`, ...), and the docs engine,
+`@farming-labs/docs`, whose `defineDocs` every `docs.config.ts` imports from an entry of more than
+300 exports. Add your own with `experimental.optimizePackageImports`, or set it to `false` to keep
+every import as written:
 
 ```ts
 export default defineConfig({
