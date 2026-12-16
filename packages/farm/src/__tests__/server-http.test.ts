@@ -187,6 +187,34 @@ describe("Farm server HTTP policy", () => {
     expect(new Uint8Array(await buffered.arrayBuffer())).toEqual(new Uint8Array([0, 255, 42]));
   });
 
+  it("passes exactly the validated bytes to the handler for customized backing buffers", async () => {
+    class AlignedBuffer extends ArrayBuffer {
+      constructor(length: number) {
+        super(Math.ceil(length / 4) * 4);
+      }
+    }
+
+    const bufferWithOwnSlice = new ArrayBuffer(4);
+    const slice = vi.spyOn(bufferWithOwnSlice, "slice");
+    const expected = new Uint8Array([0, 255, 42]);
+    for (const buffer of [
+      new AlignedBuffer(4),
+      Object.assign(new ArrayBuffer(4), { constructor: AlignedBuffer }),
+      bufferWithOwnSlice,
+    ]) {
+      const chunk = new Uint8Array(buffer, 1, expected.length);
+      chunk.set(expected);
+      const response = await invokeAPIRouteEndpoint(
+        (request: Request) => new Response(request.body),
+        streamedUpload(chunk),
+        {},
+        expected.length,
+      );
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(expected);
+    }
+    expect(slice).not.toHaveBeenCalled();
+  });
+
   it("returns independently owned bytes to direct readers of a single chunk", async () => {
     const chunk = new Uint8Array([0, 255, 42]);
     const bytes = await readFarmRequestBody(streamedUpload(chunk), 3);

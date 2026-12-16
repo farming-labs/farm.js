@@ -405,9 +405,12 @@ export async function bufferFarmRequestBody(request: Request, limit: number): Pr
     // A Uint8Array subclass can override the getters for its backing buffer and view bounds.
     const buffer =
       chunk instanceof Uint8Array ? Reflect.get(Uint8Array.prototype, "buffer", chunk) : undefined;
-    // Fetch snapshots the view synchronously, but Node 22 rejects shared and resizable buffers.
+    // Node 22 snapshots the view through the buffer's slice and species constructor.
+    // Only a plain, fixed-length ArrayBuffer can use that path.
     const body =
       buffer instanceof ArrayBuffer &&
+      Object.getPrototypeOf(buffer) === ArrayBuffer.prototype &&
+      Reflect.ownKeys(buffer).length === 0 &&
       !("resizable" in buffer && buffer.resizable) &&
       Reflect.get(Uint8Array.prototype, "byteLength", chunk) === total
         ? new Uint8Array(buffer, Reflect.get(Uint8Array.prototype, "byteOffset", chunk), total)
