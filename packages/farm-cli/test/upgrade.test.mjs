@@ -323,6 +323,116 @@ test("prints a dry-run plan through the CLI", async () => {
   }
 });
 
+test("targets the pnpm workspace root only when upgrading that project", async () => {
+  const manifest = {
+    packageManager: "pnpm@8.12.1",
+    dependencies: { "@farm.js/core": "0.2.10" },
+    devDependencies: { "@farm.js/cli": "0.2.10", vite: "8.4.1" },
+  };
+  const root = await createTempProject(manifest);
+  try {
+    await writeFile(path.join(root, "pnpm-workspace.yaml"), 'packages:\n  - "."\n  - "app"\n');
+    const commands = [];
+    await upgradeFarm({
+      root,
+      channel: "latest",
+      runCommand: async ({ args }) => {
+        commands.push(args);
+        if (args.includes("@farm.js/core@latest")) await installCore(root, { vite: "8.4.5" });
+        if (args.includes("vite@8.4.5")) await saveDevVite(root, "8.4.5");
+      },
+    });
+    assert.deepEqual(commands, [
+      ["add", "--workspace-root", "@farm.js/core@latest"],
+      ["add", "--workspace-root", "--save-dev", "@farm.js/cli@latest"],
+      ["add", "--workspace-root", "--save-dev", "--save-exact", "vite@8.4.5"],
+    ]);
+
+    const member = path.join(root, "app");
+    await mkdir(member);
+    const memberManifest = { ...manifest, packageManager: undefined };
+    await writeFile(path.join(member, "package.json"), JSON.stringify(memberManifest));
+    const plan = await createFarmUpgradePlan({ root: member, channel: "latest" });
+    assert.equal(plan.packageManager, "pnpm");
+    assert.ok(plan.commands.every(({ cwd }) => cwd === member));
+    assert.deepEqual(
+      plan.commands.map(({ args }) => args),
+      [
+        ["add", "@farm.js/core@latest"],
+        ["add", "--save-dev", "@farm.js/cli@latest"],
+      ],
+    );
+
+    await writeFile(path.join(member, "package-lock.json"), "{}");
+    const local = await createFarmUpgradePlan({ root: member, channel: "latest" });
+    assert.equal(local.packageManager, "npm");
+    assert.deepEqual(local.commands[0].args, ["install", "@farm.js/core@latest"]);
+
+    const explicit = await createFarmUpgradePlan({
+      root,
+      channel: "latest",
+      packageManager: "yarn",
+    });
+    assert.deepEqual(explicit.commands[0].args, ["add", "@farm.js/core@latest"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("inherits a shared pnpm lockfile without crossing a checkout boundary", async () => {
+  const root = await createTempProject({ name: "workspace" });
+  const member = path.join(root, "app");
+  try {
+    await writeFile(path.join(root, "pnpm-workspace.yaml"), 'packages:\n  - "app"\n');
+    await writeFile(path.join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    await mkdir(member);
+    await writeFile(
+      path.join(member, "package.json"),
+      JSON.stringify({
+        dependencies: { "@farm.js/core": "0.2.10" },
+      }),
+    );
+    const options = { root: member, channel: "latest" };
+    const plan = await createFarmUpgradePlan(options);
+    assert.deepEqual(plan.commands, [
+      { command: "pnpm", args: ["add", "@farm.js/core@latest"], cwd: member },
+    ]);
+
+    await mkdir(path.join(member, ".git"));
+    assert.equal((await createFarmUpgradePlan(options)).packageManager, "npm");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("pins vite and syncs the lockfile when pnpm keeps the previous range", async () => {
+  const root = await createTempProject({
+    packageManager: "pnpm@8.12.1",
+    dependencies: { "@farm.js/core": "0.2.10" },
+    devDependencies: { vite: "^8.4.1" },
+  });
+  const manifest = path.join(root, "package.json");
+  const commands = [];
+  try {
+    await upgradeFarm({
+      root,
+      channel: "latest",
+      runCommand: async ({ args }) => {
+        commands.push(args);
+        if (args.includes("@farm.js/core@latest")) await installCore(root, { vite: "8.4.1" });
+        // pnpm 8 retains the caret even with --save-exact.
+        if (args[0] === "install") {
+          assert.equal(JSON.parse(await readFile(manifest, "utf8")).devDependencies.vite, "8.4.1");
+        }
+      },
+    });
+    assert.equal(JSON.parse(await readFile(manifest, "utf8")).devDependencies.vite, "8.4.1");
+    assert.deepEqual(commands.at(-1), ["install", "--lockfile-only"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("moves a declared vite to the version the upgraded core pins", async () => {
   // A starter declares core's Vite so npm installs one copy. Left on the old version after core
   // moves its pin, the app would load two Vites again.
@@ -342,6 +452,7 @@ test("moves a declared vite to the version the upgraded core pins", async () => 
         if (command.args.includes("@farm.js/core@latest")) {
           await installCore(root, { vite: "8.4.5" });
         }
+        if (command.args.includes("vite@8.4.5")) await saveDevVite(root, "8.4.5");
       },
     });
 
@@ -521,6 +632,13 @@ test("requires an explicit stable or beta channel", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+async function saveDevVite(root, version) {
+  const file = path.join(root, "package.json");
+  const manifest = JSON.parse(await readFile(file, "utf8"));
+  manifest.devDependencies.vite = version;
+  await writeFile(file, JSON.stringify(manifest));
+}
 
 async function installCore(root, dependencies) {
   const dir = path.join(root, "node_modules", "@farm.js", "core");
