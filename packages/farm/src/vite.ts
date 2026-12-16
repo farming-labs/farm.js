@@ -3306,10 +3306,13 @@ export function farmPlugin(
             (requestMethod === "GET" || requestMethod === "HEAD") &&
             configRewriteSource === undefined &&
             (requestUrl.startsWith("/@") || requestUrl.startsWith("/node_modules/"));
-          // Vite's internal endpoints (/@vite/client, /@fs/, /@id/, /@react-refresh) and
-          // dependency modules (/node_modules/.vite/...) bypass Farm routing. When the URL
-          // contains no percent escapes it cannot fail malformed-pathname validation either.
-          if (isInternalViteAssetRequest && !requestUrl.includes("%")) {
+          // A browser loading a script skips public files. A navigation under the same prefix
+          // can still name a public directory such as /@author.
+          if (
+            isInternalViteAssetRequest &&
+            req.headers["sec-fetch-dest"] === "script" &&
+            !requestUrl.includes("%")
+          ) {
             return next();
           }
 
@@ -3328,10 +3331,6 @@ export function farmPlugin(
             res.setHeader("Content-Type", "application/json; charset=utf-8");
             res.end(requestMethod === "HEAD" ? undefined : FARM_MALFORMED_REQUEST_BODY);
             return;
-          }
-
-          if (isInternalViteAssetRequest) {
-            return next();
           }
 
           // Vite loading a file as an ESM/CSS module is not a request for public files, config
@@ -3354,6 +3353,8 @@ export function farmPlugin(
               return next();
             }
           }
+
+          if (isInternalViteAssetRequest) return next();
 
           // A routeRules `cors` preflight is answered ahead of middleware and routes, as
           // production's route rule does.
