@@ -747,6 +747,7 @@
 .blog-filter {
   display: flex;
   flex: 1 1 auto;
+  min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
@@ -760,49 +761,81 @@
 .blog-filter-rule > h2 {
   flex-shrink: 0;
 }
+/* Categories read as text tabs on one line: the active one is bright and underlined, the rest
+   muted. Past the row's width they scroll sideways instead of wrapping into a second row. */
 .blog-filter-categories {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 18px;
+  /* Room for the focus ring, which the scroll container would otherwise clip. */
+  margin: -3px;
+  padding: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.blog-filter-categories::-webkit-scrollbar {
+  display: none;
 }
 .blog-filter-chip,
 .blog-filter-clear {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 6px;
-  min-height: 26px;
-  padding: 0 9px;
-  border: 1px solid #2e2e2e;
   background: transparent;
-  color: #a6a6a6;
+  color: #929292;
   font-family: var(--font-graft-mono), ui-monospace, monospace;
   font-size: 10px;
   letter-spacing: 0.05em;
   text-transform: uppercase;
+  white-space: nowrap;
   cursor: pointer;
   transition:
-    color 120ms ease,
-    border-color 120ms ease,
-    background-color 120ms ease;
+    color 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.blog-filter-chip:hover,
+.blog-filter-chip {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid transparent;
+}
+.blog-filter-clear {
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid #2e2e2e;
+}
+.blog-filter-chip:hover {
+  color: #ededed;
+}
 .blog-filter-clear:hover {
   border-color: #5a5a5a;
   color: #fff;
 }
+.blog-filter-chip:focus-visible {
+  outline: 1px solid #ededed;
+  outline-offset: 2px;
+}
 .blog-filter-chip[aria-pressed="true"] {
-  border-color: #ededed;
-  background: #ededed;
-  color: #000;
+  border-bottom-color: #ededed;
+  color: #ededed;
 }
 .blog-filter-count {
-  color: #6f6f6f;
+  color: #6e6e6e;
 }
 .blog-filter-chip[aria-pressed="true"] .blog-filter-count {
-  color: #555;
+  color: #929292;
+}
+@media (pointer: coarse) {
+  .blog-filter-chip {
+    min-height: 44px;
+  }
 }
 .blog-filter-search {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 8px;
   width: min(100%, 220px);
