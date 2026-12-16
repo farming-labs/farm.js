@@ -41,6 +41,16 @@ export interface FarmUpgradePlan {
   packages: FarmUpgradePackage[];
   skipped: FarmSkippedUpgradePackage[];
   commands: FarmUpgradeCommand[];
+  /**
+   * Where the app declares `vite`. The upgrade moves it to the version the upgraded
+   * `@farm.js/core` pins, once the package manager has installed that core.
+   */
+  vite: FarmUpgradeDeclaredVite[];
+}
+
+export interface FarmUpgradeDeclaredVite {
+  section: FarmDependencySection;
+  current: string;
 }
 
 export interface FarmUpgradeOptions {
@@ -54,6 +64,8 @@ export interface FarmUpgradeOptions {
 export interface FarmUpgradeResult {
   plan: FarmUpgradePlan;
   executed: boolean;
+  /** The app's `vite`, moved to the version core pins. Absent when it already matched. */
+  vite?: { from: string; to: string };
 }
 
 export type FarmUpgradeCommandRunner = (command: FarmUpgradeCommand) => Promise<void>;
@@ -65,6 +77,12 @@ type ProjectPackageJson = {
   optionalDependencies?: Record<string, unknown>;
   peerDependencies?: Record<string, unknown>;
 };
+
+/** Where an app installs its own `vite`. A peer range is a library's contract, not a pin. */
+const APP_SECTIONS: ReadonlySet<FarmDependencySection> = new Set([
+  "dependencies",
+  "devDependencies",
+]);
 
 const DEPENDENCY_SECTIONS: readonly FarmDependencySection[] = [
   "dependencies",
@@ -94,15 +112,19 @@ export async function createFarmUpgradePlan(options: FarmUpgradeOptions): Promis
     options.packageManager || detectFarmPackageManager(root, packageJson.packageManager);
   const packages: FarmUpgradePackage[] = [];
   const skipped: FarmSkippedUpgradePackage[] = [];
+  const vite: FarmUpgradeDeclaredVite[] = [];
 
   for (const section of DEPENDENCY_SECTIONS) {
     const dependencies = packageJson[section];
     if (!dependencies || typeof dependencies !== "object") continue;
 
     for (const [name, rawSpecifier] of Object.entries(dependencies)) {
+      const current = typeof rawSpecifier === "string" ? rawSpecifier : String(rawSpecifier);
+      if (name === "vite" && APP_SECTIONS.has(section) && !isLocalSpecifier(current)) {
+        vite.push({ section, current });
+      }
       if (!name.startsWith("@farm.js/")) continue;
 
-      const current = typeof rawSpecifier === "string" ? rawSpecifier : String(rawSpecifier);
       if (isLocalSpecifier(current)) {
         skipped.push({
           name,
@@ -143,6 +165,7 @@ export async function createFarmUpgradePlan(options: FarmUpgradeOptions): Promis
     packages,
     skipped,
     commands: createUpgradeCommands(root, packageManager, packages),
+    vite: packages.some((entry) => entry.name === "@farm.js/core") ? vite : [],
   };
 }
 
@@ -153,15 +176,71 @@ export async function upgradeFarm(options: FarmUpgradeOptions): Promise<FarmUpgr
   }
 
   const runCommand = options.runCommand || runFarmUpgradeCommand;
-  const repeatedPackages = getRepeatedPackages(plan.packages);
-  for (const [index, command] of plan.commands.entries()) {
-    if (repeatedPackages.length > 0 && index === plan.commands.length - 1) {
-      await restoreRepeatedDependencySections(plan.packageJsonPath, repeatedPackages);
+  await runUpgradeCommands(plan.packageJsonPath, plan.commands, plan.packages, runCommand);
+  const vite = await followCoreVite(plan, runCommand);
+
+  return { plan, executed: true, ...(vite ? { vite } : {}) };
+}
+
+async function runUpgradeCommands(
+  packageJsonPath: string,
+  commands: FarmUpgradeCommand[],
+  packages: FarmUpgradePackage[],
+  runCommand: FarmUpgradeCommandRunner,
+): Promise<void> {
+  const repeatedPackages = getRepeatedPackages(packages);
+  for (const [index, command] of commands.entries()) {
+    if (repeatedPackages.length > 0 && index === commands.length - 1) {
+      await restoreRepeatedDependencySections(packageJsonPath, repeatedPackages);
     }
     await runCommand(command);
   }
+}
 
-  return { plan, executed: true };
+/**
+ * Core pins Vite exactly. An app that declares another version keeps its own (npm and pnpm both
+ * do), installs core's copy beside it, and loads two Vites, so `vite` follows core's pin.
+ */
+async function followCoreVite(
+  plan: FarmUpgradePlan,
+  runCommand: FarmUpgradeCommandRunner,
+): Promise<{ from: string; to: string } | undefined> {
+  if (plan.vite.length === 0) return undefined;
+  const core = await readInstalledCoreManifest(plan.root);
+  if (!core) {
+    throw new Error(
+      `Upgraded the Farm.js packages, but could not find the installed @farm.js/core to read the Vite version it pins. Set \`vite\` in ${plan.packageJsonPath} to the \`dependencies.vite\` of @farm.js/core's package.json so the app installs one Vite.`,
+    );
+  }
+  const pinned = core.dependencies?.vite;
+  if (typeof pinned !== "string" || plan.vite.every((entry) => entry.current === pinned)) {
+    return undefined;
+  }
+
+  const packages = plan.vite.map(({ section, current }) => ({
+    name: "vite",
+    current,
+    section,
+    target: `vite@${pinned}`,
+  }));
+  await runUpgradeCommands(
+    plan.packageJsonPath,
+    createUpgradeCommands(plan.root, plan.packageManager, packages, { exact: true }),
+    packages,
+    runCommand,
+  );
+  return { from: plan.vite[0].current, to: pinned };
+}
+
+/** The `@farm.js/core` the app resolves: the nearest node_modules above the project root. */
+async function readInstalledCoreManifest(
+  root: string,
+): Promise<{ dependencies?: Record<string, unknown> } | undefined> {
+  for (let dir = root; ; dir = path.dirname(dir)) {
+    const manifestPath = path.join(dir, "node_modules", "@farm.js", "core", "package.json");
+    if (existsSync(manifestPath)) return JSON.parse(await readFile(manifestPath, "utf8"));
+    if (path.dirname(dir) === dir) return undefined;
+  }
 }
 
 export function formatFarmUpgradePlan(plan: FarmUpgradePlan): string {
@@ -175,6 +254,12 @@ export function formatFarmUpgradePlan(plan: FarmUpgradePlan): string {
 
   for (const entry of plan.packages) {
     lines.push(`  ${entry.name} (${entry.section}): ${entry.current} -> ${plan.channel}`);
+  }
+
+  for (const entry of plan.vite) {
+    lines.push(
+      `  vite (${entry.section}): ${entry.current} -> the version @farm.js/core pins, after it installs`,
+    );
   }
 
   if (plan.skipped.length > 0) {
@@ -221,8 +306,15 @@ function createUpgradeCommands(
   root: string,
   packageManager: FarmPackageManager,
   packages: FarmUpgradePackage[],
+  { exact = false }: { exact?: boolean } = {},
 ): FarmUpgradeCommand[] {
   const command = packageManager === "npm" ? "install" : "add";
+  // npm saves `pkg@1.2.3` as `^1.2.3`, which a later install may resolve past the pin.
+  const exactFlags = !exact
+    ? []
+    : packageManager === "npm" || packageManager === "pnpm"
+      ? ["--save-exact"]
+      : ["--exact"];
 
   const commands = DEPENDENCY_SECTIONS.flatMap((section) => {
     const targets = packages
@@ -233,7 +325,12 @@ function createUpgradeCommands(
     return [
       {
         command: packageManager,
-        args: [command, ...getDependencySectionFlags(packageManager, section), ...targets],
+        args: [
+          command,
+          ...getDependencySectionFlags(packageManager, section),
+          ...exactFlags,
+          ...targets,
+        ],
         cwd: root,
       },
     ];

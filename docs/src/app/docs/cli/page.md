@@ -127,6 +127,12 @@ is a regular, development, optional, or peer dependency (including packages repe
 `link:`, `portal:`, and `catalog:` references. Use `--dry-run` to inspect the commands without
 changing the project.
 
+`@farm.js/core` pins an exact Vite version. When the app declares `vite` in `dependencies` or
+`devDependencies`, as new starters do, `farm upgrade` installs the upgraded core first and then
+saves `vite` at the exact version that core pins. An app that kept another Vite version would
+install core's copy beside its own and load two Vites. `farm upgrade` leaves `vite` alone when it
+already matches, is a local reference, or is only a peer dependency.
+
 `farm dev` runs the web dev server from the app's own `@farm.js/core`, the copy its config and
 modules import, even when `@farm.js/cli` was released with another core version, and warns when the
 two versions differ. An app without its own core (or whose core has no `./server` export) uses the
