@@ -903,6 +903,45 @@
   border-radius: 2px;
   background: #000;
 }
+/* An autoPlay film's click target: the whole picture, with its label only on hover or focus so
+   the film reads as a figure rather than a player. While the browser holds the sound back, the
+   label stays up to say so. */
+.bv-watch {
+  position: absolute;
+  inset: 10px;
+  z-index: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 12px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  cursor: pointer;
+}
+.bv-watch:focus-visible {
+  outline: 1px solid rgb(255 255 255 / 0.6);
+  outline-offset: 2px;
+}
+.bv-watch-label {
+  padding: 5px 8px;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 3px;
+  background: rgb(0 0 0 / 0.72);
+  color: #ededed;
+  font-family: var(--font-graft-mono), ui-monospace, monospace;
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  text-transform: uppercase;
+  opacity: 0;
+  transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.bv-watch:hover .bv-watch-label,
+.bv-watch:focus-visible .bv-watch-label,
+.bv-watch[data-sound-blocked] .bv-watch-label {
+  opacity: 1;
+}
 .blog-video figcaption {
   margin-top: 0.8rem;
   text-align: center;

@@ -281,6 +281,8 @@ The deployment ID is a consistency marker, not a secret or an authorization boun
 
 Use `target: "node"` when you want to run the app on your own server, VPS, container, or platform that expects a long-running Node process. Farm.js builds the app with Nitro's Node server preset.
 
+To deploy from GitHub to your own server, with HTTPS, a database, and a deployment for every branch set up for you, use [Server Deployments](/docs/infra-deployments) in Farm.js Infra.
+
 **farm.config.ts**
 
 ```ts

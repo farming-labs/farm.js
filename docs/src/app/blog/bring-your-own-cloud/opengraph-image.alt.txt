@@ -1,0 +1,1 @@
+Bring your own cloud. Push to deploy to your server, on your own domain. Beside the title, a server rack sits inside a cloud drawn in gray pixels, above a ready deployment at docs.web-1-k3x9qa.srv.farmjs.dev and the domain example.com it points to.

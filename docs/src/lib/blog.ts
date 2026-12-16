@@ -413,10 +413,31 @@ export const mcpfsSections = [
   ["try-it", "Try it"],
 ] as const satisfies BlogSections;
 
+export const byocPost: BlogPost = {
+  href: "/blog/bring-your-own-cloud",
+  title: "Bring your own cloud. Push to deploy to your own server.",
+  description:
+    "Farm.js Infra now deploys to servers you own. Run one command on the server, and every push builds there and goes live over HTTPS, with a preview for each branch and your own domain.",
+  ...AUTHOR,
+  date: "Dec 2026",
+  dateTime: "2026-12-15",
+  category: "Release",
+};
+
+export const byocSections = [
+  ["the-short-version", "The short version"],
+  ["four-steps-like-the-video", "Four steps"],
+  ["farm-js-apps-need-no-changes", "Farm.js apps"],
+  ["measured-on-a-small-server", "Measured"],
+  ["what-it-doesnt-do", "Limits", "What it doesn't do"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
 /** Every post. The index features the first and lists the rest. */
 // The index features the first entry, so the 0.2 release stays pinned above newer posts.
 export const posts: readonly { post: BlogPost; sections: BlogSections }[] = [
   { post: releasePreviewPost, sections: releasePreviewSections },
+  { post: byocPost, sections: byocSections },
   { post: mcpfsPost, sections: mcpfsSections },
   { post: openshipPost, sections: openshipSections },
   { post: whyFarmPost, sections: whyFarmSections },
