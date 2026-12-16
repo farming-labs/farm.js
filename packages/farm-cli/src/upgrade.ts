@@ -109,7 +109,7 @@ export async function createFarmUpgradePlan(options: FarmUpgradeOptions): Promis
   }
 
   const packageManager =
-    options.packageManager || detectFarmPackageManager(root, packageJson.packageManager);
+    options.packageManager || (await detectUpgradePackageManager(root, packageJson.packageManager));
   const packages: FarmUpgradePackage[] = [];
   const skipped: FarmSkippedUpgradePackage[] = [];
   const vite: FarmUpgradeDeclaredVite[] = [];
@@ -229,6 +229,16 @@ async function followCoreVite(
     packages,
     runCommand,
   );
+  // pnpm 8 can retain a range such as ^8.4.1 even after add --save-exact vite@8.4.1.
+  if (plan.packageManager === "pnpm") {
+    const source = await readFile(plan.packageJsonPath, "utf8");
+    const manifest = JSON.parse(source) as ProjectPackageJson;
+    if (plan.vite.some(({ section }) => manifest[section]?.vite !== pinned)) {
+      for (const { section } of plan.vite) (manifest[section] ??= {}).vite = pinned;
+      await writeProjectManifest(plan.packageJsonPath, source, manifest);
+      await runCommand({ command: "pnpm", args: ["install", "--lockfile-only"], cwd: plan.root });
+    }
+  }
   return { from: plan.vite[0].current, to: pinned };
 }
 
@@ -281,6 +291,13 @@ export function detectFarmPackageManager(
   root: string,
   packageManagerField?: unknown,
 ): FarmPackageManager {
+  return localPackageManager(root, packageManagerField) ?? "npm";
+}
+
+function localPackageManager(
+  root: string,
+  packageManagerField?: unknown,
+): FarmPackageManager | undefined {
   if (typeof packageManagerField === "string") {
     const name = packageManagerField.split("@", 1)[0];
     if (isFarmPackageManager(name)) return name;
@@ -299,7 +316,33 @@ export function detectFarmPackageManager(
     }
   }
 
-  return "npm";
+  return undefined;
+}
+
+async function detectUpgradePackageManager(
+  root: string,
+  field: unknown,
+): Promise<FarmPackageManager> {
+  const local = localPackageManager(root, field);
+  if (local) return local;
+
+  // A member can share the workspace's lockfile and packageManager. Never move the command there.
+  for (let dir = root; ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, "pnpm-workspace.yaml"))) {
+      const file = path.join(dir, "package.json");
+      const manifest = existsSync(file) ? JSON.parse(await readFile(file, "utf8")) : undefined;
+      return detectFarmPackageManager(dir, manifest?.packageManager);
+    }
+    if (path.dirname(dir) === dir || existsSync(path.join(dir, ".git"))) return "npm";
+  }
+}
+
+/** Only a pnpm install targeting the root itself needs explicit workspace approval. */
+export function packageAddArgs(root: string, packageManager: FarmPackageManager): string[] {
+  if (packageManager === "npm") return ["install"];
+  return packageManager === "pnpm" && existsSync(path.join(root, "pnpm-workspace.yaml"))
+    ? ["add", "--workspace-root"]
+    : ["add"];
 }
 
 function createUpgradeCommands(
@@ -308,7 +351,7 @@ function createUpgradeCommands(
   packages: FarmUpgradePackage[],
   { exact = false }: { exact?: boolean } = {},
 ): FarmUpgradeCommand[] {
-  const command = packageManager === "npm" ? "install" : "add";
+  const addArgs = packageAddArgs(root, packageManager);
   // npm saves `pkg@1.2.3` as `^1.2.3`, which a later install may resolve past the pin.
   const exactFlags = !exact
     ? []
@@ -326,7 +369,7 @@ function createUpgradeCommands(
       {
         command: packageManager,
         args: [
-          command,
+          ...addArgs,
           ...getDependencySectionFlags(packageManager, section),
           ...exactFlags,
           ...targets,
@@ -382,6 +425,14 @@ async function restoreRepeatedDependencySections(
     }
   }
 
+  await writeProjectManifest(packageJsonPath, source, packageJson);
+}
+
+async function writeProjectManifest(
+  packageJsonPath: string,
+  source: string,
+  packageJson: ProjectPackageJson,
+): Promise<void> {
   const indentation = /^([\t ]+)"/m.exec(source)?.[1] ?? "  ";
   await writeFile(packageJsonPath, `${JSON.stringify(packageJson, null, indentation)}\n`, "utf8");
 }

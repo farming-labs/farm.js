@@ -127,6 +127,11 @@ is a regular, development, optional, or peer dependency (including packages repe
 `link:`, `portal:`, and `catalog:` references. Use `--dry-run` to inspect the commands without
 changing the project.
 
+In a pnpm workspace, run `farm upgrade` from the app you want to upgrade. A member without
+its own `packageManager` or lockfile uses the workspace's package manager. Farm.js runs the
+commands in the member directory. It passes `--workspace-root` to `pnpm add` only when
+the app itself contains `pnpm-workspace.yaml`, as new starters do.
+
 `@farm.js/core` pins an exact Vite version. When the app declares `vite` in `dependencies` or
 `devDependencies`, as new starters do, `farm upgrade` installs the upgraded core first and then
 saves `vite` at the exact version that core pins. An app that kept another Vite version would
