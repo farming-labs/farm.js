@@ -12893,19 +12893,16 @@ async function handleFarmRequest(request, adapterContext) {
       : "handleFarmRequestInContext(request, null, false, Date.now(), adapterContext, requestUrl)"
   };
   ${
-    config.md?.enabled
-      ? `const pathname = getFarmRoutePathname(requestUrl.pathname);
-  if (matchPageRoute(pathname)) {
-    // The Link header advertises the public .md URL, like the head alternate.
-    return applyMarkdownNegotiationHeaders(response, {
-      config: farmMarkdownConfig,
-      pathname: requestUrl.pathname,
-      routePathname: getFarmRoutePathname,
-    });
-  }`
-      : ""
+    config.md?.enabled && pageRoutes.length > 0
+      ? `// The Link header advertises the original public URL, even after a rewrite.
+  return applyMarkdownNegotiationHeaders(response, {
+    config: farmMarkdownConfig,
+    pathname: requestUrl.pathname,
+    routePathname: getFarmRoutePathname,
+    routeExists: (pathname) => Boolean(matchPageRoute(getFarmRoutePathname(pathname))),
+  });`
+      : "return response;"
   }
-  return response;
 }
 
 // Middleware that let a request through may have been a guard: an IP allowlist, an API key

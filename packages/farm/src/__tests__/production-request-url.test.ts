@@ -7,7 +7,12 @@ import { describe, expect, it, vi } from "vitest";
 import { applyMarkdownNegotiationHeaders, resolveMarkdownConfig } from "../markdown";
 import { fetchFarmExternalRewrite } from "../server/response";
 
-function runtime(i18n = false, rewriteDestination = "/base/fr/new?q=rewritten") {
+function runtime({
+  i18n = false,
+  rewriteDestination = "/base/fr/new?q=rewritten",
+  contentType = "text/html",
+  hasPages = true,
+} = {}) {
   const source = fs.readFileSync(path.join(process.cwd(), "src/nitro/universal-build.ts"), "utf8");
   const start = source.indexOf("async function handleFarmRequest(");
   const inner = source.indexOf("async function handleFarmRequestInContext(", start);
@@ -19,15 +24,20 @@ function runtime(i18n = false, rewriteDestination = "/base/fr/new?q=rewritten") 
   // Execute its outer handler and real URL/redirect/rewrite prefix; replace
   // the unrelated page renderer with a response exposing the resolved URL.
   const handlers =
-    new Function("config", `return \`${source.slice(start, end)}\`;`)({
-      i18n: { enabled: i18n },
-      md: { enabled: true },
-    }) +
-    '\nreturn new Response(JSON.stringify({pathname, search: url.search}), {headers:{"content-type":"text/html"}});\n}';
+    new Function("config", "pageRoutes", `return \`${source.slice(start, end)}\`;`)(
+      {
+        i18n: { enabled: i18n },
+        md: { enabled: true },
+      },
+      hasPages ? [{}] : [],
+    ) +
+    '\nreturn new Response(JSON.stringify({pathname, search: url.search}), {headers:{"content-type":contentType}});\n}';
   const parses = vi.fn();
+  const matchPageRoute = vi.fn(() => true);
   const routePathname = (pathname: string) =>
     pathname.replace(/^\/base/, "").replace(/^\/fr(?=\/)/, "");
   const request = new Function(
+    "contentType",
     "URL",
     "getFarmRoutePathname",
     "farmMarkdownConfig",
@@ -51,6 +61,7 @@ function runtime(i18n = false, rewriteDestination = "/base/fr/new?q=rewritten") 
     "farmRequestedUrls",
     `${handlers}\nreturn handleFarmRequest;`,
   )(
+    contentType,
     new Proxy(URL, {
       construct(target, args) {
         parses(...args);
@@ -60,7 +71,7 @@ function runtime(i18n = false, rewriteDestination = "/base/fr/new?q=rewritten") 
     routePathname,
     resolveMarkdownConfig(undefined),
     applyMarkdownNegotiationHeaders,
-    () => true,
+    matchPageRoute,
     () => null,
     ["/old"],
     (_request: Request, pathname: string) => pathname !== "/old",
@@ -79,10 +90,37 @@ function runtime(i18n = false, rewriteDestination = "/base/fr/new?q=rewritten") 
     fetchFarmExternalRewrite,
     new WeakMap<Request, string>(),
   ) as (request: Request, adapterContext?: unknown) => Promise<Response>;
-  return { request, parses };
+  return { request, parses, matchPageRoute };
 }
 
 describe("production request URL ownership", () => {
+  it.each(["application/json", "application/octet-stream", "text/plain"])(
+    "skips the page table when an API responds with %s",
+    async (contentType) => {
+      const r = runtime({ contentType });
+      const response = await r.request(new Request("https://farm.test/api/data"));
+      expect(r.matchPageRoute).not.toHaveBeenCalled();
+      expect(response.headers.has("link")).toBe(false);
+      expect(response.headers.has("vary")).toBe(false);
+      expect(await response.json()).toEqual({ pathname: "/api/data", search: "" });
+    },
+  );
+
+  it("omits Markdown negotiation when the app has no pages", async () => {
+    const r = runtime({ hasPages: false });
+    const response = await r.request(new Request("https://farm.test/api/html"));
+    expect(r.matchPageRoute).not.toHaveBeenCalled();
+    expect(response.headers.has("link")).toBe(false);
+  });
+
+  it("keeps HTML from a non-page out of Markdown negotiation", async () => {
+    const r = runtime();
+    r.matchPageRoute.mockReturnValue(false);
+    const response = await r.request(new Request("https://farm.test/base/fr/api/data"));
+    expect(r.matchPageRoute).toHaveBeenCalledExactlyOnceWith("/api/data");
+    expect(response.headers.has("link")).toBe(false);
+  });
+
   it("parses once for rendering and Markdown response negotiation", async () => {
     const r = runtime();
     const response = await r.request(new Request("https://farm.test/page?q=one&q=two"));
@@ -94,7 +132,7 @@ describe("production request URL ownership", () => {
   it.each([false, true])(
     "reparses configured rewrites without changing original negotiation (i18n=%s)",
     async (i18n) => {
-      const r = runtime(i18n);
+      const r = runtime({ i18n });
       const response = await r.request(new Request("https://farm.test/base/fr/old?q=original"));
       expect(await response.json()).toEqual({ pathname: "/base/fr/new", search: "?q=rewritten" });
       // The outer response still negotiates against the original public URL,
@@ -112,7 +150,7 @@ describe("production request URL ownership", () => {
     const address = upstream.address();
     if (!address || typeof address === "string") throw new Error("No upstream");
     try {
-      const r = runtime(false, `http://127.0.0.1:${address.port}/new`);
+      const r = runtime({ rewriteDestination: `http://127.0.0.1:${address.port}/new` });
       const response = await r.request(new Request("https://farm.test/base/fr/old?q=one"));
       expect(response.headers.get("content-encoding")).toBeNull();
       expect(await response.text()).toBe("upstream /new");
@@ -211,7 +249,7 @@ describe("production request URL ownership", () => {
     const address = upstream.address();
     if (!address || typeof address === "string") throw new Error("No upstream");
     try {
-      const r = runtime(false, `http://127.0.0.1:${address.port}/login`);
+      const r = runtime({ rewriteDestination: `http://127.0.0.1:${address.port}/login` });
       const response = await r.request(new Request("https://farm.test/base/fr/old"));
       // The visitor gets the upstream's redirect and its cookies, as the docs promise: the
       // upstream response, not the page it points at fetched on the visitor's behalf.

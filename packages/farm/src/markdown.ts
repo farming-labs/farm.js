@@ -138,6 +138,8 @@ export interface CreateMarkdownMirrorResponseOptions {
 export interface ApplyMarkdownNegotiationHeadersOptions {
   config?: FarmMarkdownResolvedConfig;
   pathname: string;
+  /** @internal Only HTML responses need to search the page routes for a Markdown alternate. */
+  routeExists?: (pathname: string) => boolean;
   /** See {@link ResolveMarkdownMirrorTargetOptions.routePathname}. */
   routePathname?: FarmMarkdownRoutePathname;
 }
@@ -450,7 +452,10 @@ export function applyMarkdownNegotiationHeaders(
   response: Response,
   options: ApplyMarkdownNegotiationHeadersOptions,
 ): Response {
-  if (!isHtmlResponse(response)) {
+  if (
+    !isHtmlResponse(response) ||
+    (options.routeExists && !options.routeExists(options.pathname))
+  ) {
     return response;
   }
 
