@@ -292,6 +292,13 @@ describe("resolveFarmOptimizedPackageImports", () => {
     expect(FARM_OPTIMIZED_PACKAGE_IMPORTS).toContain("react-icons/fa");
   });
 
+  it("optimizes the docs engine, so a build follows docs.config.ts to defineDocs alone", () => {
+    expect(resolveFarmOptimizedPackageImports(undefined).has("@farming-labs/docs")).toBe(true);
+    // The installed engine's entry only re-exports, so its imports can be rewritten.
+    const barrel = readFarmPackageBarrel(import.meta.dirname, "@farming-labs/docs");
+    expect(barrel?.get("defineDocs")?.file).toMatch(/[\\/]define-docs\.mjs$/);
+  });
+
   it("is left out of Farm's own pipeline, whose server loads these packages with Node", async () => {
     // lucide-react's `node` condition is its CommonJS build: there, a deep ES module import would
     // load a second copy of the package next to the one Node loads for every other import.

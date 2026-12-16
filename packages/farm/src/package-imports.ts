@@ -23,8 +23,12 @@ import path from "node:path";
 import { initSync as initModuleLexer, parse as lexModule } from "es-module-lexer";
 import type { Plugin } from "vite";
 
-/** Packages optimized by default: the list Next.js ships, which Farm apps share. */
+/**
+ * Packages optimized by default: the list Next.js ships, which Farm apps share, and the docs
+ * engine, whose 300-odd exports every `docs.config.ts` reaches for `defineDocs`.
+ */
 export const FARM_OPTIMIZED_PACKAGE_IMPORTS: readonly string[] = [
+  "@farming-labs/docs",
   "lucide-react",
   "date-fns",
   "lodash-es",
