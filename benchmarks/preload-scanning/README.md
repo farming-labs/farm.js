@@ -124,3 +124,20 @@ candidate and two baseline arms through all six orders, warms each six times, an
 samples per arm per route. Each request carries a consent cookie. After priming, it checks for
 a private PPR hit, identical headings and preload hints across arms, and a stable body hash
 within each server. JSON output includes medians, p95s and raw timings.
+
+## Client module preloads
+
+Run `node benchmarks/preload-scanning/client-modules.mjs` from the repository root.
+Pass a Git revision to compare against a different baseline. The script reads the generated
+server helpers from source and builds a synthetic manifest in memory. It needs no app or build.
+
+Eight components each import 16 shared chunks and one of their own. One document references
+each component once. Another repeats the same group 32 times. Both must emit the same ordered
+links. Plain HTML, a single eager island and a deferred island serve as controls. The script
+also checks byte equality for initial pages and navigations, with and without a page module.
+
+Each implementation warms up for 60 renders per case. The script rotates through all six
+orders of the baseline, candidate and a second baseline over 30 rounds of 100 calls each.
+JSON includes all samples, the median and p95 of batch means in microseconds per call, source
+hashes and host details. Compare the two baselines to gauge noise. This measures only the
+server work to generate preload tags.

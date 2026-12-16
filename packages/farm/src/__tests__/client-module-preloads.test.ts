@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { rolldown } from "rolldown";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   collectFarmClientModulePreloads,
   createFarmClientModulePreloadPlugin,
@@ -389,10 +389,15 @@ describe("the server's client module preloads", () => {
     path.join(process.cwd(), "src", "nitro", "universal-build.ts"),
     "utf8",
   );
-  const start = source.indexOf("const farmClientEntryPreloadTags = farmClientModulePreloads");
+  const start = source.search(/^const farmClient(?:Module|Entry)PreloadTags = /m);
+  expect(start).toBeGreaterThan(-1);
   const bootStart = source.indexOf("function renderFarmClientBootPreloads(", start);
   const end = source.indexOf("\n}\n", bootStart);
-  const create = (manifest: FarmClientModulePreloadManifest | null, security = {}) =>
+  const create = (
+    manifest: FarmClientModulePreloadManifest | null,
+    security = {},
+    escapeAttribute = (value: string) => value,
+  ) =>
     new Function(
       "farmClientModulePreloads",
       "farmSecurityConfig",
@@ -400,12 +405,7 @@ describe("the server's client module preloads", () => {
       "FARM_DEFERRED_ISLAND_STRATEGY",
       `${source.slice(start, end + 2).replace(/\\([\\`$])/g, "$1")}
 return { canDeferFarmRenderer, renderFarmClientModulePreloads, renderFarmClientBootPreloads };`,
-    )(
-      manifest,
-      security,
-      (value: string) => value,
-      /\sstrategy="(?:interaction|visible|idle)"/,
-    ) as {
+    )(manifest, security, escapeAttribute, /\sstrategy="(?:interaction|visible|idle)"/) as {
       canDeferFarmRenderer(
         markup: string | null,
         pageModule: string | string[] | undefined,
@@ -511,6 +511,51 @@ return { canDeferFarmRenderer, renderFarmClientModulePreloads, renderFarmClientB
       "entry.js",
       "counter.js",
       "react.js",
+    ]);
+  });
+
+  it("walks a repeated card's imports once per document, even across islands and server trees", () => {
+    const card = [4, 2];
+    const walk = vi.spyOn(card, Symbol.iterator);
+    const { renderFarmClientModulePreloads: render } = create({
+      ...manifest,
+      modules: { "/card.tsx": card },
+    });
+    const deferred = '<f-island src="/card.tsx" strategy="visible"></f-island>';
+    const html =
+      deferred + '<f-island src="/card.tsx"></f-island>' + '{"r":"/card.tsx"}'.repeat(150);
+    expect(hrefs(render(html, undefined, false, false))).toEqual([
+      "chunks/react.js",
+      "chunks/react-dom.js",
+      "chunks/page.js",
+    ]);
+    expect(walk).toHaveBeenCalledTimes(1);
+    expect(hrefs(render(deferred, undefined, true, false))).toEqual(["chunks/react.js"]);
+    expect(hrefs(render(html, "/card.tsx", true, false))).toEqual([
+      "chunks/react.js",
+      "chunks/page.js",
+      "chunks/react-dom.js",
+    ]);
+    expect(walk).toHaveBeenCalledTimes(2);
+  });
+
+  it("escapes a shared chunk once per build and keeps document choices separate", () => {
+    const escape = vi.fn((value: string) => value.replaceAll("&", "&amp;"));
+    const file = "chunks/card&tile.js";
+    const build = create({ ...manifest, files: [...manifest.files.slice(0, 4), file] }, {}, escape);
+    const render = build.renderFarmClientModulePreloads;
+    expect(escape).not.toHaveBeenCalledWith(file);
+    expect(render(null, "/src/app/page.tsx", false, true)).toContain(
+      'href="/chunks/card&amp;tile.js"',
+    );
+    expect(render(null, undefined, false, true)).not.toContain("card");
+    expect(render(null, "/src/app/page.tsx", true, false)).toContain(
+      'href="/chunks/card&amp;tile.js"',
+    );
+    expect(escape.mock.calls.filter(([value]) => value === file)).toHaveLength(1);
+    expect(hrefs(renderFarmClientModulePreloads(null, "/src/app/page.tsx", true, false))).toEqual([
+      "chunks/react.js",
+      "chunks/page.js",
     ]);
   });
 
