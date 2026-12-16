@@ -400,6 +400,7 @@ const sidebar = [
     children: [
       { label: "Analytics", slug: "infra-analytics", icon: "chart" },
       { label: "Instant Preview", slug: "preview", icon: "globe" },
+      { label: "Server Deployments", slug: "infra-deployments", icon: "server" },
       { label: "Hosted Databases", slug: "storage#hosted-by-farmjs-infra", icon: "database" },
       { label: "Cron Jobs", slug: "cron#run-by-farmjs-infra", icon: "calendar-clock" },
       {

@@ -11,6 +11,10 @@ Releases, engineering notes, and ideas.
 
 What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra.
 
+## [Bring your own cloud. Push to deploy to your own server.](/blog/bring-your-own-cloud)
+
+Farm.js Infra now deploys to servers you own. Run one command on the server, and every push builds there and goes live over HTTPS, with a preview for each branch and your own domain.
+
 ## [Mount any Farm.js app as a filesystem.](/blog/mcpfs-and-farm-mcp)
 
 Every Farm.js site and `@farm.js/mcp` app now supports `mcpfs`-style progressive discovery: 0-RTT search and `--help`, SHA-256 verified `skill://` resources, TTL caching, and cross-platform mounts from the Farm.js CLI.
