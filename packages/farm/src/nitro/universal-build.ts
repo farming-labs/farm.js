@@ -11559,6 +11559,8 @@ ${generateFarmClientBootRoutesServerSource(
     : undefined,
 )}
 
+// A tag depends only on its file index in this build. Cache it on first use, never by request URL.
+const farmClientModulePreloadTags = [];
 const farmClientEntryPreloadTags = farmClientModulePreloads
   ? farmClientModulePreloads.entry.map(renderFarmClientModulePreload).join("")
   : "";
@@ -11590,7 +11592,7 @@ const FARM_POSSIBLE_HYDRATION = /<f-island\\b|<form\\b|<!--\\$[!?]-->|data-farm-
 // are low, so they don't hold back the first paint's CSS and fonts.
 function renderFarmClientModulePreload(index) {
   const entryCode = farmClientModulePreloads.entryCode;
-  return '\\n  <link rel="modulepreload" href="/' +
+  return farmClientModulePreloadTags[index] ??= '\\n  <link rel="modulepreload" href="/' +
     escapeFarmHtmlAttribute(farmClientModulePreloads.files[index]) +
     (entryCode && entryCode.includes(index) ? '">' : '" fetchpriority="low">');
 }
@@ -11600,9 +11602,13 @@ function renderFarmClientModulePreload(index) {
 function collectFarmClientDocumentModules(markup, pageModule, listed) {
   const modules = farmClientModulePreloads.modules;
   const indexes = [];
+  const visited = new Set();
   const add = (moduleId) => {
     if (!moduleId || !Object.prototype.hasOwnProperty.call(modules, moduleId)) return;
-    for (const index of modules[moduleId]) {
+    const imports = modules[moduleId];
+    if (visited.has(imports)) return;
+    visited.add(imports);
+    for (const index of imports) {
       if (listed.has(index)) continue;
       listed.add(index);
       indexes.push(index);
@@ -11613,7 +11619,7 @@ function collectFarmClientDocumentModules(markup, pageModule, listed) {
   } else if (pageModule) {
     add(pageModule);
   }
-  if (typeof markup === "string" && (markup.includes('<f-island src="') || markup.includes('"r":"/'))) {
+  if (typeof markup === "string") {
     for (const match of markup.matchAll(FARM_CLIENT_MODULE_REFERENCE_PATTERN)) {
       if (match[1] && FARM_DEFERRED_ISLAND_STRATEGY.test(match[2])) continue;
       add(match[1] || match[3]);
@@ -11671,18 +11677,17 @@ function renderFarmClientModulePreloads(markup, pageModule, navigation, hydrates
   if (!farmClientModulePreloads || (farmSecurityConfig.csp && farmSecurityConfig.csp.nonce)) return "";
   if (deferRenderer) return farmClientEntryPreloadTags;
   const hasPageModules = hasFarmClientPageModules(pageModule);
-  const hasMarkupRefs =
-    typeof markup === "string" &&
-    (markup.includes('<f-island src="') ||
-      markup.includes('"r":"/') ||
-      (farmClientModulePreloads.actions && FARM_ACTION_REFERENCE_PATTERN.test(markup)) ||
-      (farmClientModulePreloads.serverTrees && FARM_SERVER_TREE_PATTERN.test(markup)));
+  const hasModuleRefs = typeof markup === "string" && /<f-island src="|"r":"\\//.test(markup);
+  const hasMarkupRefs = hasModuleRefs ||
+    (typeof markup === "string" &&
+      ((farmClientModulePreloads.actions && FARM_ACTION_REFERENCE_PATTERN.test(markup)) ||
+       (farmClientModulePreloads.serverTrees && FARM_SERVER_TREE_PATTERN.test(markup))));
   const baseTags = farmStaticPreloadBaseCache[(hydratesRoot ? 2 : 0) + (navigation ? 1 : 0)];
   if (!hasPageModules && !hasMarkupRefs) return baseTags;
   // An eager island can import React from the same chunk as the renderer. A navigation
   // omits the base renderer links, so its island still needs that import.
   const listed = new Set(navigation ? undefined : farmClientModulePreloads.renderer);
-  const extraIndexes = collectFarmClientDocumentModules(markup, pageModule, listed);
+  const extraIndexes = collectFarmClientDocumentModules(hasModuleRefs ? markup : null, pageModule, listed);
   const actionIndexes = collectFarmClientActionModules(markup, listed);
   const treeIndexes = collectFarmClientServerTreeModules(markup, listed);
   if (extraIndexes.length === 0 && actionIndexes.length === 0 && treeIndexes.length === 0) {
