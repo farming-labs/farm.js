@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { Readable } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { invokeAPIRouteEndpoint } from "../api/runtime";
 import { getCurrentRequest } from "../server/request";
 import {
@@ -140,6 +140,35 @@ describe("Farm server HTTP policy", () => {
           health: { livenessPath, readinessPath: "/health/ready" },
         }),
       ).toThrow(/browser-unstable|backslashes/);
+    }
+  });
+
+  it("assembles streamed bytes once before passing the body to a Fetch handler", async () => {
+    const bytes = new Uint8Array([99, 0, 255, 42, 99]);
+    const first = bytes.subarray(1, 3);
+    const request = new Request("https://example.com/api/upload", {
+      method: "POST",
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(first);
+          controller.enqueue(bytes.subarray(3, 4));
+          controller.close();
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+
+    const set = vi.spyOn(Uint8Array.prototype, "set");
+    try {
+      const buffered = await bufferFarmRequestBody(request, 3);
+      // Fetch can copy the ArrayBuffer internally. Farm.js should never recopy its assembled view.
+      const assembly = set.mock.calls.findIndex(([source]) => source === first);
+      expect(assembly).toBeGreaterThanOrEqual(0);
+      expect(set.mock.calls.some(([source]) => source === set.mock.contexts[assembly])).toBe(false);
+      bytes.fill(0);
+      expect(new Uint8Array(await buffered.arrayBuffer())).toEqual(new Uint8Array([0, 255, 42]));
+    } finally {
+      set.mockRestore();
     }
   });
 
