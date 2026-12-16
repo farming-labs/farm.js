@@ -426,10 +426,8 @@ export const byocPost: BlogPost = {
 
 export const byocSections = [
   ["the-short-version", "The short version"],
-  ["four-steps-like-the-video", "Four steps"],
-  ["farm-js-apps-need-no-changes", "Farm.js apps"],
-  ["measured-on-a-small-server", "Measured"],
-  ["what-it-doesnt-do", "Limits", "What it doesn't do"],
+  ["deploy-it", "Deploy it"],
+  ["farm-js-apps", "Farm.js apps"],
   ["try-it", "Try it"],
 ] as const satisfies BlogSections;
 
