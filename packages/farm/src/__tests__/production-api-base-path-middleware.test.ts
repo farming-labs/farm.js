@@ -24,12 +24,22 @@ const PATHS = [
 const PROBE_SOURCE = `
 const { default: handler } = await import(process.env.FARM_TEST_FUNCTION_URL);
 const results = {};
+globalThis.apiEvents = [];
 for (const pathname of ${JSON.stringify(PATHS)}) {
   globalThis.apiMatches = [];
   const response = await handler.fetch(new Request("https://acme.test" + pathname));
   results[pathname] = { status: response.status, body: await response.text(), matches: globalThis.apiMatches };
 }
-process.stdout.write(JSON.stringify(results));
+globalThis.apiMatches = [];
+const ping = "https://acme.test/v2/api/ping";
+await handler.fetch(new Request(ping, { method: "POST" }));
+const inactive = globalThis.apiEvents.splice(0);
+await handler.fetch(new Request(ping + "?subscribe"));
+await handler.fetch(new Request(ping, { method: "POST" }));
+globalThis.unsubscribe();
+const active = globalThis.apiEvents.splice(0);
+await handler.fetch(new Request(ping));
+process.stdout.write(JSON.stringify({ results, inactive, active, disposed: globalThis.apiEvents }));
 `;
 
 async function write(root: string, relativePath: string, source: string) {
@@ -38,7 +48,7 @@ async function write(root: string, relativePath: string, source: string) {
 }
 
 describe("production api.basePath middleware", () => {
-  it("guards the public API path and matches each allowed request once after middleware", async () => {
+  it("guards the public API path, matches once and emits only observed dispatch events", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-production-api-base-path-"));
     try {
       await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
@@ -83,7 +93,13 @@ describe("production api.basePath middleware", () => {
       await write(
         root,
         "src/app/api/ping/route.ts",
-        "export function GET() { return Response.json({ ok: true }); }",
+        `
+        import { onFarmEvent } from "@farm.js/core/observability";
+        export function GET(request) {
+          if (request.url.endsWith("?subscribe")) globalThis.unsubscribe = onFarmEvent(() => {});
+          return Response.json({ ok: true });
+        }
+      `,
       );
 
       await write(
@@ -109,6 +125,21 @@ describe("production api.basePath middleware", () => {
         }
       `,
       );
+      // Count attempts to emit, including events that have no listeners.
+      await write(
+        root,
+        "count-events.ts",
+        `
+        export * from "@farm.js/core/internal/production-runtime";
+        import { emitFarmEvent as emit } from "@farm.js/core/internal/production-runtime";
+        export function emitFarmEvent(event) {
+          if (event.type === "route.matched" || event.type.startsWith("api.")) {
+            globalThis.apiEvents.push([event.type, event.status]);
+          }
+          return emit(event);
+        }
+      `,
+      );
       const config = await resolveConfig(
         {
           root,
@@ -120,15 +151,13 @@ describe("production api.basePath middleware", () => {
           vite: {
             plugins: [
               {
-                name: "count-api-matches",
+                name: "count-api-dispatch",
                 enforce: "pre",
                 resolveId(id, importer) {
-                  if (
-                    id === "@farm.js/core/api/runtime" &&
-                    importer === "\0virtual:farm-ssr-entry"
-                  ) {
-                    return path.join(root, probe);
-                  }
+                  if (importer !== "\0virtual:farm-ssr-entry") return;
+                  if (id === "@farm.js/core/api/runtime") return path.join(root, probe);
+                  if (id === "@farm.js/core/internal/production-runtime")
+                    return path.join(root, "count-events.ts");
                 },
               },
             ],
@@ -146,7 +175,16 @@ describe("production api.basePath middleware", () => {
         ["--input-type=module", "--eval", PROBE_SOURCE],
         { env: { ...process.env, FARM_TEST_FUNCTION_URL: functionUrl } },
       );
-      expect(JSON.parse(stdout)).toEqual({
+      const { results, inactive, active, disposed } = JSON.parse(stdout);
+      expect(inactive).toEqual([]);
+      expect(active).toEqual([
+        ["api.request.complete", 200],
+        ["route.matched", null],
+        ["api.request.start", null],
+        ["api.request.complete", 405],
+      ]);
+      expect(disposed).toEqual([]);
+      expect(results).toEqual({
         "/lookup": { status: 200, body: "rewritten", matches: ["/v2/api/items/rewritten"] },
         "/v2/api/items/a%2Fb": { status: 200, body: "a/b", matches: ["/v2/api/items/a%2Fb"] },
         "/v2/api/admin/users": { status: 401, body: "denied", matches: [] },
