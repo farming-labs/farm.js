@@ -392,20 +392,32 @@ describe("the server's client module preloads", () => {
   const start = source.indexOf("const farmClientEntryPreloadTags = farmClientModulePreloads");
   const bootStart = source.indexOf("function renderFarmClientBootPreloads(", start);
   const end = source.indexOf("\n}\n", bootStart);
-  const create = (manifest: FarmClientModulePreloadManifest) =>
+  const create = (manifest: FarmClientModulePreloadManifest | null, security = {}) =>
     new Function(
       "farmClientModulePreloads",
       "farmSecurityConfig",
       "escapeFarmHtmlAttribute",
       "FARM_DEFERRED_ISLAND_STRATEGY",
       `${source.slice(start, end + 2).replace(/\\([\\`$])/g, "$1")}
-return { renderFarmClientModulePreloads, renderFarmClientBootPreloads };`,
-    )(manifest, {}, (value: string) => value, /\sstrategy="(?:interaction|visible|idle)"/) as {
+return { canDeferFarmRenderer, renderFarmClientModulePreloads, renderFarmClientBootPreloads };`,
+    )(
+      manifest,
+      security,
+      (value: string) => value,
+      /\sstrategy="(?:interaction|visible|idle)"/,
+    ) as {
+      canDeferFarmRenderer(
+        markup: string | null,
+        pageModule: string | string[] | undefined,
+        navigation: boolean,
+        hydratesRoot: boolean,
+      ): boolean;
       renderFarmClientModulePreloads(
         markup: string | null,
         pageModule: string | undefined,
         navigation: boolean,
         hydratesRoot: boolean,
+        deferRenderer?: boolean,
       ): string;
       renderFarmClientBootPreloads(
         markup: string | null,
@@ -415,7 +427,7 @@ return { renderFarmClientModulePreloads, renderFarmClientBootPreloads };`,
         navigation: boolean,
       ): string;
     };
-  const { renderFarmClientModulePreloads, renderFarmClientBootPreloads } = create({
+  const manifest = {
     files: [
       "chunks/react.js",
       "chunks/router.js",
@@ -428,8 +440,79 @@ return { renderFarmClientModulePreloads, renderFarmClientBootPreloads };`,
     renderer: [2],
     root: [3],
     modules: { "/src/app/page.tsx": [4] },
-  });
+  };
+  const { canDeferFarmRenderer, renderFarmClientModulePreloads, renderFarmClientBootPreloads } =
+    create(manifest);
   const hrefs = (html: string) => [...html.matchAll(/href="\/([^"]+)"/g)].map((match) => match[1]);
+
+  it("keeps the entry's imports on a complete page that renders no client content", () => {
+    const html = "<main>Article</main>";
+    const defer = canDeferFarmRenderer(html, undefined, false, false);
+    expect(defer).toBe(true);
+    expect(hrefs(renderFarmClientModulePreloads(html, undefined, false, false, defer))).toEqual([
+      "chunks/react.js",
+    ]);
+    // The same bytes could be the opening of a stream, with islands still to come.
+    expect(hrefs(renderFarmClientModulePreloads(html, undefined, false, false))).toContain(
+      "chunks/react-dom.js",
+    );
+    expect(canDeferFarmRenderer(null, undefined, false, false)).toBe(false);
+    expect(canDeferFarmRenderer(html, [], false, false)).toBe(true);
+    expect(canDeferFarmRenderer(html, undefined, false, true)).toBe(false);
+    expect(canDeferFarmRenderer(html, undefined, true, false)).toBe(false);
+    expect(canDeferFarmRenderer(html, ["/src/layout.tsx"], false, false)).toBe(false);
+    expect(canDeferFarmRenderer(html, "/src/page.tsx", false, false)).toBe(false);
+  });
+
+  it("does not offer a deferred preload without a manifest or under nonce CSP", () => {
+    for (const preloads of [create(null), create(manifest, { csp: { nonce: true } })]) {
+      const html = "<main>Article</main>";
+      expect(preloads.canDeferFarmRenderer(html, undefined, false, false)).toBe(false);
+      expect(preloads.renderFarmClientModulePreloads(html, undefined, false, false)).toBe("");
+    }
+  });
+
+  it.each([
+    '<f-island src="/counter.tsx" strategy="interaction"></f-island>',
+    '<f-island src="/counter.tsx" strategy="idle"></f-island>',
+    '<f-island src="/counter.tsx" strategy="visible"></f-island>',
+    '<f-island src="/counter.tsx"></f-island>',
+    '<f-island strategy="interaction" src="/counter.tsx"></f-island>',
+    '<form method="post"></form>',
+    '<input name="$F_REF_1">',
+    '<form><input name="$F_REF_1"></form>',
+    '<script type="f/props">{"$":"a"}</script>',
+    '<script type="f/tree">[]</script>',
+    '{"r":"/src/client.tsx"}',
+    "<!--$?-->",
+    "<!--$!-->",
+    "<div data-farm-docs-search-root></div>",
+    "<script>window.__FARM_DOCS_ADAPTER__={}</script>",
+  ])("keeps the renderer for %s even without a separate module to preload", (markup) => {
+    expect(canDeferFarmRenderer(markup, undefined, false, false)).toBe(false);
+  });
+
+  it("lists a shared renderer import once and keeps the island's import on navigation", () => {
+    const preloads = create({
+      files: ["entry.js", "react.js", "runtime.js", "counter.js"],
+      entry: [0],
+      router: [],
+      renderer: [1, 2],
+      modules: { "/counter.tsx": [3, 1] },
+    });
+    const html = '<f-island src="/counter.tsx" strategy="load"></f-island>';
+    expect(hrefs(preloads.renderFarmClientModulePreloads(html, undefined, false, false))).toEqual([
+      "entry.js",
+      "react.js",
+      "runtime.js",
+      "counter.js",
+    ]);
+    expect(hrefs(preloads.renderFarmClientModulePreloads(html, undefined, true, false))).toEqual([
+      "entry.js",
+      "counter.js",
+      "react.js",
+    ]);
+  });
 
   it("lists the code that renders a root for a document whose page or layout hydrates", () => {
     expect(hrefs(renderFarmClientModulePreloads(null, "/src/app/page.tsx", false, true))).toEqual([

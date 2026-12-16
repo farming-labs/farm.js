@@ -72,10 +72,11 @@ lets the browser give `useId` the ids in the HTML. The full contract is islx's
   parts travel as a server tree and its client components hydrate in its root, so the HTML matches
   React Server Components'.
 - **Browser.** Farm.js's client entry hands every `<f-island>` to islx's hydration runtime, which
-  imports the island's module when its strategy is due and hydrates it in place. A page whose
-  islands all wait loads a 2.4 KB boot script instead of the runtime. Once the page has loaded and
-  the browser is idle, the boot script fetches the runtime's entry and the router without running
-  them, so a first tap waits for its page alone (a connection that asks to save data skips this).
+  imports the island's module when its strategy is due and hydrates it in place. If every island
+  waits and the app can defer its client entry, the page starts with a 2.4 KB boot script.
+  Once the page has loaded and the browser is idle, the boot script fetches the runtime's entry
+  and router without running them. A first tap then waits for its page alone. A connection that
+  asks to save data skips this step.
   When the page first needs the runtime, the boot script runs it and fetches what comes next with
   it: the router when a link starts it, and the modules of a layout that hydrates as one root when
   another interaction inside it does. They arrive in one round trip instead of one after another.
@@ -86,6 +87,15 @@ lets the browser give `useId` the ids in the HTML. The full contract is islx's
   response carries every island value the page needs, including ones the current page already
   has. The next page renders before React DOM and islx arrive: they load beside it and hydrate its
   islands, which hold a click until then.
+- **Preloads.** Docs, a client plugin or `src/client.ts` can start the client entry on every page.
+  In production, a complete article with nothing to hydrate keeps the entry's imports and skips
+  the renderer preloads. Add a counter to the article or its layout and Farm.js preloads React DOM
+  and islx again, even if the counter waits for a click. If you follow a link from the article
+  to a route with a counter, the router can start those downloads alongside the page request.
+  This can preload a counter's renderer even if that visit hides the counter. If the counter
+  appears before the client entry runs, Farm.js queues counter clicks and replays each one
+  after hydration. Native forms can still submit if the script fails. Farm.js decides for each
+  response and keeps the preloads when more content could arrive, including streams and partial shells.
 - **Layouts.** A layout that needs one React root (a client provider around the pages) renders as
   an islx server tree: the browser rebuilds it from the HTML, so its module stays on the server,
   and a navigation keeps the provider's state. The pages below it, Markdown pages included, join

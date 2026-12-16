@@ -3,10 +3,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import { build } from "../build";
 import { loadConfig, resolveConfig } from "../config";
+import { readFarmClientModulePreloads } from "../nitro/client-module-preloads";
 import { FARM_EAGER_COMPILE_HINT } from "../nitro/islands-react-chunk";
+import { startProductionServer } from "./production-server";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -91,6 +93,117 @@ async function buildChunks(chunking: Chunking): Promise<Map<string, string>> {
 }
 
 describe("islands mode's React chunk in a production build", () => {
+  it("preloads the renderer according to the rendered document, even on the same route", async () => {
+    const root = await createFixture("none");
+    let server: Awaited<ReturnType<typeof startProductionServer>> | undefined;
+    try {
+      // An app client entry runs even on pages that have nothing to hydrate.
+      await fs.writeFile(path.join(root, "src/client.ts"), "export default { setup() {} };");
+      const app = path.join(root, "src/app");
+      await fs.writeFile(
+        path.join(app, "page.tsx"),
+        `import { Counter } from "../components/counter";
+export default async function Page({ searchParams }) {
+  return <main>{(await searchParams).live ? <Counter /> : "No counter"}</main>;
+}`,
+      );
+      const pages = {
+        "shell/page.tsx":
+          "export const experimental_ppr = true; export default function Page() { return <main>Shell</main>; }",
+        "stream/page.tsx": `import { Suspense } from "react";
+import { Counter } from "../../components/counter";
+async function Late() {
+  await new Promise(resolve => setImmediate(resolve));
+  return <Counter />;
+}
+export default function Page() {
+  return <Suspense fallback={<p>Waiting</p>}><Late /></Suspense>;
+}`,
+        "feed/layout.tsx":
+          "export default function Layout({ children, sidebar }) { return <div>{children}{sidebar}</div>; }",
+        "feed/page.tsx": "export default function Feed() { return <main>Feed</main>; }",
+        "feed/@sidebar/default.tsx":
+          "export default function Sidebar() { return <aside>Sidebar</aside>; }",
+        "not-found.tsx": "export default function Missing() { return <main>Missing page</main>; }",
+      };
+      for (const [file, source] of Object.entries(pages)) {
+        await fs.mkdir(path.dirname(path.join(app, file)), { recursive: true });
+        await fs.writeFile(path.join(app, file), source);
+      }
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          images: { provider: "none" },
+          telemetry: false,
+          serverComponents: true,
+          experimental: { ppr: true },
+        },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+      const dir = path.join(root, ".farm");
+      const manifest = await readFarmClientModulePreloads(dir);
+      assert(manifest?.renderer);
+      const entry = manifest.entry.map((index) => manifest.files[index]);
+      const renderer = manifest.renderer.map((index) => manifest.files[index]);
+      expect(entry.length).toBeGreaterThan(0);
+      expect(renderer.length).toBeGreaterThan(0);
+      server = await startProductionServer(path.join(dir, ".output/server"));
+      const { origin } = server;
+      const read = async (url: string, headers?: Record<string, string>, status = 200) => {
+        const res = await fetch(origin + url, { headers });
+        expect(res.status, url).toBe(status);
+        const html = await res.text();
+        expect(html, url).toMatch(/<script type="module"(?: async)? src="\/farm-client-h/);
+        const files = [...html.matchAll(/<link rel="modulepreload" href="\/([^"]+)"/g)].map(
+          ([, file]) => file,
+        );
+        return { html, files, cache: res.headers.get("x-farm-ppr") };
+      };
+
+      const live = await read("/?live=1");
+      expect(live.html).toMatch(/<f-island [^>]*strategy="interaction"/);
+      expect(live.html).not.toContain("data-farm-renderer=");
+      expect(live.html).toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
+      expect(live.files).toEqual([...entry, ...renderer]);
+      const plain = await read("/");
+      expect(plain.html).toContain("No counter");
+      expect(plain.html).not.toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
+      expect(plain.files).toEqual(entry);
+      expect(plain.html).toContain(`data-farm-renderer="${renderer.join(" ")}"`);
+      const navigation = await read("/?live=1", { "f-stream": "flush" });
+      expect(navigation.files).toEqual(entry);
+      expect(navigation.html).not.toContain("data-farm-renderer=");
+      expect(navigation.html).not.toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
+      expect((await read("/?live=1")).files).toEqual(live.files);
+      const stream = await read("/stream");
+      expect(stream.html).toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
+      expect(stream.html).toMatch(
+        /<script type="module" async [^>]+>[\s\S]*Waiting[\s\S]*<f-island /,
+      );
+      // A streaming layout also preloads the async entry script itself.
+      expect(stream.files).toEqual([
+        ...live.files,
+        expect.stringMatching(/^farm-client-h[0-9a-f]+\.js$/),
+      ]);
+      const slot = await read("/feed");
+      expect(slot.html).toContain("Sidebar");
+      expect(slot.files).toEqual(live.files);
+      const missing = await read("/missing", undefined, 404);
+      expect(missing.html).toContain("Missing page");
+      expect(missing.files).toEqual(live.files);
+      for (const cache of ["miss", "hit"]) {
+        const shell = await read("/shell");
+        expect(shell.cache).toBe(cache);
+        expect(shell.files).toEqual([...entry, ...renderer]);
+      }
+    } finally {
+      await server?.stop();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
+
   it("puts React and React DOM in one chunk, compiled as it streams in", async () => {
     const chunks = await buildChunks("none");
     expect(chunks.get("react")?.startsWith(`${FARM_EAGER_COMPILE_HINT}\n`)).toBe(true);
