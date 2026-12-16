@@ -88,6 +88,7 @@ async function createFixture(): Promise<string> {
   await writeModule(root, "public/hello.txt", "hello-from-public");
   await writeModule(root, "public/landing.html", "<!doctype html><p>public-landing</p>");
   await writeModule(root, "public/sub/index.html", "<!doctype html><p>public-sub-index</p>");
+  await writeModule(root, "public/@author/index.html", "<p>public-author-index</p>");
   return root;
 }
 
@@ -127,6 +128,10 @@ const cases: Record<string, (origin: string) => Promise<void>> = {
       await expectPublicFile(origin, pathname, "<!doctype html><p>public-sub-index</p>");
     }
     await expectPublicFile(origin, "/sub", "", "HEAD");
+    for (const pathname of ["/@author", "/@author/", "/@author?ref=home"]) {
+      await expectPublicFile(origin, pathname, "<p>public-author-index</p>");
+      await expectPublicFile(origin, pathname, "", "HEAD");
+    }
     const page = await request(origin, "/about");
     expect(page.status).toBe(200);
     expect(page.middlewarePath).toBe("/about");
