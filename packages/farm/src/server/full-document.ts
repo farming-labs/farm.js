@@ -8,7 +8,7 @@
 // `hasFullDocument` path so dev and prod agree.
 
 // Preact serializes the style with a trailing semicolon (`display:contents;`).
-const CONTENTS_WRAPPER = /^<div\b[^>]*style="display\s*:\s*contents;?\s*"[^>]*>/i;
+const CONTENTS_WRAPPER = /^<div\b[^>]*style=["']display\s*:\s*contents;?\s*["'][^>]*>/i;
 
 // React 19 hoists `<meta charSet>`, the viewport, preloads, titles, `<script async src>`, and
 // `<style precedence>` (written as `data-precedence`). When the layout's `<html>` is not the
@@ -137,9 +137,25 @@ export function opensFarmFullDocument(markup: string): boolean {
  * a chunk of their own), so the next chunk decides.
  */
 export function classifyFarmDocumentPrefix(markup: string): "document" | "fragment" | "pending" {
+  return classifyDocumentStart(peelDocumentPrefix(markup).inner);
+}
+
+/** Only a partial tag needs another look. Never rescan the preceding links on each chunk. */
+export function pendingFarmDocumentPrefix(markup: string): string | null {
   const { inner } = peelDocumentPrefix(markup);
+  return classifyDocumentStart(inner) === "pending" ? inner : null;
+}
+
+function classifyDocumentStart(inner: string): "document" | "fragment" | "pending" {
   if (/^<!doctype/i.test(inner) || /^<html[\s>]/i.test(inner)) return "document";
-  return inner === "" ? "pending" : "fragment";
+  if (
+    inner === "" ||
+    (inner.startsWith("<") && !inner.includes(">")) ||
+    endsInsideHoistable(inner)
+  ) {
+    return "pending";
+  }
+  return "fragment";
 }
 
 /**
@@ -164,7 +180,6 @@ export function takeFarmHoistedHead(
     head += match[0];
     body = body.replace(/^\s+/, "").slice(match[0].length);
   }
-  if (!complete && endsInsideHoistable(body)) return null;
   return { head, body };
 }
 

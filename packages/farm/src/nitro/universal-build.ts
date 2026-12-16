@@ -9327,6 +9327,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   manageFarmLinkHeaderPreloads,
   mergeMetadata,
   mergeModuleViewport,
+  pendingFarmDocumentPrefix,
   ensureFarmDocumentMeta,
   renderViewportHead,
   matchesFarmIfNoneMatch,
@@ -10836,11 +10837,7 @@ async function renderFarmElement(ReactDOMServer, element, routeKey, flushToken =
         return reader.cancel(reason);
       },
     });
-    return {
-      stream: replayStream,
-      shellHtml: new TextDecoder().decode(firstChunk),
-      streamErrors,
-    };
+    return resolveFarmStreamedShell(replayStream, firstChunk, streamErrors);
   }
 
   if (farmRendererStreamingCapabilities.node &&
@@ -10967,11 +10964,7 @@ async function renderFarmElement(ReactDOMServer, element, routeKey, flushToken =
       streamController.enqueue(normalizeChunk(FARM_FLUSH_MARKER));
     }
     if (streamClosed) streamController.close();
-    return {
-      stream,
-      shellHtml: chunks.length > 0 ? new TextDecoder().decode(chunks[0]) : "",
-      streamErrors,
-    };
+    return resolveFarmStreamedShell(stream, chunks[0], streamErrors);
   }
 
   if (ReactDOMServer.renderToStringWithHead) {
@@ -10988,6 +10981,43 @@ async function renderFarmElement(ReactDOMServer, element, routeKey, flushToken =
   }
   const html = await ReactDOMServer.renderToString(element, getFarmRendererRenderOptions());
   return { html, head: "", shellHtml: html, streamErrors };
+}
+
+// React can fill several chunks with preloads before the layout's <html>. Read only until
+// the shell is identifiable, then replay the original bytes, including split UTF-8 characters.
+async function resolveFarmStreamedShell(stream, firstChunk, streamErrors) {
+  // A root Suspense boundary can be ready without writing anything until its child resolves.
+  if (!firstChunk) return { stream, shellHtml: "", streamErrors };
+  const decoder = new TextDecoder();
+  let shellHtml = decoder.decode(firstChunk, { stream: true });
+  let pending = pendingFarmDocumentPrefix(shellHtml);
+  if (pending === null) return { stream, shellHtml, streamErrors };
+
+  const reader = stream.getReader();
+  const prefix = [];
+  try {
+    // The stream still starts with firstChunk.
+    prefix.push((await reader.read()).value);
+    while (pending !== null) {
+      const result = await reader.read();
+      if (result.done) {
+        shellHtml += decoder.decode();
+        break;
+      }
+      prefix.push(result.value);
+      const text = decoder.decode(result.value, { stream: true });
+      shellHtml += text;
+      pending = pendingFarmDocumentPrefix(pending + text);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const replay = stream.pipeThrough(new TransformStream({
+    start(controller) {
+      for (const chunk of prefix) controller.enqueue(chunk);
+    },
+  }));
+  return { stream: replay, shellHtml, streamErrors };
 }
 
 // The not-found and error documents go out whole, with their status, so they never stream.
@@ -11290,8 +11320,7 @@ function takeFarmHoistedHead(markup) {
 }
 
 // A rendered page with the head elements React wrote first moved to its head field, for Farm's shell to
-// put in the document's head. A streamed page's first chunk is its shellHtml: those bytes are
-// dropped from the stream.
+// put in the document's head. Drop just the hoisted bytes from the start of the stream.
 function takeFarmRenderedHead(rendered) {
   if (rendered.head) return rendered;
   if (rendered.html !== undefined) {

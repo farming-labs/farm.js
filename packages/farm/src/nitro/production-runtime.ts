@@ -99,7 +99,7 @@ export {
   resolveFarmNotFoundMetadata,
   resolveMetadataTitle,
 } from "../metadata";
-export { ensureFarmDocumentMeta } from "../server/full-document";
+export { pendingFarmDocumentPrefix, ensureFarmDocumentMeta } from "../server/full-document";
 export { createFarmMetadataRouteResponse } from "../metadata-route";
 export { generateNativeMCPPluginSource } from "./native-mcp-source";
 export {
