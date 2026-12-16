@@ -9600,14 +9600,17 @@ async function handleAPIRequest(
   }
 
   const { route, params } = match;
+  // A handler can subscribe while it runs, so keep the start time and check again at completion.
   const startedAt = Date.now();
-  emitFarmEvent({ type: "route.matched", pathname, route: route.path });
-  emitFarmEvent({
-    type: "api.request.start",
-    pathname,
-    route: route.path,
-    method,
-  });
+  if (hasActiveFarmEvents()) {
+    emitFarmEvent({ type: "route.matched", pathname, route: route.path });
+    emitFarmEvent({
+      type: "api.request.start",
+      pathname,
+      route: route.path,
+      method,
+    });
+  }
   const endpoint = resolveAPIRouteEndpoint(route, method);
   if (!endpoint) {
     const response = new Response(
@@ -9620,14 +9623,16 @@ async function handleAPIRequest(
         },
       }
     );
-    emitFarmEvent({
-      type: "api.request.complete",
-      pathname,
-      route: route.path,
-      method,
-      status: response.status,
-      durationMs: Date.now() - startedAt,
-    });
+    if (hasActiveFarmEvents()) {
+      emitFarmEvent({
+        type: "api.request.complete",
+        pathname,
+        route: route.path,
+        method,
+        status: response.status,
+        durationMs: Date.now() - startedAt,
+      });
+    }
     return response;
   }
 
@@ -9638,24 +9643,28 @@ async function handleAPIRequest(
       params,
       farmServerConfig.bodySizeLimit,
     );
-    emitFarmEvent({
-      type: "api.request.complete",
-      pathname,
-      route: route.path,
-      method,
-      status: response.status,
-      durationMs: Date.now() - startedAt,
-    });
+    if (hasActiveFarmEvents()) {
+      emitFarmEvent({
+        type: "api.request.complete",
+        pathname,
+        route: route.path,
+        method,
+        status: response.status,
+        durationMs: Date.now() - startedAt,
+      });
+    }
     return response;
   } catch (error) {
-    emitFarmEvent({
-      type: "api.error",
-      pathname,
-      route: route.path,
-      method,
-      durationMs: Date.now() - startedAt,
-      error,
-    });
+    if (hasActiveFarmEvents()) {
+      emitFarmEvent({
+        type: "api.error",
+        pathname,
+        route: route.path,
+        method,
+        durationMs: Date.now() - startedAt,
+        error,
+      });
+    }
     console.error(\`[API Error] \${pathname}:\`, error);
     // A plugin's runtime.error observes the throw; runtime.after still sees this 500.
     await reportRuntimeError?.(error);
