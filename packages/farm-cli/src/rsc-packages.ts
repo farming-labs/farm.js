@@ -7,6 +7,7 @@ import {
 } from "@farm.js/core/internal/cli-runtime";
 import {
   detectFarmPackageManager,
+  packageAddArgs,
   runFarmUpgradeCommand,
   type FarmPackageManager,
   type FarmUpgradeCommand,
@@ -79,13 +80,13 @@ export async function ensureFarmRscPackages(
   if (!status.explicit && status.blockingKeys.length > 0) return [];
 
   const packageManager = detectPackageManager(root);
-  const verb = packageManager === "npm" ? "install" : "add";
+  const addArgs = packageAddArgs(root, packageManager);
   if (isContinuousIntegration(env)) {
     if (!status.explicit) return [];
     throw new Error(
       `[Farm.js] serverComponents needs ${status.missingPackages.join(", ")}, which ${
         status.missingPackages.length === 1 ? "is" : "are"
-      } not installed. CI does not change dependencies: run \`${packageManager} ${verb} ${status.missingPackages.join(" ")}\` and commit the result.`,
+      } not installed. CI does not change dependencies: run \`${packageManager} ${addArgs.join(" ")} ${status.missingPackages.join(" ")}\` and commit the result.`,
     );
   }
   // `farm build` has set NODE_ENV=production by now, and under it npm, pnpm and yarn install
@@ -94,7 +95,12 @@ export async function ensureFarmRscPackages(
   const installed: string[] = [];
   const add = async (specs: string[]) => {
     logger.info(`[Farm.js] Installing React Server Components packages: ${specs.join(" ")}`);
-    await run({ command: packageManager, args: [verb, ...specs], cwd: root, env: installEnv });
+    await run({
+      command: packageManager,
+      args: [...addArgs, ...specs],
+      cwd: root,
+      env: installEnv,
+    });
     installed.push(...specs);
   };
 

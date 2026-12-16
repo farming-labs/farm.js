@@ -424,8 +424,10 @@ It needs no extra packages. To run React's own engine instead, opt out with
 pipeline on the official `@vitejs/plugin-rsc`. When its packages are missing, `farm dev` and
 `farm build` install them with the app's package manager: `@farm.js/plugin` at the installed
 `@farm.js/core` version, and `@vitejs/plugin-rsc`, `react`, `react-dom` and
-`react-server-dom-webpack` at the exact versions the plugin requires. Commit the updated
-`package.json` and lockfile. In CI (`CI` is set) nothing is installed, and the build fails with the
+`react-server-dom-webpack` at the exact versions the plugin requires. In a pnpm workspace,
+Farm.js adds these dependencies to the app and passes `--workspace-root` only when the app
+is the workspace root. Commit the updated `package.json` and lockfile.
+In CI (`CI` is set) nothing is installed, and the build fails with the
 command to run. Set `FARM_SKIP_RSC_INSTALL=1` anywhere else the build must not change dependencies.
 Fast Refresh works in development without more setup; an app that installs `@vitejs/plugin-react`
 gets its own copy instead of Farm.js's.
