@@ -8,6 +8,7 @@ import { renderToPipeableStream } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
   classifyFarmDocumentPrefix,
+  pendingFarmDocumentPrefix,
   composeFarmFullDocument,
   createFarmStreamedDocumentTransform,
   openFarmStreamedDocument,
@@ -452,6 +453,17 @@ describe("full-document detection", () => {
       classifyFarmDocumentPrefix(`${hoisted}<div style="display:contents"><html lang="en">`),
     ).toBe("document");
     expect(classifyFarmDocumentPrefix(`${hoisted}${fragmentMarkup}`)).toBe("fragment");
+  });
+
+  it("keeps partial head, layout and document tags undecided across chunk boundaries", () => {
+    const prefix = '<link rel="preload" href="/demo.js"/><div style="display:contents"><html';
+    for (let end = 1; end <= prefix.length; end++) {
+      expect(classifyFarmDocumentPrefix(prefix.slice(0, end))).toBe("pending");
+    }
+    expect(classifyFarmDocumentPrefix(prefix + ">")).toBe("document");
+    expect(pendingFarmDocumentPrefix(prefix)).toBe("<html");
+    expect(pendingFarmDocumentPrefix("<div style='display:contents'>")).toBe("");
+    expect(pendingFarmDocumentPrefix("<main>")).toBeNull();
   });
 
   it("classifies a layout whose async scripts and precedence styles React hoisted", async () => {

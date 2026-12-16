@@ -111,12 +111,14 @@ export default async function Page({ searchParams }) {
         "shell/page.tsx":
           "export const experimental_ppr = true; export default function Page() { return <main>Shell</main>; }",
         "stream/page.tsx": `import { Suspense } from "react";
+import { preload } from "react-dom";
 import { Counter } from "../../components/counter";
 async function Late() {
   await new Promise(resolve => setImmediate(resolve));
   return <Counter />;
 }
 export default function Page() {
+  for (let i = 0; i < 150; i++) preload("/chunk-" + i + ".js", { as: "script" });
   return <Suspense fallback={<p>Waiting</p>}><Late /></Suspense>;
 }`,
         "feed/layout.tsx":
@@ -178,6 +180,11 @@ export default function Page() {
       expect(navigation.html).not.toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
       expect((await read("/?live=1")).files).toEqual(live.files);
       const stream = await read("/stream");
+      // React writes more than a chunk of preloads before the layout's own document.
+      expect(stream.html.match(/<html[\s>]/gi)).toHaveLength(1);
+      const [head, body] = stream.html.split("</head>");
+      expect(head.match(/href="\/chunk-\d+\.js"/g)).toHaveLength(150);
+      expect(body).not.toContain('href="/chunk-');
       expect(stream.html).toContain("__FARM_PREHYDRATION_CLICK_QUEUE__");
       expect(stream.html).toMatch(
         /<script type="module" async [^>]+>[\s\S]*Waiting[\s\S]*<f-island /,

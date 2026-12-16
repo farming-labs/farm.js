@@ -96,6 +96,8 @@ lets the browser give `useId` the ids in the HTML. The full contract is islx's
   appears before the client entry runs, Farm.js queues counter clicks and replays each one
   after hydration. Native forms can still submit if the script fails. Farm.js decides for each
   response and keeps the preloads when more content could arrive, including streams and partial shells.
+  If your layout returns `<html>`, Farm.js puts preloads in its `<head>` even when React streams
+  the links over several chunks before the layout. This keeps the links outside the root React hydrates.
 - **Layouts.** A layout that needs one React root (a client provider around the pages) renders as
   an islx server tree: the browser rebuilds it from the HTML, so its module stays on the server,
   and a navigation keeps the provider's state. The pages below it, Markdown pages included, join
