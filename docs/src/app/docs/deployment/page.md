@@ -314,6 +314,8 @@ pnpm build
 HOST=0.0.0.0 PORT=3000 pnpm start
 ```
 
+The Node and Bun servers read `NITRO_PORT` first, then `PORT`. They ignore blank values and default to `3000` when neither is set.
+
 `PORT=0` lets the operating system pick a free port, which the server prints in its `Listening on` line. Scripts and tests that start several servers at once can use it instead of reserving ports themselves.
 
 New starters use `node .farm/.output/server/index.mjs` for `pnpm start`. The example above uses `node .output/server/index.mjs` because it sets `deploy.output` to `".output"`. Both Node commands use the host environment and skip `.env` files. They also work on hosts that prune devDependencies.
