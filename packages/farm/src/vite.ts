@@ -221,7 +221,7 @@ import {
   getFarmSourceRoots,
   isFarmConfigFile,
 } from "./layers";
-import { createFarmDevClientManifest } from "./server/dev-client-manifest";
+import { generateFarmDevClientManifestModule } from "./server/dev-client-manifest";
 import { farmEnvironmentFunctionsPlugin } from "./environment-vite";
 import { FARM_VERSION } from "./version";
 import { createDeferredDataResponse } from "./deferred";
@@ -6004,7 +6004,7 @@ export const getManifest = () => ({
           server.config.root,
           farmApp?.getConfig().srcDir,
         );
-        const fullManifest = createFarmDevClientManifest(
+        const code = generateFarmDevClientManifestModule(
           routeManager.generateClientManifest(server.config.root),
           {
             sharedAssets: globalStylesheetHref
@@ -6013,15 +6013,9 @@ export const getManifest = () => ({
           },
         );
 
-        // The whole client manifest, which a document's client imports the first time a
-        // navigation needs a route the document did not inline (see dev-client-manifest.ts).
-        // Parsed from a string: V8 parses large JSON faster than an object literal. No source
-        // map: one would repeat the manifest several times over.
+        // A source map would repeat the manifest several times over.
         return {
-          code: `const manifest = JSON.parse(${JSON.stringify(JSON.stringify(fullManifest))});
-export const getManifest = () => manifest;
-export { manifest };
-`,
+          code,
           map: { mappings: "" },
         };
       }

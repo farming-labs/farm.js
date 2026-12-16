@@ -14,7 +14,10 @@ uses `.vue`, and Svelte uses `.svelte`. The route tree and server contracts stay
 
 ## File routes
 
-When you add or remove a page in `farm dev`, Farm.js refreshes the route manifest before it reloads open pages.
+In `farm dev`, the HTML includes the routes and layouts the page needs to start. The first
+navigation or link prefetch that needs the full route manifest loads it as a separate module.
+For larger apps, Farm.js sends each route's module path once and reuses it for that route's preload list.
+When you add or remove a page, Farm.js refreshes the manifest before it reloads open pages.
 
 | File                            | URL           |
 | ------------------------------- | ------------- |
