@@ -12560,8 +12560,7 @@ function hasLocalRequestRoute(request, routePathname) {
   return false;
 }
 
-function getFarmPluginRequestOptions(request) {
-  const url = new URL(request.url);
+function getFarmPluginRequestOptions(request, url = new URL(request.url)) {
   const pathname = url.pathname;
   const routePathname = getFarmRoutePathname(pathname);
   const route = { pathname };
@@ -12955,10 +12954,7 @@ async function getCachedPPRShell(cacheKey) {
 /**
  * Main request handler - created at runtime with bundled routes
  */
-async function handleFarmRequest(request, adapterContext) {
-  // Share only this request's parse. Rewrites and middleware replacements keep
-  // their own URL, while response negotiation retains the original pathname.
-  const requestUrl = new URL(request.url);
+async function handleFarmRequest(request, adapterContext, requestUrl = new URL(request.url)) {
   const response = await ${
     config.i18n.enabled
       ? `_runWithFarmI18nRequest(
@@ -15567,14 +15563,16 @@ async function handleFarmFetch(request, context) {${
   request = _withFarmTrustedProxyOrigin(request);`
       : ""
   }
-  const healthResponse = await farmProductionLifecycle.handleHealthRequest(request);
+  // Parse after proxy handling. Plugin replacements and rewrites get their own URL.
+  const requestUrl = new URL(request.url);
+  const healthResponse = await farmProductionLifecycle.handleHealthRequest(request, requestUrl);
   if (healthResponse) return healthResponse;
 
   const productionSiteAttestation = farmProductionSiteTelemetry?.handleAttestation(request);
   if (productionSiteAttestation) return productionSiteAttestation;
 
   farmProductionSiteTelemetry?.report(
-    request.url,
+    requestUrl,
     typeof context?.waitUntil === "function" ? context.waitUntil.bind(context) : undefined,
   );
 
@@ -15596,11 +15594,11 @@ async function handleFarmFetch(request, context) {${
   return farmProductionLifecycle.runRequest(
     () =>
       runWithFarmRequestSpan(request, async () => {
-        const runtimeOptions = farmPluginRuntime ? getFarmPluginRequestOptions(request) : null;${
+        const runtimeOptions = farmPluginRuntime ? getFarmPluginRequestOptions(request, requestUrl) : null;${
           hasInfraAnalyticsRuntime
             ? `
         const farmAnalyticsOptions = farmInfraAnalytics
-          ? labelFarmRequestOptions(runtimeOptions || getFarmPluginRequestOptions(request))
+          ? labelFarmRequestOptions(runtimeOptions || getFarmPluginRequestOptions(request, requestUrl))
           : null;
         // The docs engine labels what it answered on this payload; see farmRouteLabelSlot.
         if (farmAnalyticsOptions) context = { ...context, [farmRouteLabelSlot]: farmAnalyticsOptions.route };`
@@ -15665,11 +15663,11 @@ async function handleFarmFetch(request, context) {${
                 request,
                 farmAnalyticsOptions,
                 typeof context?.waitUntil === "function" ? context.waitUntil.bind(context) : undefined,
-                () => prepareResponse(request, handleFarmRequest(request, context)),
+                () => prepareResponse(request, handleFarmRequest(request, context, requestUrl)),
               )
             : `
               : ""
-          }prepareResponse(request, handleFarmRequest(request, context));
+          }prepareResponse(request, handleFarmRequest(request, context, requestUrl));
 
         const response = await _runWithCurrentRequest(request, () =>
           cspNonce
