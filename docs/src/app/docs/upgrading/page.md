@@ -36,6 +36,10 @@ pnpm add @farm.js/core@latest
 pnpm add -D @farm.js/cli@latest @farm.js/devtools@latest
 ```
 
+If the app declares `vite`, set it to the exact version in `dependencies.vite` of the installed
+`node_modules/@farm.js/core/package.json`. Another version installs a second Vite beside core's.
+`farm upgrade` does this after it installs core.
+
 pnpm 10.16 and newer can hold back versions published in the last day through
 `minimumReleaseAge`. Templates add `@farm.js/*` to `minimumReleaseAgeExclude`; add the same entry
 to your `pnpm-workspace.yaml` if an upgrade right after a release resolves an older version.

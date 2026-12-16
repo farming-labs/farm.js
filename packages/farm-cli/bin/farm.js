@@ -393,6 +393,11 @@ program
         dryRun: options.dryRun,
       });
       console.log(formatFarmUpgradePlan(result.plan));
+      if (result.vite) {
+        console.log(
+          `Moved vite from ${result.vite.from} to ${result.vite.to}, the version @farm.js/core pins.`,
+        );
+      }
       console.log(
         result.executed
           ? `Upgraded ${result.plan.packages.length} Farm package${

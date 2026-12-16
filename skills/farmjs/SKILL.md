@@ -90,7 +90,8 @@ farm upgrade --latest
 farm upgrade --beta --dry-run
 ```
 
-Preserve local `workspace:`, `file:`, `link:`, `portal:`, and `catalog:` dependencies.
+Preserve local `workspace:`, `file:`, `link:`, `portal:`, and `catalog:` dependencies. A `vite` the
+app declares follows the exact version the upgraded `@farm.js/core` pins, so the app keeps one Vite.
 
 ## Config Spec
 

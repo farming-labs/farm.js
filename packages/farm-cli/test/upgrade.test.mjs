@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -323,6 +323,175 @@ test("prints a dry-run plan through the CLI", async () => {
   }
 });
 
+test("moves a declared vite to the version the upgraded core pins", async () => {
+  // A starter declares core's Vite so npm installs one copy. Left on the old version after core
+  // moves its pin, the app would load two Vites again.
+  const root = await createTempProject({
+    packageManager: "pnpm@10.9.0",
+    dependencies: { "@farm.js/core": "0.2.10" },
+    devDependencies: { "@farm.js/cli": "0.2.10", vite: "8.4.1" },
+  });
+  const commands = [];
+
+  try {
+    const result = await upgradeFarm({
+      root,
+      channel: "latest",
+      runCommand: async (command) => {
+        commands.push(command);
+        if (command.args.includes("@farm.js/core@latest")) {
+          await installCore(root, { vite: "8.4.5" });
+        }
+      },
+    });
+
+    assert.deepEqual(result.vite, { from: "8.4.1", to: "8.4.5" });
+    assert.deepEqual(
+      commands.map(({ args }) => args),
+      [
+        ["add", "@farm.js/core@latest"],
+        ["add", "--save-dev", "@farm.js/cli@latest"],
+        ["add", "--save-dev", "--save-exact", "vite@8.4.5"],
+      ],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("saves vite exactly, so a caret range cannot resolve past core's pin", async () => {
+  // npm saves `vite@8.4.5` as `^8.4.5` without `--save-exact`; a later install could then pick
+  // a newer Vite for the app and nest core's copy beside it.
+  for (const [packageManager, exactFlag] of [
+    ["npm", "--save-exact"],
+    ["bun", "--exact"],
+    ["yarn", "--exact"],
+  ]) {
+    const root = await createTempProject({
+      dependencies: { "@farm.js/core": "0.2.10", vite: "^8.4.5" },
+    });
+    const commands = [];
+
+    try {
+      const result = await upgradeFarm({
+        root,
+        channel: "latest",
+        packageManager,
+        runCommand: async (command) => {
+          commands.push(command);
+          await installCore(root, { vite: "8.4.5" });
+        },
+      });
+
+      assert.deepEqual(result.vite, { from: "^8.4.5", to: "8.4.5" });
+      assert.deepEqual(commands.at(-1).args.slice(1), [exactFlag, "vite@8.4.5"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("leaves vite alone when it already matches core, or the app does not declare it", async () => {
+  for (const devDependencies of [{ vite: "8.4.5" }, {}]) {
+    const root = await createTempProject({
+      dependencies: { "@farm.js/core": "0.2.10" },
+      devDependencies,
+    });
+    const commands = [];
+
+    try {
+      const result = await upgradeFarm({
+        root,
+        channel: "latest",
+        packageManager: "npm",
+        runCommand: async (command) => {
+          commands.push(command);
+          await installCore(root, { vite: "8.4.5" });
+        },
+      });
+
+      assert.equal(result.vite, undefined);
+      assert.deepEqual(
+        commands.map(({ args }) => args),
+        [["install", "@farm.js/core@latest"]],
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("leaves vite alone when the upgrade does not install core, or only a peer names it", async () => {
+  for (const packageJson of [
+    { devDependencies: { "@farm.js/cli": "0.2.10", vite: "8.4.1" } },
+    {
+      dependencies: { "@farm.js/core": "workspace:*" },
+      devDependencies: { "@farm.js/cli": "0.2.10", vite: "8.4.1" },
+    },
+    { dependencies: { "@farm.js/core": "0.2.10" }, peerDependencies: { vite: "^8.0.0" } },
+  ]) {
+    const root = await createTempProject(packageJson);
+    const commands = [];
+
+    try {
+      const result = await upgradeFarm({
+        root,
+        channel: "latest",
+        packageManager: "npm",
+        runCommand: async (command) => {
+          commands.push(command);
+          await installCore(root, { vite: "8.4.5" });
+        },
+      });
+
+      assert.equal(result.vite, undefined);
+      assert.deepEqual(result.plan.vite, []);
+      assert.ok(commands.every(({ args }) => !args.some((arg) => arg.startsWith("vite@"))));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("says how to finish when it cannot read the Vite version core pins", async () => {
+  const root = await createTempProject({
+    dependencies: { "@farm.js/core": "0.2.10" },
+    devDependencies: { vite: "8.4.1" },
+  });
+
+  try {
+    await assert.rejects(
+      upgradeFarm({ root, channel: "latest", packageManager: "npm", runCommand: async () => {} }),
+      /could not find the installed @farm\.js\/core.*`vite`.*`dependencies\.vite`/s,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("lists a declared vite in the dry-run plan", async () => {
+  const root = await createTempProject({
+    packageManager: "pnpm@10.9.0",
+    dependencies: { "@farm.js/core": "0.2.10" },
+    devDependencies: { vite: "8.4.1" },
+  });
+
+  try {
+    const { stdout } = await execFileAsync(process.execPath, [
+      cliBin,
+      "upgrade",
+      "--latest",
+      "--root",
+      root,
+      "--dry-run",
+    ]);
+
+    assert.match(stdout, /vite \(devDependencies\): 8\.4\.1 -> the version @farm\.js\/core pins/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("requires an explicit stable or beta channel", async () => {
   const root = await createTempProject({
     dependencies: {
@@ -352,6 +521,15 @@ test("requires an explicit stable or beta channel", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+async function installCore(root, dependencies) {
+  const dir = path.join(root, "node_modules", "@farm.js", "core");
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, "package.json"),
+    JSON.stringify({ name: "@farm.js/core", version: "0.2.11", dependencies }),
+  );
+}
 
 async function createTempProject(packageJson) {
   const root = await mkdtemp(path.join(os.tmpdir(), "farm-cli-upgrade-"));

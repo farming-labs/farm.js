@@ -159,6 +159,7 @@ export {
   type FarmUpgradeChannel,
   type FarmUpgradeCommand,
   type FarmUpgradeCommandRunner,
+  type FarmUpgradeDeclaredVite,
   type FarmUpgradeOptions,
   type FarmUpgradePackage,
   type FarmUpgradePlan,
