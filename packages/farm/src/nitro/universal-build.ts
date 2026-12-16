@@ -4939,6 +4939,8 @@ export function generateClientHydrationEntry(
     platform !== "mobile" &&
     isReactRenderer(renderer) &&
     clientRouteSlots.length === 0;
+  const preloadOnNavigation =
+    lazyRenderer && (!clientPluginEntry.empty || docsEntryPath !== undefined);
   // Islands mode's web client keeps what renders a page or layout root out of the entry (RFC 0013):
   // `farm-root` regions, which load through `loadFarmRoot` when such a root first hydrates or a
   // navigation renders one. Client layouts' modules move into them too.
@@ -6455,6 +6457,27 @@ function loadFarmRoot() {
 /*farm-root-stub-end*/
 
 /*farm-router-start*/
+${
+  preloadOnNavigation
+    ? `// Only a plain document with an immediate entry saved the renderer URLs. Fetch them
+// once, leaving each island's own module and hydration to its trigger.
+let farmRendererEntry = document.querySelector('script[type="module"][src][data-farm-renderer]');
+function preloadFarmNavigationRenderer() {
+  for (const file of farmRendererEntry.dataset.farmRenderer.split(" ")) {
+    const link = document.createElement("link");
+    link.rel = "modulepreload";
+    link.href = new URL(file, farmRendererEntry.src).href;
+    link.fetchPriority = "low";
+    document.head.append(link);
+  }
+  delete farmRendererEntry.dataset.farmRenderer;
+  farmRendererEntry = null;
+}
+`
+    : `const farmRendererEntry = null;
+function preloadFarmNavigationRenderer() {}
+`
+}
 // A layout boundary is the same layout when its key matches: islands mode keys it by pattern and
 // params, so a layout whose params change renders again. Other modes compare patterns.
 function getLayoutIdentity(boundary) {
@@ -6808,6 +6831,11 @@ ${
       });
       navigation.clientNavigation = clientNavigation;
       if (!this.isCurrentNavigation(navigation, clientNavigation)) return;
+      // Start with the destination request, after blockers and navigation hooks have run.
+      if (matched && farmRendererEntry && (matched.route.hasIsolatedClientBoundaries ||
+          matched.route.pageShouldHydrate || hasHydratableLayout(pathname))) {
+        preloadFarmNavigationRenderer();
+      }
 
       if (!options.refresh && activeRouteInterception && clearRouteInterception(to)) {
         this.currentPath = to;
@@ -7083,6 +7111,10 @@ ${
     const newPathname = targetUrl.pathname;
     const matched = matchRoute(newPathname);
     const hydrateLayouts = hasHydratableLayout(newPathname);
+    // A server form or a late island can be absent from the route table.
+    if (farmRendererEntry && newRoot.querySelector('f-island, form, script[type="f/tree"], template[id^="B:"]')) {
+      preloadFarmNavigationRenderer();
+    }
     const nextPage = newRoot.querySelector("#__farm_page__");
     // A root that hydrates on load, or one React already renders, renders with code that loads
     // with the navigation to it (RFC 0013). One that waits for its trigger loads it then.
@@ -10571,9 +10603,10 @@ function renderFarmRendererHydrationScript() {
   return stampFarmCspNonce(farmCachedRawHydrationScript);
 }
 
-function renderFarmClientEntryScript(early) {
+function renderFarmClientEntryScript(early, deferRenderer) {
   // An early entry runs as soon as it loads, while the body still streams.
-  return stampFarmCspNonce('<script type="module"' + (early ? ' async' : '') + ' src="/__farm_client_js_src__"></script>');
+  return stampFarmCspNonce('<script type="module"' + (early ? ' async' : '') +
+    ' src="/__farm_client_js_src__"' + (deferRenderer ? farmDeferredRendererAttribute : "") + '></script>');
 }
 
 // Islands mode: a whole document in which nothing hydrates at load (no island with \`load\`, and no
@@ -11498,8 +11531,8 @@ ${generateFarmClientBootRoutesServerSource(
 const farmClientEntryPreloadTags = farmClientModulePreloads
   ? farmClientModulePreloads.entry.map(renderFarmClientModulePreload).join("")
   : "";
-// A document that runs the entry at once (no boot) hydrates with the renderer it imports lazily
-// (RFC 0010). A client navigation's response runs neither, so it leaves them out.
+// The islands entry loads its renderer lazily (RFC 0010). Its own static imports stay in the
+// entry list even when a document needs no renderer.
 const farmClientRendererPreloadTags = farmClientModulePreloads
   ? (farmClientModulePreloads.renderer || []).map(renderFarmClientModulePreload).join("")
   : "";
@@ -11517,6 +11550,9 @@ const FARM_CLIENT_MODULE_REFERENCE_PATTERN = /<f-island src="([^"]+)"([^>]*)>|"r
 const FARM_ACTION_REFERENCE_PATTERN = /"\\$":"a"|name="\\$F_REF_/;
 // A server tree in a document's markup: the payload a page or layout root rebuilds from.
 const FARM_SERVER_TREE_PATTERN = /<script type="f\\/tree"/;
+// Keep the renderer for deferred or noncanonical boundaries, forms, unfinished Suspense
+// content and docs widgets, even when none of them contribute a module to the manifest.
+const FARM_POSSIBLE_HYDRATION = /<f-island\\b|<form\\b|<!--\\$[!?]-->|data-farm-docs-search-root|__FARM_DOCS_ADAPTER__/i;
 
 // What the entry runs before its own code (Rolldown's runtime, and the chunk holding the entry's
 // code when the entry chunk is a stub) loads at the entry script's priority. The other preloads
@@ -11579,15 +11615,31 @@ const farmStaticPreloadBaseCache = [
   farmClientEntryPreloadTags,
 ];
 
-// The modulepreload links for a document: the entry's static imports and, unless it answers a
-// client navigation, the renderer and, when a page or layout root hydrates in it (\`hydratesRoot\`),
-// the code that renders it; then the modules its hydrating page and its markup load.
-function renderFarmClientModulePreloads(markup, pageModule, navigation, hydratesRoot) {
+// The entry can start for a client plugin alone. Save the renderer URLs for the first
+// navigation that needs them, without fetching or running either module on a plain page.
+const farmDeferredRendererAttribute = farmClientRendererPreloadTags && !(farmSecurityConfig.csp && farmSecurityConfig.csp.nonce)
+  ? renderFarmPreloadAttribute("data-farm-renderer", farmClientModulePreloads.renderer)
+  : "";
+
+function hasFarmClientPageModules(pageModule) {
+  return Array.isArray(pageModule) ? pageModule.length > 0 : Boolean(pageModule);
+}
+
+function canDeferFarmRenderer(markup, pageModule, navigation, hydratesRoot) {
+  return Boolean(farmDeferredRendererAttribute) && !navigation && !hydratesRoot &&
+    !hasFarmClientPageModules(pageModule) &&
+    typeof markup === "string" && !FARM_POSSIBLE_HYDRATION.test(markup) &&
+    !markup.includes('"r":"/') && !FARM_ACTION_REFERENCE_PATTERN.test(markup) &&
+    !FARM_SERVER_TREE_PATTERN.test(markup);
+}
+
+function renderFarmClientModulePreloads(markup, pageModule, navigation, hydratesRoot, deferRenderer) {
   // A nonce policy blocks parser-inserted links without the nonce, and the
   // response filter manages nonces on script elements only, so CSP nonce mode
   // keeps the documents it had.
   if (!farmClientModulePreloads || (farmSecurityConfig.csp && farmSecurityConfig.csp.nonce)) return "";
-  const hasPageModules = Array.isArray(pageModule) ? pageModule.length > 0 : Boolean(pageModule);
+  if (deferRenderer) return farmClientEntryPreloadTags;
+  const hasPageModules = hasFarmClientPageModules(pageModule);
   const hasMarkupRefs =
     typeof markup === "string" &&
     (markup.includes('<f-island src="') ||
@@ -11596,7 +11648,9 @@ function renderFarmClientModulePreloads(markup, pageModule, navigation, hydrates
       (farmClientModulePreloads.serverTrees && FARM_SERVER_TREE_PATTERN.test(markup)));
   const baseTags = farmStaticPreloadBaseCache[(hydratesRoot ? 2 : 0) + (navigation ? 1 : 0)];
   if (!hasPageModules && !hasMarkupRefs) return baseTags;
-  const listed = new Set();
+  // An eager island can import React from the same chunk as the renderer. A navigation
+  // omits the base renderer links, so its island still needs that import.
+  const listed = new Set(navigation ? undefined : farmClientModulePreloads.renderer);
   const extraIndexes = collectFarmClientDocumentModules(markup, pageModule, listed);
   const actionIndexes = collectFarmClientActionModules(markup, listed);
   const treeIndexes = collectFarmClientServerTreeModules(markup, listed);
@@ -11610,6 +11664,13 @@ function renderFarmClientModulePreloads(markup, pageModule, navigation, hydrates
   return baseTags + extra;
 }
 
+function renderFarmPreloadAttribute(name, indexes) {
+  if (indexes.length === 0) return "";
+  return " " + name + '="' + escapeFarmHtmlAttribute(
+    indexes.map(function(index) { return farmClientModulePreloads.files[index]; }).join(" ")
+  ) + '"';
+}
+
 // What a boot document's runtime fetches as it starts, for the boot to request with it rather
 // than each a round trip after the file that imports it: the entry's static imports, the router
 // and route table a link's intent loads, the renderer the entry renders and hydrates with (RFC
@@ -11619,13 +11680,6 @@ function renderFarmClientModulePreloads(markup, pageModule, navigation, hydrates
 // boot adds the links itself with the script's nonce, so CSP nonce mode keeps them.
 function renderFarmClientBootPreloads(markup, pageModule, root, rootStrategy, navigation) {
   if (!farmClientModulePreloads) return "";
-  const files = farmClientModulePreloads.files;
-  const attribute = function(name, indexes) {
-    if (indexes.length === 0) return "";
-    return " " + name + '="' + escapeFarmHtmlAttribute(
-      indexes.map(function(index) { return files[index]; }).join(" ")
-    ) + '"';
-  };
   const entry = farmClientModulePreloads.entry;
   // The root hydrates with the code that hydrates roots (RFC 0013) and its page's modules.
   const rootModules = root
@@ -11647,10 +11701,10 @@ function renderFarmClientBootPreloads(markup, pageModule, root, rootStrategy, na
         collectFarmClientActionModules(markup, listed),
         collectFarmClientServerTreeModules(markup, listed),
       );
-  return attribute("data-farm-preload", waitsForClick ? entry : entry.concat(rootModules)) +
-    attribute("data-farm-preload-router", farmClientModulePreloads.router || []) +
-    attribute("data-farm-preload-renderer", renderer) +
-    (waitsForClick ? attribute("data-farm-preload-root", rootModules) : "");
+  return renderFarmPreloadAttribute("data-farm-preload", waitsForClick ? entry : entry.concat(rootModules)) +
+    renderFarmPreloadAttribute("data-farm-preload-router", farmClientModulePreloads.router || []) +
+    renderFarmPreloadAttribute("data-farm-preload-renderer", renderer) +
+    (waitsForClick ? renderFarmPreloadAttribute("data-farm-preload-root", rootModules) : "");
 }
 
 function appendFarmVaryHeader(headers, value) {
@@ -14513,11 +14567,6 @@ ${
         const farmHydratesRoot = route.shouldHydrate || shouldHydrateLayout;
         const farmHoldsInteractions =
           farmHydratesRoot || renderedRouteSlots.some(function(slot) { return slot.hydrates; });
-        const renderFarmPreHydrationHoldScript = function() {
-          return farmHoldsInteractions && !farmBootsClient
-            ? stampFarmCspNonce(createPreHydrationClickQueueScript()) + '\\n'
-            : '';
-        };
         // A client navigation swaps this document in without running its scripts. A route a
         // shared cache stores renders the same for every request.
         const farmNavigationRequest = ${
@@ -14525,6 +14574,29 @@ ${
             ? `!farmSharedCacheableRoute &&
           (request.headers.has("f-stream") || request.headers.has("f-render"))`
             : "false"
+        };
+        // A streamed layout can supply its entire head before the first island arrives.
+        const farmDeferRenderer = ${
+          farmIslandsMode && !farmClientBoot
+            ? `!renderedPage.stream && pageStatus === 200 &&
+          !pprConfig.enabled && !farmKeptLayouts && routeSlotPayload.length === 0 &&
+          canDeferFarmRenderer(html, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot)`
+            : "false"
+        };
+        const renderFarmPreHydrationHoldScript = function() {
+          if (farmBootsClient) return "";
+          // An island can be painted before the entry runs, even with both renderer files
+          // preloaded. A stream can still add one after the head has gone out.
+          const holdIslands = ${
+            farmIslandsMode
+              ? `!farmNavigationRequest && !farmDeferRenderer &&
+            (renderedPage.stream || html?.includes("<f-island "))`
+              : "false"
+          };
+          if (!farmHoldsInteractions && !holdIslands) return "";
+          return stampFarmCspNonce(createPreHydrationClickQueueScript(
+            farmHoldsInteractions ? "document" : "islands"
+          )) + '\\n';
         };
         // A layout's own <html> document with Farm's head assets merged in and the #root the client
         // hydrates opening its body: the whole document, or a streamed one's opening.
@@ -14535,7 +14607,7 @@ ${
             let headPart = addFarmFallbackIcon(headTarget.slice(0, closeHeadIdx + 7), hasFavicon);
             const tailPart = ensureFarmDocumentRoot(headTarget.slice(closeHeadIdx + 7));
             const headInject = renderFarmClientStylesheet(markup, farmRouteClientModules) +
-              (farmBootsClient ? "" : renderFarmClientModulePreloads(markup, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot));
+              (farmBootsClient ? "" : renderFarmClientModulePreloads(markup, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot, farmDeferRenderer));
             const headCloseAssets = renderFarmRendererHydrationScript() + "\\n" + renderFarmPreHydrationHoldScript();
             headPart = headPart
               .replace(/<head([^>]*)>([\\s\\S]*?)<\\/head>/i, (match, attrs, headContent) => {
@@ -14565,7 +14637,7 @@ ${
             hasFavicon,
           );
           composed = composed
-            .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet(composed, farmRouteClientModules) + (farmBootsClient ? "" : renderFarmClientModulePreloads(composed, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot)); })
+            .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet(composed, farmRouteClientModules) + (farmBootsClient ? "" : renderFarmClientModulePreloads(composed, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot, farmDeferRenderer)); })
             .replace(/<\\/head>/i, () => renderFarmRendererHydrationScript() + '\\n' + renderFarmPreHydrationHoldScript() + '</head>')
             .replace(/<head([^>]*)>([\\s\\S]*?)<\\/head>/i, (match, attrs, headContent) => {
               const hasAuthoritativeTitle = renderedMetadata.hasExplicitTitle || rendererHasTitle;
@@ -14776,7 +14848,7 @@ ${
               farmRouteClientModules,
               farmNavigationRequest
             )
-          : renderFarmClientEntryScript();
+          : renderFarmClientEntryScript(false, farmDeferRenderer);
 
         let fullHtml;
         if (hasFullDocument) {
@@ -14805,7 +14877,7 @@ ${
   \${viewportTags}
   \${hasFavicon ? "" : '<link rel="icon" href="data:,">'}
   \${suppressDefaultTitle ? "" : "<title>" + title + "</title>"}\${metaTags}\${rendererHead ? "\\n  " + rendererHead : ""}
-  \${renderFarmClientStylesheet(html, farmRouteClientModules)}\${farmBootsClient ? "" : renderFarmClientModulePreloads(html, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot)}
+  \${renderFarmClientStylesheet(html, farmRouteClientModules)}\${farmBootsClient ? "" : renderFarmClientModulePreloads(html, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot, farmDeferRenderer)}
   \${renderFarmRendererHydrationScript()}
 \${renderFarmPreHydrationHoldScript()}</head>
 <body>

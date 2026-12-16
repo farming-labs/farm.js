@@ -3877,9 +3877,8 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
       (req as any).__FARM_IS_CLIENT_COMPONENT__ === true ||
       (req as any).__FARM_SHOULD_HYDRATE__ === true ||
       (req as any).__FARM_HAS_HYDRATABLE_ROUTE_SLOTS__ === true;
-    return hydrates && !bootClient && !this.isIslandsOnlyPage(req)
-      ? createPreHydrationClickQueueScript()
-      : "";
+    if (!hydrates || bootClient) return "";
+    return createPreHydrationClickQueueScript(this.isIslandsOnlyPage(req) ? "islands" : "document");
   }
 
   private async renderBufferedSSR(
