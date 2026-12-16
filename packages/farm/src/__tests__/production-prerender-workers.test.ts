@@ -86,6 +86,10 @@ describe("prerender workers", () => {
     );
     await build(config, { root, preset: config.deploy.preset });
 
+    const serverFiles = await fs.readdir(path.join(root, ".farm", ".output", "server"), {
+      recursive: true,
+    });
+    expect(serverFiles.some((file) => file.includes("nitro-prerenderer"))).toBe(false);
     const publicDir = path.join(root, ".farm", ".output", "public");
     const workers = new Set<string>();
     for (let index = 0; index < 120; index++) {
@@ -124,5 +128,29 @@ describe("prerender workers", () => {
         fs.readFile(path.join(publicDir, "posts", String(index), "index.html"), "utf8"),
       ).resolves.toContain(`>post-${index}</main>`);
     }
+  }, 120_000);
+
+  it("fails the build when the prerender server cannot load", async () => {
+    const root = await createFixture(1);
+    await fs.writeFile(
+      path.join(root, "src", "instrumentation.ts"),
+      'if (process.env.FARM_PRERENDER === "1") throw new Error("startup failed");\nexport function register() {}\n',
+    );
+    const config = await resolveConfig(
+      {
+        root,
+        srcDir: "src",
+        images: { provider: "none" },
+        telemetry: false,
+        deploy: { target: "node-server" },
+      },
+      "production",
+    );
+    await expect(build(config, { root, preset: config.deploy.preset })).rejects.toThrow(
+      /prerender errors/,
+    );
+    await expect(
+      fs.stat(path.join(root, ".farm", ".output", "public", "posts", "0", "index.html")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
   }, 120_000);
 });

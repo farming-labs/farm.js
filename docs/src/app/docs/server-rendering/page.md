@@ -80,6 +80,10 @@ export default async function DashboardPage() {
 
 Use static rendering for pages that can be built once and served quickly.
 
+Each prerender worker loads the app once and waits for startup to finish before rendering its
+pages. If the server module fails to load or takes longer than 60 seconds, the build fails.
+Check top-level work in `src/instrumentation.ts` and other server imports first.
+
 During a production build, Farm.js also scans routes that use the default dynamic mode. If a
 non-parameterized route does not read cookies, headers, authentication, search parameters, or
 middleware request data, Farm.js reports it as a static-rendering candidate. The build keeps the route
