@@ -420,15 +420,6 @@ export function farmPackageImportsPlugin(options: {
   bundle?: boolean;
 }): Plugin {
   const { packages, bundle = false } = options;
-  const barrels = new Map<string, FarmPackageBarrel | null>();
-  const barrel = (packageName: string) => {
-    let entry = barrels.get(packageName);
-    if (entry === undefined) {
-      entry = readFarmPackageBarrel(options.root, packageName);
-      barrels.set(packageName, entry);
-    }
-    return entry;
-  };
   const packageDirs = new Map<string, string | undefined>();
   const barrelsAt = new Map<string, ReturnType<typeof readFarmPackageBarrelAt>>();
   // Matched by the bundler, so a module that imports none of the packages never reaches the hook.
@@ -441,23 +432,18 @@ export function farmPackageImportsPlugin(options: {
         if (packages.size === 0) return;
         const file = id.split("?")[0];
         if (!SOURCE_RE.test(file)) return;
-        if (!bundle) {
-          // The browser gets these packages pre-bundled and tree-shaken already; a deep import
-          // there would bypass the optimizer and load the package's own dependencies unbundled.
-          // The cost the rewrite removes is in the server environments, where Vite evaluates the
-          // barrel.
-          if (this.environment?.name === "client" || file.includes("/node_modules/")) return;
-          const rewritten = rewriteFarmPackageImports(code, packages, barrel);
-          return rewritten === null ? undefined : { code: rewritten, map: null };
-        }
+        // In RSC, only app modules on the server need the rewrite. The browser uses Vite's pre-bundle.
+        if (!bundle && (this.environment?.name === "client" || file.includes("/node_modules/")))
+          return;
+        const from = bundle ? path.dirname(file) : options.root;
         const found = new Map<string, FarmPackageBarrel | null>();
         for (const match of code.matchAll(NAMED_IMPORT_RE)) {
           const specifier = match[3];
           if (!packages.has(specifier) || found.has(specifier)) continue;
           found.set(specifier, null);
-          const dirKey = `${path.dirname(file)}\0${specifier}`;
+          const dirKey = `${from}\0${specifier}`;
           if (!packageDirs.has(dirKey)) {
-            packageDirs.set(dirKey, findPackageDir(path.dirname(file), specifier));
+            packageDirs.set(dirKey, findPackageDir(from, specifier));
           }
           const dir = packageDirs.get(dirKey);
           if (!dir) continue;

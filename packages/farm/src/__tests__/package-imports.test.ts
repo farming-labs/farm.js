@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { build as viteBuild, createServer, type InlineConfig, type ViteDevServer } from "vite";
+import { loadFarmDevModule } from "../dev-module";
 import {
   FARM_OPTIMIZED_PACKAGE_IMPORTS,
   farmPackageImportsPlugin,
@@ -438,6 +439,32 @@ describe("farmPackageImportsPlugin in a production build", () => {
 });
 
 describe("farmPackageImportsPlugin in a Vite dev server", () => {
+  it("calls the aliased defineDocs in the RSC environment", async () => {
+    // The fixture inherits the installed docs engine from the core package.
+    const root = mkdtempSync(path.resolve(import.meta.dirname, "../../.tmp-rsc-docs-alias-"));
+    roots.push(root);
+    write(root, {
+      "package.json": '{"private":true,"type":"module"}',
+      "docs.config.ts":
+        'import { defineDocs } from "@farming-labs/docs";\nexport default defineDocs({});',
+      "docs-wrapper.ts": 'export const defineDocs = () => ({ entry: "from-wrapper" });',
+    });
+    const server = await createServer({
+      root,
+      logLevel: "silent",
+      configFile: false,
+      server: { middlewareMode: true, watch: null, ws: false },
+      resolve: { alias: { "@farming-labs/docs": path.join(root, "docs-wrapper.ts") } },
+      environments: { rsc: { resolve: { conditions: ["react-server"], noExternal: true } } },
+      plugins: [
+        farmPackageImportsPlugin({ root, packages: resolveFarmOptimizedPackageImports(undefined) }),
+      ],
+    });
+    servers.push(server);
+    const loaded = await loadFarmDevModule(server, "/docs.config.ts", "rsc");
+    expect(loaded.default.entry).toBe("from-wrapper");
+  });
+
   it("loads only the icon a module imports, not the package's barrel", async () => {
     const root = tempRoot();
     const dir = iconPackage(root);

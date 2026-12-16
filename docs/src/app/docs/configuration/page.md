@@ -1207,10 +1207,9 @@ A package qualifies when its entry is an ES module whose exports are all re-expo
 declares `sideEffects: false`, so skipping the entry changes nothing. Farm.js leaves a package alone
 when its entry resolves through a condition that differs between the browser and the server
 (`browser`, `node`, `react-server`, ...) or when its barrel starts with `"use client"` or
-`"use server"`, and leaves an import alone when the barrel does not re-export that name. A build
-also keeps an import as written when it would resolve the package to anything but that barrel: an
-alias, an external, or another installed copy. The rewrite never changes which module a name
-resolves to or which side it runs on.
+`"use server"`, and leaves an import alone when the barrel does not re-export that name. Both
+production builds and RSC server transforms keep the import as written when Vite resolves it to
+an external or a different entry, including a local alias or another installed copy.
 
 ## Images
 
