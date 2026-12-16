@@ -19,6 +19,30 @@ import { installFarmCompileCacheLauncher, prewarmFarmCompileCache } from "../nit
 import { resolveFarmServerConfig } from "../server-http";
 
 describe("Farm production Node entry", () => {
+  it.each(["node", "bun"])("distinguishes a blank port from port zero (%s)", (runtime) => {
+    const options = {
+      nitroEntryFile: "nitro-entry.mjs",
+      server: resolveFarmServerConfig({}),
+      websocketAdapterModule: `crossws/adapters/${runtime}`,
+    };
+    const source =
+      runtime === "node"
+        ? createFarmNodeServerEntry({ ...options, nodeAdapterModule: "srvx/node" })
+        : createFarmBunServerEntry({ ...options, bunAdapterModule: "srvx/bun" });
+    // Run the generated settings without requiring port 3000 to be free on the test host.
+    const settings = source.slice(
+      source.indexOf("const configuredPort ="),
+      source.indexOf("const host = process.env.NITRO_HOST"),
+    );
+    const port = new Function("process", settings + "\nreturn port;");
+    expect(port({ env: {} })).toBe(3000);
+    expect(port({ env: { PORT: "" } })).toBe(3000);
+    expect(port({ env: { PORT: "  " } })).toBe(3000);
+    expect(port({ env: { PORT: "0" } })).toBe(0);
+    expect(port({ env: { NITRO_PORT: " ", PORT: "8080" } })).toBe(8080);
+    expect(port({ env: { NITRO_PORT: "0", PORT: "8080" } })).toBe(0);
+  });
+
   it("configures timeouts, eager startup, draining, and shutdown disposal", async () => {
     const source = createFarmNodeServerEntry({
       nitroEntryFile: "nitro-entry.mjs",
