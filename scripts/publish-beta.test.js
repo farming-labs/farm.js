@@ -153,6 +153,23 @@ test("accepts a core range that admits a beta line beside a stable floor", () =>
   );
 });
 
+for (const [range, accepted] of [
+  [">=0.1.50 <0.4.0 || >=0.2.0-beta.0 <0.2.0", true],
+  [">=0.2.0-beta.0 <0.2.0 || >=0.2.0 <0.4.0", true],
+  ["0.1.78 || ^0.2.0-beta.0", false],
+  ["^0.2.0 || invalid", false],
+]) {
+  test(`${accepted ? "accepts" : "rejects"} core peer ${range} for 0.2.9`, () => {
+    const packages = [
+      { name: "@farm.js/core", version: "0.2.9" },
+      { name: "@farm.js/agent", version: "0.1.0-beta.8" },
+    ];
+    const manifest = { peerDependencies: { "@farm.js/core": range } };
+    const mismatches = findStableCoreDependencyMismatches(packages, () => manifest);
+    assert.equal(mismatches.length, accepted ? 0 : 1);
+  });
+}
+
 test("detects a stable core range that does not accept the stable core", () => {
   const packages = [
     { name: "@farm.js/core", version: "0.2.9", manifest: {} },
