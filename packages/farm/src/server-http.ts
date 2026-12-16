@@ -400,20 +400,38 @@ export async function bufferFarmRequestBody(request: Request, limit: number): Pr
     return request;
   }
 
-  const bytes = await readFarmRequestBody(request, limit);
-  const buffered = new Request(toNativeWebRequest(request), {
-    // oxlint-disable-next-line unicorn/no-invalid-fetch-options -- GET and HEAD return above.
-    body: bytes.buffer,
+  return consumeFarmRequestBody(request, limit, (chunks, total) => {
+    // Fetch snapshots the view synchronously, but Node 22 rejects shared and resizable buffers.
+    const chunk = chunks.length === 1 ? chunks[0] : undefined;
+    const body =
+      chunk instanceof Uint8Array &&
+      chunk.buffer instanceof ArrayBuffer &&
+      !("resizable" in chunk.buffer && chunk.buffer.resizable) &&
+      chunk.byteLength === total
+        ? new Uint8Array(chunk.buffer, chunk.byteOffset, total)
+        : assembleBody(chunks, total).buffer;
+    const buffered = new Request(toNativeWebRequest(request), {
+      // oxlint-disable-next-line unicorn/no-invalid-fetch-options -- GET and HEAD return above.
+      body,
+    });
+    copyRequestContext(request, buffered);
+    return buffered;
   });
-  copyRequestContext(request, buffered);
-  return buffered;
 }
 
-/** Returns a fresh view spanning its entire buffer so Fetch can take the buffer directly. */
-export async function readFarmRequestBody(
+/** Returns independently owned bytes spanning their entire buffer. */
+export function readFarmRequestBody(
   request: Request,
   limit: number,
 ): Promise<Uint8Array<ArrayBuffer>> {
+  return consumeFarmRequestBody(request, limit, assembleBody);
+}
+
+async function consumeFarmRequestBody<T>(
+  request: Request,
+  limit: number,
+  consume: (chunks: Uint8Array[], total: number) => T,
+): Promise<T> {
   try {
     validateContentLength(request.headers.get("content-length"), limit);
   } catch (error) {
@@ -423,7 +441,7 @@ export async function readFarmRequestBody(
     throw error;
   }
   throwIfAborted(request.signal);
-  if (!request.body) return new Uint8Array();
+  if (!request.body) return consume([], 0);
 
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -458,6 +476,10 @@ export async function readFarmRequestBody(
     reader.releaseLock();
   }
 
+  return consume(chunks, total);
+}
+
+function assembleBody(chunks: Uint8Array[], total: number): Uint8Array<ArrayBuffer> {
   const body = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) {
