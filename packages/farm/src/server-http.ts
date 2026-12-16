@@ -401,17 +401,19 @@ export async function bufferFarmRequestBody(request: Request, limit: number): Pr
   }
 
   const bytes = await readFarmRequestBody(request, limit);
-  const body = new Uint8Array(bytes.byteLength);
-  body.set(bytes);
   const buffered = new Request(toNativeWebRequest(request), {
     // oxlint-disable-next-line unicorn/no-invalid-fetch-options -- GET and HEAD return above.
-    body: body.buffer,
+    body: bytes.buffer,
   });
   copyRequestContext(request, buffered);
   return buffered;
 }
 
-export async function readFarmRequestBody(request: Request, limit: number): Promise<Uint8Array> {
+/** Returns a fresh view spanning its entire buffer so Fetch can take the buffer directly. */
+export async function readFarmRequestBody(
+  request: Request,
+  limit: number,
+): Promise<Uint8Array<ArrayBuffer>> {
   try {
     validateContentLength(request.headers.get("content-length"), limit);
   } catch (error) {
