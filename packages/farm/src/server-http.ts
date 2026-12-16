@@ -401,14 +401,16 @@ export async function bufferFarmRequestBody(request: Request, limit: number): Pr
   }
 
   return consumeFarmRequestBody(request, limit, (chunks, total) => {
-    // Fetch snapshots the view synchronously, but Node 22 rejects shared and resizable buffers.
     const chunk = chunks.length === 1 ? chunks[0] : undefined;
+    // A Uint8Array subclass can override the getters for its backing buffer and view bounds.
+    const buffer =
+      chunk instanceof Uint8Array ? Reflect.get(Uint8Array.prototype, "buffer", chunk) : undefined;
+    // Fetch snapshots the view synchronously, but Node 22 rejects shared and resizable buffers.
     const body =
-      chunk instanceof Uint8Array &&
-      chunk.buffer instanceof ArrayBuffer &&
-      !("resizable" in chunk.buffer && chunk.buffer.resizable) &&
-      chunk.byteLength === total
-        ? new Uint8Array(chunk.buffer, chunk.byteOffset, total)
+      buffer instanceof ArrayBuffer &&
+      !("resizable" in buffer && buffer.resizable) &&
+      Reflect.get(Uint8Array.prototype, "byteLength", chunk) === total
+        ? new Uint8Array(buffer, Reflect.get(Uint8Array.prototype, "byteOffset", chunk), total)
         : assembleBody(chunks, total).buffer;
     const buffered = new Request(toNativeWebRequest(request), {
       // oxlint-disable-next-line unicorn/no-invalid-fetch-options -- GET and HEAD return above.

@@ -171,6 +171,22 @@ describe("Farm server HTTP policy", () => {
     }
   });
 
+  it("buffers the actual view when a chunk overrides its buffer and byte offset", async () => {
+    class Chunk extends Uint8Array {
+      override get buffer() {
+        return new Uint8Array([99, 1, 2, 3]).buffer;
+      }
+      override get byteOffset() {
+        return 0;
+      }
+    }
+
+    const bytes = new Uint8Array([99, 0, 255, 42]);
+    const chunk = new Chunk(bytes.buffer, 1, 3);
+    const buffered = await bufferFarmRequestBody(streamedUpload(chunk), 3);
+    expect(new Uint8Array(await buffered.arrayBuffer())).toEqual(new Uint8Array([0, 255, 42]));
+  });
+
   it("returns independently owned bytes to direct readers of a single chunk", async () => {
     const chunk = new Uint8Array([0, 255, 42]);
     const bytes = await readFarmRequestBody(streamedUpload(chunk), 3);
