@@ -9587,21 +9587,23 @@ function matchLocalAPIRequest(request) {
   return matchBuiltAPIRoute(new URL(request.url).pathname);
 }
 
-async function handleAPIRequest(request, reportRuntimeError) {
-  const url = new URL(request.url);
+async function handleAPIRequest(
+  request,
+  reportRuntimeError,
+  pathname = new URL(request.url).pathname,
+  match = matchBuiltAPIRoute(pathname),
+) {
   const method = request.method.toUpperCase();
-  const match = matchLocalAPIRequest(request);
-
   if (!match) {
     return null;
   }
 
   const { route, params } = match;
   const startedAt = Date.now();
-  emitFarmEvent({ type: "route.matched", pathname: url.pathname, route: route.path });
+  emitFarmEvent({ type: "route.matched", pathname, route: route.path });
   emitFarmEvent({
     type: "api.request.start",
-    pathname: url.pathname,
+    pathname,
     route: route.path,
     method,
   });
@@ -9619,7 +9621,7 @@ async function handleAPIRequest(request, reportRuntimeError) {
     );
     emitFarmEvent({
       type: "api.request.complete",
-      pathname: url.pathname,
+      pathname,
       route: route.path,
       method,
       status: response.status,
@@ -9637,7 +9639,7 @@ async function handleAPIRequest(request, reportRuntimeError) {
     );
     emitFarmEvent({
       type: "api.request.complete",
-      pathname: url.pathname,
+      pathname,
       route: route.path,
       method,
       status: response.status,
@@ -9647,13 +9649,13 @@ async function handleAPIRequest(request, reportRuntimeError) {
   } catch (error) {
     emitFarmEvent({
       type: "api.error",
-      pathname: url.pathname,
+      pathname,
       route: route.path,
       method,
       durationMs: Date.now() - startedAt,
       error,
     });
-    console.error(\`[API Error] \${url.pathname}:\`, error);
+    console.error(\`[API Error] \${pathname}:\`, error);
     // A plugin's runtime.error observes the throw; runtime.after still sees this 500.
     await reportRuntimeError?.(error);
     return new Response(
@@ -13443,12 +13445,14 @@ ${
   ${
     apiRoutes.length > 0
       ? `
-  // Clone only for an API request: cloning a Request costs more than the match,
-  // and handleAPIRequest returns null without one.
-  if (matchLocalAPIRequest(request)) {
+  // Middleware has resolved the final pathname. Only clone a matched request.
+  const apiMatch = matchBuiltAPIRoute(pathname);
+  if (apiMatch) {
     const apiResponse = await handleAPIRequest(
       cloneFarmRequestWithContext(request),
       adapterContext?.[farmRuntimeErrorSlot],
+      pathname,
+      apiMatch,
     );
     if (apiResponse) {
       return applyProductionMiddlewareHeaders(apiResponse, middlewareHeaders);
