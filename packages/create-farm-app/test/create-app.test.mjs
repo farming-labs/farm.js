@@ -1674,6 +1674,45 @@ test("generated starters declare the optional core peers their features use", as
   }
 });
 
+test("generated starters declare the Vite core pins so npm installs one copy", async () => {
+  // `@tailwindcss/vite` accepts any Vite 8 as a peer. Without `vite` in the app,
+  // npm gives it the newest release and nests core's exact pin, so `farm dev`
+  // loads two Vites, each with its own Rolldown binding.
+  const coreVite = JSON.parse(
+    await readFile(path.resolve(packageDir, "..", "farm", "package.json"), "utf8"),
+  ).dependencies.vite;
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-farm-app-vite-pin-"));
+  const starters = [
+    ...["basic", "auth", "better-auth", "react-compiler"].map((template) => ({ template })),
+    ...["preact", "solid", "svelte", "vue"].map((renderer) => ({ template: "basic", renderer })),
+    ...integrationTemplates.map(({ name }) => ({ template: name })),
+  ];
+
+  try {
+    for (const { template, renderer } of starters) {
+      const projectName = `${template}-${renderer || "react"}-app`;
+      execFileSync(
+        process.execPath,
+        [
+          path.join(packageDir, "bin/create-farm-app.js"),
+          projectName,
+          "--template",
+          template,
+          ...(renderer ? ["--renderer", renderer] : []),
+          "--skip-install",
+        ],
+        { cwd: tempDir, stdio: "pipe" },
+      );
+      const packageJson = JSON.parse(
+        await readFile(path.join(tempDir, projectName, "package.json"), "utf8"),
+      );
+      assert.equal(packageJson.devDependencies?.vite, coreVite, projectName);
+    }
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("basic starters ship what agents read: server-rendered copy and an Open Graph image", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-farm-app-agent-ready-"));
   const image = await readFile(
