@@ -75,6 +75,7 @@ export default defineConfig({
     : {}),
   deploy: {
     ...(target ? { target } : {}),
+    ...(target === "vercel" ? { vercel: { skewProtection: true } } : {}),
     outputDir: `.farm/.output-${mode}${target ? `-${target}` : ""}${mode === "islands" && clientPlugins ? "-plugins" : ""}${cspNonce ? "-csp" : ""}`,
   },
 });

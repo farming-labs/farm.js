@@ -91,4 +91,27 @@ describe("Vercel Skew Protection", () => {
     });
     expect(routes.filter((route) => route.headers?.["Set-Cookie"])).toHaveLength(1);
   }, 120_000);
+
+  it("writes a new custom deployment ID for each prebuilt upload", async () => {
+    vi.stubEnv("VERCEL_DEPLOYMENT_ID", "");
+    const first = await buildVercelApp({ deploy: { vercel: { skewProtection: true } } });
+    const second = await buildVercelApp({ deploy: { vercel: { skewProtection: true } } });
+
+    expect(first.deploymentId).toMatch(/^farm-[a-z0-9]+-[a-f0-9]{12}$/);
+    expect(second.deploymentId).not.toBe(first.deploymentId);
+    expect(documentHeaders(first.routes, "/about")["Set-Cookie"]).toBe(
+      `__vdpl=${first.deploymentId}; Path=/; SameSite=Lax; Secure; HttpOnly`,
+    );
+  }, 240_000);
+
+  it("sets no cookie when the app turns it off", async () => {
+    vi.stubEnv("VERCEL_SKEW_PROTECTION_ENABLED", "1");
+    vi.stubEnv("VERCEL_DEPLOYMENT_ID", "dpl_hosted");
+    const { deploymentId, routes } = await buildVercelApp({
+      deploy: { vercel: { skewProtection: false } },
+    });
+
+    expect(deploymentId).toBeUndefined();
+    expect(routes.filter((route) => route.headers?.["Set-Cookie"])).toEqual([]);
+  }, 120_000);
 });

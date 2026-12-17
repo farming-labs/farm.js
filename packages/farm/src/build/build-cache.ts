@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { ResolvedFarmConfig } from "../config";
 import { createBundledEnv } from "../env";
 import { FARM_COMPILE_CACHE_DIR } from "../nitro/node-server-entry";
+import { generatesFarmVercelDeploymentId } from "../nitro/vercel-skew-protection";
 import { getFarmSourceRoots } from "../source-roots";
 import { FARM_VERSION } from "../version";
 import { startFarmBuildRecord, stopFarmBuildRecord, type FarmBuildRecord } from "./build-record";
@@ -293,6 +294,12 @@ export function isFarmBuildCacheEligible(context: FarmBuildCacheContext): boolea
 
   const { config } = context;
   if ((config.plugins?.length ?? 0) > 0) return false;
+  // Vercel fails a deployment whose custom ID the project has already used.
+  if (
+    generatesFarmVercelDeploymentId(context.targets.preset, config.deploy?.vercel?.skewProtection)
+  ) {
+    return false;
+  }
   if (config.docs?.enabled) return false;
   if (config.mobile || config.mobileShells) return false;
   if (config.desktop) return false;

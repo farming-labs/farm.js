@@ -383,6 +383,8 @@ export default defineEventHandler(async (event) => {
 }
 
 export type BuildRscNitroOptions = {
+  /** Options Farm.js resolves from the app's config, such as Vercel Skew Protection's. */
+  nitro?: Pick<NitroConfig, "manifest" | "vercel">;
   rendererPath: string;
   publicDir: string;
   ssrPath?: string;
@@ -658,6 +660,7 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
 
   const config: NitroConfig = {
     preset,
+    ...options.nitro,
     // The RSC plugin supports Vite 6+, while Nitro's beta Vite builder follows
     // its own Vite 8 peer range. The prebuilt renderer works with Rolldown and
     // keeps the app's Vite version out of Nitro's production build contract.

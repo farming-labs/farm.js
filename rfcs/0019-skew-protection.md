@@ -1,7 +1,7 @@
 # Keep an open page on the release that rendered it
 
-Status: Part 3 is implemented as [`@farming-labs/skew`](https://github.com/farming-labs/skew).
-Parts 1 and 2 are proposed and land in their own pull requests.
+Status: Farm.js implements parts 1 and 2 for Vercel builds. Part 3 ships separately as
+[`@farming-labs/skew`](https://github.com/farming-labs/skew).
 
 ## Problem
 
@@ -26,7 +26,7 @@ A self-hosted app, in Farm.js or any other framework, has nothing equivalent.
 
 ### 1. Vercel: keep the cookie route
 
-Drop only Nitro's public-asset cache routes, and put the remaining continuing routes first. A
+Replace Nitro's blanket asset cache routes and put the `__vdpl` cookie route first. A
 route without `continue`, such as a `routeRules` header route or a prerendered page's cache route,
 ends Vercel's routing, so a cookie route after it never reaches that page.
 
@@ -102,7 +102,8 @@ body at the wrong URL and drops its cookies, and it shows the release its own ad
 
 ## Verification
 
-- Parts 1 and 2 carry their regression tests in their own pull requests.
+- Parts 1 and 2 have production build coverage in `production-vercel-skew-protection.test.ts`.
+  The server-components example produced matching custom IDs and cookies with both engines.
 - Part 3: the package's unit tests, and Chromium tests that run two releases behind the router with
   a control that fails without it. Two production releases of a Farm.js 0.2.11 app with server
   components and a server action, installed from npm, ran behind the router and `createProxy`.
