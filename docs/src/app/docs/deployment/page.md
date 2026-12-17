@@ -310,6 +310,18 @@ serve({
 });
 ```
 
+If a proxy or load balancer terminates TLS, the browser sends an HTTPS `Origin` on server action requests while the releases above receive HTTP. Farm.js rejects the mismatch with `403` by default.
+
+In each release's `farm.config.ts`, add your exact public origin (including any nonstandard port) to [`serverActions.allowedOrigins`](/docs/configuration#server-action-security). Leave `server.trustProxy` off because this proxy passes through client-supplied forwarding headers.
+
+```ts
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  serverActions: { allowedOrigins: ["https://app.example.com"] },
+});
+```
+
 Build each release with its own `FARM_DEPLOYMENT_ID`, such as the commit SHA, and start it next to the current one. Add it to `releases`, then make it `current`: new page loads get it, and an open page keeps its release's navigations, scripts, and server actions. When you retire a release, delete it from `releases` and stop it. Its open pages reach the current release on their next request, and the mismatch handling above reloads them.
 
 All tabs share one cookie. Once another tab loads a newer release, an older tab's script loads go there too, and [chunk error recovery](#chunk-error-recovery) reloads the page if a script is missing. Every retained release shares your database, sessions, and caches, so a change to them has to work for all of them. The router is a Web `Request` handler, so it also runs on Bun, Deno, and Cloudflare Workers; see its README for the routing rules and limits.
