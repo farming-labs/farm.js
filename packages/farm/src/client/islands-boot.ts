@@ -137,7 +137,10 @@ function loadFarmClientEntry(): Promise<void> {
 }
 
 /** Starts the runtime when the page first needs it. `load` runs it; it starts as it runs. */
-export function startFarmIslandsBoot(load: () => Promise<unknown> = loadFarmClientEntry): void {
+export function startFarmIslandsBoot(
+  load: () => Promise<unknown> = loadFarmClientEntry,
+  streamNavigations = true,
+): void {
   const queue = ((
     window as Window & { __FARM_PREHYDRATION_CLICK_QUEUE__?: unknown[] }
   ).__FARM_PREHYDRATION_CLICK_QUEUE__ ??= []) as FarmQueuedInteraction[];
@@ -285,22 +288,25 @@ export function startFarmIslandsBoot(load: () => Promise<unknown> = loadFarmClie
     // The router takes only the last request, so an earlier one is aborted.
     early?.controller.abort();
     const headers: Record<string, string> = { accept: "text/html" };
-    const content = document.getElementById("root") ?? document.body;
-    // The keys, script type, header and limit getFarmIslandValueHeaders uses; a test compares them.
-    const held = new Set(
-      Array.from(content.querySelectorAll('script[type="f/value"][name]'), (value) =>
-        value.getAttribute("name"),
-      ),
-    );
-    if (held.size) headers["f-values"] = [...held].slice(-128).join(",");
-    const layouts = Array.from(
-      content.querySelectorAll('[data-farm-layout-boundary="true"]'),
-      (boundary) =>
-        boundary.getAttribute("data-farm-layout-key") ||
-        boundary.getAttribute("data-farm-layout-pattern"),
-    ).filter(Boolean);
-    if (layouts.length) headers["f-layouts"] = JSON.stringify(layouts);
-    if (rootId !== "root") headers["f-stream"] = "flush";
+    // The server-only router swaps the whole document and sends no segment headers.
+    if (streamNavigations) {
+      const content = document.getElementById("root") ?? document.body;
+      // The keys, script type, header and limit getFarmIslandValueHeaders uses; a test compares them.
+      const held = new Set(
+        Array.from(content.querySelectorAll('script[type="f/value"][name]'), (value) =>
+          value.getAttribute("name"),
+        ),
+      );
+      if (held.size) headers["f-values"] = [...held].slice(-128).join(",");
+      const layouts = Array.from(
+        content.querySelectorAll('[data-farm-layout-boundary="true"]'),
+        (boundary) =>
+          boundary.getAttribute("data-farm-layout-key") ||
+          boundary.getAttribute("data-farm-layout-pattern"),
+      ).filter(Boolean);
+      if (layouts.length) headers["f-layouts"] = JSON.stringify(layouts);
+      if (rootId !== "root") headers["f-stream"] = "flush";
+    }
     if (scope.__FARM_DEPLOYMENT_ID__) {
       headers[FARM_ISLANDS_BOOT_DEPLOYMENT_HEADER] = scope.__FARM_DEPLOYMENT_ID__;
     }

@@ -81,7 +81,9 @@ lets the browser give `useId` the ids in the HTML. The full contract is islx's
   it: the router when a link starts it, and the modules of a layout that hydrates as one root when
   another interaction inside it does. They arrive in one round trip instead of one after another.
   A link clicked before the runtime runs has its page requested with the click, so the page and
-  the runtime travel together and the router renders the response once it runs. A `Link` that
+  the runtime travel together and the router renders the response once it runs. In an app with
+  only server pages, the boot script requests the whole document so the router can reuse it.
+  A `Link` that
   prefetches has its page requested as soon as it is pressed, a tap's length before the click;
   any other link waits for the click, since its page may change something on the server. That first
   response carries every island value the page needs, including ones the current page already

@@ -2899,7 +2899,9 @@ async function buildClient(
       await fs.writeFile(
         clientBootPath,
         'import { startFarmIslandsBoot } from "@farm.js/core/internal/islands-boot";\n' +
-          "startFarmIslandsBoot();\n",
+          (clientEntry.router === undefined
+            ? "startFarmIslandsBoot(undefined, false);\n"
+            : "startFarmIslandsBoot();\n"),
       );
       clientInput[`${entryName}-boot`] = clientBootPath;
     }
@@ -3237,7 +3239,10 @@ async function buildClient(
  */
 export { toBakedMarkdownSourcePath };
 
-export function generateUniversalRouterStateRuntime(streamNavigations = false): string {
+export function generateUniversalRouterStateRuntime(
+  streamNavigations = false,
+  earlyNavigation = streamNavigations,
+): string {
   return `
 const FARM_PAGE_STATE_KEY = "__farmPageState";
 const FARM_HISTORY_INDEX_KEY = "__farmHistoryIndex";
@@ -3284,7 +3289,7 @@ async function fetchFarmNavigationDocument(url, headers, recover = true, signal)
   const deploymentId = window.__FARM_DEPLOYMENT_ID__;
   const requestHeaders = createFarmDeploymentRequestHeaders(deploymentId, headers);
   const response = await (${
-    streamNavigations ? "(recover && takeFarmEarlyNavigation(url, requestHeaders, signal)) || " : ""
+    earlyNavigation ? "(recover && takeFarmEarlyNavigation(url, requestHeaders, signal)) || " : ""
   }fetch(url, {
     headers: requestHeaders,
     signal,
@@ -3316,13 +3321,8 @@ async function fetchFarmNavigationDocument(url, headers, recover = true, signal)
   return response;
 }
 
-${
-  streamNavigations
-    ? `${FARM_NAVIGATION_STREAM_READER_SOURCE}
-
-${FARM_EARLY_NAVIGATION_SOURCE}`
-    : ""
-}
+${streamNavigations ? FARM_NAVIGATION_STREAM_READER_SOURCE : ""}
+${earlyNavigation ? FARM_EARLY_NAVIGATION_SOURCE : ""}
 
 function clearFarmPrefetchCacheOnDeploymentMismatch(router, error) {
   if (error?.name === "FarmDeploymentMismatchError") {
@@ -5193,7 +5193,7 @@ installChunkErrorRecovery();
 ${clientCachePersistence.init}
 mountFarmDocsSearch();
 
-${generateUniversalRouterStateRuntime()}
+${generateUniversalRouterStateRuntime(false, islandValues && platform !== "mobile")}
 
 ${FARM_NAVIGATION_SCRIPT_SOURCE}
 
