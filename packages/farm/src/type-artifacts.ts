@@ -28,6 +28,7 @@ import { createSyncModelTypeDeclarations } from "./schema-model-types";
 import { FARM_NATIVE_SERVER_FN_PLUGIN } from "./mobile/native-server-fn-names";
 import type { FarmSourceSnapshotStore } from "./utils/source-snapshot";
 import type { ResolvedFarmConfig } from "./config";
+import type { ProgrammaticRouteCache } from "./routes.server";
 import { logger } from "./utils";
 
 export { generateFarmI18nTypes };
@@ -61,6 +62,8 @@ export interface GenerateFarmTypeArtifactsOptions {
   check?: boolean;
   /** @internal Shared build snapshot to reuse cached directory listings. */
   sourceSnapshot?: FarmSourceSnapshotStore;
+  /** @internal Only the dev server reuses page literals between unified declaration updates. */
+  programmaticRoutes?: ProgrammaticRouteCache;
 }
 
 export interface GenerateFarmTypeArtifactsResult {
@@ -110,7 +113,9 @@ export async function generateFarmTypeArtifacts(
       sourceRoots,
       sourceSnapshot: options.sourceSnapshot,
     };
-    unifiedSections.push(await createRouteTypeDeclarations(routeOptions, unifiedTypesPath));
+    unifiedSections.push(
+      await createRouteTypeDeclarations(routeOptions, unifiedTypesPath, options.programmaticRoutes),
+    );
     result.routeTypesPath = unifiedTypesPath;
   } else if (shouldGenerateRoutes) {
     const routeOptions = {

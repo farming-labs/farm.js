@@ -76,8 +76,9 @@ export default defineRoutes(({ page, api }) => [
 - Programmatic pages join the same route table as file routes, so generated route types,
   `PageProps` and typed links include them. Programmatic API routes are not in the generated API
   client types yet; use a file route under `src/app/api` when you need a typed client.
-- `farm dev` applies an edit to the routes file, or to a module it imports such as a page
-  component or an API handler, while it runs.
+- `farm dev` applies edits to the routes file and the modules it imports while it runs.
+  It reuses unchanged files when refreshing route types and updates `farm.d.ts` even when
+  you remove the last `page()` call from a helper.
 
 Prefer a file route when the URL maps to a folder. Reach for `defineRoutes` for colocated
 features, URLs a folder can't express, and route lists generated from data or configuration.

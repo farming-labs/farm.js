@@ -3683,7 +3683,10 @@ export function collectFarmServerBundledPackages(directory: string): string[] {
 }
 
 /** As `collectFarmServerBundledPackages`, with why each package is bundled. */
-export function collectFarmServerBundledPackageInfo(directory: string): FarmServerBundledPackage[] {
+export function collectFarmServerBundledPackageInfo(
+  directory: string,
+  readSource?: (file: string, read: typeof readIfExists) => string | null,
+): FarmServerBundledPackage[] {
   const found = new Map<string, FarmServerBundledPackage>();
   const checked = new Set<string>();
   const walk = (current: string) => {
@@ -3697,7 +3700,10 @@ export function collectFarmServerBundledPackageInfo(directory: string): FarmServ
         continue;
       }
       if (!isScannedSourceFile(entry.name)) continue;
-      const content = readIfExists(file);
+      const content =
+        readSource && !mayCompileFarmRendererSource(file)
+          ? readSource(file, readIfExists)
+          : readIfExists(file);
       if (!content) continue;
       for (const specifier of getImportSpecifiers(content)) {
         const name = bareSpecifierPackage(specifier);
