@@ -294,7 +294,7 @@ import { serve } from "srvx";
 
 const proxyTo = (origin: string) => (request: Request) => {
   const { pathname, search } = new URL(request.url);
-  return proxy(origin + pathname + search, request);
+  return proxy(origin + pathname + search, { raw: request, redirect: "manual" });
 };
 
 // Keyed by each release's deployment ID.
