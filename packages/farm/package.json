@@ -928,7 +928,7 @@
     "@clerk/react": "^6.4.3",
     "@farm.js/renderer-tests": "workspace:*",
     "@farming-labs/docs": "^0.2.143",
-    "@farming-labs/skew": "https://github.com/farming-labs/skew/releases/download/v0.1.0/farming-labs-skew-0.1.0.tgz",
+    "@farming-labs/skew": "0.1.0",
     "@libsql/client": "0.17.4",
     "@mdx-js/mdx": "^3.1.1",
     "@nestjs/common": "11.2.8",
