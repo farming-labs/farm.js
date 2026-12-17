@@ -64,6 +64,10 @@ development and production, whether a layout hydrates whole or its client compon
 islands of their own, so those components (a theme toggle, a sidebar provider, a counter) work there
 too. A link between an app page and a docs page loads the other page as a document.
 
+With an external adapter that supports module preloads, production docs pages can start downloading
+the adapter UI alongside the client entry, even when the bundler puts the UI in a shared chunk.
+The browser can then hydrate the page without waiting for the entry to discover that chunk.
+
 Use frontmatter for page metadata:
 
 ```md
