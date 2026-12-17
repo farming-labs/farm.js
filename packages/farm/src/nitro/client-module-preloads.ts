@@ -129,13 +129,23 @@ export function collectFarmClientModulePreloads(
     return value;
   };
   // Static imports in import order, skipping what `loaded` already holds.
-  const staticImports = (chunk: ClientBundleChunk, loaded: Set<string>, into: string[]) => {
+  const staticImports = (
+    chunk: ClientBundleChunk,
+    loaded: Set<string>,
+    into: string[],
+    styles?: Set<string>,
+  ) => {
     for (const fileName of chunk.imports ?? []) {
+      if (loaded.has(fileName)) continue;
       const imported = byFile.get(fileName);
-      if (loaded.has(fileName) || !imported) continue;
+      if (!imported) continue;
       loaded.add(fileName);
       into.push(fileName);
-      staticImports(imported, loaded, into);
+      staticImports(imported, loaded, into, styles);
+    }
+    // Vite's split CSS follows execution order. A chunk's imports run before it.
+    if (styles && chunk.viteMetadata?.importedCss) {
+      for (const style of chunk.viteMetadata.importedCss) styles.add(style);
     }
     return into;
   };
@@ -150,25 +160,6 @@ export function collectFarmClientModulePreloads(
     if (ids.length === 1 && ids[0] === ROLLDOWN_RUNTIME_MODULE) return true;
     return stubEntry && ids.some((id) => id === entryModule || id === ROLLDOWN_RUNTIME_MODULE);
   });
-  // The stylesheets Vite's CSS plugin split out of a chunk and its static imports outside `entry`,
-  // in cascade order: a chunk's imports run before it, so their CSS comes first.
-  const stylesOf = (chunk: ClientBundleChunk) => {
-    const styles: string[] = [];
-    const visited = new Set(entryLoaded);
-    const visit = (current: ClientBundleChunk) => {
-      if (visited.has(current.fileName)) return;
-      visited.add(current.fileName);
-      for (const fileName of current.imports ?? []) {
-        const imported = byFile.get(fileName);
-        if (imported) visit(imported);
-      }
-      for (const style of current.viteMetadata?.importedCss ?? []) {
-        if (!styles.includes(style)) styles.push(style);
-      }
-    };
-    visit(chunk);
-    return styles;
-  };
   const modules: Record<string, number[]> = {};
   const moduleStyles: Record<string, number[]> = {};
   const addModule = (id: string, chunk: ClientBundleChunk) => {
@@ -176,10 +167,11 @@ export function collectFarmClientModulePreloads(
     if (!path.isAbsolute(moduleId)) return;
     const key = toViteModuleId(moduleId, options.root);
     if (modules[key]) return;
-    const loaded = new Set([...entryLoaded, chunk.fileName]);
-    modules[key] = [chunk.fileName, ...staticImports(chunk, loaded, [])].map(index);
-    const styles = stylesOf(chunk);
-    if (styles.length > 0) moduleStyles[key] = styles.map(index);
+    const loaded = new Set(entryLoaded);
+    loaded.add(chunk.fileName);
+    const styles = new Set<string>();
+    modules[key] = staticImports(chunk, loaded, [chunk.fileName], styles).map(index);
+    if (styles.size > 0) moduleStyles[key] = Array.from(styles, index);
   };
   for (const chunk of chunks) {
     if (!chunk.isDynamicEntry || !chunk.facadeModuleId || entryLoaded.has(chunk.fileName)) {

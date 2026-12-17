@@ -90,6 +90,54 @@ describe("client module preloads", () => {
     expect(files(manifest.styles!["/src/counter.tsx"]!)).toEqual(["assets/icons-h1.css"]);
   });
 
+  it("collects JS before imports and CSS after them in one visit per chunk", () => {
+    const imports = vi.fn(() => ["page.js", "shared.js", "external.js"]);
+    const manifest = collectFarmClientModulePreloads(
+      {
+        "entry.js": chunk("entry.js", ["base.js"], { entry: "farm-client" }),
+        "base.js": {
+          ...chunk("base.js"),
+          viteMetadata: { importedCss: new Set(["base.css"]) },
+        },
+        "page.js": {
+          ...chunk("page.js", ["left.js", "right.js", "base.js"], {
+            module: path.join(root, "page.tsx"),
+          }),
+          viteMetadata: { importedCss: new Set(["page.css"]) },
+        },
+        "left.js": {
+          ...chunk("left.js"),
+          get imports() {
+            return imports();
+          },
+          viteMetadata: { importedCss: new Set(["left.css"]) },
+        },
+        "right.js": {
+          ...chunk("right.js", ["shared.js"]),
+          viteMetadata: { importedCss: new Set(["common.css", "right.css"]) },
+        },
+        "shared.js": {
+          ...chunk("shared.js"),
+          viteMetadata: { importedCss: new Set(["common.css"]) },
+        },
+      },
+      { root, entryName: "farm-client" },
+    )!;
+    expect(manifest.modules["/page.tsx"]!.map((i) => manifest.files[i])).toEqual([
+      "page.js",
+      "left.js",
+      "shared.js",
+      "right.js",
+    ]);
+    expect(manifest.styles!["/page.tsx"]!.map((i) => manifest.files[i])).toEqual([
+      "common.css",
+      "left.css",
+      "right.css",
+      "page.css",
+    ]);
+    expect(imports).toHaveBeenCalledTimes(1);
+  });
+
   it("records no stylesheets when the build keeps CSS in one file", () => {
     const manifest = collectFarmClientModulePreloads(bundle, { root, entryName: "farm-client" })!;
     expect(manifest.styles).toBeUndefined();
