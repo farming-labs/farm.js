@@ -284,7 +284,7 @@ Mismatch handling stops a stale page from running against the wrong release, but
 On your own servers, put [`@farming-labs/skew`](https://github.com/farming-labs/skew) in front of the releases you keep running. It sends a page load to the current release and sets a cookie naming it. Every later request goes to the release its `x-farm-deployment-id` header or that cookie names:
 
 ```bash
-pnpm add https://github.com/farming-labs/skew/releases/download/v0.1.0/farming-labs-skew-0.1.0.tgz srvx
+pnpm add @farming-labs/skew srvx
 ```
 
 ```ts
