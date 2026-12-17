@@ -26,7 +26,7 @@ export interface FarmProductionLifecycle {
   waitForIdle(timeoutMs?: number): Promise<boolean>;
   close(reason?: string): Promise<void>;
   forceClose(reason?: string): Promise<void>;
-  handleHealthRequest(request: Request): Promise<Response | null>;
+  handleHealthRequest(request: Request, requestUrl?: URL): Promise<Response | null>;
   runRequest(
     handler: () => Response | Promise<Response>,
     context?: FarmResponseCompletionContext,
@@ -147,11 +147,14 @@ export function createFarmProductionLifecycle(
     return forcedClose;
   };
 
-  const handleHealthRequest = async (request: Request): Promise<Response | null> => {
+  const handleHealthRequest = async (
+    request: Request,
+    requestUrl?: URL,
+  ): Promise<Response | null> => {
     const health = options.server.health;
     if (!health.enabled) return null;
 
-    const pathname = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
+    const pathname = (requestUrl ?? new URL(request.url)).pathname.replace(/\/+$/, "") || "/";
     const isLiveness = pathname === health.livenessPath;
     const isReadiness = pathname === health.readinessPath;
     if (!isLiveness && !isReadiness) return null;

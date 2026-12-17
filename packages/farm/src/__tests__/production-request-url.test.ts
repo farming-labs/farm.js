@@ -89,11 +89,20 @@ function runtime({
     null,
     fetchFarmExternalRewrite,
     new WeakMap<Request, string>(),
-  ) as (request: Request, adapterContext?: unknown) => Promise<Response>;
+  ) as (request: Request, adapterContext?: unknown, requestUrl?: URL) => Promise<Response>;
   return { request, parses, matchPageRoute };
 }
 
 describe("production request URL ownership", () => {
+  it("reuses the URL parsed before health checks for routing and negotiation", async () => {
+    const r = runtime();
+    const request = new Request("https://farm.test/page?q=one&q=two");
+    const response = await r.request(request, undefined, new URL(request.url));
+    expect(await response.json()).toEqual({ pathname: "/page", search: "?q=one&q=two" });
+    expect(response.headers.get("link")).toContain("</page.md>");
+    expect(r.parses).not.toHaveBeenCalled();
+  });
+
   it.each(["application/json", "application/octet-stream", "text/plain"])(
     "skips the page table when an API responds with %s",
     async (contentType) => {
