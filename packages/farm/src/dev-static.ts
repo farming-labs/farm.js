@@ -282,3 +282,124 @@ export function devServableFileExists(
   }
   return false;
 }
+
+export type PrecompressedEncoding = "zstd" | "br" | "gzip";
+
+const PRECOMPRESSED_VARIANTS: ReadonlyArray<{
+  encoding: PrecompressedEncoding;
+  suffix: string;
+}> = [
+  { encoding: "zstd", suffix: ".zst" },
+  { encoding: "br", suffix: ".br" },
+  { encoding: "gzip", suffix: ".gz" },
+];
+
+const Q_VALUE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
+
+function parseAcceptEncodingQualities(header: string): Map<string, number> {
+  const qualities = new Map<string, number>();
+  for (const item of header.split(",")) {
+    const [rawEncoding, ...parameters] = item.trim().split(";");
+    const encoding = rawEncoding?.trim().toLowerCase();
+    if (!encoding) continue;
+    let quality = 1;
+    for (const parameter of parameters) {
+      const [rawName, rawValue] = parameter.split("=", 2);
+      if (rawName?.trim().toLowerCase() !== "q") continue;
+      const value = rawValue?.trim() ?? "";
+      quality = Q_VALUE.test(value) ? Number(value) : 0;
+    }
+    qualities.set(encoding, Math.max(qualities.get(encoding) ?? 0, quality));
+  }
+  return qualities;
+}
+
+export interface ResolvedPrecompressedPublicAsset {
+  file: string;
+  encoding?: PrecompressedEncoding;
+  hasVariants: boolean;
+}
+
+/**
+ * Resolve a precompressed sidecar (`.zst`, `.br`, `.gz`) for a public static file in development
+ * using `Accept-Encoding` quality negotiation, with `zstd > br > gzip` preference on ties.
+ */
+export function resolvePrecompressedPublicAsset(
+  publicFile: string,
+  publicFiles: ReadonlySet<string>,
+  acceptEncodingHeader: string | string[] | undefined,
+): ResolvedPrecompressedPublicAsset {
+  if (publicFile.endsWith(".zst") || publicFile.endsWith(".br") || publicFile.endsWith(".gz")) {
+    return { file: publicFile, hasVariants: false };
+  }
+
+  const available = PRECOMPRESSED_VARIANTS.filter(({ suffix }) =>
+    publicFiles.has(`${publicFile}${suffix}`),
+  );
+  if (available.length === 0) {
+    return { file: publicFile, hasVariants: false };
+  }
+
+  const header = Array.isArray(acceptEncodingHeader)
+    ? acceptEncodingHeader.join(", ")
+    : (acceptEncodingHeader ?? "");
+  if (!header.trim()) {
+    return { file: publicFile, hasVariants: true };
+  }
+
+  const qualities = parseAcceptEncodingQualities(header);
+  const wildcard = qualities.get("*") ?? 0;
+
+  let best: { encoding: PrecompressedEncoding; suffix: string; quality: number } | undefined;
+  for (const variant of available) {
+    const quality = qualities.get(variant.encoding) ?? wildcard;
+    if (quality <= 0) continue;
+    if (!best || quality > best.quality) {
+      best = { ...variant, quality };
+    }
+  }
+
+  if (!best) {
+    return { file: publicFile, hasVariants: true };
+  }
+
+  return {
+    file: `${publicFile}${best.suffix}`,
+    encoding: best.encoding,
+    hasVariants: true,
+  };
+}
+
+const DEV_STATIC_CONTENT_TYPES: Record<string, string> = {
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".cjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".svg": "image/svg+xml; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".eot": "application/vnd.ms-fontobject",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ico": "image/x-icon",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+};
+
+/** Content-Type header for a static file served directly in development. */
+export function getDevStaticContentType(pathname: string): string {
+  const ext = path.extname(pathname).toLowerCase();
+  return DEV_STATIC_CONTENT_TYPES[ext] ?? "application/octet-stream";
+}

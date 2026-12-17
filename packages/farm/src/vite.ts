@@ -234,10 +234,12 @@ import {
   FARM_MALFORMED_REQUEST_BODY,
   devServableFileExists,
   farmAppOwnsDocsEnginePath,
+  getDevStaticContentType,
   isMalformedFarmRequestPathname,
   isViteDevClientRequest,
   isViteModuleRequest,
   resolveFarmPublicFilePath,
+  resolvePrecompressedPublicAsset,
   shouldBypassFarmRouterForDottedPath,
 } from "./dev-static";
 import {
@@ -3359,8 +3361,58 @@ export function farmPlugin(
             configRewriteSource === undefined &&
             !viteModuleRequest
           ) {
-            const publicFile = resolveFarmPublicFilePath(requestPathname, publicFileIndex.get());
+            const publicFiles = publicFileIndex.get();
+            const publicFile = resolveFarmPublicFilePath(requestPathname, publicFiles);
             if (publicFile) {
+              if (!req.headers.range && typeof server.config.publicDir === "string") {
+                const precompressed = resolvePrecompressedPublicAsset(
+                  publicFile,
+                  publicFiles,
+                  req.headers["accept-encoding"],
+                );
+                if (precompressed.hasVariants) {
+                  const currentVary = res.getHeader("Vary");
+                  const varyParts = (
+                    Array.isArray(currentVary)
+                      ? currentVary.join(",")
+                      : typeof currentVary === "string"
+                        ? currentVary
+                        : ""
+                  )
+                    .split(",")
+                    .map((item) => item.trim())
+                    .filter(Boolean);
+                  if (!varyParts.includes("*")) {
+                    if (!varyParts.some((item) => item.toLowerCase() === "accept-encoding")) {
+                      varyParts.push("Accept-Encoding");
+                    }
+                    res.setHeader("Vary", varyParts.join(", "));
+                  }
+                  if (precompressed.encoding) {
+                    const resolvedPublicDir = path.resolve(server.config.publicDir);
+                    const diskPath = path.resolve(resolvedPublicDir, `.${precompressed.file}`);
+                    if (diskPath.startsWith(resolvedPublicDir + path.sep)) {
+                      try {
+                        const fileStat = await fs.promises.stat(diskPath);
+                        if (fileStat.isFile()) {
+                          res.statusCode = 200;
+                          res.setHeader("Content-Type", getDevStaticContentType(publicFile));
+                          res.setHeader("Content-Encoding", precompressed.encoding);
+                          res.setHeader("Content-Length", String(fileStat.size));
+                          if (requestMethod === "HEAD") {
+                            res.end();
+                          } else {
+                            fs.createReadStream(diskPath).pipe(res);
+                          }
+                          return;
+                        }
+                      } catch {
+                        // Fall through to Vite static serving if the sidecar disappeared.
+                      }
+                    }
+                  }
+                }
+              }
               if (publicFile !== requestPathname) {
                 req.url = `${encodeURI(publicFile)}${parsedRequestUrl.search}`;
               }

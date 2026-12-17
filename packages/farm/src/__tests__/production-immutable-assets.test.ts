@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import * as zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { build } from "../build";
 import { loadConfig, resolveConfig } from "../config";
@@ -113,7 +114,7 @@ async function buildAndStart(
 ) {
   const root = await buildFixture(name, options, preset);
   const publicDir = path.join(root, ".farm", ".output", "public");
-  const files = (await listFiles(publicDir)).filter((file) => !/\.(?:gz|br)$/.test(file));
+  const files = (await listFiles(publicDir)).filter((file) => !/\.(?:gz|br|zst)$/.test(file));
   const production = await startProductionServer(path.join(root, ".farm", ".output", "server"), {
     command: preset === "bun" ? "bun" : process.execPath,
   });
@@ -202,17 +203,27 @@ describe("production caching of content-hashed client assets (node-server)", () 
           expect(result.cacheControl ?? "", file).not.toContain("immutable");
         }
 
-        // The server sends a client file's brotli copy to a browser that accepts brotli,
-        // and its gzip copy to one that accepts only gzip.
+        // The server sends a client file's zstd/brotli/gzip precompressed copy by Accept-Encoding.
         const source = await fs.readFile(
           path.join(root, ".farm", ".output", "public", entryCode),
           "utf8",
         );
-        for (const encoding of ["br", "gzip"]) {
+        const zstdSupported =
+          typeof (zlib as { zstdCompress?: unknown }).zstdCompress === "function";
+        const encodings = [
+          ...(zstdSupported ? (["zstd"] as const) : []),
+          "br" as const,
+          "gzip" as const,
+        ];
+        for (const encoding of encodings) {
           const compressed = await fetch(`${production.origin}/${entryCode}`, {
-            headers: { "accept-encoding": encoding === "br" ? "gzip, br" : "gzip" },
+            headers: {
+              "accept-encoding":
+                encoding === "zstd" ? "zstd" : encoding === "br" ? "gzip, br" : "gzip",
+            },
           });
           expect(compressed.headers.get("content-encoding"), encoding).toBe(encoding);
+          expect(compressed.headers.get("vary"), encoding).toContain("Accept-Encoding");
           expect(await compressed.text(), encoding).toBe(source);
         }
 

@@ -1,11 +1,45 @@
 import { _withFarmResponseHeaders } from "../owned-response";
 import type { FarmPlugin, FarmPluginContext } from "../plugin";
 import type { FarmRequest, FarmResponse } from "../types";
-import { pipeline, Readable } from "node:stream";
+import { pipeline, Readable, type Transform } from "node:stream";
 import { promisify } from "node:util";
+import * as zlib from "node:zlib";
 import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } from "node:zlib";
 
-type SupportedEncoding = "br" | "gzip";
+type SupportedEncoding = "zstd" | "br" | "gzip";
+
+type ZstdCompressFn = (
+  buf: zlib.InputType,
+  options: { params?: Record<number, number> },
+  callback: (error: Error | null, result: Buffer) => void,
+) => void;
+type CreateZstdCompressFn = (options?: {
+  flush?: number;
+  params?: Record<number, number>;
+}) => Transform;
+
+const zlibRecord = zlib as unknown as {
+  zstdCompress?: ZstdCompressFn;
+  createZstdCompress?: CreateZstdCompressFn;
+};
+const zstdConstants = constants as unknown as Record<string, number | undefined>;
+const nativeZstdSupported =
+  typeof zlibRecord.zstdCompress === "function" &&
+  typeof zlibRecord.createZstdCompress === "function" &&
+  typeof zstdConstants.ZSTD_e_flush === "number" &&
+  typeof zstdConstants.ZSTD_c_compressionLevel === "number";
+
+let zstdSupportOverrideForTests: boolean | undefined;
+
+/** Whether the current Node runtime exposes built-in zstd compression APIs. */
+export function isZstdCompressionSupported(): boolean {
+  return zstdSupportOverrideForTests ?? nativeZstdSupported;
+}
+
+/** @internal Override zstd feature detection in tests. */
+export function _setZstdCompressionSupportedForTests(value: boolean | undefined): void {
+  zstdSupportOverrideForTests = value;
+}
 
 const Q_VALUE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
 
@@ -37,10 +71,12 @@ function selectEncoding(header: string): SupportedEncoding | undefined {
   const qualities = parseEncodingQuality(header);
   const wildcard = qualities.get("*") ?? 0;
   const quality = (encoding: SupportedEncoding) => qualities.get(encoding) ?? wildcard;
+  const zstd = isZstdCompressionSupported() ? quality("zstd") : 0;
   const brotli = quality("br");
   const gzip = quality("gzip");
 
-  if (brotli <= 0 && gzip <= 0) return undefined;
+  if (zstd <= 0 && brotli <= 0 && gzip <= 0) return undefined;
+  if (zstd >= brotli && zstd >= gzip && zstd > 0) return "zstd";
   return brotli >= gzip ? "br" : "gzip";
 }
 
@@ -131,8 +167,10 @@ function appendVary(headers: Headers, value: string): void {
 }
 
 // Dynamic responses need bounded compression work. Node defaults to quality
-// 11, spending substantially more CPU for a small size gain.
+// 11 for Brotli, spending substantially more CPU for a small size gain; zstd
+// level 3 matches its fast default tier.
 const BROTLI_QUALITY = 5;
+const ZSTD_LEVEL = 3;
 
 // Below this size the encoder costs more than it saves: a health check or a
 // small JSON answer took twice the CPU when compressed, and came out no smaller.
@@ -171,9 +209,15 @@ type ShellEncodings = { html: string } & Partial<Record<SupportedEncoding, Promi
 const compressedShells = new WeakMap<StoredShell, ShellEncodings>();
 const brotli = promisify(brotliCompress);
 const gzipBuffer = promisify(gzip);
+const zstdBuffer = nativeZstdSupported ? promisify(zlibRecord.zstdCompress!) : undefined;
 
 function encodeText(text: string | Uint8Array, encoding: SupportedEncoding): Promise<Buffer> {
   const input = typeof text === "string" ? Buffer.from(text) : text;
+  if (encoding === "zstd" && zstdBuffer) {
+    return zstdBuffer(input, {
+      params: { [zstdConstants.ZSTD_c_compressionLevel!]: ZSTD_LEVEL },
+    });
+  }
   return encoding === "br"
     ? brotli(input, { params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY } })
     : gzipBuffer(input);
@@ -325,12 +369,17 @@ function compressResponse(
   // and `selectEncoding` prefers brotli on every tie, so that is the default
   // path for an ordinary browser.
   const compressor =
-    encoding === "br"
-      ? createBrotliCompress({
-          flush: constants.BROTLI_OPERATION_FLUSH,
-          params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY },
+    encoding === "zstd" && zlibRecord.createZstdCompress
+      ? zlibRecord.createZstdCompress({
+          flush: zstdConstants.ZSTD_e_flush,
+          params: { [zstdConstants.ZSTD_c_compressionLevel!]: ZSTD_LEVEL },
         })
-      : createGzip({ flush: constants.Z_SYNC_FLUSH });
+      : encoding === "br"
+        ? createBrotliCompress({
+            flush: constants.BROTLI_OPERATION_FLUSH,
+            params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY },
+          })
+        : createGzip({ flush: constants.Z_SYNC_FLUSH });
   const input = Readable.fromWeb(body as any);
   const output = pipeline(input, compressor, () => {
     // pipeline forwards source failures to the compressed body and destroys
