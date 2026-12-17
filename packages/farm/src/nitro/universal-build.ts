@@ -12004,11 +12004,8 @@ function decodeMetadataImage(data) {
   return bytes;
 }
 
-async function handleMetadataImageRequest(request, routePathname) {
+async function handleMetadataImageRequest(request, match) {
   const url = new URL(request.url);
-  const match = matchMetadataImageRequest(routePathname || url.pathname);
-  if (!match) return null;
-
   const method = request.method.toUpperCase();
   if (method !== "GET" && method !== "HEAD") {
     return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -12335,11 +12332,8 @@ function createFarmLlmsTxtContext(request, full) {
 }
 ${
   hasApplicationMetadataRoutes
-    ? `async function handleApplicationMetadataRouteRequest(request, routePathname) {
+    ? `async function handleApplicationMetadataRouteRequest(request, match) {
   const url = new URL(request.url);
-  const match = matchApplicationMetadataRouteRequest(routePathname || url.pathname);
-  if (!match) return null;
-
   const method = request.method.toUpperCase();
   if (method !== "GET" && method !== "HEAD") {
     return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -13583,12 +13577,13 @@ ${
   ${
     metadataImageRoutes.length > 0
       ? `
-  const metadataImageResponse = await handleMetadataImageRequest(
-    cloneFarmRequestWithContext(request),
-    routePathname
-  );
-  if (metadataImageResponse) {
-    return applyProductionMiddlewareHeaders(metadataImageResponse, middlewareHeaders);
+  const metadataImageMatch = matchMetadataImageRequest(routePathname);
+  if (metadataImageMatch) {
+    const response = await handleMetadataImageRequest(
+      cloneFarmRequestWithContext(request),
+      metadataImageMatch
+    );
+    return applyProductionMiddlewareHeaders(response, middlewareHeaders);
   }
   `
       : ""
@@ -13597,12 +13592,13 @@ ${
   ${
     applicationMetadataRoutes.length > 0
       ? `
-  const applicationMetadataResponse = await handleApplicationMetadataRouteRequest(
-    cloneFarmRequestWithContext(request),
-    routePathname
-  );
-  if (applicationMetadataResponse) {
-    return applyProductionMiddlewareHeaders(applicationMetadataResponse, middlewareHeaders);
+  const applicationMetadataMatch = matchApplicationMetadataRouteRequest(routePathname);
+  if (applicationMetadataMatch) {
+    const response = await handleApplicationMetadataRouteRequest(
+      cloneFarmRequestWithContext(request),
+      applicationMetadataMatch
+    );
+    return applyProductionMiddlewareHeaders(response, middlewareHeaders);
   }
   `
       : ""
