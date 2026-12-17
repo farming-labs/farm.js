@@ -7,6 +7,7 @@ import { expectTypeOf } from "vitest";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { Link, type ExternalHref, type LinkProps, type RouteHref } from "../client/link";
+import { installFarmLinkPrefetch } from "../client/link-prefetch";
 import { setFarmTrailingSlashPreference } from "../trailing-slash";
 import { setFarmBasePath } from "../base-path";
 import { FarmProvider } from "../provider";
@@ -156,6 +157,71 @@ describe("Link", () => {
       });
       expect(prefetch).toHaveBeenCalledWith("/about");
       vi.useRealTimers();
+    });
+
+    it.each([
+      { href: "/other", prefetch: "intent" },
+      { href: "/about", prefetch: false },
+      { href: "/about", prefetch: "viewport" },
+    ] as const)("cancels pending intent when the Link rerenders with %o", (props) => {
+      vi.useFakeTimers();
+      try {
+        const link = render(createElement(Link, { href: "/about", prefetch: "intent" }))!;
+        link.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        act(() => root.render(createElement(Link, props)));
+        vi.advanceTimersByTime(50);
+        expect(prefetch).not.toHaveBeenCalled();
+
+        act(() => root.render(createElement(Link, { href: "/other", prefetch: "intent" })));
+        link.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        vi.advanceTimersByTime(50);
+        expect(prefetch).toHaveBeenCalledExactlyOnceWith("/other");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("rechecks the live link even when its React props did not change", () => {
+      vi.useFakeTimers();
+      try {
+        const link = render(createElement(Link, { href: "/about", prefetch: "intent" }))!;
+        const touch = () => link.dispatchEvent(new Event("touchstart", { bubbles: true }));
+        touch();
+        link.setAttribute("href", "/other");
+        vi.advanceTimersByTime(50);
+        link.setAttribute("href", "/about");
+        touch();
+        link.setAttribute("data-farm-prefetch", "none");
+        vi.advanceTimersByTime(50);
+        link.setAttribute("data-farm-prefetch", "intent");
+        touch();
+        container.remove();
+        vi.advanceTimersByTime(50);
+        expect(prefetch).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not revive a hydrated link's hover after its root leaves and returns", async () => {
+      vi.useFakeTimers();
+      const link = render(createElement(Link, { href: "/about", prefetch: "intent" }))!;
+      const stop = installFarmLinkPrefetch();
+      try {
+        link.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        container.remove();
+        await Promise.resolve();
+        document.body.append(container);
+        vi.advanceTimersByTime(50);
+        expect(prefetch).not.toHaveBeenCalled();
+
+        link.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        vi.advanceTimersByTime(50);
+        expect(prefetch).toHaveBeenCalledExactlyOnceWith("/about");
+      } finally {
+        stop();
+        vi.useRealTimers();
+      }
     });
 
     it("prefetch=intent cancels prefetch on mouseLeave before delay", () => {

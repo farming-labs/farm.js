@@ -60,6 +60,38 @@ test.describe("Link prefetch on a page that does not hydrate", () => {
     await expect(page).toHaveURL(/\/prefetch-e2e\/static$/);
   });
 
+  test("waits for fresh intent when a hover handler changes the destination", async ({ page }) => {
+    const prefetched = trackPrefetches(page);
+    await openStaticPage(page);
+    await expect.poll(() => prefetched.includes("/about?static=render")).toBe(true);
+    const link = page.getByTestId("static-intent");
+    await link.evaluate((anchor) => {
+      anchor.setAttribute("data-farm-prefetch-delay", "0");
+      const control = anchor.cloneNode(true) as HTMLAnchorElement;
+      control.dataset.testid = "control";
+      control.href = "/about?static=control";
+      anchor.after(control);
+      anchor.addEventListener(
+        "mouseover",
+        () => {
+          anchor.setAttribute("href", "/about?static=replacement");
+          // This focus schedules a second timer after the original hover.
+          control.focus();
+        },
+        { once: true },
+      );
+    });
+
+    await link.hover();
+    await expect.poll(() => prefetched.includes("/about?static=control")).toBe(true);
+    expect(prefetched).not.toContain("/about?static=intent");
+    expect(prefetched).not.toContain("/about?static=replacement");
+
+    await page.getByTestId("control").hover();
+    await link.hover();
+    await expect.poll(() => prefetched.includes("/about?static=replacement")).toBe(true);
+  });
+
   test("follows each Link's mode", async ({ page }) => {
     const prefetched = trackPrefetches(page);
     await openStaticPage(page);
@@ -96,7 +128,7 @@ test.describe("Link prefetch on a page that does not hydrate", () => {
     await expect(page.getByTestId("hydrated")).toHaveText("yes");
     const count = (path: string) => prefetched.filter((entry) => entry === path).length;
 
-    // The Link and the router's handler both schedule this one; the router drops the duplicate.
+    // Both the Link and the document handler see this hover.
     await page.getByTestId("link-intent").hover();
     await expect.poll(() => count("/about?mode=intent")).toBe(1);
     // A later link with the same delay: once it is in, a duplicate of the first would be too.

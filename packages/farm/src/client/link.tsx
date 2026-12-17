@@ -5,6 +5,7 @@ import { forwardRef, useEffect, useRef, useCallback, type AnchorHTMLAttributes }
 import { defineHostElement } from "@farm.js/islx/react";
 import { isFarmBlockedNavigationURL, resolveFarmNavigationURL } from "./navigation-url";
 import { targetsCurrentContext } from "./link-navigation";
+import { getFarmLinkIntentHref, hasPendingFarmLinkIntent } from "./link-prefetch";
 import type { FarmViewTransitionMode } from "./spa-router";
 import { isFarmLocaleChangeHref, rememberFarmLinkLocale } from "../i18n/client-state";
 import { useOptionalFarm } from "../provider";
@@ -164,32 +165,27 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
     };
   }, [render, isExternal, resolvedHref, doPrefetch, target, props.download]);
 
-  useEffect(() => {
-    return () => {
-      if (intentTimeoutRef.current) {
-        clearTimeout(intentTimeoutRef.current);
-        intentTimeoutRef.current = null;
-      }
-    };
-  }, []);
-
   const cancelIntent = useCallback(() => {
-    if (intentTimeoutRef.current) {
+    if (intentTimeoutRef.current !== null) {
       clearTimeout(intentTimeoutRef.current);
       intentTimeoutRef.current = null;
     }
   }, []);
 
+  useEffect(() => cancelIntent, [cancelIntent, resolvedHref, intent]);
+
   const scheduleIntentPrefetch = useCallback(() => {
     if (isExternal || !intent || activePrefetch.current) return;
     const element = elementRef.current;
-    if (!element || !targetsCurrentContext(element)) return;
+    if (!element || hasPendingFarmLinkIntent(element) || !targetsCurrentContext(element)) return;
     cancelIntent();
     intentTimeoutRef.current = setTimeout(() => {
       intentTimeoutRef.current = null;
-      doPrefetch();
+      if (elementRef.current === element && getFarmLinkIntentHref(element) === resolvedHref) {
+        doPrefetch();
+      }
     }, prefetchDelay);
-  }, [intent, isExternal, prefetchDelay, doPrefetch, cancelIntent]);
+  }, [intent, isExternal, resolvedHref, prefetchDelay, doPrefetch, cancelIntent]);
 
   const handleMouseEnter = useCallback(
     (event: React.MouseEvent<HTMLAnchorElement>) => {
