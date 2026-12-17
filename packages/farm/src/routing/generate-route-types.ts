@@ -3,7 +3,7 @@ import * as fs from "fs";
 import { parseRoutePath } from "../utils";
 import { isRouteSlotSegment, parseRouteSlotFile } from "./route-slots";
 import type { ParsedRoute } from "../types";
-import { discoverProgrammaticRoutePaths } from "../routes.server";
+import { discoverProgrammaticRoutePaths, type ProgrammaticRouteCache } from "../routes.server";
 import type { FarmSourceRoot } from "../layers";
 import { writeFileIfChanged } from "../write-file-if-changed";
 import { resolveFarmComponentExtensions, type FarmRenderer } from "../renderer";
@@ -103,9 +103,13 @@ export async function generateRouteTypes(options: GenerateRouteTypesOptions): Pr
 export async function createRouteTypeDeclarations(
   options: GenerateRouteTypesOptions,
   outPath: string,
+  programmaticRoutes?: ProgrammaticRouteCache,
 ): Promise<string> {
   const { extraRoutes = [], suppressLintOnLink = false } = options;
-  const { pages: patterns, modules: routeModulePatterns } = await scanRoutePatterns(options);
+  const { pages: patterns, modules: routeModulePatterns } = await scanRoutePatterns(
+    options,
+    programmaticRoutes,
+  );
 
   for (const route of extraRoutes) {
     if (route.startsWith("/")) {
@@ -229,12 +233,14 @@ export async function scanRoutePatterns(
     GenerateRouteTypesOptions,
     "root" | "srcDir" | "sourceRoots" | "componentExtensions" | "renderer" | "sourceSnapshot"
   > & { platformFiles?: false },
+  programmaticRoutes?: ProgrammaticRouteCache,
 ): Promise<ScannedRoutePatterns>;
 export async function scanRoutePatterns(
   options: Pick<
     GenerateRouteTypesOptions,
     "root" | "srcDir" | "sourceRoots" | "componentExtensions" | "renderer" | "sourceSnapshot"
   > & { platformFiles?: boolean },
+  programmaticRoutes?: ProgrammaticRouteCache,
 ): Promise<ScannedRoutePatterns | ScannedPlatformRoutePatterns> {
   const { root, srcDir = "src" } = options;
   const sourceRoots = options.sourceRoots ?? [{ name: "project", root, srcDir, layer: false }];
@@ -298,7 +304,11 @@ export async function scanRoutePatterns(
       }
     }
 
-    for (const route of await discoverProgrammaticRoutePaths(source.root, source.srcDir)) {
+    for (const route of await discoverProgrammaticRoutePaths(
+      source.root,
+      source.srcDir,
+      programmaticRoutes,
+    )) {
       pages.add(route);
       modules.add(route);
     }

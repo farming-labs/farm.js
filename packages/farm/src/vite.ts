@@ -82,6 +82,7 @@ import type { OpenAPIManager } from "./openapi/manager";
 import type { MiddlewareManager } from "./middleware/manager";
 import { _runWithMiddlewareContext, _runWithMiddlewareData } from "./middleware/server";
 import type { GenerateFarmTypeArtifactsOptions } from "./type-artifacts";
+import type { ProgrammaticRouteCache } from "./routes.server";
 import {
   isProgrammaticRoutesFileName,
   isTestSourceFile,
@@ -706,6 +707,8 @@ export function farmServerOnlyEntriesPlugin(
     distDir?: string;
     /** @internal Build-scoped source snapshot shared across the client and SSR Vite configs. */
     sourceSnapshot?: FarmSourceSnapshotStore;
+    /** @internal Reuse the dev server's first source walk for route type generation. */
+    readSource?: Parameters<typeof collectFarmServerBundledPackageInfo>[1];
   } = {},
 ): Plugin {
   let root = process.cwd();
@@ -738,7 +741,7 @@ export function farmServerOnlyEntriesPlugin(
           persistPackageScanCache();
         }
       } else {
-        bundledPackages = collectFarmServerBundledPackageInfo(appRoot);
+        bundledPackages = collectFarmServerBundledPackageInfo(appRoot, options.readSource);
         persistPackageScanCache();
       }
       const prebundle = options.prebundleServerPackages
@@ -2125,6 +2128,7 @@ function hasFarmSourceAliasOverride(alias: AliasOptions | undefined): boolean {
 
 /** @internal What the Farm dev server's owner handles for Farm's Vite plugin. */
 export interface FarmDevServerHooks {
+  programmaticRoutes?: ProgrammaticRouteCache;
   /**
    * A Farm config file (`farm.config.*` or a layer's config) changed. Without it, Farm logs that
    * the dev server needs a restart.
@@ -2545,6 +2549,9 @@ export function farmPlugin(
         path.join(source.root, source.srcDir, "app").replace(/\\/g, "/"),
       );
       const polyroute = hasPolyroutePlugin(server.config.plugins);
+      // A Vite restart can reuse the plugin options. Each watcher owns its own entries.
+      const programmaticRoutes: ProgrammaticRouteCache = new Map(devServer.programmaticRoutes);
+      devServer.programmaticRoutes?.clear();
       const generateTypeArtifacts = async (
         reason: string,
         selection: TypeArtifactSelection = ALL_TYPE_ARTIFACTS,
@@ -2564,6 +2571,7 @@ export function farmPlugin(
             renderer: farmConfig.renderer,
             i18nConfig: farmConfig.i18n,
             polyroute,
+            programmaticRoutes,
             ...selection,
           });
           if (log) {
@@ -2691,6 +2699,11 @@ export function farmPlugin(
             invalidateFailedFarmDevModules(server);
           }
           const normalizedFile = file.replace(/\\/g, "/");
+          // Invalidate even same-size saves on coarse clocks. Losing the last page in a helper
+          // also changes the declarations, though the edited file no longer matches the scanner.
+          const key = path.resolve(file);
+          const hadPages = programmaticRoutes.get(key)?.paths.length;
+          programmaticRoutes.delete(key);
           // Match by name under every layer root too: a layer that had no
           // config at startup has nothing in `layerConfigFiles` to match.
           const configChanged =
@@ -2698,6 +2711,7 @@ export function farmPlugin(
             layerConfigFiles.has(normalizedFile) ||
             farmConfig.layers.some((layer) => isFarmConfigFile(file, layer.root));
           if (configChanged) {
+            programmaticRoutes.clear();
             // Farm resolves its config once when the dev server is created (#3324), so an edit
             // applies only to a new server. `startDevServer` creates one when it owns the
             // restart; the new server regenerates the type artifacts as it starts.
@@ -2730,7 +2744,7 @@ export function farmPlugin(
           const programmaticRouteChanged =
             isProgrammaticRouteFile(file) ||
             (isProgrammaticRouteSourceFile(file) &&
-              (ev === "unlink" || fileContainsProgrammaticPageRoute(file)));
+              (ev === "unlink" || !!hadPages || fileContainsProgrammaticPageRoute(file)));
           const typeArtifacts: TypeArtifactSelection = configChanged
             ? ALL_TYPE_ARTIFACTS
             : {

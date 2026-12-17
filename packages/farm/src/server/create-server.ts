@@ -5,6 +5,7 @@ import {
 import type { Plugin, ViteDevServer } from "vite";
 import { resolveFarmPlatform, validateFarmDesktopConfig } from "../desktop/config";
 import type { FarmConfig } from "../types";
+import { readForProgrammaticRouteCache, type ProgrammaticRouteCache } from "../routes.server";
 import {
   farmI18nClientBridgePlugin,
   farmIslandContainersPlugin,
@@ -516,6 +517,8 @@ export async function createServer(
       import("../theme/vite"),
     ]);
 
+    const programmaticRoutes: ProgrammaticRouteCache = new Map();
+    const sourceDir = path.resolve(projectRoot, finalConfig.srcDir || "src") + path.sep;
     server = await createViteDevServer(
       mergeFarmViteConfig(
         {
@@ -548,10 +551,15 @@ export async function createServer(
             farmServerOnlyEntriesPlugin({
               prebundleServerPackages: true,
               distDir: resolvedConfig.distDir || ".farm",
+              readSource: (file, read) =>
+                file.startsWith(sourceDir) && /\.[jt]sx?$/.test(file)
+                  ? readForProgrammaticRouteCache(programmaticRoutes, file, read)
+                  : read(file),
             }),
             farmNavigationPlugin(finalConfig.renderer),
             farmIslandContainersPlugin(finalConfig),
             farmPlugin(finalConfig, pluginManager, deferredSetup, {
+              programmaticRoutes,
               onConfigChange: options.onConfigChange,
               onRoutesDiscovered(report) {
                 reportDiscoveredRoutes = report;
