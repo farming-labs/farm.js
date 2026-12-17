@@ -11,6 +11,7 @@ const {
   findStableCoreDependencyMismatches,
   groupPackagesByDistTag,
   isMissingRegistryVersion,
+  isVersionVisible,
   isRetryableStagedPublishError,
   parsePublishBetaArgs,
   publishArgs,
@@ -75,7 +76,37 @@ test("does not retry unrelated publish failures", () => {
 
 test("only falls back to local metadata when the registry reports a missing version", () => {
   assert.equal(isMissingRegistryVersion({ stderr: "npm error E404 No match found" }), true);
+  assert.equal(isMissingRegistryVersion({ stderr: "No match found for version 1.0.0" }), true);
+  assert.equal(
+    isMissingRegistryVersion({
+      stderr: "npm ERR! code E403\nnpm ERR! 403 Forbidden - 404 Not Found",
+    }),
+    false,
+  );
   assert.equal(isMissingRegistryVersion({ stderr: "npm error ECONNRESET" }), false);
+});
+
+test("only a missing version qualifies for a publish retry", () => {
+  const check = (error) =>
+    isVersionVisible("@farm.js/core", "1.0.0", () => {
+      if (error) throw error;
+      return "1.0.0\n";
+    });
+  assert.equal(check(), true);
+  assert.equal(check(new Error("npm error code E404")), false);
+  for (const diagnostic of [
+    "npm error code E403\nnpm error 403 Forbidden",
+    "npm error code E403\nnpm error 403 Forbidden - No match found for provided credentials",
+    "npm error code E503\nnpm error 503 Service Unavailable",
+    "npm error code ECONNRESET",
+    "spawnSync npm ENOENT",
+  ]) {
+    const error = new Error(diagnostic);
+    assert.throws(
+      () => check(error),
+      (caught) => caught === error,
+    );
+  }
 });
 
 test("derives each package's dist-tag from its version", () => {
