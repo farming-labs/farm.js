@@ -78,6 +78,28 @@ function reference(runtime: Runtime, routes: Route[], pathname: string) {
 }
 
 describe("prepared configured redirect and rewrite routes", () => {
+  it("matches a literal suffix before the fallback without changing indexed rule order", () => {
+    const rules = [
+      { source: "/manual/:path*.mdx", destination: "/docs/:path*.md", permanent: true },
+      { source: "/manual/:path*.md", destination: "/docs/$1.md" },
+      { source: "/manual/start", destination: "/intro" },
+      { source: "/manual/:path*", destination: "/pages/:path*" },
+      ...Array.from({ length: 32 }, (_, i) => ({ source: `/old/${i}`, destination: "/archive" })),
+    ];
+    const runtime = createRuntime(rules, rules);
+    expect(runtime.matchRedirectRoute("/manual/start.mdx", undefined, "?a=1&a=2")).toEqual({
+      destination: "/base/docs/start.md?a=1&a=2",
+      statusCode: 308,
+    });
+    expect(runtime.matchRewriteRoute("/manual/a%2Fb/%252F.mdx", undefined)).toBe(
+      "/docs/a%2Fb/%252F.md",
+    );
+    expect(runtime.matchRewriteRoute("/manual/one/two.md", undefined)).toBe("/docs/one/two.md");
+    expect(runtime.matchRewriteRoute("/manual/start", undefined)).toBe("/intro");
+    expect(runtime.matchRewriteRoute("/manual/startXmd", undefined)).toBe("/pages/startXmd");
+    expect(runtime.matchRewriteRoute("/manual/a.md/two", undefined)).toBe("/pages/a.md/two");
+  });
+
   it("skips unrelated literals and stops at the first literal match in each table", () => {
     const literals = Array.from({ length: 300 }, (_, i) => ({
       source: `/archive/${i}`,

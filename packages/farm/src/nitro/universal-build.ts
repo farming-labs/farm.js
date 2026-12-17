@@ -3824,7 +3824,7 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
       const optionalCatchAll = segment.match(/^\\[\\[\\.\\.\\.(.+)\\]\\]$/);
       const catchAll = segment.match(/^\\[\\.\\.\\.(.+)\\]$/);
       const dynamic = segment.match(/^\\[(.+)\\]$/);
-      const namedCatchAll = segment.match(/^:([^/]+)\\*$/);
+      const namedCatchAll = segment.match(/^:([^/]+)\\*([^:*]+)?$/);
       const namedDynamic = segment.match(/^:([^/]+)$/);
       const starCatchAll = segment.match(/^\\*([^?]+)(\\?)?$/);
       const wildcard = segment === "*";
@@ -3835,7 +3835,9 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
           : (optionalCatchAll || catchAll || namedCatchAll || starCatchAll)[1];
         const required = !!(catchAll || (starCatchAll && !starCatchAll[2]));
 
-        if (patternIndex === patternSegments.length - 1) {
+        const suffix = namedCatchAll?.[2];
+        const terminal = patternIndex === patternSegments.length - 1;
+        if (terminal && !suffix) {
           const remainingSegments = pathnameSegments.slice(pathIndex);
           const remaining = remainingSegments.join("/");
           if (!remaining && required) return null;
@@ -3847,8 +3849,12 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
         }
 
         const maxConsume = pathnameSegments.length - pathIndex;
-        const minConsume = required ? 1 : 0;
+        const minConsume = terminal ? maxConsume : required ? 1 : 0;
         for (let consume = maxConsume; consume >= minConsume; consume--) {
+          // A literal suffix belongs to the final consumed segment, never to the
+          // preceding path. Test it before backtracking into the rest of the rule.
+          const end = pathIndex + consume;
+          if (suffix && (!consume || !pathnameSegments[end - 1].endsWith(suffix))) continue;
           const trialParams = Object.assign({}, params);
           const trialCatchAll = Object.assign({}, catchAllParamSegments);
           // Downstream matching only needs path indexes. Defer constructing the
@@ -3857,12 +3863,16 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
           trialParams[name] = "";
           const matched = matchFrom(
             patternIndex + 1,
-            pathIndex + consume,
+            end,
             trialParams,
             trialCatchAll,
           );
           if (matched) {
-            const consumedSegments = pathnameSegments.slice(pathIndex, pathIndex + consume);
+            const consumedSegments = pathnameSegments.slice(pathIndex, end);
+            if (suffix) {
+              const stem = consumedSegments.pop().slice(0, -suffix.length);
+              if (stem) consumedSegments.push(stem);
+            }
             matched[name] = consumedSegments.join("/");
             matched[farmCatchAllParamSegments][name] = consumedSegments;
             return matched;
