@@ -161,10 +161,8 @@ export function runtimeSources(source, routeSlots = []) {
   );
   if (helperStart < 0) throw new Error("Missing slot prefix helper");
   const helpers = emit(source.slice(helperStart, selectorStart));
-  const selector = slice(
-    "function matchRouteSlots(pathname, interceptFrom) {",
-    "\nfunction hasLocalRequestRoute",
-  );
+  // Stop at the next top-level function regardless of which helper follows the selector.
+  const selector = slice("function matchRouteSlots(pathname, interceptFrom) {", "\nfunction ");
   // Allow the unoptimized source so the work-count regressions can run red.
   const table = source.includes("const preparedRouteSlots = new Map();")
     ? slice("const preparedRouteSlots = new Map();", "// Route-level error boundaries")

@@ -9584,10 +9584,6 @@ ${nativeServerFns.flatMap((module, index) => module.exports.map((entry) => `  ${
       ? `
 const matchBuiltAPIRoute = createStaticAPIRouteMatcherAtBasePath(apiRoutes, farmLocalAPIBasePath);
 
-function matchLocalAPIRequest(request) {
-  return matchBuiltAPIRoute(new URL(request.url).pathname);
-}
-
 async function handleAPIRequest(
   request,
   reportRuntimeError,
@@ -9676,7 +9672,7 @@ async function handleAPIRequest(
 }
 `
       : `
-function matchLocalAPIRequest(_request) {
+function matchBuiltAPIRoute(_pathname) {
   return null;
 }
 
@@ -12521,15 +12517,14 @@ function matchRouteSlots(pathname, interceptFrom) {
   });
 }
 
-function hasLocalRequestRoute(request, routePathname) {
-  const pathname = new URL(request.url).pathname;
+function hasLocalNonAPIRoute(request, pathname, routePathname) {
   if (
     farmOpenAPIReference &&
     normalizeRuntimePath(stripFarmBasePath(pathname)) === normalizeRuntimePath(farmOpenAPIReference.route)
   ) {
     return true;
   }
-  if (matchLocalAPIRequest(request) || matchLocalIntegrationRequest(request)) {
+  if (matchLocalIntegrationRequest(request)) {
     return true;
   }
   if (
@@ -12602,7 +12597,7 @@ function getFarmPluginRequestOptions(request, url = new URL(request.url)) {
     return { kind: "docs", route: { ...route, pattern: docsPath } };
   }
 
-  const apiMatch = ${apiRoutes.length > 0 ? "matchLocalAPIRequest(request)" : "null"};
+  const apiMatch = ${apiRoutes.length > 0 ? "matchBuiltAPIRoute(pathname)" : "null"};
   if (apiMatch) {
     return {
       kind: "api",
@@ -13066,6 +13061,7 @@ async function resolveFarmRequestInContext(
   // metadata routes keep their normal method/status handling. Internal rewrite
   // targets re-enter this handler so middleware and request-local state observe
   // the rewritten URL; external destinations are proxied transparently.
+  let apiMatch;
   if (!configuredRewriteApplied) {
     const redirectMatch = matchRedirectRoute(
       routePathname,
@@ -13079,14 +13075,11 @@ async function resolveFarmRequestInContext(
       });
     }
 
-    if (
-      configuredRewriteRoutes.length > 0 &&
-      !hasLocalRequestRoute(request, routePathname)
-    ) {
-      const rewriteDestination = matchRewriteRoute(
-        routePathname,
-        farmLocaleResolution?.locale,
-      );
+    if (configuredRewriteRoutes.length > 0) {
+      apiMatch = matchBuiltAPIRoute(pathname);
+      const rewriteDestination = apiMatch || hasLocalNonAPIRoute(request, pathname, routePathname)
+        ? null
+        : matchRewriteRoute(routePathname, farmLocaleResolution?.locale);
       if (rewriteDestination) {
         let rewrittenRequest = createRewrittenRequest(request, rewriteDestination);
         if (new URL(rewrittenRequest.url).origin !== url.origin) {
@@ -13222,6 +13215,7 @@ ${
   // kept the URL and the pre-middleware parse still describes it.
   if (request.url !== url.href) {
     url = new URL(request.url);
+    if (url.pathname !== pathname) apiMatch = undefined;
     pathname = url.pathname;
     routePathname = getFarmRoutePathname(pathname);
   }
@@ -13484,8 +13478,8 @@ ${
   ${
     apiRoutes.length > 0
       ? `
-  // Middleware has resolved the final pathname. Only clone a matched request.
-  const apiMatch = matchBuiltAPIRoute(pathname);
+  // The rewrite check can supply a match or a miss (null) for the final pathname.
+  if (apiMatch === undefined) apiMatch = matchBuiltAPIRoute(pathname);
   if (apiMatch) {
     const apiResponse = await handleAPIRequest(
       cloneFarmRequestWithContext(request),

@@ -13,10 +13,12 @@ import { resolveConfig } from "../config";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const execFileAsync = promisify(execFile);
 const PATHS = [
+  "/",
   "/v2/api/admin/users",
   "/api/admin/users",
   "/v2/api/ping",
   "/v2/api/items/a%2Fb",
+  "/v2/api/items/from",
   "/lookup",
 ];
 
@@ -47,7 +49,7 @@ async function write(root: string, relativePath: string, source: string) {
   await fs.writeFile(path.join(root, relativePath), source);
 }
 
-describe("production api.basePath middleware", () => {
+describe.each([false, true])("production api.basePath middleware (rewrites %s)", (rewrites) => {
   it("guards the public API path, matches once and emits only observed dispatch events", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-production-api-base-path-"));
     try {
@@ -78,7 +80,10 @@ describe("production api.basePath middleware", () => {
       await write(
         root,
         "src/app/middleware.ts",
-        'export default function middleware(ctx) { if (ctx.pathname === "/lookup") ctx.rewrite("/v2/api/items/rewritten"); }',
+        `export default function middleware(ctx) {
+          if (ctx.pathname === "/lookup") ctx.rewrite("/v2/api/items/rewritten");
+          if (ctx.pathname === "/v2/api/items/from") ctx.rewrite("/v2/api/items/to");
+        }`,
       );
       await write(
         root,
@@ -148,6 +153,13 @@ describe("production api.basePath middleware", () => {
           telemetry: false,
           deploy: { target: "vercel" },
           api: { basePath: "/v2/api" },
+          rewrites: () =>
+            rewrites
+              ? [
+                  { source: "/lookup", destination: "/v2/api/items/configured" },
+                  { source: "/v2/api/:path*", destination: "/v2/api/items/fallback" },
+                ]
+              : [],
           vite: {
             plugins: [
               {
@@ -184,11 +196,27 @@ describe("production api.basePath middleware", () => {
         ["api.request.complete", 405],
       ]);
       expect(disposed).toEqual([]);
+      const probed = (pathname: string) => (rewrites ? [pathname] : []);
+      const target = rewrites ? "configured" : "rewritten";
       expect(results).toEqual({
-        "/lookup": { status: 200, body: "rewritten", matches: ["/v2/api/items/rewritten"] },
+        "/": { status: 200, body: expect.stringContaining("home"), matches: ["/"] },
+        "/lookup": {
+          status: 200,
+          body: target,
+          matches: [...probed("/lookup"), `/v2/api/items/${target}`],
+        },
+        "/v2/api/items/from": {
+          status: 200,
+          body: "to",
+          matches: [...probed("/v2/api/items/from"), "/v2/api/items/to"],
+        },
         "/v2/api/items/a%2Fb": { status: 200, body: "a/b", matches: ["/v2/api/items/a%2Fb"] },
-        "/v2/api/admin/users": { status: 401, body: "denied", matches: [] },
-        "/api/admin/users": { status: 401, body: "denied", matches: [] },
+        "/v2/api/admin/users": {
+          status: 401,
+          body: "denied",
+          matches: probed("/v2/api/admin/users"),
+        },
+        "/api/admin/users": { status: 401, body: "denied", matches: probed("/api/admin/users") },
         "/v2/api/ping": { status: 200, body: '{"ok":true}', matches: ["/v2/api/ping"] },
       });
     } finally {
