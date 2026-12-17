@@ -3902,17 +3902,28 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
 
 export function generateConfiguredRouteMatchersSource(hasI18nRuntime: boolean): string {
   // Redirect and rewrite tables are immutable build output, so their sources are
-  // split and prepared once, like preparedHeaderRoutes. Fixed-length sources use
-  // the page matcher's length test and string compares; wildcard and catch-all
-  // sources keep the complete matcher. Table order still decides the first match.
+  // split and prepared once, like preparedHeaderRoutes. Only literal sources
+  // use the exact index. Table order still decides the first match.
   // Depends on generateRuntimePathMatcherSource() and
   // generateRedirectInterpolationSource().
   return `
 function prepareConfiguredRouteSources(routes) {
-  return routes.map(function(route) {
+  // For small tables, comparing the prepared segments costs less than making
+  // a key on every request (benchmarks/configured-routes).
+  const exact = routes.length >= 32 ? new Map() : null;
+  const patterns = [];
+  for (const route of routes) {
     const segments = splitRuntimePath(route.source);
-    return { route, segments, prepared: prepareRuntimePageSegments(segments) };
-  });
+    if (exact && !/[\\[*:]/.test(route.source)) {
+      // Compare the source as written against decoded segments. An escaped slash
+      // inside a request segment must never become a segment boundary.
+      const key = JSON.stringify(segments);
+      if (!exact.has(key)) exact.set(key, { route, before: patterns.length });
+    } else {
+      patterns.push({ route, segments, prepared: prepareRuntimePageSegments(segments) });
+    }
+  }
+  return { exact, patterns };
 }
 
 const preparedRedirectRoutes = prepareConfiguredRouteSources(redirectRoutes);
@@ -3931,16 +3942,20 @@ function decodeConfiguredRoutePath(pathname) {
   return lastConfiguredRoutePathSegments;
 }
 
-function matchConfiguredRouteSources(preparedRoutes, pathname) {
-  if (preparedRoutes.length === 0) return null;
+function matchConfiguredRouteSources({ exact, patterns }, pathname) {
+  if (!exact && patterns.length === 0) return null;
   const pathnameSegments = decodeConfiguredRoutePath(pathname);
-  for (const entry of preparedRoutes) {
+  const literal = exact?.size ? exact.get(JSON.stringify(pathnameSegments)) : undefined;
+  // A literal wins only once all patterns declared before it have missed.
+  const limit = literal ? literal.before : patterns.length;
+  for (let i = 0; i < limit; i++) {
+    const entry = patterns[i];
     const params = entry.prepared
       ? matchPreparedRuntimePageSegments(entry.prepared, pathnameSegments)
       : matchRuntimePathSegments(entry.segments, pathnameSegments);
     if (params) return { route: entry.route, params };
   }
-  return null;
+  return literal ? { route: literal.route, params: {} } : null;
 }
 
 function matchRedirectRoute(pathname, locale, search) {

@@ -22,7 +22,12 @@ function createRuntime(redirects: Route[], rewrites: Route[], i18n = false) {
   const split = vi.fn();
   const decode = vi.fn();
   const fallback = vi.fn();
+  const fixed = vi.fn();
   const matcher = generateRuntimePathMatcherSource()
+    .replace(
+      "function matchPreparedRuntimePageSegments(prepared, pathnameSegments) {",
+      "function matchPreparedRuntimePageSegments(prepared, pathnameSegments) { fixed(prepared);",
+    )
     .replace(
       "function splitRuntimePath(pathname) {",
       "function splitRuntimePath(pathname) { split(pathname);",
@@ -45,6 +50,7 @@ function createRuntime(redirects: Route[], rewrites: Route[], i18n = false) {
     "split",
     "decode",
     "fallback",
+    "fixed",
     `${matcher}\n${generateRedirectInterpolationSource()}\n${generateConfiguredRouteMatchersSource(i18n)}\n` +
       "return { matchRedirectRoute, matchRewriteRoute, matchRuntimePathPattern, interpolateRedirectDestination };",
   )(
@@ -57,8 +63,9 @@ function createRuntime(redirects: Route[], rewrites: Route[], i18n = false) {
     split,
     decode,
     fallback,
+    fixed,
   ) as Runtime;
-  return { ...runtime, split, decode, fallback };
+  return { ...runtime, split, decode, fallback, fixed };
 }
 
 // The previous per-request behavior: re-split and re-decode for every entry.
@@ -71,6 +78,62 @@ function reference(runtime: Runtime, routes: Route[], pathname: string) {
 }
 
 describe("prepared configured redirect and rewrite routes", () => {
+  it("skips unrelated literals and stops at the first literal match in each table", () => {
+    const literals = Array.from({ length: 300 }, (_, i) => ({
+      source: `/archive/${i}`,
+      destination: `/current/${i}`,
+    }));
+    const routes = [
+      { source: "/other/:id", destination: "/earlier" },
+      ...literals,
+      { source: "/archive/*", destination: "/later" },
+    ];
+    const runtime = createRuntime(routes, routes);
+    expect(runtime.matchRedirectRoute("/archive/%32%39%39", undefined, "?x")).toEqual({
+      destination: "/base/current/299?x",
+      statusCode: 307,
+    });
+    expect(runtime.matchRewriteRoute("/archive/299", undefined)).toBe("/current/299");
+    expect(runtime.fallback).not.toHaveBeenCalled();
+    expect(runtime.matchRewriteRoute("/unrelated/path", undefined)).toBeNull();
+    expect(runtime.fixed).toHaveBeenCalledTimes(3);
+    expect(runtime.fallback).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps source order and decoded segment boundaries for literal keys", () => {
+    const routes = [
+      { source: "/x/:id", destination: "/first/:id" },
+      { source: "/x/literal", destination: "/shadowed" },
+      { source: "/files/*", destination: "/all/*" },
+      { source: "/files/a", destination: "/shadowed" },
+      { source: "/a//b/", destination: "/first" },
+      { source: "/a/b", destination: "/duplicate" },
+      { source: "/café", destination: "/unicode" },
+      { source: "/%2F", destination: "/encoded" },
+      { source: "/%zz", destination: "/malformed" },
+      { source: "/", destination: "/index" },
+      ...Array.from({ length: 32 }, (_, i) => ({ source: `/other/${i}`, destination: "/other" })),
+    ];
+    const runtime = createRuntime(routes, routes);
+    for (const path of [
+      "/x/literal",
+      "/files/a",
+      "//a/b///",
+      "/a%2Fb",
+      "/caf%C3%A9",
+      "/%2F",
+      "/%252F",
+      "/%zz",
+      "/",
+    ]) {
+      const expected = reference(runtime, routes, path);
+      expect(runtime.matchRewriteRoute(path, undefined)).toBe(expected);
+      expect(runtime.matchRedirectRoute(path, undefined, "")?.destination ?? null).toBe(
+        expected && `/base${expected}`,
+      );
+    }
+  });
+
   it("prepares sources once and decodes a request path once across both tables", () => {
     const redirects = Array.from({ length: 100 }, (_, index) => ({
       source: `/old/${index}/:id`,
