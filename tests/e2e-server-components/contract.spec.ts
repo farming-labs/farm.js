@@ -1697,11 +1697,12 @@ test("Links in server components prefetch once the router loads", async ({ page 
   });
   await page.goto("/");
   await hydrated(page);
-  // Nothing hydrates here at load: one hover loads the client entry and, as that link is still
-  // under the pointer, the production router (dev loads both with the page). From then on each
-  // Link follows its mode: the nav's Links use the default, intent and viewport, and are in view.
+  // One hover loads the production router. Stream only prefetches on intent, while the
+  // adjacent Meta link uses the viewport. Neither needs a second pointer event.
+  expect(fetched).not.toContain("/stream");
   await page.getByRole("link", { name: "Stream", exact: true }).hover();
   await expect.poll(() => fetched.includes("/meta")).toBe(true);
+  await expect.poll(() => fetched.includes("/stream")).toBe(true);
   expect(errors).toEqual([]);
 });
 
