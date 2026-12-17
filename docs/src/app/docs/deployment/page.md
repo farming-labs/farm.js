@@ -277,6 +277,55 @@ window.addEventListener("farm:deployment-mismatch", (event) => {
 
 The deployment ID is a consistency marker, not a secret or an authorization boundary. Continue to authenticate and authorize every server action.
 
+### Keep open pages on their release
+
+Mismatch handling stops a stale page from running against the wrong release, but the page reloads and the user loses what they typed. To keep the page working, keep the previous release running and send each request to the release that rendered its page.
+
+On your own servers, put [`@farming-labs/skew`](https://github.com/farming-labs/skew) in front of the releases you keep running. It sends a page load to the current release and sets a cookie naming it. Every later request goes to the release its `x-farm-deployment-id` header or that cookie names:
+
+```bash
+pnpm add @farming-labs/skew hono srvx
+```
+
+```ts
+import { createSkewRouter } from "@farming-labs/skew";
+import { proxy } from "hono/proxy";
+import { serve } from "srvx";
+
+const proxyTo = (origin: string) => (request: Request) => {
+  const { pathname, search } = new URL(request.url);
+  return proxy(origin + pathname + search, { raw: request, redirect: "manual" });
+};
+
+// Keyed by each release's deployment ID.
+const releases = new Map([
+  ["a1b2c3", proxyTo("http://127.0.0.1:3001")],
+  ["d4e5f6", proxyTo("http://127.0.0.1:3002")],
+]);
+let current = "d4e5f6";
+
+serve({
+  port: 3000,
+  fetch: createSkewRouter({ current: () => current, releases, header: "x-farm-deployment-id" }),
+});
+```
+
+If a proxy or load balancer terminates TLS, the browser sends an HTTPS `Origin` on server action requests while the releases above receive HTTP. Farm.js rejects the mismatch with `403` by default.
+
+In each release's `farm.config.ts`, add your exact public origin (including any nonstandard port) to [`serverActions.allowedOrigins`](/docs/configuration#server-action-security). Leave `server.trustProxy` off because this proxy passes through client-supplied forwarding headers.
+
+```ts
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  serverActions: { allowedOrigins: ["https://app.example.com"] },
+});
+```
+
+Build each release with its own `FARM_DEPLOYMENT_ID`, such as the commit SHA, and start it next to the current one. Add it to `releases`, then make it `current`: new page loads get it, and an open page keeps its release's navigations, scripts, and server actions. When you retire a release, delete it from `releases` and stop it. Its open pages reach the current release on their next request, and the mismatch handling above reloads them.
+
+All tabs share one cookie. Once another tab loads a newer release, an older tab's script loads go there too, and [chunk error recovery](#chunk-error-recovery) reloads the page if a script is missing. Every retained release shares your database, sessions, and caches, so a change to them has to work for all of them. The router is a Web `Request` handler, so it also runs on Bun, Deno, and Cloudflare Workers; see its README for the routing rules and limits.
+
 ## Self-host a Farm.js app
 
 Use `target: "node"` when you want to run the app on your own server, VPS, container, or platform that expects a long-running Node process. Farm.js builds the app with Nitro's Node server preset.
