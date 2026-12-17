@@ -171,3 +171,25 @@ median / p95 batch means in milliseconds per manifest on a shared host.
 The small cases overlap the same-code controls. This isolates manifest collection from Vite
 compilation, disk writes and server rendering. The graph shape and amount of shared CSS
 determine how much work a particular build saves.
+
+### Finding runtime chunks in islands builds
+
+Run `node benchmarks/preload-scanning/manifest.mjs 63b3c7ff0` to isolate the runtime lookup
+change. The islands cases add six dynamic entries and two renderer modules in a shared chunk
+at the end of the bundle. The preceding chunks have ten module IDs each. This exercises both
+ways the build finds an import. The cases without runtime modules serve as controls.
+
+On an Apple M1 running macOS arm64 and Node 24.21.0, 20 rounds with the same alternating order
+gave these median / p95 batch means in milliseconds per manifest.
+
+| Pages / shared chunks | CSS    | Warmups / calls per batch |      Baseline |     Candidate | Baseline control |
+| --------------------- | ------ | ------------------------: | ------------: | ------------: | ---------------: |
+| 90 / 18               | Single |                   10 / 10 |   2.40 / 2.62 |   1.00 / 1.04 |      2.44 / 2.58 |
+| 90 / 18               | Split  |                   10 / 10 |   2.56 / 2.85 |   1.13 / 1.27 |      2.60 / 2.88 |
+| 750 / 160             | Single |                     3 / 1 | 32.06 / 33.07 | 20.27 / 22.55 |    32.19 / 35.48 |
+| 750 / 160             | Split  |                     3 / 1 | 43.64 / 50.34 | 31.19 / 33.14 |    43.19 / 47.94 |
+
+Without runtime modules, the 750-page single CSS case measured 12.46 / 13.32 ms for the
+baseline, 12.75 / 13.54 ms for the candidate and 12.64 / 13.51 ms for the second baseline.
+The benefit depends on where the shared modules land and how many imports the build resolves.
+The script checks byte-for-byte equality in every case.
