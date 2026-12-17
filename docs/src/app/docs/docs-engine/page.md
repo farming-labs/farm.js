@@ -226,6 +226,10 @@ The app's Vite pipeline compiles the UI and the docs config module with its rend
 runs only under the renderer its UI names. `farm dev` and `farm build` stop when they differ, and
 name the fix. Farm.js's built-in renderer (`docs.adapter: false`) serves docs under any renderer.
 
+An adapter draws the whole page, outside the app's layouts, so Farm.js hands it the app's favicon:
+the first of `favicon.svg`, `favicon.ico`, and `favicon.png` in the public directory. A `favicon` in
+the docs config replaces it.
+
 ## Configure the docs experience
 
 Keep docs configuration alongside the rest of the application in `farm.config.ts`:

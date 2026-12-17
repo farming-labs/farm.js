@@ -3052,6 +3052,7 @@ export function farmPlugin(
         return farmDocsDevRuntime!.createFarmDocsAdapterHandler(farmConfig.docs, {
           root: farmConfig.root,
           srcDir: farmConfig.srcDir,
+          publicDir: server.config.publicDir,
           clientEntry: "/@farm/client.js",
           rendererServer: farmConfig.renderer.server,
           resolveLayoutFonts: resolveDocsLayoutFonts,

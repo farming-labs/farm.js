@@ -269,6 +269,21 @@ describe("universal docs build", () => {
       );
     });
 
+    it("links the favicon the build found from the pages the adapter draws", () => {
+      const handler = generateFarmDocsAdapterHandlerArguments(
+        docsConfig,
+        undefined,
+        "/favicon.svg",
+      );
+      const evaluate = (resolved: FarmDocsResolvedConfig) =>
+        new Function("farmDocsResolvedConfig", `return ${handler.config};`)(resolved);
+      expect(evaluate(docsConfig)).toMatchObject({ favicon: "/favicon.svg", docsPath: "/docs" });
+      // A favicon the docs config sets replaces the app's.
+      expect(
+        evaluate({ ...docsConfig, config: { ...docsConfig.config, favicon: "/brand.png" } }),
+      ).toMatchObject({ favicon: "/brand.png" });
+    });
+
     function generateClientEntry(docsEntryPath: string | string[]) {
       return generateClientHydrationEntry(
         [],

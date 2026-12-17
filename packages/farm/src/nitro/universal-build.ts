@@ -202,6 +202,7 @@ import { FARM_VIDEO_PLAYER_HTML } from "../video-player";
 import { compileFarmDocsManifest } from "../docs/compiler";
 import {
   discoverFarmDocsPages,
+  findFarmDocsPublicFavicon,
   getFarmDocsMarkdownPath,
   getFarmDocsRoots,
   listFarmDocsBuiltInPrerenderPages,
@@ -7701,6 +7702,7 @@ async function buildSSRInMemory(
             ? await compileFarmDocsAdapterEdgeManifest(config.docs!, {
                 root,
                 srcDir: config.srcDir,
+                publicDir: config.publicDir,
                 clientEntry: FARM_CLIENT_JS_SRC_PLACEHOLDER,
                 fontStylesheetHref: "/farm-fonts.css",
                 globalStylesheetHref: FARM_CLIENT_CSS_HREF_PLACEHOLDER,
@@ -8132,8 +8134,14 @@ export function getFarmAppOwnedDocsEnginePaths(
 export function generateFarmDocsAdapterHandlerArguments(
   docs: Pick<FarmDocsResolvedConfig, "roots"> | undefined,
   docsConfigModulePath: string | undefined,
+  favicon?: string,
 ): { factory: string; config: string } {
-  const runtimeConfig = (root: string) => `{
+  const runtimeConfig = (root: string) => `{${
+    favicon
+      ? `
+  favicon: ${JSON.stringify(favicon)},`
+      : ""
+  }
   ${
     docsConfigModulePath
       ? `...getFarmDocsConfigModuleRuntimeConfig(farmDocsConfigModule.default || farmDocsConfigModule, ${root}.entry, ${root}.configOverrides),`
@@ -8732,7 +8740,14 @@ function generateVirtualEntryCode(
     !config.docs.configPath.endsWith(".json")
       ? config.docs.configPath
       : undefined;
-  const adapterHandler = generateFarmDocsAdapterHandlerArguments(config.docs, docsConfigModulePath);
+  const adapterHandler = generateFarmDocsAdapterHandlerArguments(
+    config.docs,
+    docsConfigModulePath,
+    // Found at build time: a deployed server may not have the app's public directory.
+    adapterOwnsDocsRuntime
+      ? findFarmDocsPublicFavicon(config.root || process.cwd(), { publicDir: config.publicDir })
+      : undefined,
+  );
   const hasIsolatedClientGraphRuntime =
     isReactRenderer(config.renderer) && isolatedClientBoundaryModules.size > 0;
   // A renderer that declares `islands` marks client trees with its own hooks, as in development.
