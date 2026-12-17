@@ -3123,6 +3123,7 @@ export function CopyButton({ text }) {
         async (response) => {
           expect(response.status).toBe(200);
           expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
+          expect(response.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
           const spec = await response.json();
           expect(spec.openapi ?? spec.swagger).toBeTruthy();
           expect(spec.paths["/health"].get.operationId).toBe("get_health");
@@ -3142,6 +3143,147 @@ export function CopyButton({ text }) {
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 120_000);
+
+  const openAPIDescription = "openapi-payload-marker · café 東京 🌱";
+
+  function embeddedSpec(html: string) {
+    const encoded = html.match(/data-url="data:application\/json;base64,([^"]+)"/)?.[1];
+    expect(encoded).toBeTruthy();
+    return encoded!;
+  }
+
+  async function buildOpenAPI(root: string, specRoute: string | false) {
+    const apiDir = path.join(root, "src", "app", "api", "health");
+    await fs.mkdir(apiDir, { recursive: true });
+    await fs.writeFile(
+      path.join(apiDir, "route.ts"),
+      'export function GET() { return new Response("healthy"); }',
+    );
+    const config = await resolveConfig(
+      {
+        root,
+        basePath: "/workspace",
+        deploy: { target: "vercel" },
+        images: { provider: "none" },
+        telemetry: false,
+        security: { csp: { nonce: true, policy: "script-src 'self'" } },
+        openapi: { enabled: true, title: "Docs <&>", description: openAPIDescription, specRoute },
+      },
+      "production",
+    );
+    await build(config, { root, preset: "vercel" });
+    const dir = path.resolve(root, config.deploy.outputDir, "functions", "__nitro.func");
+    const server = (await import(pathToFileURL(path.join(dir, "index.mjs")).href)).default;
+    const request = async (route: string, id?: string, method = "GET") => {
+      const response: Response = await server.fetch(
+        new Request("https://farm.test" + route, {
+          method,
+          headers: id ? { "x-allowed": id } : {},
+        }),
+      );
+      const bytes = Buffer.from(await response.arrayBuffer());
+      return { status: response.status, headers: response.headers, bytes };
+    };
+    return { dir, request };
+  }
+
+  it("bundles one OpenAPI document and decodes it once across guarded requests", async () => {
+    const root = await createProductionFixture();
+    const decode = vi.spyOn(globalThis, "atob");
+    try {
+      const apiDir = path.join(root, "src", "app", "api", "internal");
+      await fs.mkdir(apiDir, { recursive: true });
+      await fs.writeFile(
+        path.join(apiDir, "route.ts"),
+        `export const openapi = { hidden: true };
+export function GET() { return new Response("internal"); }`,
+      );
+      await fs.writeFile(
+        path.join(root, "src", "app", "middleware.ts"),
+        `export default function middleware(ctx) {
+  const id = ctx.request.headers.get("x-allowed");
+  if (!id) return new Response("denied", { status: 403 });
+  ctx.headers.set("x-guard", id);
+}`,
+      );
+      const { dir, request } = await buildOpenAPI(root, "/spec.json");
+      const manifest = JSON.parse(await fs.readFile(path.join(dir, "package.json"), "utf8"));
+      const entry = await fs.readFile(path.join(dir, manifest.imports["#farm-ssr-entry"]), "utf8");
+      const specPath = "/workspace/spec.json";
+      const reference = async () => {
+        const response = await request("/workspace/docs/reference", "docs");
+        expect(response.status).toBe(200);
+        const nonce = response.headers
+          .get("content-security-policy")
+          ?.match(/'nonce-([^']+)'/)?.[1];
+        expect(nonce).toBeTruthy();
+        const html = response.bytes.toString("utf8");
+        expect(html).toContain("<title>Docs &lt;&amp;&gt;</title>");
+        const scripts = html.match(/<script\b[^>]*>/g) ?? [];
+        expect(scripts).toHaveLength(2);
+        for (const tag of scripts) expect(tag).toContain(`nonce="${nonce}"`);
+        return { html, nonce };
+      };
+      const first = await reference();
+      const encoded = embeddedSpec(first.html);
+      const bytes = Buffer.from(encoded, "base64");
+      const spec = JSON.parse(bytes.toString("utf8"));
+      expect(spec.info.description).toBe(openAPIDescription);
+      expect(spec.paths["/health"].get.operationId).toBe("get_health");
+      expect(spec.paths).not.toHaveProperty("/internal");
+      expect(entry.split(encoded)).toHaveLength(2);
+      expect(entry.includes("openapi-payload-marker")).toBe(false);
+
+      const head = await request(specPath, "head", "HEAD");
+      expect(head.status).toBe(200);
+      expect(head.headers.get("content-type")).toBe("application/json; charset=utf-8");
+      expect(head.bytes).toHaveLength(0);
+      const post = await request(specPath, "post", "POST");
+      expect(post.status).toBe(405);
+      expect(post.headers.get("allow")).toBe("GET, HEAD");
+      expect(post.bytes.toString()).toBe("Method Not Allowed");
+      expect((await request(specPath)).status).toBe(403);
+      expect(decode).not.toHaveBeenCalledWith(encoded);
+
+      for (const id of ["first", "second"]) {
+        const response = await request(specPath, id);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("x-guard")).toBe(id);
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+        expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(response.bytes).toEqual(bytes);
+        response.bytes.fill(0);
+        expect(decode.mock.calls.filter(([input]) => input === encoded)).toHaveLength(1);
+      }
+      expect((await request(specPath)).status).toBe(403);
+      expect((await request("/workspace/docs/reference")).status).toBe(403);
+      const second = await reference();
+      expect(second.nonce).not.toBe(first.nonce);
+      expect(second.html).not.toContain(first.nonce!);
+      expect(second.html).toContain(encoded);
+    } finally {
+      decode.mockRestore();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it.each([false, "/api/health"] as const)(
+    "keeps the OpenAPI page when specRoute is %s",
+    async (specRoute) => {
+      const root = await createProductionFixture();
+      try {
+        const { request } = await buildOpenAPI(root, specRoute);
+        expect((await request("/workspace/openapi.json")).status).toBe(404);
+        expect((await request("/api/health")).bytes.toString()).toBe("healthy");
+        const html = (await request("/workspace/docs/reference")).bytes.toString();
+        const spec = JSON.parse(Buffer.from(embeddedSpec(html), "base64").toString("utf8"));
+        expect(spec.paths["/health"].get.operationId).toBe("get_health");
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
 
   it("bundles automatic production-site discovery on the server only", async () => {
     const root = await createProductionFixture();

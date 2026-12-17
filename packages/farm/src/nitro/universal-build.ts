@@ -439,6 +439,12 @@ type UniversalConfiguredHeaderRoute = {
   source: string;
   headers: Array<{ key: string; value: string }>;
 };
+type UniversalOpenAPIReference = ReturnType<
+  typeof import("../openapi/manager").renderOpenAPIReferenceParts
+> & {
+  route: string;
+  specRoute: string | null;
+};
 type UniversalMetadataImageRoute = {
   pattern: string;
   kind: "opengraph" | "twitter";
@@ -7582,14 +7588,9 @@ async function buildSSRInMemory(
     : {};
 
   const appDirs = getFarmAppDirectories(config);
-  let openAPIReference: {
-    route: string;
-    html: string;
-    spec: unknown;
-    specRoute: string | null;
-  } | null = null;
+  let openAPIReference: UniversalOpenAPIReference | null = null;
   if (config.openapi.enabled && config.openapi.route) {
-    const { OpenAPIManager, renderOpenAPIReferenceHTML } = await import("../openapi/manager");
+    const { OpenAPIManager, renderOpenAPIReferenceParts } = await import("../openapi/manager");
     const openAPIManager = new OpenAPIManager(appDirs, config.openapi, {
       mode: "production",
       apiBaseURL: config.api.baseURL,
@@ -7602,9 +7603,8 @@ async function buildSSRInMemory(
     }
     openAPIReference = {
       route: config.openapi.route,
-      html: renderOpenAPIReferenceHTML(spec, config.openapi),
-      spec,
       specRoute: config.openapi.specRoute || null,
+      ...renderOpenAPIReferenceParts(spec, config.openapi),
     };
   }
   // Each file's literal `config`: on a target that runs `runtime: "edge"` middleware in front of
@@ -8624,7 +8624,7 @@ function generateVirtualEntryCode(
   redirectRoutes: ProgrammaticRedirectRoute[],
   configuredRewriteRoutes: RewriteConfig[],
   configuredHeaderRoutes: UniversalConfiguredHeaderRoute[],
-  openAPIReference: { route: string; html: string; spec: unknown; specRoute: string | null } | null,
+  openAPIReference: UniversalOpenAPIReference | null,
   notFoundPath: string | null,
   instrumentationPath: string | null,
   config: ResolvedFarmConfig,
@@ -10423,6 +10423,16 @@ const farmDeploymentCookiePath = ${JSON.stringify(config.basePath || "/")};
 // runtime request.
 const farmRuntimeErrorSlot = Symbol("farm.runtime.error.slot");
 const farmOpenAPIReference = ${JSON.stringify(openAPIReference)};
+
+function getFarmOpenAPISpecBytes() {
+  return farmOpenAPIReference.bytes ??= decodeFarmBase64(farmOpenAPIReference.encodedSpec);
+}
+
+function getFarmOpenAPIReferenceHTML() {
+  const ref = farmOpenAPIReference;
+  return ref.html ??= ref.prefix + ref.encodedSpec + ref.suffix;
+}
+
 ${
   config.agent?.apiCatalog
     ? `const farmApiCatalogInput = ${JSON.stringify(resolveFarmApiCatalogInput(config))};\n`
@@ -12010,7 +12020,7 @@ function createMetadataImageReference(match, locale) {
   };
 }
 
-function decodeMetadataImage(data) {
+function decodeFarmBase64(data) {
   const binary = atob(data);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index++) {
@@ -12047,7 +12057,7 @@ async function handleMetadataImageRequest(request, routePathname) {
       return new Response(null, { status: 304, headers });
     }
 
-    if (!image.bytes) image.bytes = decodeMetadataImage(image.data);
+    if (!image.bytes) image.bytes = decodeFarmBase64(image.data);
     return new Response(method === "HEAD" ? null : image.bytes, { status: 200, headers });
   }
 
@@ -13553,7 +13563,7 @@ ${
   ) {
     const method = request.method.toUpperCase();
     const specResponse = method === "GET" || method === "HEAD"
-      ? farmOwnedResponse(method === "HEAD" ? null : JSON.stringify(farmOpenAPIReference.spec), {
+      ? farmOwnedResponse(method === "HEAD" ? null : getFarmOpenAPISpecBytes(), {
           status: 200,
           headers: {
             "Content-Type": "application/json; charset=utf-8",
@@ -13577,7 +13587,7 @@ ${
   ) {
     const method = request.method.toUpperCase();
     const response = method === "GET" || method === "HEAD"
-      ? farmOwnedResponse(method === "HEAD" ? null : stampFarmCspNonce(farmOpenAPIReference.html), {
+      ? farmOwnedResponse(method === "HEAD" ? null : stampFarmCspNonce(getFarmOpenAPIReferenceHTML()), {
           status: 200,
           headers: {
             "Content-Type": "text/html; charset=utf-8",
