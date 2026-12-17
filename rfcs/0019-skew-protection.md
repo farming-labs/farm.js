@@ -60,6 +60,13 @@ hash in both releases still loads, and the framework's own mismatch handling dec
 The operator owns retention, expiry, and the registry. A request can only choose among registered
 handlers, so an ID from the client never reaches a URL.
 
+Each release is usually another server, so the package also ships `createProxy(origin)`. A
+hand-written `fetch` proxy follows redirects, which turns a release's `303` into the next page's
+body at the wrong URL and drops its cookies, and it shows the release its own address as the host.
+`createProxy` passes redirects through, drops the forwarding headers a client sent, and sets
+`X-Forwarded-Host` and `X-Forwarded-Proto` from the request it received. A Farm.js release turns on
+`server.trustProxy` to check server actions against that public origin.
+
 ## Costs
 
 - Every retained release runs. On Vercel that is the platform's cost; self-hosted it is the
@@ -97,10 +104,13 @@ handlers, so an ID from the client never reaches a URL.
 
 - Parts 1 and 2 carry their regression tests in their own pull requests.
 - Part 3: the package's unit tests, and Chromium tests that run two releases behind the router with
-  a control that fails without it. Two production releases of a Farm.js 0.2.11 app, installed from
-  npm, ran behind the router the same way. After B went live, the old tab's `fetch` and client
-  navigation stayed on A, in the same document, with A's lazy chunk. A new tab got B. Without the
-  router, the same navigation reloaded onto B after 404s for A's chunks and a `409`. Once A was
-  retired, the old tab's next navigation reloaded onto B. Next.js 16.5.2 and SvelteKit 3.5.3 builds
-  gave the same result.
+  a control that fails without it. Two production releases of a Farm.js 0.2.11 app with server
+  components and a server action, installed from npm, ran behind the router and `createProxy`.
+  After B went live, the old tab's `fetch`, client navigation, lazy chunk, and server action stayed
+  on A, in the same document. After a new tab loaded B, the old tab's next navigation still reached
+  A, through `x-farm-deployment-id`. Once A was retired, its requests reached B. Without
+  `server.trustProxy`, the server action answered `403`. Without the router, the navigations got
+  `409`s and the tab reloaded onto B. Up to the second tab, the same run passed on Next.js 16.5.2,
+  Nuxt 4.7.1, SvelteKit 3.5.3, React Router 8.5.5, Astro 7.5.2, TanStack Start 1.170.1, and
+  SolidStart 2.2.5. The package README lists what each needs and what each did after it.
 - Not verified: a live Vercel deployment with Skew Protection.
