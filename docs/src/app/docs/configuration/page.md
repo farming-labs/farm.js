@@ -1580,10 +1580,18 @@ and a rewrite renders the destination's payload. A static page that any of them 
 rendered on each request instead of prerendered, because a prerendered file never reaches the
 server that applies them.
 
+Put a rule with a literal suffix before the general catch-all. The suffix matches the end of
+the last captured segment and stays out of the parameter value. For example, the first rule
+below redirects `/old/guide/start.mdx` to `/new/guide/start.md`. An extensionless request for
+`/old/guide/start` falls through to the second rule.
+
 ```ts
 export default defineConfig({
   async redirects() {
-    return [{ source: "/old/:path*", destination: "/new/:path*", permanent: true }];
+    return [
+      { source: "/old/:path*.mdx", destination: "/new/:path*.md", permanent: true },
+      { source: "/old/:path*", destination: "/new/:path*", permanent: true },
+    ];
   },
 });
 ```

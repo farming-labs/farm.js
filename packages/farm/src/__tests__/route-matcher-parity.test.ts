@@ -63,6 +63,18 @@ const cases: Array<{ pattern: string; path: string; expected: boolean; why: stri
   { pattern: "/blog/:slug", path: "/blog/a/b", expected: false, why: "param is one segment" },
   { pattern: "/files/:path*", path: "/files/a/b/c", expected: true, why: "terminal catch-all" },
   { pattern: "/files/:path*", path: "/files", expected: true, why: "terminal catch-all is empty" },
+  {
+    pattern: "/files/:path*.json",
+    path: "/files.json",
+    expected: false,
+    why: "a literal suffix belongs to the catch-all segment",
+  },
+  {
+    pattern: "/files/:path*.json",
+    path: "/files/report.json.bak",
+    expected: false,
+    why: "the suffix must end the segment",
+  },
 
   // Bracket and `*name` segments: the production matcher has always read them,
   // and the dev/RSC compiler used to escape them as literal characters.
@@ -107,6 +119,10 @@ describe("config route matcher dev/prod parity", () => {
     { pattern: "/files/:path*", path: "/files/a/b", name: "path", expected: "a/b" },
     { pattern: "/files/:path*", path: "/files", name: "path", expected: "" },
     { pattern: "/docs/:slug", path: "/docs/hello%20world", name: "slug", expected: "hello world" },
+    { pattern: "/files/:p*.json", path: "/files/a.json", name: "p", expected: "a" },
+    { pattern: "/files/:p*.json", path: "/files/a/b%2Ejson/", name: "p", expected: "a/b" },
+    { pattern: "/files/:p*.tar.gz/raw", path: "/files/a/b.tar.gz/raw", name: "p", expected: "a/b" },
+    { pattern: "/files/:p*.js/:id", path: "/files/a.js/b.js/id", name: "p", expected: "a.js/b" },
     // Double-encoded input must decode exactly once. Decoding twice turns a
     // literal "%2541BC" segment into "ABC" and can resolve the wrong record.
     { pattern: "/docs/:slug", path: "/docs/%2541BC", name: "slug", expected: "%41BC" },
