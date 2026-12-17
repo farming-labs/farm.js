@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import type { Request } from "@playwright/test";
+import type { Locator, Request } from "@playwright/test";
 import { expect, test, type Page } from "./fixtures";
 
 // The server components contract. Every test runs against the same app built with
@@ -241,6 +241,21 @@ test("a Suspense boundary streams its fallback first, then the content", async (
   await expect(page.getByTestId("slow-content")).toBeVisible();
 });
 
+// Retrying a timed-out click can increment the counter twice. Interaction islands hydrate
+// on that first click and replay it, while load islands attach their handlers on startup.
+async function clickStreamCounter(page: Page, button: Locator, expected: string) {
+  if (mode === "islands") {
+    const island = page.locator("f-island").filter({ has: button });
+    if ((await island.getAttribute("strategy")) !== "interaction") {
+      await expect(island).toHaveAttribute("data-farm-island-hydrated", "true");
+    }
+  } else {
+    await hydrated(page);
+  }
+  await button.click();
+  await expect(button).toHaveText(expected);
+}
+
 test("client components before and inside slow Suspense content both hydrate", async ({
   page,
   request,
@@ -254,40 +269,55 @@ test("client components before and inside slow Suspense content both hydrate", a
   // Islands mode starts the client while the body streams, in development too: the Early counter
   // works before the slow content is released. The RSC client starts once the stream ends.
   if (mode !== "islands") await release();
-  await expect(async () => {
-    await early.click({ timeout: 100 });
-    await expect(early).toHaveText(/^Early: [1-9]/, { timeout: 50 });
-  }).toPass({ intervals: [20], timeout: 10_000 });
-  if (mode === "islands") {
-    expect(await page.evaluate(() => document.readyState)).toBe("loading");
-    expect(await page.getByTestId("slow-content").count()).toBe(0);
-    await release();
+  try {
+    await clickStreamCounter(page, early, "Early: 1");
+    if (mode === "islands") {
+      expect(await page.evaluate(() => document.readyState)).toBe("loading");
+      expect(await page.getByTestId("slow-content").count()).toBe(0);
+    }
+  } finally {
+    if (mode === "islands") await release();
   }
 
   const late = page.getByRole("button", { name: /^Late: / });
   await expect(page.getByTestId("slow-content")).toBeVisible();
-  await expect(async () => {
-    await late.click({ timeout: 200 });
-    await expect(late).toHaveText(/^Late: [1-9]/, { timeout: 100 });
-  }).toPass({ timeout: 10_000 });
+  await clickStreamCounter(page, late, "Late: 1");
 });
+
+async function heldStreamLink(page: Page) {
+  const token = randomUUID();
+  const url = `/stream?hold=${token}`;
+  const stream = page.getByRole("link", { name: "Stream", exact: true });
+  // A hover prefetch buffers the whole response. These tests need the navigation's stream.
+  await stream.evaluate((link, href) => {
+    link.setAttribute("data-farm-prefetch", "none");
+    link.setAttribute("href", href);
+  }, url);
+  return { stream, token, url };
+}
 
 test("a client navigation shows a Suspense page before its slow content arrives", async ({
   page,
+  request,
 }) => {
   test.skip(mode !== "islands", "islands navigations stream");
   const errors = collectErrors(page);
   await page.goto("/");
   await hydrated(page);
   await page.evaluate(() => ((window as unknown as { sameDocument: boolean }).sameDocument = true));
-  await page.getByRole("link", { name: "Stream", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Stream" })).toBeVisible();
-  await expect(page.getByTestId("slow-fallback")).toBeVisible();
-  expect(await page.getByTestId("slow-content").count()).toBe(0);
-  await expect(page).toHaveURL(/\/stream$/);
-  const early = page.getByRole("button", { name: /^Early: / });
-  await early.click();
-  await expect(early).toHaveText("Early: 1");
+  const { stream, token, url } = await heldStreamLink(page);
+  try {
+    await stream.click();
+    await expect(page.getByRole("heading", { name: "Stream" })).toBeVisible();
+    await expect(page.getByTestId("slow-fallback")).toBeVisible();
+    expect(await page.getByTestId("slow-content").count()).toBe(0);
+    await expect(page).toHaveURL(url);
+    const early = page.getByRole("button", { name: /^Early: / });
+    await early.click();
+    await expect(early).toHaveText("Early: 1");
+  } finally {
+    expect((await request.get(`/stream?release=${token}`)).ok()).toBe(true);
+  }
 
   await expect(page.getByTestId("slow-content")).toBeVisible();
   await expect(page.getByTestId("slow-fallback")).toHaveCount(0);
@@ -365,23 +395,31 @@ test("a navigation request gets the layouts it keeps as boundaries, and flush ma
   expect(flushes.join("")).toContain("Slow content arrived");
 });
 
-test("leaving a streaming page drops the rest of its content", async ({ page }) => {
+test("leaving a streaming page drops the rest of its content", async ({ page, request }) => {
   test.skip(mode !== "islands", "islands navigations stream");
   const errors = collectErrors(page);
   await page.goto("/");
   await hydrated(page);
-  const streamRequest = page.waitForRequest((request) => request.url().endsWith("/stream"));
-  await page.getByRole("link", { name: "Stream", exact: true }).click();
-  const request = await streamRequest;
+  const { stream, token, url } = await heldStreamLink(page);
   const streamEnded = new Promise<void>((resolve) => {
-    const end = (ended: typeof request) => ended === request && resolve();
+    const end = (ended: Request) => {
+      if (!ended.url().endsWith(url)) return;
+      page.off("requestfinished", end);
+      page.off("requestfailed", end);
+      resolve();
+    };
     page.on("requestfinished", end);
     page.on("requestfailed", end);
   });
-  await expect(page.getByTestId("slow-fallback")).toBeVisible();
-  await page.getByRole("link", { name: "Home", exact: true }).click();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByTestId("slow-fallback")).toHaveCount(0);
+  try {
+    await stream.click();
+    await expect(page.getByTestId("slow-fallback")).toBeVisible();
+    await page.getByRole("link", { name: "Home", exact: true }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("slow-fallback")).toHaveCount(0);
+  } finally {
+    expect((await request.get(`/stream?release=${token}`)).ok()).toBe(true);
+  }
   // Whether the browser dropped the response or it finished, the slow content never shows.
   await streamEnded;
   await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -392,21 +430,26 @@ test("leaving a streaming page drops the rest of its content", async ({ page }) 
 
 test("a promise passed to a client component streams in, and the component works before it", async ({
   page,
+  request,
 }) => {
   const errors = collectErrors(page);
-  await page.goto("/promise", { waitUntil: "commit" });
+  // RSC starts the client after the response ends. Only islands can hold the quote back.
+  const token = mode === "islands" ? randomUUID() : undefined;
   const like = page.getByRole("button", { name: /^Likes: / });
-  let quoteArrivedFirst = true;
-  await expect(async () => {
-    await like.click({ timeout: 100 });
-    await expect(like).toHaveText(/^Likes: [1-9]/, { timeout: 50 });
-    quoteArrivedFirst = (await page.getByTestId("quote").count()) > 0;
-  }).toPass({ intervals: [20], timeout: 10_000 });
-  // As with Suspense content: islands start while the body streams, RSC once it ends.
-  if (mode === "islands") expect(quoteArrivedFirst).toBe(false);
+  try {
+    await page.goto(token ? `/promise?hold=${token}` : "/promise", { waitUntil: "commit" });
+    await clickStreamCounter(page, like, "Likes: 1");
+    if (token) {
+      await expect(page.getByTestId("quote-fallback")).toBeVisible();
+      await expect(page.getByTestId("quote")).toHaveCount(0);
+    }
+  } finally {
+    if (token) expect((await request.get(`/promise?release=${token}`)).ok()).toBe(true);
+  }
   // The resolved value keeps its types (a Date).
   await expect(page.getByTestId("quote")).toHaveText("Promises cross the wire (2026)");
   await expect(page.getByTestId("quote-fallback")).toHaveCount(0);
+  await expect(like).toHaveText("Likes: 1");
   expect(errors).toEqual([]);
 });
 
