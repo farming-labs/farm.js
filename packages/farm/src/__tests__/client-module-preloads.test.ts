@@ -674,6 +674,29 @@ return { canDeferFarmRenderer, renderFarmClientModulePreloads, renderFarmClientB
     ]);
   });
 
+  it("lists shared root imports once and keeps the page's own imports on navigation", () => {
+    const { renderFarmClientModulePreloads: render } = create({
+      files: ["entry.js", "react.js", "runtime.js", "root.js", "shared.js", "page.js"],
+      entry: [0],
+      router: [],
+      renderer: [1, 2],
+      root: [3, 1, 4],
+      modules: { "/page.tsx": [5, 4, 1] },
+    });
+    const base = ["entry.js", "react.js", "runtime.js", "root.js", "shared.js"];
+    expect(hrefs(render(null, undefined, false, true))).toEqual(base);
+    expect(hrefs(render(null, "/page.tsx", false, true))).toEqual([...base, "page.js"]);
+    expect(hrefs(render(null, "/page.tsx", true, true))).toEqual([
+      "entry.js",
+      "page.js",
+      "shared.js",
+      "react.js",
+    ]);
+    expect(hrefs(render('<f-island src="/page.tsx"></f-island>', undefined, false, false))).toEqual(
+      ["entry.js", "react.js", "runtime.js", "page.js", "shared.js"],
+    );
+  });
+
   it("preloads a stub entry's own code at the entry's priority and the rest low", () => {
     const preloads = create({
       files: ["chunks/farm-client-entry.js", "chunks/rolldown-runtime.js", "chunks/page.js"],
