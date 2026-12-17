@@ -32,7 +32,9 @@ const matcher = emit(source.slice(matcherStart, matcherEnd));
 const table = emit(source.slice(tableStart, tableEnd));
 const selector = emit(source.slice(selectorStart, selectorEnd));
 const baselineKind = process.env.FARM_PAGE_ROUTE_BASELINE ?? "inputs";
-assert.ok(["inputs", "segments"].includes(baselineKind), "Unknown page-route baseline");
+assert.ok(["inputs", "segments", "indexed"].includes(baselineKind), "Unknown page-route baseline");
+const aa = process.env.FARM_PAGE_ROUTE_AA === "1";
+assert.ok(process.env.FARM_PAGE_ROUTE_AA === undefined || aa, "FARM_PAGE_ROUTE_AA must be 1");
 const preparedStart = matcher.indexOf("function prepareRuntimePageSegments(segments) {");
 const genericStart = matcher.indexOf("function matchRuntimePathPattern(pattern, pathname) {");
 assert.ok(preparedStart > 0 && genericStart > preparedStart);
@@ -47,10 +49,33 @@ const preparedSelection = `for (const { route, segments, prepared } of patternPa
       : matchRuntimePathSegments(segments, pathnameSegments);`;
 const unpreparedSelection = `for (const { route, segments } of patternPageRoutes) {
     const params = matchRuntimePathSegments(segments, pathnameSegments);`;
-assert.ok(table.includes(preparedRegistration));
-assert.ok(selector.includes(preparedSelection));
-const unpreparedTable = table.replace(preparedRegistration, unpreparedRegistration);
-const unpreparedSelector = selector.replace(preparedSelection, unpreparedSelection);
+// Restore the prepared flat table before deriving either historical comparison.
+// Keep both exact lookups, request decoding and the two matchers in sync with production.
+function replaceSection(source, start, end, replacement) {
+  const from = source.indexOf(start);
+  const to = source.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, `Missing generated section: ${start}`);
+  return source.slice(0, from) + replacement + source.slice(to);
+}
+const flatTable = replaceSection(
+  replaceSection(
+    table,
+    "const pageRoutesByFirstSegment",
+    "for (const route of pageRoutes)",
+    "const patternPageRoutes = [];\n",
+  ),
+  "const segments = splitRuntimePath(route.pattern);",
+  "\n  } else {",
+  preparedRegistration,
+);
+const flatSelector = replaceSection(
+  selector,
+  "// Merge the two ordered lists",
+  "\n    if (params !== null)",
+  preparedSelection,
+).replaceAll("patternPageRouteCount", "patternPageRoutes.length");
+const unpreparedTable = flatTable.replace(preparedRegistration, unpreparedRegistration);
+const unpreparedSelector = flatSelector.replace(preparedSelection, unpreparedSelection);
 const boundary =
   "  return matchRuntimePathSegments(patternSegments, pathnameSegments);\n}\n\nfunction matchRuntimePathSegments(patternSegments, pathnameSegments) {\n";
 assert.ok(matcher.includes(boundary));
@@ -72,16 +97,14 @@ const baselineSelector = `function matchPageRoute(pathname) {
   }
   return null;
 }`;
-const code =
-  baselineKind === "segments"
-    ? {
-        baseline: unpreparedMatcher + unpreparedTable + unpreparedSelector,
-        candidate: matcher + table + selector,
-      }
-    : {
-        baseline: baselineMatcher + baselineTable + baselineSelector,
-        candidate: unpreparedMatcher + unpreparedTable + unpreparedSelector,
-      };
+const split = unpreparedMatcher + unpreparedTable + unpreparedSelector;
+const flat = matcher + flatTable + flatSelector;
+const code = {
+  inputs: { baseline: baselineMatcher + baselineTable + baselineSelector, candidate: split },
+  segments: { baseline: split, candidate: flat },
+  indexed: { baseline: flat, candidate: matcher + table + selector },
+}[baselineKind];
+if (aa) code.candidate = code.baseline;
 const factories = Object.fromEntries(
   Object.entries(code).map(([arm, code]) => [
     arm,
@@ -117,13 +140,29 @@ const scenarios = {
     genericPattern: "/users/[id]",
   },
 };
-if (baselineKind === "segments") {
+if (baselineKind !== "inputs") {
   scenarios.singleDynamicValid = {
     routes: routes(["/users/[id]"]),
     paths: ["/users/a%252Fb", "/users/value"],
   };
   scenarios.early100 = { routes: dynamic100, paths: ["/route0/value", "/route1/value"] };
   scenarios.lengthMiss100 = { routes: dynamic100, paths: ["/route99", "/route99/one/two"] };
+}
+if (baselineKind === "indexed") {
+  scenarios.shared100 = {
+    routes: routes(Array.from({ length: 100 }, (_, i) => `/shared/route${i}/[id]`)),
+    paths: ["/shared/route99/value", "/shared/missing/value"],
+  };
+  scenarios.interleaved = {
+    routes: routes([
+      "/[group]/first",
+      "/docs/[id]/end",
+      "/:group/last",
+      "/docs/[id]",
+      "/docs/[[...parts]]",
+    ]),
+    paths: ["/docs/last", "/%64ocs/value", "/docs/a%2Fb/c", "/%ZZ/first"],
+  };
 }
 const scenarioName = process.env.FARM_PAGE_ROUTE_SCENARIO;
 assert.ok(scenarioName === undefined || Object.hasOwn(scenarios, scenarioName), "Unknown scenario");
@@ -145,7 +184,27 @@ const signature = (result) =>
 const warmups = count("FARM_PAGE_ROUTE_WARMUPS", 1000),
   iterations = count("FARM_PAGE_ROUTE_ITERATIONS", 10000);
 const arm = process.argv[2];
-if (arm === "baseline" || arm === "candidate") {
+const heapTables = 256;
+function retainedBytes(create, { routes, paths, genericPattern }) {
+  for (let i = 0; i < 20; i++) create(routes, genericPattern);
+  const keep = Array.from({ length: heapTables });
+  global.gc();
+  const before = process.memoryUsage().heapUsed;
+  for (let i = 0; i < heapTables; i++) keep[i] = create(routes, genericPattern);
+  global.gc();
+  const bytes = process.memoryUsage().heapUsed - before;
+  // Keep every selector live through GC without populating lazy tables before sampling.
+  const expected = signature(factories.baseline(routes, genericPattern)(paths[0]));
+  for (const select of keep) assert.deepEqual(signature(select(paths[0])), expected);
+  return bytes / heapTables;
+}
+if (process.argv[3] === "heap") {
+  const results = {};
+  for (const [name, scenario] of Object.entries(selectedScenarios)) {
+    results[name] = retainedBytes(factories[arm], scenario);
+  }
+  console.log(JSON.stringify(results));
+} else if (arm === "baseline" || arm === "candidate") {
   const results = {};
   for (const [name, { routes, paths, genericPattern }] of Object.entries(selectedScenarios)) {
     assert.equal(iterations % paths.length, 0, "Iterations must cover complete path cycles");
@@ -203,34 +262,56 @@ if (arm === "baseline" || arm === "candidate") {
   );
   const loadBefore = os.loadavg(),
     pairs = [];
+  function run(name, heap = false) {
+    const script = fileURLToPath(import.meta.url);
+    const child = spawnSync(
+      process.execPath,
+      heap ? ["--expose-gc", script, name, "heap"] : [script, name],
+      {
+        encoding: "utf8",
+      },
+    );
+    if (child.status !== 0) throw new Error(child.stderr || child.stdout);
+    return JSON.parse(child.stdout);
+  }
   for (let i = 0; i < 7; i++) {
     const pair = {};
     for (const name of i % 2 ? ["candidate", "baseline"] : ["baseline", "candidate"]) {
-      const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), name], {
-        encoding: "utf8",
-      });
-      if (child.status !== 0) throw new Error(child.stderr || child.stdout);
-      pair[name] = JSON.parse(child.stdout);
+      pair[name] = run(name);
+      if (baselineKind === "indexed") {
+        for (const [scenario, bytes] of Object.entries(run(name, true))) {
+          pair[name][scenario].retainedBytesPerTable = bytes;
+        }
+      }
     }
     pairs.push(pair);
   }
-  const median = (values) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
-  const summary = Object.fromEntries(
-    Object.keys(selectedScenarios).map((scenario) => [
-      scenario,
-      Object.fromEntries(
-        ["baseline", "candidate"].map((arm) => [
-          arm,
-          Object.fromEntries(
-            Object.keys(pairs[0][arm][scenario]).map((metric) => [
-              metric,
-              median(pairs.map((pair) => pair[arm][scenario][metric])),
-            ]),
-          ),
-        ]),
-      ),
-    ]),
-  );
+  const summarize = (quantile) =>
+    Object.fromEntries(
+      Object.keys(selectedScenarios).map((scenario) => [
+        scenario,
+        Object.fromEntries(
+          ["baseline", "candidate"].map((arm) => [
+            arm,
+            Object.fromEntries(
+              Object.keys(pairs[0][arm][scenario]).map((metric) => [
+                metric,
+                pairs.map((pair) => pair[arm][scenario][metric]).sort((a, b) => a - b)[
+                  Math.ceil(quantile * pairs.length) - 1
+                ],
+              ]),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  const comparison = aa
+    ? "A/A control using the baseline in both arms."
+    : {
+        inputs: "Split/decode preparation with fixed-length preparation disabled in both arms.",
+        segments: "Fixed-length preparation versus the split-segment matcher, both flat.",
+        indexed: "Emitted prefix index versus the prepared flat selector.",
+      }[baselineKind];
   console.log(
     JSON.stringify(
       {
@@ -238,6 +319,7 @@ if (arm === "baseline" || arm === "candidate") {
           cwd: root,
           encoding: "utf8",
         }).trim(),
+        baselineRuntimeHash: createHash("sha256").update(code.baseline).digest("hex"),
         generatedRuntimeHash: createHash("sha256").update(code.candidate).digest("hex"),
         runnerHash: createHash("sha256")
           .update(readFileSync(fileURLToPath(import.meta.url)))
@@ -249,11 +331,14 @@ if (arm === "baseline" || arm === "candidate") {
         loadAfter: os.loadavg(),
         scenarios: Object.keys(selectedScenarios),
         baselineKind,
+        aa,
         warmups,
         iterations,
-        methodology: `Seven alternating fresh-process pairs; ${warmups} warmups and ${iterations} lookups per arm/scenario. ${baselineKind === "segments" ? "Actual emitted matcher/table/selector versus the previous split-segment matcher; catch-all/generic algorithms unchanged." : "Input preparation comparison: baseline restores the old split/decode boundary; fixed-length segment preparation disabled in both arms."} Route identity, params and hidden capture descriptors checked outside timing. Setup (100 creations after 20 warmups) measured separately. Selector-only, not SSR/HTTP/application performance.`,
+        methodology: `Seven alternating fresh-process pairs. ${warmups} warmups and ${iterations} lookups per arm/scenario. ${comparison} Route identity, params and hidden capture descriptors checked outside timing. Setup (100 creations after 20 warmups) measured separately. Summary and p95 are the median and nearest-rank p95 across seven process means per arm. Selector only.`,
+        ...(baselineKind === "indexed" && { heapTables }),
         helperBytes,
-        summary,
+        summary: summarize(0.5),
+        p95: summarize(0.95),
         pairs,
       },
       null,

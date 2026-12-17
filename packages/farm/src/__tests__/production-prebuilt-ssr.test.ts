@@ -480,6 +480,7 @@ export default { plugins: [
         for (const [pathname, order, text] of [
           ["/reports/one/activity", ["root", "reports", "item", "page"], "one"],
           ["/docs", ["root", "docs", "page"], ""],
+          ["/%72eports/three/activity", ["root", "reports", "item", "page"], "three"],
           [
             "/reports/two%20items/activity?source=docs",
             ["root", "reports", "item", "page"],

@@ -10457,11 +10457,23 @@ function isFarmLocalAPIPathname(pathname) {
 const pageRoutes = [${pageRegistrations.join(",")}
 ];
 const exactPageRoutes = new Map();
-const patternPageRoutes = [];
+const pageRoutesByFirstSegment = new Map();
+const fallbackPageRoutes = [];
+let patternPageRouteCount = 0;
 for (const route of pageRoutes) {
   if (/[\\[\\]*:]/.test(route.pattern)) {
     const segments = splitRuntimePath(route.pattern);
-    patternPageRoutes.push({ route, segments, prepared: prepareRuntimePageSegments(segments) });
+    const prepared = prepareRuntimePageSegments(segments);
+    const entry = { route, segments: prepared ? null : segments, prepared, order: patternPageRouteCount++ };
+    // Only the prepared matcher proves a literal. It compares the pattern as written.
+    const first = prepared?.[0];
+    if (first?.param === null) {
+      const bucket = pageRoutesByFirstSegment.get(first.literal);
+      if (bucket) bucket.push(entry);
+      else pageRoutesByFirstSegment.set(first.literal, [entry]);
+    } else {
+      fallbackPageRoutes.push(entry);
+    }
   } else {
     const exactPath = normalizeRuntimePath(route.pattern);
     if (!exactPageRoutes.has(exactPath)) exactPageRoutes.set(exactPath, route);
@@ -12431,16 +12443,23 @@ function matchPageRoute(pathname) {
   if (exactRoute) return { route: exactRoute, params: {} };
 
   const escaped = pathname.includes("%");
-  if (!escaped && patternPageRoutes.length === 0) return null;
+  if (!escaped && patternPageRouteCount === 0) return null;
   // The page manifest is immutable. Reuse its pattern parts and decode this
   // request once, while each match retains its own params and backtracking state.
   const pathnameSegments = splitRuntimePath(pathname).map(decodeRouteSegment);
   if (escaped) {
     const decodedRoute = matchDecodedExactPageRoute(pathnameSegments);
     if (decodedRoute) return { route: decodedRoute, params: {} };
-    if (patternPageRoutes.length === 0) return null;
+    if (patternPageRouteCount === 0) return null;
   }
-  for (const { route, segments, prepared } of patternPageRoutes) {
+  // Merge the two ordered lists in place of allocating a candidate list per request.
+  const indexed = pageRoutesByFirstSegment.get(pathnameSegments[0]);
+  const count = indexed ? indexed.length : 0;
+  let i = 0, j = 0;
+  while (i < count || j < fallbackPageRoutes.length) {
+    const { route, segments, prepared } = i < count &&
+      (j === fallbackPageRoutes.length || indexed[i].order < fallbackPageRoutes[j].order)
+      ? indexed[i++] : fallbackPageRoutes[j++];
     const params = prepared
       ? matchPreparedRuntimePageSegments(prepared, pathnameSegments)
       : matchRuntimePathSegments(segments, pathnameSegments);
