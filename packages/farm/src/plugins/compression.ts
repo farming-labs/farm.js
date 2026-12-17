@@ -1,3 +1,4 @@
+import { ENCODINGS, selectEncoding, type SupportedEncoding } from "../accept-encoding";
 import { _withFarmResponseHeaders } from "../owned-response";
 import type { FarmPlugin, FarmPluginContext } from "../plugin";
 import type { FarmRequest, FarmResponse } from "../types";
@@ -5,8 +6,6 @@ import { pipeline, Readable, type Transform } from "node:stream";
 import { promisify } from "node:util";
 import * as zlib from "node:zlib";
 import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } from "node:zlib";
-
-type SupportedEncoding = "zstd" | "br" | "gzip";
 
 type ZstdCompressFn = (
   buf: zlib.InputType,
@@ -41,44 +40,7 @@ export function _setZstdCompressionSupportedForTests(value: boolean | undefined)
   zstdSupportOverrideForTests = value;
 }
 
-const Q_VALUE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
-
-function parseEncodingQuality(header: string): Map<string, number> {
-  const qualities = new Map<string, number>();
-
-  for (const item of header.split(",")) {
-    const [rawEncoding, ...parameters] = item.trim().split(";");
-    const encoding = rawEncoding?.trim().toLowerCase();
-    if (!encoding) continue;
-
-    let quality = 1;
-    for (const parameter of parameters) {
-      const [rawName, rawValue] = parameter.split("=", 2);
-      if (rawName?.trim().toLowerCase() !== "q") continue;
-      const value = rawValue?.trim() ?? "";
-      quality = Q_VALUE.test(value) ? Number(value) : 0;
-    }
-
-    qualities.set(encoding, Math.max(qualities.get(encoding) ?? 0, quality));
-  }
-
-  return qualities;
-}
-
-function selectEncoding(header: string): SupportedEncoding | undefined {
-  if (!header.trim()) return undefined;
-
-  const qualities = parseEncodingQuality(header);
-  const wildcard = qualities.get("*") ?? 0;
-  const quality = (encoding: SupportedEncoding) => qualities.get(encoding) ?? wildcard;
-  const zstd = isZstdCompressionSupported() ? quality("zstd") : 0;
-  const brotli = quality("br");
-  const gzip = quality("gzip");
-
-  if (zstd <= 0 && brotli <= 0 && gzip <= 0) return undefined;
-  if (zstd >= brotli && zstd >= gzip && zstd > 0) return "zstd";
-  return brotli >= gzip ? "br" : "gzip";
-}
+const ENCODINGS_WITHOUT_ZSTD = ENCODINGS.filter((encoding) => encoding !== "zstd");
 
 // Media types worth a compressor pass, listed the way nginx and CDN configs do
 // it: an allowlist. A denylist fails open, so a png, mp4, zip, xlsx or woff2
@@ -363,11 +325,7 @@ function compressResponse(
   encoding: SupportedEncoding,
   body: ReadableStream<unknown>,
 ): Response {
-  // Both compressors must flush per chunk. Without an explicit flush mode brotli
-  // buffers until its 4 MB window fills or the source ends, so a streaming SSR,
-  // RSC, or NDJSON response delivers nothing to the client until it completes -
-  // and `selectEncoding` prefers brotli on every tie, so that is the default
-  // path for an ordinary browser.
+  // Flush each chunk so SSR, RSC and NDJSON reach the client before the stream closes.
   const compressor =
     encoding === "zstd" && zlibRecord.createZstdCompress
       ? zlibRecord.createZstdCompress({
@@ -422,7 +380,10 @@ export function compressFarmResponse(
   if (!isCompressionEligible(request, response, bufferedText)) return response;
   if (request.method === "HEAD") return varyIdentityResponse(response);
 
-  const encoding = selectEncoding(request.headers.get("accept-encoding") ?? "");
+  const encoding = selectEncoding(
+    request.headers.get("accept-encoding") ?? "",
+    isZstdCompressionSupported() ? ENCODINGS : ENCODINGS_WITHOUT_ZSTD,
+  );
   if (!encoding) return varyIdentityResponse(response);
   if (bufferedText === undefined) {
     return compressUnbufferedResponse(response, encoding, ResponseClass);

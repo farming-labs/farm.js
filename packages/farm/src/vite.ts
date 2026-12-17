@@ -235,6 +235,7 @@ import {
   devServableFileExists,
   farmAppOwnsDocsEnginePath,
   getDevStaticContentType,
+  hasViteModuleQuery,
   isMalformedFarmRequestPathname,
   isViteDevClientRequest,
   isViteModuleRequest,
@@ -3322,8 +3323,8 @@ export function farmPlugin(
             (requestMethod === "GET" || requestMethod === "HEAD") &&
             configRewriteSource === undefined &&
             (requestUrl.startsWith("/@") || requestUrl.startsWith("/node_modules/"));
-          // A browser loading a script skips public files. A navigation under the same prefix
-          // can still name a public directory such as /@author.
+          // Internal script requests go straight to Vite. A navigation under the same
+          // prefix can still name a public directory such as /@author.
           if (
             isInternalViteAssetRequest &&
             req.headers["sec-fetch-dest"] === "script" &&
@@ -3349,8 +3350,8 @@ export function farmPlugin(
             return;
           }
 
-          // Vite loading a file as an ESM/CSS module is not a request for public files, config
-          // routes, docs, or Markdown.
+          // A script destination alone can also mean a plain <script src> from public/.
+          // An explicit module query such as ?raw always belongs to Vite.
           const viteModuleRequest = isViteModuleRequest(parsedRequestUrl, req.headers);
 
           // A GET or HEAD for a public file, or a public directory's index.html, is served before
@@ -3359,16 +3360,22 @@ export function farmPlugin(
           if (
             (requestMethod === "GET" || requestMethod === "HEAD") &&
             configRewriteSource === undefined &&
-            !viteModuleRequest
+            (!viteModuleRequest ||
+              (req.headers["sec-fetch-dest"] === "script" && !hasViteModuleQuery(parsedRequestUrl)))
           ) {
             const publicFiles = publicFileIndex.get();
-            const publicFile = resolveFarmPublicFilePath(requestPathname, publicFiles);
+            // Never substitute a directory's index.html for a script.
+            const publicFile = resolveFarmPublicFilePath(
+              requestPathname,
+              publicFiles,
+              !viteModuleRequest,
+            );
             if (publicFile) {
-              if (!req.headers.range && typeof server.config.publicDir === "string") {
+              if (typeof server.config.publicDir === "string") {
                 const precompressed = resolvePrecompressedPublicAsset(
                   publicFile,
                   publicFiles,
-                  req.headers["accept-encoding"],
+                  req.headers.range ? undefined : req.headers["accept-encoding"],
                 );
                 if (precompressed.hasVariants) {
                   const currentVary = res.getHeader("Vary");

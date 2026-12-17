@@ -1,5 +1,11 @@
 import * as fs from "fs";
 import * as path from "path";
+import {
+  ENCODINGS,
+  ENCODING_SUFFIXES,
+  selectEncoding,
+  type SupportedEncoding,
+} from "./accept-encoding";
 
 interface DottedPathRouteMatcher {
   matchRoute(pathname: string): { route: unknown } | null | undefined;
@@ -73,6 +79,7 @@ export const FARM_MALFORMED_REQUEST_BODY = JSON.stringify(
 export function resolveFarmPublicFilePath(
   pathname: string,
   publicFiles: ReadonlySet<string>,
+  allowIndex = true,
 ): string | null {
   if (publicFiles.size === 0) return null;
   let id = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
@@ -85,6 +92,7 @@ export function resolveFarmPublicFilePath(
     }
   }
   if (publicFiles.has(id)) return id;
+  if (!allowIndex) return null;
   const index = `${id === "/" ? "" : id}/index.html`;
   return publicFiles.has(index) ? index : null;
 }
@@ -153,6 +161,15 @@ const VITE_MODULE_QUERY_FLAGS = [
 ] as const;
 const SCRIPT_FETCH_DESTINATIONS = new Set(["script", "worker", "sharedworker", "serviceworker"]);
 
+export function hasViteModuleQuery(url: URL): boolean {
+  // Vite's flags carry no value (`?url`, `?import=`). A `url` or `raw` with one, as in
+  // `/check?url=example.com`, is the app's own query, so the request is routed like any other.
+  return (
+    url.search.length > 1 &&
+    VITE_MODULE_QUERY_FLAGS.some((flag) => url.searchParams.getAll(flag).includes(""))
+  );
+}
+
 /**
  * Whether a dev request is Vite loading a module, not a visitor or an agent
  * asking for a page. A `.md` file imported by app or dependency code (an
@@ -164,14 +181,7 @@ export function isViteModuleRequest(
   url: URL,
   headers: Record<string, string | string[] | undefined>,
 ): boolean {
-  // Vite's flags carry no value (`?url`, `?import=`). A `url` or `raw` with one, as in
-  // `/check?url=example.com`, is the app's own query, so the request is routed like any other.
-  if (
-    url.search.length > 1 &&
-    VITE_MODULE_QUERY_FLAGS.some((flag) => url.searchParams.getAll(flag).includes(""))
-  ) {
-    return true;
-  }
+  if (hasViteModuleQuery(url)) return true;
   const destination = headers["sec-fetch-dest"];
   const value = Array.isArray(destination) ? destination[0] : destination;
   return value !== undefined && SCRIPT_FETCH_DESTINATIONS.has(value.toLowerCase());
@@ -283,40 +293,9 @@ export function devServableFileExists(
   return false;
 }
 
-export type PrecompressedEncoding = "zstd" | "br" | "gzip";
-
-const PRECOMPRESSED_VARIANTS: ReadonlyArray<{
-  encoding: PrecompressedEncoding;
-  suffix: string;
-}> = [
-  { encoding: "zstd", suffix: ".zst" },
-  { encoding: "br", suffix: ".br" },
-  { encoding: "gzip", suffix: ".gz" },
-];
-
-const Q_VALUE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
-
-function parseAcceptEncodingQualities(header: string): Map<string, number> {
-  const qualities = new Map<string, number>();
-  for (const item of header.split(",")) {
-    const [rawEncoding, ...parameters] = item.trim().split(";");
-    const encoding = rawEncoding?.trim().toLowerCase();
-    if (!encoding) continue;
-    let quality = 1;
-    for (const parameter of parameters) {
-      const [rawName, rawValue] = parameter.split("=", 2);
-      if (rawName?.trim().toLowerCase() !== "q") continue;
-      const value = rawValue?.trim() ?? "";
-      quality = Q_VALUE.test(value) ? Number(value) : 0;
-    }
-    qualities.set(encoding, Math.max(qualities.get(encoding) ?? 0, quality));
-  }
-  return qualities;
-}
-
 export interface ResolvedPrecompressedPublicAsset {
   file: string;
-  encoding?: PrecompressedEncoding;
+  encoding?: SupportedEncoding;
   hasVariants: boolean;
 }
 
@@ -333,8 +312,8 @@ export function resolvePrecompressedPublicAsset(
     return { file: publicFile, hasVariants: false };
   }
 
-  const available = PRECOMPRESSED_VARIANTS.filter(({ suffix }) =>
-    publicFiles.has(`${publicFile}${suffix}`),
+  const available = ENCODINGS.filter((encoding) =>
+    publicFiles.has(publicFile + ENCODING_SUFFIXES[encoding]),
   );
   if (available.length === 0) {
     return { file: publicFile, hasVariants: false };
@@ -343,31 +322,10 @@ export function resolvePrecompressedPublicAsset(
   const header = Array.isArray(acceptEncodingHeader)
     ? acceptEncodingHeader.join(", ")
     : (acceptEncodingHeader ?? "");
-  if (!header.trim()) {
-    return { file: publicFile, hasVariants: true };
-  }
-
-  const qualities = parseAcceptEncodingQualities(header);
-  const wildcard = qualities.get("*") ?? 0;
-
-  let best: { encoding: PrecompressedEncoding; suffix: string; quality: number } | undefined;
-  for (const variant of available) {
-    const quality = qualities.get(variant.encoding) ?? wildcard;
-    if (quality <= 0) continue;
-    if (!best || quality > best.quality) {
-      best = { ...variant, quality };
-    }
-  }
-
-  if (!best) {
-    return { file: publicFile, hasVariants: true };
-  }
-
-  return {
-    file: `${publicFile}${best.suffix}`,
-    encoding: best.encoding,
-    hasVariants: true,
-  };
+  const encoding = selectEncoding(header, available);
+  return encoding
+    ? { file: publicFile + ENCODING_SUFFIXES[encoding], encoding, hasVariants: true }
+    : { file: publicFile, hasVariants: true };
 }
 
 const DEV_STATIC_CONTENT_TYPES: Record<string, string> = {
