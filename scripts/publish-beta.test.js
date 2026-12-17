@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 
@@ -13,6 +14,7 @@ const {
   isRetryableStagedPublishError,
   parsePublishBetaArgs,
   publishArgs,
+  verifyTarballs,
 } = require("./publish-beta");
 
 test("publishes and verifies by default", () => {
@@ -297,4 +299,84 @@ test("refuses to publish a package whose build output is missing", () => {
   onDisk.add(path.join(dir, "dist", "index.js"));
   onDisk.add(path.join(dir, "dist", "index.d.ts"));
   assert.doesNotThrow(() => assertPackagesBuilt([ui], exists));
+});
+
+test("retries only the unavailable tarball and cleans up its isolated cache", async () => {
+  const packages = [
+    { name: "@farm.js/core", version: "1.0.0" },
+    { name: "@farm.js/vue", version: "1.0.0-beta.1" },
+  ];
+  const downloads = [];
+  let cache;
+  let waits = 0;
+  await verifyTarballs(packages, {
+    exec(command, args) {
+      assert.equal(command, "npm");
+      assert.equal(args[0], "pack");
+      assert.ok(args.includes("--dry-run"));
+      assert.ok(args.includes("--ignore-scripts"));
+      cache = args[args.indexOf("--cache") + 1];
+      assert.ok(fs.existsSync(cache));
+      downloads.push(args[1]);
+      if (downloads.length === 2) throw new Error("npm error code E404");
+    },
+    wait: () => waits++,
+  });
+  assert.deepEqual(downloads, [
+    "@farm.js/core@1.0.0",
+    "@farm.js/vue@1.0.0-beta.1",
+    "@farm.js/vue@1.0.0-beta.1",
+  ]);
+  assert.equal(waits, 1);
+  assert.equal(fs.existsSync(cache), false);
+});
+
+test("refreshes stale version metadata but reuses it for a delayed tarball", async () => {
+  const lookups = [];
+  await verifyTarballs([{ name: "@farm.js/core", version: "1.0.0" }], {
+    exec(_command, args) {
+      lookups.push(args.find((arg) => arg.startsWith("--prefer-")));
+      if (lookups.length === 1) throw new Error("npm error code ETARGET");
+      if (lookups.length === 2) throw new Error("npm error code E404");
+    },
+    wait: () => {},
+  });
+  assert.deepEqual(lookups, ["--prefer-offline", "--prefer-online", "--prefer-offline"]);
+});
+
+test("stops on authorization or integrity errors and removes the tarball cache", async () => {
+  for (const code of ["E403", "EINTEGRITY"]) {
+    const error = new Error(`npm error code ${code}`);
+    let cache;
+    await assert.rejects(
+      verifyTarballs([{ name: "@farm.js/core", version: "1.0.0" }], {
+        exec(_command, args) {
+          cache = args[args.indexOf("--cache") + 1];
+          throw error;
+        },
+        wait: () => assert.fail("fatal download errors must stop verification"),
+      }),
+      (caught) => caught.cause === error && caught.message.includes("@farm.js/core@1.0.0"),
+    );
+    assert.equal(fs.existsSync(cache), false);
+  }
+});
+
+test("a persistent tarball outage stops verification after the last download attempt", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const outage = Object.assign(new Error("download failed"), { stderr: "npm error code E503" });
+  let downloads = 0;
+  let waits = 0;
+  await assert.rejects(
+    verifyTarballs([{ name: "@farm.js/core", version: "1.0.0" }], {
+      exec() {
+        downloads++;
+        throw outage;
+      },
+      wait: () => waits++,
+    }),
+    (caught) => caught.cause === outage && caught.message.includes("--verify-only"),
+  );
+  assert.equal(downloads, 30);
+  assert.equal(waits, 29);
 });

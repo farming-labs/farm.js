@@ -203,17 +203,21 @@ pnpm release:beta
 Bumpp uses `beta` as the prerelease identifier for the shared release group, then pnpm publishes
 the new shared versions with the `beta` tag while leaving independently versioned packages at
 their current versions. Every package is published under the tag its version implies, so stable
-packages that were not bumped are simply skipped. After every current beta is visible, the release
-promotes it to npm's `latest` tag so unqualified installs receive the newest beta, unless the
-package already has a stable `latest` version, which is always preserved. Promotion checks that a
-stable package's `latest` tag points at its current version and rejects prerelease identifiers
-other than `beta`.
+packages that were not bumped are simply skipped. After verifying the downloads for all public
+packages, the release promotes each current beta to npm's `latest` tag so unqualified installs
+receive the newest beta, unless the package already has a stable `latest` version. Promotion
+checks that a stable package's `latest` tag points at its current version and rejects
+prerelease identifiers other than `beta`.
 
 To build and publish a beta without running the test suite, pass `--no-test`:
 
 ```bash
 pnpm release:beta --no-test
 ```
+
+This still synchronizes template versions, builds every public package, and performs the normal
+npm publish and dist-tag promotion steps. Use it only when the release has already been tested or
+when intentionally accepting the risk of publishing without the release test suite.
 
 Before a release, validate the complete public package set without contacting
 the registry or changing any dist-tags:
@@ -223,12 +227,19 @@ pnpm publish:beta --dry-run
 ```
 
 This runs pnpm's publish dry run for every public package under `packages/`.
-Use `pnpm publish:beta --verify-only` only after a real publish has completed
-partially and the registry needs time to expose staged versions.
 
-This still synchronizes template versions, builds every public package, and performs the normal
-npm publish and dist-tag promotion steps. Use it only when the release has already been tested or
-when intentionally accepting the risk of publishing without the release test suite.
+### Verify a partial release
+
+Use `pnpm publish:beta --verify-only` only after a real publish. It skips the bulk publish but
+can still publish missing versions and update dist-tags.
+
+The npm registry can list a version before its tarball is available. Before promoting stable and beta
+releases, the verifier runs `npm pack --dry-run --ignore-scripts` for each exact
+version with a fresh temporary cache. If a download returns 404 or encounters a transient
+registry error, the verifier retries only the affected downloads, up to 30 attempts with
+30 seconds between attempts. It never republishes a listed version to repair a download.
+Permission and integrity errors stop promotion. Fix the reported problem and resume with
+`--verify-only`.
 
 ## Canary release
 
@@ -236,7 +247,8 @@ when intentionally accepting the risk of publishing without the release test sui
 pnpm release:canary
 ```
 
-This follows the same flow with a `canary` prerelease identifier and npm tag.
+This publishes directly with the `canary` prerelease identifier and npm tag. It skips the
+stable and beta verification script.
 
 ## Bump without publishing
 
