@@ -779,6 +779,42 @@ function resolveNitroInternalRuntimeAliases(root: string): Record<string, string
   };
 }
 
+// Stock Nitro starts fetching as soon as it spawns a worker. Its runner only waits about
+// three seconds for a listening address. Let the worker listen before it imports the app,
+// then share one bounded startup across concurrent page requests.
+function prerenderWorkerEntry(entry: string): string {
+  return `
+let server;
+async function start() {
+  let timer;
+  try {
+    const { default: app } = await Promise.race([
+      import(${toVirtualEntryImportSpecifier(entry)}),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("The prerender server took more than 60 seconds to start. Check the app's startup code.")), 60_000);
+      }),
+    ]);
+    return app;
+  } catch (error) {
+    // The worker's HTTP response only tells Nitro that the request failed with a 500.
+    console.error("[Farm.js] Failed to load the prerender server.", error);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+export default {
+  async fetch(request) {
+    const app = await (server ??= start());
+    return app.fetch(request);
+  },
+  async close() {
+    if (server) await (await server).close();
+  },
+};
+`;
+}
+
 /**
  * Gives the temporary prerender server the Markdown pages the build compiled, so its renders run
  * them instead of compiling each page. The deployed server is not built with it.
@@ -17699,14 +17735,17 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
         : `the build's request for the not-found page answered ${status} instead of 404`;
     });
   }
-  if (farmNodeServerEntryPath || farmBunServerEntryPath || farmNetlifyEntryPath) {
-    // The custom entry is only for the final Node or Bun server or Netlify function.
-    // Nitro derives its prerenderer config from this config, so remove the
-    // override and let the nitro-prerender preset provide appFetch/closePrerenderer.
-    nitroInstance.hooks.hook("prerender:config", (prerendererConfig) => {
+  nitroInstance.hooks.hook("prerender:config", (prerendererConfig) => {
+    // Inherit the prerender preset's server directory. Nitro leaves existing chunks in the
+    // deployment directory, including the temporary server the worker imports.
+    if (prerendererConfig.output?.serverDir) {
+      prerendererConfig.output = { ...prerendererConfig.output };
+      delete prerendererConfig.output.serverDir;
+    }
+    if (farmNodeServerEntryPath || farmBunServerEntryPath || farmNetlifyEntryPath) {
       delete prerendererConfig.entry;
-    });
-  }
+    }
+  });
   if (farmPrerenderRouteRulePaths.size > 0) {
     // Only the parent Nitro instance checks `{ prerender: true }` via `canPrerender()`.
     // Stripping prerender-only rules from a cloned config keeps the temporary prerender
@@ -17733,6 +17772,9 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     });
   }
   nitroInstance.hooks.hook("prerender:init", (prerenderer) => {
+    const workerEntry = "#farm/prerender-worker";
+    prerenderer.options.virtual[workerEntry] = prerenderWorkerEntry(prerenderer.options.entry);
+    prerenderer.options.entry = workerEntry;
     prerenderer.hooks.hook("rollup:before", (_prerenderNitro, rollupConfig) => {
       nameCodeSplittingGroups(rollupConfig);
       // Nitro's virtual modules (storage, tasks, ...) emit bare imports of
@@ -17760,9 +17802,6 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
   await nitroBuilder.prepare(nitroInstance);
   await nitroBuilder.copyPublicAssets(nitroInstance);
   if (prerenderReusesPrebuiltSSR && (!canReusePrebuiltSSR || preset !== "node-server")) {
-    // Build the temporary server in Nitro's own prerender directory rather than the target's
-    // server directory, which the final build does not empty, so none of it ships in a Vercel
-    // function. A node-server output that reuses the bundle keeps its existing path.
     nitroInstance.hooks.hook("prerender:config", (prerendererConfig) => {
       const configuredPlugins = prerendererConfig.rollupConfig?.plugins;
       const plugins = Array.isArray(configuredPlugins)
@@ -17773,13 +17812,6 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       prerendererConfig.rollupConfig = {
         ...prerendererConfig.rollupConfig,
         plugins: [...plugins.filter((plugin) => plugin !== ssrRollupPlugin), prebuiltSSRPlugin],
-      };
-      prerendererConfig.output = {
-        ...prerendererConfig.output,
-        serverDir: path.join(
-          prerendererConfig.buildDir ?? path.join(root, distDir, ".nitro"),
-          "prerender",
-        ),
       };
     });
   }
