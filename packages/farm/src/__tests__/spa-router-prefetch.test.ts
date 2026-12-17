@@ -91,6 +91,25 @@ describe("SPA router viewport prefetch", () => {
     router.destroy();
   });
 
+  it("rechecks native links after the viewport delay and allows a later observation", () => {
+    const router = new SPARouter({ prefetchTimeout: 50, scrollRestoration: false });
+    const prefetch = vi.spyOn(router, "prefetch").mockResolvedValue();
+    const link = document.createElement("a");
+    link.href = "/guide";
+    router.observeForPrefetch(link);
+    intersect(link);
+    link.download = "";
+    vi.advanceTimersByTime(50);
+    expect(prefetch).not.toHaveBeenCalled();
+
+    link.removeAttribute("download");
+    router.observeForPrefetch(link);
+    intersect(link);
+    vi.advanceTimersByTime(50);
+    expect(prefetch).toHaveBeenCalledWith("/guide");
+    router.destroy();
+  });
+
   it("cancels a scheduled prefetch when the link is unobserved", () => {
     const router = new SPARouter({ prefetchTimeout: 50, scrollRestoration: false });
     const prefetch = vi.spyOn(router, "prefetch").mockResolvedValue();

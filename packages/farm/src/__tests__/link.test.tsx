@@ -62,6 +62,52 @@ describe("Link", () => {
   }
 
   describe("prefetch behavior", () => {
+    it.each([
+      { download: true },
+      { download: "guide.pdf" },
+      { target: "_blank" },
+      { target: "report" },
+    ])(
+      "preserves handlers and skips prefetch for %j until the Link navigates in place",
+      (props) => {
+        vi.useFakeTimers();
+        try {
+          const onFocus = vi.fn();
+          const link = render(createElement(Link, { href: "/about", ...props, onFocus }))!;
+          link.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+          vi.advanceTimersByTime(50);
+          expect(onFocus).toHaveBeenCalledOnce();
+          expect(observeForPrefetch).not.toHaveBeenCalled();
+          expect(prefetch).not.toHaveBeenCalled();
+
+          act(() => root.render(createElement(Link, { href: "/about" })));
+          expect(observeForPrefetch).toHaveBeenCalledWith(link);
+          act(() =>
+            root.render(createElement(Link, { href: "/about", ...props, prefetch: "render" })),
+          );
+          expect(unobserveForPrefetch).toHaveBeenCalledWith(link);
+          expect(prefetch).not.toHaveBeenCalled();
+          act(() => root.render(createElement(Link, { href: "/about", prefetch: "render" })));
+          expect(prefetch).toHaveBeenCalledWith("/about");
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it("checks for a download added while touch intent is pending", () => {
+      vi.useFakeTimers();
+      try {
+        const link = render(createElement(Link, { href: "/guide", prefetch: "intent" }))!;
+        link.dispatchEvent(new Event("touchstart", { bubbles: true }));
+        link.setAttribute("download", "");
+        vi.advanceTimersByTime(50);
+        expect(prefetch).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("prefetch=none does not observe or prefetch on mount", () => {
       const el = render(createElement(Link, { href: "/about", prefetch: "none" }));
       expect(el).toBeTruthy();

@@ -136,7 +136,8 @@ describe("Farm Vite link delegation", () => {
     const end = source.indexOf("if (import.meta.hot)", start);
     const delegation = source.slice(start, end);
 
-    expect(delegation).toContain("if (target.hasAttribute('download')) return;");
+    expect(delegation).toContain("if (!targetsCurrentContext(target)) return;");
+    expect(source).toContain("if (targetsCurrentContext(element)) break;");
     expect(delegation).toContain("if (event.defaultPrevented) return;");
     expect(delegation).toContain("hasAbsoluteNavigationHref(href)");
     expect(delegation).not.toContain("}, true)");

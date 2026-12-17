@@ -2297,7 +2297,7 @@ export function Chart() {}
     expect(source).toContain('const href = element.getAttribute("href");');
     expect(
       source.match(
-        /const href = anchor\.getAttribute\("href"\);\s+if \(!href\) return;\s+if \(anchor\.hasAttribute\("download"\)\) return;/g,
+        /const href = anchor\.getAttribute\("href"\);\s+if \(!href\) return;\s+if \(!targetsCurrentContext\(anchor\)\) return;/g,
       ),
     ).toHaveLength(2);
     expect(source).toContain("prefetchObserver: null");

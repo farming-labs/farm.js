@@ -1,3 +1,5 @@
+import { readBaseTarget, targetsCurrentContext } from "./link-navigation";
+
 /**
  * `Link` writes its prefetch mode here when it is not the default (intent and viewport):
  * `"intent"`, `"viewport"`, `"render"` or `"none"`.
@@ -34,18 +36,6 @@ function isRouted(anchor: Element): anchor is HTMLAnchorElement {
   return !!href && !href.startsWith("//") && !/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(href);
 }
 
-function linksIn(node: Node): HTMLAnchorElement[] {
-  if (!(node instanceof Element)) return [];
-  const links: Element[] = node.matches(LINK) ? [node] : [];
-  // Most added content (a table row, a component's markup) holds no Link, and finding none this
-  // way builds no list.
-  if (node.firstElementChild && node.querySelector(LINK)) {
-    // Not a spread: a page can hold more Links than one call takes arguments.
-    for (const link of node.querySelectorAll(LINK)) links.push(link);
-  }
-  return links.filter(isRouted);
-}
-
 function ignore(): void {}
 
 /**
@@ -65,7 +55,7 @@ export function installFarmLinkPrefetch(): () => void {
   const prefetch = (anchor: HTMLAnchorElement) => {
     const href = anchor.getAttribute("href");
     const router = readRouter();
-    if (!href || !router) return;
+    if (!href || !router || !targetsCurrentContext(anchor)) return;
     try {
       // A failed prefetch is not an error: the click fetches the page, as with `Link`.
       void Promise.resolve(router.prefetch(href)).catch(ignore);
@@ -81,7 +71,7 @@ export function installFarmLinkPrefetch(): () => void {
   };
 
   const scheduleIntent = (anchor: HTMLAnchorElement | null) => {
-    if (!anchor || timers.has(anchor)) return;
+    if (!anchor || timers.has(anchor) || !targetsCurrentContext(anchor)) return;
     const mode = readMode(anchor);
     if (mode !== null && mode !== "intent") return;
     const delay = Number(
@@ -105,26 +95,35 @@ export function installFarmLinkPrefetch(): () => void {
     timers.delete(anchor);
   };
 
+  const trackLink = (anchor: Element, baseTarget?: string) => {
+    if (!anchor.isConnected || !isRouted(anchor)) return;
+    const mode = readMode(anchor);
+    if (mode === "render") {
+      prefetch(anchor);
+    } else if (mode === null || mode === "viewport") {
+      const router = readRouter();
+      if (!router?.observeForPrefetch || !targetsCurrentContext(anchor, baseTarget)) return;
+      router.observeForPrefetch(anchor);
+      observed.add(anchor);
+    }
+  };
+
   const track = (node: Node) => {
-    for (const anchor of linksIn(node)) {
-      if (!anchor.isConnected) continue;
-      const mode = readMode(anchor);
-      if (mode === "render") {
-        prefetch(anchor);
-      } else if (mode === null || mode === "viewport") {
-        const router = readRouter();
-        if (!router?.observeForPrefetch) continue;
-        router.observeForPrefetch(anchor);
-        observed.add(anchor);
-      }
+    if (!(node instanceof Element)) return;
+    if (node.matches(LINK)) trackLink(node);
+    // Most added subtrees contain no Link. Check first to avoid building an empty list.
+    if (node.firstElementChild && node.querySelector(LINK)) {
+      // Share the lookup only for this scan. Dispatch checks the live target again.
+      const baseTarget = readBaseTarget(node.ownerDocument);
+      node.querySelectorAll(LINK).forEach((anchor) => trackLink(anchor, baseTarget));
     }
   };
 
   // A page that changes without hydrating (a client navigation, streamed content) adds and
   // removes anchors; the router holds the ones it watches until they are handed back.
-  const release = () => {
+  const release = (all = false) => {
     for (const anchor of observed) {
-      if (anchor.isConnected) continue;
+      if (!all && anchor.isConnected) continue;
       observed.delete(anchor);
       readRouter()?.unobserveForPrefetch?.(anchor);
     }
@@ -165,8 +164,6 @@ export function installFarmLinkPrefetch(): () => void {
     for (const type of LEAVE_EVENTS) document.removeEventListener(type, cancel, true);
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
-    const router = readRouter();
-    for (const anchor of observed) router?.unobserveForPrefetch?.(anchor);
-    observed.clear();
+    release(true);
   };
 }

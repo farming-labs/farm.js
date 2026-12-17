@@ -26,6 +26,40 @@ async function openStaticPage(page: Page) {
 }
 
 test.describe("Link prefetch on a page that does not hydrate", () => {
+  test("prefetches only the same-tab link and leaves downloads and new tabs to the browser", async ({
+    page,
+  }) => {
+    const prefetched = trackPrefetches(page);
+    await openStaticPage(page);
+    await page.getByTestId("static-viewport").evaluate((template) => {
+      const nav = document.createElement("nav");
+      for (const kind of ["download", "tab", "self"]) {
+        const link = template.cloneNode(true) as HTMLAnchorElement;
+        link.href = "/about?static=" + kind;
+        link.dataset.testid = kind;
+        if (kind === "download") link.download = "about.html";
+        else link.target = kind === "tab" ? "_blank" : "_self";
+        nav.append(link);
+      }
+      document.body.prepend(nav);
+    });
+
+    // All three enter the viewport together. The last link confirms the observer ran.
+    await expect.poll(() => prefetched.includes("/about?static=self")).toBe(true);
+    expect(prefetched).not.toContain("/about?static=download");
+    expect(prefetched).not.toContain("/about?static=tab");
+
+    const download = page.waitForEvent("download");
+    await page.getByTestId("download").click();
+    expect((await download).suggestedFilename()).toBe("about.html");
+    const popup = page.waitForEvent("popup");
+    await page.getByTestId("tab").click();
+    const report = await popup;
+    await expect(report).toHaveURL(/\/about\?static=tab$/);
+    await report.close();
+    await expect(page).toHaveURL(/\/prefetch-e2e\/static$/);
+  });
+
   test("follows each Link's mode", async ({ page }) => {
     const prefetched = trackPrefetches(page);
     await openStaticPage(page);

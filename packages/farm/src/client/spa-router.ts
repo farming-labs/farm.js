@@ -9,6 +9,7 @@ import {
   isFarmDeploymentMismatchResponse,
 } from "../deployment";
 import { getHashTargetElement } from "./hash-target";
+import { targetsCurrentContext } from "./link-navigation";
 import {
   isFarmBlockedNavigationURL,
   isFarmExternalNavigationURL,
@@ -118,7 +119,6 @@ interface PendingPrefetch {
 interface ViewportPrefetchTask {
   href: string;
   elements: Set<HTMLAnchorElement>;
-  cancelled: boolean;
   started: boolean;
 }
 
@@ -362,7 +362,6 @@ export class SPARouter {
     for (const timer of this.prefetchTimers.values()) clearTimeout(timer);
     this.observedPrefetchLinks.clear();
     this.prefetchTimers.clear();
-    for (const task of this.viewportPrefetchQueue) task.cancelled = true;
     this.viewportPrefetchQueue.length = 0;
     this.viewportPrefetchTasksByHref.clear();
     this.viewportPrefetchTasksByElement.clear();
@@ -709,7 +708,7 @@ export class SPARouter {
       return;
     }
     if (!task) {
-      task = { href, elements: new Set(), cancelled: false, started: false };
+      task = { href, elements: new Set(), started: false };
       this.viewportPrefetchTasksByHref.set(href, task);
       this.viewportPrefetchQueue.push(task);
     }
@@ -730,7 +729,6 @@ export class SPARouter {
     task.elements.delete(element);
     if (task.elements.size > 0) return;
     if (task.started) return;
-    task.cancelled = true;
     if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
       this.viewportPrefetchTasksByHref.delete(task.href);
     }
@@ -743,12 +741,12 @@ export class SPARouter {
       this.viewportPrefetchQueue.length > 0
     ) {
       const task = this.viewportPrefetchQueue.shift()!;
-      if (task.cancelled || task.elements.size === 0) {
-        if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
-          this.viewportPrefetchTasksByHref.delete(task.href);
-        }
-        continue;
+      // A shared request still serves any same-tab link left when a slot opens.
+      for (const element of task.elements) {
+        if (targetsCurrentContext(element)) break;
+        this.cancelQueuedViewportPrefetch(element);
       }
+      if (task.elements.size === 0) continue;
 
       // Until dispatch a link can still scroll out of view and give up its place.
       task.started = true;

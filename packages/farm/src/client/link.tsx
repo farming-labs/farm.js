@@ -104,6 +104,8 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
 
   const doPrefetch = useCallback(() => {
     if (isExternal || activePrefetch.current) return;
+    const element = elementRef.current;
+    if (!element || !targetsCurrentContext(element)) return;
     const router = getRouter();
     if (!router) return;
     const token = Symbol(resolvedHref);
@@ -124,19 +126,18 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
 
   useEffect(() => {
     const element = elementRef.current;
-    if (!element || isExternal) return;
+    if (!element || isExternal || !viewport || !targetsCurrentContext(element)) return;
 
     const router = getRouter();
     if (!router) return;
 
-    if (viewport) {
-      router.observeForPrefetch(element);
-      return () => router.unobserveForPrefetch(element);
-    }
-  }, [resolvedHref, viewport, isExternal]);
+    router.observeForPrefetch(element);
+    return () => router.unobserveForPrefetch(element);
+  }, [resolvedHref, viewport, isExternal, target, props.download]);
 
   useEffect(() => {
-    if (!render || isExternal) return;
+    const element = elementRef.current;
+    if (!render || isExternal || !element || !targetsCurrentContext(element)) return;
 
     let cancelled = false;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -161,7 +162,7 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
         clearTimeout(timeoutId);
       }
     };
-  }, [render, isExternal, resolvedHref, doPrefetch]);
+  }, [render, isExternal, resolvedHref, doPrefetch, target, props.download]);
 
   useEffect(() => {
     return () => {
@@ -181,6 +182,8 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
 
   const scheduleIntentPrefetch = useCallback(() => {
     if (isExternal || !intent || activePrefetch.current) return;
+    const element = elementRef.current;
+    if (!element || !targetsCurrentContext(element)) return;
     cancelIntent();
     intentTimeoutRef.current = setTimeout(() => {
       intentTimeoutRef.current = null;
@@ -238,7 +241,6 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
       }
       if (event.defaultPrevented) return;
       if (isExternal) return;
-      if (event.currentTarget.hasAttribute("download")) return;
       if (!targetsCurrentContext(event.currentTarget)) return;
       if (isModifierEvent(event)) return;
       if (event.button !== 0) return;

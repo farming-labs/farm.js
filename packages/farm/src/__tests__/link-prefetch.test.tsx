@@ -88,12 +88,62 @@ describe("Link prefetch on a page that does not hydrate", () => {
   it.each([
     { prefetch: false },
     { prefetch: "viewport" },
+    { target: "_blank", prefetch: "intent" },
+    { download: "", prefetch: "intent" },
     { href: "https://example.com/", prefetch: "intent" },
   ] as const)("does not turn initial focus on %o into intent", (props) => {
     mountServerHtml(serverLink(props)).focus();
     uninstall = installFarmLinkPrefetch();
     vi.runAllTimers();
     expect(router.prefetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { download: "" },
+    { download: "guide.pdf" },
+    { target: "_blank" },
+    { target: "report" },
+    { target: "_parent" },
+    { target: "_top" },
+  ])("leaves %j to the browser in every prefetch mode", (props) => {
+    const anchor = mountServerHtml(
+      serverLink(props) +
+        serverLink({ ...props, prefetch: "viewport" }) +
+        serverLink({ ...props, prefetch: "render" }),
+    );
+    uninstall = installFarmLinkPrefetch();
+    hover(anchor);
+    vi.advanceTimersByTime(50);
+    expect(router.observeForPrefetch).not.toHaveBeenCalled();
+    expect(router.prefetch).not.toHaveBeenCalled();
+  });
+
+  it("inherits the first base target unless the Link overrides it", () => {
+    mountServerHtml(
+      '<base href="/"><base target="_blank"><base target="_self">' +
+        serverLink() +
+        serverLink({ target: "", prefetch: "render" }) +
+        serverLink({ href: "/here", target: "_self" }),
+    );
+    uninstall = installFarmLinkPrefetch();
+    for (const anchor of document.links) hover(anchor);
+    vi.advanceTimersByTime(50);
+    expect(router.observeForPrefetch).toHaveBeenCalledTimes(1);
+    expect(router.observeForPrefetch).toHaveBeenCalledWith(document.links[2]);
+    expect(router.prefetch.mock.calls).toEqual([["/here"]]);
+  });
+
+  it("rechecks the live target when the intent delay expires", () => {
+    const link = mountServerHtml(serverLink({ prefetch: "intent" }));
+    uninstall = installFarmLinkPrefetch();
+    hover(link);
+    link.target = "_blank";
+    vi.advanceTimersByTime(50);
+    expect(router.prefetch).not.toHaveBeenCalled();
+    link.target = "_self";
+    hover(link);
+    vi.advanceTimersByTime(50);
+    expect(router.prefetch).toHaveBeenCalledWith("/about");
   });
 
   it("prefetches a default Link on hover after Link's 50ms delay", () => {

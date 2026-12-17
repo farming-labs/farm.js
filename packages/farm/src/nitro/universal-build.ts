@@ -4148,7 +4148,7 @@ ${
       return;
     }
     if (!task) {
-      task = { href: href, elements: new Set(), cancelled: false, started: false };
+      task = { href: href, elements: new Set(), started: false };
       this.viewportPrefetchTasksByHref.set(href, task);
       this.viewportPrefetchQueue.push(task);
     }
@@ -4164,7 +4164,6 @@ ${
     task.elements.delete(element);
     if (task.elements.size > 0) return;
     if (task.started) return;
-    task.cancelled = true;
     if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
       this.viewportPrefetchTasksByHref.delete(task.href);
     }
@@ -4173,12 +4172,11 @@ ${
   drainViewportPrefetchQueue: function() {
     while (this.activeViewportPrefetches < 4 && this.viewportPrefetchQueue.length > 0) {
       const task = this.viewportPrefetchQueue.shift();
-      if (task.cancelled || task.elements.size === 0) {
-        if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
-          this.viewportPrefetchTasksByHref.delete(task.href);
-        }
-        continue;
+      for (const element of task.elements) {
+        if (targetsCurrentContext(element)) break;
+        this.cancelViewportPrefetch(element);
       }
+      if (task.elements.size === 0) continue;
 
       // Until dispatch a link can still scroll out of view and give up its place.
       task.started = true;
@@ -5503,10 +5501,9 @@ document.addEventListener("click", function(e) {
   
   const href = anchor.getAttribute("href");
   if (!href) return;
-  if (anchor.hasAttribute("download")) return;
+  if (!targetsCurrentContext(anchor)) return;
   if (hasAbsoluteNavigationHref(href)) return;
   if (href.startsWith("#")) return;
-  if (!targetsCurrentContext(anchor)) return;
   if (document.documentElement.dataset.farmDocsRuntime === "true") return;
   if (e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
   if (e.button !== 0) return;
@@ -7418,10 +7415,9 @@ document.addEventListener("click", function(e) {
   
   const href = anchor.getAttribute("href");
   if (!href) return;
-  if (anchor.hasAttribute("download")) return;
+  if (!targetsCurrentContext(anchor)) return;
   if (hasAbsoluteNavigationHref(href)) return;
   if (href.startsWith("#")) return;
-  if (!targetsCurrentContext(anchor)) return;
   if (document.documentElement.dataset.farmDocsRuntime === "true") return;
   if (e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
   if (e.button !== 0) return;
