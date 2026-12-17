@@ -8,13 +8,20 @@ import { RouteManager } from "../routing/route-manager";
 import { scanRoutePatterns } from "../routing/generate-route-types";
 import { scanAppRouteFiles } from "../routing/scan-app-dir";
 import { discoverMiddlewareRoutes } from "../nitro/universal-build";
+import { resolveFarmPackageDefaultEntry } from "../islands-react-server-exports";
 import { readRouteRenderingDirectiveFromFile } from "../ssg";
-import { collectFarmServerBundledPackageInfo } from "../utils/client-component";
+import {
+  collectFarmServerBundledPackageInfo,
+  resolveImportedModule,
+} from "../utils/client-component";
 import {
   FarmSourceSnapshotStore,
   readFarmDirectoryEntries,
+  readFarmPackageManifest,
   readFarmSnapshotSource,
+  traceFarmSourceReads,
   withFarmSourceSnapshot,
+  withFarmSourceSnapshotAside,
   withFarmSourceSnapshotOf,
 } from "../utils/source-snapshot";
 
@@ -39,6 +46,100 @@ afterEach(() => {
 });
 
 describe("build source snapshot shared scans and source reads", () => {
+  it("reads a package manifest once across separate route transforms without keeping their sources", () => {
+    const root = createTempProject({
+      "node_modules/kit/package.json": '{"main":"./index.js"}',
+      "node_modules/kit/index.js": "export const value = 1;",
+      "src/a.ts": 'import "kit";',
+      "src/b.ts": 'import "kit";',
+    });
+    const manifest = path.join(root, "node_modules/kit/package.json");
+    const store = new FarmSourceSnapshotStore(false);
+    const read = vi.spyOn(fs, "readFileSync");
+    const traces = ["a", "b"].map((name) => {
+      const file = path.join(root, "src", name + ".ts");
+      const trace = withFarmSourceSnapshotOf(store, () =>
+        traceFarmSourceReads(() => {
+          readFarmSnapshotSource(file);
+          return resolveImportedModule(file, "kit", root).path;
+        }),
+      );
+      expect(trace.result).toBe(path.join(root, "node_modules/kit/index.js"));
+      expect(store.peekSource(file)).toBeUndefined();
+      return trace.files;
+    });
+    expect(withFarmSourceSnapshot(() => readFarmPackageManifest(manifest), store)).toEqual({
+      main: "./index.js",
+    });
+    expect(read.mock.calls.filter(([file]) => file === manifest)).toHaveLength(1);
+    for (const files of traces) expect(files).toContain(manifest);
+  });
+
+  it("shares a plan's manifest but resolves each installed copy and export condition separately", () => {
+    const root = createTempProject({
+      "node_modules/kit/package.json": '{"exports":{"browser":"./web.js","default":"./node.js"}}',
+      "node_modules/kit/web.js": "",
+      "node_modules/kit/node.js": "",
+      "workspace/kit/package.json": '{"main":"./other.js"}',
+      "workspace/kit/other.js": "",
+    });
+    const nested = path.join(root, "nested/node_modules");
+    fs.mkdirSync(nested, { recursive: true });
+    fs.symlinkSync(path.join(root, "workspace/kit"), path.join(nested, "kit"), "junction");
+    const store = new FarmSourceSnapshotStore(false);
+    const manifest = path.join(root, "node_modules/kit/package.json");
+    const read = vi.spyOn(fs, "readFileSync");
+    withFarmSourceSnapshot(() => readFarmPackageManifest(manifest), store);
+    const entry = (dir: string, condition: string) =>
+      withFarmSourceSnapshotOf(store, () =>
+        resolveFarmPackageDefaultEntry(path.join(root, dir, "page.tsx"), "kit", [condition]),
+      );
+    expect(entry("src", "browser")).toBe(path.join(root, "node_modules/kit/web.js"));
+    expect(entry("src", "default")).toBe(path.join(root, "node_modules/kit/node.js"));
+    expect(entry("nested", "browser")).toBe(path.join(root, "workspace/kit/other.js"));
+    expect(read.mock.calls.filter(([file]) => file === manifest)).toHaveLength(1);
+  });
+
+  it("keeps an isolated check from populating the build's manifest cache", () => {
+    const root = createTempProject({ "package.json": '{"name":"before"}' });
+    const file = path.join(root, "package.json");
+    const store = new FarmSourceSnapshotStore(false);
+    const read = () => readFarmPackageManifest(file);
+    expect(withFarmSourceSnapshotAside(store, read)).toEqual({ name: "before" });
+    fs.writeFileSync(file, '{"name":"after"}');
+    expect(withFarmSourceSnapshotOf(store, read)).toEqual({ name: "after" });
+  });
+
+  it("retries failed reads and isolates a build from later builds, clearing and tracked plans", () => {
+    const root = createTempProject({});
+    const file = path.join(root, "package.json");
+    const build = new FarmSourceSnapshotStore(false);
+    const dev = new FarmSourceSnapshotStore();
+    const read = () => readFarmPackageManifest(file);
+    expect(withFarmSourceSnapshotOf(build, read)).toBeNull();
+    fs.writeFileSync(file, "{");
+    expect(withFarmSourceSnapshotOf(build, read)).toBeNull();
+    fs.writeFileSync(file, "[]");
+    expect(() =>
+      withFarmSourceSnapshotOf(build, () => {
+        read();
+        throw new Error("transform failed");
+      }),
+    ).toThrow("transform failed");
+    fs.writeFileSync(file, '{"name":"one"}');
+    expect(withFarmSourceSnapshotOf(build, read)).toEqual({ name: "one" });
+    expect(withFarmSourceSnapshot(read, dev)).toEqual({ name: "one" });
+    fs.writeFileSync(file, '{"name":"two"}');
+    expect(withFarmSourceSnapshotOf(new FarmSourceSnapshotStore(false), read)).toEqual({
+      name: "two",
+    });
+    expect(withFarmSourceSnapshot(read, dev)).toEqual({ name: "two" });
+    expect(read()).toEqual({ name: "two" });
+    expect(withFarmSourceSnapshotOf(build, read)).toEqual({ name: "one" });
+    build.clear();
+    expect(withFarmSourceSnapshotOf(build, read)).toEqual({ name: "two" });
+  });
+
   it("reuses directory listings across route, type, API, middleware, and package scans in untracked build snapshots", async () => {
     const root = createTempProject({
       "src/app/layout.tsx":

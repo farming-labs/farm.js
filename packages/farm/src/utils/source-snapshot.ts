@@ -18,7 +18,7 @@ type SnapshotEntries = Map<string, Map<string, SnapshotEntry>>;
  * tokenized, parsed and resolved each shared module once per route that reaches it.
  */
 let snapshot: SnapshotEntries | undefined;
-// What an earlier analysis learned, which the active snapshot reads but does not add to.
+// Entries an overlay can read from an earlier analysis.
 let base: SnapshotEntries | undefined;
 // Entries of the active snapshot that only hold for the current plan (a file that was missing).
 let volatile: Array<[scope: string, key: string]> | undefined;
@@ -198,7 +198,17 @@ export class FarmSourceSnapshotStore {
  */
 export function withFarmSourceSnapshot<T>(operation: () => T, store?: FarmSourceSnapshotStore): T {
   if (snapshot) return operation();
-  const entries = store?.entries ?? new Map();
+  const entries: SnapshotEntries = store && !base ? store.entries : new Map();
+  if (base && store && !store.tracked) {
+    // A package may first appear in a transform. Share its manifest without retaining each
+    // importer's resolution, source or parse tree. Volatile misses leave this map on return.
+    let manifests = base.get("package-manifest");
+    if (!manifests) {
+      manifests = new Map();
+      base.set("package-manifest", manifests);
+    }
+    entries.set("package-manifest", manifests);
+  }
   snapshot = entries;
   volatile = [];
   snapshotTracked = store ? store.tracked : true;
@@ -209,7 +219,7 @@ export function withFarmSourceSnapshot<T>(operation: () => T, store?: FarmSource
     snapshot = undefined;
     volatile = undefined;
     snapshotTracked = true;
-    store?.stamp();
+    if (!base) store?.stamp();
   }
 }
 
@@ -220,14 +230,13 @@ export function hasActiveFarmSourceSnapshot(): boolean {
 
 /**
  * @internal `withFarmSourceSnapshot` on top of what `store` holds: `operation` reuses its entries,
- * and what it learns besides lasts only until it returns, so the store does not grow with each
- * module a build transforms. For a process that edits no source after `store` was filled.
+ * and keeps only successful package manifests across transforms in an immutable build.
  */
 export function withFarmSourceSnapshotOf<T>(store: FarmSourceSnapshotStore, operation: () => T): T {
   if (snapshot) return operation();
   base = store.entries;
   try {
-    return withFarmSourceSnapshot(operation);
+    return withFarmSourceSnapshot(operation, store);
   } finally {
     base = undefined;
   }
@@ -253,11 +262,12 @@ export function withFarmSourceSnapshotAside<T>(
     traceGrouped,
     traceGroups,
   };
-  snapshot = base = volatile = trace = traceGroups = undefined;
+  snapshot = volatile = trace = traceGroups = undefined;
+  base = store?.entries;
   snapshotTracked = true;
   traceActive = traceGrouped = false;
   try {
-    return store ? withFarmSourceSnapshotOf(store, operation) : withFarmSourceSnapshot(operation);
+    return withFarmSourceSnapshot(operation);
   } finally {
     ({ snapshot, base, volatile, snapshotTracked, traceActive, trace, traceGrouped, traceGroups } =
       saved);
@@ -330,21 +340,28 @@ export function hasFarmNodeModulesDirectory(directory: string): boolean {
 }
 
 /**
- * @internal A `package.json`, read and parsed once per plan however many importers resolve the
- * package; null when it is missing or not JSON. Callers share the object and must not change it.
+ * @internal Read and parse a package.json once per immutable build or dev plan. Callers share
+ * the object and must not change it. Returns null when the file is missing or not JSON.
  */
 export function readFarmPackageManifest(file: string): Record<string, any> | null {
+  const key = farmSourceSnapshotPathKey(file);
   return memoizeInFarmSourceSnapshot(
     "package-manifest",
-    farmSourceSnapshotPathKey(file),
+    key,
     () => {
       try {
-        return JSON.parse(fs.readFileSync(file, "utf8"));
+        const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (!snapshotTracked) noteFarmSourceRead(key);
+        return manifest;
       } catch {
         return null;
       }
     },
-    () => false,
+    (manifest) =>
+      !snapshotTracked &&
+      manifest !== null &&
+      typeof manifest === "object" &&
+      !Array.isArray(manifest),
   );
 }
 
