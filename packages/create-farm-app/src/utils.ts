@@ -11,7 +11,7 @@ export function showStarInvitation(isInteractive = Boolean(process.stdout.isTTY)
   if (!isInteractive) return;
 
   logger.info("");
-  logger.info("Enjoying Farm? Star it: https://github.com/farming-labs/farm.js");
+  logger.info("Enjoying Farm.js? Star it: https://github.com/farming-labs/farm.js");
 }
 
 export function showBanner() {
@@ -31,7 +31,7 @@ export function showBanner() {
   }
   console.log("");
   console.log(
-    pc.bold(pc.green("Create FARMJS App")) + pc.dim("  the framework for the web and agents"),
+    pc.bold(pc.green("Create Farm.js App")) + pc.dim("  the framework for the web and agents"),
   );
   console.log("");
 }

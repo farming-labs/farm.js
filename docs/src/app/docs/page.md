@@ -25,11 +25,11 @@ Routes, rendering, layouts, and request flow.
 - [Themes](/docs/themes): Configure light, dark, and system color modes with a pre-paint selector, Tailwind variants, and typed client and server APIs.
 - [Layouts and Route Boundaries](/docs/layouts): Wrap routes with root and nested layouts, then use loading, error, and not-found files for route-level UX.
 - [Rendering Model](/docs/server-rendering): Choose dynamic rendering, static rendering, ISR, or PPR with route-level exports and config.
-- [React Renderer](/docs/renderers/react): Use the default renderer with the complete FARMJS client API, integrations, and experimental Server Components.
-- [Preact Renderer](/docs/renderers/preact): Use Preact hooks, streaming SSR, hydration, and React-compatible FARMJS client APIs.
-- [Solid Renderer](/docs/renderers/solid): Use Solid signals, SSR, hydration, and renderer-neutral FARMJS server primitives.
-- [Vue Renderer](/docs/renderers/vue): Use Vue SFCs, SSR, hydration, and typed FARMJS server calls.
-- [Svelte Renderer](/docs/renderers/svelte): Use Svelte 5 components, runes, SSR, hydration, and typed FARMJS server calls.
+- [React Renderer](/docs/renderers/react): Use the default renderer with the complete Farm.js client API, integrations, and experimental Server Components.
+- [Preact Renderer](/docs/renderers/preact): Use Preact hooks, streaming SSR, hydration, and React-compatible Farm.js client APIs.
+- [Solid Renderer](/docs/renderers/solid): Use Solid signals, SSR, hydration, and renderer-neutral Farm.js server primitives.
+- [Vue Renderer](/docs/renderers/vue): Use Vue SFCs, SSR, hydration, and typed Farm.js server calls.
+- [Svelte Renderer](/docs/renderers/svelte): Use Svelte 5 components, runes, SSR, hydration, and typed Farm.js server calls.
 - [Custom Renderers](/docs/renderers/custom): Render pages with another UI library: the descriptor, its three modules, streaming, client hooks, and the conformance suite.
 - [Built-in Authentication](/docs/auth): Enable email/password auth, sessions, server helpers, and React APIs with the top-level `auth` framework config.
 - [Middleware](/docs/middleware): Run request behavior before routes, pass request-scoped data to pages, and short-circuit with redirects or responses.

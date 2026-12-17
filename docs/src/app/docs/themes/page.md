@@ -6,7 +6,7 @@ section: "Core"
 
 # Themes
 
-FARMJS can manage a visitor's light, dark, or system preference without owning your colors. The
+Farm.js can manage a visitor's light, dark, or system preference without owning your colors. The
 framework applies the active mode before styles load, persists the preference, and exposes typed
 client and server APIs. Tailwind utilities, CSS variables, or ordinary selectors still define how
 the application looks.
@@ -31,13 +31,13 @@ export default defineConfig({
 `default` accepts `"light"`, `"dark"`, or `"system"`. Theme support is opt-in; omit the property or
 set it to `false` when the application manages color mode itself.
 
-FARMJS stores the preference in a same-site cookie so server rendering can read it. It mirrors
+Farm.js stores the preference in a same-site cookie so server rendering can read it. It mirrors
 changes to local storage for cross-tab updates. The cookie path follows the configured `basePath`.
 
 ## Tailwind dark variants
 
 When the built-in Tailwind integration processes a stylesheet containing `@import "tailwindcss"`,
-FARMJS connects the `dark:` variant to its `data-theme` selector automatically. The integration runs
+Farm.js connects the `dark:` variant to its `data-theme` selector automatically. The integration runs
 when the app installs `tailwindcss` and `@tailwindcss/vite` (`pnpm add -D tailwindcss
 @tailwindcss/vite`) and has no PostCSS config of its own:
 
@@ -52,7 +52,7 @@ export function Panel() {
 ```
 
 The active document is either `<html data-theme="light">` or `<html data-theme="dark">`. If the
-stylesheet already defines `@custom-variant dark`, FARMJS preserves that definition instead of
+stylesheet already defines `@custom-variant dark`, Farm.js preserves that definition instead of
 overriding it.
 
 ## Plain CSS and design tokens
@@ -76,7 +76,7 @@ body {
 }
 ```
 
-FARMJS also sets `color-scheme` for the resolved mode so native form controls and browser surfaces
+Farm.js also sets `color-scheme` for the resolved mode so native form controls and browser surfaces
 match the page.
 
 ## Read and change the theme
@@ -143,7 +143,7 @@ rather than shared static output.
 
 ## No-flash behavior
 
-FARMJS places a small bootstrap script and color-scheme style at the start of the document head.
+Farm.js places a small bootstrap script and color-scheme style at the start of the document head.
 They resolve the cookie and operating-system preference before application CSS loads. The runtime
 also follows operating-system changes while `theme === "system"` and preserves `data-theme` during
 SPA document navigation.

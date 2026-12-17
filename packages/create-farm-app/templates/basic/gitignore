@@ -1,7 +1,7 @@
 # Dependencies
 node_modules/
 
-# Farm and deployment output
+# Farm.js and deployment output
 .farm/
 .output/
 .vercel/

@@ -1,7 +1,7 @@
-# FARMJS React Compiler Starter
+# Farm.js React Compiler Starter
 
-A focused starter for FARMJS's React AOT compiler. It uses the same minimal dark shell
-as the other Create FARMJS App starters and includes one live comparison: an eligible local state
+A focused starter for Farm.js's React AOT compiler. It uses the same minimal dark shell
+as the other Create Farm.js App starters and includes one live comparison: an eligible local state
 update beside ordinary React reconciliation.
 
 > The compiler is opt-in. Unsupported component shapes stay on React, so the

@@ -1,13 +1,13 @@
 ---
 title: "Vue Renderer"
-description: "Use Vue Single-File Components, SSR, hydration, and typed FARMJS server calls through the @farm.js/vue adapter."
+description: "Use Vue Single-File Components, SSR, hydration, and typed Farm.js server calls through the @farm.js/vue adapter."
 section: "Core"
 ---
 
 # Vue Renderer
 
 `@farm.js/vue` connects Vue Single-File Component compilation, `createSSRApp` rendering, and browser
-hydration to the FARMJS renderer contract. React remains the default unless the application selects
+hydration to the Farm.js renderer contract. React remains the default unless the application selects
 Vue.
 
 ## Create an app
@@ -41,7 +41,7 @@ src/app/page.vue
 src/app/products/[id]/page.vue
 ```
 
-Use a normal script for FARMJS route exports and `<script setup>` for the Vue component. A layout
+Use a normal script for Farm.js route exports and `<script setup>` for the Vue component. A layout
 renders its children through the default slot:
 
 ```vue
@@ -50,7 +50,7 @@ import type { Metadata } from "@farm.js/core";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FARMJS with Vue",
+  title: "Farm.js with Vue",
 };
 </script>
 
@@ -63,7 +63,7 @@ defineOptions({ inheritAttrs: false });
 </template>
 ```
 
-`inheritAttrs: false` prevents FARMJS route props such as `path` from falling through to the root
+`inheritAttrs: false` prevents Farm.js route props such as `path` from falling through to the root
 DOM element. Declare the props with `defineProps` when the page needs them.
 
 ## Hydrate interactive routes
@@ -88,17 +88,17 @@ const count = ref(0);
 </template>
 ```
 
-FARMJS reads `hydrate` from the file before Vue compiles it, so write the literal `true` or `false`. Any declaration works,
-including a type annotation or an export list. A value FARMJS can't read without running the code,
+Farm.js reads `hydrate` from the file before Vue compiles it, so write the literal `true` or `false`. Any declaration works,
+including a type annotation or an export list. A value Farm.js can't read without running the code,
 such as an expression, an import, or a re-export, fails the build with an error that names the file.
 
-FARMJS server-renders the SFC with `createSSRApp` and Vue's native Node or WHATWG Web stream, then
+Farm.js server-renders the SFC with `createSSRApp` and Vue's native Node or WHATWG Web stream, then
 uses `createSSRApp` again to claim the existing browser markup. Output starts once the render waits
 on unfinished work, such as an `await` in `<script setup>`. A `redirect()`, `notFound()`, or error
 thrown before that sets the response status, in development and production. One thrown after it
 arrives once the response has started, so the status stays 200.
 
-## Call FARMJS server code
+## Call Farm.js server code
 
 API routes, endpoint schemas, server functions, middleware, cache, storage, and observability are
 renderer-neutral. Call them from the SFC with `apiClient`, created once in `src/lib/api.ts` as shown in [API Client](/docs/api-client#create-both-callers-once):
