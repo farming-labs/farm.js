@@ -1,13 +1,13 @@
 ---
 title: "Preact Renderer"
-description: "Use Preact components, hooks, SSR, streaming, hydration, and typed FARMJS server calls through the @farm.js/preact adapter."
+description: "Use Preact components, hooks, SSR, streaming, hydration, and typed Farm.js server calls through the @farm.js/preact adapter."
 section: "Core"
 ---
 
 # Preact Renderer
 
 `@farm.js/preact` connects Preact JSX compilation, server rendering and streaming, browser
-hydration, and Prefresh to the FARMJS renderer contract. React remains the default unless the
+hydration, and Prefresh to the Farm.js renderer contract. React remains the default unless the
 application selects Preact.
 
 ## Create an app
@@ -41,7 +41,7 @@ import type { ComponentChildren } from "preact";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FARMJS with Preact",
+  title: "Farm.js with Preact",
 };
 
 export default function RootLayout({ children }: { children?: ComponentChildren }) {
@@ -64,13 +64,13 @@ export function Counter() {
 }
 ```
 
-FARMJS renders route HTML with `preact-render-to-string`, uses its Node or Web streaming runtime
+Farm.js renders route HTML with `preact-render-to-string`, uses its Node or Web streaming runtime
 when the deployment supports streaming, and calls Preact's `hydrate()` to claim the existing DOM.
 See Preact's [API reference](https://preactjs.com/guide/v10/api-reference/) and
 [server-rendering guide](https://preactjs.com/guide/v10/server-side-rendering/) for runtime-specific
 behavior.
 
-## Call FARMJS server code
+## Call Farm.js server code
 
 API routes, endpoint schemas, server functions, middleware, cache, storage, and observability are
 renderer-neutral. Call them from Preact UI with `apiClient`, created once in `src/lib/api.ts` as shown in [API Client](/docs/api-client#create-both-callers-once):
@@ -100,7 +100,7 @@ directly; see [callable actions](/docs/renderers#native-client-bindings).
 ## React compatibility
 
 The renderer uses the official `@preact/preset-vite`, which aliases React and React DOM imports to
-`preact/compat`. This lets many existing FARMJS client components and hooks run without shipping a
+`preact/compat`. This lets many existing Farm.js client components and hooks run without shipping a
 second UI runtime. On the server, Farm.js's own modules, `@farm.js/preact`, and your app's modules use
 `preact/compat` too, so pages that call `notFound()` or `redirect()` or use hooks from
 `@farm.js/preact/bindings` build and render without React installed. A third-party package that
@@ -153,5 +153,5 @@ pnpm --filter farm-preact-renderer-example dev
 See the [Preact renderer example](https://github.com/farming-labs/farm.js/tree/main/examples/preact-renderer)
 and the [renderer support matrix](/docs/renderers).
 
-Preact applications can import FARMJS client hooks from `@farm.js/preact/bindings`. The adapter
+Preact applications can import Farm.js client hooks from `@farm.js/preact/bindings`. The adapter
 routes those React-shaped hooks through its existing `preact/compat` aliases.

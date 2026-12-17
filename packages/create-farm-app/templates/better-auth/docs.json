@@ -12,13 +12,13 @@
     "docsRoot": "src/app/docs"
   },
   "site": {
-    "name": "Farm App Docs"
+    "name": "Farm.js App Docs"
   },
   "metadata": {
     "description": "Documentation for your Farm.js app."
   },
   "nav": {
-    "title": "Farm App",
+    "title": "Farm.js App",
     "url": "/"
   },
   "search": {
@@ -28,7 +28,7 @@
   },
   "llmsTxt": {
     "enabled": true,
-    "siteTitle": "Farm App Docs",
+    "siteTitle": "Farm.js App Docs",
     "siteDescription": "Documentation for your Farm.js app."
   },
   "sitemap": true,

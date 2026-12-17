@@ -3,8 +3,8 @@
   import "./globals.css";
 
   export const metadata: Metadata = {
-    title: "FARMJS Svelte Better Auth Starter",
-    description: "Better Auth with FARMJS and Svelte",
+    title: "Farm.js Svelte Better Auth Starter",
+    description: "Better Auth with Farm.js and Svelte",
     icons: {
       icon: [{ url: "/favicon.svg", type: "image/svg+xml", sizes: "any" }],
     },

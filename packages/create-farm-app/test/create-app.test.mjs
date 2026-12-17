@@ -54,7 +54,7 @@ test("spaces the CLI banner and matches the website hero copy", async () => {
   }
 
   assert.equal(lines[8], "");
-  assert.match(lines[9], /Create FARMJS App.*the framework for the web and agents/);
+  assert.match(lines[9], /Create Farm\.js App.*the framework for the web and agents/);
   assert.doesNotMatch(lines.join("\n"), /React (?:meta-)?framework/i);
 });
 
@@ -75,7 +75,7 @@ test("prints the GitHub star link only to an interactive terminal", async () => 
 
   assert.match(
     lines.at(-1),
-    /Enjoying Farm\? Star it: https:\/\/github\.com\/farming-labs\/farm\.js$/,
+    /Enjoying Farm\.js\? Star it: https:\/\/github\.com\/farming-labs\/farm\.js$/,
   );
 });
 
@@ -314,7 +314,7 @@ test("generates a buildable starter application", async () => {
     assert.doesNotMatch(generatedHomePage, /from "@farm\.js\/core\/version"/);
     assert.match(generatedHomePage, /Edit <code>page\.tsx<\/code> to begin/);
     assert.match(generatedHomePage, /<code>page\.tsx<\/code>/);
-    assert.match(generatedHomePage, /FARMJS \/ Basic starter/);
+    assert.match(generatedHomePage, /Farm\.js \/ Basic starter/);
     assert.match(generatedHomePage, /className="command-list"/);
     assert.match(generatedHomePage, /className="resource-links"/);
     assert.doesNotMatch(generatedHomePage, /<header/);
@@ -478,7 +478,7 @@ test("generates the React Compiler starter with the shared dark starter UI", asy
 
     const page = await readFile(path.join(generatedDir, "src/app/page.tsx"), "utf8");
     assert.match(page, /className="landing-main"/);
-    assert.match(page, /FARMJS \/ React Compiler starter/);
+    assert.match(page, /Farm\.js \/ React Compiler starter/);
     assert.doesNotMatch(page, /Experimental/);
     assert.doesNotMatch(page, />Opt-in<\/span>/);
     assert.match(page, /The compiler handles the rest\./);
@@ -515,7 +515,7 @@ test("generates the React Compiler starter with the shared dark starter UI", asy
 
     assert.match(
       await readFile(path.join(generatedDir, "README.md"), "utf8"),
-      /^# FARMJS React Compiler Starter/m,
+      /^# Farm\.js React Compiler Starter/m,
     );
     await readFile(path.join(generatedDir, "scripts/verify-experiment.mjs"), "utf8");
     assert.match(await readFile(path.join(generatedDir, ".gitignore"), "utf8"), /^\.farm\/$/m);
@@ -575,7 +575,7 @@ test("generates a Solid starter while keeping React as the default renderer", as
     assert.match(page, /createSignal/);
     assert.match(page, /apiClient\.greeting\.post/);
     assert.match(apiRoute, /createEndpoint/);
-    assert.match(apiRoute, /FARMJS server/);
+    assert.match(apiRoute, /Farm\.js server/);
     assert.match(apiClient, /createApiClients<APIRouter>/);
     assert.match(apiClient, /export const \{ api, apiClient \}/);
     assert.match(apiClient, /routes: apiRoutes/);
@@ -630,7 +630,7 @@ test("generates a Preact starter with typed server interaction", async () => {
     assert.match(page, /apiClient\.greeting\.post/);
     assert.match(page, /Edit <code>page\.tsx<\/code>/);
     assert.match(apiRoute, /createEndpoint/);
-    assert.match(apiRoute, /FARMJS server/);
+    assert.match(apiRoute, /Farm\.js server/);
     assert.match(apiClient, /createApiClients<APIRouter>/);
     assert.match(apiClient, /export const \{ api, apiClient \}/);
     assert.match(apiClient, /routes: apiRoutes/);
@@ -834,7 +834,7 @@ test("generates renderer-native Better Auth starters", async () => {
       assert.doesNotMatch(auth, /runMigrations/);
       assert.match(migration, /await migrations\.runMigrations\(\)/);
       assert.match(migration, /await authDatabase\.end\(\)/);
-      assert.match(home, new RegExp(`FARMJS / ${renderer.label} \\+ Better Auth`));
+      assert.match(home, new RegExp(`Farm\\.js / ${renderer.label} \\+ Better Auth`));
       assert.match(home, /Get started/);
       assert.match(form, renderer.nativePattern);
       assert.doesNotMatch(form, /from "react/);
@@ -965,16 +965,16 @@ for (const template of [
     name: "auth",
     dependency: "@farm.js/auth",
     homePagePattern: /auth\.session\(\)/,
-    brandPattern: /FARMJS \/ Auth starter/,
+    brandPattern: /Farm\.js \/ Auth starter/,
     instructionPattern:
-      /FARMJS Auth uses local SQLite automatically and generates a random \.farm\/auth-secret/,
+      /Farm\.js Auth uses local SQLite automatically and generates a random \.farm\/auth-secret/,
     betterCall: "1.3.2",
   },
   {
     name: "better-auth",
     dependency: "@farm.js/better-auth",
     homePagePattern: /getServerSession\(\)/,
-    brandPattern: /FARMJS \/ Better Auth starter/,
+    brandPattern: /Farm\.js \/ Better Auth starter/,
     instructionPattern: /copy \.env\.example to \.env\.local/,
     betterCall: "1.3.7",
   },
@@ -1112,9 +1112,9 @@ for (const template of [
       assert.match(generatedConfig, /theme:\s*\{\s*default: "dark"/s);
       assertNoSecretValues(await readFile(path.join(generatedDir, ".env.example"), "utf8"));
       const generatedReadme = await readFile(path.join(generatedDir, "README.md"), "utf8");
-      assert.match(generatedReadme, /^# FARMJS /);
+      assert.match(generatedReadme, /^# Farm\.js /);
 
-      assert.match(output, /Create FARMJS App/);
+      assert.match(output, /Create Farm\.js App/);
       assert.match(output, template.instructionPattern);
       assert.match(output, /pnpm install/);
       assert.match(output, /pnpm dev/);
@@ -1260,14 +1260,14 @@ test("generates every official integration starter", async () => {
       );
       assert.equal(packageJson.dependencies["@farm.js/integrations"], undefined);
       assert.equal(packageJson.dependencies["class-variance-authority"], "^0.7.1");
-      assert.match(homePage, new RegExp(`FARMJS / ${escapeRegExp(template.label)} starter`));
+      assert.match(homePage, new RegExp(`Farm\\.js / ${escapeRegExp(template.label)} starter`));
       assert.match(homePage, new RegExp(`href: "/integrations/${template.route}"`));
       assert.match(homePage, new RegExp(`Start at <code>/integrations/${template.route}</code>`));
       assert.match(homePage, /label: "Get started"/);
       assert.match(homePage, /cp \.env\.example \.env\.local/);
       assert.match(styles, /\[data-theme="dark"\] \{/);
       assert.doesNotMatch(styles, /^\.dark \{/m);
-      assert.match(readme, new RegExp(`^# FARMJS ${escapeRegExp(template.label)} Starter`, "m"));
+      assert.match(readme, new RegExp(`^# Farm\\.js ${escapeRegExp(template.label)} Starter`, "m"));
       assert.match(readme, /https:\/\/farmjs\.dev\/docs\/integrations/);
       assert.doesNotMatch(readme, /https:\/\/farm\.js\.dev/);
       await readFile(

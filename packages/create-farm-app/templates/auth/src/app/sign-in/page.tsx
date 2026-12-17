@@ -3,8 +3,8 @@ import { AuthForm } from "../../components/auth-form";
 import { AuthShell } from "../../components/auth-shell";
 
 export const metadata: Metadata = {
-  title: "Sign in | FARMJS Auth Starter",
-  description: "Sign in with FARMJS Auth.",
+  title: "Sign in | Farm.js Auth Starter",
+  description: "Sign in with Farm.js Auth.",
 };
 
 export default function SignInPage() {

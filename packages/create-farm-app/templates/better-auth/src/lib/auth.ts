@@ -57,7 +57,7 @@ export function devServerOrigin(request?: Request): string[] {
 }
 
 export const auth = betterAuth({
-  appName: "FARMJS Better Auth Starter",
+  appName: "Farm.js Better Auth Starter",
   // Development without BETTER_AUTH_URL uses the port farm.config.ts pins.
   baseURL: authBaseUrl ?? "http://localhost:3000",
   database: authDatabase,
