@@ -35,10 +35,12 @@ const previous = git("show", base + ":" + file);
 const builds = [load(previous), load(readFileSync(path.join(root, file), "utf8")), load(previous)];
 const rows = [];
 const rounds = 20;
-for (const [pages, shared, iterations] of [
+for (const [pages, shared, iterations, islands] of [
   [4, 3, 200],
   [180, 60, 5],
   [750, 160, 1],
+  [90, 18, 10, true],
+  [750, 160, 1, true],
 ]) {
   for (const split of [false, true]) {
     const options = { root, entryName: "entry" };
@@ -61,11 +63,37 @@ for (const [pages, shared, iterations] of [
         isDynamicEntry: true,
         facadeModuleId: path.join(root, "src", "page-" + i + ".tsx"),
       });
+    if (islands) {
+      // Six dynamic entries, two renderer modules in a shared chunk, as in the islands build.
+      const entry = (name) => {
+        const facadeModuleId = path.join(root, "src", name + ".ts");
+        add(name + ".js", ["runtime.js"], { isDynamicEntry: true, facadeModuleId });
+        return facadeModuleId;
+      };
+      const renderer = ["react", "react-dom"].map((id) => path.join(root, id, "index.js"));
+      options.routerModules = [entry("router"), entry("routes")];
+      options.rootModules = [entry("root")];
+      options.rendererModules = [...renderer, entry("islands")];
+      options.actionModules = [entry("action")];
+      options.serverTreeModules = [entry("tree")];
+      for (const chunk of Object.values(bundle)) {
+        chunk.moduleIds = Array.from({ length: 10 }, (_, i) =>
+          path.join(root, "src", chunk.fileName, i + ".ts"),
+        );
+      }
+      add("react.js", [], { moduleIds: renderer });
+    }
     const run = builds.map((collect) => () => collect(bundle, options));
     const expected = run[0]();
-    assert.equal(Object.keys(expected.modules).length, pages);
+    assert.equal(Object.keys(expected.modules).length, pages + (islands ? 6 : 0));
     assert.equal(expected.modules["/src/page-0.tsx"].length, shared + 1);
     assert.equal(expected.styles?.["/src/page-0.tsx"].length, split ? shared + 1 : undefined);
+    if (islands) {
+      assert.deepEqual(
+        expected.renderer.map((i) => expected.files[i]),
+        ["react.js", "islands.js"],
+      );
+    }
     for (const fn of run) assert.equal(JSON.stringify(fn()), JSON.stringify(expected));
     const warmups = Math.max(iterations, 3);
     for (const fn of run) for (let i = 0; i < warmups; i++) fn();
@@ -85,7 +113,14 @@ for (const [pages, shared, iterations] of [
       };
     });
     rows.push({
-      name: pages + " pages, " + shared + " shared, " + (split ? "split" : "single") + " CSS",
+      name:
+        pages +
+        " pages, " +
+        shared +
+        " shared, " +
+        (split ? "split" : "single") +
+        " CSS" +
+        (islands ? ", islands" : ""),
       warmups,
       iterations,
       summary,

@@ -170,6 +170,56 @@ describe("client module preloads", () => {
     ]);
   });
 
+  it("searches shared chunks once for runtime modules and prefers dynamic facades", () => {
+    const router = path.join(root, "router.ts");
+    const render = path.join(root, "render.ts");
+    const layout = path.join(root, "layout.ts");
+    const sharedIds = vi.fn(() => [router, render, layout + "?v=1"]);
+    const manifest = collectFarmClientModulePreloads(
+      {
+        "entry.js": { ...chunk("entry.js", [], { entry: "farm-client" }), moduleIds: [router] },
+        "shared.js": {
+          ...chunk("shared.js"),
+          get moduleIds() {
+            return sharedIds();
+          },
+        },
+        "later.js": { ...chunk("later.js"), moduleIds: [layout] },
+        "render.js": chunk("render.js", [], { module: render + "?v=2" }),
+      },
+      {
+        root,
+        entryName: "farm-client",
+        rendererModules: [render],
+        routerModules: [router, path.join(root, "absent.ts")],
+        rootModules: [layout],
+      },
+    )!;
+    const files = (indexes: number[] = []) => indexes.map((i) => manifest.files[i]);
+    expect(files(manifest.renderer)).toEqual(["render.js"]);
+    expect(files(manifest.router)).toEqual(["shared.js"]);
+    expect(files(manifest.root)).toEqual(["shared.js"]);
+    expect(sharedIds).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips shared module lists when every runtime has a dynamic entry", () => {
+    const router = path.join(root, "router.ts");
+    const manifest = collectFarmClientModulePreloads(
+      {
+        "entry.js": chunk("entry.js", [], { entry: "farm-client" }),
+        "shared.js": {
+          ...chunk("shared.js"),
+          get moduleIds(): string[] {
+            throw new Error("Unexpected shared module scan");
+          },
+        },
+        "router.js": chunk("router.js", [], { module: router }),
+      },
+      { root, entryName: "farm-client", routerModules: [router] },
+    )!;
+    expect(manifest.router.map((i) => manifest.files[i])).toEqual(["router.js"]);
+  });
+
   it("lists the renderer modules' chunks and their static imports outside the entry's", () => {
     const reactDom = path.join(root, "node_modules/react-dom/client.js");
     const islands = path.join(root, "node_modules/@farm.js/core/dist/internal/islands-runtime.mjs");

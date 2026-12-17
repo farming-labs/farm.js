@@ -93,6 +93,31 @@ interface ClientBundleChunk {
   viteMetadata?: { importedCss?: Set<string> };
 }
 
+// A runtime module can have its own dynamic entry or land in a shared chunk. Prefer the
+// entry even if the shared chunk comes first. Only retain matches for the requested modules.
+function findRuntimeChunks(chunks: ClientBundleChunk[], groups: (string[] | undefined)[]) {
+  const pending = new Set(groups.flatMap((ids) => ids ?? []).map((id) => path.resolve(id)));
+  const found = new Map<string, ClientBundleChunk>();
+  const match = (id: string, chunk: ClientBundleChunk) => {
+    const key = path.resolve(id.split("?")[0]!);
+    if (pending.delete(key)) found.set(key, chunk);
+  };
+  if (!pending.size) return found;
+  for (const chunk of chunks) {
+    if (!chunk.isDynamicEntry || !chunk.facadeModuleId) continue;
+    match(chunk.facadeModuleId, chunk);
+    if (!pending.size) return found;
+  }
+  for (const chunk of chunks) {
+    if (chunk.isEntry) continue;
+    for (const id of chunk.moduleIds ?? []) {
+      match(id, chunk);
+      if (!pending.size) return found;
+    }
+  }
+  return found;
+}
+
 /**
  * Collect the manifest from a finished client bundle. Returns null when the bundle
  * has no such entry.
@@ -192,20 +217,20 @@ export function collectFarmClientModulePreloads(
     }
   }
 
+  const runtimeChunks = findRuntimeChunks(chunks, [
+    options.rendererModules,
+    options.rootModules,
+    options.actionModules,
+    options.serverTreeModules,
+    options.routerModules,
+  ]);
   // The chunks of these dynamically imported modules, and their static imports outside `entry` and
   // what `before` holds.
   const dynamicFiles = (moduleIds: string[] | undefined, before: string[] = []) => {
     const into: string[] = [];
     const loaded = new Set([...entryLoaded, ...before]);
     for (const moduleId of moduleIds ?? []) {
-      const is = (id: string) => path.resolve(id.split("?")[0]!) === path.resolve(moduleId);
-      const chunk =
-        chunks.find(
-          (candidate) =>
-            candidate.isDynamicEntry && candidate.facadeModuleId && is(candidate.facadeModuleId),
-        ) ??
-        // A module another dynamic import shares can land in a common chunk without a facade.
-        chunks.find((candidate) => !candidate.isEntry && candidate.moduleIds?.some(is));
+      const chunk = runtimeChunks.get(path.resolve(moduleId));
       if (!chunk || loaded.has(chunk.fileName)) continue;
       loaded.add(chunk.fileName);
       into.push(chunk.fileName);
