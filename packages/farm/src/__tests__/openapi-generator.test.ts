@@ -88,6 +88,27 @@ describe("OpenAPIGenerator", () => {
     ]);
   });
 
+  it("embeds the current development origin on each reference request", async () => {
+    const manager = new OpenAPIManager(
+      os.tmpdir(),
+      { title: "Dev API" },
+      {
+        mode: "development",
+        routes: () => [],
+      },
+    );
+    for (const origin of ["http://localhost:3000", "https://preview.example"]) {
+      const end = vi.fn();
+      await manager.getDocsRouteHandler(origin)({ method: "GET" }, { setHeader: vi.fn(), end });
+      const encoded = end.mock.calls[0][0].match(
+        /data-url="data:application\/json;base64,([^"]+)"/,
+      )[1];
+      const spec = JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
+      expect(spec.servers[0].url).toBe(`${origin}/api`);
+      expect(spec).toEqual(await manager.getSpec(origin));
+    }
+  });
+
   it("represents QUERY with a request body in a valid OpenAPI 3.0 document", async () => {
     const routeFile = realpathSync(
       path.resolve("src/__tests__/fixtures/openapi-request-bodies-route.mjs"),

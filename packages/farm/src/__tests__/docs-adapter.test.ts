@@ -337,6 +337,47 @@ describe("Farm docs runtime adapters", () => {
     ).not.toThrow();
   });
 
+  it("links the app's favicon from the pages the adapter draws, unless the docs config sets one", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "farm-docs-favicon-"));
+    tempDirs.push(root);
+    async function runtimeConfigFor(
+      docs: FarmDocsResolvedConfig,
+      options: { publicDir?: string } = {},
+    ) {
+      const createRuntimeHandler = vi.fn(() => async () => null);
+      await createFarmDocsAdapterHandler(docs, {
+        root,
+        clientEntry: "/@farm/client.js",
+        ...options,
+        loadModule: async (specifier) =>
+          specifier === docs.adapter?.server
+            ? { createFarmDocsRuntimeHandler: createRuntimeHandler }
+            : {},
+      });
+      return (createRuntimeHandler.mock.calls[0] as unknown as [Record<string, unknown>])[0];
+    }
+
+    // An app without one keeps the browser's default request.
+    expect(await runtimeConfigFor(createAdapterDocs())).not.toHaveProperty("favicon");
+
+    await mkdir(path.join(root, "public"), { recursive: true });
+    await writeFile(path.join(root, "public", "favicon.ico"), "ico");
+    await writeFile(path.join(root, "public", "favicon.svg"), "<svg/>");
+    expect(await runtimeConfigFor(createAdapterDocs())).toMatchObject({
+      favicon: "/favicon.svg",
+    });
+
+    await mkdir(path.join(root, "static"), { recursive: true });
+    await writeFile(path.join(root, "static", "favicon.png"), "png");
+    expect(await runtimeConfigFor(createAdapterDocs(), { publicDir: "static" })).toMatchObject({
+      favicon: "/favicon.png",
+    });
+
+    const configured = createAdapterDocs();
+    configured.config = { ...configured.config, favicon: "/brand.png" };
+    expect(await runtimeConfigFor(configured)).toMatchObject({ favicon: "/brand.png" });
+  });
+
   it("tells the adapter a production build's content is immutable", async () => {
     // The production server is generated source; its adapter handler call is
     // the one place a build's fixed content can be declared.
@@ -603,5 +644,14 @@ describe("Farm docs runtime adapters", () => {
         stylesheets: ["/farm-fonts.css", "/assets/globals.css"],
       },
     });
+
+    // Edge pages link the app's favicon too.
+    await mkdir(path.join(root, "public"), { recursive: true });
+    await writeFile(path.join(root, "public", "favicon.ico"), "ico");
+    const withFavicon = await compileFarmDocsAdapterEdgeManifest(docs, {
+      root,
+      clientEntry: "/farm-client.js",
+    });
+    expect(JSON.parse(withFavicon.routes["/docs"]!.body).config.favicon).toBe("/favicon.ico");
   });
 });

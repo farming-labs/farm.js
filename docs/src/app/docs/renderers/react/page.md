@@ -1,12 +1,12 @@
 ---
 title: "React Renderer"
-description: "Use FARMJS with the default React renderer, including client hooks, streaming SSR, and the opt-in AOT compiler."
+description: "Use Farm.js with the default React renderer, including client hooks, streaming SSR, and the opt-in AOT compiler."
 section: "Core"
 ---
 
 # React Renderer
 
-React is the default FARMJS renderer and has the broadest client-feature support. Existing projects
+React is the default Farm.js renderer and has the broadest client-feature support. Existing projects
 do not need a renderer option or an additional adapter package.
 
 ## Create an app
@@ -38,7 +38,7 @@ import type { LayoutProps, Metadata } from "@farm.js/core";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "My FARMJS app",
+  title: "My Farm.js app",
 };
 
 export default function RootLayout({ children }: LayoutProps) {
@@ -46,7 +46,7 @@ export default function RootLayout({ children }: LayoutProps) {
 }
 ```
 
-Add `"use client"` to an interactive component. FARMJS keeps ordinary server-rendered routes out of
+Add `"use client"` to an interactive component. Farm.js keeps ordinary server-rendered routes out of
 the browser bundle and hydrates the client boundaries imported by the route.
 
 ```tsx
@@ -3101,7 +3101,7 @@ primitive-prop, automatic and explicit keyed-list, component-island, compiler-on
 heavy-interaction experiments. The standalone starter intentionally keeps the first experience
 focused.
 
-## React-specific FARMJS APIs
+## React-specific Farm.js APIs
 
 Choose React when the application needs the complete built-in client layer:
 
@@ -3118,7 +3118,7 @@ deployment use the same contracts described in the renderer overview.
 ## Production rendering
 
 The React adapter uses `renderToPipeableStream` on Node deployment targets and
-`renderToReadableStream` on edge targets. FARMJS resolves the matching React DOM server entry while
+`renderToReadableStream` on edge targets. Farm.js resolves the matching React DOM server entry while
 building the target and validates that the promised primitive is present. Static generation, ISR,
 PPR, and ordinary dynamic rendering continue to follow route configuration rather than the
 component extension.

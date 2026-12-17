@@ -64,6 +64,38 @@ afterEach(() => {
 });
 
 describe("Link prefetch on a page that does not hydrate", () => {
+  it("honors focus that loaded the router, with the declared delay", () => {
+    const anchor = mountServerHtml(serverLink({ prefetch: "intent", prefetchDelay: 120 }));
+    anchor.focus();
+    uninstall = installFarmLinkPrefetch();
+
+    vi.advanceTimersByTime(119);
+    expect(router.prefetch).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(router.prefetch).toHaveBeenCalledExactlyOnceWith("/about");
+    expect(router.observeForPrefetch).not.toHaveBeenCalled();
+  });
+
+  it("cancels the initial intent when focus leaves during the delay", () => {
+    const anchor = mountServerHtml(serverLink({ prefetch: "intent" }));
+    anchor.focus();
+    uninstall = installFarmLinkPrefetch();
+    anchor.blur();
+    vi.runAllTimers();
+    expect(router.prefetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { prefetch: false },
+    { prefetch: "viewport" },
+    { href: "https://example.com/", prefetch: "intent" },
+  ] as const)("does not turn initial focus on %o into intent", (props) => {
+    mountServerHtml(serverLink(props)).focus();
+    uninstall = installFarmLinkPrefetch();
+    vi.runAllTimers();
+    expect(router.prefetch).not.toHaveBeenCalled();
+  });
+
   it("prefetches a default Link on hover after Link's 50ms delay", () => {
     const anchor = mountServerHtml(serverLink());
     uninstall = installFarmLinkPrefetch();

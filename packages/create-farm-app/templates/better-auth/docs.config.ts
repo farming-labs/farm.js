@@ -1,7 +1,7 @@
 import { defineDocs } from "@farming-labs/docs";
 
 // Site-wide docs configuration, powered by the @farming-labs/farmjs framework.
-// Farm auto-detects the installed adapter (because farm.config.ts sets
+// Farm.js auto-detects the installed adapter (because farm.config.ts sets
 // `docs: { enabled: true }`), loads this file, and serves Markdown from
 // src/app/docs.
 //
@@ -15,7 +15,7 @@ export default defineDocs({
     description: "Documentation for your Farm.js app.",
   },
   nav: {
-    title: "Farm App",
+    title: "Farm.js App",
     url: "/",
   },
   search: {
@@ -25,7 +25,7 @@ export default defineDocs({
   },
   llmsTxt: {
     enabled: true,
-    siteTitle: "Farm App Docs",
+    siteTitle: "Farm.js App Docs",
     siteDescription: "Documentation for your Farm.js app.",
   },
   sitemap: true,

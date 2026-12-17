@@ -40,6 +40,13 @@ describe("the islands-mode client entry", () => {
     },
   );
 
+  it("takes a held click's document without adding the stream reader to a server-only app", () => {
+    const entry = generate(true);
+    expect(entry).toContain("takeFarmEarlyNavigation(url, requestHeaders, signal)");
+    expect(entry).not.toContain("readFarmNavigationStream");
+    expect(generate(false)).not.toContain("takeFarmEarlyNavigation");
+  });
+
   it("imports the stylesheets server modules import, keeping each CSS module's class map", () => {
     const entry = generate(true, ["/app/src/app/page.css", "/app/src/card.module.css"]);
     expect(entry).toContain('import "/app/src/app/page.css";');

@@ -202,6 +202,7 @@ import { FARM_VIDEO_PLAYER_HTML } from "../video-player";
 import { compileFarmDocsManifest } from "../docs/compiler";
 import {
   discoverFarmDocsPages,
+  findFarmDocsPublicFavicon,
   getFarmDocsMarkdownPath,
   getFarmDocsRoots,
   listFarmDocsBuiltInPrerenderPages,
@@ -437,6 +438,12 @@ type UniversalRouteSlot = {
 type UniversalConfiguredHeaderRoute = {
   source: string;
   headers: Array<{ key: string; value: string }>;
+};
+type UniversalOpenAPIReference = ReturnType<
+  typeof import("../openapi/manager").renderOpenAPIReferenceParts
+> & {
+  route: string;
+  specRoute: string | null;
 };
 type UniversalMetadataImageRoute = {
   pattern: string;
@@ -2899,7 +2906,9 @@ async function buildClient(
       await fs.writeFile(
         clientBootPath,
         'import { startFarmIslandsBoot } from "@farm.js/core/internal/islands-boot";\n' +
-          "startFarmIslandsBoot();\n",
+          (clientEntry.router === undefined
+            ? "startFarmIslandsBoot(undefined, false);\n"
+            : "startFarmIslandsBoot();\n"),
       );
       clientInput[`${entryName}-boot`] = clientBootPath;
     }
@@ -3237,7 +3246,10 @@ async function buildClient(
  */
 export { toBakedMarkdownSourcePath };
 
-export function generateUniversalRouterStateRuntime(streamNavigations = false): string {
+export function generateUniversalRouterStateRuntime(
+  streamNavigations = false,
+  earlyNavigation = streamNavigations,
+): string {
   return `
 const FARM_PAGE_STATE_KEY = "__farmPageState";
 const FARM_HISTORY_INDEX_KEY = "__farmHistoryIndex";
@@ -3284,7 +3296,7 @@ async function fetchFarmNavigationDocument(url, headers, recover = true, signal)
   const deploymentId = window.__FARM_DEPLOYMENT_ID__;
   const requestHeaders = createFarmDeploymentRequestHeaders(deploymentId, headers);
   const response = await (${
-    streamNavigations ? "(recover && takeFarmEarlyNavigation(url, requestHeaders, signal)) || " : ""
+    earlyNavigation ? "(recover && takeFarmEarlyNavigation(url, requestHeaders, signal)) || " : ""
   }fetch(url, {
     headers: requestHeaders,
     signal,
@@ -3316,13 +3328,8 @@ async function fetchFarmNavigationDocument(url, headers, recover = true, signal)
   return response;
 }
 
-${
-  streamNavigations
-    ? `${FARM_NAVIGATION_STREAM_READER_SOURCE}
-
-${FARM_EARLY_NAVIGATION_SOURCE}`
-    : ""
-}
+${streamNavigations ? FARM_NAVIGATION_STREAM_READER_SOURCE : ""}
+${earlyNavigation ? FARM_EARLY_NAVIGATION_SOURCE : ""}
 
 function clearFarmPrefetchCacheOnDeploymentMismatch(router, error) {
   if (error?.name === "FarmDeploymentMismatchError") {
@@ -3817,7 +3824,7 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
       const optionalCatchAll = segment.match(/^\\[\\[\\.\\.\\.(.+)\\]\\]$/);
       const catchAll = segment.match(/^\\[\\.\\.\\.(.+)\\]$/);
       const dynamic = segment.match(/^\\[(.+)\\]$/);
-      const namedCatchAll = segment.match(/^:([^/]+)\\*$/);
+      const namedCatchAll = segment.match(/^:([^/]+)\\*([^:*]+)?$/);
       const namedDynamic = segment.match(/^:([^/]+)$/);
       const starCatchAll = segment.match(/^\\*([^?]+)(\\?)?$/);
       const wildcard = segment === "*";
@@ -3828,7 +3835,9 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
           : (optionalCatchAll || catchAll || namedCatchAll || starCatchAll)[1];
         const required = !!(catchAll || (starCatchAll && !starCatchAll[2]));
 
-        if (patternIndex === patternSegments.length - 1) {
+        const suffix = namedCatchAll?.[2];
+        const terminal = patternIndex === patternSegments.length - 1;
+        if (terminal && !suffix) {
           const remainingSegments = pathnameSegments.slice(pathIndex);
           const remaining = remainingSegments.join("/");
           if (!remaining && required) return null;
@@ -3840,8 +3849,12 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
         }
 
         const maxConsume = pathnameSegments.length - pathIndex;
-        const minConsume = required ? 1 : 0;
+        const minConsume = terminal ? maxConsume : required ? 1 : 0;
         for (let consume = maxConsume; consume >= minConsume; consume--) {
+          // A literal suffix belongs to the final consumed segment, never to the
+          // preceding path. Test it before backtracking into the rest of the rule.
+          const end = pathIndex + consume;
+          if (suffix && (!consume || !pathnameSegments[end - 1].endsWith(suffix))) continue;
           const trialParams = Object.assign({}, params);
           const trialCatchAll = Object.assign({}, catchAllParamSegments);
           // Downstream matching only needs path indexes. Defer constructing the
@@ -3850,12 +3863,16 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
           trialParams[name] = "";
           const matched = matchFrom(
             patternIndex + 1,
-            pathIndex + consume,
+            end,
             trialParams,
             trialCatchAll,
           );
           if (matched) {
-            const consumedSegments = pathnameSegments.slice(pathIndex, pathIndex + consume);
+            const consumedSegments = pathnameSegments.slice(pathIndex, end);
+            if (suffix) {
+              const stem = consumedSegments.pop().slice(0, -suffix.length);
+              if (stem) consumedSegments.push(stem);
+            }
             matched[name] = consumedSegments.join("/");
             matched[farmCatchAllParamSegments][name] = consumedSegments;
             return matched;
@@ -3895,17 +3912,28 @@ function matchRuntimePathSegments(patternSegments, pathnameSegments) {
 
 export function generateConfiguredRouteMatchersSource(hasI18nRuntime: boolean): string {
   // Redirect and rewrite tables are immutable build output, so their sources are
-  // split and prepared once, like preparedHeaderRoutes. Fixed-length sources use
-  // the page matcher's length test and string compares; wildcard and catch-all
-  // sources keep the complete matcher. Table order still decides the first match.
+  // split and prepared once, like preparedHeaderRoutes. Only literal sources
+  // use the exact index. Table order still decides the first match.
   // Depends on generateRuntimePathMatcherSource() and
   // generateRedirectInterpolationSource().
   return `
 function prepareConfiguredRouteSources(routes) {
-  return routes.map(function(route) {
+  // For small tables, comparing the prepared segments costs less than making
+  // a key on every request (benchmarks/configured-routes).
+  const exact = routes.length >= 32 ? new Map() : null;
+  const patterns = [];
+  for (const route of routes) {
     const segments = splitRuntimePath(route.source);
-    return { route, segments, prepared: prepareRuntimePageSegments(segments) };
-  });
+    if (exact && !/[\\[*:]/.test(route.source)) {
+      // Compare the source as written against decoded segments. An escaped slash
+      // inside a request segment must never become a segment boundary.
+      const key = JSON.stringify(segments);
+      if (!exact.has(key)) exact.set(key, { route, before: patterns.length });
+    } else {
+      patterns.push({ route, segments, prepared: prepareRuntimePageSegments(segments) });
+    }
+  }
+  return { exact, patterns };
 }
 
 const preparedRedirectRoutes = prepareConfiguredRouteSources(redirectRoutes);
@@ -3924,16 +3952,20 @@ function decodeConfiguredRoutePath(pathname) {
   return lastConfiguredRoutePathSegments;
 }
 
-function matchConfiguredRouteSources(preparedRoutes, pathname) {
-  if (preparedRoutes.length === 0) return null;
+function matchConfiguredRouteSources({ exact, patterns }, pathname) {
+  if (!exact && patterns.length === 0) return null;
   const pathnameSegments = decodeConfiguredRoutePath(pathname);
-  for (const entry of preparedRoutes) {
+  const literal = exact?.size ? exact.get(JSON.stringify(pathnameSegments)) : undefined;
+  // A literal wins only once all patterns declared before it have missed.
+  const limit = literal ? literal.before : patterns.length;
+  for (let i = 0; i < limit; i++) {
+    const entry = patterns[i];
     const params = entry.prepared
       ? matchPreparedRuntimePageSegments(entry.prepared, pathnameSegments)
       : matchRuntimePathSegments(entry.segments, pathnameSegments);
     if (params) return { route: entry.route, params };
   }
-  return null;
+  return literal ? { route: literal.route, params: {} } : null;
 }
 
 function matchRedirectRoute(pathname, locale, search) {
@@ -4074,18 +4106,36 @@ ${
   currentHistoryIndex: null,
   currentHistoryState: null,
 
+  observeForPrefetch: function(element) {
+    if (!("IntersectionObserver" in window)) return;
+
+    const href = element.getAttribute("href");
+    if (!href) return;
+    this.unobserveForPrefetch(element);
+    const observer = this.getPrefetchObserver("50px");
+    this.observedPrefetchLinks.set(element, href);
+    observer.observe(element);
+  },
+
+  unobserveForPrefetch: function(element) {
+    if (this.observedPrefetchLinks.delete(element)) {
+      this.prefetchObserver?.unobserve(element);
+    }
+    this.cancelViewportPrefetch(element);
+  },
+
   getPrefetchObserver: function(rootMargin) {
     if (this.prefetchObserver) return this.prefetchObserver;
     const router = this;
     this.prefetchObserver = new IntersectionObserver(function(entries) {
       for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
         const element = entry.target;
+        if (!entry.isIntersecting) {
+          router.cancelViewportPrefetch(element);
+          continue;
+        }
         const href = router.observedPrefetchLinks.get(element);
-        if (!href) continue;
-        router.prefetchObserver.unobserve(element);
-        router.observedPrefetchLinks.delete(element);
-        router.enqueueViewportPrefetch(element, href);
+        if (href) router.enqueueViewportPrefetch(element, href);
       }
     }, { rootMargin: rootMargin });
     return this.prefetchObserver;
@@ -4093,6 +4143,10 @@ ${
 
   enqueueViewportPrefetch: function(element, href) {
     let task = this.viewportPrefetchTasksByHref.get(href);
+    if (task?.started) {
+      this.unobserveForPrefetch(element);
+      return;
+    }
     if (!task) {
       task = { href: href, elements: new Set(), cancelled: false, started: false };
       this.viewportPrefetchTasksByHref.set(href, task);
@@ -4126,7 +4180,9 @@ ${
         continue;
       }
 
+      // Until dispatch a link can still scroll out of view and give up its place.
       task.started = true;
+      for (const element of task.elements) this.unobserveForPrefetch(element);
       this.activeViewportPrefetches += 1;
       let prefetchResult;
       try {
@@ -4140,11 +4196,6 @@ ${
         .finally(() => {
           if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
             this.viewportPrefetchTasksByHref.delete(task.href);
-          }
-          for (const element of task.elements) {
-            if (this.viewportPrefetchTasksByElement.get(element) === task) {
-              this.viewportPrefetchTasksByElement.delete(element);
-            }
           }
           this.activeViewportPrefetches -= 1;
           this.drainViewportPrefetchQueue();
@@ -5193,7 +5244,7 @@ installChunkErrorRecovery();
 ${clientCachePersistence.init}
 mountFarmDocsSearch();
 
-${generateUniversalRouterStateRuntime()}
+${generateUniversalRouterStateRuntime(false, islandValues && platform !== "mobile")}
 
 ${FARM_NAVIGATION_SCRIPT_SOURCE}
 
@@ -5407,23 +5458,6 @@ ${generateUniversalRouterStateProperties()}
       });
   },
 
-  observeForPrefetch: function(element) {
-    if (!("IntersectionObserver" in window)) return;
-
-    const href = element.getAttribute("href");
-    if (!href) return;
-    this.unobserveForPrefetch(element);
-    const observer = this.getPrefetchObserver("50px");
-    this.observedPrefetchLinks.set(element, href);
-    observer.observe(element);
-  },
-
-  unobserveForPrefetch: function(element) {
-    if (this.observedPrefetchLinks.delete(element)) {
-      this.prefetchObserver?.unobserve(element);
-    }
-    this.cancelViewportPrefetch(element);
-  }
 };
 
 const farmClientRuntime = ${
@@ -7334,23 +7368,6 @@ ${
       });
   },
   
-  observeForPrefetch: function(element) {
-    if (!("IntersectionObserver" in window)) return;
-
-    const href = element.getAttribute("href");
-    if (!href) return;
-    this.unobserveForPrefetch(element);
-    const observer = this.getPrefetchObserver("50px");
-    this.observedPrefetchLinks.set(element, href);
-    observer.observe(element);
-  },
-
-  unobserveForPrefetch: function(element) {
-    if (this.observedPrefetchLinks.delete(element)) {
-      this.prefetchObserver?.unobserve(element);
-    }
-    this.cancelViewportPrefetch(element);
-  }
 };
 
 /*farm-router-end*/
@@ -7581,14 +7598,9 @@ async function buildSSRInMemory(
     : {};
 
   const appDirs = getFarmAppDirectories(config);
-  let openAPIReference: {
-    route: string;
-    html: string;
-    spec: unknown;
-    specRoute: string | null;
-  } | null = null;
+  let openAPIReference: UniversalOpenAPIReference | null = null;
   if (config.openapi.enabled && config.openapi.route) {
-    const { OpenAPIManager, renderOpenAPIReferenceHTML } = await import("../openapi/manager");
+    const { OpenAPIManager, renderOpenAPIReferenceParts } = await import("../openapi/manager");
     const openAPIManager = new OpenAPIManager(appDirs, config.openapi, {
       mode: "production",
       apiBaseURL: config.api.baseURL,
@@ -7601,9 +7613,8 @@ async function buildSSRInMemory(
     }
     openAPIReference = {
       route: config.openapi.route,
-      html: renderOpenAPIReferenceHTML(spec, config.openapi),
-      spec,
       specRoute: config.openapi.specRoute || null,
+      ...renderOpenAPIReferenceParts(spec, config.openapi),
     };
   }
   // Each file's literal `config`: on a target that runs `runtime: "edge"` middleware in front of
@@ -7701,6 +7712,7 @@ async function buildSSRInMemory(
             ? await compileFarmDocsAdapterEdgeManifest(config.docs!, {
                 root,
                 srcDir: config.srcDir,
+                publicDir: config.publicDir,
                 clientEntry: FARM_CLIENT_JS_SRC_PLACEHOLDER,
                 fontStylesheetHref: "/farm-fonts.css",
                 globalStylesheetHref: FARM_CLIENT_CSS_HREF_PLACEHOLDER,
@@ -8132,8 +8144,14 @@ export function getFarmAppOwnedDocsEnginePaths(
 export function generateFarmDocsAdapterHandlerArguments(
   docs: Pick<FarmDocsResolvedConfig, "roots"> | undefined,
   docsConfigModulePath: string | undefined,
+  favicon?: string,
 ): { factory: string; config: string } {
-  const runtimeConfig = (root: string) => `{
+  const runtimeConfig = (root: string) => `{${
+    favicon
+      ? `
+  favicon: ${JSON.stringify(favicon)},`
+      : ""
+  }
   ${
     docsConfigModulePath
       ? `...getFarmDocsConfigModuleRuntimeConfig(farmDocsConfigModule.default || farmDocsConfigModule, ${root}.entry, ${root}.configOverrides),`
@@ -8616,7 +8634,7 @@ function generateVirtualEntryCode(
   redirectRoutes: ProgrammaticRedirectRoute[],
   configuredRewriteRoutes: RewriteConfig[],
   configuredHeaderRoutes: UniversalConfiguredHeaderRoute[],
-  openAPIReference: { route: string; html: string; spec: unknown; specRoute: string | null } | null,
+  openAPIReference: UniversalOpenAPIReference | null,
   notFoundPath: string | null,
   instrumentationPath: string | null,
   config: ResolvedFarmConfig,
@@ -8732,7 +8750,14 @@ function generateVirtualEntryCode(
     !config.docs.configPath.endsWith(".json")
       ? config.docs.configPath
       : undefined;
-  const adapterHandler = generateFarmDocsAdapterHandlerArguments(config.docs, docsConfigModulePath);
+  const adapterHandler = generateFarmDocsAdapterHandlerArguments(
+    config.docs,
+    docsConfigModulePath,
+    // Found at build time: a deployed server may not have the app's public directory.
+    adapterOwnsDocsRuntime
+      ? findFarmDocsPublicFavicon(config.root || process.cwd(), { publicDir: config.publicDir })
+      : undefined,
+  );
   const hasIsolatedClientGraphRuntime =
     isReactRenderer(config.renderer) && isolatedClientBoundaryModules.size > 0;
   // A renderer that declares `islands` marks client trees with its own hooks, as in development.
@@ -10408,6 +10433,16 @@ const farmDeploymentCookiePath = ${JSON.stringify(config.basePath || "/")};
 // runtime request.
 const farmRuntimeErrorSlot = Symbol("farm.runtime.error.slot");
 const farmOpenAPIReference = ${JSON.stringify(openAPIReference)};
+
+function getFarmOpenAPISpecBytes() {
+  return farmOpenAPIReference.bytes ??= decodeFarmBase64(farmOpenAPIReference.encodedSpec);
+}
+
+function getFarmOpenAPIReferenceHTML() {
+  const ref = farmOpenAPIReference;
+  return ref.html ??= ref.prefix + ref.encodedSpec + ref.suffix;
+}
+
 ${
   config.agent?.apiCatalog
     ? `const farmApiCatalogInput = ${JSON.stringify(resolveFarmApiCatalogInput(config))};\n`
@@ -10457,11 +10492,23 @@ function isFarmLocalAPIPathname(pathname) {
 const pageRoutes = [${pageRegistrations.join(",")}
 ];
 const exactPageRoutes = new Map();
-const patternPageRoutes = [];
+const pageRoutesByFirstSegment = new Map();
+const fallbackPageRoutes = [];
+let patternPageRouteCount = 0;
 for (const route of pageRoutes) {
   if (/[\\[\\]*:]/.test(route.pattern)) {
     const segments = splitRuntimePath(route.pattern);
-    patternPageRoutes.push({ route, segments, prepared: prepareRuntimePageSegments(segments) });
+    const prepared = prepareRuntimePageSegments(segments);
+    const entry = { route, segments: prepared ? null : segments, prepared, order: patternPageRouteCount++ };
+    // Only the prepared matcher proves a literal. It compares the pattern as written.
+    const first = prepared?.[0];
+    if (first?.param === null) {
+      const bucket = pageRoutesByFirstSegment.get(first.literal);
+      if (bucket) bucket.push(entry);
+      else pageRoutesByFirstSegment.set(first.literal, [entry]);
+    } else {
+      fallbackPageRoutes.push(entry);
+    }
   } else {
     const exactPath = normalizeRuntimePath(route.pattern);
     if (!exactPageRoutes.has(exactPath)) exactPageRoutes.set(exactPath, route);
@@ -11605,16 +11652,7 @@ const farmClientModulePreloadTags = [];
 const farmClientEntryPreloadTags = farmClientModulePreloads
   ? farmClientModulePreloads.entry.map(renderFarmClientModulePreload).join("")
   : "";
-// The islands entry loads its renderer lazily (RFC 0010). Its own static imports stay in the
-// entry list even when a document needs no renderer.
-const farmClientRendererPreloadTags = farmClientModulePreloads
-  ? (farmClientModulePreloads.renderer || []).map(renderFarmClientModulePreload).join("")
-  : "";
-// Islands mode's entry imports the code that renders a page or layout root when one hydrates (RFC
-// 0013), so a document that has one lists that code.
-const farmClientRootPreloadTags = farmClientModulePreloads
-  ? (farmClientModulePreloads.root || []).map(renderFarmClientModulePreload).join("")
-  : "";
+
 // The client modules a document's markup loads: its islands' boundaries and the
 // client references of its server tree. An island with a deferred strategy loads its
 // module on its own trigger, so it is not preloaded.
@@ -11686,17 +11724,22 @@ function collectFarmClientServerTreeModules(markup, listed) {
   return trees.filter((index) => !listed.has(index) && listed.add(index));
 }
 
-const farmStaticPreloadBaseCache = [
-  farmClientEntryPreloadTags + farmClientRendererPreloadTags,
-  farmClientEntryPreloadTags,
-  farmClientEntryPreloadTags + farmClientRendererPreloadTags + farmClientRootPreloadTags,
-  farmClientEntryPreloadTags,
-];
+// The manifest already excludes the entry's static imports from each group. Cache the
+// remaining indexes with their tags so page and island imports can skip exactly those files.
+function farmPreloadBase(indexes) {
+  return { indexes, tags: farmClientEntryPreloadTags + indexes.map(renderFarmClientModulePreload).join("") };
+}
+const farmEntryBase = farmPreloadBase([]);
+const farmRendererBase = farmPreloadBase(farmClientModulePreloads?.renderer || []);
+// A hydrating root loads the renderer too (RFCs 0010 and 0013). Their chunks can overlap.
+const farmRootBase = farmClientModulePreloads?.root
+  ? farmPreloadBase([...new Set(farmRendererBase.indexes.concat(farmClientModulePreloads.root))])
+  : farmRendererBase;
 
 // The entry can start for a client plugin alone. Save the renderer URLs for the first
 // navigation that needs them, without fetching or running either module on a plain page.
-const farmDeferredRendererAttribute = farmClientRendererPreloadTags && !(farmSecurityConfig.csp && farmSecurityConfig.csp.nonce)
-  ? renderFarmPreloadAttribute("data-farm-renderer", farmClientModulePreloads.renderer)
+const farmDeferredRendererAttribute = farmRendererBase.indexes.length && !(farmSecurityConfig.csp && farmSecurityConfig.csp.nonce)
+  ? renderFarmPreloadAttribute("data-farm-renderer", farmRendererBase.indexes)
   : "";
 
 function hasFarmClientPageModules(pageModule) {
@@ -11723,22 +11766,21 @@ function renderFarmClientModulePreloads(markup, pageModule, navigation, hydrates
     (typeof markup === "string" &&
       ((farmClientModulePreloads.actions && FARM_ACTION_REFERENCE_PATTERN.test(markup)) ||
        (farmClientModulePreloads.serverTrees && FARM_SERVER_TREE_PATTERN.test(markup))));
-  const baseTags = farmStaticPreloadBaseCache[(hydratesRoot ? 2 : 0) + (navigation ? 1 : 0)];
-  if (!hasPageModules && !hasMarkupRefs) return baseTags;
-  // An eager island can import React from the same chunk as the renderer. A navigation
-  // omits the base renderer links, so its island still needs that import.
-  const listed = new Set(navigation ? undefined : farmClientModulePreloads.renderer);
+  // A navigation omits both groups, so the page still needs any imports it shares with them.
+  const base = navigation ? farmEntryBase : hydratesRoot ? farmRootBase : farmRendererBase;
+  if (!hasPageModules && !hasMarkupRefs) return base.tags;
+  const listed = new Set(base.indexes);
   const extraIndexes = collectFarmClientDocumentModules(hasModuleRefs ? markup : null, pageModule, listed);
   const actionIndexes = collectFarmClientActionModules(markup, listed);
   const treeIndexes = collectFarmClientServerTreeModules(markup, listed);
   if (extraIndexes.length === 0 && actionIndexes.length === 0 && treeIndexes.length === 0) {
-    return baseTags;
+    return base.tags;
   }
   let extra = "";
   for (let i = 0; i < extraIndexes.length; i++) extra += renderFarmClientModulePreload(extraIndexes[i]);
   for (let i = 0; i < actionIndexes.length; i++) extra += renderFarmClientModulePreload(actionIndexes[i]);
   for (let i = 0; i < treeIndexes.length; i++) extra += renderFarmClientModulePreload(treeIndexes[i]);
-  return baseTags + extra;
+  return base.tags + extra;
 }
 
 function renderFarmPreloadAttribute(name, indexes) {
@@ -11995,7 +12037,7 @@ function createMetadataImageReference(match, locale) {
   };
 }
 
-function decodeMetadataImage(data) {
+function decodeFarmBase64(data) {
   const binary = atob(data);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index++) {
@@ -12004,11 +12046,8 @@ function decodeMetadataImage(data) {
   return bytes;
 }
 
-async function handleMetadataImageRequest(request, routePathname) {
+async function handleMetadataImageRequest(request, match) {
   const url = new URL(request.url);
-  const match = matchMetadataImageRequest(routePathname || url.pathname);
-  if (!match) return null;
-
   const method = request.method.toUpperCase();
   if (method !== "GET" && method !== "HEAD") {
     return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -12032,7 +12071,7 @@ async function handleMetadataImageRequest(request, routePathname) {
       return new Response(null, { status: 304, headers });
     }
 
-    if (!image.bytes) image.bytes = decodeMetadataImage(image.data);
+    if (!image.bytes) image.bytes = decodeFarmBase64(image.data);
     return new Response(method === "HEAD" ? null : image.bytes, { status: 200, headers });
   }
 
@@ -12335,11 +12374,8 @@ function createFarmLlmsTxtContext(request, full) {
 }
 ${
   hasApplicationMetadataRoutes
-    ? `async function handleApplicationMetadataRouteRequest(request, routePathname) {
+    ? `async function handleApplicationMetadataRouteRequest(request, match) {
   const url = new URL(request.url);
-  const match = matchApplicationMetadataRouteRequest(routePathname || url.pathname);
-  if (!match) return null;
-
   const method = request.method.toUpperCase();
   if (method !== "GET" && method !== "HEAD") {
     return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -12437,16 +12473,23 @@ function matchPageRoute(pathname) {
   if (exactRoute) return { route: exactRoute, params: {} };
 
   const escaped = pathname.includes("%");
-  if (!escaped && patternPageRoutes.length === 0) return null;
+  if (!escaped && patternPageRouteCount === 0) return null;
   // The page manifest is immutable. Reuse its pattern parts and decode this
   // request once, while each match retains its own params and backtracking state.
   const pathnameSegments = splitRuntimePath(pathname).map(decodeRouteSegment);
   if (escaped) {
     const decodedRoute = matchDecodedExactPageRoute(pathnameSegments);
     if (decodedRoute) return { route: decodedRoute, params: {} };
-    if (patternPageRoutes.length === 0) return null;
+    if (patternPageRouteCount === 0) return null;
   }
-  for (const { route, segments, prepared } of patternPageRoutes) {
+  // Merge the two ordered lists in place of allocating a candidate list per request.
+  const indexed = pageRoutesByFirstSegment.get(pathnameSegments[0]);
+  const count = indexed ? indexed.length : 0;
+  let i = 0, j = 0;
+  while (i < count || j < fallbackPageRoutes.length) {
+    const { route, segments, prepared } = i < count &&
+      (j === fallbackPageRoutes.length || indexed[i].order < fallbackPageRoutes[j].order)
+      ? indexed[i++] : fallbackPageRoutes[j++];
     const params = prepared
       ? matchPreparedRuntimePageSegments(prepared, pathnameSegments)
       : matchRuntimePathSegments(segments, pathnameSegments);
@@ -13538,7 +13581,7 @@ ${
   ) {
     const method = request.method.toUpperCase();
     const specResponse = method === "GET" || method === "HEAD"
-      ? farmOwnedResponse(method === "HEAD" ? null : JSON.stringify(farmOpenAPIReference.spec), {
+      ? farmOwnedResponse(method === "HEAD" ? null : getFarmOpenAPISpecBytes(), {
           status: 200,
           headers: {
             "Content-Type": "application/json; charset=utf-8",
@@ -13562,7 +13605,7 @@ ${
   ) {
     const method = request.method.toUpperCase();
     const response = method === "GET" || method === "HEAD"
-      ? farmOwnedResponse(method === "HEAD" ? null : stampFarmCspNonce(farmOpenAPIReference.html), {
+      ? farmOwnedResponse(method === "HEAD" ? null : stampFarmCspNonce(getFarmOpenAPIReferenceHTML()), {
           status: 200,
           headers: {
             "Content-Type": "text/html; charset=utf-8",
@@ -13583,12 +13626,13 @@ ${
   ${
     metadataImageRoutes.length > 0
       ? `
-  const metadataImageResponse = await handleMetadataImageRequest(
-    cloneFarmRequestWithContext(request),
-    routePathname
-  );
-  if (metadataImageResponse) {
-    return applyProductionMiddlewareHeaders(metadataImageResponse, middlewareHeaders);
+  const metadataImageMatch = matchMetadataImageRequest(routePathname);
+  if (metadataImageMatch) {
+    const response = await handleMetadataImageRequest(
+      cloneFarmRequestWithContext(request),
+      metadataImageMatch
+    );
+    return applyProductionMiddlewareHeaders(response, middlewareHeaders);
   }
   `
       : ""
@@ -13597,12 +13641,13 @@ ${
   ${
     applicationMetadataRoutes.length > 0
       ? `
-  const applicationMetadataResponse = await handleApplicationMetadataRouteRequest(
-    cloneFarmRequestWithContext(request),
-    routePathname
-  );
-  if (applicationMetadataResponse) {
-    return applyProductionMiddlewareHeaders(applicationMetadataResponse, middlewareHeaders);
+  const applicationMetadataMatch = matchApplicationMetadataRouteRequest(routePathname);
+  if (applicationMetadataMatch) {
+    const response = await handleApplicationMetadataRouteRequest(
+      cloneFarmRequestWithContext(request),
+      applicationMetadataMatch
+    );
+    return applyProductionMiddlewareHeaders(response, middlewareHeaders);
   }
   `
       : ""

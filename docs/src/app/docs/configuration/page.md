@@ -141,7 +141,7 @@ pages reload, and API routes and middleware load again with the new imports.
 
 React remains the default renderer, so existing applications and configurations do not need to
 change. Select another renderer when you want to author the UI with that library while keeping
-FARMJS routing and server features. See [Renderers](/docs/renderers) for the feature matrix and
+Farm.js routing and server features. See [Renderers](/docs/renderers) for the feature matrix and
 dedicated [React](/docs/renderers/react), [Preact](/docs/renderers/preact),
 [Solid](/docs/renderers/solid), [Vue](/docs/renderers/vue), and
 [Svelte](/docs/renderers/svelte) guides.
@@ -151,7 +151,7 @@ needs no React. See [Backend-Only Apps](/docs/backend).
 
 ### Preact
 
-Install Preact and its FARMJS renderer adapter:
+Install Preact and its Farm.js renderer adapter:
 
 ```bash
 pnpm add @farm.js/preact preact
@@ -212,7 +212,7 @@ pnpm create @farm.js/app my-svelte-app --template basic --renderer svelte
 
 ### Vue
 
-Install Vue and its FARMJS renderer adapter:
+Install Vue and its Farm.js renderer adapter:
 
 ```bash
 pnpm add @farm.js/vue vue
@@ -235,7 +235,7 @@ src/app/page.vue
 src/app/products/[id]/page.vue
 ```
 
-FARMJS compiles the SFCs with Vue's Vite plugin, renders them with `createSSRApp` and
+Farm.js compiles the SFCs with Vue's Vite plugin, renders them with `createSSRApp` and
 `renderToString`, and hydrates interactive routes in the browser. Layout children are exposed through
 Vue's default `<slot />`. See the [Vue server-rendering guide](https://vuejs.org/guide/scaling-up/ssr)
 for Vue-specific SSR constraints.
@@ -266,7 +266,7 @@ export default defineConfig({
 });
 ```
 
-The renderer controls component compilation, server rendering, and browser hydration. FARMJS continues
+The renderer controls component compilation, server rendering, and browser hydration. Farm.js continues
 to own routing, layouts, API routes, middleware, data access, observability, and deployment, so those
 server features use the same APIs with every renderer. UI code uses the selected library's native
 primitives—for example, Solid signals instead of React hooks.
@@ -493,6 +493,9 @@ execution order has an open issue with top-level `await` inside a static import 
 A production document lists the chunks its page needs before it hydrates as
 `<link rel="modulepreload">`: the static imports of the client entry (Farm.js's runtime and the
 hydrating layouts), of the page's hydrating module, and of the islands that hydrate at load.
+When the renderer, a hydrating root and the page share a chunk, Farm.js emits one preload link
+for it. On client navigation, the page keeps its own imports even when it shares them with the
+renderer or root.
 Dynamically imported modules, other routes' chunks, and islands with a deferred strategy
 (`interaction`, `visible`, or `idle`) are not preloaded; they load when they are needed. Each
 chunk in that static closure is one request, which matters most over HTTP/1.1.
@@ -1580,10 +1583,18 @@ and a rewrite renders the destination's payload. A static page that any of them 
 rendered on each request instead of prerendered, because a prerendered file never reaches the
 server that applies them.
 
+Put a rule with a literal suffix before the general catch-all. The suffix matches the end of
+the last captured segment and stays out of the parameter value. For example, the first rule
+below redirects `/old/guide/start.mdx` to `/new/guide/start.md`. An extensionless request for
+`/old/guide/start` falls through to the second rule.
+
 ```ts
 export default defineConfig({
   async redirects() {
-    return [{ source: "/old/:path*", destination: "/new/:path*", permanent: true }];
+    return [
+      { source: "/old/:path*.mdx", destination: "/new/:path*.md", permanent: true },
+      { source: "/old/:path*", destination: "/new/:path*", permanent: true },
+    ];
   },
 });
 ```

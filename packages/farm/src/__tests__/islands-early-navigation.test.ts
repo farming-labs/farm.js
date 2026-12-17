@@ -16,7 +16,10 @@ const html = (body: string) =>
  * Islands mode's production navigation request (fetchFarmNavigationDocument) beside a request the
  * boot script sent for a held link click (islands-boot.ts).
  */
-function setup(early: { url?: string; headers?: Record<string, string>; at?: number } = {}) {
+function setup(
+  early: { url?: string; headers?: Record<string, string>; at?: number } = {},
+  streamNavigations = true,
+) {
   const controller = new AbortController();
   const abort = vi.spyOn(controller, "abort");
   const response = Promise.resolve(html("<main>early</main>"));
@@ -42,7 +45,7 @@ function setup(early: { url?: string; headers?: Record<string, string>; at?: num
     "createFarmDeploymentRequestHeaders",
     "isFarmDeploymentMismatchResponse",
     "createFarmDeploymentMismatchError",
-    `${generateUniversalRouterStateRuntime(true)}
+    `${generateUniversalRouterStateRuntime(streamNavigations, true)}
     return fetchFarmNavigationDocument;`,
   )(
     window,
@@ -143,7 +146,17 @@ describe("a navigation request and the boot's request for a held click", () => {
     expect(abort).toHaveBeenCalledTimes(1);
   });
 
-  it("is left out of a router that does not stream navigations", () => {
+  it("takes the whole document requested for the first tap in a server-only app", async () => {
+    const { fetch, fetchFarmNavigationDocument } = setup(
+      { headers: { accept: "text/html", "x-farm-deployment-id": "d1" } },
+      false,
+    );
+    const response = await fetchFarmNavigationDocument("/docs/b", { Accept: "text/html" });
+    expect(await response.text()).toBe("<main>early</main>");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("is left out of a router without an islands boot script", () => {
     expect(generateUniversalRouterStateRuntime(false)).not.toContain("__FARM_EARLY_NAVIGATION__");
     expect(generateUniversalRouterStateRuntime(true)).toContain("takeFarmEarlyNavigation(");
   });

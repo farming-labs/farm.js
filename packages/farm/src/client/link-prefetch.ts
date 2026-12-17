@@ -80,8 +80,7 @@ export function installFarmLinkPrefetch(): () => void {
     return related instanceof Node && anchor.contains(related) ? null : anchor;
   };
 
-  const schedule = (event: Event) => {
-    const anchor = intentLink(event);
+  const scheduleIntent = (anchor: HTMLAnchorElement | null) => {
     if (!anchor || timers.has(anchor)) return;
     const mode = readMode(anchor);
     if (mode !== null && mode !== "intent") return;
@@ -94,6 +93,8 @@ export function installFarmLinkPrefetch(): () => void {
     }, delay);
     timers.set(anchor, timer);
   };
+
+  const schedule = (event: Event) => scheduleIntent(intentLink(event));
 
   const cancel = (event: Event) => {
     const anchor = intentLink(event);
@@ -153,6 +154,10 @@ export function installFarmLinkPrefetch(): () => void {
   for (const type of LEAVE_EVENTS) document.addEventListener(type, cancel, true);
   mutations.observe(document.documentElement, { childList: true, subtree: true });
   track(document.documentElement);
+  // The hover or focus that loaded the router happened before these listeners existed.
+  for (const anchor of document.querySelectorAll(`${LINK}:hover, ${LINK}:focus`)) {
+    if (isRouted(anchor)) scheduleIntent(anchor);
+  }
 
   return () => {
     mutations.disconnect();

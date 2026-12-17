@@ -90,6 +90,54 @@ describe("client module preloads", () => {
     expect(files(manifest.styles!["/src/counter.tsx"]!)).toEqual(["assets/icons-h1.css"]);
   });
 
+  it("collects JS before imports and CSS after them in one visit per chunk", () => {
+    const imports = vi.fn(() => ["page.js", "shared.js", "external.js"]);
+    const manifest = collectFarmClientModulePreloads(
+      {
+        "entry.js": chunk("entry.js", ["base.js"], { entry: "farm-client" }),
+        "base.js": {
+          ...chunk("base.js"),
+          viteMetadata: { importedCss: new Set(["base.css"]) },
+        },
+        "page.js": {
+          ...chunk("page.js", ["left.js", "right.js", "base.js"], {
+            module: path.join(root, "page.tsx"),
+          }),
+          viteMetadata: { importedCss: new Set(["page.css"]) },
+        },
+        "left.js": {
+          ...chunk("left.js"),
+          get imports() {
+            return imports();
+          },
+          viteMetadata: { importedCss: new Set(["left.css"]) },
+        },
+        "right.js": {
+          ...chunk("right.js", ["shared.js"]),
+          viteMetadata: { importedCss: new Set(["common.css", "right.css"]) },
+        },
+        "shared.js": {
+          ...chunk("shared.js"),
+          viteMetadata: { importedCss: new Set(["common.css"]) },
+        },
+      },
+      { root, entryName: "farm-client" },
+    )!;
+    expect(manifest.modules["/page.tsx"]!.map((i) => manifest.files[i])).toEqual([
+      "page.js",
+      "left.js",
+      "shared.js",
+      "right.js",
+    ]);
+    expect(manifest.styles!["/page.tsx"]!.map((i) => manifest.files[i])).toEqual([
+      "common.css",
+      "left.css",
+      "right.css",
+      "page.css",
+    ]);
+    expect(imports).toHaveBeenCalledTimes(1);
+  });
+
   it("records no stylesheets when the build keeps CSS in one file", () => {
     const manifest = collectFarmClientModulePreloads(bundle, { root, entryName: "farm-client" })!;
     expect(manifest.styles).toBeUndefined();
@@ -120,6 +168,56 @@ describe("client module preloads", () => {
       "chunks/nav.js",
       "chunks/routes.js",
     ]);
+  });
+
+  it("searches shared chunks once for runtime modules and prefers dynamic facades", () => {
+    const router = path.join(root, "router.ts");
+    const render = path.join(root, "render.ts");
+    const layout = path.join(root, "layout.ts");
+    const sharedIds = vi.fn(() => [router, render, layout + "?v=1"]);
+    const manifest = collectFarmClientModulePreloads(
+      {
+        "entry.js": { ...chunk("entry.js", [], { entry: "farm-client" }), moduleIds: [router] },
+        "shared.js": {
+          ...chunk("shared.js"),
+          get moduleIds() {
+            return sharedIds();
+          },
+        },
+        "later.js": { ...chunk("later.js"), moduleIds: [layout] },
+        "render.js": chunk("render.js", [], { module: render + "?v=2" }),
+      },
+      {
+        root,
+        entryName: "farm-client",
+        rendererModules: [render],
+        routerModules: [router, path.join(root, "absent.ts")],
+        rootModules: [layout],
+      },
+    )!;
+    const files = (indexes: number[] = []) => indexes.map((i) => manifest.files[i]);
+    expect(files(manifest.renderer)).toEqual(["render.js"]);
+    expect(files(manifest.router)).toEqual(["shared.js"]);
+    expect(files(manifest.root)).toEqual(["shared.js"]);
+    expect(sharedIds).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips shared module lists when every runtime has a dynamic entry", () => {
+    const router = path.join(root, "router.ts");
+    const manifest = collectFarmClientModulePreloads(
+      {
+        "entry.js": chunk("entry.js", [], { entry: "farm-client" }),
+        "shared.js": {
+          ...chunk("shared.js"),
+          get moduleIds(): string[] {
+            throw new Error("Unexpected shared module scan");
+          },
+        },
+        "router.js": chunk("router.js", [], { module: router }),
+      },
+      { root, entryName: "farm-client", routerModules: [router] },
+    )!;
+    expect(manifest.router.map((i) => manifest.files[i])).toEqual(["router.js"]);
   });
 
   it("lists the renderer modules' chunks and their static imports outside the entry's", () => {
@@ -574,6 +672,29 @@ return { canDeferFarmRenderer, renderFarmClientModulePreloads, renderFarmClientB
     expect(hrefs(renderFarmClientModulePreloads(null, undefined, true, true))).toEqual([
       "chunks/react.js",
     ]);
+  });
+
+  it("lists shared root imports once and keeps the page's own imports on navigation", () => {
+    const { renderFarmClientModulePreloads: render } = create({
+      files: ["entry.js", "react.js", "runtime.js", "root.js", "shared.js", "page.js"],
+      entry: [0],
+      router: [],
+      renderer: [1, 2],
+      root: [3, 1, 4],
+      modules: { "/page.tsx": [5, 4, 1] },
+    });
+    const base = ["entry.js", "react.js", "runtime.js", "root.js", "shared.js"];
+    expect(hrefs(render(null, undefined, false, true))).toEqual(base);
+    expect(hrefs(render(null, "/page.tsx", false, true))).toEqual([...base, "page.js"]);
+    expect(hrefs(render(null, "/page.tsx", true, true))).toEqual([
+      "entry.js",
+      "page.js",
+      "shared.js",
+      "react.js",
+    ]);
+    expect(hrefs(render('<f-island src="/page.tsx"></f-island>', undefined, false, false))).toEqual(
+      ["entry.js", "react.js", "runtime.js", "page.js", "shared.js"],
+    );
   });
 
   it("preloads a stub entry's own code at the entry's priority and the rest low", () => {

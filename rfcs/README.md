@@ -23,3 +23,4 @@ implementation changes default behavior.
 | [0016: Compiling shared store fields in React](./0016-react-store-field-bindings.md)                     | Experimental prototype                     |                                                            |
 | [0017: Static pages for routes that read no request state](./0017-static-pages-by-default.md)            | Implemented (experimental, off by default) |                                                            |
 | [0018: One Web Request for `middleware().use()`](./0018-middleware-web-request.md)                       | Implemented                                |                                                            |
+| [0019: Keep an open page on the release that rendered it](./0019-skew-protection.md)                     | Implemented in part                        |                                                            |

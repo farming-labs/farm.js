@@ -40,6 +40,102 @@ function readInlineFarmProps(html: string): Record<string, any> {
 }
 
 describe("production middleware runtime", () => {
+  it("dispatches metadata on the resolved path and leaves page POSTs readable", async () => {
+    const root = await createMiddlewareProductionFixture();
+    try {
+      const app = path.join(root, "src", "app");
+      const messages = path.join(root, "src", "messages");
+      await fs.mkdir(messages);
+      for (const locale of ["en", "fr"]) {
+        await fs.writeFile(path.join(messages, locale + ".json"), "{}");
+      }
+      await fs.writeFile(
+        path.join(app, "middleware.ts"),
+        `export default function middleware(ctx) {
+          ctx.headers.set("x-before-dispatch", "yes");
+          if (ctx.pathname === "/base/fr/preview") ctx.rewrite("/base/fr/dashboard/opengraph-image");
+          if (ctx.pathname === "/base/fr/feed") ctx.rewrite("/base/fr/metadata/54/sitemap.xml?q=c&q=d");
+        }`,
+      );
+      await fs.writeFile(
+        path.join(app, "metadata", "[id]", "sitemap.ts"),
+        `import { getCurrentRequest } from "@farm.js/core/request";
+        export default function sitemap({ request, params, path, searchParams }) {
+          const current = getCurrentRequest();
+          const values = searchParams.getAll("q");
+          searchParams.delete("q");
+          return Response.json({ id: params.id, path, values, url: current.url, cloned: request !== current });
+        }`,
+      );
+      await fs.writeFile(
+        path.join(app, "metadata", "page.tsx"),
+        `import { getCurrentRequest } from "@farm.js/core/request";
+        export default async function Page() {
+          return <main>{await getCurrentRequest().text()}</main>;
+        }`,
+      );
+      const config = await resolveConfig(
+        {
+          ...(await loadConfig(root, undefined, "production")),
+          root,
+          basePath: "/base",
+          i18n: { locales: ["en", "fr"], defaultLocale: "en", routing: "prefix-except-default" },
+          rewrites: () => [{ source: "/map/:id", destination: "/metadata/:id/sitemap.xml" }],
+        },
+        "production",
+      );
+      await build(config, { root, preset: "vercel" });
+      const entry = path.join(root, ".vercel", "output", "functions", "__nitro.func", "index.mjs");
+      const { default: handler } = await import(/* @vite-ignore */ pathToFileURL(entry).href);
+      const base = "https://example.test/base/fr";
+      const fetchPath = async (pathname: string, init?: RequestInit): Promise<Response> => {
+        const response = await handler.fetch(new Request(base + pathname, init));
+        expect(response.headers.get("x-before-dispatch"), pathname).toBe("yes");
+        return response;
+      };
+      for (const [alias, id, query] of [
+        ["/map/42?q=a&q=b", "42", "q=a&q=b"],
+        ["/feed?q=old", "54", "q=c&q=d"],
+      ]) {
+        const response = await fetchPath(alias);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({
+          id,
+          path: "/metadata/" + id,
+          values: new URLSearchParams(query).getAll("q"),
+          url: base + "/metadata/" + id + "/sitemap.xml?" + query,
+          cloned: true,
+        });
+      }
+      const image = await fetchPath("/preview");
+      expect(image.status).toBe(200);
+      expect(image.headers.get("x-farm-middleware")).toBe("yes");
+      expect(Buffer.from(await image.arrayBuffer())).toEqual(
+        await fs.readFile(path.join(app, "dashboard", "opengraph-image.png")),
+      );
+      const etag = image.headers.get("etag");
+      expect(etag).toBeTruthy();
+      const cached = await fetchPath("/preview", { headers: { "if-none-match": etag! } });
+      expect(cached.status).toBe(304);
+      expect(cached.body).toBeNull();
+      for (const alias of ["/preview", "/map/42"]) {
+        const head = await fetchPath(alias, { method: "HEAD" });
+        expect(head.status).toBe(200);
+        expect(await head.text()).toBe("");
+        const post = await fetchPath(alias, { method: "POST" });
+        expect(post.status).toBe(405);
+        expect(post.headers.get("allow")).toBe("GET, HEAD");
+      }
+      const body = "start-" + "abc".repeat(4096) + "-end";
+      const page = await fetchPath("/metadata", { method: "POST", body });
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain("<main>" + body + "</main>");
+    } finally {
+      delete (globalThis as any).__farmMiddlewareEvents;
+      await cleanupMiddlewareProductionFixture(root);
+    }
+  }, 120_000);
+
   it("runs farm.config middleware and app middleware in a production build", async () => {
     const root = await createMiddlewareProductionFixture();
     let imageOriginServer: Server | undefined;

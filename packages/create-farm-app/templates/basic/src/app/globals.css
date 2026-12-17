@@ -19,48 +19,52 @@
   font-synthesis: none;
 }
 
-* {
-  box-sizing: border-box;
-}
+/* Element styles sit in Tailwind's base layer, beside its reset, so utility classes and the
+   docs theme on /docs override them. */
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
 
-html {
-  min-width: 320px;
-  min-height: 100%;
-  background: var(--paper);
-}
+  html {
+    min-width: 320px;
+    min-height: 100%;
+    background: var(--paper);
+  }
 
-body {
-  min-height: 100vh;
-  margin: 0;
-  background: var(--paper);
-  color: var(--ink);
-  font-family: var(--font-sans);
-  text-rendering: optimizeLegibility;
-}
+  body {
+    min-height: 100vh;
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    text-rendering: optimizeLegibility;
+  }
 
-button,
-input {
-  font: inherit;
-}
+  button,
+  input {
+    font: inherit;
+  }
 
-a {
-  color: inherit;
-  text-decoration: none;
-  -webkit-tap-highlight-color: transparent;
-}
+  a {
+    color: inherit;
+    text-decoration: none;
+    -webkit-tap-highlight-color: transparent;
+  }
 
-code {
-  font-family: var(--font-mono);
-}
+  code {
+    font-family: var(--font-mono);
+  }
 
-::selection {
-  background: white;
-  color: black;
-}
+  ::selection {
+    background: white;
+    color: black;
+  }
 
-:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 3px;
+  }
 }
 
 .landing-main {

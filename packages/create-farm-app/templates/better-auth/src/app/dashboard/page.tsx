@@ -108,7 +108,7 @@ export default function DashboardPage() {
           <div>
             <span className="section-index">PROTECTED / MIDDLEWARE VERIFIED</span>
             <h1>Welcome back, {session.user.name}.</h1>
-            <p>Farm route middleware verified your session before this dashboard loaded.</p>
+            <p>Farm.js route middleware verified your session before this dashboard loaded.</p>
           </div>
           <SignOutButton />
         </div>
