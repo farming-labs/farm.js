@@ -97,6 +97,27 @@ describe("Vercel immutable Farm assets", () => {
 });
 
 describe("buildFarmVercelRoutes", () => {
+  it("keeps Nitro's Skew Protection cookie route ahead of routes that end routing", () => {
+    const skewCookie = {
+      src: "/.*",
+      has: [{ type: "header" as const, key: "Sec-Fetch-Dest", value: "document" }],
+      headers: { "Set-Cookie": "__vdpl=dpl_A; Path=/; SameSite=Lax; Secure; HttpOnly" },
+      continue: true,
+    };
+    // Nitro emits routeRules routes (here, a prerendered page's cache route) before the cookie.
+    const pageCache = { src: "/about", headers: { "cache-control": "public, max-age=60" } };
+    const markdown = { src: "^/about$", dest: "/__nitro" };
+    const custom = { src: "/some-path", headers: { "x-extra": "1" }, continue: true };
+    const routes = buildFarmVercelRoutes({
+      presetRoutes: [pageCache, custom, skewCookie, ...nitroPresetRoutes()],
+      runtimeRoutes: [],
+      markdownRoutes: [markdown],
+    });
+    expect(routes.slice(0, 4)).toEqual([skewCookie, markdown, pageCache, custom]);
+    expect(routes.filter((route) => route.headers?.["Set-Cookie"])).toHaveLength(1);
+    expect(routes).not.toContainEqual(nitroPresetRoutes()[2]);
+  });
+
   it("preserves the preset redirect and header routes", () => {
     const routes = buildFarmVercelRoutes({
       presetRoutes: nitroPresetRoutes(),

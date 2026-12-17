@@ -412,6 +412,14 @@ export interface FarmDeployConfig {
     buildCommand?: string;
     installCommand?: string;
     framework?: string | null;
+    /**
+     * Vercel Skew Protection: a page's later requests go to the deployment that rendered it
+     * (https://vercel.com/docs/skew-protection). Unset, a build on Vercel follows the project
+     * setting. Set `true` for `farm deploy` and other prebuilt uploads, which build before Vercel
+     * assigns a deployment ID: each build then writes a new custom deployment ID. `false` turns
+     * it off.
+     */
+    skewProtection?: boolean;
   };
   cloudflare?: {
     outputDir?: string;

@@ -277,6 +277,27 @@ window.addEventListener("farm:deployment-mismatch", (event) => {
 
 The deployment ID is a consistency marker, not a secret or an authorization boundary. Continue to authenticate and authorize every server action.
 
+### Skew Protection on Vercel
+
+[Vercel Skew Protection](https://vercel.com/docs/skew-protection) keeps earlier deployments available so an open page can still fetch its scripts, navigate, and submit actions after a deploy. Enable it in the Vercel project settings. Builds on Vercel follow that setting by default. Vercel uses the `__vdpl` cookie to route requests to the deployment that rendered the page.
+
+`farm deploy` builds locally or in CI and uploads with `vercel deploy --prebuilt`. Vercel has not yet assigned a deployment ID when the build runs. Set `deploy.vercel.skewProtection` to generate one.
+
+```ts
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  deploy: {
+    target: "vercel",
+    vercel: { skewProtection: true },
+  },
+});
+```
+
+Each prebuilt deployment needs a unique ID. Farm.js writes it to `.vercel/output/config.json` and the cookie route and skips build cache reuse for these builds. Rebuild before each upload. Set `skewProtection: false` to disable the cookie route even if the project enables it.
+
+Full page loads get the current deployment. Tabs share the cookie, so opening a newer deployment in another tab can move older tabs' requests to it too. Once a deployment expires or is removed, the mismatch handling above applies. In RSC output, Nitro can emit a terminating header rule before the cookie route. Check the route order for pages with custom headers.
+
 ### Keep open pages on their release
 
 Mismatch handling stops a stale page from running against the wrong release, but the page reloads and the user loses what they typed. To keep the page working, keep the previous release running and send each request to the release that rendered its page.

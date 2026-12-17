@@ -108,6 +108,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   delete process.env.FARM_BUILD_CACHE;
   delete process.env.FARM_TEST_CACHE_VAR;
   while (createdDirs.length > 0) {
@@ -566,6 +567,17 @@ describe("whole-build disk cache", () => {
 
     await fs.writeFile(nestedFile, "export const card = 'v2-changed';\n", "utf8");
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
+  it("never reuses a build that wrote a new Vercel deployment ID", async () => {
+    vi.stubEnv("VERCEL_DEPLOYMENT_ID", "");
+    const { context } = await makeTempProject();
+    context.config.deploy = { ...context.config.deploy, vercel: { skewProtection: true } };
+    expect(isFarmBuildCacheEligible(context)).toBe(true);
+    context.targets.preset = "vercel";
+    expect(isFarmBuildCacheEligible(context)).toBe(false);
+    vi.stubEnv("VERCEL_DEPLOYMENT_ID", "dpl_A");
+    expect(isFarmBuildCacheEligible(context)).toBe(true);
   });
 
   it("enforces fail-closed eligibility gates for plugins, docs, mobile, desktop, and non-universal builds", async () => {

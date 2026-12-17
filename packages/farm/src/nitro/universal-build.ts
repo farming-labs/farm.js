@@ -160,6 +160,7 @@ import {
 import { resolveFarmMdxComponentsModulePath, resolveMdxConfig } from "../app-markdown-config";
 import type { ProgrammaticRedirectRoute } from "../routes";
 import type { NitroConfig } from "nitro/types";
+import { resolveFarmVercelSkewProtection } from "./vercel-skew-protection";
 import { applyFarmCspHashesToHtml, createFarmCspNonce } from "../security";
 import { _runWithFarmCspNonce } from "../server/request";
 import {
@@ -17371,6 +17372,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
 
   let nitroConfig: NitroConfig = {
     preset,
+    ...resolveFarmVercelSkewProtection(preset, config.deploy?.vercel?.skewProtection),
     ...(farmNodeServerEntryPath ? { entry: farmNodeServerEntryPath } : {}),
     ...(farmBunServerEntryPath ? { entry: farmBunServerEntryPath } : {}),
     ...(farmNetlifyEntryPath ? { entry: farmNetlifyEntryPath } : {}),
