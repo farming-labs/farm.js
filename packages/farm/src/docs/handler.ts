@@ -119,7 +119,19 @@ function resolveFarmDocsFavicon(
     return configuredFavicon.trim();
   }
 
-  const publicDir = path.join(path.resolve(options.root), "public");
+  return findFarmDocsPublicFavicon(options.root) ?? FARM_DOCS_FALLBACK_FAVICON;
+}
+
+/**
+ * The URL of the app's own favicon, the first of `favicon.svg`, `favicon.ico` and `favicon.png`
+ * in its public directory, or `undefined` when it has none. Public files answer at the origin
+ * root, with or without a `basePath`.
+ */
+export function findFarmDocsPublicFavicon(
+  root: string,
+  options: { publicDir?: string } = {},
+): string | undefined {
+  const publicDir = path.resolve(root, options.publicDir || "public");
 
   for (const fileName of FARM_DOCS_FAVICON_FILES) {
     const faviconPath = path.join(publicDir, fileName);
@@ -128,7 +140,7 @@ function resolveFarmDocsFavicon(
     }
   }
 
-  return FARM_DOCS_FALLBACK_FAVICON;
+  return undefined;
 }
 
 function renderFarmDocsFaviconLink(faviconHref: string): string {

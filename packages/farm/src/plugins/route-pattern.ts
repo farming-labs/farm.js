@@ -165,9 +165,16 @@ export function compileConfigRoutePattern(source: string): CompiledConfigRoutePa
         captureIndex,
         catchAll: parameter[2] === "*",
       });
-      pattern = parameter[2] ? appendCatchAll(pattern) : `${pattern}([^/]+)`;
-      captureIndex += 1;
       index += parameter[0].length;
+      if (parameter[2]) {
+        // Only a whole-segment catch-all can omit its slash. In /x/:path*.md
+        // the suffix still needs its own segment, even when the capture is empty.
+        const hasSuffix = index < source.length && source[index] !== "/";
+        pattern = hasSuffix ? `${pattern}(.*)` : appendCatchAll(pattern);
+      } else {
+        pattern += "([^/]+)";
+      }
+      captureIndex += 1;
       continue;
     }
 

@@ -10,7 +10,7 @@ export function AuthShell({ children }: AuthShellProps) {
     <main className="auth-shell">
       <a className="auth-home-link" href="/" aria-label="Back to starter home">
         <span>00</span>
-        <span>FARMJS / Auth starter</span>
+        <span>Farm.js / Auth starter</span>
       </a>
 
       <section className="auth-form-side">{children}</section>

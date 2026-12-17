@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/core",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "description": "The core of Farm.js, the framework for the web and agents",
   "keywords": [
     "@farm.js/core",
@@ -928,6 +928,7 @@
     "@clerk/react": "^6.4.3",
     "@farm.js/renderer-tests": "workspace:*",
     "@farming-labs/docs": "^0.2.143",
+    "@farming-labs/skew": "https://github.com/farming-labs/skew/releases/download/v0.1.0/farming-labs-skew-0.1.0.tgz",
     "@libsql/client": "0.17.4",
     "@mdx-js/mdx": "^3.1.1",
     "@nestjs/common": "11.2.8",

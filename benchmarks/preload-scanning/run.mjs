@@ -40,19 +40,32 @@ const headerHints = "</body.woff2>; rel=preload; as=font, </mono.woff2>; rel=pre
 const headFontHints =
   '<link rel="preload" href="/sans.woff2" as="font" type="font/woff2" crossorigin>' +
   '<link rel="preload" href="/mono.woff2" as="font" type="font/woff2" crossorigin>';
+const scriptHints = Array.from(
+  { length: 200 },
+  (_, i) =>
+    `<link rel="modulepreload" href="/chunk-${i}.js">` +
+    `<link rel="preload" href="/lazy-${i}.js" as="script" crossorigin>`,
+).join("");
 
 for (const items of [120, 1_200, 12_000]) {
-  for (const workload of ["no-hints", "header-only", "html-hints", "head-font-hints"]) {
+  for (const workload of [
+    "no-hints",
+    "header-only",
+    "html-hints",
+    "head-font-hints",
+    "script-hints",
+  ]) {
     const html =
       '<html><head><link rel="stylesheet" href="/app.css">' +
       '<link rel="modulepreload" href="/app.js">' +
       (workload === "head-font-hints" ? headFontHints : "") +
+      (workload === "script-hints" ? scriptHints : "") +
       "</head><body><ul>" +
       "<li><span>123</span><strong>Benchmark item 123</strong></li>".repeat(items) +
       "</ul>" +
       (workload === "html-hints" ? htmlHints : "") +
       "</body></html>";
-    const linkHeader = workload === "header-only" ? headerHints : "";
+    const linkHeader = workload === "header-only" || workload === "script-hints" ? headerHints : "";
     const expected = baseline.manageFarmDocumentPreloads(html, linkHeader, config);
     assert.deepEqual(candidate.manageFarmDocumentPreloads(html, linkHeader, config), expected);
     if (workload === "no-hints") {

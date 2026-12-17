@@ -27,6 +27,10 @@ function runtime(pageRoutes: readonly Route[]) {
       "function decodeRouteSegment(segment) { decodes++;",
     )
     .replace(
+      "function matchPreparedRuntimePageSegments(prepared, pathnameSegments) {",
+      "function matchPreparedRuntimePageSegments(prepared, pathnameSegments) { preparedCalls++;",
+    )
+    .replace(
       "function matchRuntimePathSegments(patternSegments, pathnameSegments) {",
       "function matchRuntimePathSegments(patternSegments, pathnameSegments) { genericCalls++;",
     )
@@ -34,7 +38,7 @@ function runtime(pageRoutes: readonly Route[]) {
   return new Function(
     "pageRoutes",
     `
-    let splits = 0, decodes = 0, regexCalls = 0, genericCalls = 0;
+    let splits = 0, decodes = 0, regexCalls = 0, genericCalls = 0, preparedCalls = 0;
     function matchSegment(segment, pattern) { regexCalls++; return segment.match(pattern); }
     ${matcher}
     ${emit(source.slice(tableStart, tableEnd))}
@@ -63,7 +67,8 @@ function runtime(pageRoutes: readonly Route[]) {
       capture: params => Object.getOwnPropertyDescriptor(params, farmCatchAllParamSegments),
       counts: () => ({ splits, decodes }),
       matchingWork: () => ({ regexCalls, genericCalls }),
-      reset: () => { splits = 0; decodes = 0; regexCalls = 0; genericCalls = 0; }
+      attempts: () => preparedCalls + genericCalls,
+      reset: () => { splits = 0; decodes = 0; regexCalls = 0; genericCalls = 0; preparedCalls = 0; }
     };
   `,
   )(pageRoutes) as {
@@ -72,6 +77,7 @@ function runtime(pageRoutes: readonly Route[]) {
     capture(params: Record<string, string>): PropertyDescriptor | undefined;
     counts(): { splits: number; decodes: number };
     matchingWork(): { regexCalls: number; genericCalls: number };
+    attempts(): number;
     reset(): void;
   };
 }
@@ -144,8 +150,68 @@ describe("production page route input preparation", () => {
       r.reset();
       expect(r.select(pathname)).toEqual(expected);
       expect(r.counts()).toEqual({ splits: 1, decodes: 2 });
+      expect(r.attempts()).toBe(expected ? 1 : 0);
     },
   );
+
+  it.each([
+    ["/docs/first", 1, 1],
+    ["/docs/one/detail", 2, 2],
+    ["/docs/last", 4, 4],
+    ["/docs/a%2Fb", 5, 5],
+    ["/docs/a%2Fb/c", 6, 6],
+    ["/missing/value", null, 4],
+  ] as const)(
+    "merges shared prefixes and fallbacks in manifest order for %s",
+    (pathname, winner, attempts) => {
+      const input = routes([
+        "/skip/[id]",
+        "/[group]/first",
+        "/docs/[id]/detail",
+        "/other/[...parts]",
+        "/:group/last",
+        "/docs/[id]",
+        "/docs/[[...parts]]",
+      ]);
+      const r = runtime(input);
+      const expected = r.previous(pathname);
+      r.reset();
+      const selected = r.select(pathname);
+      expect(r.attempts()).toBe(attempts);
+      expect(selected).toEqual(expected);
+      expect(selected?.route).toBe(winner === null ? undefined : input[winner]);
+      if (selected && expected) {
+        expect(r.capture(selected.params)).toEqual(r.capture(expected.params));
+        const repeated = r.select(pathname)!;
+        expect(repeated.params).not.toBe(selected.params);
+        expect(r.capture(repeated.params)?.value).not.toBe(r.capture(selected.params)?.value);
+      }
+    },
+  );
+
+  it.each([
+    ["/caf%C3%A9/value", "/café/[id]"],
+    ["/a%252Fb/value", "/a%2Fb/[id]"],
+    ["/a%2Fb/value", undefined],
+    ["/%ZZ/value", "/%ZZ/[id]"],
+    ["/%E0%A4/value", undefined],
+  ] as const)(
+    "uses the once-decoded request prefix and raw pattern literal for %s",
+    (pathname, pattern) => {
+      const r = runtime(routes(["/café/[id]", "/a%2Fb/[id]", "/%ZZ/[id]"]));
+      expect(r.select(pathname)?.route.pattern).toBe(pattern);
+      expect(r.attempts()).toBe(pattern ? 1 : 0);
+      expect(r.counts().decodes).toBe(2);
+    },
+  );
+
+  it.each(["", "/", "///"])("only attempts fallbacks on an empty path %j", (pathname) => {
+    const r = runtime(routes(["/docs/[id]", "/[id]", "/[[...parts]]"]));
+    const selected = r.select(pathname)!;
+    expect(r.attempts()).toBe(2);
+    expect(selected.params).toEqual({ parts: "" });
+    expect(r.capture(selected.params)?.value).toEqual({ parts: [] });
+  });
 
   it("prepares only pattern routes once without parsing static requests", () => {
     const r = runtime(routes(["/known", "/users/[id]", "/docs/[[...slug]]"]));
@@ -158,6 +224,7 @@ describe("production page route input preparation", () => {
   it("matches an escaped request with a static route on decoded segments, before patterns", () => {
     const r = runtime(routes(["/users/[id]", "/users/settings", "/café", "/a%2Fb"]));
     expect(r.select("/%75sers/settings")?.route.pattern).toBe("/users/settings");
+    expect(r.attempts()).toBe(0);
     expect(r.select("/caf%C3%A9")?.route.pattern).toBe("/café");
     expect(r.select("/caf%c3%a9")?.route.pattern).toBe("/café");
     // A folder named a%2Fb decodes to "a/b": one segment holding a slash, never "a%2Fb".

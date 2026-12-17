@@ -13,6 +13,7 @@ import {
 } from "./adapter-descriptor";
 import {
   discoverFarmDocsPages,
+  findFarmDocsPublicFavicon,
   getFarmDocsMarkdownPath,
   getFarmDocsRoots,
   resolveFarmDocsContentDir,
@@ -117,6 +118,8 @@ interface FarmDocsAdapterEdgeCompilerModule {
 export interface FarmDocsAdapterHandlerOptions {
   root: string;
   srcDir?: string;
+  /** The app's `publicDir`, where docs pages find the favicon they link. */
+  publicDir?: string;
   clientEntry: string;
   fontStylesheetHref?: string;
   globalStylesheetHref?: string;
@@ -138,6 +141,7 @@ export interface FarmDocsAdapterHandlerOptions {
 export interface FarmDocsAdapterEdgeCompileOptions {
   root: string;
   srcDir?: string;
+  publicDir?: string;
   clientEntry: string;
   fontStylesheetHref?: string;
   globalStylesheetHref?: string;
@@ -265,10 +269,14 @@ export function getFarmDocsConfigModuleRuntimeConfig(
 
 function createFarmDocsAdapterRuntimeConfig(
   docs: FarmDocsResolvedConfig,
-  options: { root: string; srcDir?: string },
+  options: { root: string; srcDir?: string; publicDir?: string },
   moduleConfig?: Partial<DocsConfig>,
 ): Record<string | symbol, unknown> {
+  const favicon = findFarmDocsPublicFavicon(options.root, options);
   return {
+    // The adapter draws the whole page, outside the app's layouts and their icons. A `favicon`
+    // the docs config sets replaces the app's.
+    ...(favicon ? { favicon } : {}),
     ...(moduleConfig
       ? getFarmDocsConfigModuleRuntimeConfig(moduleConfig, docs.entry, docs.configOverrides)
       : (docs.runtimeConfig ?? docs.config)),

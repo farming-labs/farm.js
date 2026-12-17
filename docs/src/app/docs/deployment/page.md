@@ -279,11 +279,9 @@ The deployment ID is a consistency marker, not a secret or an authorization boun
 
 ### Skew Protection on Vercel
 
-Mismatch handling keeps a stale page from writing to a new release, but the page still has to reload. Vercel's [Skew Protection](https://vercel.com/docs/skew-protection) keeps earlier deployments running and sends a page's later requests, such as scripts, navigations, and server actions, to the deployment that rendered it. It is available on the Pro and Enterprise plans.
+[Vercel Skew Protection](https://vercel.com/docs/skew-protection) keeps earlier deployments available so an open page can still fetch its scripts, navigate, and submit actions after a deploy. Enable it in the Vercel project settings. Builds on Vercel follow that setting by default. Vercel uses the `__vdpl` cookie to route requests to the deployment that rendered the page.
 
-Turn it on in the Vercel project's settings. A build that runs on Vercel needs no config: every page load sets Vercel's `__vdpl` cookie, which names the deployment.
-
-`farm deploy` builds on your machine or in CI and uploads with `vercel deploy --prebuilt`, before Vercel assigns a deployment ID. Set `deploy.vercel.skewProtection` so the build writes one:
+`farm deploy` builds locally or in CI and uploads with `vercel deploy --prebuilt`. Vercel has not yet assigned a deployment ID when the build runs. Set `deploy.vercel.skewProtection` to generate one.
 
 ```ts
 import { defineConfig } from "@farm.js/core";
@@ -296,13 +294,54 @@ export default defineConfig({
 });
 ```
 
-Each build then writes a new deployment ID to `.vercel/output/config.json`, because Vercel fails a deployment whose ID the project has already used. The build cache never reuses such a build. `false` turns Skew Protection off, even when the project enables it.
+Each prebuilt deployment needs a unique ID. Farm.js writes it to `.vercel/output/config.json` and the cookie route and skips build cache reuse for these builds. Rebuild before each upload. Set `skewProtection: false` to disable the cookie route even if the project enables it.
 
-It has limits:
+Full page loads get the current deployment. Tabs share the cookie, so opening a newer deployment in another tab can move older tabs' requests to it too. Once a deployment expires or is removed, the mismatch handling above applies. In RSC output, Nitro can emit a terminating header rule before the cookie route. Check the route order for pages with custom headers.
 
-- All tabs share one cookie. Once another tab loads a page from a newer deployment, the older tab's requests go there too, and the mismatch handling above takes over.
-- Vercel keeps a deployment reachable for 12 hours on Pro and one day on Enterprise by default. After that, requests reach the current deployment, with the same fallback.
-- A full page load always gets the current deployment.
+### Keep open pages on their release
+
+Mismatch handling stops a stale page from running against the wrong release, but the page reloads and the user loses what they typed. To keep the page working, keep the previous release running and send each request to the release that rendered its page.
+
+On your own servers, put [`@farming-labs/skew`](https://github.com/farming-labs/skew) in front of the releases you keep running. It sends a page load to the current release and sets a cookie naming it. Every later request goes to the release its `x-farm-deployment-id` header or that cookie names:
+
+```bash
+pnpm add https://github.com/farming-labs/skew/releases/download/v0.1.0/farming-labs-skew-0.1.0.tgz srvx
+```
+
+```ts
+import { createProxy, createSkewRouter } from "@farming-labs/skew";
+import { serve } from "srvx";
+
+// Keyed by each release's deployment ID.
+const releases = new Map([
+  ["a1b2c3", createProxy("http://127.0.0.1:3001")],
+  ["d4e5f6", createProxy("http://127.0.0.1:3002")],
+]);
+let current = "d4e5f6";
+
+serve({
+  port: 3000,
+  fetch: createSkewRouter({ current: () => current, releases, header: "x-farm-deployment-id" }),
+});
+```
+
+If a proxy or load balancer terminates TLS, the browser sends an HTTPS `Origin` on server action requests while the releases above receive HTTP. Farm.js rejects the mismatch with `403` by default.
+
+In each release's `farm.config.ts`, add your exact public origin (including any nonstandard port) to [`serverActions.allowedOrigins`](/docs/configuration#server-action-security). This works with `server.trustProxy` off.
+
+```ts
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  serverActions: { allowedOrigins: ["https://app.example.com"] },
+});
+```
+
+`createProxy` preserves redirects and cookies. It replaces client-supplied forwarding headers with the host and scheme from the request URL. If only the router can reach your releases and you validate the public host at ingress, you can instead set [`server.trustProxy`](/docs/configuration#server-http-policy) to `true` in each release. Enable `trustProxy` on srvx itself only behind a trusted load balancer that overwrites forwarding headers.
+
+Build each release with its own `FARM_DEPLOYMENT_ID`, such as the commit SHA, and start it next to the current one. Add it to `releases`, then make it `current`: new page loads get it, and an open page keeps its release's navigations, scripts, and server actions. When you retire a release, delete it from `releases` and stop it. Its open pages reach the current release on their next request, and the mismatch handling above reloads them.
+
+All tabs share one cookie. Once another tab loads a newer release, an older tab's script loads go there too, and [chunk error recovery](#chunk-error-recovery) reloads the page if a script is missing. Every retained release shares your database, sessions, and caches, so a change to them has to work for all of them. The router is a Web `Request` handler, so it also runs on Bun, Deno, and Cloudflare Workers; see its README for the routing rules and limits.
 
 ## Self-host a Farm.js app
 

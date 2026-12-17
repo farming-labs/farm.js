@@ -667,11 +667,6 @@ export class SPARouter {
     if (this.observedPrefetchLinks.delete(element)) {
       this.prefetchObserver?.unobserve(element);
     }
-    const timer = this.prefetchTimers.get(element);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      this.prefetchTimers.delete(element);
-    }
     this.cancelQueuedViewportPrefetch(element);
   }
 
@@ -679,13 +674,18 @@ export class SPARouter {
     this.prefetchObserver ??= new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
           const element = entry.target as HTMLAnchorElement;
+          if (!entry.isIntersecting) {
+            this.cancelQueuedViewportPrefetch(element);
+            continue;
+          }
           const href = this.observedPrefetchLinks.get(element);
-          if (!href) continue;
-
-          this.prefetchObserver?.unobserve(element);
-          this.observedPrefetchLinks.delete(element);
+          if (
+            !href ||
+            this.prefetchTimers.has(element) ||
+            this.viewportPrefetchTasksByElement.has(element)
+          )
+            continue;
           // Delay viewport work slightly so links passed during a scroll do not
           // immediately compete with the active document for network slots.
           const timer = setTimeout(() => {
@@ -704,6 +704,10 @@ export class SPARouter {
   private enqueueViewportPrefetch(element: HTMLAnchorElement, href: string): void {
     if (this.destroyed) return;
     let task = this.viewportPrefetchTasksByHref.get(href);
+    if (task?.started) {
+      this.unobserveForPrefetch(element);
+      return;
+    }
     if (!task) {
       task = { href, elements: new Set(), cancelled: false, started: false };
       this.viewportPrefetchTasksByHref.set(href, task);
@@ -715,6 +719,11 @@ export class SPARouter {
   }
 
   private cancelQueuedViewportPrefetch(element: HTMLAnchorElement): void {
+    const timer = this.prefetchTimers.get(element);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.prefetchTimers.delete(element);
+    }
     const task = this.viewportPrefetchTasksByElement.get(element);
     if (!task) return;
     this.viewportPrefetchTasksByElement.delete(element);
@@ -741,7 +750,9 @@ export class SPARouter {
         continue;
       }
 
+      // Until dispatch a link can still scroll out of view and give up its place.
       task.started = true;
+      for (const element of task.elements) this.unobserveForPrefetch(element);
       this.activeViewportPrefetches += 1;
       let prefetchResult: Promise<void> | void;
       try {
@@ -754,11 +765,6 @@ export class SPARouter {
         .finally(() => {
           if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
             this.viewportPrefetchTasksByHref.delete(task.href);
-          }
-          for (const element of task.elements) {
-            if (this.viewportPrefetchTasksByElement.get(element) === task) {
-              this.viewportPrefetchTasksByElement.delete(element);
-            }
           }
           this.activeViewportPrefetches -= 1;
           this.drainViewportPrefetchQueue();

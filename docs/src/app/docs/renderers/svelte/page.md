@@ -1,13 +1,13 @@
 ---
 title: "Svelte Renderer"
-description: "Use Svelte 5 components, runes, SSR, hydration, and typed FARMJS server calls through the @farm.js/svelte adapter."
+description: "Use Svelte 5 components, runes, SSR, hydration, and typed Farm.js server calls through the @farm.js/svelte adapter."
 section: "Core"
 ---
 
 # Svelte Renderer
 
 `@farm.js/svelte` connects Svelte component compilation, server rendering, and browser hydration to
-the FARMJS renderer contract. React remains the default unless the application selects Svelte.
+the Farm.js renderer contract. React remains the default unless the application selects Svelte.
 
 ## Create an app
 
@@ -40,7 +40,7 @@ src/app/page.svelte
 src/app/products/[id]/page.svelte
 ```
 
-Put FARMJS route exports in a module script. A layout renders its route content through Svelte's
+Put Farm.js route exports in a module script. A layout renders its route content through Svelte's
 `children` snippet:
 
 ```svelte
@@ -49,7 +49,7 @@ Put FARMJS route exports in a module script. A layout renders its route content 
   import "./globals.css";
 
   export const metadata: Metadata = {
-    title: "FARMJS with Svelte",
+    title: "Farm.js with Svelte",
   };
 </script>
 
@@ -81,14 +81,14 @@ Export `hydrate = true` from the module script, then use Svelte runes and events
 <button type="button" onclick={() => (count += 1)}>Count: {count}</button>
 ```
 
-FARMJS reads `hydrate` from the file before Svelte compiles it, so write the literal `true` or `false`. Any declaration works,
-including a type annotation or an export list. A value FARMJS can't read without running the code,
+Farm.js reads `hydrate` from the file before Svelte compiles it, so write the literal `true` or `false`. Any declaration works,
+including a type annotation or an export list. A value Farm.js can't read without running the code,
 such as an expression, an import, or a re-export, fails the build with an error that names the file.
 
-FARMJS server-renders the component with Svelte's server runtime and claims the existing markup with
+Farm.js server-renders the component with Svelte's server runtime and claims the existing markup with
 Svelte hydration in the browser.
 
-## Call FARMJS server code
+## Call Farm.js server code
 
 API routes, endpoint schemas, server functions, middleware, cache, storage, and observability are
 renderer-neutral. Call them from a Svelte component with `apiClient`, created once in `src/lib/api.ts` as shown in [API Client](/docs/api-client#create-both-callers-once):

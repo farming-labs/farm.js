@@ -65,8 +65,7 @@ export interface FarmVercelRoute {
  * that pins a document's later requests to its deployment (the `__vdpl` cookie).
  * We replace the preset's blanket immutable asset route with Farm's
  * fingerprint-precise one so stable filenames and HTML are not over-cached, and
- * re-point Farm's runtime,
- * API, and catch-all routes at the `__nitro` function this post-processing
+ * re-point the runtime, API, and catch-all routes at the `__nitro` function this post-processing
  * creates. Routes after the `filesystem` handler (ISR invocations, observability,
  * the preset's own `/__fallback` catch-all) are intentionally not carried over:
  * Farm keeps ISR routes server-handled, and the preset's catch-all targets a
@@ -75,7 +74,7 @@ export interface FarmVercelRoute {
  * A matching route without `continue` ends Vercel's routing, and the preset
  * gives each prerendered page a header route without it, so a later route for
  * the same URL is never reached. Routes that send a prerendered page's Markdown
- * requests to the server go first. Routing middleware (`runtime: "edge"`
+ * requests to the server follow the cookie route. Routing middleware (`runtime: "edge"`
  * middleware in front of the pages it guards) comes next, ahead of the page's
  * header route and its static file, so it decides every request for the page.
  * Routes that send a prerendered page's other trailing-slash spelling to the
@@ -107,23 +106,23 @@ export function buildFarmVercelRoutes(options: {
   } = options;
   const filesystemIndex = presetRoutes.findIndex((route) => route.handle === "filesystem");
   const sourceRoutes = filesystemIndex >= 0 ? presetRoutes.slice(0, filesystemIndex) : [];
-  // Replace only the preset's blanket immutable public-asset routes; Farm supplies its own
-  // precise immutable route below. Every other source route is kept: the redirect and header
-  // routes from routeRules, and the continuing route that sets Vercel's Skew Protection cookie.
-  const preservedSourceRoutes = sourceRoutes.filter(
-    (route) => !isNitroPublicAssetCacheRoute(route),
-  );
-  // A continuing route only adds headers, so it goes first, where every request reaches it. The
-  // routes after it can end routing (a routeRules header route, a prerendered page's cache
-  // route), and a document that never gets the Skew Protection cookie is not pinned.
-  const continuingSourceRoutes = preservedSourceRoutes.filter((route) => route.continue === true);
-  const endingSourceRoutes = preservedSourceRoutes.filter((route) => route.continue !== true);
+  // Nitro emits the document cookie after route rules that can end routing. Move only that
+  // cookie ahead of them, leaving other rules in their original order.
+  const cookieRoutes: FarmVercelRoute[] = [];
+  const preservedSourceRoutes: FarmVercelRoute[] = [];
+  for (const route of sourceRoutes) {
+    if (route.continue && route.headers?.["Set-Cookie"]?.startsWith("__vdpl=")) {
+      cookieRoutes.push(route);
+    } else if (!isNitroPublicAssetCacheRoute(route)) {
+      preservedSourceRoutes.push(route);
+    }
+  }
 
   return [
-    ...continuingSourceRoutes,
+    ...cookieRoutes,
     ...markdownRoutes,
     ...middlewareRoutes,
-    ...endingSourceRoutes,
+    ...preservedSourceRoutes,
     ...canonicalSlashRoutes,
     createFarmVercelImmutableAssetRoute(),
     // After the immutable route, whose `continue` gives a copy the file's Cache-Control.

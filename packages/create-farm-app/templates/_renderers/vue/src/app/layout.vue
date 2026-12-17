@@ -4,7 +4,7 @@ import "./globals.css";
 import "./vue.css";
 
 export const metadata: Metadata = {
-  title: "FARMJS Vue App",
+  title: "Farm.js Vue App",
   description: "Built with Farm.js, the framework for the web and agents",
   icons: {
     icon: [{ url: "/favicon.svg", type: "image/svg+xml", sizes: "any" }],

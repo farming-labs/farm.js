@@ -15,7 +15,7 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const VENDOR_CHUNKS = `{ manualChunks: (id) => (id.includes("node_modules") ? "vendor" : undefined) }`;
 
 /** Where an islands app's farm.config.ts splits the client's chunks, if anywhere. */
-type Chunking = "none" | "config" | "plugin" | "banner";
+type Chunking = "none" | "config" | "plugin" | "banner" | "shared-root";
 
 /** An islands app around one client component, with its chunking set where `chunking` says. */
 async function createFixture(chunking: Chunking): Promise<string> {
@@ -33,6 +33,13 @@ async function createFixture(chunking: Chunking): Promise<string> {
     none: "{}",
     banner: '{ build: { rollupOptions: { output: { postBanner: "/* app banner */" } } } }',
     config: `{ build: { rollupOptions: { output: ${VENDOR_CHUNKS} } } }`,
+    "shared-root": `{ build: { rolldownOptions: { output: { codeSplitting: {
+      groups: [{
+        name: "shared-root",
+        includeDependenciesRecursively: false,
+        test: id => id.endsWith("/farm-client-root.tsx") || id.endsWith("/eager/page.tsx"),
+      }],
+    } } } } }`,
     plugin: `{
     plugins: [
       {
@@ -93,6 +100,49 @@ async function buildChunks(chunking: Chunking): Promise<Map<string, string>> {
 }
 
 describe("islands mode's React chunk in a production build", () => {
+  it("preloads a chunk shared by the root and an eager client page once", async () => {
+    const root = await createFixture("shared-root");
+    let server: Awaited<ReturnType<typeof startProductionServer>> | undefined;
+    try {
+      const page = path.join(root, "src/app/eager");
+      await fs.mkdir(page);
+      await fs.writeFile(
+        path.join(page, "page.tsx"),
+        `"use client";
+import { useState } from "react";
+export const island = "load";
+export default function Page() {
+  const [count, setCount] = useState(0);
+  return <button onClick={() => setCount(count + 1)}>{count}</button>;
+}`,
+      );
+      const userConfig = await loadConfig(root, undefined, "production");
+      const config = await resolveConfig({ ...userConfig, root, telemetry: false }, "production");
+      await build(config, { root, preset: "node-server" });
+      const dir = path.join(root, ".farm");
+      const manifest = await readFarmClientModulePreloads(dir);
+      assert(manifest?.renderer && manifest.root);
+      const imports = manifest.modules["/src/app/eager/page.tsx"];
+      assert(imports);
+      expect(manifest.root.some((index) => imports.includes(index))).toBe(true);
+      const expected = new Set([
+        ...manifest.entry,
+        ...manifest.renderer,
+        ...manifest.root,
+        ...imports,
+      ]);
+      server = await startProductionServer(path.join(dir, ".output/server"));
+      const response = await fetch(server.origin + "/eager");
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      const links = [...html.matchAll(/<link rel="modulepreload" href="\/([^"]+)"/g)];
+      expect(links.map((match) => match[1])).toEqual([...expected].map((i) => manifest.files[i]));
+    } finally {
+      await server?.stop();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
+
   it("preloads the renderer according to the rendered document, even on the same route", async () => {
     const root = await createFixture("none");
     let server: Awaited<ReturnType<typeof startProductionServer>> | undefined;

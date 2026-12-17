@@ -41,7 +41,7 @@ let finishLoad: (() => void) | undefined;
 let started: ReturnType<typeof vi.fn> | undefined;
 
 /** Starts the boot with a runtime load that stays pending until the test finishes it. */
-function boot(html: string) {
+function boot(html: string, streamNavigations = true) {
   document.body.innerHTML = html;
   const load = vi.fn(
     () =>
@@ -50,7 +50,7 @@ function boot(html: string) {
       }),
   );
   started = load;
-  startFarmIslandsBoot(load);
+  startFarmIslandsBoot(load, streamNavigations);
   return load;
 }
 
@@ -509,6 +509,16 @@ describe("the boot's request for a held link click", () => {
     });
     expect(early()).toMatchObject({ url, headers: init.headers });
     expect(early()!.response).toBe(pageRequests.mock.results[0]!.value);
+  });
+
+  it("requests the whole document for a router with only server pages", () => {
+    (window as QueueWindow).__FARM_DEPLOYMENT_ID__ = "d1";
+    boot(
+      '<div data-farm-layout-boundary="true" data-farm-layout-pattern="/"><a href="/next">Next</a></div>',
+      false,
+    );
+    click(document.querySelector("a")!);
+    expect(early()?.headers).toEqual({ accept: "text/html", "x-farm-deployment-id": "d1" });
   });
 
   it("names the island values the page holds, as the router does before islx loads", () => {

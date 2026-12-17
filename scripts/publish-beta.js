@@ -1,6 +1,6 @@
 /**
  * Publish every public workspace package, verify each version is actually
- * visible on the registry, and only then promote betas.
+ * downloadable from the registry, and only then promote betas.
  *
  * Each package is published under the dist-tag its own version implies:
  * `0.1.0` goes to `latest`, `0.1.1-beta.0` to `beta`. That lets a stable
@@ -22,6 +22,7 @@
  */
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const semver = require("semver");
 const { readPublicPackages } = require("./public-packages");
@@ -35,8 +36,8 @@ const supportedFlags = new Set(["--help", "--verify-only", "--dry-run"]);
 const helpText = `Usage: node scripts/publish-beta.js [--verify-only|--dry-run]
 
 Options:
-  --verify-only  Skip the bulk publish; verify registry visibility, retry
-                 staged packages, and promote betas.
+  --verify-only  Skip the bulk publish, retry missing versions, verify
+                 tarball downloads, and promote betas.
   --dry-run      Pack every public package without publishing or promoting
                  any package.`;
 
@@ -320,6 +321,59 @@ async function verifyAndRetryPublishes(packages) {
   }
 }
 
+// A registry can list a version before its tarball is available. Once the version
+// exists, retry only the download, never the publish.
+async function verifyTarballs(packages, { exec = execFileSync, wait = sleep } = {}) {
+  const pending = new Map(packages.map(({ name, version }) => [`${name}@${version}`, undefined]));
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), "farm-verify-tarballs-"));
+  try {
+    for (let attempt = 1; pending.size > 0; attempt++) {
+      for (const [spec, previousError] of pending) {
+        try {
+          // ETARGET means npm cached a version list that predates this release.
+          // A missing tarball can reuse the metadata in this run's fresh cache.
+          exec(
+            "npm",
+            [
+              "pack",
+              spec,
+              "--dry-run",
+              "--ignore-scripts",
+              "--cache",
+              cache,
+              previousError === "ETARGET" ? "--prefer-online" : "--prefer-offline",
+              "--loglevel=error",
+              "--fetch-retries=0",
+              "--fetch-timeout=30000",
+            ],
+            { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] },
+          );
+          pending.delete(spec);
+        } catch (error) {
+          const code = /\bnpm (?:error|ERR!) code (\S+)/i.exec(error.stderr || error.message)?.[1];
+          const unavailable =
+            /^(E404|ETARGET|E408|E429|E5\d\d|ECONNRESET|ETIMEDOUT|EAI_AGAIN)$/.test(code);
+          if (!unavailable || attempt === VERIFY_ATTEMPTS) {
+            throw new Error(
+              `Could not download ${spec}. Check the registry and rerun verification with \`--verify-only\`.\n${error.message}`,
+              { cause: error },
+            );
+          }
+          pending.set(spec, code);
+        }
+      }
+      if (pending.size > 0) {
+        console.warn(
+          `Waiting for tarballs (attempt ${attempt}/${VERIFY_ATTEMPTS}): ${[...pending.keys()].join(", ")}`,
+        );
+        await wait(VERIFY_DELAY_MS);
+      }
+    }
+  } finally {
+    fs.rmSync(cache, { recursive: true, force: true });
+  }
+}
+
 async function main(args = process.argv.slice(2)) {
   const options = parsePublishBetaArgs(args);
   if (options.help) {
@@ -360,6 +414,7 @@ async function main(args = process.argv.slice(2)) {
   }
 
   await verifyAndRetryPublishes(packages);
+  await verifyTarballs(packages);
   run("pnpm", ["run", "dist-tags:promote-betas"]);
 }
 
@@ -383,4 +438,5 @@ module.exports = {
   isRetryableStagedPublishError,
   parsePublishBetaArgs,
   publishArgs,
+  verifyTarballs,
 };

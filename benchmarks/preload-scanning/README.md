@@ -13,11 +13,13 @@ TypeScript stripping. It does not build packages, edit sources, or depend on sta
 argument; that revision must contain the standalone preload module.
 
 It measures documents with 120, 1,200, and 12,000 list items, including ordinary
-stylesheet/modulepreload links, in three cases:
+stylesheet and modulepreload links. The five cases cover
 
-- no budgeted hints;
-- HTTP Link-header font hints only;
-- budgeted HTML image hints at the end of the document (the parser fallback).
+- no budgeted hints
+- HTTP Link-header font hints only
+- budgeted HTML image hints at the end of the document
+- budgeted HTML font hints in the head
+- 200 script preloads and 200 additional modulepreloads with a font budget in the HTTP header
 
 Both variants must produce identical HTML, headers, and warnings, and the expected
 budget removals are asserted independently. Each variant warms up for 100 calls.
@@ -25,11 +27,14 @@ Seven measured rounds alternate order with 1,000 / 100 / 20 calls per round for
 the three document sizes. The JSON output includes every round's elapsed and
 process-CPU time per call, revision/source hashes, runtime, hardware, and host load.
 
-This is a CPU microbenchmark, not an SSR or network-latency claim. Use an idle host
-and retain the raw JSON when comparing results. The optimization only avoids
-normalization/tag parsing when no standalone `preload` token exists. Possible
-matches, including ordinary text and inert content, retain the existing parser;
-header budgets always remain active. Response buffering and streaming are unchanged.
+The benchmark measures the preload manager in isolation. On an idle host, run it
+with the same revision as the working tree to measure noise, then pass the parent
+revision to measure the change. Keep the raw JSON from both runs.
+
+The HTML budget counts only links with both a `preload` relation and an `as`
+attribute of `image` or `font`. A page with only script hints can skip the tag
+walk. Possible matches, including ones in inert content, still go through the
+parser. The HTTP Link header keeps its budget in either case.
 
 ## Candidate-present tag scanning
 
@@ -141,3 +146,50 @@ orders of the baseline, candidate and a second baseline over 30 rounds of 100 ca
 JSON includes all samples, the median and p95 of batch means in microseconds per call, source
 hashes and host details. Compare the two baselines to gauge noise. This measures only the
 server work to generate preload tags.
+
+## Building the client manifest
+
+Run `node benchmarks/preload-scanning/manifest.mjs` from the repository root after installing
+dependencies. An optional Git revision selects the baseline. The script bundles both collectors
+with the same local utilities. It compares serialized manifests byte for byte before timing.
+Each page imports a shared chain directly and through other imports. The entry already loads
+the runtime. Split CSS adds one stylesheet per chunk.
+
+On an Apple M1 running macOS arm64 and Node 24.21.0, each case ran for 20 rounds. The order
+of the baseline, candidate and second baseline reversed on alternate rounds. Each cell shows
+median / p95 batch means in milliseconds per manifest on a shared host.
+
+| Pages / shared chunks | CSS    | Warmups / calls per batch |        Baseline |     Candidate | Baseline control |
+| --------------------- | ------ | ------------------------: | --------------: | ------------: | ---------------: |
+| 4 / 3                 | Single |                 200 / 200 |   0.019 / 0.030 | 0.019 / 0.031 |    0.017 / 0.032 |
+| 4 / 3                 | Split  |                 200 / 200 |   0.018 / 0.032 | 0.015 / 0.029 |    0.011 / 0.033 |
+| 180 / 60              | Single |                     5 / 5 |     4.11 / 6.47 |   1.44 / 2.73 |      4.33 / 6.37 |
+| 180 / 60              | Split  |                     5 / 5 |     5.76 / 8.65 |   2.93 / 4.59 |      6.04 / 7.61 |
+| 750 / 160             | Single |                     3 / 1 |   45.09 / 64.77 | 19.52 / 27.81 |    46.34 / 60.59 |
+| 750 / 160             | Split  |                     3 / 1 | 166.47 / 206.07 | 41.18 / 55.09 |  170.83 / 208.63 |
+
+The small cases overlap the same-code controls. This isolates manifest collection from Vite
+compilation, disk writes and server rendering. The graph shape and amount of shared CSS
+determine how much work a particular build saves.
+
+### Finding runtime chunks in islands builds
+
+Run `node benchmarks/preload-scanning/manifest.mjs 63b3c7ff0` to isolate the runtime lookup
+change. The islands cases add six dynamic entries and two renderer modules in a shared chunk
+at the end of the bundle. The preceding chunks have ten module IDs each. This exercises both
+ways the build finds an import. The cases without runtime modules serve as controls.
+
+On an Apple M1 running macOS arm64 and Node 24.21.0, 20 rounds with the same alternating order
+gave these median / p95 batch means in milliseconds per manifest.
+
+| Pages / shared chunks | CSS    | Warmups / calls per batch |      Baseline |     Candidate | Baseline control |
+| --------------------- | ------ | ------------------------: | ------------: | ------------: | ---------------: |
+| 90 / 18               | Single |                   10 / 10 |   2.40 / 2.62 |   1.00 / 1.04 |      2.44 / 2.58 |
+| 90 / 18               | Split  |                   10 / 10 |   2.56 / 2.85 |   1.13 / 1.27 |      2.60 / 2.88 |
+| 750 / 160             | Single |                     3 / 1 | 32.06 / 33.07 | 20.27 / 22.55 |    32.19 / 35.48 |
+| 750 / 160             | Split  |                     3 / 1 | 43.64 / 50.34 | 31.19 / 33.14 |    43.19 / 47.94 |
+
+Without runtime modules, the 750-page single CSS case measured 12.46 / 13.32 ms for the
+baseline, 12.75 / 13.54 ms for the candidate and 12.64 / 13.51 ms for the second baseline.
+The benefit depends on where the shared modules land and how many imports the build resolves.
+The script checks byte-for-byte equality in every case.
