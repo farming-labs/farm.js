@@ -81,6 +81,10 @@ the Actions tab, because versions already on npm are skipped. When the failure w
 scripts, fix them on `main` and publish the same tag again with those scripts, without a new
 version: `gh workflow run publish.yml --ref main -f tag=v<version>`.
 
+During verification, only a missing version can trigger another publish. If `npm view`
+fails because of permissions, a network error or a registry outage, verification stops
+with the npm error. Resolve the lookup failure and rerun the workflow for the same tag.
+
 Trusted publishing allows `npm publish` only, not `npm dist-tag`. When a package that has never had
 a stable release gets a new beta, promoting it to `latest` fails after the publish. Finish it from a
 checkout with an npm login: `pnpm run dist-tags:promote-betas`.
