@@ -13,11 +13,13 @@ TypeScript stripping. It does not build packages, edit sources, or depend on sta
 argument; that revision must contain the standalone preload module.
 
 It measures documents with 120, 1,200, and 12,000 list items, including ordinary
-stylesheet/modulepreload links, in three cases:
+stylesheet and modulepreload links. The five cases cover
 
-- no budgeted hints;
-- HTTP Link-header font hints only;
-- budgeted HTML image hints at the end of the document (the parser fallback).
+- no budgeted hints
+- HTTP Link-header font hints only
+- budgeted HTML image hints at the end of the document
+- budgeted HTML font hints in the head
+- 200 script preloads and 200 additional modulepreloads with a font budget in the HTTP header
 
 Both variants must produce identical HTML, headers, and warnings, and the expected
 budget removals are asserted independently. Each variant warms up for 100 calls.
@@ -25,11 +27,14 @@ Seven measured rounds alternate order with 1,000 / 100 / 20 calls per round for
 the three document sizes. The JSON output includes every round's elapsed and
 process-CPU time per call, revision/source hashes, runtime, hardware, and host load.
 
-This is a CPU microbenchmark, not an SSR or network-latency claim. Use an idle host
-and retain the raw JSON when comparing results. The optimization only avoids
-normalization/tag parsing when no standalone `preload` token exists. Possible
-matches, including ordinary text and inert content, retain the existing parser;
-header budgets always remain active. Response buffering and streaming are unchanged.
+The benchmark measures the preload manager in isolation. On an idle host, run it
+with the same revision as the working tree to measure noise, then pass the parent
+revision to measure the change. Keep the raw JSON from both runs.
+
+The HTML budget counts only links with both a `preload` relation and an `as`
+attribute of `image` or `font`. A page with only script hints can skip the tag
+walk. Possible matches, including ones in inert content, still go through the
+parser. The HTTP Link header keeps its budget in either case.
 
 ## Candidate-present tag scanning
 

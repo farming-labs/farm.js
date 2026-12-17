@@ -361,6 +361,11 @@ interface HtmlLinkElement {
 }
 
 function findHtmlLinkElements(html: string): HtmlLinkElement[] {
+  // Only image and font hints affect the budget. A page can have hundreds of
+  // script preloads and no matching `as` attribute. Keep readHtmlAttribute as
+  // the authority for possible matches, including quoted and unquoted values.
+  if (typeof html === "string" && !/\sas\s*=\s*["']?(?:image|font)/i.test(html)) return [];
+
   // getHtmlPreloadKind needs a literal `preload` relation token inside the link
   // tag, so no link that starts after the last token can be a candidate. Stop
   // the scan there (font preloads usually sit in <head>), and skip it entirely,
@@ -445,22 +450,21 @@ const RAW_TEXT_TAG_LOOKAHEAD = 16;
 // whitespace: after a quote, `=` or whitespace, and before a quote, whitespace, `>` or the end.
 // Attribute names such as the islands boot script's `data-farm-preload` never match, so a document
 // whose only `preload` is one of those skips the scan.
-const PRELOAD_TOKEN_SOURCE = String.raw`(?<=[\s"'=])preload(?=[\s"'>]|$)`;
+const PRELOAD_TOKEN_SOURCE = String.raw`[\s"'=]preload(?=[\s"'>]|$)`;
 const PRELOAD_TOKEN = new RegExp(PRELOAD_TOKEN_SOURCE, "gi");
 const ANY_PRELOAD_TOKEN = new RegExp(PRELOAD_TOKEN_SOURCE, "i");
-// Match preload only after a token boundary so "modulepreload" links skip the lookbehind regex.
-const HAS_PRELOAD_TOKEN_BOUNDARY = /[\s"'=]preload/i;
 
 /** @internal Whether `html` can hold a preload link the budget counts. */
 export function hasFarmHtmlPreloadToken(html: string): boolean {
-  return HAS_PRELOAD_TOKEN_BOUNDARY.test(html) && ANY_PRELOAD_TOKEN.test(html);
+  return ANY_PRELOAD_TOKEN.test(html);
 }
 
 function findLastPreloadToken(html: string): number {
   let last = -1;
   PRELOAD_TOKEN.lastIndex = 0;
   for (let match = PRELOAD_TOKEN.exec(html); match; match = PRELOAD_TOKEN.exec(html)) {
-    last = match.index;
+    // The match consumes the leading separator, leaving the next token's separator intact.
+    last = match.index + 1;
   }
   return last;
 }
