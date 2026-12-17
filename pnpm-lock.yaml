@@ -86,23 +86,23 @@ importers:
         specifier: workspace:*
         version: link:../packages/farm-webmcp
       '@farming-labs/docs':
-        specifier: 0.2.165
-        version: 0.2.165(react@19.3.1)(supports-color@10.2.2)
+        specifier: 0.2.166
+        version: 0.2.166(react@19.3.1)(supports-color@10.2.2)
       '@farming-labs/farmjs':
-        specifier: 0.2.165
-        version: 0.2.165(@farm.js/core@packages+farm)(@farming-labs/docs@0.2.165)(@farming-labs/theme@0.2.165)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(rollup@4.67.2)(supports-color@10.2.2)(vitest@5.0.5)
+        specifier: 0.2.166
+        version: 0.2.166(@farm.js/core@packages+farm)(@farming-labs/docs@0.2.166)(@farming-labs/theme@0.2.166)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(rollup@4.67.2)(supports-color@10.2.2)(vitest@5.0.5)
       '@farming-labs/orm':
         specifier: 0.0.66
         version: 0.0.66
       '@farming-labs/theme':
-        specifier: 0.2.165
-        version: 0.2.165(@farming-labs/docs@0.2.165)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
+        specifier: 0.2.166
+        version: 0.2.166(@farming-labs/docs@0.2.166)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
       '@farming-labs/theme-production':
         specifier: npm:@farming-labs/theme@0.2.99
-        version: /@farming-labs/theme@0.2.99(@farming-labs/docs@0.2.165)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
+        version: /@farming-labs/theme@0.2.99(@farming-labs/docs@0.2.166)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
       '@farming-labs/theme-runtime':
-        specifier: npm:@farming-labs/theme@0.2.165
-        version: /@farming-labs/theme@0.2.165(@farming-labs/docs@0.2.165)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
+        specifier: npm:@farming-labs/theme@0.2.166
+        version: /@farming-labs/theme@0.2.166(@farming-labs/docs@0.2.166)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
       '@prisma/client':
         specifier: 6.7.0
         version: 6.7.0(prisma@6.7.0)(typescript@5.9.3)
@@ -7415,8 +7415,8 @@ packages:
     transitivePeerDependencies:
       - supports-color
 
-  /@farming-labs/docs@0.2.165(react@19.3.1)(supports-color@10.2.2):
-    resolution: {integrity: sha512-TbZPpJNabTbTh1c4QxIcCMczyQKWC1psiaLZMjcXZyTr0e8pvExOCa8yK0EFb+hrg0Qy+nOJThUGgD5g/m1xTA==}
+  /@farming-labs/docs@0.2.166(react@19.3.1)(supports-color@10.2.2):
+    resolution: {integrity: sha512-pPzlM0QXHoGb+ct5yveuL3djDZbmuSw10WGsonkC9w9g0C5DUcXZkeq3NoWribSyERYcV/XVzQU3TDXhwemVGg==}
     engines: {node: '>=20'}
     hasBin: true
     peerDependencies:
@@ -7494,8 +7494,8 @@ packages:
       - waku
     dev: false
 
-  /@farming-labs/farmjs@0.2.165(@farm.js/core@packages+farm)(@farming-labs/docs@0.2.165)(@farming-labs/theme@0.2.165)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(rollup@4.67.2)(supports-color@10.2.2)(vitest@5.0.5):
-    resolution: {integrity: sha512-K7ZAwCF/eDZXh0ZYH1XoaetLBBNf8XgRBWSa0Xa9He8RHcyuMY6mw8Ve9/IfW0gwQ1b5Oduqz9SivaRJgzujJQ==}
+  /@farming-labs/farmjs@0.2.166(@farm.js/core@packages+farm)(@farming-labs/docs@0.2.166)(@farming-labs/theme@0.2.166)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(rollup@4.67.2)(supports-color@10.2.2)(vitest@5.0.5):
+    resolution: {integrity: sha512-+zO/knPjjpZDXkt87BYyHd6r98B54G73KBW3reiw2PWD26jjQ3UovQUVmCGxfc39Flz/Stn9PYVejzwZrTebwQ==}
     peerDependencies:
       '@farm.js/core': ^0.1.0-beta.106 || ^0.2.0
       '@farming-labs/docs': '>=0.2.137'
@@ -7508,8 +7508,8 @@ packages:
         optional: true
     dependencies:
       '@farm.js/core': link:packages/farm
-      '@farming-labs/docs': 0.2.165(react@19.3.1)(supports-color@10.2.2)
-      '@farming-labs/theme': 0.2.165(@farming-labs/docs@0.2.165)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
+      '@farming-labs/docs': 0.2.166(react@19.3.1)(supports-color@10.2.2)
+      '@farming-labs/theme': 0.2.166(@farming-labs/docs@0.2.166)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3)
       '@mdx-js/mdx': 3.1.1(supports-color@10.2.2)
       '@mdx-js/rollup': 3.1.1(rollup@4.67.2)(supports-color@10.2.2)
       '@scalar/core': 0.4.6
@@ -8066,10 +8066,10 @@ packages:
       - waku
     dev: false
 
-  /@farming-labs/theme@0.2.165(@farming-labs/docs@0.2.165)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3):
-    resolution: {integrity: sha512-p6k2z9pbF+v3B9mSy8bN+uNUG0MkTl8n+DFzpF/f4s0lFNjYQA1ENQL41zncOt0gjcIh+vpungf/CPboaseyIA==}
+  /@farming-labs/theme@0.2.166(@farming-labs/docs@0.2.166)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3):
+    resolution: {integrity: sha512-mEYOoxiwbI6Xq7YC41v5LF51GXfzj8fMk3kGqt6prQP6jDVAlG2x4JfRVh7l+GQ8n+aXOme+5/ydLzNUS2De4A==}
     peerDependencies:
-      '@farming-labs/docs': ^0.2.165
+      '@farming-labs/docs': ^0.2.166
       next: '>=16.0.0'
       react: '>=19.2.0'
       react-dom: '>=19.2.0'
@@ -8081,7 +8081,7 @@ packages:
       react-dom:
         optional: true
     dependencies:
-      '@farming-labs/docs': 0.2.165(react@19.3.1)(supports-color@10.2.2)
+      '@farming-labs/docs': 0.2.166(react@19.3.1)(supports-color@10.2.2)
       fumadocs-core: 16.17.8(@mdx-js/mdx@3.1.1)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(zod@4.6.7)
       fumadocs-ui: 16.17.8(@types/react-dom@18.3.7)(@types/react@18.3.26)(fumadocs-core@16.17.8)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(tailwindcss@4.3.3)
       gray-matter: 4.0.3
@@ -8116,7 +8116,7 @@ packages:
       - waku
     dev: false
 
-  /@farming-labs/theme@0.2.99(@farming-labs/docs@0.2.165)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3):
+  /@farming-labs/theme@0.2.99(@farming-labs/docs@0.2.166)(@types/react-dom@18.3.7)(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(tailwindcss@4.3.3):
     resolution: {integrity: sha512-WZ150Ji5sdj5ECOPbasycKwbe9Af26PPnVLmpiBLXvEXoyJIYZqbiCL+08yjg4NeXzgpOD2tfVcDqW3r58vOcw==}
     peerDependencies:
       '@farming-labs/docs': '>=0.0.1'
@@ -8131,7 +8131,7 @@ packages:
       react-dom:
         optional: true
     dependencies:
-      '@farming-labs/docs': 0.2.165(react@19.3.1)(supports-color@10.2.2)
+      '@farming-labs/docs': 0.2.166(react@19.3.1)(supports-color@10.2.2)
       fumadocs-core: 16.7.16(@types/react@18.3.26)(lucide-react@1.23.0)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(supports-color@10.2.2)(zod@4.6.7)
       fumadocs-ui: 16.7.16(@types/react-dom@18.3.7)(@types/react@18.3.26)(fumadocs-core@16.7.16)(next@16.4.3)(react-dom@19.3.1)(react@19.3.1)(tailwindcss@4.3.3)
       gray-matter: 4.0.3
