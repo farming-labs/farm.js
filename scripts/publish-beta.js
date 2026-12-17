@@ -103,21 +103,25 @@ function run(command, commandArgs, options = {}) {
   });
 }
 
-function isVersionVisible(name, version) {
+function isVersionVisible(name, version, exec = execFileSync) {
   try {
-    execFileSync("npm", ["view", `${name}@${version}`, "version"], {
+    exec("npm", ["view", `${name}@${version}`, "version"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (isMissingRegistryVersion(error)) return false;
+    throw error;
   }
 }
 
 function isMissingRegistryVersion(error) {
   const output = `${error?.stdout ?? ""}${error?.stderr ?? ""}${error?.message ?? ""}`;
-  return /E404|404 Not Found|No match found/i.test(output);
+  // A registry can say "No match found" in a 403 response about credentials.
+  const code = /\bnpm (?:error|ERR!) code (\S+)/i.exec(output)?.[1];
+  if (code) return code === "E404";
+  return /\bE404\b|404 Not Found|No match found for version/i.test(output);
 }
 
 function readRegistryManifest(name, version, localManifest) {
@@ -375,6 +379,7 @@ module.exports = {
   findMissingEntryFiles,
   manifestEntryFiles,
   isMissingRegistryVersion,
+  isVersionVisible,
   isRetryableStagedPublishError,
   parsePublishBetaArgs,
   publishArgs,
