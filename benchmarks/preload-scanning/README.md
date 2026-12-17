@@ -146,3 +146,28 @@ orders of the baseline, candidate and a second baseline over 30 rounds of 100 ca
 JSON includes all samples, the median and p95 of batch means in microseconds per call, source
 hashes and host details. Compare the two baselines to gauge noise. This measures only the
 server work to generate preload tags.
+
+## Building the client manifest
+
+Run `node benchmarks/preload-scanning/manifest.mjs` from the repository root after installing
+dependencies. An optional Git revision selects the baseline. The script bundles both collectors
+with the same local utilities. It compares serialized manifests byte for byte before timing.
+Each page imports a shared chain directly and through other imports. The entry already loads
+the runtime. Split CSS adds one stylesheet per chunk.
+
+On an Apple M1 running macOS arm64 and Node 24.21.0, each case ran for 20 rounds. The order
+of the baseline, candidate and second baseline reversed on alternate rounds. Each cell shows
+median / p95 batch means in milliseconds per manifest on a shared host.
+
+| Pages / shared chunks | CSS    | Warmups / calls per batch |        Baseline |     Candidate | Baseline control |
+| --------------------- | ------ | ------------------------: | --------------: | ------------: | ---------------: |
+| 4 / 3                 | Single |                 200 / 200 |   0.019 / 0.030 | 0.019 / 0.031 |    0.017 / 0.032 |
+| 4 / 3                 | Split  |                 200 / 200 |   0.018 / 0.032 | 0.015 / 0.029 |    0.011 / 0.033 |
+| 180 / 60              | Single |                     5 / 5 |     4.11 / 6.47 |   1.44 / 2.73 |      4.33 / 6.37 |
+| 180 / 60              | Split  |                     5 / 5 |     5.76 / 8.65 |   2.93 / 4.59 |      6.04 / 7.61 |
+| 750 / 160             | Single |                     3 / 1 |   45.09 / 64.77 | 19.52 / 27.81 |    46.34 / 60.59 |
+| 750 / 160             | Split  |                     3 / 1 | 166.47 / 206.07 | 41.18 / 55.09 |  170.83 / 208.63 |
+
+The small cases overlap the same-code controls. This isolates manifest collection from Vite
+compilation, disk writes and server rendering. The graph shape and amount of shared CSS
+determine how much work a particular build saves.
