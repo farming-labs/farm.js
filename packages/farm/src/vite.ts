@@ -8172,7 +8172,7 @@ class LegacyManifestSPARouter {
   enqueueViewportPrefetch(element, href) {
     let task = this.viewportPrefetchTasksByHref.get(href);
     if (!task) {
-      task = { href, elements: new Set(), cancelled: false, started: false };
+      task = { href, elements: new Set(), started: false };
       this.viewportPrefetchTasksByHref.set(href, task);
       this.viewportPrefetchQueue.push(task);
     }
@@ -8188,7 +8188,6 @@ class LegacyManifestSPARouter {
     task.elements.delete(element);
     if (task.elements.size > 0) return;
     if (task.started) return;
-    task.cancelled = true;
     if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
       this.viewportPrefetchTasksByHref.delete(task.href);
     }
@@ -8197,12 +8196,11 @@ class LegacyManifestSPARouter {
   drainViewportPrefetchQueue() {
     while (this.activeViewportPrefetches < 4 && this.viewportPrefetchQueue.length > 0) {
       const task = this.viewportPrefetchQueue.shift();
-      if (task.cancelled || task.elements.size === 0) {
-        if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
-          this.viewportPrefetchTasksByHref.delete(task.href);
-        }
-        continue;
+      for (const element of task.elements) {
+        if (targetsCurrentContext(element)) break;
+        this.cancelViewportPrefetch(element);
       }
+      if (task.elements.size === 0) continue;
       task.started = true;
       this.activeViewportPrefetches += 1;
       let prefetchResult;
@@ -9753,7 +9751,6 @@ document.addEventListener('click', function(event) {
   
   const href = target.getAttribute('href');
   if (!href) return;
-  if (target.hasAttribute('download')) return;
   
   // Leave absolute URLs and non-HTTP schemes to the browser.
   if (hasAbsoluteNavigationHref(href)) return;
@@ -9761,7 +9758,6 @@ document.addEventListener('click', function(event) {
   // Don't intercept hash-only links
   if (href.startsWith('#')) return;
   
-  // Don't intercept if target is set to open in new window
   if (!targetsCurrentContext(target)) return;
   
   // Don't intercept modifier clicks (Ctrl+Click = new tab)

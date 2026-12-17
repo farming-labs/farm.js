@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { getFarmIslandValueHeaders } from "../client/island-value-protocol";
+import { targetsCurrentContext } from "../client/link-navigation";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FARM_HISTORY_CHANGE_EVENT } from "../client/history-sync";
 import {
@@ -392,6 +393,26 @@ describe("generateUniversalRouterStateProperties", () => {
     expect(router.currentPath).toBe("/start?q=replaced");
   });
 
+  function viewportLink() {
+    return { target: "_self", hasAttribute: () => false };
+  }
+
+  function createViewportRouter(Observer?: unknown) {
+    const createRouter = new Function(
+      "window",
+      "IDLE_NAVIGATION_STATE",
+      "IntersectionObserver",
+      "targetsCurrentContext",
+      `return ({${runtime}});`,
+    );
+    return createRouter(
+      { location: { pathname: "/", search: "" } },
+      { state: "idle" },
+      Observer,
+      targetsCurrentContext,
+    );
+  }
+
   it("shares viewport observation and limits generated prefetch work", async () => {
     let notifyVisibility: IntersectionObserverCallback | undefined;
     let observerCount = 0;
@@ -403,17 +424,7 @@ describe("generateUniversalRouterStateProperties", () => {
       observe() {}
       unobserve() {}
     }
-    const createRouter = new Function(
-      "window",
-      "IDLE_NAVIGATION_STATE",
-      "IntersectionObserver",
-      `return ({${runtime}});`,
-    );
-    const router = createRouter(
-      { location: { pathname: "/", search: "" } },
-      { state: "idle" },
-      MockIntersectionObserver,
-    );
+    const router = createViewportRouter(MockIntersectionObserver);
     const releases: Array<() => void> = [];
     router.prefetch = vi.fn(
       () =>
@@ -421,8 +432,8 @@ describe("generateUniversalRouterStateProperties", () => {
           releases.push(resolve);
         }),
     );
-    const links = Array.from({ length: 6 }, (_, index) => ({ index }));
-    const duplicateQueuedLink = { index: 6 };
+    const links = Array.from({ length: 6 }, viewportLink);
+    const duplicateQueuedLink = viewportLink();
     const observer = router.getPrefetchObserver("50px");
     for (const [index, link] of links.entries()) {
       router.observedPrefetchLinks.set(link, `/route/${index}`);
@@ -441,6 +452,7 @@ describe("generateUniversalRouterStateProperties", () => {
     expect(observerCount).toBe(1);
     expect(router.prefetch).toHaveBeenCalledTimes(4);
     router.cancelViewportPrefetch(links[4]);
+    links[5]!.target = "_blank";
     releases[0]();
     await Promise.resolve();
     await Promise.resolve();
@@ -459,17 +471,12 @@ describe("generateUniversalRouterStateProperties", () => {
       }
       unobserve = unobserve;
     }
-    const router = new Function(
-      "window",
-      "IDLE_NAVIGATION_STATE",
-      "IntersectionObserver",
-      `return ({${runtime}});`,
-    )({ location: { pathname: "/", search: "" } }, { state: "idle" }, Observer);
+    const router = createViewportRouter(Observer);
     const releases: Array<() => void> = [];
     router.prefetch = vi.fn(() => new Promise<void>((resolve) => releases.push(resolve)));
     const observer = router.getPrefetchObserver("50px");
     const links = [0, 1, 2, 3, 4, 5, 5, 1].map((id) => {
-      const link = { id };
+      const link = viewportLink();
       router.observedPrefetchLinks.set(link, `/route/${id}`);
       return link;
     });
@@ -498,16 +505,48 @@ describe("generateUniversalRouterStateProperties", () => {
     expect(router.prefetch).toHaveBeenLastCalledWith("/route/4");
   });
 
+  it("drops an entire queued request when its last same-tab link changes target", () => {
+    const router = createViewportRouter();
+    router.prefetch = vi.fn();
+    router.activeViewportPrefetches = 4;
+    const link = viewportLink();
+    router.enqueueViewportPrefetch(link, "/report");
+    link.target = "report";
+    router.activeViewportPrefetches--;
+    router.drainViewportPrefetchQueue();
+    expect(router.prefetch).not.toHaveBeenCalled();
+    expect(router.viewportPrefetchTasksByHref.size).toBe(0);
+    expect(router.viewportPrefetchTasksByElement.size).toBe(0);
+    link.target = "_self";
+    router.enqueueViewportPrefetch(link, "/report");
+    expect(router.prefetch).toHaveBeenCalledWith("/report");
+  });
+
+  it("keeps a replacement request for the same URL when a cancelled task drains", () => {
+    const router = createViewportRouter();
+    router.prefetch = vi.fn();
+    router.activeViewportPrefetches = 4;
+    const link = viewportLink();
+    router.enqueueViewportPrefetch(link, "/report");
+    router.cancelViewportPrefetch(link);
+    router.enqueueViewportPrefetch(link, "/report");
+    router.activeViewportPrefetches--;
+    router.drainViewportPrefetchQueue();
+    router.enqueueViewportPrefetch(viewportLink(), "/report");
+    expect(router.prefetch.mock.calls).toEqual([["/report"]]);
+    expect(router.viewportPrefetchTasksByHref.size).toBe(1);
+    expect(router.viewportPrefetchQueue).toHaveLength(0);
+  });
+
   it("continues generated viewport prefetch work after a synchronous failure", async () => {
-    const createRouter = new Function("window", "IDLE_NAVIGATION_STATE", `return ({${runtime}});`);
-    const router = createRouter({ location: { pathname: "/", search: "" } }, { state: "idle" });
+    const router = createViewportRouter();
     router.prefetch = vi.fn((href: string) => {
       if (href === "/route/0") throw new Error("prefetch failed");
       return new Promise<void>(() => undefined);
     });
 
     for (let index = 0; index < 5; index += 1) {
-      router.enqueueViewportPrefetch({ index }, `/route/${index}`);
+      router.enqueueViewportPrefetch(viewportLink(), `/route/${index}`);
     }
 
     expect(router.prefetch).toHaveBeenCalledTimes(4);

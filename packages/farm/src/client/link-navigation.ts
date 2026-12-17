@@ -1,10 +1,17 @@
 import type { FarmViewTransitionMode } from "./spa-router";
 
-/** An absent or empty anchor target inherits the document's first base target. */
-export function targetsCurrentContext(anchor: HTMLAnchorElement): boolean {
-  const target =
-    anchor.target || anchor.ownerDocument.querySelector<HTMLBaseElement>("base[target]")?.target;
+/** Downloads stay in the browser. An absent or empty target inherits the first base target. */
+export function targetsCurrentContext(anchor: HTMLAnchorElement, baseTarget?: string): boolean {
+  if (anchor.hasAttribute("download")) return false;
+  const target = anchor.target || (baseTarget ?? readBaseTarget(anchor.ownerDocument));
   return !target || target === "_self";
+}
+
+export function readBaseTarget(doc: Document): string {
+  for (const base of doc.getElementsByTagName("base")) {
+    if (base.hasAttribute("target")) return base.target;
+  }
+  return "";
 }
 
 /** The navigation options `Link` writes into its anchor. */

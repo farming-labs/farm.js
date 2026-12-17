@@ -262,6 +262,8 @@ Links inherit the first `<base target>` in the document when the anchor has no t
 
 A click handler can cancel link navigation with `event.preventDefault()`. Links with a
 `download` attribute use the browser's download behavior, including when the attribute has no filename.
+Farm.js skips automatic prefetch for downloads and links that open in another tab, window, or
+frame. This applies to every `Link` prefetch mode, including when the target comes from `<base>`.
 
 Relative navigation, prefetch, and shallow history URLs resolve against the current document in
 development and production. For example, `?tab=settings` from `/users/123?tab=profile` keeps
