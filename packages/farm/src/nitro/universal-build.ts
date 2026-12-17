@@ -11652,16 +11652,7 @@ const farmClientModulePreloadTags = [];
 const farmClientEntryPreloadTags = farmClientModulePreloads
   ? farmClientModulePreloads.entry.map(renderFarmClientModulePreload).join("")
   : "";
-// The islands entry loads its renderer lazily (RFC 0010). Its own static imports stay in the
-// entry list even when a document needs no renderer.
-const farmClientRendererPreloadTags = farmClientModulePreloads
-  ? (farmClientModulePreloads.renderer || []).map(renderFarmClientModulePreload).join("")
-  : "";
-// Islands mode's entry imports the code that renders a page or layout root when one hydrates (RFC
-// 0013), so a document that has one lists that code.
-const farmClientRootPreloadTags = farmClientModulePreloads
-  ? (farmClientModulePreloads.root || []).map(renderFarmClientModulePreload).join("")
-  : "";
+
 // The client modules a document's markup loads: its islands' boundaries and the
 // client references of its server tree. An island with a deferred strategy loads its
 // module on its own trigger, so it is not preloaded.
@@ -11733,17 +11724,22 @@ function collectFarmClientServerTreeModules(markup, listed) {
   return trees.filter((index) => !listed.has(index) && listed.add(index));
 }
 
-const farmStaticPreloadBaseCache = [
-  farmClientEntryPreloadTags + farmClientRendererPreloadTags,
-  farmClientEntryPreloadTags,
-  farmClientEntryPreloadTags + farmClientRendererPreloadTags + farmClientRootPreloadTags,
-  farmClientEntryPreloadTags,
-];
+// The manifest already excludes the entry's static imports from each group. Cache the
+// remaining indexes with their tags so page and island imports can skip exactly those files.
+function farmPreloadBase(indexes) {
+  return { indexes, tags: farmClientEntryPreloadTags + indexes.map(renderFarmClientModulePreload).join("") };
+}
+const farmEntryBase = farmPreloadBase([]);
+const farmRendererBase = farmPreloadBase(farmClientModulePreloads?.renderer || []);
+// A hydrating root loads the renderer too (RFCs 0010 and 0013). Their chunks can overlap.
+const farmRootBase = farmClientModulePreloads?.root
+  ? farmPreloadBase([...new Set(farmRendererBase.indexes.concat(farmClientModulePreloads.root))])
+  : farmRendererBase;
 
 // The entry can start for a client plugin alone. Save the renderer URLs for the first
 // navigation that needs them, without fetching or running either module on a plain page.
-const farmDeferredRendererAttribute = farmClientRendererPreloadTags && !(farmSecurityConfig.csp && farmSecurityConfig.csp.nonce)
-  ? renderFarmPreloadAttribute("data-farm-renderer", farmClientModulePreloads.renderer)
+const farmDeferredRendererAttribute = farmRendererBase.indexes.length && !(farmSecurityConfig.csp && farmSecurityConfig.csp.nonce)
+  ? renderFarmPreloadAttribute("data-farm-renderer", farmRendererBase.indexes)
   : "";
 
 function hasFarmClientPageModules(pageModule) {
@@ -11770,22 +11766,21 @@ function renderFarmClientModulePreloads(markup, pageModule, navigation, hydrates
     (typeof markup === "string" &&
       ((farmClientModulePreloads.actions && FARM_ACTION_REFERENCE_PATTERN.test(markup)) ||
        (farmClientModulePreloads.serverTrees && FARM_SERVER_TREE_PATTERN.test(markup))));
-  const baseTags = farmStaticPreloadBaseCache[(hydratesRoot ? 2 : 0) + (navigation ? 1 : 0)];
-  if (!hasPageModules && !hasMarkupRefs) return baseTags;
-  // An eager island can import React from the same chunk as the renderer. A navigation
-  // omits the base renderer links, so its island still needs that import.
-  const listed = new Set(navigation ? undefined : farmClientModulePreloads.renderer);
+  // A navigation omits both groups, so the page still needs any imports it shares with them.
+  const base = navigation ? farmEntryBase : hydratesRoot ? farmRootBase : farmRendererBase;
+  if (!hasPageModules && !hasMarkupRefs) return base.tags;
+  const listed = new Set(base.indexes);
   const extraIndexes = collectFarmClientDocumentModules(hasModuleRefs ? markup : null, pageModule, listed);
   const actionIndexes = collectFarmClientActionModules(markup, listed);
   const treeIndexes = collectFarmClientServerTreeModules(markup, listed);
   if (extraIndexes.length === 0 && actionIndexes.length === 0 && treeIndexes.length === 0) {
-    return baseTags;
+    return base.tags;
   }
   let extra = "";
   for (let i = 0; i < extraIndexes.length; i++) extra += renderFarmClientModulePreload(extraIndexes[i]);
   for (let i = 0; i < actionIndexes.length; i++) extra += renderFarmClientModulePreload(actionIndexes[i]);
   for (let i = 0; i < treeIndexes.length; i++) extra += renderFarmClientModulePreload(treeIndexes[i]);
-  return baseTags + extra;
+  return base.tags + extra;
 }
 
 function renderFarmPreloadAttribute(name, indexes) {
