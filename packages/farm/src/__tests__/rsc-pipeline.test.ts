@@ -161,6 +161,21 @@ describe("experimental.serverComponents from farm.config", () => {
     });
   });
 
+  it("passes deploy.vercel.skewProtection to the Nitro build on Vercel", async () => {
+    const root = createApp();
+    const nitroOptions = async (preset: string, skewProtection: boolean) => {
+      const config = (await createFarmRscViteConfig(
+        { deploy: { vercel: { skewProtection } } },
+        { root, command: "build", preset, outputDir: ".farm/.output" },
+      )) as Record<string, any>;
+      const plugins = config.plugins.flat(Infinity) as Array<{ name: string; options?: any }>;
+      return plugins.find((plugin) => plugin.name === "nitro")!.options.config.nitro;
+    };
+
+    expect(await nitroOptions("vercel", false)).toEqual({ vercel: { skewProtection: false } });
+    expect(await nitroOptions("node-server", true)).toBeUndefined();
+  });
+
   it("adds the mobile client for a mobile block: an entry in builds, inline under farm dev --mobile", async () => {
     const root = createApp();
     const previous = process.env.FARM_PLATFORM;

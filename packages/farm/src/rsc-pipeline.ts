@@ -13,6 +13,7 @@ import type { InlineConfig, Plugin, PluginOption, ViteDevServer } from "vite";
 import { createFarmDevLoopbackPlugin } from "./server/dev-loopback";
 import { farmDevDeletedEntriesPlugin } from "./dev-module";
 import { loadTailwindVitePlugin } from "./build/tailwind";
+import { resolveFarmVercelSkewProtection } from "./nitro/vercel-skew-protection";
 import { generateFarmClientPluginEntryCode } from "./client-plugin-build";
 import { hasFarmServerRuntimePlugins } from "./plugin-server-runtime";
 import type { FarmPlugin } from "./plugin";
@@ -281,6 +282,10 @@ export async function createFarmRscViteConfig(
     options.command === "build"
       ? await resolveFarmRscServerPlugins(userConfig, config, root)
       : undefined;
+  const nitroOptions =
+    options.command === "build"
+      ? resolveFarmVercelSkewProtection(options.preset, config.deploy?.vercel?.skewProtection)
+      : undefined;
   const farmConfig = pluginRsc.defineConfig({
     ...rscConfig,
     ...(mobileClient ? { mobileClient } : {}),
@@ -320,6 +325,7 @@ export async function createFarmRscViteConfig(
         config: {
           preset: options.preset,
           outputDir: options.outputDir && resolveDeployOutputPath(root, options.outputDir),
+          ...(nitroOptions ? { nitro: nitroOptions } : {}),
         },
       }),
       // Farm.js imports API routes and middleware itself here too, so deleting one reloads nothing.

@@ -277,6 +277,33 @@ window.addEventListener("farm:deployment-mismatch", (event) => {
 
 The deployment ID is a consistency marker, not a secret or an authorization boundary. Continue to authenticate and authorize every server action.
 
+### Skew Protection on Vercel
+
+Mismatch handling keeps a stale page from writing to a new release, but the page still has to reload. Vercel's [Skew Protection](https://vercel.com/docs/skew-protection) keeps earlier deployments running and sends a page's later requests, such as scripts, navigations, and server actions, to the deployment that rendered it. It is available on the Pro and Enterprise plans.
+
+Turn it on in the Vercel project's settings. A build that runs on Vercel needs no config: every page load sets Vercel's `__vdpl` cookie, which names the deployment.
+
+`farm deploy` builds on your machine or in CI and uploads with `vercel deploy --prebuilt`, before Vercel assigns a deployment ID. Set `deploy.vercel.skewProtection` so the build writes one:
+
+```ts
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  deploy: {
+    target: "vercel",
+    vercel: { skewProtection: true },
+  },
+});
+```
+
+Each build then writes a new deployment ID to `.vercel/output/config.json`, because Vercel fails a deployment whose ID the project has already used. The build cache never reuses such a build. `false` turns Skew Protection off, even when the project enables it.
+
+It has limits:
+
+- All tabs share one cookie. Once another tab loads a page from a newer deployment, the older tab's requests go there too, and the mismatch handling above takes over.
+- Vercel keeps a deployment reachable for 12 hours on Pro and one day on Enterprise by default. After that, requests reach the current deployment, with the same fallback.
+- A full page load always gets the current deployment.
+
 ## Self-host a Farm.js app
 
 Use `target: "node"` when you want to run the app on your own server, VPS, container, or platform that expects a long-running Node process. Farm.js builds the app with Nitro's Node server preset.
