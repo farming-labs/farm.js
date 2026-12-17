@@ -1,17 +1,16 @@
 import { Quote } from "../../components/quote";
+import { waitForStream, type StreamSearchParams } from "../../lib/stream-gate";
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function getQuote() {
-  await wait(800);
+async function getQuote(searchParams: StreamSearchParams) {
+  await waitForStream(searchParams);
   return { text: "Promises cross the wire", at: new Date("2026-10-31T00:00:00.000Z") };
 }
 
-export default function PromisePage() {
+export default function PromisePage({ searchParams }: { searchParams: StreamSearchParams }) {
   return (
     <section>
       <h1>Promise</h1>
-      <Quote quote={getQuote()} />
+      <Quote quote={getQuote(searchParams)} />
     </section>
   );
 }
