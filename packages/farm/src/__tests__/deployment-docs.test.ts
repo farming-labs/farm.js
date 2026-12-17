@@ -1,8 +1,7 @@
 // @vitest-environment node
 
 import { readFile } from "node:fs/promises";
-import { stripTypeScriptTypes } from "node:module";
-import { proxy } from "hono/proxy";
+import { createProxy, createSkewRouter } from "@farming-labs/skew";
 import { expect, it, vi } from "vitest";
 import { prepareServerActionRequest, resolveServerActionsConfig } from "../server-action-security";
 
@@ -11,16 +10,24 @@ async function readSkewExample() {
     new URL("../../../../docs/src/app/docs/deployment/page.md", import.meta.url),
     "utf8",
   );
-  const helper = page.match(/^const proxyTo = [\s\S]*?^};/m);
-  expect(helper).not.toBeNull();
-  const code = stripTypeScriptTypes(helper![0]);
-  const proxyTo = new Function("proxy", `${code}\nreturn proxyTo;`)(proxy);
-  const section = page.slice(helper!.index).split(/^##+ /m, 1)[0];
-  return { section, proxyTo };
+  const section = page.split("### Keep open pages on their release")[1].split(/^##+ /m, 1)[0];
+  const example = section.match(/^const releases = [\s\S]*?^\}\);/m);
+  expect(example).not.toBeNull();
+  const route = new Function(
+    "createProxy",
+    "createSkewRouter",
+    "serve",
+    example![0].replace(/^serve\(/m, "return serve("),
+  )(
+    createProxy,
+    createSkewRouter,
+    ({ fetch }: { fetch: ReturnType<typeof createSkewRouter> }) => fetch,
+  );
+  return { section, route };
 }
 
 it("passes login redirects through the documented skew proxy", async ({ onTestFinished }) => {
-  const { proxyTo } = await readSkewExample();
+  const { route } = await readSkewExample();
   const cookie = "session=abc; Path=/; HttpOnly";
   const headers = { Location: "/account", "Set-Cookie": cookie };
   const redirect = new Response(null, { status: 303, headers });
@@ -28,10 +35,10 @@ it("passes login redirects through the documented skew proxy", async ({ onTestFi
   onTestFinished(() => upstream.mockRestore());
 
   const request = new Request("https://app.test/login", { method: "POST" });
-  const response = await proxyTo("https://release.test")(request);
+  const response = await route(request);
   expect(upstream).toHaveBeenCalledWith(
+    "http://127.0.0.1:3002/login",
     expect.objectContaining({
-      url: "https://release.test/login",
       method: "POST",
       redirect: "manual",
     }),
@@ -42,13 +49,13 @@ it("passes login redirects through the documented skew proxy", async ({ onTestFi
 });
 
 it("validates HTTPS actions through the HTTP skew proxy", async ({ onTestFinished }) => {
-  const { section, proxyTo } = await readSkewExample();
+  const { section, route } = await readSkewExample();
   const origins = section.match(/serverActions:\s*\{\s*allowedOrigins:\s*(\[[^\]]*\])/);
   const config = resolveServerActionsConfig(
     origins ? { allowedOrigins: JSON.parse(origins[1]) } : undefined,
   );
-  const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const request = new Request(input);
+  const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
     expect(request.url).toBe("http://127.0.0.1:3001/account");
     expect(request.headers.get("x-farm-deployment-id")).toBe("a1b2c3");
     const { body } = await prepareServerActionRequest(
@@ -61,10 +68,9 @@ it("validates HTTPS actions through the HTTP skew proxy", async ({ onTestFinishe
   });
   onTestFinished(() => upstream.mockRestore());
 
-  const release = proxyTo("http://127.0.0.1:3001");
   const publicOrigin = "https://app.example.com";
   const post = (origin: string) =>
-    release(
+    route(
       new Request(`${publicOrigin}/account`, {
         method: "POST",
         headers: {
@@ -82,7 +88,6 @@ it("validates HTTPS actions through the HTTP skew proxy", async ({ onTestFinishe
   const response = await post(publicOrigin);
   expect(await response.text()).toBe("[]");
   await expect(post("https://other.example.com")).rejects.toMatchObject({
-    code: "INVALID_ORIGIN",
-    status: 403,
+    cause: { code: "INVALID_ORIGIN", status: 403 },
   });
 });

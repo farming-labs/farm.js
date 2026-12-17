@@ -2555,6 +2555,9 @@ importers:
       '@farming-labs/docs':
         specifier: ^0.2.143
         version: 0.2.143(react@19.3.1)(supports-color@10.2.2)
+      '@farming-labs/skew':
+        specifier: https://github.com/farming-labs/skew/releases/download/v0.1.0/farming-labs-skew-0.1.0.tgz
+        version: '@github.com/farming-labs/skew/releases/download/v0.1.0/farming-labs-skew-0.1.0.tgz'
       '@libsql/client':
         specifier: 0.17.4
         version: 0.17.4
@@ -29092,3 +29095,10 @@ packages:
 
   /zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
+
+  '@github.com/farming-labs/skew/releases/download/v0.1.0/farming-labs-skew-0.1.0.tgz':
+    resolution: {tarball: https://github.com/farming-labs/skew/releases/download/v0.1.0/farming-labs-skew-0.1.0.tgz}
+    name: '@farming-labs/skew'
+    version: 0.1.0
+    engines: {node: '>=22'}
+    dev: true
