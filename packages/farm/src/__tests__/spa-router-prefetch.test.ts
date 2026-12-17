@@ -42,6 +42,13 @@ describe("SPA router viewport prefetch", () => {
     );
   }
 
+  function leave(target: Element) {
+    callbacks[0]?.(
+      [{ isIntersecting: false, target } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+  }
+
   function intersectMany(targets: Element[], index = 0) {
     callbacks[index]?.(
       targets.map((target) => ({ isIntersecting: true, target }) as IntersectionObserverEntry),
@@ -60,6 +67,27 @@ describe("SPA router viewport prefetch", () => {
     vi.advanceTimersByTime(50);
 
     expect(prefetch).toHaveBeenCalledWith("/products");
+    router.destroy();
+  });
+
+  it("requires a fresh delay after scrolling past a link and back", () => {
+    const router = new SPARouter({ prefetchTimeout: 50, scrollRestoration: false });
+    const prefetch = vi.spyOn(router, "prefetch").mockResolvedValue();
+    const link = document.createElement("a");
+    link.href = "/products";
+    router.observeForPrefetch(link);
+    intersect(link);
+    vi.advanceTimersByTime(40);
+    leave(link);
+    vi.advanceTimersByTime(50);
+    expect(prefetch).not.toHaveBeenCalled();
+
+    intersect(link);
+    vi.advanceTimersByTime(49);
+    expect(prefetch).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(prefetch).toHaveBeenCalledExactlyOnceWith("/products");
+    expect(unobserve).toHaveBeenCalledWith(link);
     router.destroy();
   });
 
@@ -123,6 +151,35 @@ describe("SPA router viewport prefetch", () => {
 
     expect(callbacks).toHaveLength(1);
     expect(observe).toHaveBeenCalledTimes(2);
+    router.destroy();
+  });
+
+  it("drops an offscreen target while a visible duplicate keeps its place", async () => {
+    const router = new SPARouter({ prefetchTimeout: 50, scrollRestoration: false });
+    const releases: Array<() => void> = [];
+    const prefetch = vi
+      .spyOn(router, "prefetch")
+      .mockImplementation(() => new Promise<void>((resolve) => releases.push(resolve)));
+    const links = [0, 1, 2, 3, 4, 5, 5].map((id) => {
+      const link = document.createElement("a");
+      link.href = `/products/${id}`;
+      router.observeForPrefetch(link);
+      return link;
+    });
+    intersectMany(links);
+    vi.advanceTimersByTime(50);
+    leave(links[4]);
+    leave(links[5]);
+    releases[0]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(prefetch).toHaveBeenCalledTimes(5);
+    expect(prefetch).toHaveBeenLastCalledWith("/products/5");
+
+    intersect(links[4]);
+    vi.advanceTimersByTime(50);
+    releases[1]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(prefetch).toHaveBeenLastCalledWith("/products/4");
     router.destroy();
   });
 

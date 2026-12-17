@@ -4075,18 +4075,36 @@ ${
   currentHistoryIndex: null,
   currentHistoryState: null,
 
+  observeForPrefetch: function(element) {
+    if (!("IntersectionObserver" in window)) return;
+
+    const href = element.getAttribute("href");
+    if (!href) return;
+    this.unobserveForPrefetch(element);
+    const observer = this.getPrefetchObserver("50px");
+    this.observedPrefetchLinks.set(element, href);
+    observer.observe(element);
+  },
+
+  unobserveForPrefetch: function(element) {
+    if (this.observedPrefetchLinks.delete(element)) {
+      this.prefetchObserver?.unobserve(element);
+    }
+    this.cancelViewportPrefetch(element);
+  },
+
   getPrefetchObserver: function(rootMargin) {
     if (this.prefetchObserver) return this.prefetchObserver;
     const router = this;
     this.prefetchObserver = new IntersectionObserver(function(entries) {
       for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
         const element = entry.target;
+        if (!entry.isIntersecting) {
+          router.cancelViewportPrefetch(element);
+          continue;
+        }
         const href = router.observedPrefetchLinks.get(element);
-        if (!href) continue;
-        router.prefetchObserver.unobserve(element);
-        router.observedPrefetchLinks.delete(element);
-        router.enqueueViewportPrefetch(element, href);
+        if (href) router.enqueueViewportPrefetch(element, href);
       }
     }, { rootMargin: rootMargin });
     return this.prefetchObserver;
@@ -4094,6 +4112,10 @@ ${
 
   enqueueViewportPrefetch: function(element, href) {
     let task = this.viewportPrefetchTasksByHref.get(href);
+    if (task?.started) {
+      this.unobserveForPrefetch(element);
+      return;
+    }
     if (!task) {
       task = { href: href, elements: new Set(), cancelled: false, started: false };
       this.viewportPrefetchTasksByHref.set(href, task);
@@ -4127,7 +4149,9 @@ ${
         continue;
       }
 
+      // Until dispatch a link can still scroll out of view and give up its place.
       task.started = true;
+      for (const element of task.elements) this.unobserveForPrefetch(element);
       this.activeViewportPrefetches += 1;
       let prefetchResult;
       try {
@@ -4141,11 +4165,6 @@ ${
         .finally(() => {
           if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
             this.viewportPrefetchTasksByHref.delete(task.href);
-          }
-          for (const element of task.elements) {
-            if (this.viewportPrefetchTasksByElement.get(element) === task) {
-              this.viewportPrefetchTasksByElement.delete(element);
-            }
           }
           this.activeViewportPrefetches -= 1;
           this.drainViewportPrefetchQueue();
@@ -5408,23 +5427,6 @@ ${generateUniversalRouterStateProperties()}
       });
   },
 
-  observeForPrefetch: function(element) {
-    if (!("IntersectionObserver" in window)) return;
-
-    const href = element.getAttribute("href");
-    if (!href) return;
-    this.unobserveForPrefetch(element);
-    const observer = this.getPrefetchObserver("50px");
-    this.observedPrefetchLinks.set(element, href);
-    observer.observe(element);
-  },
-
-  unobserveForPrefetch: function(element) {
-    if (this.observedPrefetchLinks.delete(element)) {
-      this.prefetchObserver?.unobserve(element);
-    }
-    this.cancelViewportPrefetch(element);
-  }
 };
 
 const farmClientRuntime = ${
@@ -7335,23 +7337,6 @@ ${
       });
   },
   
-  observeForPrefetch: function(element) {
-    if (!("IntersectionObserver" in window)) return;
-
-    const href = element.getAttribute("href");
-    if (!href) return;
-    this.unobserveForPrefetch(element);
-    const observer = this.getPrefetchObserver("50px");
-    this.observedPrefetchLinks.set(element, href);
-    observer.observe(element);
-  },
-
-  unobserveForPrefetch: function(element) {
-    if (this.observedPrefetchLinks.delete(element)) {
-      this.prefetchObserver?.unobserve(element);
-    }
-    this.cancelViewportPrefetch(element);
-  }
 };
 
 /*farm-router-end*/

@@ -270,8 +270,11 @@ Native anchor behavior still takes precedence: for example, a `Link` with a `dow
 handled by the browser instead of Farm.js's SPA router. Absolute URI schemes such as `mailto:`, `tel:`,
 `sms:`, and same-origin `blob:` URLs are passed through unchanged and are never prefetched as app routes. Literal custom
 schemes such as `customapp:open` are validated from their URI grammar and work without registration.
-Viewport prefetch uses a short scroll guard and is cancelled if its link unmounts before the guard
-expires. Intent prefetches are deduplicated while active; after an attempt settles, a later hover,
+Viewport prefetch drops queued work when a link scrolls away or unmounts, unless another
+visible link still points to that destination. A link that comes back into view can prefetch again.
+In development, leaving during the short scroll delay cancels the timer too. Requests already
+in flight finish so a navigation can reuse them.
+Intent prefetches are deduplicated while active; after an attempt settles, a later hover,
 focus, or touch can retry while successful route data remains deduplicated by the router cache.
 A `Link` prefetches the same way on a page that never hydrates, such as a page with no client
 component or a server component in islands mode. It writes a mode other than the default into its

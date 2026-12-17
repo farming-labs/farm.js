@@ -450,6 +450,54 @@ describe("generateUniversalRouterStateProperties", () => {
     expect(router.prefetch.mock.calls.filter(([href]) => href === "/route/5")).toHaveLength(1);
   });
 
+  it("keeps observing queued links until a slot opens and drops offscreen work", async () => {
+    let notify!: IntersectionObserverCallback;
+    const unobserve = vi.fn();
+    class Observer {
+      constructor(callback: IntersectionObserverCallback) {
+        notify = callback;
+      }
+      unobserve = unobserve;
+    }
+    const router = new Function(
+      "window",
+      "IDLE_NAVIGATION_STATE",
+      "IntersectionObserver",
+      `return ({${runtime}});`,
+    )({ location: { pathname: "/", search: "" } }, { state: "idle" }, Observer);
+    const releases: Array<() => void> = [];
+    router.prefetch = vi.fn(() => new Promise<void>((resolve) => releases.push(resolve)));
+    const observer = router.getPrefetchObserver("50px");
+    const links = [0, 1, 2, 3, 4, 5, 5, 1].map((id) => {
+      const link = { id };
+      router.observedPrefetchLinks.set(link, `/route/${id}`);
+      return link;
+    });
+    function visibility(targets: typeof links, isIntersecting: boolean) {
+      notify(
+        targets.map((target) => ({ target, isIntersecting }) as IntersectionObserverEntry),
+        observer,
+      );
+    }
+    visibility(links, true);
+    expect(router.prefetch).toHaveBeenCalledTimes(4);
+    visibility([links[4], links[5]], false);
+    releases[0]();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(router.prefetch).toHaveBeenCalledTimes(5);
+    expect(router.prefetch).toHaveBeenLastCalledWith("/route/5");
+    expect(unobserve).toHaveBeenCalledWith(links[6]);
+    expect(unobserve).toHaveBeenCalledWith(links[7]);
+
+    visibility([links[4]], true);
+    releases[1]();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(router.prefetch).toHaveBeenCalledTimes(6);
+    expect(router.prefetch).toHaveBeenLastCalledWith("/route/4");
+  });
+
   it("continues generated viewport prefetch work after a synchronous failure", async () => {
     const createRouter = new Function("window", "IDLE_NAVIGATION_STATE", `return ({${runtime}});`);
     const router = createRouter({ location: { pathname: "/", search: "" } }, { state: "idle" });
