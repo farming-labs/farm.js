@@ -1766,6 +1766,81 @@ test("basic starters ship what agents read: server-rendered copy and an Open Gra
   }
 });
 
+test("React starters leave the /docs pages to the docs theme", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-farm-app-docs-styles-"));
+
+  try {
+    for (const template of ["basic", "auth", "better-auth", "react-compiler"]) {
+      const projectName = `docs-styles-${template}-app`;
+      execFileSync(
+        process.execPath,
+        [
+          path.join(packageDir, "bin/create-farm-app.js"),
+          projectName,
+          "--template",
+          template,
+          "--typescript",
+          "--skip-install",
+        ],
+        { cwd: tempDir, stdio: "pipe" },
+      );
+      const generatedDir = path.join(tempDir, projectName);
+      assert.ok(
+        (await readGeneratedFiles(generatedDir, /^docs\.config\.ts$/)).length > 0,
+        `${template} ships docs`,
+      );
+
+      // The docs pages link the app's global stylesheet after the docs theme. Unlayered rules
+      // beat every cascade layer, so an unlayered `body { background: #000 }` painted the light
+      // docs theme black. In `@layer base`, with Tailwind's reset, the theme overrides them.
+      const styles = await readFile(path.join(generatedDir, "src/app/globals.css"), "utf8");
+      const { layered, unlayered } = splitTopLevelRules(styles);
+      const elementRule =
+        /^(?:\*|html|body|a|code|button|input|::selection|:focus-visible)(?![\w-])/;
+      assert.deepEqual(
+        unlayered.filter((selector) => elementRule.test(selector)),
+        [],
+        `${template} styles elements outside @layer base`,
+      );
+      assert.ok(layered.base?.includes("body"), `${template} styles body in @layer base`);
+    }
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+/** The selectors of a stylesheet's unlayered rules, and those of the rules in each `@layer`. */
+function splitTopLevelRules(css) {
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const layered = {};
+  const unlayered = [];
+  let index = 0;
+  while (index < source.length) {
+    const open = source.indexOf("{", index);
+    const statementEnd = source.indexOf(";", index);
+    if (open === -1) break;
+    if (statementEnd !== -1 && statementEnd < open) {
+      index = statementEnd + 1;
+      continue;
+    }
+    let depth = 1;
+    let close = open + 1;
+    for (; depth > 0; close++) {
+      if (source[close] === "{") depth++;
+      if (source[close] === "}") depth--;
+    }
+    const prelude = source.slice(index, open).trim();
+    const layer = prelude.match(/^@layer\s+([\w-]+)$/);
+    if (layer) {
+      layered[layer[1]] = splitTopLevelRules(source.slice(open + 1, close - 1)).unlayered;
+    } else if (!prelude.startsWith("@")) {
+      unlayered.push(prelude);
+    }
+    index = close;
+  }
+  return { layered, unlayered };
+}
+
 test("starter templates pin the @farming-labs/* versions the docs app runs", async () => {
   const docsManifest = JSON.parse(
     await readFile(path.resolve(packageDir, "..", "..", "docs", "package.json"), "utf8"),
