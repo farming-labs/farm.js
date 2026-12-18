@@ -428,11 +428,15 @@ export function startFarmIslandsBoot(
     idle = true;
     whenIdle(() => void start());
   };
-  // Islands render with display:contents, so observe their children, as the scheduler does. They
-  // are judged once parsed: a streamed island's children may not have arrived when it does.
+  // Match island-runtime.ts without importing the runtime into the boot entry.
+  const visibleChildren = (parent: Element): Element[] =>
+    Array.from(parent.children).flatMap((child) =>
+      getComputedStyle(child).display === "contents" ? visibleChildren(child) : child,
+    );
+  // A streamed island's children may not have arrived when it does.
   const parsedVisible: Element[] = [];
   const observeVisible = (island: Element) => {
-    const targets = island.getClientRects().length > 0 ? [island] : Array.from(island.children);
+    const targets = island.getClientRects().length > 0 ? [island] : visibleChildren(island);
     if (!visibility || targets.length === 0) void start();
     else for (const target of targets) visibility.observe(target);
   };

@@ -5762,6 +5762,7 @@ function createLayoutPageBoundary(route, pageElement, serverHtml) {
     "data-farm-layout-client": "true",
     "data-farm-island": "page",
     "data-farm-island-strategy": route.islandStrategy || "load",
+    style: { display: "contents" },
   };
   if (typeof serverHtml === "string") {
     props.suppressHydrationWarning = true;
@@ -14208,6 +14209,7 @@ ${
                   : {}),
                 "data-farm-island": "page",
                 "data-farm-island-strategy": hydrationIslandStrategy,
+                style: { display: "contents" },
               },
               pageElement,
             );

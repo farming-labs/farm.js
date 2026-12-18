@@ -78,10 +78,11 @@ describe("a root layout that renders the document", () => {
       "package.json": '{"type":"module","private":true}',
       "src/app/layout.tsx": `import { Link } from "@farm.js/core/client";
 export default function RootLayout({ children }) {
-  return <html lang="en"><body><nav><Link id="home" href="/">Home</Link> <Link id="about" href="/about">About</Link></nav><main>{children}</main></body></html>;
+  return <html lang="en"><body><nav><Link id="home" href="/">Home</Link> <Link id="about" href="/about">About</Link></nav><main style={{ height: 360 }}>{children}</main></body></html>;
 }`,
       "src/app/page.tsx": "export default function Home() { return <h1>Home</h1>; }",
-      "src/app/about/page.tsx": "export default function About() { return <h1>About</h1>; }",
+      "src/app/about/page.tsx":
+        'export default function About() { return <h1 style={{ margin: 0, height: "100%" }}>About</h1>; }',
     };
     for (const [relativePath, source] of Object.entries(files)) {
       await fs.mkdir(path.dirname(path.join(root, relativePath)), { recursive: true });
@@ -106,6 +107,7 @@ export default function RootLayout({ children }) {
       await page.click("#about");
       await page.waitForFunction(() => document.querySelector("h1")?.textContent === "About");
       expect(page.url()).toMatch(/\/about$/);
+      expect(await page.locator("h1").evaluate((el) => el.clientHeight)).toBe(360);
       expect(await navCount()).toBe(1);
 
       await page.click("#home");

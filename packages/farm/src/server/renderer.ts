@@ -934,6 +934,8 @@ export class ServerRenderer {
         ...(options.layoutShouldHydrate ? { "data-farm-layout-client": "true" } : {}),
         "data-farm-island": "page",
         "data-farm-island-strategy": options.islandStrategy || "load",
+        // Keep the hydration target without inserting a box between the layout and the page.
+        style: { display: "contents" },
       },
       pageElement,
     );

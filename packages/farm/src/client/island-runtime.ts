@@ -8,6 +8,17 @@ import {
 } from "../island";
 import { observeIslandVisibility } from "./island-triggers";
 
+// Only a box can intersect. A page can contain further boxless layout or island markers.
+function visibleChildren(parent: Element): Element[] {
+  return Array.from(parent.children).flatMap((child) =>
+    getComputedStyle(child).display === "contents" ? visibleChildren(child) : child,
+  );
+}
+
+function visibilityTargets(container: Element): Element[] {
+  return container.getClientRects().length > 0 ? [container] : visibleChildren(container);
+}
+
 export interface ScheduleFarmIslandHydrationOptions<T> {
   container: Element;
   strategy?: FarmIslandStrategy | null;
@@ -254,13 +265,16 @@ export function watchFarmIslandTriggers(
     const outer = element.parentElement?.closest(island);
     return !outer || !scope.contains(outer);
   });
+  const visible: Element[][] = [];
   const isDue = (element: Element) => {
     const strategy = element.getAttribute("strategy");
     if (hasQueuedTarget(element)) return true;
     if (strategy === "interaction" || strategy === "idle") return false;
     if (strategy !== "visible" || typeof IntersectionObserver !== "function") return true;
-    // Islands render with display:contents: the scheduler observes their children instead.
-    return element.getClientRects().length === 0 && element.children.length === 0;
+    const targets = visibilityTargets(element);
+    if (targets.length === 0) return true;
+    visible.push(targets);
+    return false;
   };
   if (outermost.some(isDue)) return null;
 
@@ -275,9 +289,7 @@ export function watchFarmIslandTriggers(
   if (outermost.some((element) => element.getAttribute("strategy") === "idle")) {
     cleanups.push(runWhenIdle(fire));
   }
-  for (const element of outermost) {
-    if (element.getAttribute("strategy") !== "visible") continue;
-    const targets = element.getClientRects().length > 0 ? [element] : Array.from(element.children);
+  for (const targets of visible) {
     cleanups.push(observeIslandVisibility(document, targets, fire));
   }
 
@@ -516,11 +528,7 @@ export function scheduleFarmIslandHydration<T>({
         return;
       }
 
-      // Isolated boundary markers render with display:contents, so the
-      // container itself has no box and can never intersect. Observe its
-      // element children instead; with nothing observable, start now.
-      const targets =
-        container.getClientRects().length > 0 ? [container] : Array.from(container.children);
+      const targets = visibilityTargets(container);
       if (targets.length === 0) {
         start();
         return;

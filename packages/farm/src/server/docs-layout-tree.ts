@@ -99,6 +99,7 @@ export async function createFarmDocsLayoutTree(
     ...(layoutHydrates ? { "data-farm-layout-client": "true" } : {}),
     "data-farm-island": "page",
     "data-farm-island-strategy": resolveFarmDocsLayoutIslandStrategy(options.layouts),
+    style: { display: "contents" },
     dangerouslySetInnerHTML: { __html: options.pageHtml },
   });
   for (let index = options.layouts.length - 1; index >= 0; index--) {
