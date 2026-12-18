@@ -2698,7 +2698,7 @@ async function buildClient(
           const islandStrategy = resolveFarmRouteRootStrategy(
             route,
             metadata,
-            clientLayouts,
+            applicableClientLayouts.length > 0 ? clientLayouts : [],
             root,
             islandsMode,
           );
@@ -8844,10 +8844,13 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
         return order || left.index - right.index;
       })
       .map(({ route }) => route);
-    const layoutHydrationEntries = layoutHydrationPlans.map((layout) => ({
-      ...layout,
-      ...layout.hydration,
-    }));
+    // A hydrating layout's root includes its server ancestors, so keep the entire
+    // chain when any layout can contribute to a page's strategy.
+    const layoutHydrationEntries = layoutHydrationPlans.some(
+      ({ hydration }) => hydration.shouldHydrate || hydration.hasIsolatedClientBoundaries,
+    )
+      ? layoutHydrationPlans.map((layout) => ({ ...layout, ...layout.hydration }))
+      : [];
     const pageRootStrategies = new Map<string, string>();
     for (const route of orderedPageRoutes) {
       if (isFarmMarkdownPageFile(route.modulePath)) continue;
