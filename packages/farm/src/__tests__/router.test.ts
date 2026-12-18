@@ -162,4 +162,37 @@ describe("route helpers", () => {
       true,
     );
   });
+
+  it("prevents null-byte and encoded-slash collisions in indexed static route matching", () => {
+    const router = createFarmRouter(["/", "/a/b", "/café", "/docs/[slug]"]);
+    expect(router.match("/a/b")?.route.path).toBe("/a/b");
+    expect(router.match("/%61/b")?.route.path).toBe("/a/b");
+    expect(router.match("/a%00b")).toBeNull();
+    expect(router.match("/a%2Fb")).toBeNull();
+    expect(router.match("/café")?.route.path).toBe("/café");
+    expect(router.match("/caf%C3%A9")?.route.path).toBe("/café");
+    expect(router.match("/docs/intro")).toMatchObject({
+      route: { path: "/docs/[slug]" },
+      params: { slug: "intro" },
+    });
+  });
+
+  it("preserves trailing slash, query, hash, and active-route edge cases on static fast paths", () => {
+    expect(buildFarmRoutePath("/", {}, { trailingSlash: true })).toBe("/");
+    expect(buildFarmRoutePath("/docs/getting-started")).toBe("/docs/getting-started");
+    expect(
+      buildFarmRoutePath("/docs/getting-started", {}, { trailingSlash: true, hash: "#top" }),
+    ).toBe("/docs/getting-started/#top");
+    expect(
+      buildFarmRoutePath("/docs/getting-started", {}, { query: { tab: "api" }, hash: "intro" }),
+    ).toBe("/docs/getting-started?tab=api#intro");
+
+    expect(isFarmRouteActive("/", "/", { exact: false })).toBe(true);
+    expect(isFarmRouteActive("/", "/docs", { exact: false })).toBe(false);
+    expect(isFarmRouteActive("/docs", "/docs-v2", { exact: false })).toBe(false);
+    expect(isFarmRouteActive("/docs", "/%64ocs/routing", { exact: false })).toBe(true);
+    expect(isFarmRouteActive("/docs/getting-started", "/%64ocs/getting-started")).toBe(true);
+    expect(isFarmRouteActive("/docs", "/docs/..")).toBe(false);
+    expect(isFarmRouteActive("/", "/docs/..")).toBe(true);
+  });
 });

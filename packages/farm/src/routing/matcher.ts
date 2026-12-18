@@ -99,12 +99,11 @@ export function matchDecodedParts(
   parts: string[],
   allowTrailingSegments = false,
 ): FarmRouterParams | null {
-  const params: FarmRouterParams = {};
-
   if (segments.length === 0) {
-    return parts.length === 0 ? params : null;
+    return parts.length === 0 ? {} : null;
   }
 
+  let params: FarmRouterParams | undefined;
   let pathIndex = 0;
 
   for (const segment of segments) {
@@ -117,7 +116,7 @@ export function matchDecodedParts(
     if (segment.catchAll) {
       const remaining = parts.slice(pathIndex);
       if (remaining.length === 0 && !segment.optional) return null;
-      params[segment.name] = remaining.join("/");
+      (params ??= {})[segment.name] = remaining.join("/");
       pathIndex = parts.length;
       continue;
     }
@@ -125,15 +124,17 @@ export function matchDecodedParts(
     // A decoded segment is empty only when there is none: a non-empty escape decodes to text.
     const value = parts[pathIndex];
     if (!value) return null;
-    params[segment.name] = value;
+    (params ??= {})[segment.name] = value;
     pathIndex++;
   }
 
-  return allowTrailingSegments || pathIndex === parts.length ? params : null;
+  return allowTrailingSegments || pathIndex === parts.length ? (params ?? {}) : null;
 }
 
 export function normalizePathname(value: string) {
-  const raw = value || "/";
+  if (!value || value === "/") return "/";
+  if (PLAIN_STATIC_ROUTE_PATTERN.test(value)) return value;
+  const raw = value;
   let pathname = raw;
 
   try {
@@ -150,7 +151,9 @@ export function normalizePathname(value: string) {
 
 /** The decoded segments of a normalized pathname, which `matchDecodedParts` reads. */
 export function splitDecodedPathname(pathname: string) {
-  return pathname.split("/").filter(Boolean).map(decodePathSegment);
+  if (pathname === "/") return [];
+  const parts = pathname.split("/").filter(Boolean);
+  return pathname.includes("%") ? parts.map(decodePathSegment) : parts;
 }
 
 export function normalizeRoutePattern(value: string) {
