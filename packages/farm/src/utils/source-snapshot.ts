@@ -339,13 +339,24 @@ export function hasFarmNodeModulesDirectory(directory: string): boolean {
   );
 }
 
+function isBuildPackageManifest(value: unknown): boolean {
+  return !snapshotTracked && value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** @internal Only a successful read in the current immutable build establishes presence. */
+export function hasFarmPackageManifest(file: string): boolean {
+  const manifests = !snapshotTracked && snapshot && snapshot.get("package-manifest");
+  const entry = manifests && manifests.get(farmSourceSnapshotPathKey(file));
+  return (entry && isBuildPackageManifest(entry.value)) || fs.existsSync(file);
+}
+
 /**
  * @internal Read and parse a package.json once per immutable build or dev plan. Callers share
  * the object and must not change it. Returns null when the file is missing or not JSON.
  */
 export function readFarmPackageManifest(file: string): Record<string, any> | null {
   const key = farmSourceSnapshotPathKey(file);
-  return memoizeInFarmSourceSnapshot(
+  return memoizeInFarmSourceSnapshot<Record<string, any> | null>(
     "package-manifest",
     key,
     () => {
@@ -357,11 +368,7 @@ export function readFarmPackageManifest(file: string): Record<string, any> | nul
         return null;
       }
     },
-    (manifest) =>
-      !snapshotTracked &&
-      manifest !== null &&
-      typeof manifest === "object" &&
-      !Array.isArray(manifest),
+    isBuildPackageManifest,
   );
 }
 

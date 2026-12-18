@@ -42,6 +42,7 @@ import {
   getFarmSourceStamp,
   hasActiveFarmSourceSnapshot,
   hasFarmNodeModulesDirectory,
+  hasFarmPackageManifest,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
   noteFarmSourceReads,
@@ -3411,66 +3412,44 @@ function resolvePackageModuleSourcePath(
   specifier: string,
   root?: string,
 ): string | null {
-  const packageParts = specifier.split("/");
-  const packageName = specifier.startsWith("@")
-    ? packageParts.slice(0, 2).join("/")
-    : packageParts[0];
-  const packageSubpath = packageParts.slice(packageName.startsWith("@") ? 2 : 1).join("/");
-  const packageDirectory = findPackageDirectory(importerPath, packageName, root);
-  if (!packageDirectory) return null;
+  let slash = specifier.indexOf("/");
+  if (slash >= 0 && specifier.startsWith("@")) slash = specifier.indexOf("/", slash + 1);
+  const packageName = slash < 0 ? specifier : specifier.slice(0, slash);
+  const packageSubpath = slash < 0 ? "" : specifier.slice(slash + 1);
+  const file = findPackageJson(importerPath, packageName, root);
+  if (!file) return null;
 
-  const packageJsonPath = path.join(packageDirectory, "package.json");
-  const packageJson = readFarmPackageManifest(packageJsonPath);
-  const exportKey = packageSubpath ? `./${packageSubpath}` : ".";
-  const exportTarget = resolvePackageExport(packageJson?.exports, exportKey);
+  const directory = path.dirname(file);
+  const manifest = readFarmPackageManifest(file);
   const candidates = new Set<string>();
-
-  if (exportTarget?.startsWith("./")) {
-    candidates.add(path.resolve(packageDirectory, exportTarget));
-  }
-  if (packageSubpath) {
-    candidates.add(path.join(packageDirectory, packageSubpath));
-  } else {
-    for (const entry of [packageJson?.browser, packageJson?.module, packageJson?.main]) {
-      if (typeof entry === "string") candidates.add(path.resolve(packageDirectory, entry));
+  if (manifest) {
+    const target = resolvePackageExport(
+      manifest.exports,
+      packageSubpath ? `./${packageSubpath}` : ".",
+    );
+    if (target && target.startsWith("./")) candidates.add(path.resolve(directory, target));
+    if (!packageSubpath) {
+      for (const entry of [manifest.browser, manifest.module, manifest.main]) {
+        if (typeof entry === "string") candidates.add(path.resolve(directory, entry));
+      }
     }
-    candidates.add(path.join(packageDirectory, "index"));
   }
-
+  candidates.add(path.join(directory, packageSubpath || "index"));
   return resolveSourceCandidate(candidates);
 }
 
-function findPackageDirectory(
-  importerPath: string,
-  packageName: string,
-  root?: string,
-): string | null {
-  const searchRoots = new Set<string>();
-  let current = path.dirname(importerPath);
-  while (true) {
-    searchRoots.add(current);
-    const parent = path.dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-  if (root) {
-    current = path.resolve(root);
-    while (true) {
-      searchRoots.add(current);
-      const parent = path.dirname(current);
-      if (parent === current) break;
-      current = parent;
+function findPackageJson(importerPath: string, packageName: string, root?: string): string | null {
+  const seen = new Set<string>();
+  const search = (start: string) => {
+    for (let dir = start; !seen.has(dir); dir = path.dirname(dir)) {
+      seen.add(dir);
+      if (!hasFarmNodeModulesDirectory(dir)) continue;
+      const file = path.join(dir, "node_modules", packageName, "package.json");
+      if (hasFarmPackageManifest(file)) return file;
     }
-  }
-
-  for (const searchRoot of searchRoots) {
-    if (!hasFarmNodeModulesDirectory(searchRoot)) continue;
-    const packageDirectory = path.join(searchRoot, "node_modules", packageName);
-    if (fs.existsSync(path.join(packageDirectory, "package.json"))) {
-      return packageDirectory;
-    }
-  }
-  return null;
+    return null;
+  };
+  return search(path.dirname(importerPath)) || (root ? search(path.resolve(root)) : null);
 }
 
 function resolvePackageExport(exportsField: unknown, exportKey: string): string | null {
