@@ -1276,6 +1276,7 @@ export function enforceFarmIsolatedHydrationRouteBudget(
   }
 
   for (const layout of sortedLayouts) {
+    if (!layout.metadata.hasIsolatedClientBoundaries) continue;
     const hasRouteWideAncestor = sortedLayouts.some(
       (ancestor) =>
         ancestor !== layout &&
@@ -1283,7 +1284,7 @@ export function enforceFarmIsolatedHydrationRouteBudget(
         ancestor.metadata.shouldHydrate &&
         layoutAppliesToRoute(ancestor.pattern, layout.pattern),
     );
-    if (hasRouteWideAncestor && layout.metadata.hasIsolatedClientBoundaries) {
+    if (hasRouteWideAncestor) {
       if (options.serverOwners) {
         // Islands mode: the ancestor's root rebuilds this server layout from its tree, as
         // getClientModuleHydrationPlan plans a layout that hydrates as one root. Its module stays
