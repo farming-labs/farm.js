@@ -3416,6 +3416,8 @@ export function generateFarmClientRouteTableRuntime(options: {
    * route, params and layouts the document names (getFarmClientBootRoutes).
    */
   lazyMatcher?: boolean;
+  /** Whether the client entry registers any client route slots that use `matchFarmRoute`. */
+  routeSlots?: boolean;
 }): string {
   // A navigation that waits for the table fetches its page meanwhile, as a prefetch it then
   // reads. A navigation that streams would lose its stream to a prefetch, which reads the whole
@@ -3454,8 +3456,7 @@ ${
     ? `// The matcher, which loads with the table. Until then the entry matches only the document's own
 // path (readFarmClientBootRoute).
 let createFarmRouter = null;
-let isFarmRouteActive = null;
-let matchFarmRoute = null;
+let isFarmRouteActive = null;${options.routeSlots !== false ? "\nlet matchFarmRoute = null;" : ""}
 let clientRouteMatcher = null;
 let clientPageRouteMatcher = null;
 let farmClientBootRoute = null;`
@@ -3504,8 +3505,7 @@ function loadFarmClientRouteTable() {
 ${
   lazy
     ? `    createFarmRouter = module.createFarmRouter;
-    isFarmRouteActive = module.isFarmRouteActive;
-    matchFarmRoute = module.matchFarmRoute;
+    isFarmRouteActive = module.isFarmRouteActive;${options.routeSlots !== false ? "\n    matchFarmRoute = module.matchFarmRoute;" : ""}
 `
     : ""
 }    setFarmClientRoutes(module.default);
@@ -5667,6 +5667,7 @@ async function createFarmServerTreePageElement() { return null; }
   return wrapFarmIsolatedClientGraph(React, element);
 }`
       : `function wrapFarmRouteClientGraph(element) { return element; }`;
+  const hasClientRouteSlots = clientRouteSlots.length > 0;
   clientRouteSlots.forEach((slot, index) => {
     const importPath = toImportPath(slot.modulePath);
     imports.push(`import RouteSlot${index} from "${importPath}";`);
@@ -5690,9 +5691,9 @@ ${rendererClientImports}
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, replayFarmQueuedInteraction, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
-${lazyMatcher ? "" : 'import { createFarmRouter, isFarmRouteActive, matchFarmRoute } from "@farm.js/core/router";'}
+${lazyMatcher ? "" : `import { createFarmRouter, isFarmRouteActive${hasClientRouteSlots ? ", matchFarmRoute" : ""} } from "@farm.js/core/router";`}
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
 ${i18nClientRuntime}
@@ -5718,15 +5719,20 @@ ${generateFarmClientRouteTableRuntime({
   docs: clientPages.some((page) => page.docs),
   streamNavigations: islandValues,
   lazyMatcher,
+  routeSlots: hasClientRouteSlots,
 })}
 ${generateClientPageDirectorySource()}
 
 ${lazyRendererRuntime}${isolatedHydrationRuntime}
 ${routeClientGraphRuntime}
 
-const clientRouteSlots = [
+${
+  hasClientRouteSlots
+    ? `const clientRouteSlots = [
 ${routeSlotEntries.join(",\n")}
-];
+];`
+    : ""
+}
 
 // Layout routes for wrapping client components
 const layoutRoutes = [
@@ -5971,7 +5977,9 @@ function renderFarmRoute(root, route) {
 }
 /*farm-root-end*/
 
-/*farm-router-start*/
+${
+  hasClientRouteSlots
+    ? `/*farm-router-start*/
 function matchesRoutePrefix(pathname, pattern) {
   return pattern === "/" ||
     isFarmRouteActive(pattern, getFarmRoutePathname(pathname), { exact: false });
@@ -5999,6 +6007,15 @@ function findClientRouteSlot(slot) {
       candidate.interception === slot.interception &&
       candidate.fallback === slot.fallback;
   });
+}
+`
+    : `/*farm-router-start*/
+const activeRouteInterception = null;
+const matchInterceptedRouteSlot = () => null;
+const findClientRouteSlot = () => undefined;
+const renderRouteInterception = () => false;
+const clearRouteInterception = () => false;
+/*farm-router-end*/`
 }
 
 /**
@@ -6078,7 +6095,9 @@ function readFarmDocumentPayload(doc) {
 }
 
 /*farm-router-end*/
-const routeSlotRoots = new Map();
+${
+  hasClientRouteSlots
+    ? `const routeSlotRoots = new Map();
 /*farm-router-start*/
 let activeRouteInterception = null;
 
@@ -6203,7 +6222,9 @@ function clearRouteInterception(destination) {
   return destination === active.from;
 }
 
-/*farm-router-end*/
+/*farm-router-end*/`
+    : ""
+}
 // State
 let reactRoot = null;
 let reactRootContainer = null;
@@ -6298,7 +6319,7 @@ ${
     return;
   }
 
-  hydrateInitialRouteSlots();
+  ${hasClientRouteSlots ? "hydrateInitialRouteSlots();" : ""}
 
   if (!matched) {
     return;
@@ -7127,7 +7148,7 @@ ${
     ${islandValues ? "const keepValues = keepFarmIslandValues(currentRoot);" : ""}
     const rootWasReactOwned = reactRootContainer === currentRoot;
     resetReactRoot();
-    resetRouteSlotRoots();
+    ${hasClientRouteSlots ? "resetRouteSlotRoots();" : ""}
     // A route whose layouts hydrate renders them for its own root (inline client components,
     // islands mode's layout trees), so the HTML of shared layouts is replaced too.
     const replacedSharedBoundary = rootWasReactOwned || hydrateLayouts
@@ -7145,7 +7166,7 @@ ${
     }
     ${islandValues ? "keepValues();" : ""}
     window.__FARM_ROUTE_SLOTS__ = nextRouteSlots;
-    hydrateInitialRouteSlots();
+    ${hasClientRouteSlots ? "hydrateInitialRouteSlots();" : ""}
 
     // Check if the new HTML contains an interactive route boundary.
     if (matched) {
@@ -7215,7 +7236,7 @@ ${
     if (!doc.documentElement || !doc.body) return false;
 
     resetReactRoot();
-    resetRouteSlotRoots();
+    ${hasClientRouteSlots ? "resetRouteSlotRoots();" : ""}
     ${isolatedHydrationEnabled ? "disposeFarmIsolatedClientBoundaries(document);" : ""}
 
     Array.from(document.documentElement.attributes).forEach(function(attr) {
