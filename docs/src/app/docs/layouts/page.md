@@ -42,6 +42,13 @@ export default function RootLayout({ children }: LayoutProps) {
 A React page can use `useId()` under a server-only layout. For example, a label's
 `htmlFor` and its input's `id` keep the same value when the page becomes interactive.
 
+## Sizing a page
+
+Farm.js uses `display: contents` on the page boundary. A page with `height: 100%` can
+fill the space its layout gives it. In a flex or grid layout, each top-level element
+returned by the page participates in that layout. To keep several elements in one
+grid cell or scroll them together, wrap them in a container in your page.
+
 ## Nested layouts
 
 A layout file wraps every page below its folder. Use this for dashboards, docs, account settings, or any area with shared navigation and chrome.

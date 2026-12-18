@@ -1835,7 +1835,7 @@ export default function Page() {
 "use client";
 import "./shared.css";
 export default function RootLayout({ children }) {
-  return <html><body><a id="to-styled" href="/styled">styled</a>{children}</body></html>;
+  return <html><body><a id="to-styled" href="/styled">styled</a><div style={{ height: 360 }}>{children}</div></body></html>;
 }`,
       );
       await fs.writeFile(
@@ -1845,7 +1845,7 @@ export default function RootLayout({ children }) {
       await fs.mkdir(path.join(app, "styled"), { recursive: true });
       await fs.writeFile(
         path.join(app, "styled", "styled.css"),
-        ".styled-rule { color: rgb(3, 3, 3); }\n",
+        ".styled-rule { color: rgb(3, 3, 3); margin: 0; height: 100%; }\n",
       );
       await fs.writeFile(
         path.join(app, "styled", "page.tsx"),
@@ -1892,6 +1892,8 @@ export default function Page() { return <p id="styled" className="styled-rule">s
           expect(
             await noScript.locator("#styled").evaluate((el) => getComputedStyle(el).color),
           ).toBe("rgb(3, 3, 3)");
+          // Percentage height resolves against the layout, both in HTML and after navigation.
+          expect(await noScript.locator("#styled").evaluate((el) => el.clientHeight)).toBe(360);
 
           // A client navigation adds the page's stylesheet once, and the app's not again.
           const page = await browser.newPage();
@@ -1909,6 +1911,7 @@ export default function Page() { return <p id="styled" className="styled-rule">s
                 .catch(() => null),
             )
             .toBe("rgb(3, 3, 3)");
+          expect(await page.locator("#styled").evaluate((el) => el.clientHeight)).toBe(360);
           expect(documents).toEqual([`${production.origin}/`]);
           const linked = await page.evaluate(() =>
             [...document.querySelectorAll('link[rel="stylesheet"]')].map(
