@@ -1,5 +1,18 @@
 import type { FarmViewTransitionMode } from "./spa-router";
 
+export function hasAbsoluteNavigationHref(href: string): boolean {
+  return href.startsWith("//") || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(href);
+}
+
+/** Warm the route table and router only for anchors the production click handler takes. */
+export function getFarmRoutedHref(anchor: HTMLAnchorElement | null): string | null {
+  const href = anchor && anchor.getAttribute("href");
+  if (!href || href.startsWith("#") || hasAbsoluteNavigationHref(href)) return null;
+  if (!targetsCurrentContext(anchor) || document.documentElement.dataset.farmDocsRuntime === "true")
+    return null;
+  return href;
+}
+
 /** Downloads stay in the browser. An absent or empty target inherits the first base target. */
 export function targetsCurrentContext(anchor: HTMLAnchorElement, baseTarget?: string): boolean {
   if (anchor.hasAttribute("download")) return false;

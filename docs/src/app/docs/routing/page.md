@@ -265,6 +265,11 @@ A click handler can cancel link navigation with `event.preventDefault()`. Links 
 Farm.js skips automatic prefetch for downloads and links that open in another tab, window, or
 frame. This applies to every `Link` prefetch mode, including when the target comes from `<base>`.
 
+In production, hovering, focusing, or pressing a plain `<a>` can load the route table and router
+before you click. Farm.js skips this work for downloads, links to other tabs or frames,
+absolute URLs, URLs starting with `//`, and fragment-only links like `#settings`.
+The next in-app link can still load the routing code before the click.
+
 Relative navigation, prefetch, and shallow history URLs resolve against the current document in
 development and production. For example, `?tab=settings` from `/users/123?tab=profile` keeps
 `/users/123`, and `456` from `/users/123` resolves to `/users/456`.

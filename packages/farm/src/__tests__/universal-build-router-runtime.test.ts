@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { getFarmIslandValueHeaders } from "../client/island-value-protocol";
-import { targetsCurrentContext } from "../client/link-navigation";
+import { hasAbsoluteNavigationHref, targetsCurrentContext } from "../client/link-navigation";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FARM_HISTORY_CHANGE_EVENT } from "../client/history-sync";
 import {
@@ -878,13 +878,8 @@ describe("generated deployment navigation guard", () => {
   });
 });
 
-describe("generateUniversalRouterStateRuntime", () => {
-  it("recognizes digit-bearing schemes in the generated click runtime", () => {
-    const getGuard = new Function(
-      `${generateUniversalRouterStateRuntime()}; return hasAbsoluteNavigationHref;`,
-    ) as () => (href: string) => boolean;
-    const hasAbsoluteNavigationHref = getGuard();
-
+describe("hasAbsoluteNavigationHref", () => {
+  it("recognizes digit-bearing schemes and network paths", () => {
     expect(hasAbsoluteNavigationHref("custom2app:open")).toBe(true);
     expect(hasAbsoluteNavigationHref("custom-app:open")).toBe(true);
     expect(hasAbsoluteNavigationHref("//cdn.example.test/file")).toBe(true);

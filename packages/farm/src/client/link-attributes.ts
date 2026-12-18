@@ -11,6 +11,7 @@ import type { FarmI18nLocale } from "../i18n/types";
 import { getFarmTrailingSlashPreference } from "../trailing-slash";
 import { applyFarmBasePath, getFarmBasePath } from "../base-path";
 import { FARM_LINK_PREFETCH_DELAY } from "./link-prefetch";
+import { hasAbsoluteNavigationHref as isExternalUrl } from "./link-navigation";
 import { getFarmSearchPreserveRoutes } from "./search-preserve-routes";
 import { _peekCurrentRequestUrl } from "../server/request-bridge";
 
@@ -381,9 +382,7 @@ export function resolveLinkAttributes<
 }
 
 /** @internal */
-export function isExternalUrl(href: string): boolean {
-  return href.startsWith("//") || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(href);
-}
+export { isExternalUrl };
 
 function normalizePrefetch(prefetch: FarmLinkOptions["prefetch"]): {
   intent: boolean;
