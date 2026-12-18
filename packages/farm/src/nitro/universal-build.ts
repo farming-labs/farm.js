@@ -2627,10 +2627,11 @@ async function buildClient(
     );
 
     for (const layout of clientLayouts) {
+      if (!layout.suppressedAsyncHydration) continue;
       const matchesBuiltRoute =
         pageRoutes.some((route) => layoutAppliesToRoute(layout.pattern, routeDirectory(route))) ||
         docsEntries.some((docsEntry) => layoutAppliesToRoute(layout.pattern, docsEntry));
-      if (matchesBuiltRoute && layout.suppressedAsyncHydration) {
+      if (matchesBuiltRoute) {
         logger.warn(
           `⚠️  ${describeSuppressedAsyncHydration(layout.pattern, layout.fallbackReason)}`,
         );
