@@ -446,9 +446,14 @@ describe("the islands web entry's root code (RFC 0013)", () => {
       (match) => match[1]!.split(", "),
     );
 
-  it.each([true, false])("checks disjoint server layouts once (islands: %s)", (islandValues) => {
+  it.each([
+    [true, "/admin", 0],
+    [false, "/admin", 1],
+    [true, "/admin/[id]", 1],
+    [false, "/admin/[id]", 1],
+  ] as const)("checks disjoint layouts once (islands: %s, %s)", (islandValues, pattern, parses) => {
     const root = { ...islandLayout, hasIsolatedClientBoundaries: false, isolatedBoundaries: [] };
-    const admin = { ...root, pattern: "/admin", modulePath: "/app/src/app/admin/layout.tsx" };
+    const admin = { ...root, pattern, modulePath: `/app/src/app${pattern}/layout.tsx` };
     const shop = {
       ...hydratingLayout,
       pattern: "/shop",
@@ -465,7 +470,7 @@ describe("the islands web entry's root code (RFC 0013)", () => {
       expect(code).toContain(shop.modulePath);
       expect(code.includes(root.modulePath)).toBe(!islandValues);
       expect(code.includes('getFarmTreeLayoutComponent("/")')).toBe(islandValues);
-      expect(parse.mock.calls.filter(([pattern]) => pattern === "/admin")).toHaveLength(1);
+      expect(parse.mock.calls.filter(([path]) => path === pattern)).toHaveLength(parses);
     } finally {
       parse.mockRestore();
     }

@@ -1,4 +1,5 @@
 import {
+  PLAIN_STATIC_ROUTE_PATTERN,
   matchDecodedParts,
   normalizePathname,
   parseRoutePattern,
@@ -83,6 +84,13 @@ export function layoutsCanCoverSamePage(a: string, b: string): boolean {
   return true;
 }
 
+function staticLayoutsCanCoverSamePage(a: string, b: string): boolean {
+  if (a === "/" || b === "/" || a === b) return true;
+  return a.length < b.length
+    ? b[a.length] === "/" && b.startsWith(a)
+    : a[b.length] === "/" && a.startsWith(b);
+}
+
 /**
  * Internal, islands mode: the layouts the browser rebuilds from their server trees instead of
  * importing their modules. A server layout that hydrates as one root renders as a tree, and so
@@ -95,12 +103,18 @@ export function getFarmServerTreeLayoutPatterns(
   const hydrating = layouts
     .filter((layout) => layout.shouldHydrate)
     .map((layout) => layout.pattern);
+  // Check eligibility once per list. Mixed lists keep the parser's lazy validation order.
+  const overlaps =
+    hydrating.length > 0 &&
+    hydrating.length < layouts.length &&
+    layouts.every(({ pattern }) => pattern === "/" || PLAIN_STATIC_ROUTE_PATTERN.test(pattern))
+      ? staticLayoutsCanCoverSamePage
+      : layoutsCanCoverSamePage;
   const patterns = new Set<string>();
   for (const layout of layouts) {
     if (
       layout.serverTreeLayout ||
-      (!layout.shouldHydrate &&
-        hydrating.some((pattern) => layoutsCanCoverSamePage(layout.pattern, pattern)))
+      (!layout.shouldHydrate && hydrating.some((pattern) => overlaps(layout.pattern, pattern)))
     ) {
       patterns.add(layout.pattern);
     }
