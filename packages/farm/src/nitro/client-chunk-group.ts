@@ -1,4 +1,4 @@
-import { isAbsolute, resolve, sep } from "node:path";
+import { isAbsolute, normalize, resolve, sep } from "node:path";
 import type { CodeSplittingGroup, ModuleInfo } from "rolldown";
 
 const RENDERER =
@@ -115,7 +115,10 @@ export function createFarmClientChunkGroup({
       }
       if (states === undefined) return null;
       const group = groups.get(states)!;
-      const entry = context.getModuleInfo(group.entry);
+      // Vite uses forward slashes, but Rolldown can key the Windows graph by native paths.
+      const entry =
+        context.getModuleInfo(group.entry) ??
+        (sep === "\\" ? context.getModuleInfo(normalize(group.entry)) : null);
       if (!entry || registry(entry) !== source) return null;
 
       for (const caller of action?.dynamicImporters ?? []) {
