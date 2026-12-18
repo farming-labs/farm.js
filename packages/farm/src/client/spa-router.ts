@@ -9,7 +9,7 @@ import {
   isFarmDeploymentMismatchResponse,
 } from "../deployment";
 import { getHashTargetElement } from "./hash-target";
-import { targetsCurrentContext } from "./link-navigation";
+import { createFarmViewportPrefetch } from "./viewport-prefetch";
 import { prefetchFarmLink } from "./link-prefetch";
 import {
   isFarmBlockedNavigationURL,
@@ -117,13 +117,6 @@ interface PendingPrefetch {
   cacheable: boolean;
 }
 
-interface ViewportPrefetchTask {
-  href: string;
-  elements: Set<HTMLAnchorElement>;
-  started: boolean;
-}
-
-const MAX_CONCURRENT_VIEWPORT_PREFETCHES = 4;
 // The browser's own limit for a redirect chain.
 const MAX_PAGE_DATA_REDIRECTS = 20;
 
@@ -243,13 +236,7 @@ export class SPARouter {
   private prefetchingUrls: Set<string> = new Set();
   private pendingPrefetches: Map<string, PendingPrefetch> = new Map();
   private cacheGeneration = 0;
-  private prefetchObserver?: IntersectionObserver;
-  private observedPrefetchLinks: Map<HTMLAnchorElement, string> = new Map();
-  private prefetchTimers: Map<Element, ReturnType<typeof setTimeout>> = new Map();
-  private viewportPrefetchQueue: ViewportPrefetchTask[] = [];
-  private viewportPrefetchTasksByHref: Map<string, ViewportPrefetchTask> = new Map();
-  private viewportPrefetchTasksByElement: Map<HTMLAnchorElement, ViewportPrefetchTask> = new Map();
-  private activeViewportPrefetches = 0;
+  private viewportPrefetch?: ReturnType<typeof createFarmViewportPrefetch>;
   private destroyed = false;
   private blockers: Set<FarmNavigationBlocker> = new Set();
   private unloadBlockers: Map<FarmNavigationBlocker, () => boolean> = new Map();
@@ -358,14 +345,8 @@ export class SPARouter {
     this.destroyed = true;
     this.cancelActiveNavigation();
     this.clearCache();
-    this.prefetchObserver?.disconnect();
-    this.prefetchObserver = undefined;
-    for (const timer of this.prefetchTimers.values()) clearTimeout(timer);
-    this.observedPrefetchLinks.clear();
-    this.prefetchTimers.clear();
-    this.viewportPrefetchQueue.length = 0;
-    this.viewportPrefetchTasksByHref.clear();
-    this.viewportPrefetchTasksByElement.clear();
+    this.viewportPrefetch?.disconnect();
+    this.viewportPrefetch = undefined;
     window.removeEventListener("popstate", this.onPopState);
     window.removeEventListener("beforeunload", this.onBeforeUnload);
     detachFallbackFarmSPARouter(this);
@@ -651,116 +632,15 @@ export class SPARouter {
    */
   observeForPrefetch(element: HTMLAnchorElement): void {
     if (this.destroyed || typeof IntersectionObserver === "undefined") return;
-
-    const href = element.getAttribute("href");
-    if (!href || this.isExternalUrl(href)) return;
-    this.unobserveForPrefetch(element);
-    const observer = this.getPrefetchObserver();
-    this.observedPrefetchLinks.set(element, href);
-    observer.observe(element);
-  }
-
-  /**
-   * Stop observing an element
-   */
-  unobserveForPrefetch(element: HTMLAnchorElement): void {
-    if (this.observedPrefetchLinks.delete(element)) {
-      this.prefetchObserver?.unobserve(element);
-    }
-    this.cancelQueuedViewportPrefetch(element);
-  }
-
-  private getPrefetchObserver(): IntersectionObserver {
-    this.prefetchObserver ??= new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const element = entry.target as HTMLAnchorElement;
-          if (!entry.isIntersecting) {
-            this.cancelQueuedViewportPrefetch(element);
-            continue;
-          }
-          const href = this.observedPrefetchLinks.get(element);
-          if (
-            !href ||
-            this.prefetchTimers.has(element) ||
-            this.viewportPrefetchTasksByElement.has(element)
-          )
-            continue;
-          // Delay viewport work slightly so links passed during a scroll do not
-          // immediately compete with the active document for network slots.
-          const timer = setTimeout(() => {
-            if (this.prefetchTimers.get(element) !== timer) return;
-            this.prefetchTimers.delete(element);
-            this.enqueueViewportPrefetch(element, href);
-          }, this.options.prefetchTimeout);
-          this.prefetchTimers.set(element, timer);
-        }
-      },
-      { rootMargin: "200px" },
+    this.viewportPrefetch ??= createFarmViewportPrefetch(
+      (href) => prefetchFarmLink(this, href),
+      this.options.prefetchTimeout,
     );
-    return this.prefetchObserver;
+    this.viewportPrefetch.observe(element);
   }
 
-  private enqueueViewportPrefetch(element: HTMLAnchorElement, href: string): void {
-    if (this.destroyed) return;
-    let task = this.viewportPrefetchTasksByHref.get(href);
-    if (task?.started) {
-      this.unobserveForPrefetch(element);
-      return;
-    }
-    if (!task) {
-      task = { href, elements: new Set(), started: false };
-      this.viewportPrefetchTasksByHref.set(href, task);
-      this.viewportPrefetchQueue.push(task);
-    }
-    task.elements.add(element);
-    this.viewportPrefetchTasksByElement.set(element, task);
-    this.drainViewportPrefetchQueue();
-  }
-
-  private cancelQueuedViewportPrefetch(element: HTMLAnchorElement): void {
-    const timer = this.prefetchTimers.get(element);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      this.prefetchTimers.delete(element);
-    }
-    const task = this.viewportPrefetchTasksByElement.get(element);
-    if (!task) return;
-    this.viewportPrefetchTasksByElement.delete(element);
-    task.elements.delete(element);
-    if (task.elements.size > 0) return;
-    if (task.started) return;
-    if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
-      this.viewportPrefetchTasksByHref.delete(task.href);
-    }
-  }
-
-  private drainViewportPrefetchQueue(): void {
-    while (
-      !this.destroyed &&
-      this.activeViewportPrefetches < MAX_CONCURRENT_VIEWPORT_PREFETCHES &&
-      this.viewportPrefetchQueue.length > 0
-    ) {
-      const task = this.viewportPrefetchQueue.shift()!;
-      // A shared request still serves any same-tab link left when a slot opens.
-      for (const element of task.elements) {
-        if (targetsCurrentContext(element)) break;
-        this.cancelQueuedViewportPrefetch(element);
-      }
-      if (task.elements.size === 0) continue;
-
-      // Until dispatch a link can still scroll out of view and give up its place.
-      task.started = true;
-      for (const element of task.elements) this.unobserveForPrefetch(element);
-      this.activeViewportPrefetches += 1;
-      void prefetchFarmLink(this, task.href).finally(() => {
-        if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
-          this.viewportPrefetchTasksByHref.delete(task.href);
-        }
-        this.activeViewportPrefetches -= 1;
-        this.drainViewportPrefetchQueue();
-      });
-    }
+  unobserveForPrefetch(element: HTMLAnchorElement): void {
+    this.viewportPrefetch?.unobserve(element);
   }
 
   addBlocker(blocker: FarmNavigationBlocker, shouldBlockUnload?: () => boolean): () => void {
@@ -1270,13 +1150,6 @@ export class SPARouter {
   private isCached(path: string, interceptFrom?: string): boolean {
     const cached = this.cache.get(getPageDataCacheKey(path, interceptFrom));
     return cached !== undefined && Date.now() - cached.timestamp < this.options.cacheMaxAge;
-  }
-
-  /**
-   * Check if URL is external
-   */
-  private isExternalUrl(href: string): boolean {
-    return href.startsWith("http://") || href.startsWith("https://") || href.startsWith("//");
   }
 
   private async shouldBlockNavigation(context: FarmNavigationBlockerContext): Promise<boolean> {
