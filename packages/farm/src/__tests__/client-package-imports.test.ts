@@ -67,6 +67,72 @@ describe("packages that re-export another package", () => {
 });
 
 describe("modules client code reaches", () => {
+  it("reads each entry once even when another entry reaches it first", async () => {
+    const { getFarmClientReachableModules, noteFarmClientReachableModuleChange } =
+      await import("../utils/client-component");
+    const root = project({
+      "src/a.ts": '"use client";\nimport "./b";\nimport "../shared";\n',
+      "src/b.ts": 'export const hydrate = true;\nexport const load = () => import("./a");\n',
+      "src/empty.ts": '"use client";\n',
+      "shared.ts": "export const shared = 1;\n",
+      "other.ts": '"use client";\n',
+    });
+    const src = path.join(root, "src");
+    const entries = ["a.ts", "b.ts", "empty.ts"].map((name) => path.join(src, name));
+    const shared = path.join(root, "shared.ts");
+    const read = vi.spyOn(fs, "readFileSync");
+    try {
+      const modules = getFarmClientReachableModules(src, root);
+      expect(modules).toEqual(new Set([...entries, shared]));
+      expect(getFarmClientReachableModules(src, root)).toBe(modules);
+      for (const file of entries) {
+        expect(read.mock.calls.filter(([name]) => name === file)).toHaveLength(1);
+      }
+      expect(getFarmClientReachableModules(root, root)).toEqual(
+        new Set([...modules, path.join(root, "other.ts")]),
+      );
+
+      const a = path.join(src, "a.ts");
+      fs.writeFileSync(a, '"use client";\nimport "./b";\n');
+      noteFarmClientReachableModuleChange(a, "update", { appSource: true });
+      expect(getFarmClientReachableModules(src, root)).toEqual(new Set(entries));
+      expect(getFarmClientReachableModules(root, root)).not.toContain(shared);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("follows the imports of the same compiled module that declared the entry", async () => {
+    const { getFarmClientReachableModules, noteFarmClientReachableModuleChange } =
+      await import("../utils/client-component");
+    const { setFarmRendererHydrationScope } = await import("../utils/renderer-hydration");
+    const root = project({
+      "src/card.tsx": "interactive",
+      "src/label.ts": "export const label = 'Label';\n",
+    });
+    const src = path.join(root, "src");
+    const card = path.join(src, "card.tsx");
+    const compile = vi.fn((source: string) =>
+      source === "interactive" ? '"use client";\nimport "./label";\n' : "export {};\n",
+    );
+    const dispose = setFarmRendererHydrationScope(
+      [src],
+      { name: "cards", componentExtensions: [".tsx"], compile },
+      [],
+    );
+    try {
+      expect(getFarmClientReachableModules(src, root)).toEqual(
+        new Set([card, path.join(src, "label.ts")]),
+      );
+      expect(compile).toHaveBeenCalledTimes(1);
+      fs.writeFileSync(card, "static");
+      noteFarmClientReachableModuleChange(card, "update", { appSource: true });
+      expect(getFarmClientReachableModules(src, root).size).toBe(0);
+    } finally {
+      dispose();
+    }
+  });
+
   it("are the use client modules and what they import, not modules only server code imports", async () => {
     const { getFarmClientReachableModules } = await import("../utils/client-component");
     const root = project({
