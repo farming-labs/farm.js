@@ -1,4 +1,8 @@
-import { readBaseTarget, targetsCurrentContext } from "./link-navigation";
+import {
+  hasAbsoluteNavigationHref,
+  readBaseTarget,
+  targetsCurrentContext,
+} from "./link-navigation";
 
 /**
  * `Link` writes its prefetch mode here when it is not the default (intent and viewport):
@@ -49,10 +53,8 @@ export function getFarmLinkIntentHref(anchor: HTMLAnchorElement): string | null 
   return mode === null || mode === "intent" ? anchor.getAttribute("href") : null;
 }
 
-/** As `Link`, which never prefetches an absolute URL (`https:`, `mailto:`, `//host`). */
-function isRouted(anchor: Element): anchor is HTMLAnchorElement {
-  const href = anchor.getAttribute("href");
-  return !!href && !href.startsWith("//") && !/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(href);
+function isFarmLink(node: Element): node is HTMLAnchorElement {
+  return node.matches(LINK);
 }
 
 function ignore(): void {}
@@ -72,9 +74,9 @@ export function installFarmLinkPrefetch(): () => void {
   documentIntents.set(document, timers);
   const observed = new Set<HTMLAnchorElement>();
 
-  const prefetch = (anchor: HTMLAnchorElement, href = anchor.getAttribute("href")) => {
+  const prefetch = (anchor: HTMLAnchorElement, href: string) => {
     const router = readRouter();
-    if (!href || !router || !targetsCurrentContext(anchor)) return;
+    if (!router || !targetsCurrentContext(anchor)) return;
     try {
       // A failed prefetch is not an error: the click fetches the page, as with `Link`.
       void Promise.resolve(router.prefetch(href)).catch(ignore);
@@ -104,7 +106,7 @@ export function installFarmLinkPrefetch(): () => void {
     const pending = timers.get(anchor);
     if (pending?.href === href) return;
     if (pending) cancelIntent(anchor);
-    if (!href || !isRouted(anchor) || !targetsCurrentContext(anchor)) return;
+    if (!href || hasAbsoluteNavigationHref(href) || !targetsCurrentContext(anchor)) return;
     const delay = Number(
       anchor.getAttribute(FARM_LINK_PREFETCH_DELAY_ATTRIBUTE) ?? FARM_LINK_PREFETCH_DELAY,
     );
@@ -119,11 +121,13 @@ export function installFarmLinkPrefetch(): () => void {
 
   const cancel = (event: Event) => cancelIntent(intentLink(event));
 
-  const trackLink = (anchor: Element, baseTarget?: string) => {
-    if (!anchor.isConnected || !isRouted(anchor)) return;
+  const trackLink = (anchor: HTMLAnchorElement, baseTarget?: string) => {
+    if (!anchor.isConnected) return;
+    const href = anchor.getAttribute("href");
+    if (!href || hasAbsoluteNavigationHref(href)) return;
     const mode = readMode(anchor);
     if (mode === "render") {
-      prefetch(anchor);
+      prefetch(anchor, href);
     } else if (mode === null || mode === "viewport") {
       const router = readRouter();
       if (!router?.observeForPrefetch || !targetsCurrentContext(anchor, baseTarget)) return;
@@ -134,12 +138,14 @@ export function installFarmLinkPrefetch(): () => void {
 
   const track = (node: Node) => {
     if (!(node instanceof Element)) return;
-    if (node.matches(LINK)) trackLink(node);
+    if (isFarmLink(node)) trackLink(node);
     // Most added subtrees contain no Link. Check first to avoid building an empty list.
     if (node.firstElementChild && node.querySelector(LINK)) {
       // Share the lookup only for this scan. Dispatch checks the live target again.
       const baseTarget = readBaseTarget(node.ownerDocument);
-      node.querySelectorAll(LINK).forEach((anchor) => trackLink(anchor, baseTarget));
+      node
+        .querySelectorAll<HTMLAnchorElement>(LINK)
+        .forEach((anchor) => trackLink(anchor, baseTarget));
     }
   };
 
