@@ -3788,42 +3788,44 @@ export function noteFarmClientReachableModuleChange(
  * code there.
  */
 export function getFarmClientReachableModules(directory: string, root: string): Set<string> {
-  const resolvedRoot = path.resolve(root);
-  const resolvedDirectory = path.resolve(directory);
-  const key = `${resolvedRoot}\0${resolvedDirectory}`;
+  const dir = path.resolve(directory);
+  const key = `${path.resolve(root)}\0${dir}`;
   const cached = clientReachableModules.get(key);
   if (cached) return cached.modules;
   const reachable = new Set<string>();
-  const reads = new Map<string, ClientReachableRead>();
+  // An entry can be reached through another entry before its own turn in the queue.
+  const reads = new Map<string, ClientReachableRead & { pending?: string[] }>();
+  const nonEntry = { entry: false };
   const queue: string[] = [];
   const walk = (current: string) => {
-    const entries = readFarmDirectoryEntries(current);
-    if (!entries) return;
-    for (const entry of entries) {
+    for (const entry of readFarmDirectoryEntries(current) || []) {
       const file = path.join(current, entry.name);
       if (entry.isDirectory()) {
         if (!entry.name.startsWith(".") && !CLIENT_PACKAGE_SCAN_SKIP.has(entry.name)) walk(file);
       } else if (isScannedSourceFile(entry.name)) {
-        const clientEntry = isClientEntrySource(readIfExists(file));
-        reads.set(file, { entry: clientEntry });
-        if (clientEntry) queue.push(file);
+        const source = readIfExists(file);
+        const client = isClientEntrySource(source);
+        if (client) queue.push(file);
+        reads.set(
+          file,
+          client ? { entry: true, pending: getClientReachableImports(source) } : nonEntry,
+        );
       }
     }
   };
-  walk(resolvedDirectory);
+  walk(dir);
   while (queue.length > 0) {
-    const file = path.resolve(queue.pop()!);
+    const file = queue.pop()!;
     if (reachable.has(file)) continue;
     reachable.add(file);
-    const imports = getClientReachableImports(readIfExists(file));
+    // Keep only the import signature once the entry has been visited.
     const read = reads.get(file);
-    if (read) read.imports = imports.join("\0");
-    else reads.set(file, { imports: imports.join("\0") });
+    const imports = (read && read.pending) || getClientReachableImports(readIfExists(file));
+    reads.set(file, { entry: read && read.entry, imports: imports.join("\0") });
     for (const specifier of imports) {
-      const imported = resolveImportedModule(file, specifier, root);
-      if (imported.local && imported.path && !reachable.has(path.resolve(imported.path))) {
-        queue.push(imported.path);
-      }
+      const { local, path: target } = resolveImportedModule(file, specifier, root);
+      const next = local && target && path.resolve(target);
+      if (next && !reachable.has(next)) queue.push(next);
     }
   }
   clientReachableModules.set(key, { modules: reachable, reads });
