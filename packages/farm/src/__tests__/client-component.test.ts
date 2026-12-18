@@ -1818,6 +1818,22 @@ export function Chart() {}
     );
   });
 
+  it("distinguishes an absent island declaration from a malformed first declaration", () => {
+    expect(getIslandStrategyExport("export const islands = 1;")).toBeNull();
+    expect(getIslandStrategyExport("export const")).toBeNull();
+    expect(getIslandStrategyExport('export const island: Strategy = "idle" as const;')).toBe(
+      "idle",
+    );
+    for (const source of [
+      "export const island",
+      "export const island: Strategy",
+      'export const island = "visible" + suffix;',
+      'export const island = choose(); export const island = "load";',
+    ]) {
+      expect(() => getIslandStrategyExport(source), source).toThrow(/must be a static/);
+    }
+  });
+
   it("ignores unrelated island exports in imported server modules", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "farm-client-shared-island-"));
     tempDirs.push(root);
