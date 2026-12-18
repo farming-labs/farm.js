@@ -1,5 +1,11 @@
 import * as fs from "fs";
 import * as path from "path";
+import {
+  ENCODINGS,
+  ENCODING_SUFFIXES,
+  selectEncoding,
+  type SupportedEncoding,
+} from "./accept-encoding";
 
 interface DottedPathRouteMatcher {
   matchRoute(pathname: string): { route: unknown } | null | undefined;
@@ -73,6 +79,7 @@ export const FARM_MALFORMED_REQUEST_BODY = JSON.stringify(
 export function resolveFarmPublicFilePath(
   pathname: string,
   publicFiles: ReadonlySet<string>,
+  allowIndex = true,
 ): string | null {
   if (publicFiles.size === 0) return null;
   let id = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
@@ -85,6 +92,7 @@ export function resolveFarmPublicFilePath(
     }
   }
   if (publicFiles.has(id)) return id;
+  if (!allowIndex) return null;
   const index = `${id === "/" ? "" : id}/index.html`;
   return publicFiles.has(index) ? index : null;
 }
@@ -153,6 +161,15 @@ const VITE_MODULE_QUERY_FLAGS = [
 ] as const;
 const SCRIPT_FETCH_DESTINATIONS = new Set(["script", "worker", "sharedworker", "serviceworker"]);
 
+export function hasViteModuleQuery(url: URL): boolean {
+  // Vite's flags carry no value (`?url`, `?import=`). A `url` or `raw` with one, as in
+  // `/check?url=example.com`, is the app's own query, so the request is routed like any other.
+  return (
+    url.search.length > 1 &&
+    VITE_MODULE_QUERY_FLAGS.some((flag) => url.searchParams.getAll(flag).includes(""))
+  );
+}
+
 /**
  * Whether a dev request is Vite loading a module, not a visitor or an agent
  * asking for a page. A `.md` file imported by app or dependency code (an
@@ -164,14 +181,7 @@ export function isViteModuleRequest(
   url: URL,
   headers: Record<string, string | string[] | undefined>,
 ): boolean {
-  // Vite's flags carry no value (`?url`, `?import=`). A `url` or `raw` with one, as in
-  // `/check?url=example.com`, is the app's own query, so the request is routed like any other.
-  if (
-    url.search.length > 1 &&
-    VITE_MODULE_QUERY_FLAGS.some((flag) => url.searchParams.getAll(flag).includes(""))
-  ) {
-    return true;
-  }
+  if (hasViteModuleQuery(url)) return true;
   const destination = headers["sec-fetch-dest"];
   const value = Array.isArray(destination) ? destination[0] : destination;
   return value !== undefined && SCRIPT_FETCH_DESTINATIONS.has(value.toLowerCase());
@@ -281,4 +291,73 @@ export function devServableFileExists(
     }
   }
   return false;
+}
+
+export interface ResolvedPrecompressedPublicAsset {
+  file: string;
+  encoding?: SupportedEncoding;
+  hasVariants: boolean;
+}
+
+/**
+ * Resolve a precompressed sidecar (`.zst`, `.br`, `.gz`) for a public static file in development
+ * using `Accept-Encoding` quality negotiation, with `zstd > br > gzip` preference on ties.
+ */
+export function resolvePrecompressedPublicAsset(
+  publicFile: string,
+  publicFiles: ReadonlySet<string>,
+  acceptEncodingHeader: string | string[] | undefined,
+): ResolvedPrecompressedPublicAsset {
+  if (publicFile.endsWith(".zst") || publicFile.endsWith(".br") || publicFile.endsWith(".gz")) {
+    return { file: publicFile, hasVariants: false };
+  }
+
+  const available = ENCODINGS.filter((encoding) =>
+    publicFiles.has(publicFile + ENCODING_SUFFIXES[encoding]),
+  );
+  if (available.length === 0) {
+    return { file: publicFile, hasVariants: false };
+  }
+
+  const header = Array.isArray(acceptEncodingHeader)
+    ? acceptEncodingHeader.join(", ")
+    : (acceptEncodingHeader ?? "");
+  const encoding = selectEncoding(header, available);
+  return encoding
+    ? { file: publicFile + ENCODING_SUFFIXES[encoding], encoding, hasVariants: true }
+    : { file: publicFile, hasVariants: true };
+}
+
+const DEV_STATIC_CONTENT_TYPES: Record<string, string> = {
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".cjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".svg": "image/svg+xml; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".eot": "application/vnd.ms-fontobject",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ico": "image/x-icon",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+};
+
+/** Content-Type header for a static file served directly in development. */
+export function getDevStaticContentType(pathname: string): string {
+  const ext = path.extname(pathname).toLowerCase();
+  return DEV_STATIC_CONTENT_TYPES[ext] ?? "application/octet-stream";
 }

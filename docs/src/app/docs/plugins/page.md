@@ -479,7 +479,7 @@ Each plugin owns its private `state`. At runtime, `ctx` is the read-only aggrega
 
 Farm.js includes plugins for logging, compression, redirects, rewrites, headers, and environment helpers. Register them from `@farm.js/core/plugin/server`.
 
-The production compression plugin negotiates Brotli or gzip from `Accept-Encoding`, streams the
+The production compression plugin negotiates Zstandard (`zstd`, feature-detected on Node runtimes with built-in zstd support), Brotli, or gzip from `Accept-Encoding`, streams the
 encoded response body, adds `Vary: Accept-Encoding`, and removes the identity `Content-Length`.
 Responses that are already encoded, partial, marked `no-transform`, or sent as server-sent events
 are left unchanged. It runs on Node and Bun servers; on edge runtimes such as Cloudflare Workers the
@@ -490,8 +490,8 @@ costs more CPU than the bytes it saves. A body that is already complete when the
 such as `Response.json()` or a string, is compressed in one call; a streamed body is compressed
 chunk by chunk.
 
-Dynamic Brotli responses use compression quality 5 to balance response latency and transfer size.
-Both Brotli and gzip flush each chunk so streaming content can arrive before the response finishes.
+Dynamic Brotli responses use compression quality 5 and dynamic Zstandard responses use level 3 to balance response latency and transfer size.
+Zstandard, Brotli, and gzip all flush each chunk so streaming content can arrive before the response finishes.
 Gzip keeps its existing compression level; this setting does not change precompressed static assets
 or compression managed by a deployment platform.
 

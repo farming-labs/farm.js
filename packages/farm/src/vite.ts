@@ -234,10 +234,13 @@ import {
   FARM_MALFORMED_REQUEST_BODY,
   devServableFileExists,
   farmAppOwnsDocsEnginePath,
+  getDevStaticContentType,
+  hasViteModuleQuery,
   isMalformedFarmRequestPathname,
   isViteDevClientRequest,
   isViteModuleRequest,
   resolveFarmPublicFilePath,
+  resolvePrecompressedPublicAsset,
   shouldBypassFarmRouterForDottedPath,
 } from "./dev-static";
 import {
@@ -3321,8 +3324,8 @@ export function farmPlugin(
             (requestMethod === "GET" || requestMethod === "HEAD") &&
             configRewriteSource === undefined &&
             (requestUrl.startsWith("/@") || requestUrl.startsWith("/node_modules/"));
-          // A browser loading a script skips public files. A navigation under the same prefix
-          // can still name a public directory such as /@author.
+          // Internal script requests go straight to Vite. A navigation under the same
+          // prefix can still name a public directory such as /@author.
           if (
             isInternalViteAssetRequest &&
             req.headers["sec-fetch-dest"] === "script" &&
@@ -3348,8 +3351,8 @@ export function farmPlugin(
             return;
           }
 
-          // Vite loading a file as an ESM/CSS module is not a request for public files, config
-          // routes, docs, or Markdown.
+          // A script destination alone can also mean a plain <script src> from public/.
+          // An explicit module query such as ?raw always belongs to Vite.
           const viteModuleRequest = isViteModuleRequest(parsedRequestUrl, req.headers);
 
           // A GET or HEAD for a public file, or a public directory's index.html, is served before
@@ -3358,10 +3361,66 @@ export function farmPlugin(
           if (
             (requestMethod === "GET" || requestMethod === "HEAD") &&
             configRewriteSource === undefined &&
-            !viteModuleRequest
+            (!viteModuleRequest ||
+              (req.headers["sec-fetch-dest"] === "script" && !hasViteModuleQuery(parsedRequestUrl)))
           ) {
-            const publicFile = resolveFarmPublicFilePath(requestPathname, publicFileIndex.get());
+            const publicFiles = publicFileIndex.get();
+            // Never substitute a directory's index.html for a script.
+            const publicFile = resolveFarmPublicFilePath(
+              requestPathname,
+              publicFiles,
+              !viteModuleRequest,
+            );
             if (publicFile) {
+              if (typeof server.config.publicDir === "string") {
+                const precompressed = resolvePrecompressedPublicAsset(
+                  publicFile,
+                  publicFiles,
+                  req.headers.range ? undefined : req.headers["accept-encoding"],
+                );
+                if (precompressed.hasVariants) {
+                  const currentVary = res.getHeader("Vary");
+                  const varyParts = (
+                    Array.isArray(currentVary)
+                      ? currentVary.join(",")
+                      : typeof currentVary === "string"
+                        ? currentVary
+                        : ""
+                  )
+                    .split(",")
+                    .map((item) => item.trim())
+                    .filter(Boolean);
+                  if (!varyParts.includes("*")) {
+                    if (!varyParts.some((item) => item.toLowerCase() === "accept-encoding")) {
+                      varyParts.push("Accept-Encoding");
+                    }
+                    res.setHeader("Vary", varyParts.join(", "));
+                  }
+                  if (precompressed.encoding) {
+                    const resolvedPublicDir = path.resolve(server.config.publicDir);
+                    const diskPath = path.resolve(resolvedPublicDir, `.${precompressed.file}`);
+                    if (diskPath.startsWith(resolvedPublicDir + path.sep)) {
+                      try {
+                        const fileStat = await fs.promises.stat(diskPath);
+                        if (fileStat.isFile()) {
+                          res.statusCode = 200;
+                          res.setHeader("Content-Type", getDevStaticContentType(publicFile));
+                          res.setHeader("Content-Encoding", precompressed.encoding);
+                          res.setHeader("Content-Length", String(fileStat.size));
+                          if (requestMethod === "HEAD") {
+                            res.end();
+                          } else {
+                            fs.createReadStream(diskPath).pipe(res);
+                          }
+                          return;
+                        }
+                      } catch {
+                        // Fall through to Vite static serving if the sidecar disappeared.
+                      }
+                    }
+                  }
+                }
+              }
               if (publicFile !== requestPathname) {
                 req.url = `${encodeURI(publicFile)}${parsedRequestUrl.search}`;
               }
@@ -6471,11 +6530,10 @@ if (import.meta.hot) {
       }
       // `renderer: false` has no browser client; the server bundle's chunks are not public.
       if (rendererDisabled) return;
-      const clientManifest = generateClientManifest(bundle);
       this.emitFile({
         type: "asset",
         fileName: "farm-client-manifest.json",
-        source: JSON.stringify(clientManifest, null, 2),
+        source: serializeClientManifest(bundle),
       });
     },
 
@@ -9796,7 +9854,7 @@ export * from './types'
 `;
 }
 
-function generateClientManifest(bundle: any): Record<string, any> {
+function serializeClientManifest(bundle: any): string {
   const manifest: Record<string, any> = {};
 
   for (const [fileName, chunk] of Object.entries(bundle)) {
@@ -9809,7 +9867,15 @@ function generateClientManifest(bundle: any): Record<string, any> {
     }
   }
 
-  return manifest;
+  // Nitro skips precompression below 1 KiB. Keep indentation only when removing it
+  // would drop a compressed copy and make the manifest larger over the wire.
+  const minCompressedBytes = 1024;
+  const compact = JSON.stringify(manifest);
+  if (compact.length >= minCompressedBytes || Buffer.byteLength(compact) >= minCompressedBytes) {
+    return compact;
+  }
+  const indented = JSON.stringify(manifest, null, 2);
+  return Buffer.byteLength(indented) >= minCompressedBytes ? indented : compact;
 }
 
 export async function defineConfig(config: FarmVitePluginOptions = {}): Promise<UserConfig> {

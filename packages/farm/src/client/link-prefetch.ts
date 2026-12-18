@@ -1,4 +1,5 @@
-import { readBaseTarget, targetsCurrentContext } from "./link-navigation";
+import { getFarmLinkHref, readBaseTarget } from "./link-navigation";
+import { isFarmCurrentPage, resolveFarmNavigationURL } from "./navigation-url";
 
 /**
  * `Link` writes its prefetch mode here when it is not the default (intent and viewport):
@@ -14,15 +15,24 @@ const LINK = "a[data-farm-link][href]";
 const INTENT_EVENTS = ["mouseover", "focusin", "touchstart"] as const;
 const LEAVE_EVENTS = ["mouseout", "focusout"] as const;
 
+type IntentTimers = Map<HTMLAnchorElement, { href: string; timer: ReturnType<typeof setTimeout> }>;
+const documentIntents = /* @__PURE__ */ new WeakMap<Document, IntentTimers>();
+
+/** The document captures the event before a hydrated Link handles it. */
+export function hasPendingFarmLinkIntent(anchor: HTMLAnchorElement): boolean {
+  return documentIntents.get(anchor.ownerDocument)?.has(anchor) === true;
+}
+
 interface LinkPrefetchRouter {
   prefetch(href: string): unknown;
+  getNavigationState?(): { pending: boolean };
   observeForPrefetch?(element: HTMLAnchorElement): void;
   unobserveForPrefetch?(element: HTMLAnchorElement): void;
 }
 
-function readRouter(): LinkPrefetchRouter | null {
+function readRouter(): LinkPrefetchRouter | undefined {
   const router = (window as { __FARM_SPA_ROUTER__?: LinkPrefetchRouter }).__FARM_SPA_ROUTER__;
-  return router && typeof router.prefetch === "function" ? router : null;
+  if (router && typeof router.prefetch === "function") return router;
 }
 
 /** `Link`'s default, intent and viewport, writes no attribute, so `null` is that mode. */
@@ -30,79 +40,100 @@ function readMode(anchor: Element): string | null {
   return anchor.getAttribute(FARM_LINK_PREFETCH_ATTRIBUTE);
 }
 
-/** As `Link`, which never prefetches an absolute URL (`https:`, `mailto:`, `//host`). */
-function isRouted(anchor: Element): anchor is HTMLAnchorElement {
-  const href = anchor.getAttribute("href");
-  return !!href && !href.startsWith("//") && !/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(href);
+function inDocument(anchor: HTMLAnchorElement): boolean {
+  return anchor.isConnected && anchor.ownerDocument === document;
 }
 
-function ignore(): void {}
+/** The anchor can be repurposed while a hover, focus or touch is waiting. */
+export function getFarmLinkIntentHref(anchor: HTMLAnchorElement): string | null {
+  if (!inDocument(anchor) || !anchor.hasAttribute("data-farm-link")) return null;
+  const mode = readMode(anchor);
+  return mode === null || mode === "intent" ? getFarmLinkHref(anchor) : null;
+}
+
+function isFarmLink(node: Element): node is HTMLAnchorElement {
+  return node.matches(LINK);
+}
+
+/** Only automatic prefetch skips the current page. A pending navigation may leave it. */
+export async function prefetchFarmLink(
+  router: LinkPrefetchRouter | undefined,
+  href: string,
+): Promise<void> {
+  if (!router) return;
+  try {
+    const current = window.location;
+    const url = resolveFarmNavigationURL(href, current.href);
+    if (isFarmCurrentPage(url, current) && !router.getNavigationState?.().pending) return;
+    await router.prefetch(href);
+  } catch {
+    // The click can still fetch the page if speculative loading fails.
+  }
+}
 
 /**
  * Prefetches `Link` anchors whose component never hydrated: on a page that ships no client
  * component, or in a server component in islands mode. `Link` writes its mode into the HTML, and
  * this follows it as `Link` would: intent after `prefetchDelay`, viewport through the router's
- * queue, render once the anchor is in the document. A hydrated `Link` schedules the same prefetch
- * itself, and the router drops the duplicate. Every prefetch goes through
+ * queue, render once the anchor is in the document. A hydrated `Link` leaves a pending intent
+ * with the document so removing it can cancel the timer. Every prefetch goes through
  * `window.__FARM_SPA_ROUTER__` at call time, as `Link`'s does.
  *
  * @internal Installed once by each generated client entry. Returns the reverse, for tests.
  */
 export function installFarmLinkPrefetch(): () => void {
-  const timers = new Map<HTMLAnchorElement, ReturnType<typeof setTimeout>>();
+  const timers: IntentTimers = new Map();
+  documentIntents.set(document, timers);
   const observed = new Set<HTMLAnchorElement>();
 
-  const prefetch = (anchor: HTMLAnchorElement) => {
-    const href = anchor.getAttribute("href");
-    const router = readRouter();
-    if (!href || !router || !targetsCurrentContext(anchor)) return;
-    try {
-      // A failed prefetch is not an error: the click fetches the page, as with `Link`.
-      void Promise.resolve(router.prefetch(href)).catch(ignore);
-    } catch {}
-  };
-
   const intentLink = (event: Event): HTMLAnchorElement | null => {
-    const anchor = event.target instanceof Element ? event.target.closest(LINK) : null;
-    if (!anchor || !isRouted(anchor)) return null;
+    // A leave still cancels the timer if the app has since removed the href or Link marker.
+    const anchor = event.target instanceof Element ? event.target.closest("a") : null;
+    if (!anchor) return null;
     // Moving between an anchor's own children neither starts nor cancels anything.
     const related = (event as MouseEvent | FocusEvent).relatedTarget;
     return related instanceof Node && anchor.contains(related) ? null : anchor;
   };
 
+  const cancelIntent = (anchor: HTMLAnchorElement | null) => {
+    if (!anchor) return;
+    const pending = timers.get(anchor);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    timers.delete(anchor);
+  };
+
   const scheduleIntent = (anchor: HTMLAnchorElement | null) => {
-    if (!anchor || timers.has(anchor) || !targetsCurrentContext(anchor)) return;
-    const mode = readMode(anchor);
-    if (mode !== null && mode !== "intent") return;
+    if (!anchor) return;
+    const href = getFarmLinkIntentHref(anchor);
+    const pending = timers.get(anchor);
+    if (pending?.href === href) return;
+    if (pending) cancelIntent(anchor);
+    if (!href) return;
     const delay = Number(
       anchor.getAttribute(FARM_LINK_PREFETCH_DELAY_ATTRIBUTE) ?? FARM_LINK_PREFETCH_DELAY,
     );
     const timer = setTimeout(() => {
       timers.delete(anchor);
-      prefetch(anchor);
+      if (getFarmLinkIntentHref(anchor) === href) void prefetchFarmLink(readRouter(), href);
     }, delay);
-    timers.set(anchor, timer);
+    timers.set(anchor, { href, timer });
   };
 
   const schedule = (event: Event) => scheduleIntent(intentLink(event));
 
-  const cancel = (event: Event) => {
-    const anchor = intentLink(event);
-    if (!anchor) return;
-    const timer = timers.get(anchor);
-    if (timer === undefined) return;
-    clearTimeout(timer);
-    timers.delete(anchor);
-  };
+  const cancel = (event: Event) => cancelIntent(intentLink(event));
 
-  const trackLink = (anchor: Element, baseTarget?: string) => {
-    if (!anchor.isConnected || !isRouted(anchor)) return;
+  const trackLink = (anchor: HTMLAnchorElement, baseTarget?: string) => {
+    if (!anchor.isConnected) return;
+    const href = getFarmLinkHref(anchor, baseTarget);
+    if (!href) return;
     const mode = readMode(anchor);
     if (mode === "render") {
-      prefetch(anchor);
+      void prefetchFarmLink(readRouter(), href);
     } else if (mode === null || mode === "viewport") {
       const router = readRouter();
-      if (!router?.observeForPrefetch || !targetsCurrentContext(anchor, baseTarget)) return;
+      if (!router?.observeForPrefetch) return;
       router.observeForPrefetch(anchor);
       observed.add(anchor);
     }
@@ -110,20 +141,25 @@ export function installFarmLinkPrefetch(): () => void {
 
   const track = (node: Node) => {
     if (!(node instanceof Element)) return;
-    if (node.matches(LINK)) trackLink(node);
+    if (isFarmLink(node)) trackLink(node);
     // Most added subtrees contain no Link. Check first to avoid building an empty list.
     if (node.firstElementChild && node.querySelector(LINK)) {
       // Share the lookup only for this scan. Dispatch checks the live target again.
       const baseTarget = readBaseTarget(node.ownerDocument);
-      node.querySelectorAll(LINK).forEach((anchor) => trackLink(anchor, baseTarget));
+      node
+        .querySelectorAll<HTMLAnchorElement>(LINK)
+        .forEach((anchor) => trackLink(anchor, baseTarget));
     }
   };
 
   // A page that changes without hydrating (a client navigation, streamed content) adds and
   // removes anchors; the router holds the ones it watches until they are handed back.
   const release = (all = false) => {
+    for (const anchor of timers.keys()) {
+      if (all || !inDocument(anchor)) cancelIntent(anchor);
+    }
     for (const anchor of observed) {
-      if (!all && anchor.isConnected) continue;
+      if (!all && inDocument(anchor)) continue;
       observed.delete(anchor);
       readRouter()?.unobserveForPrefetch?.(anchor);
     }
@@ -144,7 +180,7 @@ export function installFarmLinkPrefetch(): () => void {
     }
     // An anchor leaves the document only inside a removed element, so the watched anchors are
     // checked once per batch rather than searching every removed subtree for them.
-    if (removedElement && observed.size > 0) release();
+    if (removedElement && (observed.size || timers.size)) release();
   });
 
   for (const type of INTENT_EVENTS) {
@@ -154,16 +190,17 @@ export function installFarmLinkPrefetch(): () => void {
   mutations.observe(document.documentElement, { childList: true, subtree: true });
   track(document.documentElement);
   // The hover or focus that loaded the router happened before these listeners existed.
-  for (const anchor of document.querySelectorAll(`${LINK}:hover, ${LINK}:focus`)) {
-    if (isRouted(anchor)) scheduleIntent(anchor);
+  for (const anchor of document.querySelectorAll<HTMLAnchorElement>(
+    `${LINK}:hover, ${LINK}:focus`,
+  )) {
+    scheduleIntent(anchor);
   }
 
   return () => {
+    if (documentIntents.get(document) === timers) documentIntents.delete(document);
     mutations.disconnect();
     for (const type of INTENT_EVENTS) document.removeEventListener(type, schedule, true);
     for (const type of LEAVE_EVENTS) document.removeEventListener(type, cancel, true);
-    for (const timer of timers.values()) clearTimeout(timer);
-    timers.clear();
     release(true);
   };
 }

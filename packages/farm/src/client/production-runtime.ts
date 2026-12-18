@@ -12,14 +12,18 @@ export { createFarmSearchParams, searchParamsToObject } from "../search-params";
 export { setFarmTrailingSlashPreference } from "../trailing-slash";
 export { setFarmBasePath, stripFarmBasePath } from "../base-path";
 export { getHashTargetElement } from "./hash-target";
-export { installFarmLinkPrefetch } from "./link-prefetch";
-export { readFarmLinkNavigateOptions, targetsCurrentContext } from "./link-navigation";
+export { installFarmLinkPrefetch, prefetchFarmLink } from "./link-prefetch";
+export {
+  getFarmRoutedHref,
+  readFarmLinkNavigateOptions,
+  targetsCurrentContext,
+} from "./link-navigation";
 export { rememberFarmLinkLocale } from "../i18n/client-state";
 export { createFarmMetadataHeadReconciler, reconcileFarmDocumentHead } from "./document-head";
 export {
   isFarmBlockedNavigationURL,
+  isFarmCurrentPage,
   isFarmExternalNavigationURL,
-  isFarmSameDocumentFragment,
 } from "./navigation-url";
 export { getFarmIslandValueHeaders, keepFarmIslandValues } from "./island-value-protocol";
 export { createClientCancellation } from "../client-cancellation";

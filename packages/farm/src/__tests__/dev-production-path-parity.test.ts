@@ -3,6 +3,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "../build";
@@ -17,6 +18,7 @@ import { startProductionServer, type ProductionServer } from "./production-serve
 // in folders whose names a URL escapes, and middleware that sets a header value HTTP cannot carry.
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const publicScript = "window.widgetLoaded = true;";
 
 async function writeModule(root: string, relativePath: string, source: string): Promise<void> {
   const filePath = path.join(root, relativePath);
@@ -86,6 +88,8 @@ async function createFixture(): Promise<string> {
 }`,
   );
   await writeModule(root, "public/hello.txt", "hello-from-public");
+  await writeModule(root, "public/widget.js", publicScript);
+  await fs.writeFile(path.join(root, "public/widget.js.gz"), gzipSync(publicScript));
   await writeModule(root, "public/landing.html", "<!doctype html><p>public-landing</p>");
   await writeModule(root, "public/sub/index.html", "<!doctype html><p>public-sub-index</p>");
   await writeModule(root, "public/@author/index.html", "<p>public-author-index</p>");
@@ -199,6 +203,34 @@ const cases: Record<string, (origin: string) => Promise<void>> = {
     await expectNotFoundPage(origin, "/hello.txt", "POST");
   },
 
+  "negotiates precompressed public scripts for browser script requests": async (origin) => {
+    for (const [pathname, accept, encoding] of [
+      ["/widget.js", "gzip;q=1, br;q=0.2", "gzip"],
+      ["/%77idget.js", "gzip", "gzip"],
+      ["/widget.js", "identity", null],
+      ["/widget.js", "identity;q=1, gzip;q=0.2", null],
+    ] as const) {
+      const response = await fetch(`${origin}${pathname}`, {
+        headers: { "sec-fetch-dest": "script", "accept-encoding": accept },
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("javascript");
+      expect(response.headers.get("content-encoding"), accept).toBe(encoding);
+      expect(response.headers.get("vary"), accept).toContain("Accept-Encoding");
+      expect(await response.text()).toBe(publicScript);
+    }
+  },
+
+  "serves byte ranges from the original public script": async (origin) => {
+    const response = await fetch(`${origin}/widget.js`, {
+      headers: { "sec-fetch-dest": "script", "accept-encoding": "gzip", range: "bytes=0-5" },
+    });
+    expect(response.status).toBe(206);
+    expect(response.headers.get("content-encoding")).toBeNull();
+    expect(response.headers.get("vary")).toContain("Accept-Encoding");
+    expect(await response.text()).toBe(publicScript.slice(0, 6));
+  },
+
   "runs middleware and renders the not-found page for dotted paths with no route": async (
     origin,
   ) => {
@@ -230,6 +262,15 @@ describe("development", () => {
   for (const [name, check] of Object.entries(cases)) {
     it(name, () => check(origin), 30_000);
   }
+
+  it("leaves a public script's ?raw request to Vite", async () => {
+    const response = await fetch(`${origin}/widget.js?raw`, {
+      headers: { "sec-fetch-dest": "script", "accept-encoding": "gzip" },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-encoding")).toBeNull();
+    expect(await response.text()).toBe(publicScript);
+  });
 });
 
 // After the dev suite: the build sets NODE_ENV=production for this process.

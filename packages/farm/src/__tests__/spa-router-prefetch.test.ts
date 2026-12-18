@@ -56,6 +56,28 @@ describe("SPA router viewport prefetch", () => {
     );
   }
 
+  it("checks the live location after the viewport delay", () => {
+    const initial = location.href;
+    const router = new SPARouter({ prefetchTimeout: 50, scrollRestoration: false });
+    const prefetch = vi.spyOn(router, "prefetch").mockResolvedValue();
+    try {
+      history.replaceState(null, "", "/products?tab=one");
+      const links = ["?tab=one", "?tab=two"].map((href) => {
+        const link = document.createElement("a");
+        link.setAttribute("href", href);
+        router.observeForPrefetch(link);
+        return link;
+      });
+      intersectMany(links);
+      history.replaceState(null, "", "/products?tab=two#top");
+      vi.advanceTimersByTime(50);
+      expect(prefetch).toHaveBeenCalledExactlyOnceWith("?tab=one");
+    } finally {
+      router.destroy();
+      history.replaceState(null, "", initial);
+    }
+  });
+
   it("prefetches after the viewport delay while the link remains mounted", () => {
     const router = new SPARouter({ prefetchTimeout: 50, scrollRestoration: false });
     const prefetch = vi.spyOn(router, "prefetch").mockResolvedValue();

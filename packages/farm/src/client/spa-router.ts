@@ -10,10 +10,11 @@ import {
 } from "../deployment";
 import { getHashTargetElement } from "./hash-target";
 import { targetsCurrentContext } from "./link-navigation";
+import { prefetchFarmLink } from "./link-prefetch";
 import {
   isFarmBlockedNavigationURL,
+  isFarmCurrentPage,
   isFarmExternalNavigationURL,
-  isFarmSameDocumentFragment,
   resolveFarmNavigationURL,
 } from "./navigation-url";
 import { applyFarmMetadataToDocument, type NavigationMetadata } from "./metadata-reconciler";
@@ -426,7 +427,7 @@ export class SPARouter {
     }
 
     // Same page navigation - update fragment history without fetching route data.
-    if (!refresh && pathname === window.location.pathname && search === window.location.search) {
+    if (!refresh && isFarmCurrentPage(url, window.location)) {
       this.cancelActiveNavigation();
       if (url.hash === window.location.hash) return;
 
@@ -621,7 +622,7 @@ export class SPARouter {
     if (isFarmLocaleChangeHref(href)) return;
     const url = resolveFarmNavigationURL(href, window.location.href);
     if (isFarmExternalNavigationURL(url, window.location.origin)) return;
-    if (isFarmSameDocumentFragment(url.href, window.location.href)) return;
+    if (url.href.includes("#") && isFarmCurrentPage(url, window.location)) return;
     if (this.options.shouldUseDocumentNavigation(url.pathname)) return;
     const fullPath = url.pathname + url.search;
     const interceptFrom = window.location.pathname + window.location.search;
@@ -752,21 +753,13 @@ export class SPARouter {
       task.started = true;
       for (const element of task.elements) this.unobserveForPrefetch(element);
       this.activeViewportPrefetches += 1;
-      let prefetchResult: Promise<void> | void;
-      try {
-        prefetchResult = this.prefetch(task.href);
-      } catch {
-        prefetchResult = undefined;
-      }
-      void Promise.resolve(prefetchResult)
-        .catch(() => undefined)
-        .finally(() => {
-          if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
-            this.viewportPrefetchTasksByHref.delete(task.href);
-          }
-          this.activeViewportPrefetches -= 1;
-          this.drainViewportPrefetchQueue();
-        });
+      void prefetchFarmLink(this, task.href).finally(() => {
+        if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
+          this.viewportPrefetchTasksByHref.delete(task.href);
+        }
+        this.activeViewportPrefetches -= 1;
+        this.drainViewportPrefetchQueue();
+      });
     }
   }
 

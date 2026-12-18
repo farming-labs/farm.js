@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import type { Rollup } from "vite";
+import { ENCODING_SUFFIXES, selectEncoding } from "../accept-encoding";
 
 /**
  * Nitro's public file handler (`nitro/dist/runtime/internal/static.mjs` in the pinned release)
@@ -8,36 +9,35 @@ import type { Rollup } from "vite";
  * whole file and no `Accept-Ranges`, so Safari, iOS Messages and other players that probe a
  * video with `Range: bytes=0-1` play nothing from a self-hosted server.
  *
- * The range code follows nitrojs/nitro#5065. Remove this file once Farm's Nitro includes it:
- * the plugin below already steps aside when Nitro's own handler sends `Accept-Ranges`.
+ * The range code follows nitrojs/nitro#5065. When upgrading Nitro, check both range
+ * handling and precompressed asset negotiation before dropping this override.
  */
 export const FARM_NITRO_STATIC_HANDLER_SOURCE = `import { HTTPError, defineHandler } from "h3";
 import { decodePath, joinURL, withLeadingSlash, withoutTrailingSlash } from "ufo";
 import { getAsset, isPublicAssetURL, readAsset } from "#nitro/virtual/public-assets";
 const METHODS = new Set(["HEAD", "GET"]);
-const EncodingMap = {
-	gzip: ".gz",
-	br: ".br",
-	zstd: ".zst"
-};
+const suffixes = ${JSON.stringify(ENCODING_SUFFIXES)};
+const encodings = Object.keys(suffixes);
+const selectEncoding = ${selectEncoding.toString()};
 const RANGE_RE = /^bytes=(\\d*)-(\\d*)$/i;
 export default defineHandler((event) => {
 	if (event.req.method && !METHODS.has(event.req.method)) {
 		return;
 	}
-	let id = decodePath(withLeadingSlash(withoutTrailingSlash(event.url.pathname)));
+	const pathname = decodePath(withLeadingSlash(withoutTrailingSlash(event.url.pathname)));
+	let id = pathname;
 	let asset;
-	const encodingHeader = event.req.headers.get("accept-encoding") || "";
-	const encodings = [...encodingHeader.split(",").map((e) => EncodingMap[e.trim()]).filter(Boolean).sort(), ""];
-	for (const encoding of encodings) {
-		for (const _id of [id + encoding, joinURL(id, "index.html" + encoding)]) {
-			const _asset = getAsset(_id);
-			if (_asset) {
-				asset = _asset;
-				id = _id;
-				break;
-			}
-		}
+	for (const file of [pathname, joinURL(pathname, "index.html")]) {
+		const original = getAsset(file);
+		const available = original?.encoding ? [] : encodings.filter((name) => getAsset(file + suffixes[name]));
+		const encoding = available.length && !(original && event.req.headers.has("range"))
+			? selectEncoding(event.req.headers.get("accept-encoding") || "", available)
+			: undefined;
+		if (!encoding && !original) continue;
+		if (available.length) event.res.headers.append("Vary", "Accept-Encoding");
+		id = encoding ? file + suffixes[encoding] : file;
+		asset = encoding ? getAsset(id) : original;
+		break;
 	}
 	if (!asset) {
 		if (isPublicAssetURL(id)) {
@@ -45,9 +45,6 @@ export default defineHandler((event) => {
 			throw new HTTPError({ status: 404 });
 		}
 		return;
-	}
-	if (encodings.length > 1) {
-		event.res.headers.append("Vary", "Accept-Encoding");
 	}
 	const mtimeDate = new Date(asset.mtime);
 	// RFC 9110 13.2.2 steps 1-2, ahead of any 304 or range: a failed If-Match (strong comparison),

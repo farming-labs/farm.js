@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SPARouter } from "../client/spa-router";
+import { prefetchFarmLink } from "../client/link-prefetch";
 import { createDeferredDataResponse, defer } from "../deferred";
 import * as deferred from "../deferred";
 
@@ -23,6 +24,7 @@ describe("navigation during prefetch", () => {
   let requests: Array<ReturnType<typeof gate<Response>> & { init?: RequestInit }>;
   let render: ReturnType<typeof vi.fn>;
   let fetchPageData: ReturnType<typeof vi.spyOn>;
+  const shouldUseDocumentNavigation = vi.fn(() => false);
 
   beforeEach(() => {
     window.history.replaceState(null, "", "/start");
@@ -36,7 +38,8 @@ describe("navigation during prefetch", () => {
         return request.promise;
       }),
     );
-    router = new SPARouter({ scrollRestoration: false });
+    shouldUseDocumentNavigation.mockClear();
+    router = new SPARouter({ scrollRestoration: false, shouldUseDocumentNavigation });
     render = vi.fn(async () => {});
     router.setNavigationHandler(render);
     fetchPageData = vi.spyOn(router as any, "fetchPageData");
@@ -55,11 +58,31 @@ describe("navigation during prefetch", () => {
     return { done };
   }
 
+  it("still accepts an explicit prefetch of the current page", async () => {
+    const pending = router.prefetch("/start");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    requests[0].resolve(pageResponse());
+    await pending;
+  });
+
+  it("warms a link back to the outgoing page once navigation settles", async () => {
+    const navigation = await navigate();
+    const back = prefetchFarmLink(router, "/start");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    requests[0].resolve(pageResponse());
+    await navigation.done;
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(String(vi.mocked(fetch).mock.calls[1][0])).toContain("start");
+    requests[1].resolve(pageResponse("Start"));
+    await back;
+  });
+
   it("skips prefetching fragments of the current page", async () => {
     const named = router.prefetch("/start#section");
     const empty = router.prefetch("/start#");
     expect(fetchPageData).not.toHaveBeenCalled();
     await Promise.all([named, empty]);
+    expect(shouldUseDocumentNavigation).not.toHaveBeenCalled();
   });
 
   it("uses one JSON request when navigation catches an in-flight prefetch", async () => {

@@ -3391,9 +3391,6 @@ function resolveFarmCanonicalNavigationURL(html, url) {
 }
 
 /*farm-router-end*/
-function hasAbsoluteNavigationHref(href) {
-  return /^[a-zA-Z][a-zA-Z\\d+.-]*:/.test(href) || href.startsWith("//");
-}
 `.trim();
 }
 
@@ -3422,9 +3419,21 @@ export function generateFarmClientRouteTableRuntime(options: {
   // A navigation that waits for the table fetches its page meanwhile, as a prefetch it then
   // reads. A navigation that streams would lose its stream to a prefetch, which reads the whole
   // page; islands mode, where navigations stream, loads the table with the router instead.
-  const prefetch = `const farmPrefetchWhileRouteTableLoads = ${!options.streamNavigations};`;
+  const shared = `const farmPrefetchWhileRouteTableLoads = ${!options.streamNavigations};
+
+// Keep listening until a link the click handler can take needs the table or router.
+function onFarmLinkIntent(events, warm) {
+  function intent({ target }) {
+    if (!target.closest || !getFarmRoutedHref(target.closest("a"))) return;
+    for (const type of events) document.removeEventListener(type, intent, true);
+    warm();
+    return true;
+  }
+  for (const type of events) document.addEventListener(type, intent, { capture: true, passive: true });
+  return intent;
+}`;
   if (!options.table) {
-    return `${prefetch}
+    return `${shared}
 const clientRoutes = [];
 const clientRouteMatcher = createFarmRouter([]);
 const clientPageRouteMatcher = clientRouteMatcher;
@@ -3437,7 +3446,7 @@ const farmClientRoutesBoot = null;`;
     const load = typeof route.loader === "number" ? farmClientRouteLoaders[route.loader] : undefined;
     return { ...route, navigation: "html-fragment", load: load || null };
   }`;
-  return `${prefetch}
+  return `${shared}
 let clientRoutes = [];
 ${
   lazy
@@ -3532,18 +3541,7 @@ ${
 
 // A plain <a> has no prefetch, unlike Link: a pointer or focus reaching one warms the table its
 // navigation will read.
-const FARM_ROUTE_TABLE_INTENT_EVENTS = ["pointerover", "pointerdown", "focusin", "touchstart"];
-function warmFarmClientRouteTable(event) {
-  const target = event.target;
-  if (!target || !target.closest || !target.closest("a[href]")) return;
-  for (const type of FARM_ROUTE_TABLE_INTENT_EVENTS) {
-    document.removeEventListener(type, warmFarmClientRouteTable, true);
-  }
-  prefetchFarmClientRouteTable();
-}
-for (const type of FARM_ROUTE_TABLE_INTENT_EVENTS) {
-  document.addEventListener(type, warmFarmClientRouteTable, { capture: true, passive: true });
-}`;
+onFarmLinkIntent(["pointerover", "pointerdown", "focusin", "touchstart"], prefetchFarmClientRouteTable);`;
 }
 
 /** The fields of a client layout (`layoutRoutes`) that selectFarmClientLayouts reads. */
@@ -4183,22 +4181,14 @@ ${
       task.started = true;
       for (const element of task.elements) this.unobserveForPrefetch(element);
       this.activeViewportPrefetches += 1;
-      let prefetchResult;
-      try {
-        // Through the installed router, so the lazy router's stand-in sees viewport prefetches too.
-        prefetchResult = (window.__FARM_SPA_ROUTER__ || this).prefetch(task.href);
-      } catch {
-        prefetchResult = undefined;
-      }
-      Promise.resolve(prefetchResult)
-        .catch(() => undefined)
-        .finally(() => {
-          if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
-            this.viewportPrefetchTasksByHref.delete(task.href);
-          }
-          this.activeViewportPrefetches -= 1;
-          this.drainViewportPrefetchQueue();
-        });
+      // Through the installed router, so the lazy router's stand-in sees viewport prefetches too.
+      prefetchFarmLink(window.__FARM_SPA_ROUTER__ || this, task.href).finally(() => {
+        if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
+          this.viewportPrefetchTasksByHref.delete(task.href);
+        }
+        this.activeViewportPrefetches -= 1;
+        this.drainViewportPrefetchQueue();
+      });
     }
   },
 
@@ -4756,19 +4746,14 @@ const spaRouter = new Proxy(farmRouterStandIn, {
 window.__FARM_SPA_ROUTER__ = spaRouter;
 
 // Links in server components have no handlers of their own, so intent is read from the document.
-const farmRouterIntentEvents = ["mouseover", "pointerdown", "focusin"];
-function farmRouterIntent(event) {
-  const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
-  const href = anchor && anchor.getAttribute("href");
-  if (!href || href.startsWith("#") || hasAbsoluteNavigationHref(href)) return;
-  for (const type of farmRouterIntentEvents) document.removeEventListener(type, farmRouterIntent, true);
+const farmRouterIntent = onFarmLinkIntent(["mouseover", "pointerdown", "focusin"], function() {
   void loadFarmRouter().catch(function() {});
-}
-for (const type of farmRouterIntentEvents) document.addEventListener(type, farmRouterIntent, true);
+});
 // In islands mode the boot script loads this entry on a hover or focus over a link, and that
 // event fired before these listeners existed: a link still under the pointer or focused is it.
-const farmIntendedLink = document.querySelector("a[href]:hover, a[href]:focus");
-if (farmIntendedLink) farmRouterIntent({ target: farmIntendedLink });
+for (const link of document.querySelectorAll("a[href]:hover, a[href]:focus")) {
+  if (farmRouterIntent({ target: link })) break;
+}
 `;
 
 function bindingPattern(name: string): RegExp {
@@ -5228,7 +5213,7 @@ function isFarmDocsPath() {
 // Farm.js Client Runtime (no client components)
 ${cssImport}
 ${[layoutImports, ...lazyLayoutImportStatements].join("\n")}
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, installFarmLinkPrefetch, isFarmBlockedNavigationURL, isFarmExternalNavigationURL, isFarmSameDocumentFragment, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, installFarmLinkPrefetch, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
@@ -5441,12 +5426,12 @@ ${generateUniversalRouterStateProperties()}
     if (isFarmDocsPath(url.pathname)) return;
     if (this.activeNavigation) {
       return this.whenNavigationSettles().then(() => {
-        if (url.pathname + url.search !== window.location.pathname + window.location.search) {
+        if (!isFarmCurrentPage(url, window.location)) {
           return this.prefetch(href);
         }
       });
     }
-    if (isFarmSameDocumentFragment(url.href, window.location.href)) return;
+    if (url.href.includes("#") && isFarmCurrentPage(url, window.location)) return;
     
     const pathname = url.pathname + url.search;
     if (this.readFreshPrefetch(pathname) !== undefined) return;
@@ -5497,15 +5482,9 @@ window.addEventListener("popstate", function(event) {
 // Intercept link clicks
 document.addEventListener("click", function(e) {
   const target = e.target;
-  const anchor = target.closest ? target.closest("a") : null;
-  if (!anchor) return;
-  
-  const href = anchor.getAttribute("href");
+  const anchor = target.closest && target.closest("a");
+  const href = getFarmRoutedHref(anchor);
   if (!href) return;
-  if (!targetsCurrentContext(anchor)) return;
-  if (hasAbsoluteNavigationHref(href)) return;
-  if (href.startsWith("#")) return;
-  if (document.documentElement.dataset.farmDocsRuntime === "true") return;
   if (e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
   if (e.button !== 0) return;
   if (e.defaultPrevented) return;
@@ -5788,7 +5767,7 @@ ${lazyRoot ? "" : layoutImports}
 ${rendererClientImports}
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, isFarmBlockedNavigationURL, isFarmExternalNavigationURL, isFarmSameDocumentFragment, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, reconcileFarmDocumentHead, replayFarmQueuedInteraction, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, reconcileFarmDocumentHead, replayFarmQueuedInteraction, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${lazyMatcher ? "" : 'import { createFarmRouter, isFarmRouteActive, matchFarmRoute } from "@farm.js/core/router";'}
 ${clientPluginEntry.imports}
@@ -7345,12 +7324,12 @@ ${
     if (isFarmDocsPath(url.pathname)) return;
     if (this.activeNavigation) {
       return this.whenNavigationSettles().then(() => {
-        if (url.pathname + url.search !== window.location.pathname + window.location.search) {
+        if (!isFarmCurrentPage(url, window.location)) {
           return this.prefetch(href);
         }
       });
     }
-    if (isFarmSameDocumentFragment(url.href, window.location.href)) return;
+    if (url.href.includes("#") && isFarmCurrentPage(url, window.location)) return;
     prefetchFarmClientRouteTable();
     
     // A prefetch warms an ordinary future navigation, which reads the bare
@@ -7411,15 +7390,9 @@ window.addEventListener("popstate", function(event) {
 // Intercept link clicks
 document.addEventListener("click", function(e) {
   const target = e.target;
-  const anchor = target.closest ? target.closest("a") : null;
-  if (!anchor) return;
-  
-  const href = anchor.getAttribute("href");
+  const anchor = target.closest && target.closest("a");
+  const href = getFarmRoutedHref(anchor);
   if (!href) return;
-  if (!targetsCurrentContext(anchor)) return;
-  if (hasAbsoluteNavigationHref(href)) return;
-  if (href.startsWith("#")) return;
-  if (document.documentElement.dataset.farmDocsRuntime === "true") return;
   if (e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
   if (e.button !== 0) return;
   if (e.defaultPrevented) return;
@@ -17338,9 +17311,9 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
   ]);
 
   // The client output is final here: the hashed stylesheet copy and the farm-client.js shim are
-  // its last writes, so each brotli copy is of the bytes the server sends. Start compressing in
-  // the background (with a content-addressed cache) so Nitro setup, copyPublicAssets, and
-  // prerendering overlap with Brotli work; the `.br` files are flushed before the
+  // its last writes, so each precompressed copy is of the bytes the server sends. Start compressing
+  // in the background (with a content-addressed cache) so Nitro setup, copyPublicAssets, and
+  // prerendering overlap with Brotli/zstd work; the `.br` and `.zst` files are flushed before the
   // final Nitro server build scans `output.publicDir`.
   const brotliCacheDir = path.join(root, distDir, "cache", "brotli");
   const pendingClientBrotli =
@@ -17348,6 +17321,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       ? await startFarmClientBrotliAssets(clientOutputDir, undefined, {
           cacheDir: brotliCacheDir,
           concurrency: 2,
+          zstd: true,
         })
       : null;
 

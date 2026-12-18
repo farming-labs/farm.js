@@ -265,6 +265,11 @@ A click handler can cancel link navigation with `event.preventDefault()`. Links 
 Farm.js skips automatic prefetch for downloads and links that open in another tab, window, or
 frame. This applies to every `Link` prefetch mode, including when the target comes from `<base>`.
 
+In production, hovering, focusing, or pressing a plain `<a>` can load the route table and router
+before you click. Farm.js skips this work for downloads, links to other tabs or frames,
+absolute URLs, URLs starting with `//`, and fragment-only links like `#settings`.
+The next in-app link can still load the routing code before the click.
+
 Relative navigation, prefetch, and shallow history URLs resolve against the current document in
 development and production. For example, `?tab=settings` from `/users/123?tab=profile` keeps
 `/users/123`, and `456` from `/users/123` resolves to `/users/456`.
@@ -272,6 +277,10 @@ Native anchor behavior still takes precedence: for example, a `Link` with a `dow
 handled by the browser instead of Farm.js's SPA router. Absolute URI schemes such as `mailto:`, `tel:`,
 `sms:`, and same-origin `blob:` URLs are passed through unchanged and are never prefetched as app routes. Literal custom
 schemes such as `customapp:open` are validated from their URI grammar and work without registration.
+`Link` skips automatic prefetch when its destination has the current path and query,
+even if the fragment changes. A different query can still prefetch. With `useRouter()`
+from `@farm.js/core/navigation`, you can call `router.prefetch(href)` explicitly or
+`router.refresh()` to reload the current page data.
 Viewport prefetch drops queued work when a link scrolls away or unmounts, unless another
 visible link still points to that destination. A link that comes back into view can prefetch again.
 In development, leaving during the short scroll delay cancels the timer too. Requests already
@@ -288,6 +297,9 @@ island first nears the viewport, or on the first link hover, focus, tap, or navi
 prefetches. `Link`s in server components follow their modes once the router has loaded.
 If a link with `prefetch="intent"` is still hovered or focused at that point, its
 `prefetchDelay` starts then. Moving away before the router loads starts no request.
+When the delay ends, Farm.js checks that the link is still in the document, still
+allows intent prefetch, and has the same `href`. A new destination needs a fresh hover,
+focus, or touch.
 The development page-data router reuses a successfully decoded JSON prefetch response when
 navigation overlaps it with the same URL, interception origin, and active layout chain.
 Refreshes and different contexts fetch independently, and failed prefetches are retried by

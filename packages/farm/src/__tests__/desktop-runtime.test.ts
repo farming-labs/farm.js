@@ -611,7 +611,9 @@ export function GET() { return Response.json({ platform: platform() }); }`,
       );
       expect(added.length).toBeGreaterThan(0);
       for (const file of added) {
-        expect(mobileFiles.has(file.replace(/\.(?:gz|br)$/, "")), file).toBe(true);
+        const source = file.replace(/\.(?:gz|br|zst)$/, "");
+        expect(mobileFiles.has(source), file).toBe(true);
+        expect(withMobile[source], file).toBeDefined();
       }
       expect(await serverFilesContaining(serverDir, manifest.entry)).not.toEqual([]);
       expect(await serverFilesContaining(serverDir, "createFarmMobileSessionPlugin")).not.toEqual(
