@@ -6530,11 +6530,10 @@ if (import.meta.hot) {
       }
       // `renderer: false` has no browser client; the server bundle's chunks are not public.
       if (rendererDisabled) return;
-      const clientManifest = generateClientManifest(bundle);
       this.emitFile({
         type: "asset",
         fileName: "farm-client-manifest.json",
-        source: JSON.stringify(clientManifest, null, 2),
+        source: serializeClientManifest(bundle),
       });
     },
 
@@ -9855,7 +9854,7 @@ export * from './types'
 `;
 }
 
-function generateClientManifest(bundle: any): Record<string, any> {
+function serializeClientManifest(bundle: any): string {
   const manifest: Record<string, any> = {};
 
   for (const [fileName, chunk] of Object.entries(bundle)) {
@@ -9868,7 +9867,15 @@ function generateClientManifest(bundle: any): Record<string, any> {
     }
   }
 
-  return manifest;
+  // Nitro skips precompression below 1 KiB. Keep indentation only when removing it
+  // would drop a compressed copy and make the manifest larger over the wire.
+  const minCompressedBytes = 1024;
+  const compact = JSON.stringify(manifest);
+  if (compact.length >= minCompressedBytes || Buffer.byteLength(compact) >= minCompressedBytes) {
+    return compact;
+  }
+  const indented = JSON.stringify(manifest, null, 2);
+  return Buffer.byteLength(indented) >= minCompressedBytes ? indented : compact;
 }
 
 export async function defineConfig(config: FarmVitePluginOptions = {}): Promise<UserConfig> {
