@@ -347,6 +347,8 @@ function realPathOutsideNodeModules(target: string): string | null {
 export class RouteManager {
   private config: FarmRendererResolvedConfig;
   private routes: Map<string, RouteEntry> = new Map();
+  private staticRoutes: Map<string, RouteEntry> = new Map();
+  private dynamicRoutes: RouteEntry[] = [];
   private pageRouteShapes: Map<string, RouteEntry> = new Map();
   private layouts: Map<string, RouteEntry> = new Map();
   private orderedLayouts: OrderedLayoutEntry[] = [];
@@ -456,6 +458,8 @@ export class RouteManager {
         await next.discoverInto();
         this.invalidateClientManifest();
         this.routes = next.routes;
+        this.staticRoutes = next.staticRoutes;
+        this.dynamicRoutes = next.dynamicRoutes;
         this.pageRouteShapes = next.pageRouteShapes;
         this.layouts = next.layouts;
         this.orderedLayouts = next.orderedLayouts;
@@ -570,6 +574,18 @@ export class RouteManager {
         compareRouteEntries(left, right),
       ),
     );
+    this.staticRoutes = new Map();
+    this.dynamicRoutes = [];
+    for (const routeEntry of this.routes.values()) {
+      if (routeEntry.route.segments.some((segment) => segment.isDynamic)) {
+        this.dynamicRoutes.push(routeEntry);
+      } else {
+        const key = routeEntry.route.segments.map((segment) => segment.segment).join("\0");
+        if (!this.staticRoutes.has(key)) {
+          this.staticRoutes.set(key, routeEntry);
+        }
+      }
+    }
     this.metadataRoutes = new Map(
       Array.from(this.metadataRoutes.entries()).sort(([, left], [, right]) =>
         compareRouteEntries(left, right),
@@ -632,15 +648,21 @@ export class RouteManager {
     let matchedRoute: RouteEntry | null = null;
     let params: Record<string, string> = {};
 
-    for (const routeEntry of this.routes.values()) {
-      if (hasEmptySegment && !routeEntry.route.segments.some((segment) => segment.isDynamic)) {
-        continue;
+    if (!hasEmptySegment) {
+      const staticMatch = this.getStaticRoute(pathParts);
+      if (staticMatch) {
+        matchedRoute = staticMatch;
       }
-      const match = matchRouteParts(pathParts, routeEntry.route.segments);
-      if (match.matches) {
-        matchedRoute = routeEntry;
-        params = match.params;
-        break;
+    }
+
+    if (!matchedRoute) {
+      for (const routeEntry of this.dynamicRoutes) {
+        const match = matchRouteParts(pathParts, routeEntry.route.segments);
+        if (match.matches) {
+          matchedRoute = routeEntry;
+          params = match.params;
+          break;
+        }
       }
     }
 
@@ -2273,8 +2295,28 @@ export class RouteManager {
     return matchingLayouts;
   }
 
+  private getStaticRoute(pathnameParts: readonly string[]): RouteEntry | null {
+    if (this.staticRoutes.size === 0) return null;
+    const key =
+      pathnameParts.length === 0
+        ? ""
+        : pathnameParts.length === 1
+          ? pathnameParts[0]!
+          : pathnameParts.join("\0");
+    const candidate = this.staticRoutes.get(key);
+    if (!candidate) return null;
+    const segments = candidate.route.segments;
+    if (segments.length !== pathnameParts.length) return null;
+    for (let index = 0; index < segments.length; index++) {
+      if (segments[index]!.segment !== pathnameParts[index]) return null;
+    }
+    return candidate;
+  }
+
   private matchPageRoute(pathnameParts: readonly string[]): RouteEntry | null {
-    for (const routeEntry of this.routes.values()) {
+    const staticMatch = this.getStaticRoute(pathnameParts);
+    if (staticMatch) return staticMatch;
+    for (const routeEntry of this.dynamicRoutes) {
       if (matchRouteParts(pathnameParts, routeEntry.route.segments).matches) return routeEntry;
     }
     return null;
@@ -2285,6 +2327,7 @@ export class RouteManager {
     pathnameParts: readonly string[],
     interceptFrom?: string,
   ): MatchedRouteSlot[] {
+    if (this.routeSlots.size === 0) return [];
     const normalizedFrom = interceptFrom
       ? this.toRoutePathname(new URL(interceptFrom, "http://farm.local").pathname)
       : undefined;
