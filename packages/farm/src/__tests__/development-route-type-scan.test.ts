@@ -8,6 +8,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createServer } from "../server/create-server";
 import { generateFarmTypeArtifacts } from "../type-artifacts";
 import { discoverProgrammaticRoutePaths, type ProgrammaticRouteCache } from "../routes.server";
+import { scanRoutePatterns } from "../routing/generate-route-types";
+import {
+  FarmSourceSnapshotStore,
+  readFarmSnapshotSource,
+  withFarmSourceSnapshot,
+} from "../utils/source-snapshot";
 
 // The package and route scans use the default and named fs exports respectively.
 vi.mock("fs", async (importOriginal) => {
@@ -86,6 +92,59 @@ it("reuses unchanged helpers on page edits and drops the last route removed from
     expect(reads(other)).toBe(1);
   } finally {
     await server.close();
+  }
+});
+
+it("reads only sources missing from the build snapshot when scanning programmatic routes", async () => {
+  const root = await project();
+  const layer = await project();
+  const sourceRoots = [
+    { name: "base", root: layer, srcDir: "web", layer: true },
+    { name: "project", root, srcDir: "web", layer: false },
+  ];
+  for (const dir of [layer, root]) await fs.mkdir(path.join(dir, "web"));
+  const planned = path.join(layer, "web", "feature.ts");
+  const empty = path.join(root, "web", "empty.ts");
+  const other = path.join(root, "web", "feature.ts");
+  await fs.writeFile(planned, 'page("layer/", {});');
+  await fs.writeFile(empty, "");
+  const sourceSnapshot = new FarmSourceSnapshotStore(false);
+  withFarmSourceSnapshot(() => {
+    readFarmSnapshotSource(planned);
+    readFarmSnapshotSource(empty);
+    expect(readFarmSnapshotSource(other)).toBeNull();
+  }, sourceSnapshot);
+  await fs.writeFile(other, 'createRoute("/project", {});');
+
+  const read = vi.mocked(readFileSync);
+  read.mockClear();
+  const routes = await scanRoutePatterns({ root, sourceRoots, sourceSnapshot });
+  expect([...routes.pages].sort()).toEqual(["/layer", "/project"]);
+  const reads = read.mock.calls.flatMap(([file]) =>
+    typeof file === "string" ? [path.resolve(file)] : [],
+  );
+  expect(reads.filter((file) => [planned, empty, other].includes(file))).toEqual([other]);
+  expect(sourceSnapshot.peekSource(other)).toBeUndefined();
+  expect(await scanRoutePatterns({ root, sourceRoots })).toEqual(routes);
+});
+
+it("validates cached route literals and reads edits outside an immutable build", async () => {
+  const root = await project();
+  const file = path.join(root, "src", "feature.ts");
+  await fs.mkdir(path.dirname(file));
+  await fs.writeFile(file, 'page("/bad?query", {});');
+  const build = new FarmSourceSnapshotStore(false);
+  const dev = new FarmSourceSnapshotStore();
+  for (const store of [build, dev])
+    withFarmSourceSnapshot(() => readFarmSnapshotSource(file), store);
+  await expect(scanRoutePatterns({ root, sourceSnapshot: build })).rejects.toThrow(
+    "without a query string or hash",
+  );
+  await fs.writeFile(file, 'page("/fixed", {});');
+  build.clear();
+  for (const sourceSnapshot of [build, dev, undefined]) {
+    const routes = await scanRoutePatterns({ root, sourceSnapshot });
+    expect([...routes.pages]).toEqual(["/fixed"]);
   }
 });
 
