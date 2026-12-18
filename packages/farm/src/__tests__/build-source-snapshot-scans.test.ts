@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 describe("build source snapshot shared scans and source reads", () => {
-  it("reads a package manifest once across separate route transforms without keeping their sources", () => {
+  it("checks and reads a package manifest once across route transforms without keeping their sources", () => {
     const root = createTempProject({
       "node_modules/kit/package.json": '{"main":"./index.js"}',
       "node_modules/kit/index.js": "export const value = 1;",
@@ -55,6 +55,7 @@ describe("build source snapshot shared scans and source reads", () => {
     });
     const manifest = path.join(root, "node_modules/kit/package.json");
     const store = new FarmSourceSnapshotStore(false);
+    const exists = vi.spyOn(fs, "existsSync");
     const read = vi.spyOn(fs, "readFileSync");
     const traces = ["a", "b"].map((name) => {
       const file = path.join(root, "src", name + ".ts");
@@ -72,7 +73,73 @@ describe("build source snapshot shared scans and source reads", () => {
       main: "./index.js",
     });
     expect(read.mock.calls.filter(([file]) => file === manifest)).toHaveLength(1);
+    expect(exists.mock.calls.filter(([file]) => file === manifest)).toHaveLength(1);
     for (const files of traces) expect(files).toContain(manifest);
+  });
+
+  it("keeps looking for a nearer package even when the outer manifest is known", () => {
+    const root = createTempProject({
+      "app/node_modules/@test/kit/package.json":
+        '{"main":"./outer.js","exports":{"./ui/*":{"browser":"./*.js"}}}',
+      "app/node_modules/@test/kit/outer.js": "",
+      "app/node_modules/@test/kit/button.js": "",
+      "linked/node_modules/@test/kit/index.js": "",
+      "linked/node_modules/@test/kit/inner.js": "",
+    });
+    const app = path.join(root, "app");
+    const outer = path.join(app, "node_modules/@test/kit");
+    const outerManifest = path.join(outer, "package.json");
+    const inner = path.join(root, "linked/node_modules/@test/kit");
+    const manifest = path.join(inner, "package.json");
+    const store = new FarmSourceSnapshotStore(false);
+    const page = path.join(root, "linked/page.tsx");
+    const resolve = () => resolveImportedModule(page, "@test/kit", app).path;
+    const transform = () => withFarmSourceSnapshotOf(store, resolve);
+    withFarmSourceSnapshot(() => readFarmPackageManifest(outerManifest), store);
+    const exists = vi.spyOn(fs, "existsSync");
+
+    // A cached miss cannot establish presence, and a malformed nearer manifest still wins.
+    withFarmSourceSnapshotOf(store, () => {
+      expect(readFarmPackageManifest(manifest)).toBeNull();
+      expect(resolve()).toBe(path.join(outer, "outer.js"));
+      expect(resolveImportedModule(page, "@test/kit/ui/button", app).path).toBe(
+        path.join(outer, "button.js"),
+      );
+    });
+    expect(exists).not.toHaveBeenCalledWith(outerManifest);
+    fs.writeFileSync(manifest, "{");
+    expect(transform()).toBe(path.join(inner, "index.js"));
+    fs.writeFileSync(manifest, '{"main":"./inner.js"}');
+    expect(transform()).toBe(path.join(inner, "inner.js"));
+    expect(transform()).toBe(path.join(inner, "inner.js"));
+    expect(exists.mock.calls.filter(([file]) => file === manifest)).toHaveLength(4);
+  });
+
+  it("checks the filesystem in tracked plans, isolated checks and after clearing a build", () => {
+    const root = createTempProject({
+      "node_modules/kit/package.json": '{"main":"./before.js"}',
+      "node_modules/kit/before.js": "",
+      "node_modules/kit/after.js": "",
+    });
+    const manifest = path.join(root, "node_modules/kit/package.json");
+    const resolve = () => resolveImportedModule(path.join(root, "src/page.ts"), "kit", root).path;
+    const store = new FarmSourceSnapshotStore(false);
+    withFarmSourceSnapshot(() => readFarmPackageManifest(manifest), store);
+    const exists = vi.spyOn(fs, "existsSync");
+    const before = path.join(root, "node_modules/kit/before.js");
+    expect(withFarmSourceSnapshotAside(store, resolve)).toBe(before);
+    expect(
+      withFarmSourceSnapshot(() => {
+        readFarmPackageManifest(manifest);
+        return resolve();
+      }, new FarmSourceSnapshotStore()),
+    ).toBe(before);
+    store.clear();
+    fs.writeFileSync(manifest, '{"main":"./after.js"}');
+    expect(withFarmSourceSnapshotOf(store, resolve)).toBe(
+      path.join(root, "node_modules/kit/after.js"),
+    );
+    expect(exists.mock.calls.filter(([file]) => file === manifest)).toHaveLength(3);
   });
 
   it("shares a plan's manifest but resolves each installed copy and export condition separately", () => {
