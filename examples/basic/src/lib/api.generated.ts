@@ -24,6 +24,8 @@ import type { GET as GET_users } from "../app/api/users/route";
 import type { POST as POST_users } from "../app/api/users/route";
 import type { DELETE as DELETE_users } from "../app/api/users/route";
 import type { PATCH as PATCH_users } from "../app/api/users/route";
+import type { GET as GET_vitals } from "../app/api/vitals/route";
+import type { POST as POST_vitals } from "../app/api/vitals/route";
 
 // Type-only representation of your API routes
 export type APIRouter = PluginAPIRouter<typeof FarmPluginConfig0> & PluginAPIRouter<typeof FarmPluginConfig1> & {
@@ -66,6 +68,10 @@ export type APIRouter = PluginAPIRouter<typeof FarmPluginConfig0> & PluginAPIRou
     post: typeof POST_users;
     delete: typeof DELETE_users;
     patch: typeof PATCH_users;
+  };
+  vitals: {
+    get: typeof GET_vitals;
+    post: typeof POST_vitals;
   };
 };
 
@@ -110,5 +116,9 @@ export const apiRoutes = [
   {
     path: "/api/users",
     methods: ["DELETE", "GET", "PATCH", "POST"],
+  },
+  {
+    path: "/api/vitals",
+    methods: ["GET", "POST"],
   },
 ] as const;
