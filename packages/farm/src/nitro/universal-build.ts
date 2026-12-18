@@ -5004,9 +5004,12 @@ export function generateClientHydrationEntry(
   layoutRoutes.forEach((layout, index) => {
     const relativePath = toImportPath(layout.modulePath);
     const treeLayout = treeLayoutPatterns.has(layout.pattern);
+    // In islands mode the tree pass already checked every non-hydrating layout
+    // against these same patterns.
     const rendersOnClient =
       treeLayout ||
       (!layout.hasIsolatedClientBoundaries &&
+        (!islandValues || layout.shouldHydrate) &&
         hydratingLayoutPatterns.some((pattern) =>
           layoutsCanCoverSamePage(layout.pattern, pattern),
         ));
