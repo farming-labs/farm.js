@@ -277,6 +277,11 @@ export interface MiddlewareChain {
     fn: MiddlewareFunction | ((chain: MiddlewareChain) => void),
   ): MiddlewareChain;
   rateLimit(config: RateLimitConfig): MiddlewareChain;
+  /**
+   * Redirect requests whose path matches `source`. The source is app-relative: matched without
+   * basePath or locale, decoded once and without a trailing slash. A source that spells out the
+   * raw request path still matches.
+   */
   redirect(source: string, destination: string, permanent?: boolean): MiddlewareChain;
   /**
    * Rewrite the current route to a new destination.
