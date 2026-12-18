@@ -6678,7 +6678,7 @@ if (import.meta.hot) {
       noteFarmClientReachableModuleChange(id, change.event, { appSource });
       invalidateFarmClientOnlyScan(id, change.event);
       invalidateFarmRouteRootInferences(id, change.event);
-      dropLatestPackageClientBoundaryCache();
+      dropLatestPackageClientBoundaryCache(id);
     },
     async handleHotUpdate(ctx: HmrContext) {
       // A file changed while a deferred setup still discovers routes: handle it against the result.

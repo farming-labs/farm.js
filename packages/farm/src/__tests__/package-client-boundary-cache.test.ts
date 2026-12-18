@@ -465,6 +465,77 @@ describe("package client-boundary cache", () => {
     expect(modules.length).toBeGreaterThan(0);
   });
 
+  it("keeps the latest dev cache warm across ordinary app edits while invalidating dependency, config, and linked workspace edits", async () => {
+    const { root, cacheFile } = createProject();
+    // Add a symlinked workspace package outside node_modules to verify realpath invalidation.
+    const linkedPkgDir = path.join(root, "packages", "linked-ui");
+    writeFiles(root, {
+      "packages/linked-ui/package.json": JSON.stringify({
+        name: "linked-ui",
+        main: "./dist/index.js",
+      }),
+      "packages/linked-ui/dist/index.js": 'export * from "./badge.js";\n',
+      "packages/linked-ui/dist/badge.js":
+        '"use client";\nexport function Badge() { return null; }\n',
+      "src/components/linked-consumer.tsx":
+        'import { Badge } from "linked-ui";\nexport function LinkedConsumer() { return <Badge />; }\n',
+    });
+    fs.symlinkSync(linkedPkgDir, path.join(root, "node_modules", "linked-ui"), "junction");
+
+    const config = await resolveConfig({ root, srcDir: "src" }, "development");
+    const routeManager = new RouteManager(config);
+    await routeManager.discoverRoutes();
+    routeManager.usePackageClientBoundaryCacheFile(cacheFile);
+    routeManager.generateClientManifest(root);
+
+    const toolbar = path.join(root, "src", "components", "toolbar.tsx");
+    const linkedConsumer = path.join(root, "src", "components", "linked-consumer.tsx");
+    const inspectUiKit = () =>
+      routeManager.inspectPackages(() => isFarmPackageClientBoundary(toolbar, "ui-kit", root));
+    const inspectLinked = () =>
+      routeManager.inspectPackages(() =>
+        isFarmPackageClientBoundary(linkedConsumer, "linked-ui", root),
+      );
+
+    expect(inspectUiKit()).toBe(true);
+    expect(inspectLinked()).toBe(true);
+
+    // Editing an ordinary app source file outside inspected packages must not drop latestDevCache
+    // or force re-reading the persisted cache / re-statting transitive node_modules files.
+    const readFileSyncSpy = vi.spyOn(fs, "readFileSync");
+    const statSyncSpy = vi.spyOn(fs, "statSync");
+    dropLatestPackageClientBoundaryCache(path.join(root, "src", "app", "page.tsx"));
+    expect(inspectUiKit()).toBe(true);
+    expect(inspectLinked()).toBe(true);
+    expect(readFileSyncSpy).not.toHaveBeenCalledWith(cacheFile, "utf8");
+    const transitiveStats = statSyncSpy.mock.calls.filter(
+      ([target]) =>
+        typeof target === "string" &&
+        (target.endsWith("button.js") || target.includes(`${path.sep}icons${path.sep}`)),
+    );
+    expect(transitiveStats).toEqual([]);
+    vi.restoreAllMocks();
+
+    // Editing a linked workspace package via its real path outside node_modules drops the cache.
+    const linkedBadge = path.join(linkedPkgDir, "dist", "badge.js");
+    fs.writeFileSync(linkedBadge, "export function Badge() { return null; }\n");
+    dropLatestPackageClientBoundaryCache(linkedBadge);
+    expect(inspectLinked()).toBe(false);
+
+    // Editing a dependency inside node_modules drops the cache immediately.
+    const buttonFile = path.join(root, "node_modules", "ui-kit", "dist", "button.js");
+    fs.writeFileSync(buttonFile, "export function Button() { return null; }\n");
+    dropLatestPackageClientBoundaryCache(buttonFile);
+    expect(inspectUiKit()).toBe(false);
+
+    // Editing package.json or tsconfig.json drops the cache so resolution changes take effect.
+    expect(inspectUiKit()).toBe(false);
+    const cacheReadSpy = vi.spyOn(fs, "readFileSync");
+    dropLatestPackageClientBoundaryCache(path.join(root, "package.json"));
+    expect(inspectUiKit()).toBe(false);
+    expect(cacheReadSpy).toHaveBeenCalledWith(cacheFile, "utf8");
+  });
+
   it("gives the island containers transform the latest dev plan's inspections", async () => {
     const { root, cacheFile } = createProject();
     const experimental = { serverComponents: { mode: "islands" as const } };

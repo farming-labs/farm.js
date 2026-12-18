@@ -47,6 +47,37 @@ interface StoredCache {
 /** Bump when inspection semantics or this file's shape change. */
 const SCHEMA_VERSION = 4;
 const NODE_MODULES_SEGMENT = `${path.sep}node_modules${path.sep}`;
+const PACKAGE_RESOLUTION_FILES = new Set([
+  "package.json",
+  "jsconfig.json",
+  "pnpm-lock.yaml",
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+  ".npmrc",
+  "pnpm-workspace.yaml",
+]);
+
+function isPackageResolutionConfigPath(changedFile: string): boolean {
+  const normalized = changedFile.replace(/\\/g, "/");
+  if (normalized.includes("/node_modules/") || normalized.endsWith("/node_modules")) {
+    return true;
+  }
+  const base = path.posix.basename(normalized).toLowerCase();
+  return (
+    PACKAGE_RESOLUTION_FILES.has(base) || (base.startsWith("tsconfig") && base.endsWith(".json"))
+  );
+}
+
+function tryRealpathSync(target: string): string | undefined {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Records what one package inspection read. Each file is stamped before it is read, so a write
@@ -116,6 +147,9 @@ class PackageClientBoundaryCache {
   private stored = new Map<string, StoredEntry[]>();
   private storedPaths: PathStamp[] = [];
   private readonly unchangedPaths = new Map<number, boolean>();
+  private readonly trackedFiles = new Set<string>();
+  private readonly trackedDirectories = new Set<string>();
+  private readonly pendingDirectories = new Set<string>();
   private file: string | undefined;
   private dirty = false;
 
@@ -128,6 +162,12 @@ class PackageClientBoundaryCache {
     }
     this.storedPaths = stored.paths;
     this.stored = new Map(Object.entries(stored.entries));
+    for (const [target] of stored.paths) {
+      const resolved = path.resolve(target);
+      this.trackedFiles.add(resolved);
+      this.pendingDirectories.add(resolved);
+      this.pendingDirectories.add(path.dirname(resolved));
+    }
   }
 
   /** An inspection of `key` that applies to `visited`. */
@@ -157,7 +197,53 @@ class PackageClientBoundaryCache {
     const entries = this.entries.get(key);
     if (entries) entries.push(entry);
     else this.entries.set(key, [entry]);
+    for (const file of entry.files) {
+      const resolved = path.resolve(file);
+      this.trackedFiles.add(resolved);
+      this.pendingDirectories.add(path.dirname(resolved));
+    }
+    for (const stop of entry.stops) {
+      const resolved = path.resolve(stop);
+      this.trackedFiles.add(resolved);
+      this.pendingDirectories.add(path.dirname(resolved));
+    }
     if (entry.stamps) this.dirty = true;
+  }
+
+  /** Whether an edit, addition, or deletion at `changedFile` can affect any cached inspection. */
+  isAffectedByPath(changedFile: string): boolean {
+    if (this.pendingDirectories.size > 0) {
+      for (const dir of this.pendingDirectories) {
+        this.trackedDirectories.add(dir);
+        const real = tryRealpathSync(dir);
+        if (real && real !== dir) this.trackedDirectories.add(real);
+      }
+      this.pendingDirectories.clear();
+    }
+    const resolved = path.resolve(changedFile);
+    const dir = path.dirname(resolved);
+    if (
+      this.trackedFiles.has(resolved) ||
+      this.trackedDirectories.has(resolved) ||
+      this.trackedDirectories.has(dir)
+    ) {
+      return true;
+    }
+    const realDir = tryRealpathSync(dir);
+    if (realDir && realDir !== dir && this.trackedDirectories.has(realDir)) {
+      return true;
+    }
+    const realFile = tryRealpathSync(resolved);
+    if (
+      realFile &&
+      realFile !== resolved &&
+      (this.trackedFiles.has(realFile) ||
+        this.trackedDirectories.has(realFile) ||
+        this.trackedDirectories.has(path.dirname(realFile)))
+    ) {
+      return true;
+    }
+    return false;
   }
 
   async persist(): Promise<void> {
@@ -421,7 +507,22 @@ export function runWithLatestPackageClientBoundaryCache<T>(file: string, operati
   return getStorage().run(latestDevCache.cache, operation);
 }
 
-/** @internal Forget the latest dev plan's inspections, as the dev server does on a watched change. */
-export function dropLatestPackageClientBoundaryCache(): void {
-  latestDevCache = undefined;
+/**
+ * @internal Forget the latest dev plan's inspections, unconditionally when called with no path or
+ * when `changedFile` can affect package resolution or any inspected file/directory (including
+ * symlinked workspace packages). Ordinary app source edits outside inspected packages keep the
+ * warm in-memory cache so the next transform avoids re-reading and re-statting `node_modules`.
+ */
+export function dropLatestPackageClientBoundaryCache(changedFile?: string): void {
+  if (!latestDevCache) return;
+  if (changedFile === undefined) {
+    latestDevCache = undefined;
+    return;
+  }
+  if (
+    isPackageResolutionConfigPath(changedFile) ||
+    latestDevCache.cache.isAffectedByPath(changedFile)
+  ) {
+    latestDevCache = undefined;
+  }
 }
