@@ -26,7 +26,7 @@ const ROUTER_PARAMETER_SEGMENT =
 
 // A normalized pattern of static segments made of unreserved URL characters (no `%`, group,
 // parameter or `.`/`..` segment), such as most docs and content routes.
-const PLAIN_STATIC_ROUTE_PATTERN = /^(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$/;
+export const PLAIN_STATIC_ROUTE_PATTERN = /^(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$/;
 
 /**
  * Parse a router pattern in one pass over its segments. It validates as

@@ -7,7 +7,11 @@ import { describe, expect, it, vi } from "vitest";
 import { build } from "../build";
 import { loadConfig, resolveConfig } from "../config";
 import * as routeGroups from "../routing/route-groups";
-import { layoutsCanCoverSamePage } from "../routing/layout-selector";
+import {
+  getFarmServerTreeLayoutPatterns,
+  layoutsCanCoverSamePage,
+} from "../routing/layout-selector";
+import * as matcher from "../routing/matcher";
 import { logger } from "../utils";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -148,6 +152,59 @@ export default async function Layout({ children }) { return <section>{children}<
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 180_000);
+});
+
+describe("getFarmServerTreeLayoutPatterns", () => {
+  const server = (pattern: string) => ({ pattern, shouldHydrate: false });
+  const client = (pattern: string) => ({ pattern, shouldHydrate: true });
+
+  it("compares plain layouts at segment boundaries without parsing them", () => {
+    const parse = vi.spyOn(matcher, "parseRoutePattern");
+    try {
+      const trees = getFarmServerTreeLayoutPatterns([
+        server("/"),
+        server("/shop"),
+        server("/Shop"),
+        server("/shopping"),
+        client("/shop/v1.0"),
+        server("/shop/v1.0/~cart"),
+        server("/shop/v1.01"),
+        server("/shop/v1.0"),
+        server("/other"),
+        client("/other/item"),
+        { ...server("/explicit"), serverTreeLayout: true },
+      ]);
+      expect([...trees]).toEqual([
+        "/",
+        "/shop",
+        "/shop/v1.0/~cart",
+        "/shop/v1.0",
+        "/other",
+        "/explicit",
+      ]);
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("preserves decoding, group exclusions and lazy validation", () => {
+    expect([...getFarmServerTreeLayoutPatterns([server("/shop/A"), client("/shop/%41")])]).toEqual([
+      "/shop/A",
+    ]);
+    expect([
+      ...getFarmServerTreeLayoutPatterns([server("/(a)/[...bad]/child"), client("/(b)/x")]),
+    ]).toEqual([]);
+    expect([
+      ...getFarmServerTreeLayoutPatterns([server("/"), client("/shop"), client("/[x]/[x]")]),
+    ]).toEqual(["/"]);
+    expect(() =>
+      getFarmServerTreeLayoutPatterns([server("/[id]/[id]"), client("/[...bad]/child")]),
+    ).toThrow(/duplicate/i);
+    expect(() =>
+      getFarmServerTreeLayoutPatterns([server("/shop"), client("/[...bad]/child")]),
+    ).toThrow(/catch-all/i);
+  });
 });
 
 describe("layoutsCanCoverSamePage", () => {
