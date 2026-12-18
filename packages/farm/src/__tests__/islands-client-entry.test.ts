@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { generateClientHydrationEntry, splitFarmClientEntry } from "../nitro/universal-build";
+import * as matcher from "../routing/matcher";
 
 const generate = (islandValues: boolean, serverStylesheets: string[] = []) =>
   generateClientHydrationEntry(
@@ -397,6 +398,7 @@ describe("the islands web entry's root code (RFC 0013)", () => {
     fallback: false,
   };
   const generateWith = (options: {
+    islandValues?: boolean;
     pages?: (typeof clientPage | typeof islandPage | typeof treePage)[];
     layouts?: (typeof hydratingLayout | typeof islandLayout)[];
     slots?: (typeof slot)[];
@@ -435,7 +437,7 @@ describe("the islands web entry's root code (RFC 0013)", () => {
       "/",
       undefined,
       undefined,
-      true,
+      options.islandValues ?? true,
     );
   const exported = (code: string) =>
     (/^export \{ ([^}]*) \};$/m.exec(code)?.[1] ?? "").split(", ").filter(Boolean);
@@ -443,6 +445,31 @@ describe("the islands web entry's root code (RFC 0013)", () => {
     [...code.matchAll(new RegExp(`^import \\{ ([^}]*) \\} from "${file}";$`, "gm"))].flatMap(
       (match) => match[1]!.split(", "),
     );
+
+  it.each([true, false])("checks disjoint server layouts once (islands: %s)", (islandValues) => {
+    const root = { ...islandLayout, hasIsolatedClientBoundaries: false, isolatedBoundaries: [] };
+    const admin = { ...root, pattern: "/admin", modulePath: "/app/src/app/admin/layout.tsx" };
+    const shop = {
+      ...hydratingLayout,
+      pattern: "/shop",
+      modulePath: "/app/src/app/shop/layout.tsx",
+    };
+    const parse = vi.spyOn(matcher, "parseRoutePattern");
+    try {
+      const code = generateWith({
+        islandValues,
+        layouts: [root, admin, shop],
+        pages: [clientPage],
+      });
+      expect(code).not.toContain(admin.modulePath);
+      expect(code).toContain(shop.modulePath);
+      expect(code.includes(root.modulePath)).toBe(!islandValues);
+      expect(code.includes('getFarmTreeLayoutComponent("/")')).toBe(islandValues);
+      expect(parse.mock.calls.filter(([pattern]) => pattern === "/admin")).toHaveLength(1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
 
   it("moves what renders a page or layout root, with the layouts it renders, out of the entry", () => {
     const { entry, router, root } = splitFarmClientEntry(generateFor());
