@@ -1578,7 +1578,14 @@ export default function Layout() { return <><Counter />{labels.join(",")}</>; }
       const islands = owners();
       expect(islands[0]!.metadata).toMatchObject({ shouldHydrate: true, serverTreeLayout: true });
       expect(islands[1]!.metadata.hasIsolatedClientBoundaries).toBe(true);
-      enforceFarmIsolatedHydrationRouteBudget(islands, [], () => true, { serverOwners: true });
+      const applies = vi.fn(() => true);
+      const clientLayout = { pattern: "/account", depth: 1, metadata: plan("shell.tsx") };
+      enforceFarmIsolatedHydrationRouteBudget([...islands, clientLayout], [], applies, {
+        serverOwners: true,
+      });
+      // Only the layout with isolated boundaries needs an ancestor check.
+      expect(applies.mock.calls).toEqual([["/", "/(catalog)"]]);
+      expect(clientLayout.metadata.shouldHydrate).toBe(true);
       // The root's React root rebuilds the nested layout, so the client entry never imports it.
       expect(islands[1]!.metadata).toMatchObject({
         shouldHydrate: true,
