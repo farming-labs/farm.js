@@ -168,13 +168,16 @@ export class MiddlewareManager {
       return;
     }
 
-    // Check for middleware.ts in current directory
-    const middlewareFile = this.findMiddlewareFile(dir);
-    if (middlewareFile) {
+    // The parent already joined each child path. Let Node handle app roots and trailing separators.
+    const prefix = directory && !dir.endsWith(path.sep) ? dir + path.sep : "";
+    for (const name of ["middleware.ts", "middleware.tsx", "middleware.js", "middleware.jsx"]) {
+      const middlewareFile = prefix ? prefix + name : path.join(dir, name);
+      if (!fs.existsSync(middlewareFile)) continue;
       const middleware = await this.loadMiddleware(middlewareFile, routePath);
       if (middleware) {
         discovered.push({ location: { path: routePath, directory }, middleware });
       }
+      break;
     }
 
     // Recursively check subdirectories
@@ -190,20 +193,6 @@ export class MiddlewareManager {
         );
       }
     }
-  }
-
-  /**
-   * Find middleware file in directory
-   */
-  private findMiddlewareFile(dir: string): string | null {
-    const extensions = [".ts", ".tsx", ".js", ".jsx"];
-    for (const ext of extensions) {
-      const filePath = path.join(dir, `middleware${ext}`);
-      if (fs.existsSync(filePath)) {
-        return filePath;
-      }
-    }
-    return null;
   }
 
   /**
