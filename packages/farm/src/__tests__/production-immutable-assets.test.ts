@@ -2,8 +2,11 @@
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
+import { get, type IncomingMessage } from "node:http";
 import path from "node:path";
+import { buffer } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
+import * as zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { build } from "../build";
 import { loadConfig, resolveConfig } from "../config";
@@ -113,7 +116,7 @@ async function buildAndStart(
 ) {
   const root = await buildFixture(name, options, preset);
   const publicDir = path.join(root, ".farm", ".output", "public");
-  const files = (await listFiles(publicDir)).filter((file) => !/\.(?:gz|br)$/.test(file));
+  const files = (await listFiles(publicDir)).filter((file) => !/\.(?:gz|br|zst)$/.test(file));
   const production = await startProductionServer(path.join(root, ".farm", ".output", "server"), {
     command: preset === "bun" ? "bun" : process.execPath,
   });
@@ -202,19 +205,43 @@ describe("production caching of content-hashed client assets (node-server)", () 
           expect(result.cacheControl ?? "", file).not.toContain("immutable");
         }
 
-        // The server sends a client file's brotli copy to a browser that accepts brotli,
-        // and its gzip copy to one that accepts only gzip.
+        // The server sends a client file's zstd/brotli/gzip precompressed copy by Accept-Encoding.
         const source = await fs.readFile(
           path.join(root, ".farm", ".output", "public", entryCode),
           "utf8",
         );
-        for (const encoding of ["br", "gzip"]) {
-          const compressed = await fetch(`${production.origin}/${entryCode}`, {
-            headers: { "accept-encoding": encoding === "br" ? "gzip, br" : "gzip" },
+        // Some Node releases can compress zstd before fetch can decode it.
+        const zstd = zlib.zstdDecompressSync;
+        const url = `${production.origin}/${entryCode}`;
+        const variants = [
+          ...(zstd ? [["zstd", "zstd", zstd] as const] : []),
+          ["gzip", "gzip", zlib.gunzipSync],
+          ["gzip, br", "br", zlib.brotliDecompressSync],
+          ["br;q=0.2, gzip;q=0.9, zstd;q=0", "gzip", zlib.gunzipSync],
+          ["zstd;q=0, *;q=0.5", "br", zlib.brotliDecompressSync],
+          ["gzip, br, zstd", zstd ? "zstd" : "br", zstd ?? zlib.brotliDecompressSync],
+          ["zstd;q=1, br;q=0.1", zstd ? "zstd" : "br", zstd ?? zlib.brotliDecompressSync],
+        ] as const;
+        for (const [accept, encoding, decode] of variants) {
+          const response = await new Promise<IncomingMessage>((resolve, reject) => {
+            get(url, { headers: { "accept-encoding": accept } }, resolve).on("error", reject);
           });
-          expect(compressed.headers.get("content-encoding"), encoding).toBe(encoding);
-          expect(await compressed.text(), encoding).toBe(source);
+          const bytes = await buffer(response);
+          expect(response.headers["content-encoding"], accept).toBe(encoding);
+          expect(response.headers.vary, accept).toContain("Accept-Encoding");
+          expect(decode(bytes).toString(), accept).toBe(source);
         }
+
+        const headers = { "accept-encoding": "identity" };
+        const identity = await fetch(url, { headers });
+        expect(identity.headers.get("content-encoding")).toBeNull();
+        expect(identity.headers.get("vary")).toContain("Accept-Encoding");
+        expect(await identity.text()).toBe(source);
+        const cached = await fetch(url, {
+          headers: { ...headers, "if-none-match": identity.headers.get("etag")! },
+        });
+        expect(cached.status).toBe(304);
+        expect(cached.headers.get("vary")).toContain("Accept-Encoding");
 
         // A chunk an older deployment referenced is a 404 that no cache keeps.
         const missing = await cacheControl(production.origin, "/chunks/gone-h0123abcd.js");

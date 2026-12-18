@@ -11,11 +11,20 @@ import { createHash } from "node:crypto";
 import { registerHooks } from "node:module";
 import os from "node:os";
 import { performance } from "node:perf_hooks";
+import * as zlib from "node:zlib";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
+
+const zstdDecompressSync = zlib.zstdDecompressSync;
 
 const entry = new URL("./apps/farm/.farm/ssr/_virtual_farm-ssr-entry.js", import.meta.url);
 const arms = {
   identity: { encoding: "identity", buffered: true },
+  ...(typeof zstdDecompressSync === "function"
+    ? {
+        zstd: { encoding: "zstd", buffered: true },
+        "zstd-stream": { encoding: "zstd", buffered: false },
+      }
+    : {}),
   br: { encoding: "br", buffered: true },
   "br-stream": { encoding: "br", buffered: false },
   gzip: { encoding: "gzip", buffered: true },
@@ -44,13 +53,13 @@ if (name) {
       // Every arm loads byte-identical source; the arm only changes an
       // environment switch, so no arm differs in what V8 compiles.
       const call =
-        /compressFarmResponse\(request, response, getFarmOwnedBufferedHtml\(response\)\)/g;
+        /compressFarmResponse\(request,\s*response,\s*getFarmOwnedBufferedHtml\(response\)/g;
       assert.equal([...source.matchAll(call)].length, 1, "build the candidate first");
       source =
         'const __benchBuffered = process.env.BENCH_BUFFERED !== "0";\n' +
         source.replace(
           call,
-          "compressFarmResponse(request, response, __benchBuffered ? getFarmOwnedBufferedHtml(response) : undefined)",
+          "compressFarmResponse(request, response, __benchBuffered ? getFarmOwnedBufferedHtml(response) : undefined",
         );
       return { ...result, source };
     },
@@ -80,11 +89,13 @@ if (name) {
     );
     if (check) {
       const html =
-        arm.encoding === "br"
-          ? brotliDecompressSync(body).toString()
-          : arm.encoding === "gzip"
-            ? gunzipSync(body).toString()
-            : body.toString();
+        arm.encoding === "zstd"
+          ? zstdDecompressSync(body).toString()
+          : arm.encoding === "br"
+            ? brotliDecompressSync(body).toString()
+            : arm.encoding === "gzip"
+              ? gunzipSync(body).toString()
+              : body.toString();
       assert.equal((html.match(/<li\b/g) || []).length, 120);
       expected = normalize(html);
     }

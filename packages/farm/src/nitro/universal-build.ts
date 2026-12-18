@@ -17338,9 +17338,9 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
   ]);
 
   // The client output is final here: the hashed stylesheet copy and the farm-client.js shim are
-  // its last writes, so each brotli copy is of the bytes the server sends. Start compressing in
-  // the background (with a content-addressed cache) so Nitro setup, copyPublicAssets, and
-  // prerendering overlap with Brotli work; the `.br` files are flushed before the
+  // its last writes, so each precompressed copy is of the bytes the server sends. Start compressing
+  // in the background (with a content-addressed cache) so Nitro setup, copyPublicAssets, and
+  // prerendering overlap with Brotli/zstd work; the `.br` and `.zst` files are flushed before the
   // final Nitro server build scans `output.publicDir`.
   const brotliCacheDir = path.join(root, distDir, "cache", "brotli");
   const pendingClientBrotli =
@@ -17348,6 +17348,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       ? await startFarmClientBrotliAssets(clientOutputDir, undefined, {
           cacheDir: brotliCacheDir,
           concurrency: 2,
+          zstd: true,
         })
       : null;
 

@@ -4,12 +4,19 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as zlib from "node:zlib";
 import { brotliDecompressSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   startFarmClientBrotliAssets,
   writeFarmClientBrotliAssets,
 } from "../nitro/client-brotli-assets";
+
+const zstdDecompressSync = (
+  zlib as unknown as {
+    zstdDecompressSync?: (buf: Buffer) => Buffer;
+  }
+).zstdDecompressSync;
 
 const dirs: string[] = [];
 
@@ -130,4 +137,54 @@ describe("writeFarmClientBrotliAssets", () => {
       ).toString(),
     ).toBe(script);
   });
+
+  it.runIf(typeof zstdDecompressSync === "function")(
+    "emits .zst alongside .br when zstd: true, predicts outputUrlPaths, preserves existing .zst, and caches per level",
+    async () => {
+      const css = `.card { padding: 1rem; }\n`.repeat(80);
+      const cacheDir = await mkdtemp(join(tmpdir(), "farm-client-zstd-cache-"));
+      dirs.push(cacheDir);
+
+      const dir = await clientOutput({
+        "farm-client-h0123abcd.js": script,
+        "assets/farm-client-h0123abcd.css": css,
+        "chunks/tiny-h0123abcd.js": "export const a = 1;\n",
+        "vendor.js": script,
+        "vendor.js.zst": "existing zst",
+      });
+
+      const pending = await startFarmClientBrotliAssets(dir, 6, { cacheDir, zstd: true });
+      expect(pending.outputUrlPaths).toEqual([
+        "/assets/farm-client-h0123abcd.css",
+        "/assets/farm-client-h0123abcd.css.br",
+        "/assets/farm-client-h0123abcd.css.zst",
+        "/chunks/tiny-h0123abcd.js",
+        "/farm-client-h0123abcd.js",
+        "/farm-client-h0123abcd.js.br",
+        "/farm-client-h0123abcd.js.zst",
+        "/vendor.js",
+        "/vendor.js.br",
+        "/vendor.js.zst",
+      ]);
+
+      await pending.writeTo([dir]);
+
+      const jsZst = await readFile(join(dir, "farm-client-h0123abcd.js.zst"));
+      const cssZst = await readFile(join(dir, "assets/farm-client-h0123abcd.css.zst"));
+      expect(jsZst.length).toBeLessThan(script.length);
+      expect(zstdDecompressSync!(jsZst).toString()).toBe(script);
+      expect(zstdDecompressSync!(cssZst).toString()).toBe(css);
+      expect(existsSync(join(dir, "chunks/tiny-h0123abcd.js.zst"))).toBe(false);
+      expect(await readFile(join(dir, "vendor.js.zst"), "utf8")).toBe("existing zst");
+
+      // Reusing cache for a second directory avoids recomputing .br and .zst entries.
+      const cacheFilesAfterFirst = await readdir(cacheDir);
+      const secondDir = await clientOutput({ "farm-client-h0123abcd.js": script });
+      await writeFarmClientBrotliAssets(secondDir, 6, { cacheDir, zstd: true });
+      expect(await readdir(cacheDir)).toEqual(cacheFilesAfterFirst);
+      expect((await readFile(join(secondDir, "farm-client-h0123abcd.js.zst"))).equals(jsZst)).toBe(
+        true,
+      );
+    },
+  );
 });
