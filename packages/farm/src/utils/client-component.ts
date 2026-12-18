@@ -617,8 +617,10 @@ export function getIslandStrategyExport(content: string | null): FarmIslandStrat
   if (!content) return null;
 
   const tokens = tokenizeModuleSource(content);
+  let foundIslandExport = false;
   for (let index = 0; index < tokens.length - 2; index++) {
     if (!isIslandExportStart(tokens, index)) continue;
+    foundIslandExport = true;
 
     let valueIndex = index + 3;
     if (tokens[valueIndex]?.value === ":") {
@@ -639,7 +641,7 @@ export function getIslandStrategyExport(content: string | null): FarmIslandStrat
     return literal.value;
   }
 
-  if (tokens.some((_token, index) => isIslandExportStart(tokens, index))) {
+  if (foundIslandExport) {
     throw new Error(
       'Farm island configuration must be a static "load", "interaction", "visible", or "idle" string literal.',
     );
