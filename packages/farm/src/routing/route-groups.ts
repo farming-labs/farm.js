@@ -41,8 +41,15 @@ export function createRouteDirectoryPattern(route: ParsedRoute): string {
 /** The URL pattern of a directory pattern: `/(shop)/cart` -> `/cart`. */
 export function stripRouteGroups(pattern: string): string {
   if (!pattern.includes("(")) return pattern;
-  const parts = pattern.split("/").filter((part) => part && !isRouteGroupSegment(part));
-  return parts.length === 0 ? "/" : `/${parts.join("/")}`;
+  let url = "";
+  for (let start = 0; start < pattern.length; ) {
+    const slash = pattern.indexOf("/", start);
+    const part = pattern.slice(start, slash < 0 ? pattern.length : slash);
+    if (part && !isRouteGroupSegment(part)) url += `/${part}`;
+    if (slash < 0) break;
+    start = slash + 1;
+  }
+  return url || "/";
 }
 
 /**
@@ -51,9 +58,11 @@ export function stripRouteGroups(pattern: string): string {
  */
 export function getRouteGroupScope(pattern: string): string | null {
   if (!pattern.includes("(")) return null;
-  const parts = pattern.split("/");
-  for (let index = parts.length - 1; index > 0; index--) {
-    if (isRouteGroupSegment(parts[index]!)) return parts.slice(0, index + 1).join("/");
+  for (let end = pattern.length; end > 0; ) {
+    const slash = pattern.lastIndexOf("/", end - 1);
+    if (slash < 0) break;
+    if (isRouteGroupSegment(pattern.slice(slash + 1, end))) return pattern.slice(0, end);
+    end = slash;
   }
   return null;
 }
@@ -82,12 +91,14 @@ export function getRouteDirectoryDepth(pattern: string): number {
  * also contain the page.
  */
 export function routeBoundaryCoversDirectory(boundaryPattern: string, directory: string): boolean {
+  if (boundaryPattern === "/" || boundaryPattern === directory) return true;
   const boundaryUrl = stripRouteGroups(boundaryPattern);
   const routeUrl = stripRouteGroups(directory);
   return (
     (boundaryUrl === "/" ||
       routeUrl === boundaryUrl ||
-      routeUrl.startsWith(`${boundaryUrl.replace(/\/$/, "")}/`)) &&
+      (routeUrl.startsWith(boundaryUrl) &&
+        (boundaryUrl.endsWith("/") || routeUrl[boundaryUrl.length] === "/"))) &&
     isInRouteGroupScope(directory, getRouteGroupScope(boundaryPattern))
   );
 }
