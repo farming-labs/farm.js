@@ -563,6 +563,54 @@ Custom server environments must expose an in-process module runner. A fetch-only
 needs a request/response adapter; selecting the Cloudflare deployment target does not yet run
 `farm dev` inside workerd.
 
+### Grouping small modules that load together
+
+Try `experimental.clientChunkGroups` when a production page still loads many small shared
+scripts. If Farm.js already inlines them, keep the default.
+
+For example, a reader imports a set of data modules. Each toolbar action imports one of
+the same modules on demand. When both entries always start together, the data can share
+one file while the actions stay lazy.
+
+```ts
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  experimental: {
+    clientChunkGroups: [["src/reader.tsx", "src/toolbar.tsx"]],
+  },
+});
+```
+
+Each inner array lists the client modules that start together in one state, relative to
+the app root. **Include every way the listed entries can start**, including conditional
+renders and independent hydration triggers. If the toolbar can also start alone, declare
+both states so an action can fetch just its own data.
+
+```ts
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  experimental: {
+    clientChunkGroups: [["src/reader.tsx", "src/toolbar.tsx"], ["src/toolbar.tsx"]],
+  },
+});
+```
+
+Omitting a state can make an action fetch unrelated code. Leave the option unset if the
+app cannot enumerate its startup states.
+
+The web client build considers ES modules up to 64 KiB that the bundler marks side-effect
+free and that have no imports of their own. It checks direct importers in the current
+build. Eager readers must start in exactly the same states. At most one lazy module can
+also import each leaf, and every caller must start with an eager reader.
+
+The rule runs after existing Rolldown groups at the same priority and respects the size
+threshold for inlining. It leaves `manualChunks`, `advancedChunks`, `inlineDynamicImports`,
+disabled splitting, preserved modules and disabled strict execution order alone. Compare
+initial loads and individual actions before enabling it. Changing one member invalidates
+the shared file.
+
 ## Application base path
 
 Set `basePath` when the complete application is mounted below the origin root. Farm.js applies the

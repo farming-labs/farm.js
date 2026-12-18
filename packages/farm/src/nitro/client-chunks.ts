@@ -1,4 +1,5 @@
 import type { CodeSplittingOptions, OutputOptions } from "rolldown";
+import { createFarmClientChunkGroup, type FarmClientChunkGroupOptions } from "./client-chunk-group";
 import { createFarmIslandsReactOutput } from "./islands-react-chunk";
 
 /**
@@ -49,6 +50,7 @@ export interface FarmClientChunksOptions {
   inlineCommonChunks: boolean;
   /** Put React in one chunk ({@link createFarmIslandsReactOutput}): islands mode with React. */
   islandsReact: boolean;
+  startup?: FarmClientChunkGroupOptions;
 }
 
 /**
@@ -57,30 +59,49 @@ export interface FarmClientChunksOptions {
  * It reads the output options the bundler runs with, after every plugin's `config` hook has merged
  * into them, so chunking a Vite plugin sets counts as the app's own: the bundler ignores
  * `manualChunks` beside `codeSplitting`. An app that sets `codeSplitting: true` gets the bundler's
- * automatic chunking.
+ * automatic chunking. An explicit startup group can extend that split after the app's groups.
  */
 export function createFarmClientChunksPlugin(options: FarmClientChunksOptions) {
+  // Keep functions out of the app config so the whole-build cache can fingerprint it.
+  const startup = options.startup && createFarmClientChunkGroup(options.startup);
   return {
     name: "farm-client-chunks",
     enforce: "post" as const,
     outputOptions: {
       order: "post" as const,
       handler(output: OutputOptions): OutputOptions | null {
-        if (CHUNKING_OPTIONS.some((key) => output[key] !== undefined)) return null;
-        const inline = options.inlineCommonChunks && canInlineCommonChunks(output);
-        const islands = options.islandsReact ? createFarmIslandsReactOutput() : undefined;
-        if (!inline && !islands) return null;
-        const codeSplitting: CodeSplittingOptions = {
-          ...(islands?.codeSplitting as CodeSplittingOptions | undefined),
-          ...(inline
-            ? {
-                experimentalInlineCommonChunks: {
-                  maxSize: FARM_CLIENT_INLINE_CHUNK_BYTES,
-                  exclude: STYLE_MODULE,
-                },
-              }
-            : {}),
-        };
+        const custom = CHUNKING_OPTIONS.some((key) => output[key] !== undefined);
+        if (custom && !startup) return null;
+        const compatible = canInlineCommonChunks(output);
+        if (
+          startup &&
+          (!compatible ||
+            output.codeSplitting === false ||
+            output.manualChunks !== undefined ||
+            output.advancedChunks !== undefined ||
+            output.inlineDynamicImports !== undefined)
+        )
+          return null;
+
+        const islands =
+          !custom && options.islandsReact ? createFarmIslandsReactOutput() : undefined;
+        const inline = !custom && options.inlineCommonChunks && compatible;
+        if (!inline && !islands && !startup) return null;
+        const split = custom ? output.codeSplitting : islands?.codeSplitting;
+        const codeSplitting: CodeSplittingOptions = typeof split === "object" ? { ...split } : {};
+        if (inline) {
+          codeSplitting.experimentalInlineCommonChunks = {
+            maxSize: FARM_CLIENT_INLINE_CHUNK_BYTES,
+            exclude: STYLE_MODULE,
+          };
+        }
+        if (startup) {
+          // A manual group would turn modules that already inline back into a request.
+          const minModuleSize = codeSplitting.experimentalInlineCommonChunks?.maxSize ?? 0;
+          if (minModuleSize <= (startup.maxModuleSize ?? Infinity)) {
+            codeSplitting.groups = [...(codeSplitting.groups ?? []), { ...startup, minModuleSize }];
+          }
+        }
         return {
           ...output,
           codeSplitting,

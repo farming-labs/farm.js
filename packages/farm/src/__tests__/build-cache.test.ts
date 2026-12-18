@@ -118,6 +118,19 @@ afterEach(async () => {
 });
 
 describe("whole-build disk cache", () => {
+  it("reuses a client split only until the declared startup sets change", async () => {
+    const { context } = await makeTempProject();
+    context.config.experimental.clientChunkGroups = [["src/reader.tsx", "src/toolbar.tsx"]];
+    expect(isFarmBuildCacheEligible(context)).toBe(true);
+    await recordBuild(context);
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+    context.config.experimental.clientChunkGroups = [
+      ["src/reader.tsx", "src/toolbar.tsx"],
+      ["src/toolbar.tsx"],
+    ];
+    expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
   it("hits when inputs and outputs are unchanged and misses on same-size recent edits, additions, deletions, or output tampering", async () => {
     const { root, context, pageFile, outputFile } = await makeTempProject();
 

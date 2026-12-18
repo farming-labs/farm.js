@@ -118,6 +118,54 @@ async function buildPages(config?: string) {
 }
 
 describe("production client chunks", () => {
+  it("preloads one shared file for three islands that start together", async () => {
+    const counters = Object.keys(PAGES).map((name) => `src/app/${name}/counter.tsx`);
+    const root = await createFixture(`, serverComponents: {mode:"islands"},
+      experimental:{clientChunkGroups: [${JSON.stringify(counters)}]},
+      vite:{build:{rolldownOptions:{output:{codeSplitting:true}}}}`);
+    try {
+      await fs.writeFile(path.join(root, "src/lib/package.json"), '{"sideEffects":false}');
+      for (const pair of ["ab", "ac", "bc"]) {
+        await fs.writeFile(
+          path.join(root, "src/lib", pair + ".ts"),
+          `export const ${pair} = ["${MARKER}_${pair}"].join("");`,
+        );
+      }
+      // All three islands appear on every page. Each pair shares a different data module.
+      for (const page of Object.keys(PAGES)) {
+        await fs.writeFile(
+          path.join(root, "src/app", page, "page.tsx"),
+          `
+          import { Counter as A } from "../a/counter";
+          import { Counter as B } from "../b/counter";
+          import { Counter as C } from "../c/counter";
+          export default function Page() { return <main><A/><B/><C/></main>; }
+        `,
+        );
+      }
+      const userConfig = await loadConfig(root, undefined, "production");
+      const resolved = await resolveConfig({ ...userConfig, root }, "production");
+      await build(resolved, { root, preset: "node-server" });
+      const output = path.join(root, ".farm", ".output");
+      const manifest = (await readFarmClientModulePreloads(path.join(root, ".farm")))!;
+      const shared = manifest.files.filter((file) => file.includes("farm-shared-"));
+      expect(shared).toHaveLength(1);
+      const code = await fs.readFile(path.join(output, "public", shared[0]!), "utf8");
+      for (const pair of ["ab", "ac", "bc"]) expect(code).toContain(`${MARKER}_${pair}`);
+      const server = await startProductionServer(path.join(output, "server"));
+      try {
+        const response = await fetch(`${server.origin}/a`);
+        expect(response.status).toBe(200);
+        const html = await response.text();
+        expect(html.split(`rel="modulepreload" href="/${shared[0]}"`)).toHaveLength(2);
+      } finally {
+        await server.stop();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("loads each page's small shared modules with its own chunk", async () => {
     const { pages, sharedFiles } = await buildPages();
 

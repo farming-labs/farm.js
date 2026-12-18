@@ -72,6 +72,7 @@ export const farmConfigOptionNames: ReadonlySet<string> = new Set(
 
 const experimentalKeys = new Set(
   Object.keys({
+    clientChunkGroups: true,
     isolatedClientHydration: true,
     optimizePackageImports: true,
     optimizedBoundary: true,

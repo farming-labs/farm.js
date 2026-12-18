@@ -363,6 +363,13 @@ export interface FarmConfig {
      * @default "off"
      */
     staticPages?: FarmStaticPagesMode;
+    /**
+     * Startup sets of web client modules, relative to the app root. Include every alternative,
+     * including modules that sometimes start alone. Farm.js can group small, side-effect-free
+     * leaves shared by these entries. Omit when the complete sets are unknown.
+     * @experimental
+     */
+    clientChunkGroups?: readonly (readonly string[])[];
   };
   /**
    * Vite config merged into Farm.js's own. Also accepts a function, which may be async and

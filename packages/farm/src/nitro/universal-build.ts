@@ -3068,6 +3068,10 @@ async function buildClient(
           // unless the app's config or one of its plugins splits chunks.
           createFarmClientChunksPlugin({
             inlineCommonChunks: platform === "web",
+            startup:
+              platform === "web" && config.experimental.clientChunkGroups !== undefined
+                ? { root, starts: config.experimental.clientChunkGroups }
+                : undefined,
             islandsReact: islandsMode && isReactRenderer(config.renderer),
           }),
           farmServerOnlyEntriesPlugin({

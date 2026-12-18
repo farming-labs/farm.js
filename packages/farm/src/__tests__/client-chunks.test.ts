@@ -229,3 +229,45 @@ export default () => [${read.map((icon) => `Icon${icon}()`).join(", ")}];`;
     ).toBeNull();
   });
 });
+
+describe("experimental.clientChunkGroups", () => {
+  const plugin = createFarmClientChunksPlugin({
+    inlineCommonChunks: true,
+    islandsReact: true,
+    startup: { root: process.cwd(), starts: [["src/reader.tsx", "src/toolbar.tsx"]] },
+  });
+  it("adds the rule after existing groups without mutating app options", () => {
+    const groups = [{ name: "vendor", test: /node_modules/ }];
+    const output = plugin.outputOptions.handler({ codeSplitting: { groups } });
+    expect(output?.codeSplitting).toMatchObject({
+      groups: [groups[0], { debugName: "farm-shared-client" }],
+    });
+    expect(groups).toHaveLength(1);
+    const defaults = plugin.outputOptions.handler({});
+    expect(defaults?.codeSplitting).toMatchObject({
+      groups: [
+        { debugName: "react" },
+        { debugName: "farm-shared-client", minModuleSize: FARM_CLIENT_INLINE_CHUNK_BYTES },
+      ],
+      experimentalInlineCommonChunks: { maxSize: FARM_CLIENT_INLINE_CHUNK_BYTES },
+    });
+  });
+  it("leaves files that already inline to the bundler", () => {
+    const output = plugin.outputOptions.handler({
+      codeSplitting: { experimentalInlineCommonChunks: { maxSize: 1234 } },
+    });
+    expect(output?.codeSplitting).toMatchObject({ groups: [{ minModuleSize: 1234 }] });
+  });
+  it("keeps incompatible outputs under the app's control", () => {
+    for (const output of [
+      { strictExecutionOrder: false },
+      { preserveModules: true },
+      { format: "cjs" as const },
+      { manualChunks: {} },
+      { codeSplitting: false },
+      { inlineDynamicImports: true },
+    ]) {
+      expect(plugin.outputOptions.handler(output)).toBeNull();
+    }
+  });
+});
