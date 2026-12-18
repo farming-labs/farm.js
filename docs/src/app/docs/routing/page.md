@@ -277,6 +277,10 @@ Native anchor behavior still takes precedence: for example, a `Link` with a `dow
 handled by the browser instead of Farm.js's SPA router. Absolute URI schemes such as `mailto:`, `tel:`,
 `sms:`, and same-origin `blob:` URLs are passed through unchanged and are never prefetched as app routes. Literal custom
 schemes such as `customapp:open` are validated from their URI grammar and work without registration.
+`Link` skips automatic prefetch when its destination has the current path and query,
+even if the fragment changes. A different query can still prefetch. With `useRouter()`
+from `@farm.js/core/navigation`, you can call `router.prefetch(href)` explicitly or
+`router.refresh()` to reload the current page data.
 Viewport prefetch drops queued work when a link scrolls away or unmounts, unless another
 visible link still points to that destination. A link that comes back into view can prefetch again.
 In development, leaving during the short scroll delay cancels the timer too. Requests already

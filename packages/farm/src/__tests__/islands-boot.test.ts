@@ -11,10 +11,10 @@ import {
   FARM_ISLANDS_BOOT_REPLAYABLE_SELECTOR,
   FARM_ISLANDS_BOOT_VISIBLE_MARGIN,
   type FarmEarlyNavigation,
-  isFarmIslandsBootSameDocumentFragment,
+  isFarmIslandsBootCurrentPage,
   startFarmIslandsBoot,
 } from "../client/islands-boot";
-import { isFarmSameDocumentFragment } from "../client/navigation-url";
+import { isFarmCurrentPage } from "../client/navigation-url";
 import { observeIslandVisibility } from "../client/island-triggers";
 import {
   FARM_MAX_HELD_VALUES,
@@ -285,8 +285,8 @@ describe("startFarmIslandsBoot", () => {
     expect(load).not.toHaveBeenCalled();
   });
 
-  it.each(["#bottom", "#"])(
-    "does not request the page for a path-qualified %s link",
+  it.each(["", "#bottom", "#"])(
+    "does not request the current page for a link ending in %j",
     (fragment) => {
       boot(`<a href="${location.pathname}${location.search}${fragment}" data-farm-link>Here</a>`);
       const link = document.querySelector("a")!;
@@ -295,6 +295,22 @@ describe("startFarmIslandsBoot", () => {
       expect(pageRequests).not.toHaveBeenCalled();
     },
   );
+
+  it("holds a same-page click without a request and requests a changed query", () => {
+    const initial = location.href;
+    try {
+      history.replaceState(null, "", "/app/docs?q=1#old");
+      boot('<a href="./docs?q=1" data-farm-link data-farm-prefetch="none">Here</a>');
+      const link = document.querySelector("a")!;
+      expect(click(link)).toBe(true);
+      expect(pageRequests).not.toHaveBeenCalled();
+      link.href = "?q=2";
+      expect(click(link)).toBe(true);
+      expect(pageRequests).toHaveBeenCalledExactlyOnceWith(link.href, expect.anything());
+    } finally {
+      history.replaceState(null, "", initial);
+    }
+  });
 
   it("leaves a link press and click to the browser when it inherits a named target", () => {
     const load = boot('<a href="/next" data-farm-link>Next</a>');
@@ -657,7 +673,7 @@ describe("the boot's request on a link's press", () => {
     expect(pageRequests).not.toHaveBeenCalled();
   });
 
-  it("matches isFarmSameDocumentFragment and keeps zero runtime imports", () => {
+  it("matches isFarmCurrentPage and keeps zero runtime imports", () => {
     const pairs: Array<[string, string]> = [
       ["https://example.com/docs#intro", "https://example.com/docs"],
       ["https://example.com/docs#", "https://example.com/docs#old"],
@@ -665,10 +681,13 @@ describe("the boot's request on a link's press", () => {
       ["https://example.com/docs?tab=2#a", "https://example.com/docs?tab=1"],
       ["https://example.com/other#intro", "https://example.com/docs"],
       ["https://example.com/docs", "https://example.com/docs"],
+      ["https://example.com/docs?", "https://example.com/docs#top"],
+      ["https://example.com/docs/", "https://example.com/docs"],
+      ["https://example.org/docs", "https://example.com/docs"],
     ];
     for (const [href, currentHref] of pairs) {
-      expect(isFarmIslandsBootSameDocumentFragment(href, currentHref)).toBe(
-        isFarmSameDocumentFragment(href, currentHref),
+      expect(isFarmIslandsBootCurrentPage(new URL(href), new URL(currentHref))).toBe(
+        isFarmCurrentPage(new URL(href), new URL(currentHref)),
       );
     }
 

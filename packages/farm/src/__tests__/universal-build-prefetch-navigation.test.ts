@@ -1,5 +1,7 @@
 // @vitest-environment node
-import { isFarmSameDocumentFragment } from "../client/navigation-url";
+import { isFarmCurrentPage } from "../client/navigation-url";
+import { prefetchFarmLink } from "../client/link-prefetch";
+import { createPluginlessClientRuntime } from "../client/pluginless-runtime";
 import { getFarmIslandValueHeaders } from "../client/island-value-protocol";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -33,13 +35,14 @@ for (const [index, renderer] of ["html", "react"].entries()) {
       expect(methods).toHaveLength(2);
       expect(prefetchMethods).toHaveLength(2);
       const window = {
-        location: { pathname: "/", search: "", assign: vi.fn() },
+        location: Object.assign(new URL("http://farm.test/"), { assign: vi.fn() }),
         __FARM_DEPLOYMENT_ID__: "one",
         dispatchEvent: vi.fn(),
       };
       const router = new Function(
         "window",
-        "isFarmSameDocumentFragment",
+        "farmClientRuntime",
+        "isFarmCurrentPage",
         "createClientCancellation",
         "createFarmDeploymentRequestHeaders",
         "isFarmDeploymentMismatchResponse",
@@ -54,7 +57,8 @@ for (const [index, renderer] of ["html", "react"].entries()) {
       `,
       )(
         window,
-        isFarmSameDocumentFragment,
+        createPluginlessClientRuntime(),
+        isFarmCurrentPage,
         createClientCancellation,
         createFarmDeploymentRequestHeaders,
         isFarmDeploymentMismatchResponse,
@@ -86,6 +90,41 @@ for (const [index, renderer] of ["html", "react"].entries()) {
       return { router, window, requests, fetch, page };
     }
 
+    it("still accepts an explicit prefetch of the current page", async () => {
+      const { router, fetch, requests } = setup(true);
+      const pending = router.prefetch("/");
+      expect(fetch).toHaveBeenCalledTimes(1);
+      requests[0].resolve(html("home"));
+      await pending;
+    });
+
+    it("warms a link back to the outgoing page once navigation settles", async () => {
+      const { router, window, fetch, requests } = setup(true);
+      vi.stubGlobal("window", window);
+      const navigation = router.startNavigation(null, new URL("http://farm.test/about"), "push");
+      const back = prefetchFarmLink(router, "/");
+      expect(fetch).not.toHaveBeenCalled();
+      window.location.pathname = "/about";
+      router.finishNavigation(navigation);
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      expect(fetch.mock.calls[0][0]).toBe("/");
+      requests[0].resolve(html("home"));
+      await back;
+    });
+
+    it("skips the outgoing link when a cancelled navigation leaves the page in place", async () => {
+      const { router, window, fetch } = setup(true);
+      vi.stubGlobal("window", window);
+      const navigation = router.startNavigation(null, new URL("http://farm.test/about"), "push");
+      const back = prefetchFarmLink(router, "/");
+      expect(router.navigationListeners.size).toBe(1);
+      router.cancelActiveNavigation();
+      await back;
+      expect(navigation.controller.signal.aborted).toBe(true);
+      expect(router.navigationListeners.size).toBe(0);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
     it("skips named and empty fragments of the current page when prefetching", async () => {
       const { router, window, fetch } = setup(true);
       window.location.href = "https://app.test/about?tab=one#old";
@@ -110,8 +149,6 @@ for (const [index, renderer] of ["html", "react"].entries()) {
 
     it("waits for a navigation to settle, then skips the page it landed on", async () => {
       const { router, window, requests, fetch } = setup(true);
-      window.location.href = "http://farm.test/";
-      window.location.origin = "http://farm.test";
       const navigation = router.startNavigation(null, new URL("http://farm.test/about"), "push");
       // An intent timer for the link that was clicked, and a link on the incoming page.
       const clicked = router.prefetch("/about");

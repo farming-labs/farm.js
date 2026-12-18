@@ -26,6 +26,30 @@ async function openStaticPage(page: Page) {
 }
 
 test.describe("Link prefetch on a page that does not hydrate", () => {
+  test("skips the current page in the viewport but honors a new query and explicit prefetch", async ({
+    page,
+  }) => {
+    const prefetched = trackPrefetches(page);
+    await openStaticPage(page);
+    const current = new URL(page.url()).pathname;
+    await page.getByTestId("static-viewport").evaluate((template) => {
+      const nav = document.createElement("nav");
+      for (const suffix of ["", "#title", "?tab=other"]) {
+        const link = template.cloneNode(true) as HTMLAnchorElement;
+        link.removeAttribute("data-testid");
+        link.href = location.pathname + suffix;
+        nav.append(link);
+      }
+      document.body.prepend(nav);
+    });
+
+    // The changed query enters the viewport last, after both links to the current page.
+    await expect.poll(() => prefetched.includes(current + "?tab=other")).toBe(true);
+    expect(prefetched).not.toContain(current);
+    await page.evaluate(() => (window as any).__FARM_SPA_ROUTER__.prefetch(location.pathname));
+    await expect.poll(() => prefetched.filter((path) => path === current)).toHaveLength(1);
+  });
+
   test("prefetches only the same-tab link and leaves downloads and new tabs to the browser", async ({
     page,
   }) => {

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { getFarmIslandValueHeaders } from "../client/island-value-protocol";
 import { hasAbsoluteNavigationHref, targetsCurrentContext } from "../client/link-navigation";
+import { prefetchFarmLink } from "../client/link-prefetch";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FARM_HISTORY_CHANGE_EVENT } from "../client/history-sync";
 import {
@@ -398,20 +399,38 @@ describe("generateUniversalRouterStateProperties", () => {
   }
 
   function createViewportRouter(Observer?: unknown) {
+    vi.stubGlobal("window", { location: new URL("https://app.test/") });
     const createRouter = new Function(
       "window",
       "IDLE_NAVIGATION_STATE",
       "IntersectionObserver",
       "targetsCurrentContext",
+      "prefetchFarmLink",
       `return ({${runtime}});`,
     );
     return createRouter(
-      { location: { pathname: "/", search: "" } },
+      window,
       { state: "idle" },
       Observer,
       targetsCurrentContext,
+      prefetchFarmLink,
     );
   }
+
+  it("rechecks the current page when a queued viewport link gets a slot", async () => {
+    const router = createViewportRouter();
+    const pending = Promise.withResolvers<void>();
+    router.prefetch = vi.fn(() => pending.promise);
+    for (const href of ["/a", "/b", "/c", "/d", "/next", "/", "/next?q=1"]) {
+      router.enqueueViewportPrefetch(viewportLink(), href);
+    }
+    expect(router.prefetch).toHaveBeenCalledTimes(4);
+    window.location.href = "https://app.test/next#title";
+    pending.resolve();
+    await pending.promise;
+    await Promise.resolve();
+    expect(router.prefetch.mock.calls.flat()).toEqual(["/a", "/b", "/c", "/d", "/", "/next?q=1"]);
+  });
 
   it("shares viewport observation and limits generated prefetch work", async () => {
     let notifyVisibility: IntersectionObserverCallback | undefined;

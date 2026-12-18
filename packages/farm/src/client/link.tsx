@@ -5,7 +5,7 @@ import { forwardRef, useEffect, useRef, useCallback, type AnchorHTMLAttributes }
 import { defineHostElement } from "@farm.js/islx/react";
 import { isFarmBlockedNavigationURL, resolveFarmNavigationURL } from "./navigation-url";
 import { targetsCurrentContext } from "./link-navigation";
-import { getFarmLinkIntentHref, hasPendingFarmLinkIntent } from "./link-prefetch";
+import { getFarmLinkIntentHref, hasPendingFarmLinkIntent, prefetchFarmLink } from "./link-prefetch";
 import type { FarmViewTransitionMode } from "./spa-router";
 import { isFarmLocaleChangeHref, rememberFarmLinkLocale } from "../i18n/client-state";
 import { useOptionalFarm } from "../provider";
@@ -114,11 +114,7 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
     const reset = () => {
       if (activePrefetch.current === token) activePrefetch.current = null;
     };
-    try {
-      void router.prefetch(resolvedHref).then(reset, reset);
-    } catch {
-      reset();
-    }
+    void prefetchFarmLink(router, resolvedHref).then(reset);
   }, [resolvedHref, isExternal]);
 
   useEffect(() => {

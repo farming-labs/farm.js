@@ -14,10 +14,16 @@
  */
 import type { FarmIslandReplayKind } from "../island";
 
-/** Kept equal to isFarmSameDocumentFragment (navigation-url.ts); a test compares them. */
-export function isFarmIslandsBootSameDocumentFragment(href: string, currentHref: string): boolean {
-  const fragment = href.indexOf("#");
-  return fragment >= 0 && href.slice(0, fragment) === currentHref.split("#", 1)[0];
+/** Kept equal to isFarmCurrentPage (navigation-url.ts). A test compares them. */
+export function isFarmIslandsBootCurrentPage(
+  url: HTMLAnchorElement | URL,
+  current: Location | URL,
+): boolean {
+  return (
+    url.origin === current.origin &&
+    url.pathname === current.pathname &&
+    url.search === current.search
+  );
 }
 
 /** Kept equal to FARM_ISLAND_REPLAYABLE_SELECTOR (island.ts); a test compares them. */
@@ -275,8 +281,9 @@ export function startFarmIslandsBoot(
   // router does for a page under it, and the router takes a whole page for one it would stream too.
   // It names the island values the page holds, as the router does before islx loads
   // (getFarmIslandValueHeaders): the router's swap keeps them, so the server leaves them out.
-  const requestPage = (href: string) => {
-    if (isFarmIslandsBootSameDocumentFragment(href, location.href)) return;
+  const requestPage = (anchor: HTMLAnchorElement) => {
+    if (isFarmIslandsBootCurrentPage(anchor, location)) return;
+    const href = anchor.href;
     const scope = window as Window & {
       __FARM_DEPLOYMENT_ID__?: string;
       __FARM_EARLY_NAVIGATION__?: FarmEarlyNavigation;
@@ -332,7 +339,7 @@ export function startFarmIslandsBoot(
       ) {
         return;
       }
-      requestPage(anchor.href);
+      requestPage(anchor);
     },
     true,
   );
@@ -348,7 +355,7 @@ export function startFarmIslandsBoot(
       const anchor = routedLink(click.target);
       if (!anchor) return;
       click.preventDefault();
-      requestPage(anchor.href);
+      requestPage(anchor);
       start(false).then(
         () => {
           if (anchor.isConnected) {

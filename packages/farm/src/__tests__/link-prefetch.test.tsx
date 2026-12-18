@@ -64,6 +64,41 @@ afterEach(() => {
 });
 
 describe("Link prefetch on a page that does not hydrate", () => {
+  it("checks the current path and query when render and delayed intent prefetch run", () => {
+    const initial = location.href;
+    try {
+      history.replaceState(null, "", "/app/docs?tab=one#old");
+      const link = mountServerHtml(
+        '<a data-farm-link data-farm-prefetch="render" href="./docs?tab=one">Here</a>' +
+          '<a data-farm-link data-farm-prefetch="render" href="?tab=two">Other</a>' +
+          '<a data-farm-link data-farm-prefetch="render" href="/app/docs/?tab=one">Slash</a>',
+      );
+      uninstall = installFarmLinkPrefetch();
+      expect(router.prefetch.mock.calls).toEqual([["?tab=two"], ["/app/docs/?tab=one"]]);
+
+      link.removeAttribute("data-farm-prefetch");
+      router.prefetch.mockClear();
+      hover(link);
+      vi.advanceTimersByTime(50);
+      expect(router.prefetch).not.toHaveBeenCalled();
+      hover(link);
+      history.replaceState(null, "", "/app/docs?tab=two");
+      vi.advanceTimersByTime(50);
+      expect(router.prefetch).toHaveBeenCalledExactlyOnceWith("./docs?tab=one");
+    } finally {
+      history.replaceState(null, "", initial);
+    }
+  });
+
+  it("leaves fragment-only anchors out of the viewport queue", () => {
+    mountServerHtml(
+      '<a data-farm-link href="#top">Top</a><a data-farm-link href="#">Start</a>' +
+        '<a data-farm-link href="/other#top">Other</a>',
+    );
+    uninstall = installFarmLinkPrefetch();
+    expect(router.observeForPrefetch).toHaveBeenCalledExactlyOnceWith(document.links[2]);
+  });
+
   it("honors focus that loaded the router, with the declared delay", () => {
     const anchor = mountServerHtml(serverLink({ prefetch: "intent", prefetchDelay: 120 }));
     anchor.focus();

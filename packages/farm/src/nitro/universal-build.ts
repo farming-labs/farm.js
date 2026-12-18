@@ -4181,22 +4181,14 @@ ${
       task.started = true;
       for (const element of task.elements) this.unobserveForPrefetch(element);
       this.activeViewportPrefetches += 1;
-      let prefetchResult;
-      try {
-        // Through the installed router, so the lazy router's stand-in sees viewport prefetches too.
-        prefetchResult = (window.__FARM_SPA_ROUTER__ || this).prefetch(task.href);
-      } catch {
-        prefetchResult = undefined;
-      }
-      Promise.resolve(prefetchResult)
-        .catch(() => undefined)
-        .finally(() => {
-          if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
-            this.viewportPrefetchTasksByHref.delete(task.href);
-          }
-          this.activeViewportPrefetches -= 1;
-          this.drainViewportPrefetchQueue();
-        });
+      // Through the installed router, so the lazy router's stand-in sees viewport prefetches too.
+      prefetchFarmLink(window.__FARM_SPA_ROUTER__ || this, task.href).finally(() => {
+        if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
+          this.viewportPrefetchTasksByHref.delete(task.href);
+        }
+        this.activeViewportPrefetches -= 1;
+        this.drainViewportPrefetchQueue();
+      });
     }
   },
 
@@ -5221,7 +5213,7 @@ function isFarmDocsPath() {
 // Farm.js Client Runtime (no client components)
 ${cssImport}
 ${[layoutImports, ...lazyLayoutImportStatements].join("\n")}
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, installFarmLinkPrefetch, isFarmBlockedNavigationURL, isFarmExternalNavigationURL, isFarmSameDocumentFragment, getFarmRoutedHref, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, installFarmLinkPrefetch, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
@@ -5434,12 +5426,12 @@ ${generateUniversalRouterStateProperties()}
     if (isFarmDocsPath(url.pathname)) return;
     if (this.activeNavigation) {
       return this.whenNavigationSettles().then(() => {
-        if (url.pathname + url.search !== window.location.pathname + window.location.search) {
+        if (!isFarmCurrentPage(url, window.location)) {
           return this.prefetch(href);
         }
       });
     }
-    if (isFarmSameDocumentFragment(url.href, window.location.href)) return;
+    if (url.href.includes("#") && isFarmCurrentPage(url, window.location)) return;
     
     const pathname = url.pathname + url.search;
     if (this.readFreshPrefetch(pathname) !== undefined) return;
@@ -5775,7 +5767,7 @@ ${lazyRoot ? "" : layoutImports}
 ${rendererClientImports}
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, isFarmBlockedNavigationURL, isFarmExternalNavigationURL, isFarmSameDocumentFragment, getFarmRoutedHref, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, reconcileFarmDocumentHead, replayFarmQueuedInteraction, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, reconcileFarmDocumentHead, replayFarmQueuedInteraction, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${lazyMatcher ? "" : 'import { createFarmRouter, isFarmRouteActive, matchFarmRoute } from "@farm.js/core/router";'}
 ${clientPluginEntry.imports}
@@ -7332,12 +7324,12 @@ ${
     if (isFarmDocsPath(url.pathname)) return;
     if (this.activeNavigation) {
       return this.whenNavigationSettles().then(() => {
-        if (url.pathname + url.search !== window.location.pathname + window.location.search) {
+        if (!isFarmCurrentPage(url, window.location)) {
           return this.prefetch(href);
         }
       });
     }
-    if (isFarmSameDocumentFragment(url.href, window.location.href)) return;
+    if (url.href.includes("#") && isFarmCurrentPage(url, window.location)) return;
     prefetchFarmClientRouteTable();
     
     // A prefetch warms an ordinary future navigation, which reads the bare
