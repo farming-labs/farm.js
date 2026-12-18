@@ -63,6 +63,29 @@ describe("Link", () => {
   }
 
   describe("prefetch behavior", () => {
+    it("skips the current page on render and intent and checks again after navigation", async () => {
+      const initial = location.href;
+      vi.useFakeTimers();
+      try {
+        history.replaceState(null, "", "/app/docs#title");
+        setFarmBasePath("/app");
+        const link = render(createElement(Link, { href: "/docs", prefetch: "render" }))!;
+        await Promise.resolve();
+        expect(prefetch).not.toHaveBeenCalled();
+        act(() => root.render(createElement(Link, { href: "/docs" })));
+        link.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        await vi.advanceTimersByTimeAsync(50);
+        expect(prefetch).not.toHaveBeenCalled();
+        history.replaceState(null, "", "/app/other");
+        link.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        vi.advanceTimersByTime(50);
+        expect(prefetch).toHaveBeenCalledExactlyOnceWith("/app/docs");
+      } finally {
+        vi.useRealTimers();
+        history.replaceState(null, "", initial);
+      }
+    });
+
     it.each([
       { download: true },
       { download: "guide.pdf" },

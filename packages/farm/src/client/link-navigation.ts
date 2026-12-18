@@ -4,13 +4,17 @@ export function hasAbsoluteNavigationHref(href: string): boolean {
   return href.startsWith("//") || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(href);
 }
 
+/** A fragment alone never needs page data, even before the router has loaded. */
+export function getFarmLinkHref(anchor: HTMLAnchorElement, baseTarget?: string): string | null {
+  const href = anchor.getAttribute("href");
+  if (!href || href.startsWith("#") || hasAbsoluteNavigationHref(href)) return null;
+  return targetsCurrentContext(anchor, baseTarget) ? href : null;
+}
+
 /** Warm the route table and router only for anchors the production click handler takes. */
 export function getFarmRoutedHref(anchor: HTMLAnchorElement | null): string | null {
-  const href = anchor && anchor.getAttribute("href");
-  if (!href || href.startsWith("#") || hasAbsoluteNavigationHref(href)) return null;
-  if (!targetsCurrentContext(anchor) || document.documentElement.dataset.farmDocsRuntime === "true")
-    return null;
-  return href;
+  const href = anchor && getFarmLinkHref(anchor);
+  return href && document.documentElement.dataset.farmDocsRuntime !== "true" ? href : null;
 }
 
 /** Downloads stay in the browser. An absent or empty target inherits the first base target. */

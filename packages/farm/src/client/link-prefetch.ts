@@ -1,8 +1,5 @@
-import {
-  hasAbsoluteNavigationHref,
-  readBaseTarget,
-  targetsCurrentContext,
-} from "./link-navigation";
+import { getFarmLinkHref, readBaseTarget } from "./link-navigation";
+import { isFarmCurrentPage, resolveFarmNavigationURL } from "./navigation-url";
 
 /**
  * `Link` writes its prefetch mode here when it is not the default (intent and viewport):
@@ -28,13 +25,14 @@ export function hasPendingFarmLinkIntent(anchor: HTMLAnchorElement): boolean {
 
 interface LinkPrefetchRouter {
   prefetch(href: string): unknown;
+  getNavigationState?(): { pending: boolean };
   observeForPrefetch?(element: HTMLAnchorElement): void;
   unobserveForPrefetch?(element: HTMLAnchorElement): void;
 }
 
-function readRouter(): LinkPrefetchRouter | null {
+function readRouter(): LinkPrefetchRouter | undefined {
   const router = (window as { __FARM_SPA_ROUTER__?: LinkPrefetchRouter }).__FARM_SPA_ROUTER__;
-  return router && typeof router.prefetch === "function" ? router : null;
+  if (router && typeof router.prefetch === "function") return router;
 }
 
 /** `Link`'s default, intent and viewport, writes no attribute, so `null` is that mode. */
@@ -50,14 +48,28 @@ function inDocument(anchor: HTMLAnchorElement): boolean {
 export function getFarmLinkIntentHref(anchor: HTMLAnchorElement): string | null {
   if (!inDocument(anchor) || !anchor.hasAttribute("data-farm-link")) return null;
   const mode = readMode(anchor);
-  return mode === null || mode === "intent" ? anchor.getAttribute("href") : null;
+  return mode === null || mode === "intent" ? getFarmLinkHref(anchor) : null;
 }
 
 function isFarmLink(node: Element): node is HTMLAnchorElement {
   return node.matches(LINK);
 }
 
-function ignore(): void {}
+/** Only automatic prefetch skips the current page. A pending navigation may leave it. */
+export async function prefetchFarmLink(
+  router: LinkPrefetchRouter | undefined,
+  href: string,
+): Promise<void> {
+  if (!router) return;
+  try {
+    const current = window.location;
+    const url = resolveFarmNavigationURL(href, current.href);
+    if (isFarmCurrentPage(url, current) && !router.getNavigationState?.().pending) return;
+    await router.prefetch(href);
+  } catch {
+    // The click can still fetch the page if speculative loading fails.
+  }
+}
 
 /**
  * Prefetches `Link` anchors whose component never hydrated: on a page that ships no client
@@ -73,15 +85,6 @@ export function installFarmLinkPrefetch(): () => void {
   const timers: IntentTimers = new Map();
   documentIntents.set(document, timers);
   const observed = new Set<HTMLAnchorElement>();
-
-  const prefetch = (anchor: HTMLAnchorElement, href: string) => {
-    const router = readRouter();
-    if (!router || !targetsCurrentContext(anchor)) return;
-    try {
-      // A failed prefetch is not an error: the click fetches the page, as with `Link`.
-      void Promise.resolve(router.prefetch(href)).catch(ignore);
-    } catch {}
-  };
 
   const intentLink = (event: Event): HTMLAnchorElement | null => {
     // A leave still cancels the timer if the app has since removed the href or Link marker.
@@ -106,13 +109,13 @@ export function installFarmLinkPrefetch(): () => void {
     const pending = timers.get(anchor);
     if (pending?.href === href) return;
     if (pending) cancelIntent(anchor);
-    if (!href || hasAbsoluteNavigationHref(href) || !targetsCurrentContext(anchor)) return;
+    if (!href) return;
     const delay = Number(
       anchor.getAttribute(FARM_LINK_PREFETCH_DELAY_ATTRIBUTE) ?? FARM_LINK_PREFETCH_DELAY,
     );
     const timer = setTimeout(() => {
       timers.delete(anchor);
-      if (getFarmLinkIntentHref(anchor) === href) prefetch(anchor, href);
+      if (getFarmLinkIntentHref(anchor) === href) void prefetchFarmLink(readRouter(), href);
     }, delay);
     timers.set(anchor, { href, timer });
   };
@@ -123,14 +126,14 @@ export function installFarmLinkPrefetch(): () => void {
 
   const trackLink = (anchor: HTMLAnchorElement, baseTarget?: string) => {
     if (!anchor.isConnected) return;
-    const href = anchor.getAttribute("href");
-    if (!href || hasAbsoluteNavigationHref(href)) return;
+    const href = getFarmLinkHref(anchor, baseTarget);
+    if (!href) return;
     const mode = readMode(anchor);
     if (mode === "render") {
-      prefetch(anchor, href);
+      void prefetchFarmLink(readRouter(), href);
     } else if (mode === null || mode === "viewport") {
       const router = readRouter();
-      if (!router?.observeForPrefetch || !targetsCurrentContext(anchor, baseTarget)) return;
+      if (!router?.observeForPrefetch) return;
       router.observeForPrefetch(anchor);
       observed.add(anchor);
     }
