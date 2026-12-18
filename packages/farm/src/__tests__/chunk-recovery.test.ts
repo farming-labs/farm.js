@@ -145,6 +145,59 @@ describe("chunk error recovery", () => {
     dispose();
   });
 
+  it.each([
+    ["modulepreload", "/chunks/formatter.js"],
+    ["preload", "/chunks/formatter.css"],
+  ])("keeps the recovery attempt available after a failed %s", (rel, href) => {
+    const storage = new MemoryStorage();
+    const reload = vi.fn();
+    const dispose = installChunkErrorRecovery({ reload, storage, storageKey: "attempt" });
+    const link = document.createElement("link");
+    link.rel = rel;
+    link.href = href;
+    document.head.append(link);
+    try {
+      link.dispatchEvent(new Event("error"));
+      expect(reload).not.toHaveBeenCalled();
+      expect(storage.getItem("attempt")).toBeNull();
+
+      const rejection = new Event("unhandledrejection");
+      Object.defineProperty(rejection, "reason", {
+        value: new TypeError("Failed to fetch dynamically imported module: " + href),
+      });
+      window.dispatchEvent(rejection);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      link.remove();
+      dispose();
+    }
+  });
+
+  it.each(["module", "stylesheet", "preload STYLESHEET"])(
+    "still recovers a failed %s resource",
+    (kind) => {
+      const reload = vi.fn();
+      const dispose = installChunkErrorRecovery({ reload, storage: new MemoryStorage() });
+      const resource =
+        kind === "module" ? document.createElement("script") : document.createElement("link");
+      if (resource instanceof HTMLScriptElement) {
+        resource.type = "module";
+        resource.src = "/chunks/app.js";
+      } else {
+        resource.rel = kind;
+        resource.href = "/chunks/app.css";
+      }
+      document.head.append(resource);
+      try {
+        resource.dispatchEvent(new Event("error"));
+        expect(reload).toHaveBeenCalledTimes(1);
+      } finally {
+        resource.remove();
+        dispose();
+      }
+    },
+  );
+
   it("reloads once for a chunk failure on the current page", () => {
     const storage = new MemoryStorage();
     const reload = vi.fn();
