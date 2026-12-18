@@ -84,6 +84,31 @@ test.describe("Link prefetch on a page that does not hydrate", () => {
     await expect(page).toHaveURL(/\/prefetch-e2e\/static$/);
   });
 
+  test("drops a stale viewport request and uses the new href on the next entry", async ({
+    page,
+  }) => {
+    const prefetched = trackPrefetches(page);
+    await openStaticPage(page);
+    await expect.poll(() => prefetched.includes("/about?static=render")).toBe(true);
+    const link = page.getByTestId("static-viewport");
+    await link.evaluate((anchor) => {
+      const control = anchor.cloneNode(true) as HTMLAnchorElement;
+      control.removeAttribute("data-testid");
+      control.href = "/about?static=control";
+      anchor.after(control);
+      anchor.setAttribute("href", "/about?static=replacement");
+    });
+    await link.scrollIntoViewIfNeeded();
+    await expect.poll(() => prefetched.includes("/about?static=control")).toBe(true);
+    expect(prefetched).not.toContain("/about?static=viewport");
+    expect(prefetched).not.toContain("/about?static=replacement");
+    await page.getByTestId("static-home").scrollIntoViewIfNeeded();
+    await expect(link).not.toBeInViewport();
+    await link.scrollIntoViewIfNeeded();
+    await expect.poll(() => prefetched.includes("/about?static=replacement")).toBe(true);
+    expect(prefetched).not.toContain("/about?static=viewport");
+  });
+
   test("waits for fresh intent when a hover handler changes the destination", async ({ page }) => {
     const prefetched = trackPrefetches(page);
     await openStaticPage(page);

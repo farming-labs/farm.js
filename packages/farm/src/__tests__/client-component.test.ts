@@ -2296,15 +2296,15 @@ export function Chart() {}
     expect(
       source.match(/const href = getFarmRoutedHref\(anchor\);\s+if \(!href\) return;/g),
     ).toHaveLength(2);
-    expect(source).toContain('const href = element.getAttribute("href");');
+    expect(source).toContain("if (getFarmPrefetchHref(element, trigger))");
     expect(
       source.match(
         /import \{[^}]*\bgetFarmRoutedHref\b[^}]*\} from "@farm\.js\/core\/internal\/client-runtime"/g,
       ),
     ).toHaveLength(2);
-    expect(source).toContain("prefetchObserver: null");
-    expect(source).toContain("this.observedPrefetchLinks.set(element, href);");
-    expect(source).toContain("this.activeViewportPrefetches < 4");
+    expect(source).toContain("this.viewportPrefetch ??= createFarmViewportPrefetch(");
+    expect(source).toContain("this.viewportPrefetch.observe(element);");
+    expect(source).toContain("this.viewportPrefetch?.unobserve(element);");
     expect(source).toContain("createHistoryState(");
     expect(source).toContain("revertBlockedPopState: function(from)");
     expect(source).toContain('if (action === "pop") this.revertBlockedPopState(from)');

@@ -35,24 +35,22 @@ function readRouter(): LinkPrefetchRouter | undefined {
   if (router && typeof router.prefetch === "function") return router;
 }
 
-/** `Link`'s default, intent and viewport, writes no attribute, so `null` is that mode. */
-function readMode(anchor: Element): string | null {
-  return anchor.getAttribute(FARM_LINK_PREFETCH_ATTRIBUTE);
-}
-
 function inDocument(anchor: HTMLAnchorElement): boolean {
   return anchor.isConnected && anchor.ownerDocument === document;
 }
 
-/** The anchor can be repurposed while a hover, focus or touch is waiting. */
-export function getFarmLinkIntentHref(anchor: HTMLAnchorElement): string | null {
-  if (!inDocument(anchor) || !anchor.hasAttribute("data-farm-link")) return null;
-  const mode = readMode(anchor);
-  return mode === null || mode === "intent" ? getFarmLinkHref(anchor) : null;
-}
-
-function isFarmLink(node: Element): node is HTMLAnchorElement {
-  return node.matches(LINK);
+/** The anchor can change while an intent timer or a viewport request is waiting. */
+export function getFarmPrefetchHref(
+  anchor: HTMLAnchorElement,
+  trigger: "intent" | "viewport" | "manual" | undefined,
+): string | null {
+  // The router can also observe ordinary anchors explicitly, without a Link marker.
+  if (trigger !== "manual") {
+    if (!trigger || !inDocument(anchor) || !anchor.hasAttribute("data-farm-link")) return null;
+    const mode = anchor.getAttribute(FARM_LINK_PREFETCH_ATTRIBUTE);
+    if (mode !== null && mode !== trigger) return null;
+  }
+  return getFarmLinkHref(anchor);
 }
 
 /** Only automatic prefetch skips the current page. A pending navigation may leave it. */
@@ -105,7 +103,7 @@ export function installFarmLinkPrefetch(): () => void {
 
   const scheduleIntent = (anchor: HTMLAnchorElement | null) => {
     if (!anchor) return;
-    const href = getFarmLinkIntentHref(anchor);
+    const href = getFarmPrefetchHref(anchor, "intent");
     const pending = timers.get(anchor);
     if (pending?.href === href) return;
     if (pending) cancelIntent(anchor);
@@ -115,20 +113,19 @@ export function installFarmLinkPrefetch(): () => void {
     );
     const timer = setTimeout(() => {
       timers.delete(anchor);
-      if (getFarmLinkIntentHref(anchor) === href) void prefetchFarmLink(readRouter(), href);
+      if (getFarmPrefetchHref(anchor, "intent") === href) void prefetchFarmLink(readRouter(), href);
     }, delay);
     timers.set(anchor, { href, timer });
   };
 
   const schedule = (event: Event) => scheduleIntent(intentLink(event));
-
   const cancel = (event: Event) => cancelIntent(intentLink(event));
 
   const trackLink = (anchor: HTMLAnchorElement, baseTarget?: string) => {
     if (!anchor.isConnected) return;
     const href = getFarmLinkHref(anchor, baseTarget);
     if (!href) return;
-    const mode = readMode(anchor);
+    const mode = anchor.getAttribute(FARM_LINK_PREFETCH_ATTRIBUTE);
     if (mode === "render") {
       void prefetchFarmLink(readRouter(), href);
     } else if (mode === null || mode === "viewport") {
@@ -141,7 +138,7 @@ export function installFarmLinkPrefetch(): () => void {
 
   const track = (node: Node) => {
     if (!(node instanceof Element)) return;
-    if (isFarmLink(node)) trackLink(node);
+    if (node.matches(LINK)) trackLink(node as HTMLAnchorElement);
     // Most added subtrees contain no Link. Check first to avoid building an empty list.
     if (node.firstElementChild && node.querySelector(LINK)) {
       // Share the lookup only for this scan. Dispatch checks the live target again.

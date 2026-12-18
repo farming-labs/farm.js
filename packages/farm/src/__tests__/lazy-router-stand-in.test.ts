@@ -3,6 +3,7 @@
  */
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getFarmRoutedHref } from "../client/link-navigation";
+import { getFarmPrefetchHref } from "../client/link-prefetch";
 import {
   generateFarmClientRouteTableRuntime,
   generateUniversalRouterStateRuntime,
@@ -83,8 +84,16 @@ function createStandIn() {
     "__loadTable",
     "getFarmRoutePathname",
     "getFarmRoutedHref",
+    "getFarmPrefetchHref",
     `${code}\nreturn spaRouter;`,
-  )(entryDocument, load, prefetchRouteTable, (path: string) => path, getFarmRoutedHref);
+  )(
+    entryDocument,
+    load,
+    prefetchRouteTable,
+    (path: string) => path,
+    getFarmRoutedHref,
+    getFarmPrefetchHref,
+  );
   return { standIn, realRouter, load, observers, prefetchRouteTable };
 }
 
@@ -241,6 +250,26 @@ describe("the lazy router stand-in", () => {
     expect(realRouter.prefetch).toHaveBeenCalledWith("/b");
   });
 
+  it("keeps only live listeners through a failed load and returns their cleanup", async () => {
+    const { standIn, realRouter, load } = createStandIn();
+    const cleanup = vi.fn();
+    const subscribeNavigation = vi.fn(() => cleanup);
+    Object.assign(realRouter, { subscribeNavigation });
+    const listen = vi.fn();
+    standIn.subscribeNavigation(vi.fn())();
+    const stop = standIn.subscribeNavigation(listen);
+    expect(load).not.toHaveBeenCalled();
+    load.mockRejectedValueOnce(new Error("router unavailable"));
+    await expect(standIn.prefetch("/control")).rejects.toThrow("router unavailable");
+    expect(subscribeNavigation).not.toHaveBeenCalled();
+    await standIn.prefetch("/control");
+    expect(subscribeNavigation).toHaveBeenCalledExactlyOnceWith(listen);
+    expect(subscribeNavigation.mock.contexts[0]).toBe(realRouter);
+    stop();
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(standIn.subscribeNavigation(listen)).toBe(cleanup);
+  });
+
   it("reads and writes the router's own members through the stand-in once it loads", async () => {
     const { standIn, realRouter } = createStandIn();
     expect("fetchPage" in standIn).toBe(false);
@@ -251,6 +280,29 @@ describe("the lazy router stand-in", () => {
     const wrapped = vi.fn();
     standIn.fetchPage = wrapped;
     expect(realRouter.fetchPage).toBe(wrapped);
+  });
+
+  it("ignores an ineligible Link before loading and rechecks the marker during handoff", async () => {
+    const { standIn, realRouter, load, observers } = createStandIn();
+    const link = document.createElement("a");
+    link.href = "/report";
+    link.setAttribute("data-farm-link", "");
+    document.body.append(link);
+    standIn.observeForPrefetch(link);
+    const intersect = () =>
+      observers[0]!.callback(
+        [{ isIntersecting: true, target: link }] as IntersectionObserverEntry[],
+        {} as IntersectionObserver,
+      );
+    link.setAttribute("data-farm-prefetch", "intent");
+    intersect();
+    expect(load).not.toHaveBeenCalled();
+    link.setAttribute("data-farm-prefetch", "viewport");
+    intersect();
+    expect(load).toHaveBeenCalledOnce();
+    link.removeAttribute("data-farm-link");
+    await standIn.prefetch("/control");
+    expect(realRouter.observeForPrefetch).not.toHaveBeenCalled();
   });
 
   it("loads the router when a watched link nears the viewport, then hands the link over", async () => {
@@ -308,6 +360,10 @@ describe("the lazy router stand-in", () => {
     standIn.observeForPrefetch(link);
     standIn.unobserveForPrefetch(link);
     expect(observers[0]!.observed).toEqual([]);
+    observers[0]!.callback(
+      [{ isIntersecting: true, target: link }] as IntersectionObserverEntry[],
+      {} as IntersectionObserver,
+    );
     expect(load).not.toHaveBeenCalled();
   });
 });
