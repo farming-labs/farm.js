@@ -250,6 +250,7 @@ import {
   readFarmDocsModulePreloads,
 } from "../docs/module-preloads";
 import type { FarmDocsCompiledManifest } from "../docs/precompiled-runtime";
+import { serializeFarmDocsManifest } from "./docs-manifest";
 import type { FarmDocsResolvedConfig } from "../docs/types";
 import {
   createFarmRouteRuntimeManifest,
@@ -10228,7 +10229,7 @@ globalThis.__FARM_DOCS_RUNTIME_CONFIG__ = {
 };
 const farmDocsPrecompiledRuntime = ${
     hasPrecompiledDocs
-      ? `createFarmDocsPrecompiledRuntime(${JSON.stringify(farmDocsPrecompiledManifest)})`
+      ? `createFarmDocsPrecompiledRuntime(${serializeFarmDocsManifest(farmDocsPrecompiledManifest)})`
       : "null"
   };
 // Filled in from the client build once it has finished (see buildNitroUniversal).
