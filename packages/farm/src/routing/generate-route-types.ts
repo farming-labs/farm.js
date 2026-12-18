@@ -77,7 +77,7 @@ export interface GenerateRouteTypesOptions {
   componentExtensions?: readonly string[];
   /** The renderer, whose `routes()` (when it has one) decides which files are routes. */
   renderer?: Pick<FarmRenderer, "name" | "routes" | "componentExtensions">;
-  /** @internal Shared build snapshot to reuse cached directory listings. */
+  /** @internal Reuse the build's directory listings and raw source text. */
   sourceSnapshot?: FarmSourceSnapshotStore;
 }
 
@@ -308,6 +308,7 @@ export async function scanRoutePatterns(
       source.root,
       source.srcDir,
       programmaticRoutes,
+      options.sourceSnapshot,
     )) {
       pages.add(route);
       modules.add(route);
