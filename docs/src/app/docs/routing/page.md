@@ -288,6 +288,9 @@ island first nears the viewport, or on the first link hover, focus, tap, or navi
 prefetches. `Link`s in server components follow their modes once the router has loaded.
 If a link with `prefetch="intent"` is still hovered or focused at that point, its
 `prefetchDelay` starts then. Moving away before the router loads starts no request.
+When the delay ends, Farm.js checks that the link is still in the document, still
+allows intent prefetch, and has the same `href`. A new destination needs a fresh hover,
+focus, or touch.
 The development page-data router reuses a successfully decoded JSON prefetch response when
 navigation overlaps it with the same URL, interception origin, and active layout chain.
 Refreshes and different contexts fetch independently, and failed prefetches are retried by

@@ -14,6 +14,14 @@ const LINK = "a[data-farm-link][href]";
 const INTENT_EVENTS = ["mouseover", "focusin", "touchstart"] as const;
 const LEAVE_EVENTS = ["mouseout", "focusout"] as const;
 
+type IntentTimers = Map<HTMLAnchorElement, { href: string; timer: ReturnType<typeof setTimeout> }>;
+const documentIntents = /* @__PURE__ */ new WeakMap<Document, IntentTimers>();
+
+/** The document captures the event before a hydrated Link handles it. */
+export function hasPendingFarmLinkIntent(anchor: HTMLAnchorElement): boolean {
+  return documentIntents.get(anchor.ownerDocument)?.has(anchor) === true;
+}
+
 interface LinkPrefetchRouter {
   prefetch(href: string): unknown;
   observeForPrefetch?(element: HTMLAnchorElement): void;
@@ -30,6 +38,17 @@ function readMode(anchor: Element): string | null {
   return anchor.getAttribute(FARM_LINK_PREFETCH_ATTRIBUTE);
 }
 
+function inDocument(anchor: HTMLAnchorElement): boolean {
+  return anchor.isConnected && anchor.ownerDocument === document;
+}
+
+/** The anchor can be repurposed while a hover, focus or touch is waiting. */
+export function getFarmLinkIntentHref(anchor: HTMLAnchorElement): string | null {
+  if (!inDocument(anchor) || !anchor.hasAttribute("data-farm-link")) return null;
+  const mode = readMode(anchor);
+  return mode === null || mode === "intent" ? anchor.getAttribute("href") : null;
+}
+
 /** As `Link`, which never prefetches an absolute URL (`https:`, `mailto:`, `//host`). */
 function isRouted(anchor: Element): anchor is HTMLAnchorElement {
   const href = anchor.getAttribute("href");
@@ -42,18 +61,18 @@ function ignore(): void {}
  * Prefetches `Link` anchors whose component never hydrated: on a page that ships no client
  * component, or in a server component in islands mode. `Link` writes its mode into the HTML, and
  * this follows it as `Link` would: intent after `prefetchDelay`, viewport through the router's
- * queue, render once the anchor is in the document. A hydrated `Link` schedules the same prefetch
- * itself, and the router drops the duplicate. Every prefetch goes through
+ * queue, render once the anchor is in the document. A hydrated `Link` leaves a pending intent
+ * with the document so removing it can cancel the timer. Every prefetch goes through
  * `window.__FARM_SPA_ROUTER__` at call time, as `Link`'s does.
  *
  * @internal Installed once by each generated client entry. Returns the reverse, for tests.
  */
 export function installFarmLinkPrefetch(): () => void {
-  const timers = new Map<HTMLAnchorElement, ReturnType<typeof setTimeout>>();
+  const timers: IntentTimers = new Map();
+  documentIntents.set(document, timers);
   const observed = new Set<HTMLAnchorElement>();
 
-  const prefetch = (anchor: HTMLAnchorElement) => {
-    const href = anchor.getAttribute("href");
+  const prefetch = (anchor: HTMLAnchorElement, href = anchor.getAttribute("href")) => {
     const router = readRouter();
     if (!href || !router || !targetsCurrentContext(anchor)) return;
     try {
@@ -63,37 +82,42 @@ export function installFarmLinkPrefetch(): () => void {
   };
 
   const intentLink = (event: Event): HTMLAnchorElement | null => {
-    const anchor = event.target instanceof Element ? event.target.closest(LINK) : null;
-    if (!anchor || !isRouted(anchor)) return null;
+    // A leave still cancels the timer if the app has since removed the href or Link marker.
+    const anchor = event.target instanceof Element ? event.target.closest("a") : null;
+    if (!anchor) return null;
     // Moving between an anchor's own children neither starts nor cancels anything.
     const related = (event as MouseEvent | FocusEvent).relatedTarget;
     return related instanceof Node && anchor.contains(related) ? null : anchor;
   };
 
+  const cancelIntent = (anchor: HTMLAnchorElement | null) => {
+    if (!anchor) return;
+    const pending = timers.get(anchor);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    timers.delete(anchor);
+  };
+
   const scheduleIntent = (anchor: HTMLAnchorElement | null) => {
-    if (!anchor || timers.has(anchor) || !targetsCurrentContext(anchor)) return;
-    const mode = readMode(anchor);
-    if (mode !== null && mode !== "intent") return;
+    if (!anchor) return;
+    const href = getFarmLinkIntentHref(anchor);
+    const pending = timers.get(anchor);
+    if (pending?.href === href) return;
+    if (pending) cancelIntent(anchor);
+    if (!href || !isRouted(anchor) || !targetsCurrentContext(anchor)) return;
     const delay = Number(
       anchor.getAttribute(FARM_LINK_PREFETCH_DELAY_ATTRIBUTE) ?? FARM_LINK_PREFETCH_DELAY,
     );
     const timer = setTimeout(() => {
       timers.delete(anchor);
-      prefetch(anchor);
+      if (getFarmLinkIntentHref(anchor) === href) prefetch(anchor, href);
     }, delay);
-    timers.set(anchor, timer);
+    timers.set(anchor, { href, timer });
   };
 
   const schedule = (event: Event) => scheduleIntent(intentLink(event));
 
-  const cancel = (event: Event) => {
-    const anchor = intentLink(event);
-    if (!anchor) return;
-    const timer = timers.get(anchor);
-    if (timer === undefined) return;
-    clearTimeout(timer);
-    timers.delete(anchor);
-  };
+  const cancel = (event: Event) => cancelIntent(intentLink(event));
 
   const trackLink = (anchor: Element, baseTarget?: string) => {
     if (!anchor.isConnected || !isRouted(anchor)) return;
@@ -122,8 +146,11 @@ export function installFarmLinkPrefetch(): () => void {
   // A page that changes without hydrating (a client navigation, streamed content) adds and
   // removes anchors; the router holds the ones it watches until they are handed back.
   const release = (all = false) => {
+    for (const anchor of timers.keys()) {
+      if (all || !inDocument(anchor)) cancelIntent(anchor);
+    }
     for (const anchor of observed) {
-      if (!all && anchor.isConnected) continue;
+      if (!all && inDocument(anchor)) continue;
       observed.delete(anchor);
       readRouter()?.unobserveForPrefetch?.(anchor);
     }
@@ -144,7 +171,7 @@ export function installFarmLinkPrefetch(): () => void {
     }
     // An anchor leaves the document only inside a removed element, so the watched anchors are
     // checked once per batch rather than searching every removed subtree for them.
-    if (removedElement && observed.size > 0) release();
+    if (removedElement && (observed.size || timers.size)) release();
   });
 
   for (const type of INTENT_EVENTS) {
@@ -154,16 +181,17 @@ export function installFarmLinkPrefetch(): () => void {
   mutations.observe(document.documentElement, { childList: true, subtree: true });
   track(document.documentElement);
   // The hover or focus that loaded the router happened before these listeners existed.
-  for (const anchor of document.querySelectorAll(`${LINK}:hover, ${LINK}:focus`)) {
-    if (isRouted(anchor)) scheduleIntent(anchor);
+  for (const anchor of document.querySelectorAll<HTMLAnchorElement>(
+    `${LINK}:hover, ${LINK}:focus`,
+  )) {
+    scheduleIntent(anchor);
   }
 
   return () => {
+    if (documentIntents.get(document) === timers) documentIntents.delete(document);
     mutations.disconnect();
     for (const type of INTENT_EVENTS) document.removeEventListener(type, schedule, true);
     for (const type of LEAVE_EVENTS) document.removeEventListener(type, cancel, true);
-    for (const timer of timers.values()) clearTimeout(timer);
-    timers.clear();
     release(true);
   };
 }

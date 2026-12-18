@@ -235,6 +235,99 @@ describe("Link prefetch on a page that does not hydrate", () => {
     expect(router.prefetch).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["href", "/replacement"],
+    ["href", "https://example.com/"],
+    ["href", null],
+    ["data-farm-link", null],
+    ["data-farm-prefetch", "none"],
+    ["data-farm-prefetch", "viewport"],
+    ["data-farm-prefetch", "render"],
+  ] as const)("drops pending intent when %s becomes %s", (attribute, value) => {
+    const anchor = mountServerHtml(serverLink({ prefetch: "intent", prefetchDelay: 0 }));
+    uninstall = installFarmLinkPrefetch();
+    hover(anchor);
+    if (value === null) anchor.removeAttribute(attribute);
+    else anchor.setAttribute(attribute, value);
+    vi.runAllTimers();
+    expect(router.prefetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["href", "data-farm-link"])("still cancels on leave while %s is absent", (name) => {
+    const anchor = mountServerHtml(serverLink({ prefetch: "intent" }));
+    const original = anchor.getAttribute(name)!;
+    uninstall = installFarmLinkPrefetch();
+    hover(anchor);
+    anchor.removeAttribute(name);
+    leave(anchor);
+    anchor.setAttribute(name, original);
+    vi.runAllTimers();
+    expect(router.prefetch).not.toHaveBeenCalled();
+  });
+
+  it("gives a new destination its own delay without restarting it for repeated intent", () => {
+    const anchor = mountServerHtml(serverLink({ prefetch: "intent" }));
+    uninstall = installFarmLinkPrefetch();
+    hover(anchor);
+    vi.advanceTimersByTime(25);
+    anchor.setAttribute("href", "/replacement");
+    anchor.focus();
+    vi.advanceTimersByTime(24);
+    hover(anchor);
+    vi.advanceTimersByTime(25);
+    expect(router.prefetch).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(router.prefetch).toHaveBeenCalledExactlyOnceWith("/replacement");
+  });
+
+  it("drops a detached link even before the mutation observer runs", () => {
+    const anchor = mountServerHtml(serverLink({ prefetch: "intent" }));
+    uninstall = installFarmLinkPrefetch();
+    anchor.dispatchEvent(new Event("touchstart", { bubbles: true }));
+    anchor.remove();
+    vi.runAllTimers();
+    expect(router.prefetch).not.toHaveBeenCalled();
+  });
+
+  it("cancels a removed subtree's timer and accepts fresh intent after reinsertion", async () => {
+    const anchor = mountServerHtml(serverLink({ prefetch: "intent" }));
+    const parent = anchor.parentElement!;
+    uninstall = installFarmLinkPrefetch();
+    hover(anchor);
+    parent.remove();
+    await flushMutations();
+    expect(vi.getTimerCount()).toBe(0);
+
+    document.body.append(parent);
+    await flushMutations();
+    vi.runAllTimers();
+    expect(router.prefetch).not.toHaveBeenCalled();
+    hover(anchor);
+    vi.advanceTimersByTime(50);
+    expect(router.prefetch).toHaveBeenCalledExactlyOnceWith("/about");
+  });
+
+  it("keeps the original delay on a move within the document", async () => {
+    const anchor = mountServerHtml(serverLink());
+    uninstall = installFarmLinkPrefetch();
+    hover(anchor);
+    vi.advanceTimersByTime(25);
+    document.body.append(anchor);
+    await flushMutations();
+    vi.advanceTimersByTime(25);
+    expect(router.prefetch).toHaveBeenCalledExactlyOnceWith("/about");
+  });
+
+  it("does not send the old router a link adopted by another document", async () => {
+    const anchor = mountServerHtml(serverLink({ prefetch: "intent" }));
+    uninstall = installFarmLinkPrefetch();
+    hover(anchor);
+    document.implementation.createHTMLDocument().body.append(anchor);
+    await flushMutations();
+    vi.runAllTimers();
+    expect(router.prefetch).not.toHaveBeenCalled();
+  });
+
   it("picks up links a client navigation adds, and hands back the ones it removes", async () => {
     mountServerHtml("<p>Home</p>");
     uninstall = installFarmLinkPrefetch();
