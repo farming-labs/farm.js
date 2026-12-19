@@ -261,6 +261,69 @@ export default function Page() {
     }
   }, 180_000);
 
+  it("preloads an island that streams in after the head, outside the markup it hydrates", async () => {
+    const root = await createFixture("none");
+    let server: Awaited<ReturnType<typeof startProductionServer>> | undefined;
+    try {
+      await fs.writeFile(
+        path.join(root, "src/components/clock.tsx"),
+        `"use client";
+import { useState } from "react";
+export const island = "load";
+export function Clock() {
+  const [time] = useState("12:00");
+  return <time>{time}</time>;
+}`,
+      );
+      await fs.writeFile(
+        path.join(root, "src/app/page.tsx"),
+        `import { Suspense } from "react";
+import { Clock } from "../components/clock";
+async function Late() {
+  await new Promise(resolve => setTimeout(resolve, 50));
+  return <Clock />;
+}
+export default function Page() {
+  return <main><Suspense fallback={<p>Waiting</p>}><Late /></Suspense></main>;
+}`,
+      );
+      const userConfig = await loadConfig(root, undefined, "production");
+      const config = await resolveConfig({ ...userConfig, root, telemetry: false }, "production");
+      await build(config, { root, preset: "node-server" });
+      const dir = path.join(root, ".farm");
+      const manifest = await readFarmClientModulePreloads(dir);
+      const clock = manifest?.modules["/src/components/clock.tsx"];
+      assert(manifest && clock);
+      const listed = new Set([...manifest.entry, ...(manifest.renderer ?? [])]);
+      const files = clock.filter((index) => !listed.has(index)).map((i) => manifest.files[i]);
+      expect(files.length).toBeGreaterThan(0);
+
+      server = await startProductionServer(path.join(dir, ".output/server"));
+      const response = await fetch(server.origin + "/");
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      const [head, body] = html.split("</head>");
+      const island = body.indexOf('<f-island src="/src/components/clock.tsx"');
+      expect(island).toBeGreaterThan(body.indexOf("Waiting"));
+      // The head went out before the island rendered. Its chunks come once, after the segment that
+      // holds it and before the script that moves that segment into place.
+      const links = (markup: string) =>
+        [...markup.matchAll(/<link rel="modulepreload" href="\/([^"]+)"/g)].map(([, file]) => file);
+      const segment = body.lastIndexOf('<div hidden id="S:', island);
+      const segmentEnd = body.indexOf("</div>", island);
+      const move = body.indexOf("<script>$R", island);
+      expect(segment).toBeGreaterThan(-1);
+      expect(move).toBeGreaterThan(segmentEnd);
+      expect(links(head)).not.toEqual(expect.arrayContaining(files));
+      expect(links(body.slice(0, segmentEnd))).toEqual([]);
+      expect(links(body.slice(segmentEnd, move))).toEqual(files);
+      expect(links(body.slice(move))).toEqual([]);
+    } finally {
+      await server?.stop();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
+
   it("puts React and React DOM in one chunk, compiled as it streams in", async () => {
     const chunks = await buildChunks("none");
     expect(chunks.get("react")?.startsWith(`${FARM_EAGER_COMPILE_HINT}\n`)).toBe(true);

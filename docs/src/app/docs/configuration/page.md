@@ -510,7 +510,10 @@ A production document lists the chunks its page needs before it hydrates as
 hydrating layouts), of the page's hydrating module, and of the islands that hydrate at load.
 When the renderer, a hydrating root and the page share a chunk, Farm.js emits one preload link
 for it. On client navigation, the page keeps its own imports even when it shares them with the
-renderer or root.
+renderer or root. A streamed document sends its head before the body has rendered, so the islands,
+server trees and server action references in its body get their links in the body instead, without
+repeating a chunk the document already lists. The links go where the stream is outside any markup
+the client hydrates: after the shell, after each streamed segment, or before `</body>`.
 Dynamically imported modules, other routes' chunks, and islands with a deferred strategy
 (`interaction`, `visible`, or `idle`) are not preloaded; they load when they are needed. Each
 chunk in that static closure is one request, which matters most over HTTP/1.1.
