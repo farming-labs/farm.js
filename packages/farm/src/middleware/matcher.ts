@@ -5,6 +5,13 @@ interface CompiledPathPattern {
   kind: "path";
   regex: RegExp;
   params: string[];
+  prefix?: string;
+}
+
+interface CompiledStaticPattern {
+  kind: "static";
+  exact: string;
+  withSlash?: string;
 }
 
 interface CompiledRegExpPattern {
@@ -15,6 +22,7 @@ interface CompiledRegExpPattern {
 interface CompiledSubtreePattern {
   kind: "subtree";
   prefix: string;
+  prefixWithSlash: string;
 }
 
 interface CompiledAllPattern {
@@ -23,6 +31,7 @@ interface CompiledAllPattern {
 
 type CompiledPattern =
   | CompiledPathPattern
+  | CompiledStaticPattern
   | CompiledRegExpPattern
   | CompiledSubtreePattern
   | CompiledAllPattern;
@@ -51,10 +60,32 @@ const compiledRouteCache = new WeakMap<
   FileMiddlewareRoute,
   {
     path: string;
-    exact: CompiledPattern;
-    nested: CompiledPattern;
+    single?: CompiledPattern;
+    exact?: CompiledPattern;
+    nested?: CompiledPattern;
   }
 >();
+
+function isPlainStaticSegment(segment: string): boolean {
+  return (
+    segment !== "**" &&
+    !segment.startsWith(":") &&
+    !(segment.startsWith("[") && segment.endsWith("]")) &&
+    !segment.includes("*")
+  );
+}
+
+function isOptionalPathSegment(segment: string): boolean {
+  if (segment === "**") return true;
+  if (segment.startsWith(":")) {
+    const { modifier } = parseColonParam(segment);
+    return modifier === "*" || modifier === "?";
+  }
+  return (
+    (segment.startsWith("[[...") && segment.endsWith("]]")) ||
+    (segment.startsWith("[...") && segment.endsWith("]"))
+  );
+}
 
 /** Internal file-route preparation shared by discovery and the production runner. */
 export function compileMiddlewareRoute(entry: FileMiddlewareRoute) {
@@ -62,11 +93,46 @@ export function compileMiddlewareRoute(entry: FileMiddlewareRoute) {
   if (path === "/") return undefined;
   const cached = compiledRouteCache.get(entry);
   if (cached?.path === path) return cached;
-  const compiled = {
-    path,
-    exact: compilePattern(path),
-    nested: compilePattern(`${path}/:__farmRest*`),
+
+  let compiled: {
+    path: string;
+    single?: CompiledPattern;
+    exact?: CompiledPattern;
+    nested?: CompiledPattern;
   };
+  if (path === "*" || path === "/(.*)") {
+    compiled = { path, single: { kind: "all" } };
+  } else if (!path.endsWith("(.*)") && !path.includes("__farmRest")) {
+    const segments = path.split("/").filter(Boolean);
+    if (segments.length > 0 && segments.every(isPlainStaticSegment)) {
+      const prefix = `/${segments.join("/")}`;
+      compiled = {
+        path,
+        single: {
+          kind: "subtree",
+          prefix,
+          prefixWithSlash: `${prefix}/`,
+        },
+      };
+    } else if (segments.length > 0) {
+      compiled = {
+        path,
+        single: compilePattern(`${path}/**`),
+      };
+    } else {
+      compiled = {
+        path,
+        exact: compilePattern(path),
+        nested: compilePattern(`${path}/:__farmRest*`),
+      };
+    }
+  } else {
+    compiled = {
+      path,
+      exact: compilePattern(path),
+      nested: compilePattern(`${path}/:__farmRest*`),
+    };
+  }
   compiledRouteCache.set(entry, compiled);
   return compiled;
 }
@@ -80,9 +146,12 @@ export function matchesMiddlewareRoute(
   const compiled = compileMiddlewareRoute(entry);
   if (!compiled) return { matched: true };
   const canonicalPathname = canonicalizeRequestPathname(pathname);
-  const exactMatch = matchPattern(compiled.exact, canonicalPathname);
+  if (compiled.single) {
+    return matchPattern(compiled.single, canonicalPathname);
+  }
+  const exactMatch = matchPattern(compiled.exact!, canonicalPathname);
   if (exactMatch.matched) return exactMatch;
-  const nestedMatch = matchPattern(compiled.nested, canonicalPathname);
+  const nestedMatch = matchPattern(compiled.nested!, canonicalPathname);
   if (!nestedMatch.matched) return { matched: false };
   const params = { ...nestedMatch.params };
   delete params.__farmRest;
@@ -179,12 +248,32 @@ function compileConfigPattern(pattern: string | RegExp, compile: typeof compileP
   return compile(pattern);
 }
 
-function compilePathPattern(pattern: string, trailingSlash = false): CompiledPathPattern {
+function compilePathPattern(
+  pattern: string,
+  trailingSlash = false,
+): CompiledPathPattern | CompiledStaticPattern {
   const params: string[] = [];
   const segments = pattern.split("/").filter(Boolean);
 
   if (segments.length === 0) {
-    return { kind: "path", regex: /^\/$/, params };
+    return { kind: "static", exact: "/" };
+  }
+
+  let leadingStaticCount = 0;
+  while (
+    leadingStaticCount < segments.length &&
+    isPlainStaticSegment(segments[leadingStaticCount]!)
+  ) {
+    leadingStaticCount++;
+  }
+
+  if (leadingStaticCount === segments.length) {
+    const exact = `/${segments.join("/")}`;
+    return {
+      kind: "static",
+      exact,
+      withSlash: trailingSlash ? `${exact}/` : undefined,
+    };
   }
 
   const parts = segments.map((segment) => {
@@ -233,10 +322,17 @@ function compilePathPattern(pattern: string, trailingSlash = false): CompiledPat
     return `/${escapeRegex(segment).replace(/\\\*/g, "[^/]*")}`;
   });
 
+  let prefix: string | undefined;
+  if (leadingStaticCount > 0) {
+    const base = `/${segments.slice(0, leadingStaticCount).join("/")}`;
+    prefix = isOptionalPathSegment(segments[leadingStaticCount]!) ? base : `${base}/`;
+  }
+
   return {
     kind: "path",
     regex: new RegExp(`^${parts.join("")}${trailingSlash ? "/?" : ""}$`),
     params,
+    prefix,
   };
 }
 
@@ -264,9 +360,11 @@ function compilePattern(pattern: string | RegExp): CompiledPattern {
   }
 
   if (pattern.endsWith("(.*)")) {
+    const prefix = pattern.slice(0, -4).replace(/\/$/, "");
     return {
       kind: "subtree",
-      prefix: pattern.slice(0, -4).replace(/\/$/, ""),
+      prefix,
+      prefixWithSlash: `${prefix}/`,
     };
   }
 
@@ -301,10 +399,22 @@ function matchPattern(
     return { matched: true };
   }
 
+  if (pattern.kind === "static") {
+    return {
+      matched:
+        pathname === pattern.exact ||
+        (pattern.withSlash !== undefined && pathname === pattern.withSlash),
+    };
+  }
+
   if (pattern.kind === "subtree") {
     return {
-      matched: pathname === pattern.prefix || pathname.startsWith(`${pattern.prefix}/`),
+      matched: pathname === pattern.prefix || pathname.startsWith(pattern.prefixWithSlash),
     };
+  }
+
+  if (pattern.kind === "path" && pattern.prefix && !pathname.startsWith(pattern.prefix)) {
+    return { matched: false };
   }
 
   pattern.regex.lastIndex = 0;
@@ -320,17 +430,21 @@ function matchPattern(
     };
   }
 
+  if (pattern.params.length === 0) {
+    return { matched: true };
+  }
+
   const values: Record<string, string> = {};
-  pattern.params.forEach((param, index) => {
+  for (let index = 0; index < pattern.params.length; index++) {
     // The captured text came out of the canonical pathname, so it is already
     // decoded once. Decoding it again would turn a literal "%2541BC" segment
     // into "ABC".
-    values[param] = match[index + 1] || "";
-  });
+    values[pattern.params[index]!] = match[index + 1] || "";
+  }
 
   return {
     matched: true,
-    params: Object.keys(values).length > 0 ? values : undefined,
+    params: values,
   };
 }
 
