@@ -4,7 +4,13 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { rolldown, type OutputChunk, type OutputOptions } from "rolldown";
+import {
+  rolldown,
+  type ChunkingContext,
+  type CodeSplittingOptions,
+  type OutputChunk,
+  type OutputOptions,
+} from "rolldown";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFarmClientChunksPlugin } from "../nitro/client-chunks";
 import { collectFarmIslandRoutes, type FarmIslandRoutes } from "../nitro/client-route-chunks";
@@ -106,6 +112,7 @@ async function bundle(
   fixture: Fixture,
   routes: Record<string, string[]> | undefined,
   output: OutputOptions = {},
+  moduleInfoReads?: Map<string, number>,
 ): Promise<Bundle> {
   // Real paths, as the bundler names modules.
   const dir = await realpath(await mkdtemp(path.join(tmpdir(), "farm-route-chunks-")));
@@ -127,6 +134,30 @@ async function bundle(
     islandsReact: false,
     ...(islandRoutes ? { islandRoutes } : {}),
   }).outputOptions.handler({ format: "esm", ...output });
+  if (moduleInfoReads) {
+    // Count the route group's module info reads: each crosses the bundler's native boundary.
+    const groups = (options?.codeSplitting as CodeSplittingOptions | undefined)?.groups ?? [];
+    const group = groups.find((candidate) => candidate.debugName === "farm-route-shared")!;
+    const name = group.name as (id: string, context: ChunkingContext) => string | null;
+    group.name = (id, context) =>
+      name(id, {
+        getModuleInfo(moduleId: string) {
+          moduleInfoReads.set(moduleId, (moduleInfoReads.get(moduleId) ?? 0) + 1);
+          const info = context.getModuleInfo(moduleId);
+          // Each property is a getter that copies its value out of the bundler, `code` included.
+          return (
+            info &&
+            new Proxy(info, {
+              get(target, property) {
+                const key = `${moduleId}#${String(property)}`;
+                moduleInfoReads.set(key, (moduleInfoReads.get(key) ?? 0) + 1);
+                return Reflect.get(target, property);
+              },
+            })
+          );
+        },
+      } as ChunkingContext);
+  }
   const build = await rolldown({
     input: path.join(dir, "src", "entry.mjs"),
     platform: "browser",
@@ -277,6 +308,27 @@ describe("islands mode's route chunks", () => {
     const result = await bundle(fixture, { "/one": ["a", "b"], "/two": ["c"] });
 
     // c loads every module the barrel runs, and none that only a and b import.
+    expect(modulesIn(result, result.loads("c"), ["ab", "w1", "w2", "w3"])).toEqual([
+      "w1",
+      "w2",
+      "w3",
+    ]);
+  });
+
+  it("reads each module's info and code from the bundler once", async () => {
+    // Each read copies the module's info, or its code, out of the bundler, and the planning callback
+    // keeps every copy alive until it returns: a read per import edge per island, or of the code per
+    // re-export, ran a large app out of memory.
+    const fixture: Fixture = {
+      islands: { a: ["w1", "ab", "ac"], b: ["w2", "ab", "bc"], c: ["w3", "ac", "bc"] },
+      lazy: { la: { importer: "a", imports: ["ab", "w1"] } },
+      barrel: { names: ["w1", "w2", "w3"] },
+    };
+    const reads = new Map<string, number>();
+    const result = await bundle(fixture, { "/one": ["a", "b"], "/two": ["c"] }, {}, reads);
+
+    expect([...reads.keys()].filter((key) => key.endsWith("#code")).length).toBeGreaterThan(8);
+    expect(Math.max(...reads.values())).toBe(1);
     expect(modulesIn(result, result.loads("c"), ["ab", "w1", "w2", "w3"])).toEqual([
       "w1",
       "w2",
