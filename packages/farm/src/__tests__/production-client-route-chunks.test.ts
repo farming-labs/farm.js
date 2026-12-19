@@ -22,7 +22,9 @@ const MARKER = "FARM_ROUTE_SHARED";
 const ISLANDS = { A: ["ab", "ac"], B: ["ab", "bc"], C: ["ac", "bc"], D: ["ab"] } as const;
 const PAGES = { one: ["A", "B", "C"], two: ["A", "B", "C"], other: ["D"] } as const;
 
-async function createFixture(vite = "{}"): Promise<string> {
+type Pages = Record<string, readonly string[]>;
+
+async function createFixture(vite = "{}", pages: Pages = PAGES): Promise<string> {
   const root = await fs.mkdtemp(path.join(packageRoot, ".tmp-client-route-chunks-"));
   await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
   // Junctions need no Windows privilege; the type is ignored on POSIX.
@@ -65,11 +67,12 @@ export function ${island}() {
 `,
     );
   }
-  for (const [page, islands] of Object.entries(PAGES)) {
+  for (const [page, islands] of Object.entries(pages)) {
+    const up = "../".repeat(page.split("/").length + 1);
     await write(
       `src/app/${page}/page.tsx`,
       `
-${islands.map((island) => `import { ${island} } from "../../components/${island}";`).join("\n")}
+${islands.map((island) => `import { ${island} } from "${up}components/${island}";`).join("\n")}
 
 export default function Page() {
   return <main>${page}${islands.map((island) => `<${island} />`).join("")}</main>;
@@ -81,8 +84,8 @@ export default function Page() {
 }
 
 /** Builds the fixture: each shared module's files, and each page's preloaded files. */
-async function buildPages(vite?: string) {
-  const root = await createFixture(vite);
+async function buildPages(vite?: string, pages: Pages = PAGES) {
+  const root = await createFixture(vite, pages);
   try {
     const userConfig = await loadConfig(root, undefined, "production");
     const config = await resolveConfig({ ...userConfig, root, telemetry: false }, "production");
@@ -93,7 +96,7 @@ async function buildPages(vite?: string) {
     const islandFiles = (island: string) =>
       manifest.modules[`/src/components/${island}.tsx`]!.map((index) => manifest.files[index]!);
     const loads = Object.fromEntries(
-      Object.entries(PAGES).map(([page, islands]) => [
+      Object.entries(pages).map(([page, islands]) => [
         page,
         new Set(islands.flatMap((island) => islandFiles(island))),
       ]),
@@ -141,6 +144,19 @@ describe("islands mode's route chunks in a production build", () => {
     expect(loads.other!.has(merged)).toBe(false);
     for (const page of ["one", "two"]) {
       expect([...loads[page]!].some((file) => sharedFiles.ab!.includes(file))).toBe(true);
+    }
+  }, 120_000);
+
+  it("merges no code of the islands a dynamic route's page reaches", async () => {
+    // Which of them render differs by URL: one route pattern says nothing about which render together.
+    const { sharedFiles } = await buildPages(undefined, {
+      "posts/[slug]": ["A", "B", "C"],
+      other: ["D"],
+    });
+
+    for (const shared of ["ab", "ac", "bc"]) {
+      expect(sharedFiles[shared]!.length).toBeGreaterThan(0);
+      expect(sharedFiles[shared]!.filter((file) => file.includes("/routes-"))).toEqual([]);
     }
   }, 120_000);
 
