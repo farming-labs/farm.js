@@ -325,17 +325,26 @@ function getCurrentModuleFile(): string | undefined {
   return undefined;
 }
 
+let cachedCorePackageRoot: string | null | undefined;
+
 function findCorePackageRoot(): string | null {
+  if (cachedCorePackageRoot !== undefined) return cachedCorePackageRoot;
   try {
     const currentFile = getCurrentModuleFile();
-    if (!currentFile) return null;
+    if (!currentFile) {
+      cachedCorePackageRoot = null;
+      return null;
+    }
     let dir = path.dirname(currentFile);
     for (let depth = 0; depth < 6; depth++) {
       const pkgPath = path.join(dir, "package.json");
       if (fs.existsSync(pkgPath)) {
         try {
           const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { name?: string };
-          if (pkg.name === "@farm.js/core") return dir;
+          if (pkg.name === "@farm.js/core") {
+            cachedCorePackageRoot = dir;
+            return dir;
+          }
         } catch {
           // Keep walking up.
         }
@@ -347,6 +356,7 @@ function findCorePackageRoot(): string | null {
   } catch {
     // Ignore resolution failures.
   }
+  cachedCorePackageRoot = null;
   return null;
 }
 
@@ -887,11 +897,11 @@ function collectSkippedInputPaths(
 }
 
 function snapshotInputs(
-  context: FarmBuildCacheContext,
+  inputRootDirs: readonly string[],
   skipPaths: ReadonlySet<string>,
   hashRecentBeforeMs?: number,
 ): WalkSnapshot | null {
-  return walkTreeSnapshot(collectInputRootDirs(context), {
+  return walkTreeSnapshot(inputRootDirs, {
     maxFiles: MAX_TRACKED_INPUT_FILES,
     skipDirs: SKIPPED_WALK_DIRS,
     skipPaths,
@@ -955,6 +965,18 @@ interface ModuleStamps {
   sentinels: Array<[target: string, stamp: string]>;
 }
 
+function resolveWalkedDirSet(walkedDirs: readonly string[]): Set<string> {
+  const walked = new Set(walkedDirs);
+  for (const dir of walkedDirs) {
+    try {
+      walked.add(fs.realpathSync(dir));
+    } catch {
+      // A missing root holds no modules or glob files.
+    }
+  }
+  return walked;
+}
+
 /**
  * Stamps the modules the build's bundles loaded from outside the walked app: workspace packages,
  * files imported from beside it, and packages in `node_modules`. A project module's directory
@@ -964,17 +986,9 @@ interface ModuleStamps {
  */
 function stampRecordedModules(
   record: FarmBuildRecord,
-  walkedDirs: readonly string[],
+  walked: ReadonlySet<string>,
   skipPaths: ReadonlySet<string>,
 ): ModuleStamps | null {
-  const walked = new Set(walkedDirs);
-  for (const dir of walkedDirs) {
-    try {
-      walked.add(fs.realpathSync(dir));
-    } catch {
-      // A missing root holds no modules.
-    }
-  }
   const editedAfter = record.startedAtMs - MODULE_EDIT_WINDOW_MS;
   const stamps: ModuleStamps = { files: [], packageFiles: [], dirs: [], sentinels: [] };
   const stampedDirs = new Set<string>();
@@ -1016,15 +1030,8 @@ function stampRecordedModules(
 }
 
 /** The directories an `import.meta.glob` listed outside the walked app. */
-function externalGlobDirs(record: FarmBuildRecord, walkedDirs: readonly string[]): string[] {
-  const walked = new Set(walkedDirs);
-  for (const dir of walkedDirs) {
-    try {
-      walked.add(fs.realpathSync(dir));
-    } catch {
-      // A missing root holds no files.
-    }
-  }
+function externalGlobDirs(record: FarmBuildRecord, walked: ReadonlySet<string>): string[] {
+  if (record.globDirs.size === 0) return [];
   return [...record.globDirs]
     .filter((dir) => !isInsideAny(dir, walked) && !isInsideNodeModules(dir))
     .sort();
@@ -1082,11 +1089,29 @@ function verifyPackageFilesUnchanged(files: readonly PackageFileStamp[]): boolea
   return true;
 }
 
+function verifySentinel(target: string, expectedStamp: string): boolean {
+  let stat: fs.Stats | undefined;
+  try {
+    stat = fs.statSync(target, { throwIfNoEntry: false });
+  } catch {
+    return expectedStamp === "missing";
+  }
+  if (!stat) return expectedStamp === "missing";
+  if (stat.isDirectory()) {
+    return expectedStamp === `d:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  }
+  const metaPrefix = `f:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  if (expectedStamp === metaPrefix) return true;
+  // A stamp that recorded the content hash is checked with one only after metadata matches.
+  if (!expectedStamp.startsWith(`${metaPrefix}:`)) return false;
+  if (!stat.isFile() || stat.size > 256 * 1024) return false;
+  const hash = hashFileSync(target);
+  return hash !== undefined && expectedStamp === `${metaPrefix}:${hash}`;
+}
+
 function verifyRootSentinels(sentinels: ReadonlyArray<[string, string]>): boolean {
   for (const [target, expectedStamp] of sentinels) {
-    // A stamp that recorded the content hash is checked with one.
-    const includeHash = expectedStamp.split(":").length === 5;
-    if (stampAny(target, includeHash) !== expectedStamp) return false;
+    if (!verifySentinel(target, expectedStamp)) return false;
   }
   return true;
 }
@@ -1127,7 +1152,11 @@ function readStoredManifest(file: string): StoredBuildManifest | null {
   return raw as unknown as StoredBuildManifest;
 }
 
-function verifyManifestCommon(manifest: StoredBuildManifest, projectRoot: string): boolean {
+function verifyManifestCommon(
+  manifest: StoredBuildManifest,
+  projectRoot: string,
+  linkedDirsVerified = false,
+): boolean {
   if (
     manifest.nodeVersion !== process.version ||
     manifest.platform !== `${process.platform}-${process.arch}` ||
@@ -1138,10 +1167,12 @@ function verifyManifestCommon(manifest: StoredBuildManifest, projectRoot: string
 
   if (!verifyRootSentinels(manifest.rootSentinels)) return false;
 
-  // Ensure no newly linked workspace packages appeared under node_modules.
-  const manifestInputDirSet = new Set(manifest.inputDirs.map(([dirPath]) => dirPath));
-  for (const linkedDir of discoverLinkedWorkspacePackageDirs(projectRoot)) {
-    if (!manifestInputDirSet.has(linkedDir)) return false;
+  if (!linkedDirsVerified) {
+    // Ensure no newly linked workspace packages appeared under node_modules.
+    const manifestInputDirSet = new Set(manifest.inputDirs.map(([dirPath]) => dirPath));
+    for (const linkedDir of discoverLinkedWorkspacePackageDirs(projectRoot)) {
+      if (!manifestInputDirSet.has(linkedDir)) return false;
+    }
   }
 
   if (!verifyDirsUnchanged(manifest.inputDirs)) return false;
@@ -1253,7 +1284,7 @@ export async function checkFarmBuildCacheHit(context: FarmBuildCacheContext): Pr
     if (!manifestInputDirSet.has(rootDir)) return false;
   }
 
-  return verifyManifestCommon(manifest, path.resolve(context.targets.root));
+  return verifyManifestCommon(manifest, path.resolve(context.targets.root), true);
 }
 
 /**
@@ -1265,7 +1296,10 @@ export function beginFarmBuildCache(
 ): FarmBuildCacheSession | undefined {
   if (!isFarmBuildCacheEligible(context)) return undefined;
   const record = startFarmBuildRecord();
-  const before = snapshotInputs(context, collectSkippedInputPaths(context.targets));
+  const before = snapshotInputs(
+    collectInputRootDirs(context),
+    collectSkippedInputPaths(context.targets),
+  );
   return { record, before };
 }
 
@@ -1301,24 +1335,40 @@ export async function writeFarmBuildCacheManifest(
   );
   const skipPaths = collectSkippedInputPaths(context.targets, outputRootDirs);
   const inputRootDirs = collectInputRootDirs(context);
-  const inputSnapshot = snapshotInputs(context, skipPaths, buildCompletedAtMs);
+  const inputSnapshot = snapshotInputs(inputRootDirs, skipPaths, buildCompletedAtMs);
   if (!inputSnapshot) return;
   if (changedDuringBuild(session.before, inputSnapshot, record.generatedFiles, skipPaths)) return;
 
-  const moduleStamps = stampRecordedModules(record, inputRootDirs, skipPaths);
+  const walkedDirs =
+    record.modules.size > 0 || record.globDirs.size > 0
+      ? resolveWalkedDirSet(inputRootDirs)
+      : undefined;
+  const moduleStamps = walkedDirs
+    ? stampRecordedModules(record, walkedDirs, skipPaths)
+    : { files: [], packageFiles: [], dirs: [], sentinels: [] };
   if (!moduleStamps) return;
   if (record.unknownGlob) return;
-  const globDirs = externalGlobDirs(record, inputRootDirs);
-  const globSnapshot = snapshotGlobDirs(record, globDirs, skipPaths);
+  const globDirs = walkedDirs ? externalGlobDirs(record, walkedDirs) : [];
+  const globSnapshot =
+    globDirs.length > 0 ? snapshotGlobDirs(record, globDirs, skipPaths) : { dirs: [], files: [] };
   if (!globSnapshot) return;
 
-  const tsconfigFiles = collectTsconfigChains(
-    [
-      ...inputSnapshot.files.map(([file]) => file),
-      ...moduleStamps.sentinels.map(([target]) => target),
-      ...collectRootSentinels(context.targets.root).map(([target]) => target),
-    ].filter((file) => TSCONFIG_FILE.test(path.basename(file)) && fs.existsSync(file)),
-  );
+  const baseRootSentinels = collectRootSentinels(context.targets.root);
+  const tsconfigFiles = collectTsconfigChains([
+    ...inputSnapshot.files
+      .map(([file]) => file)
+      .filter((file) => TSCONFIG_FILE.test(path.basename(file))),
+    ...moduleStamps.sentinels
+      .filter(
+        ([target, stamp]) => stamp.startsWith("f:") && TSCONFIG_FILE.test(path.basename(target)),
+      )
+      .map(([target]) => target),
+    ...baseRootSentinels
+      .filter(
+        ([target, stamp]) => stamp.startsWith("f:") && TSCONFIG_FILE.test(path.basename(target)),
+      )
+      .map(([target]) => target),
+  ]);
   if (!tsconfigFiles) return;
 
   const outputSnapshot = walkTreeSnapshot(outputRootDirs, {
@@ -1337,11 +1387,16 @@ export async function writeFarmBuildCacheManifest(
     }
   }
 
-  const rootSentinels = new Map(collectRootSentinels(context.targets.root));
+  const rootSentinels = new Map(baseRootSentinels);
   for (const [target, stamp] of [...configSentinels, ...moduleStamps.sentinels]) {
     rootSentinels.set(target, stamp);
   }
-  for (const file of tsconfigFiles) rootSentinels.set(file, stampAny(file, true));
+  for (const file of tsconfigFiles) {
+    const existing = rootSentinels.get(file);
+    if (!existing || !existing.startsWith("f:") || existing.split(":").length !== 5) {
+      rootSentinels.set(file, stampAny(file, true));
+    }
+  }
   // A glob directory that does not exist yet matches files once it does.
   for (const dir of globDirs) rootSentinels.set(dir, stampAny(dir));
 
