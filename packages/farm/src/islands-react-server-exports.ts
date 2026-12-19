@@ -189,28 +189,115 @@ function parseLang(file: string): "ts" | "tsx" {
   return extension === "ts" || extension === "mts" || extension === "cts" ? "ts" : "tsx";
 }
 
-const parsedModules = new Map<string, { size: number; mtimeMs: number; program: AstNode | null }>();
+/**
+ * One version of a parsed file. The program is read from the parse only when an analysis needs
+ * it: tracing a name through a re-export barrel reads the parse's module record instead, so an
+ * icon library's entry, which re-exports thousands of names, is never turned into a program.
+ */
+interface ParsedModule {
+  size: number;
+  mtimeMs: number;
+  /** Null when the file could not be read or parsed, as `parseAst` would throw. */
+  parse: ReturnType<typeof parseSync> | null;
+  /** Whether the text holds `"use client"` anywhere, so only the program can tell a client module. */
+  mayBeClient: boolean;
+  program?: AstNode | null;
+  barrel?: ReexportBarrel | null;
+}
+
+const parsedModules = new Map<string, ParsedModule>();
 
 /** `file` parsed, once per version of it: tracing reads the same package files for every import. */
-function readModule(file: string): AstNode | null {
+function readParsedModule(file: string, knownStat?: fs.Stats): ParsedModule | null {
   let stat: fs.Stats;
   try {
-    stat = fs.statSync(file);
+    stat = knownStat ?? fs.statSync(file);
   } catch {
     return null;
   }
   noteFarmSourceRead(file);
   const cached = parsedModules.get(file);
-  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.program;
-  let program: AstNode | null = null;
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached;
+  let parse: ParsedModule["parse"] = null;
+  let mayBeClient = false;
   try {
     const code = fs.readFileSync(file, "utf8");
-    program = parseAst(code, { lang: parseLang(file) }) as unknown as AstNode;
+    mayBeClient = code.includes("use client");
+    // As `parseAst(code, { lang })` parses, which throws when the parse has errors.
+    const result = parseSync("file.js", code, { lang: parseLang(file), preserveParens: false });
+    parse = result.errors.length > 0 ? null : result;
   } catch {
-    program = null;
+    parse = null;
   }
-  parsedModules.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, program });
-  return program;
+  const parsed: ParsedModule = { size: stat.size, mtimeMs: stat.mtimeMs, parse, mayBeClient };
+  parsedModules.set(file, parsed);
+  return parsed;
+}
+
+function parsedProgram(parsed: ParsedModule): AstNode | null {
+  if (parsed.program === undefined) {
+    try {
+      parsed.program = (parsed.parse?.program as unknown as AstNode | undefined) ?? null;
+    } catch {
+      parsed.program = null;
+    }
+  }
+  return parsed.program;
+}
+
+function readModule(file: string): AstNode | null {
+  const parsed = readParsedModule(file);
+  return parsed ? parsedProgram(parsed) : null;
+}
+
+/**
+ * What tracing reads from a module that holds no `"use client"` text: each name it re-exports
+ * from another module (`export { x as y } from`, or an imported name it exports), and its
+ * `export *` sources in order. A name exported any other way, or twice, maps to null: tracing
+ * reads the program for it.
+ */
+interface ReexportBarrel {
+  named: Map<string, { source: string; imported: string } | null>;
+  stars: string[];
+}
+
+/** Script files a package ships; TypeScript sources are traced through their programs. */
+const REEXPORT_BARREL_FILE = /\.[cm]?js$/;
+
+function parsedReexportBarrel(file: string, parsed: ParsedModule): ReexportBarrel | null {
+  if (parsed.barrel !== undefined) return parsed.barrel;
+  let barrel: ReexportBarrel | null = null;
+  if (parsed.parse && !parsed.mayBeClient && REEXPORT_BARREL_FILE.test(file)) {
+    barrel = { named: new Map(), stars: [] };
+    for (const statement of parsed.parse.module.staticExports) {
+      for (const entry of statement.entries) {
+        const request = entry.moduleRequest?.value;
+        if (entry.exportName.kind === "None") {
+          if (entry.importName.kind !== "AllButDefault" || request === undefined) {
+            barrel = null;
+            break;
+          }
+          barrel.stars.push(request);
+          continue;
+        }
+        const name = entry.exportName.kind === "Default" ? "default" : entry.exportName.name;
+        if (typeof name !== "string") {
+          barrel = null;
+          break;
+        }
+        const imported = entry.importName.kind === "Name" ? entry.importName.name : null;
+        barrel.named.set(
+          name,
+          barrel.named.has(name) || request === undefined || typeof imported !== "string"
+            ? null
+            : { source: request, imported },
+        );
+      }
+      if (!barrel) break;
+    }
+  }
+  parsed.barrel = barrel;
+  return barrel;
 }
 
 function isClientModule(program: AstNode): boolean {
@@ -306,7 +393,26 @@ interface TracedExport {
 
 function traceExport(file: string, name: string, depth: number): TracedExport | undefined {
   if (depth > 8) return undefined;
-  const program = readModule(file);
+  const parsed = readParsedModule(file);
+  if (!parsed) return undefined;
+  const follow = (source: string, imported: string) => {
+    const target = resolveSource(file, source);
+    return target ? traceExport(target, imported, depth + 1) : undefined;
+  };
+  // A module without `"use client"` is no client module, so its re-exports trace on to the
+  // modules they name, and a name it does not export to its `export *` modules in order, as the
+  // program below would.
+  const barrel = parsedReexportBarrel(file, parsed);
+  const reexport = barrel?.named.get(name);
+  if (barrel && reexport !== null) {
+    if (reexport) return follow(reexport.source, reexport.imported);
+    for (const source of barrel.stars) {
+      const traced = follow(source, name);
+      if (traced) return traced;
+    }
+    return undefined;
+  }
+  const program = parsedProgram(parsed);
   if (!program) return undefined;
   const client = isClientModule(program);
   const here = (kind: "client" | "server"): TracedExport => ({ kind, file });
@@ -317,10 +423,6 @@ function traceExport(file: string, name: string, depth: number): TracedExport | 
   ) {
     return here("client");
   }
-  const follow = (source: string, imported: string) => {
-    const target = resolveSource(file, source);
-    return target ? traceExport(target, imported, depth + 1) : undefined;
-  };
   const imports = new Map<string, { source: string; imported: string }>();
   for (const node of program.body ?? []) {
     if (node.type !== "ImportDeclaration" || typeof node.source?.value !== "string") continue;
@@ -791,9 +893,10 @@ function readModuleImports(file: string): StaticImports | null {
   const parsed = parsedModules.get(file);
   let imports: StaticImports | null;
   if (parsed && parsed.size === stat.size && parsed.mtimeMs === stat.mtimeMs) {
-    // Another analysis has the program already.
-    imports = parsed.program
-      ? { sources: staticImportSources(parsed.program), client: isClientModule(parsed.program) }
+    // Another analysis has parsed it already.
+    const program = parsedProgram(parsed);
+    imports = program
+      ? { sources: staticImportSources(program), client: isClientModule(program) }
       : null;
   } else {
     let code: string | undefined;
