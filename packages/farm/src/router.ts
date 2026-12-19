@@ -4,6 +4,7 @@ import {
   type RouteSegmentSpecificity,
 } from "./routing/specificity";
 import {
+  PLAIN_STATIC_ROUTE_PATTERN,
   matchDecodedParts,
   normalizePathname,
   normalizeRoutePattern,
@@ -84,12 +85,20 @@ export function createFarmRouter<TMeta = unknown>(
   }
   normalizedRoutes.sort(compareRoutes);
   const exactRoutes = new Map<string, NormalizedRouterRoute<TMeta>>();
+  const decodedStaticRoutes = new Map<string, NormalizedRouterRoute<TMeta>[]>();
+  const dynamicRoutes: NormalizedRouterRoute<TMeta>[] = [];
   for (const entry of normalizedRoutes) {
     if (entry.segments.every((segment) => segment.type === "static")) {
       const pathname = entry.segments.length
         ? `/${entry.segments.map((segment) => encodePathSegment(segment.value)).join("/")}`
         : "/";
       exactRoutes.set(pathname, entry);
+      const decodedKey = entry.segments.map((segment) => segment.value).join("\0");
+      const bucket = decodedStaticRoutes.get(decodedKey);
+      if (bucket) bucket.push(entry);
+      else decodedStaticRoutes.set(decodedKey, [entry]);
+    } else {
+      dynamicRoutes.push(entry);
     }
   }
 
@@ -107,8 +116,27 @@ export function createFarmRouter<TMeta = unknown>(
       }
 
       const parts = splitDecodedPathname(normalizedPathname);
+      if (decodedStaticRoutes.size > 0) {
+        const candidates = decodedStaticRoutes.get(parts.join("\0"));
+        if (candidates) {
+          for (const entry of candidates) {
+            if (
+              entry.segments.length === parts.length &&
+              entry.segments.every(
+                (segment, index) => segment.type === "static" && segment.value === parts[index],
+              )
+            ) {
+              return {
+                route: entry.route,
+                pathname: normalizedPathname,
+                params: {},
+              };
+            }
+          }
+        }
+      }
 
-      for (const entry of normalizedRoutes) {
+      for (const entry of dynamicRoutes) {
         const params = matchDecodedParts(entry.segments, parts);
         if (params) {
           return {
@@ -135,39 +163,44 @@ export function buildFarmRoutePath(
   params: FarmRouterPathParams = {},
   options: FarmRouterBuildOptions = {},
 ): string {
-  const parts: string[] = [];
+  let pathname: string;
+  if (pattern === "/" || PLAIN_STATIC_ROUTE_PATTERN.test(pattern)) {
+    pathname = pattern;
+  } else {
+    const parts: string[] = [];
 
-  for (const segment of parseRoutePattern(pattern)) {
-    if (segment.type === "static") {
-      parts.push(encodePathSegment(segment.value));
-      continue;
-    }
-
-    const value = params[segment.name];
-    const values = Array.isArray(value) ? value : value == null ? [] : [value];
-
-    if (values.length === 0) {
-      if (segment.optional) continue;
-      throw new Error(`Missing route param "${segment.name}" for ${pattern}.`);
-    }
-
-    if (!segment.catchAll && values.length > 1) {
-      throw new Error(`Route param "${segment.name}" for ${pattern} expects a single value.`);
-    }
-
-    const encodedValues = values.map((item) => {
-      const value = String(item);
-      if (!value) {
-        throw new Error(
-          `Route param "${segment.name}" for ${pattern} cannot contain an empty path segment.`,
-        );
+    for (const segment of parseRoutePattern(pattern)) {
+      if (segment.type === "static") {
+        parts.push(encodePathSegment(segment.value));
+        continue;
       }
-      return encodePathSegment(value);
-    });
-    parts.push(...encodedValues);
-  }
 
-  let pathname = parts.length ? `/${parts.join("/")}` : "/";
+      const value = params[segment.name];
+      const values = Array.isArray(value) ? value : value == null ? [] : [value];
+
+      if (values.length === 0) {
+        if (segment.optional) continue;
+        throw new Error(`Missing route param "${segment.name}" for ${pattern}.`);
+      }
+
+      if (!segment.catchAll && values.length > 1) {
+        throw new Error(`Route param "${segment.name}" for ${pattern} expects a single value.`);
+      }
+
+      const encodedValues = values.map((item) => {
+        const value = String(item);
+        if (!value) {
+          throw new Error(
+            `Route param "${segment.name}" for ${pattern} cannot contain an empty path segment.`,
+          );
+        }
+        return encodePathSegment(value);
+      });
+      parts.push(...encodedValues);
+    }
+
+    pathname = parts.length ? `/${parts.join("/")}` : "/";
+  }
 
   if (options.trailingSlash && pathname !== "/") {
     pathname = `${pathname}/`;
@@ -182,6 +215,14 @@ export function isFarmRouteActive(
   options: FarmRouterActiveOptions = {},
 ): boolean {
   const normalizedPathname = normalizePathname(pathname);
+  if (pattern === "/" || PLAIN_STATIC_ROUTE_PATTERN.test(pattern)) {
+    if (normalizedPathname === pattern) return true;
+    if (!normalizedPathname.includes("%")) {
+      return (
+        options.exact === false && pattern !== "/" && normalizedPathname.startsWith(`${pattern}/`)
+      );
+    }
+  }
   const segments = parseRoutePattern(pattern);
   const parts = splitDecodedPathname(normalizedPathname);
   if (matchDecodedParts(segments, parts)) return true;
@@ -259,9 +300,9 @@ function encodePathSegment(value: string) {
 }
 
 function appendQueryAndHash(pathname: string, options: FarmRouterBuildOptions) {
-  const search = createSearchParams(options.query);
+  if (!options.query && !options.hash) return pathname;
+  const query = options.query ? createSearchParams(options.query).toString() : "";
   const hash = options.hash ? `#${options.hash.replace(/^#/, "")}` : "";
-  const query = search.toString();
   return `${pathname}${query ? `?${query}` : ""}${hash}`;
 }
 
