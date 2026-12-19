@@ -8,10 +8,11 @@ import { RouteManager } from "../routing/route-manager";
 import { scanRoutePatterns } from "../routing/generate-route-types";
 import { scanAppRouteFiles } from "../routing/scan-app-dir";
 import { discoverMiddlewareRoutes } from "../nitro/universal-build";
-import { resolveFarmPackageDefaultEntry } from "../islands-react-server-exports";
+import { resolveFarmPackageDefaultEntry, traceFarmExport } from "../islands-react-server-exports";
 import { readRouteRenderingDirectiveFromFile } from "../ssg";
 import {
   collectFarmServerBundledPackageInfo,
+  isFarmPackageClientBoundary,
   resolveImportedModule,
 } from "../utils/client-component";
 import {
@@ -75,6 +76,46 @@ describe("build source snapshot shared scans and source reads", () => {
     expect(read.mock.calls.filter(([file]) => file === manifest)).toHaveLength(1);
     expect(exists.mock.calls.filter(([file]) => file === manifest)).toHaveLength(1);
     for (const files of traces) expect(files).toContain(manifest);
+  });
+
+  it("shares package paths, extension probes and export kinds across route transforms, and retries misses", () => {
+    const root = createTempProject({
+      "node_modules/kit/package.json": '{"main":"./index.js"}',
+      "node_modules/kit/index.js": 'export { Button } from "./button.js";\nexport const size = 1;',
+      "node_modules/kit/button.js": '"use client";\nexport function Button() {}',
+      "src/a.ts": 'import { Button } from "kit";',
+      "src/b.ts": 'import { Button } from "kit";',
+    });
+    const kit = path.join(root, "node_modules/kit");
+    const entry = path.join(kit, "index.js");
+    const store = new FarmSourceSnapshotStore(false);
+    const realpath = vi.spyOn(fs, "realpathSync");
+    const stat = vi.spyOn(fs, "statSync");
+    const later = path.join(root, "src/later");
+    const transform = (name: string) =>
+      withFarmSourceSnapshotOf(store, () => {
+        const file = path.join(root, "src", name + ".ts");
+        return {
+          boundary: isFarmPackageClientBoundary(file, "kit", root),
+          button: traceFarmExport(entry, "Button"),
+          size: traceFarmExport(entry, "size"),
+          later: resolveImportedModule(file, "./later", root).path,
+        };
+      });
+    const first = transform("a");
+    const calls = (spy: typeof realpath | typeof stat, target: string) =>
+      spy.mock.calls.filter(([file]) => String(file) === target).length;
+    const kitRealpaths = calls(realpath, kit);
+    const entryStats = calls(stat, entry);
+    expect(kitRealpaths).toBeGreaterThan(0);
+    expect(entryStats).toBeGreaterThan(0);
+    expect(first).toEqual({ boundary: true, button: "client", size: "server", later: null });
+
+    // A file the first transform missed appears before the second, which finds it.
+    fs.writeFileSync(`${later}.ts`, "export {};");
+    expect(transform("b")).toEqual({ ...first, later: `${later}.ts` });
+    expect(calls(realpath, kit)).toBe(kitRealpaths);
+    expect(calls(stat, entry)).toBe(entryStats);
   });
 
   it("keeps looking for a nearer package even when the outer manifest is known", () => {
