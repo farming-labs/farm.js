@@ -11207,8 +11207,10 @@ function renderFarmElementSync(ReactDOMServer, element, routeKey) {
   return addsDoctype && html.startsWith("<html") ? FARM_STREAMED_DOCTYPE + html : html;
 }
 
-function createFarmDocumentStream(contentStream, prefix, suffix, onComplete) {
+// \`transformBody\` (createFarmStreamedModulePreloads) sees the content as text and may hold some back.
+function createFarmDocumentStream(contentStream, prefix, suffix, onComplete, transformBody) {
   const encoder = new TextEncoder();
+  const decoder = transformBody ? new TextDecoder() : null;
   const reader = contentStream.getReader();
   // The suffix renders after the handler returned, outside its async scope.
   const cspNonce = _resolveCurrentCspNonce();
@@ -11218,17 +11220,28 @@ function createFarmDocumentStream(contentStream, prefix, suffix, onComplete) {
     },
     async pull(controller) {
       try {
-        const result = await reader.read();
-        if (result.done) {
-          const tail = typeof suffix === "function"
-            ? await _runWithFarmCspNonce(cspNonce, suffix)
-            : suffix;
-          controller.enqueue(encoder.encode(tail));
-          if (onComplete) onComplete();
-          controller.close();
-          return;
+        for (;;) {
+          const result = await reader.read();
+          if (result.done) {
+            const rest = decoder ? transformBody(decoder.decode(), true) : "";
+            const tail = typeof suffix === "function"
+              ? await _runWithFarmCspNonce(cspNonce, suffix)
+              : suffix;
+            controller.enqueue(encoder.encode(rest + tail));
+            if (onComplete) onComplete();
+            controller.close();
+            return;
+          }
+          if (!decoder) {
+            controller.enqueue(result.value);
+            return;
+          }
+          const text = transformBody(decoder.decode(result.value, { stream: true }), false);
+          if (text) {
+            controller.enqueue(encoder.encode(text));
+            return;
+          }
         }
-        controller.enqueue(result.value);
       } catch (error) {
         controller.error(error);
       }
@@ -11243,7 +11256,7 @@ function createFarmDocumentStream(contentStream, prefix, suffix, onComplete) {
 // Farm's head assets go into the document's head (openDocument); the body then streams through.
 // The closing </body></html> React writes with its shell is held back: Suspense content React
 // streams later belongs inside the body, before Farm's footer (closeDocument) and the closing tags.
-function createFarmFullDocumentStream(contentStream, openDocument, closeDocument, onComplete) {
+function createFarmFullDocumentStream(contentStream, openDocument, closeDocument, onComplete, transformBody) {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const reader = contentStream.getReader();
@@ -11271,6 +11284,9 @@ function createFarmFullDocumentStream(contentStream, openDocument, closeDocument
             // ensureFarmDocumentRoot opens #root unless the layout's body already does.
             rootOpened = !/<body\\b[^>]*>\\s*<div\\b[^>]*\\sid=["']root["']/i.test(head);
             text = openDocument(head) + rest;
+          } else if (transformBody) {
+            // Content React streams after its </body>, such as resolved Suspense boundaries, too.
+            text = transformBody(text, result.done);
           }
           if (!closing) {
             const closeAt = text.search(/<\\/body>/i);
@@ -11712,7 +11728,9 @@ function canDeferFarmRenderer(markup, pageModule, navigation, hydratesRoot) {
     !FARM_SERVER_TREE_PATTERN.test(markup);
 }
 
-function renderFarmClientModulePreloads(markup, pageModule, navigation, hydratesRoot, deferRenderer) {
+// \`listed\`, when given, collects the manifest indexes the document now lists, for the preloads of a
+// streamed body (createFarmStreamedModulePreloads).
+function renderFarmClientModulePreloads(markup, pageModule, navigation, hydratesRoot, deferRenderer, listed) {
   // A nonce policy blocks parser-inserted links without the nonce, and the
   // response filter manages nonces on script elements only, so CSP nonce mode
   // keeps the documents it had.
@@ -11726,8 +11744,9 @@ function renderFarmClientModulePreloads(markup, pageModule, navigation, hydrates
        (farmClientModulePreloads.serverTrees && FARM_SERVER_TREE_PATTERN.test(markup))));
   // A navigation omits both groups, so the page still needs any imports it shares with them.
   const base = navigation ? farmEntryBase : hydratesRoot ? farmRootBase : farmRendererBase;
+  if (listed) for (const index of base.indexes) listed.add(index);
   if (!hasPageModules && !hasMarkupRefs) return base.tags;
-  const listed = new Set(base.indexes);
+  listed ??= new Set(base.indexes);
   const extraIndexes = collectFarmClientDocumentModules(hasModuleRefs ? markup : null, pageModule, listed);
   const actionIndexes = collectFarmClientActionModules(markup, listed);
   const treeIndexes = collectFarmClientServerTreeModules(markup, listed);
@@ -11739,6 +11758,58 @@ function renderFarmClientModulePreloads(markup, pageModule, navigation, hydrates
   for (let i = 0; i < actionIndexes.length; i++) extra += renderFarmClientModulePreload(actionIndexes[i]);
   for (let i = 0; i < treeIndexes.length; i++) extra += renderFarmClientModulePreload(treeIndexes[i]);
   return base.tags + extra;
+}
+
+// A streamed document's head goes out before its body, so its preloads leave out the islands,
+// server trees and action references the body renders. This writes their chunks' links into the
+// body once per document: \`listed\` holds what the document already lists. A link inside markup
+// the client hydrates (an island's children, a slot's tree, a page that hydrates) is a node the
+// renderer never rendered, and React only passes over extra links among a root's own children. So
+// the links wait for the stream to come back to that level: the next streamed segment
+// (\`<div hidden id="S:\`) or instruction script, which React writes after the shell, or the end.
+// Text that ends inside a tag or a script waits for the rest, so a link never lands inside one;
+// \`done\` writes what is left.
+const FARM_STREAMED_REFERENCE_PATTERN = /<f-island\\b[^>]*>|<script\\b[^>]*>[\\s\\S]*?<\\/script>|<input\\b[^>]*>|<div hidden id="S:/gi;
+const FARM_STREAMED_TOP_LEVEL_PATTERN = /^(?:<div hidden id="S:|<script>(?:\\$R|requestAnimationFrame\\())/;
+function createFarmStreamedModulePreloads(listed) {
+  let held = "";
+  let pending = "";
+  return function(text, done) {
+    text = held + text;
+    held = "";
+    if (!done) {
+      let end = text.length;
+      const tag = text.lastIndexOf("<");
+      if (tag > text.lastIndexOf(">")) end = tag;
+      const script = text.lastIndexOf("<script", end - 1);
+      if (script !== -1 && text.indexOf("</script>", script) === -1) end = script;
+      held = text.slice(end);
+      text = text.slice(0, end);
+    }
+    let out = "";
+    let from = 0;
+    for (const match of text.matchAll(FARM_STREAMED_REFERENCE_PATTERN)) {
+      const element = match[0];
+      if (pending && FARM_STREAMED_TOP_LEVEL_PATTERN.test(element)) {
+        out += text.slice(from, match.index) + pending;
+        pending = "";
+        from = match.index;
+        continue;
+      }
+      const indexes = collectFarmClientDocumentModules(element, null, listed).concat(
+        collectFarmClientActionModules(element, listed),
+        collectFarmClientServerTreeModules(element, listed),
+      );
+      for (let i = 0; i < indexes.length; i++) pending += renderFarmClientModulePreload(indexes[i]);
+    }
+    out += text.slice(from);
+    if (done && pending) {
+      const body = out.lastIndexOf("</body>");
+      out = body === -1 ? out + pending : out.slice(0, body) + pending + out.slice(body);
+      pending = "";
+    }
+    return out;
+  };
 }
 
 function renderFarmPreloadAttribute(name, indexes) {
@@ -14673,14 +14744,15 @@ ${
         };
         // A layout's own <html> document with Farm's head assets merged in and the #root the client
         // hydrates opening its body: the whole document, or a streamed one's opening.
-        const composeFarmFullDocument = function(markup) {
+        // \`listed\` collects what the head preloads, for a streamed body's preloads.
+        const composeFarmFullDocument = function(markup, listed) {
           let headTarget = ensureFarmDocumentHead(markup);
           const closeHeadIdx = headTarget.indexOf("</head>");
           if (closeHeadIdx !== -1) {
             let headPart = addFarmFallbackIcon(headTarget.slice(0, closeHeadIdx + 7), hasFavicon);
             const tailPart = ensureFarmDocumentRoot(headTarget.slice(closeHeadIdx + 7));
             const headInject = renderFarmClientStylesheet(markup, farmRouteClientModules) +
-              (farmBootsClient ? "" : renderFarmClientModulePreloads(markup, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot, farmDeferRenderer));
+              (farmBootsClient ? "" : renderFarmClientModulePreloads(markup, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot, farmDeferRenderer, listed));
             const headCloseAssets = renderFarmRendererHydrationScript() + "\\n" + renderFarmPreHydrationHoldScript();
             headPart = headPart
               .replace(/<head([^>]*)>([\\s\\S]*?)<\\/head>/i, (match, attrs, headContent) => {
@@ -14710,7 +14782,7 @@ ${
             hasFavicon,
           );
           composed = composed
-            .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet(composed, farmRouteClientModules) + (farmBootsClient ? "" : renderFarmClientModulePreloads(composed, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot, farmDeferRenderer)); })
+            .replace(/<head([^>]*)>/i, function(match, attrs) { return '<head' + attrs + '>\\n  ' + renderFarmClientStylesheet(composed, farmRouteClientModules) + (farmBootsClient ? "" : renderFarmClientModulePreloads(composed, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot, farmDeferRenderer, listed)); })
             .replace(/<\\/head>/i, () => renderFarmRendererHydrationScript() + '\\n' + renderFarmPreHydrationHoldScript() + '</head>')
             .replace(/<head([^>]*)>([\\s\\S]*?)<\\/head>/i, (match, attrs, headContent) => {
               const hasAuthoritativeTitle = renderedMetadata.hasExplicitTitle || rendererHasTitle;
@@ -14775,6 +14847,17 @@ ${
             return script ? '  ' + script + '\\n' : '';
           };
           const farmEarlyClientScripts = ${farmIslandsMode ? "farmClientScripts(true)" : '""'};
+          // The head goes out before the body: the body's islands, server trees and action
+          // references get their preloads as they stream, leaving out what the head lists.
+          const farmHeadPreloads = new Set();
+          const farmBodyPreloads = ${
+            farmIslandsMode
+              ? `farmClientModulePreloads && !farmNavigationRequest &&
+            !(farmSecurityConfig.csp && farmSecurityConfig.csp.nonce)
+            ? createFarmStreamedModulePreloads(farmHeadPreloads)
+            : undefined`
+              : "undefined"
+          };
           const streamPrefix = '<!DOCTYPE html>\\n<html lang="en">\\n<head>\\n' +
             farmThemeDocument.head + '\\n' +
             '  <meta charset="utf-8">\\n' +
@@ -14783,7 +14866,7 @@ ${
             (suppressDefaultTitle ? '' : '  <title>' + title + '</title>') + metaTags +
             (rendererHead ? '\\n  ' + rendererHead : '') + '\\n' +
             '  ' + renderFarmClientStylesheet(null, farmRouteClientModules) + '\\n' +
-            '  <link rel="modulepreload" href="/__farm_client_js_src__">' + renderFarmClientModulePreloads(null, farmRouteClientModules, false, farmHydratesRoot) + '\\n' +
+            '  <link rel="modulepreload" href="/__farm_client_js_src__">' + renderFarmClientModulePreloads(null, farmRouteClientModules, false, farmHydratesRoot, false, farmHeadPreloads) + '\\n' +
             renderFarmRendererHydrationScript() + '\\n' +
             renderFarmPreHydrationHoldScript() +
             '</head>\\n<body>\\n' + farmEarlyClientScripts + '  <div id="root">';
@@ -14854,7 +14937,8 @@ ${
                     hasThemeRuntime
                       ? `applyFarmThemeDocument(
                     composeFarmFullDocument(
-                      restoreFarmHoistedHead(opening.slice(Math.max(start, 0)), peeled.hoisted)
+                      restoreFarmHoistedHead(opening.slice(Math.max(start, 0)), peeled.hoisted),
+                      farmHeadPreloads
                     // The client entry arrives last: fetch it while the body streams.
                     ).replace(/<\\/head>/i, function() {
                       return '  <link rel="modulepreload" href="/__farm_client_js_src__">\\n</head>';
@@ -14866,7 +14950,8 @@ ${
                     getFarmTheme(request)
                   )`
                       : `composeFarmFullDocument(
-                    restoreFarmHoistedHead(opening.slice(Math.max(start, 0)), peeled.hoisted)
+                    restoreFarmHoistedHead(opening.slice(Math.max(start, 0)), peeled.hoisted),
+                    farmHeadPreloads
                   // The client entry arrives last: fetch it while the body streams.
                   ).replace(/<\\/head>/i, function() {
                     return '  <link rel="modulepreload" href="/__farm_client_js_src__">\\n</head>';
@@ -14881,7 +14966,8 @@ ${
                     farmDeferredDataScript() +
                     (farmEarlyClientScripts ? '' : farmClientScripts());
                 },
-                onStreamComplete
+                onStreamComplete,
+                farmBodyPreloads
               )
             : createFarmDocumentStream(
                 renderedPage.stream,
@@ -14889,7 +14975,8 @@ ${
                 async function() {
                   return (await lateNavigationRecovery()) + streamSuffix();
                 },
-                onStreamComplete
+                onStreamComplete,
+                farmBodyPreloads
               );
           return applyProductionMiddlewareHeaders(farmOwnedResponse(streamedDocument, {
             status: pageStatus,

@@ -556,7 +556,12 @@ describe("the server's client module preloads", () => {
       "escapeFarmHtmlAttribute",
       "FARM_DEFERRED_ISLAND_STRATEGY",
       `${source.slice(start, end + 2).replace(/\\([\\`$])/g, "$1")}
-return { canDeferFarmRenderer, renderFarmClientModulePreloads, renderFarmClientBootPreloads };`,
+return {
+  canDeferFarmRenderer,
+  renderFarmClientModulePreloads,
+  renderFarmClientBootPreloads,
+  createFarmStreamedModulePreloads,
+};`,
     )(manifest, security, escapeAttribute, /\sstrategy="(?:interaction|visible|idle)"/) as {
       canDeferFarmRenderer(
         markup: string | null,
@@ -570,7 +575,11 @@ return { canDeferFarmRenderer, renderFarmClientModulePreloads, renderFarmClientB
         navigation: boolean,
         hydratesRoot: boolean,
         deferRenderer?: boolean,
+        listed?: Set<number>,
       ): string;
+      createFarmStreamedModulePreloads(
+        listed: Set<number>,
+      ): (text: string, done: boolean) => string;
       renderFarmClientBootPreloads(
         markup: string | null,
         pageModule: string | undefined,
@@ -664,6 +673,72 @@ return { canDeferFarmRenderer, renderFarmClientModulePreloads, renderFarmClientB
       "counter.js",
       "react.js",
     ]);
+  });
+
+  it("preloads what a streamed body renders where the stream is back at the root, leaving out what the head lists", () => {
+    const preloads = create({
+      files: ["entry.js", "react.js", "page.js", "card.js", "chart.js", "tree.js", "actions.js"],
+      entry: [0],
+      router: [],
+      renderer: [1],
+      actions: [6],
+      serverTrees: [5],
+      modules: { "/page.tsx": [2], "/card.tsx": [3], "/chart.tsx": [4, 3] },
+    });
+    // The head goes out first, with the page's module.
+    const listed = new Set<number>();
+    expect(
+      hrefs(
+        preloads.renderFarmClientModulePreloads(null, "/page.tsx", false, false, false, listed),
+      ),
+    ).toEqual(["entry.js", "react.js", "page.js"]);
+    // React's stream: the shell, then each segment and the script that moves it into place.
+    const body = [
+      '<main><f-island src="/page.tsx"></f-island><f-is',
+      'land src="/card.tsx"><button>1</button></f-island><!--$?--><template id="B:0"></template>',
+      "<p>Waiting</p><!--/$--></main><script>requestAnimationFrame(function(){})</script>",
+      '<div hidden id="S:0"><f-island src="/card.tsx"><f-slot><f-island src="/chart.tsx" ',
+      'strategy="visible"></f-island><script type="f/tree">{"t":{"r":"/ch',
+      'art.tsx"}}</script></f-slot></f-island><form><input type="hidden" name="$F_REF_1"></form>',
+      '</div><script>$RC("B:0","S:0")</script></body></html>',
+    ];
+    const write = preloads.createFarmStreamedModulePreloads(listed);
+    const written = body.map((text, index) => write(text, index === body.length - 1));
+    const html = written.join("");
+
+    // The body is unchanged apart from the links, each written once.
+    expect(html.replace(/\n {2}<link [^>]*>/g, "")).toBe(body.join(""));
+    expect(hrefs(html)).toEqual(["card.js", "chart.js", "tree.js", "actions.js"]);
+    // No link lands inside markup the client may hydrate: the shell's go out where it ends, and a
+    // segment's after it, before the script that moves it.
+    const linkAt = (file: string) => html.indexOf(`href="/${file}"`);
+    const shellEnd = html.indexOf("<script>requestAnimationFrame");
+    expect(linkAt("card.js")).toBeGreaterThan(html.indexOf("</main>"));
+    expect(linkAt("card.js")).toBeLessThan(shellEnd);
+    for (const file of ["chart.js", "tree.js", "actions.js"]) {
+      expect(linkAt(file)).toBeGreaterThan(html.indexOf("</form></div>"));
+      expect(linkAt(file)).toBeLessThan(html.indexOf("<script>$RC"));
+    }
+    // Text that ends inside a tag or a script waits for the rest.
+    expect(written[0]).toBe('<main><f-island src="/page.tsx"></f-island>');
+    expect(written[4]).not.toContain("<script");
+  });
+
+  it("writes the links a stream still holds before the body closes", () => {
+    const preloads = create({
+      files: ["entry.js", "react.js", "card.js"],
+      entry: [0],
+      router: [],
+      renderer: [1],
+      modules: { "/card.tsx": [2] },
+    });
+    const write = preloads.createFarmStreamedModulePreloads(new Set([0, 1]));
+    const html =
+      write('<main><f-island src="/card.tsx"></f-island></main>', false) +
+      write("</body></html>", true);
+    expect(html).toBe(
+      '<main><f-island src="/card.tsx"></f-island></main>\n  <link rel="modulepreload" href="/card.js" fetchpriority="low"></body></html>',
+    );
   });
 
   it("walks a repeated card's imports once per document, even across islands and server trees", () => {
