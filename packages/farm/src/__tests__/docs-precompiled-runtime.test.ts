@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFarmDocsAPIHandler, createFarmDocsHandler } from "../docs";
 import { compileFarmDocsManifest, FARM_DOCS_COMPILED_ORIGIN } from "../docs/compiler";
+import { serializeFarmDocsManifest } from "../nitro/docs-manifest";
 import { createFarmDocsPrecompiledRuntime } from "../docs/precompiled-runtime";
 import type { FarmDocsResolvedConfig } from "../docs/types";
 import { applyFarmCspNonceToResponse, resolveFarmSecurityConfig } from "../security";
@@ -58,7 +59,13 @@ describe("precompiled docs runtime", () => {
       fontStylesheetHref: "/farm-fonts.css",
       globalStylesheetHref: "/assets/globals.css",
     });
-    const compiled = createFarmDocsPrecompiledRuntime(manifest);
+    const source = serializeFarmDocsManifest(manifest);
+    const restored = await import(
+      /* @vite-ignore */ `data:text/javascript,${encodeURIComponent("export default " + source)}`
+    );
+    expect(restored.default).toEqual(JSON.parse(JSON.stringify(manifest)));
+    expect(source.length).toBeLessThan(JSON.stringify(manifest).length);
+    const compiled = createFarmDocsPrecompiledRuntime(restored.default);
     const filesystem = createFarmDocsHandler(docs, {
       root,
       srcDir: "src",
