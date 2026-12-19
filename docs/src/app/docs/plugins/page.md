@@ -32,26 +32,30 @@ Like Vite, `plugins` skips `false`, `null`, and `undefined` entries, so `conditi
 
 ## Official plugins
 
-| Plugin                                 | Purpose                                                                                           |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| [API MCP](/docs/plugins/mcp)           | Expose opted-in typed API routes as authenticated Streamable HTTP tools.                          |
-| [Analyzer](/docs/plugins/analyzer)     | Explain page, client, and server build size and enforce readable CI limits.                       |
-| [Bot Protection](/docs/plugins/bot)    | Stop bots at your forms with a captcha or your own checker, verified on the server.               |
-| [Content](/docs/plugins/content)       | Validate local Markdown, MDX, JSON, and YAML as typed server collections.                         |
-| [DevTools](/docs/plugins/devtools)     | Inspect routes, runtime configuration, diagnostics, and browser module output during development. |
-| [Federation](/docs/plugins/federation) | Publish and load independently deployed browser modules while server capabilities stay local.     |
-| [Health](/docs/plugins/health)         | Expose dependency-aware liveness, readiness, and startup probes to hosting platforms.             |
-| [Hints](/docs/plugins/hints)           | Find accessibility, performance, HTML, and third-party problems in the live development page.     |
-| [MSW](/docs/plugins/msw)               | Share request handlers across development SSR and the browser without shipping production mocks.  |
-| [Partytown](/docs/plugins/partytown)   | Move explicitly opted-in third-party scripts from the main thread into a web worker.              |
-| [PWA](/docs/plugins/pwa)               | Generate a route-aware service worker for offline navigation, caching, and safe updates.          |
-| [Progress](/docs/plugins/progress)     | Show a top progress bar while a client navigation is in flight.                                   |
-| [Search](/docs/plugins/search)         | Generate a chunked browser search index from emitted static pages.                                |
-| [Scripts](/docs/plugins/scripts)       | Load external browser SDKs with typed handles, timing, consent, dependencies, and retries.        |
-| [Sentry](/docs/plugins/sentry)         | Report server errors with Farm.js event and route context, trace requests, and flush on shutdown. |
-| [StyleX](/docs/plugins/stylex)         | Compile StyleX with pre-paint development styles, CSS HMR, and extracted production CSS.          |
-| [WebAssembly](/docs/plugins/wasm)      | Import prebuilt Wasm modules in browser code and module workers.                                  |
-| [WebMCP](/docs/plugins/webmcp)         | Expose explicit, typed browser tools to agents through the experimental WebMCP API.               |
+| Plugin                                                 | Purpose                                                                                           |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| [API MCP](/docs/plugins/mcp)                           | Expose opted-in typed API routes as authenticated Streamable HTTP tools.                          |
+| [Analyzer](/docs/plugins/analyzer)                     | Explain page, client, and server build size and enforce readable CI limits.                       |
+| [Bot Protection](/docs/plugins/bot)                    | Stop bots at your forms with a captcha or your own checker, verified on the server.               |
+| [Content](/docs/plugins/content)                       | Validate local Markdown, MDX, JSON, and YAML as typed server collections.                         |
+| [DevTools](/docs/plugins/devtools)                     | Inspect routes, runtime configuration, diagnostics, and browser module output during development. |
+| [Federation](/docs/plugins/federation)                 | Publish and load independently deployed browser modules while server capabilities stay local.     |
+| [Health](/docs/plugins/health)                         | Expose dependency-aware liveness, readiness, and startup probes to hosting platforms.             |
+| [Hints](/docs/plugins/hints)                           | Find accessibility, performance, HTML, and third-party problems in the live development page.     |
+| [MSW](/docs/plugins/msw)                               | Share request handlers across development SSR and the browser without shipping production mocks.  |
+| [Partytown](/docs/plugins/partytown)                   | Move explicitly opted-in third-party scripts from the main thread into a web worker.              |
+| [Prefetch](/docs/plugins/prefetch)                     | Prefetch plain links in HTML, Markdown, and CMS content using the same rules as `Link`.           |
+| [PWA](/docs/plugins/pwa)                               | Generate a route-aware service worker for offline navigation, caching, and safe updates.          |
+| [Progress](/docs/plugins/progress)                     | Show a top progress bar while a client navigation is in flight.                                   |
+| [Search](/docs/plugins/search)                         | Generate a chunked browser search index from emitted static pages.                                |
+| [Scripts](/docs/plugins/scripts)                       | Load external browser SDKs with typed handles, timing, consent, dependencies, and retries.        |
+| [Scroll Restoration](/docs/plugins/scroll-restoration) | Restore the scroll position after the page renders on Back and Forward.                           |
+| [Sentry](/docs/plugins/sentry)                         | Report server errors with Farm.js event and route context, trace requests, and flush on shutdown. |
+| [StyleX](/docs/plugins/stylex)                         | Compile StyleX with pre-paint development styles, CSS HMR, and extracted production CSS.          |
+| [Sync](/docs/plugins/sync)                             | Sync browser collections with your database, apply edits immediately, and queue offline writes.   |
+| [View Transitions](/docs/plugins/view-transitions)     | Animate client navigation with the browser’s View Transitions API.                                |
+| [WebAssembly](/docs/plugins/wasm)                      | Import prebuilt Wasm modules in browser code and module workers.                                  |
+| [WebMCP](/docs/plugins/webmcp)                         | Expose explicit, typed browser tools to agents through the experimental WebMCP API.               |
 
 Each published plugin has its own setup page in this section. Use [Create a Plugin](/docs/plugins/create-plugin) when the behavior is specific to your application or package.
 
