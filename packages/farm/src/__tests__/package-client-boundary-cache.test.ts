@@ -1133,12 +1133,16 @@ describe("incremental dev replans", () => {
       );
       const routeManager = new RouteManager(config);
       await routeManager.discoverRoutes();
-      // Parsing a module's client metadata starts by trimming its source.
-      const trimStart = String.prototype.trimStart;
+      // Parsing a module's client metadata checks its source for a `hydrate` export.
+      const includes = String.prototype.includes;
       let parses = 0;
-      vi.spyOn(String.prototype, "trimStart").mockImplementation(function (this: string) {
-        if (String(this) === entry) parses++;
-        return trimStart.call(this);
+      vi.spyOn(String.prototype, "includes").mockImplementation(function (
+        this: string,
+        search: string,
+        position?: number,
+      ) {
+        if (search === "hydrate" && String(this) === entry) parses++;
+        return includes.call(this, search, position);
       });
       routeManager.generateClientManifest(root);
       vi.restoreAllMocks();

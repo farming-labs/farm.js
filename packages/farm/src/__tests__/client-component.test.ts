@@ -15,6 +15,7 @@ import {
   getClientModuleMetadata,
   getFarmClientHydrationPlanOptions,
   getIslandStrategyExport,
+  hasAsyncDefaultExport,
   hasHydrateExport,
   hasUseClientDirective,
   resolveFarmIsolatedClientHydrationMode,
@@ -2385,5 +2386,54 @@ export function Chart() {}
     expect(routerSource).toContain(
       'if (document.documentElement.dataset.farmDocsRuntime === "true") return;',
     );
+  });
+
+  it("fast-paths hasUseClientDirective without trimStart or full-file scanning on ordinary modules", () => {
+    const ordinary = `import React from "react";\nexport default function Page() { return "use client"; }\n`;
+    const trimSpy = vi.spyOn(String.prototype, "trimStart");
+    const includesSpy = vi.spyOn(String.prototype, "includes");
+    try {
+      expect(hasUseClientDirective(ordinary)).toBe(false);
+      expect(hasUseClientDirective(`\uFEFF  "use client";\nexport default function A() {}`)).toBe(
+        true,
+      );
+      expect(hasUseClientDirective(`// leading comment\n'use client'\nexport const x = 1;`)).toBe(
+        true,
+      );
+      expect(
+        hasUseClientDirective(
+          `/* multi\nline */\n"use strict";\n"use client";\nexport const x = 1;`,
+        ),
+      ).toBe(true);
+      expect(hasUseClientDirective("/* unterminated comment")).toBe(false);
+      expect(trimSpy).not.toHaveBeenCalled();
+      expect(includesSpy).not.toHaveBeenCalled();
+    } finally {
+      trimSpy.mockRestore();
+      includesSpy.mockRestore();
+    }
+  });
+
+  it("preserves island strategy and async default detection across comments, escapes, and regexes", () => {
+    const plain = `import { x } from "./x";\nexport default function Plain() { return "hello"; }\n`;
+    expect(getIslandStrategyExport(plain)).toBeNull();
+    expect(hasAsyncDefaultExport(plain)).toBe(false);
+
+    const escaped = [
+      "/* line 1",
+      " * line 2 */",
+      "const pattern = /[a/b]+/gi;",
+      'const quote = "escaped \\" quote \\\\";',
+      "// single-line comment",
+      'export const island = "visible" as const;',
+      "const Page = async () => null;",
+      "export default Page;",
+    ].join("\n");
+    expect(getIslandStrategyExport(escaped)).toBe("visible");
+    expect(hasAsyncDefaultExport(escaped)).toBe(true);
+
+    expect(() =>
+      getIslandStrategyExport(`/* header */\nexport const island = getStrategy();\n`),
+    ).toThrow(/Farm island configuration must be a static/);
   });
 });
