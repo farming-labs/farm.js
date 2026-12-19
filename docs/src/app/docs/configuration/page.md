@@ -490,7 +490,11 @@ that a route's page, layouts and route slots reach through server imports. A mod
 counts each lazy import and entry that reaches it, so a lazily imported module never loads the rest
 of a merged chunk. The build follows the bindings each module imports, as tree shaking does, so an
 island that imports one icon from a package's barrel file does not reach the others. Shared code
-that would form the same chunk either way keeps the bundler's chunk and the 32 KB copy. A route
+that would form the same chunk either way keeps the bundler's chunk and the 32 KB copy, except that
+a shared chunk stays a file once its extra copies would add 32 KB in all (its size times the copies
+beyond the first): a page that loads several islands would otherwise load the same code in each of
+their chunks. On a 765-page docs site, that bound made 755 pages load less JavaScript than they did
+without route chunks, where 524 had loaded more. A route
 loads the code of every island its server components can render, including one that a particular
 response leaves out, such as an island inside a conditional branch. See
 [RFC 0020](https://github.com/farming-labs/farm.js/blob/main/rfcs/0020-route-chunk-groups.md).

@@ -82,13 +82,26 @@ The copy stays for the modules the group leaves. On the client-chunking benchmar
 (337 routes), dropping it when merging applies gave a route 67 script files at the median against
 16 with it, and 15.0 KB more gzip at the median.
 
+With route chunks, a copied chunk also has a bound on its repeats: it stays a file once its copies
+beyond the first would add 32 KB (Rolldown's `maxDuplicatedSize`, the chunk's size times its extra
+copies). Each island's chunk and route chunk that reads a shared chunk gets a copy, and a page that
+loads several of them loads each copy. On a 765-page islands docs app, 524 pages loaded more
+JavaScript with route chunks than without them before the bound, and 755 load less with it (median
+13.0 KB brotli); the first-load JavaScript of all its docs pages together went from 1,362 KB gzip to
+1,080 KB (1,119 KB at a 64 KB bound). On the client-chunking benchmark, a route preloads 26 files at
+the median instead of 16, for 185.0 KB gzip instead of 182.0 KB, and the client output goes from
+4.2 MB to 2.0 MB. Builds without route chunks keep the copy unbounded: there, the bound made the
+benchmark's pages preload 33 files instead of 6 and load 17% more JavaScript.
+
 ## Results
 
 On the client-chunking benchmark in islands mode (`benchmarks/client-chunking`, Apple M1, Chrome
 159 over HTTP/1.1), against copying alone: 336 of 337 routes download less JavaScript (median
 -109.6 KB gzip, 293.1 KB to 182.0 KB), each route preloads 3 more files at the median (13 to 16),
-and hydration is 16% to 24% faster (mobile, heaviest route: 2,096 ms to 1,589 ms). The fixture
-assigns components to pages at random, so it merges less than an app whose islands render together.
+and hydration is 16% to 24% faster (mobile, heaviest route: 2,096 ms to 1,589 ms). These numbers
+predate the bound on copies described above, which moves the median route to 26 files and 185.0 KB.
+The fixture assigns components to pages at random, so it merges less than an app whose islands
+render together.
 
 ## Limits
 

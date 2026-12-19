@@ -18,6 +18,24 @@ import { createFarmIslandsReactOutput } from "./islands-react-chunk";
 export const FARM_CLIENT_INLINE_CHUNK_BYTES = 32 * 1024;
 
 /**
+ * With route chunks, a shared chunk stays a file once its copies beyond the first would add this
+ * many bytes of transformed source (Rolldown's \`maxDuplicatedSize\`): its size times the number of
+ * extra copies.
+ *
+ * In islands mode, a chunk the islands share is copied into each island's chunk and route chunk
+ * that reads it. A page that loads several of those loads each copy, and a reader browsing pages
+ * downloads it again on each. On a 765-page islands docs app, 524 pages loaded more JavaScript with
+ * route chunks than without them until this bound; with it, 755 load less (median 13 KB brotli),
+ * and the first-load JavaScript of all its docs pages together went from 1,362 KB gzip to 1,080 KB.
+ * At 64 KB, those docs pages together were 1,119 KB. On the client-chunking benchmark, a route
+ * loads 26 files instead of 16 and 1.6% more JavaScript, and the client output halves.
+ *
+ * Without route chunks, the bound costs more than it saves: the benchmark's pages loaded 33 files
+ * instead of 6 and 17% more JavaScript.
+ */
+export const FARM_CLIENT_INLINE_CHUNK_DUPLICATED_BYTES = 32 * 1024;
+
+/**
  * Chunks holding styles stay files: Vite's CSS plugin emits a style module's CSS from every chunk
  * that lists it, and a copied chunk is listed by each chunk that reads it.
  */
@@ -108,6 +126,9 @@ export function createFarmClientChunksPlugin(options: FarmClientChunksOptions) {
             ? {
                 experimentalInlineCommonChunks: {
                   maxSize: FARM_CLIENT_INLINE_CHUNK_BYTES,
+                  ...(routeGroup
+                    ? { maxDuplicatedSize: FARM_CLIENT_INLINE_CHUNK_DUPLICATED_BYTES }
+                    : {}),
                   // A module the client also imports dynamically (under strict execution order it
                   // has no facade chunk) keeps one chunk: a copy in a reader's chunk made that
                   // reader the chunk a document preloads for it, with all of the reader's imports.
