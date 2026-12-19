@@ -1241,7 +1241,7 @@ declare module "@farm.js/core/client" {
   }
 
   export type FarmIntegrationAPI = {
-    [key: string]: FarmIntegrationAPI | FarmIntegrationAPIOperation<any, any, any>;
+    [key: string]: FarmIntegrationAPI | FarmIntegrationAPIOperation<any, any, any, any, any>;
   };
 
   export type FarmIntegrationRouteOperationCarrier<

@@ -896,7 +896,21 @@ export function createPrerenderRuntimeResolverPlugin(
  * loader, which reports it when storage starts.
  */
 function createFarmStorageModuleRegistration(config: ResolvedFarmConfig): string {
-  const modules = _collectFarmStorageModules(config.storage);
+  const moduleSet = new Set(_collectFarmStorageModules(config.storage));
+  for (const integration of Object.values(config.integrations || {})) {
+    const instance =
+      integration && typeof integration === "object"
+        ? (integration as { instance?: unknown }).instance
+        : undefined;
+    if (instance && typeof instance === "object" && "storage" in instance) {
+      for (const specifier of _collectFarmStorageModules(
+        (instance as { storage?: unknown }).storage as ResolvedFarmConfig["storage"],
+      )) {
+        moduleSet.add(specifier);
+      }
+    }
+  }
+  const modules = [...moduleSet];
   if (modules.length === 0) return "";
   const root = config.root || process.cwd();
   const projectRequire = createRequire(path.join(root, "package.json"));

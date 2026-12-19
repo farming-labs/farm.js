@@ -93,16 +93,17 @@ Choose an app to see how a Farm.js feature works, from its configuration to a ro
 
 ### Billing, email, and jobs
 
-| Example                                                                                                        | Shows                                                                                   |
-| -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| [examples/stripe-integration](https://github.com/farming-labs/farm.js/tree/main/examples/stripe-integration)   | Stripe checkout, portal, session, webhooks.                                             |
-| [examples/stripe-integrations](https://github.com/farming-labs/farm.js/tree/main/examples/stripe-integrations) | Stripe billing with Prisma, Drizzle, or SQLite, including an organization billing app.  |
-| [examples/polar-integration](https://github.com/farming-labs/farm.js/tree/main/examples/polar-integration)     | Polar checkout, customer portals, and usage meters for Better Auth organizations.       |
-| [examples/autumn-integration](https://github.com/farming-labs/farm.js/tree/main/examples/autumn-integration)   | Autumn plans, metered usage, and signed billing webhooks for Better Auth organizations. |
-| [examples/email-integrations](https://github.com/farming-labs/farm.js/tree/main/examples/email-integrations)   | Preview, send, and schedule typed React Email templates with Resend.                    |
-| [examples/jobs-integration](https://github.com/farming-labs/farm.js/tree/main/examples/jobs-integration)       | Run the same jobs locally, on Trigger.dev, or on Inngest by setting `JOBS_RUNTIME`.     |
-| [examples/jobs-trigger](https://github.com/farming-labs/farm.js/tree/main/examples/jobs-trigger)               | Trigger.dev jobs runtime.                                                               |
-| [examples/jobs-inngest](https://github.com/farming-labs/farm.js/tree/main/examples/jobs-inngest)               | Inngest jobs runtime.                                                                   |
+| Example                                                                                                          | Shows                                                                                                    |
+| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| [examples/stripe-integration](https://github.com/farming-labs/farm.js/tree/main/examples/stripe-integration)     | Stripe checkout, portal, session, webhooks.                                                              |
+| [examples/stripe-integrations](https://github.com/farming-labs/farm.js/tree/main/examples/stripe-integrations)   | Stripe billing with Prisma, Drizzle, or SQLite, including an organization billing app.                   |
+| [examples/polar-integration](https://github.com/farming-labs/farm.js/tree/main/examples/polar-integration)       | Polar checkout, customer portals, and usage meters for Better Auth organizations.                        |
+| [examples/autumn-integration](https://github.com/farming-labs/farm.js/tree/main/examples/autumn-integration)     | Autumn plans, metered usage, and signed billing webhooks for Better Auth organizations.                  |
+| [examples/email-integrations](https://github.com/farming-labs/farm.js/tree/main/examples/email-integrations)     | Preview, send, and schedule typed React Email templates with Resend.                                     |
+| [examples/jobs-integration](https://github.com/farming-labs/farm.js/tree/main/examples/jobs-integration)         | Run the same jobs locally, on Trigger.dev, or on Inngest by setting `JOBS_RUNTIME`.                      |
+| [examples/jobs-trigger](https://github.com/farming-labs/farm.js/tree/main/examples/jobs-trigger)                 | Trigger.dev jobs runtime.                                                                                |
+| [examples/jobs-inngest](https://github.com/farming-labs/farm.js/tree/main/examples/jobs-inngest)                 | Inngest jobs runtime.                                                                                    |
+| [examples/webhooks-integration](https://github.com/farming-labs/farm.js/tree/main/examples/webhooks-integration) | Send Standard Webhooks-signed events with retries, endpoint management, and deduplicated GitHub receive. |
 
 ## Run one example
 
