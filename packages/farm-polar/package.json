@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/polar",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "description": "Polar billing integration for Farm.js",
   "license": "MIT",
   "repository": {
