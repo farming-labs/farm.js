@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/sentry",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "description": "Sentry error reporting and tracing for Farm.js",
   "keywords": [
     "error-tracking",
