@@ -649,4 +649,73 @@ describe("the islands web entry's root code (RFC 0013)", () => {
       expect(code).toContain("Component: Layout0,");
     }
   });
+
+  it("omits client route-slot hydration and interception runtime when no client route slots exist", () => {
+    const page = {
+      pattern: "/",
+      modulePath: "/app/src/app/page.tsx",
+      relativePath: "page.tsx",
+      pageShouldHydrate: true,
+      islandStrategy: "load" as const,
+      hasIsolatedClientBoundaries: false,
+      isolatedBoundaries: [],
+    };
+    const slot = {
+      name: "modal",
+      ownerPattern: "/feed",
+      pattern: "/login",
+      containerId: "__farm_slot_modal_feed__",
+      interception: true,
+      fallback: false,
+      modulePath: "/app/src/app/feed/@modal/(..)login/page.tsx",
+    };
+    const generateEntry = (slots: (typeof slot)[], islandValues: boolean) =>
+      generateClientHydrationEntry(
+        [page],
+        [],
+        slots,
+        "/app",
+        "src",
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        false,
+        [],
+        "/",
+        undefined,
+        undefined,
+        islandValues,
+      );
+
+    for (const islandValues of [false, true]) {
+      const withoutSlots = generateEntry([], islandValues);
+      expect(withoutSlots).not.toContain("function renderClientRouteSlot(");
+      expect(withoutSlots).not.toContain("function replayPreHydrationClicks(");
+      expect(withoutSlots).not.toContain("function hydrateInitialRouteSlots(");
+      expect(withoutSlots).not.toContain("replayFarmQueuedInteraction");
+      expect(withoutSlots).not.toContain("matchFarmRoute");
+      expect(withoutSlots).not.toContain("routeSlotRoots");
+      if (islandValues) {
+        const split = splitFarmClientEntry(withoutSlots);
+        expect(split.entry).not.toContain("activeRouteInterception");
+        expect(split.entry).not.toContain("matchInterceptedRouteSlot");
+        expect(split.router).toContain("const activeRouteInterception = null;");
+        expect(split.router).toContain("const matchInterceptedRouteSlot = () => null;");
+      }
+
+      const withSlots = generateEntry([slot], islandValues);
+      expect(withSlots).toContain("function renderClientRouteSlot(");
+      expect(withSlots).toContain("function replayPreHydrationClicks(");
+      expect(withSlots).toContain("function hydrateInitialRouteSlots(");
+      expect(withSlots).toContain("replayFarmQueuedInteraction");
+      expect(withSlots).toContain("function matchInterceptedRouteSlot(");
+      expect(withSlots).toContain("function renderRouteInterception(");
+      expect(withSlots).toContain("function clearRouteInterception(");
+    }
+  });
 });
