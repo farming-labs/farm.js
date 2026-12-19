@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { generateClientHydrationEntry, splitFarmClientEntry } from "../nitro/universal-build";
+import * as matcher from "../routing/matcher";
 
 const generate = (islandValues: boolean, serverStylesheets: string[] = []) =>
   generateClientHydrationEntry(
@@ -397,6 +398,7 @@ describe("the islands web entry's root code (RFC 0013)", () => {
     fallback: false,
   };
   const generateWith = (options: {
+    islandValues?: boolean;
     pages?: (typeof clientPage | typeof islandPage | typeof treePage)[];
     layouts?: (typeof hydratingLayout | typeof islandLayout)[];
     slots?: (typeof slot)[];
@@ -435,7 +437,7 @@ describe("the islands web entry's root code (RFC 0013)", () => {
       "/",
       undefined,
       undefined,
-      true,
+      options.islandValues ?? true,
     );
   const exported = (code: string) =>
     (/^export \{ ([^}]*) \};$/m.exec(code)?.[1] ?? "").split(", ").filter(Boolean);
@@ -443,6 +445,36 @@ describe("the islands web entry's root code (RFC 0013)", () => {
     [...code.matchAll(new RegExp(`^import \\{ ([^}]*) \\} from "${file}";$`, "gm"))].flatMap(
       (match) => match[1]!.split(", "),
     );
+
+  it.each([
+    [true, "/admin", 0],
+    [false, "/admin", 1],
+    [true, "/admin/[id]", 1],
+    [false, "/admin/[id]", 1],
+  ] as const)("checks disjoint layouts once (islands: %s, %s)", (islandValues, pattern, parses) => {
+    const root = { ...islandLayout, hasIsolatedClientBoundaries: false, isolatedBoundaries: [] };
+    const admin = { ...root, pattern, modulePath: `/app/src/app${pattern}/layout.tsx` };
+    const shop = {
+      ...hydratingLayout,
+      pattern: "/shop",
+      modulePath: "/app/src/app/shop/layout.tsx",
+    };
+    const parse = vi.spyOn(matcher, "parseRoutePattern");
+    try {
+      const code = generateWith({
+        islandValues,
+        layouts: [root, admin, shop],
+        pages: [clientPage],
+      });
+      expect(code).not.toContain(admin.modulePath);
+      expect(code).toContain(shop.modulePath);
+      expect(code.includes(root.modulePath)).toBe(!islandValues);
+      expect(code.includes('getFarmTreeLayoutComponent("/")')).toBe(islandValues);
+      expect(parse.mock.calls.filter(([path]) => path === pattern)).toHaveLength(parses);
+    } finally {
+      parse.mockRestore();
+    }
+  });
 
   it("moves what renders a page or layout root, with the layouts it renders, out of the entry", () => {
     const { entry, router, root } = splitFarmClientEntry(generateFor());
@@ -615,6 +647,75 @@ describe("the islands web entry's root code (RFC 0013)", () => {
     for (const code of [generateFor("mobile"), generateFor(undefined, false)]) {
       expect(code).toMatch(/^import Layout0 from "\/app\/src\/app\/layout\.tsx";$/m);
       expect(code).toContain("Component: Layout0,");
+    }
+  });
+
+  it("omits client route-slot hydration and interception runtime when no client route slots exist", () => {
+    const page = {
+      pattern: "/",
+      modulePath: "/app/src/app/page.tsx",
+      relativePath: "page.tsx",
+      pageShouldHydrate: true,
+      islandStrategy: "load" as const,
+      hasIsolatedClientBoundaries: false,
+      isolatedBoundaries: [],
+    };
+    const slot = {
+      name: "modal",
+      ownerPattern: "/feed",
+      pattern: "/login",
+      containerId: "__farm_slot_modal_feed__",
+      interception: true,
+      fallback: false,
+      modulePath: "/app/src/app/feed/@modal/(..)login/page.tsx",
+    };
+    const generateEntry = (slots: (typeof slot)[], islandValues: boolean) =>
+      generateClientHydrationEntry(
+        [page],
+        [],
+        slots,
+        "/app",
+        "src",
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        false,
+        [],
+        "/",
+        undefined,
+        undefined,
+        islandValues,
+      );
+
+    for (const islandValues of [false, true]) {
+      const withoutSlots = generateEntry([], islandValues);
+      expect(withoutSlots).not.toContain("function renderClientRouteSlot(");
+      expect(withoutSlots).not.toContain("function replayPreHydrationClicks(");
+      expect(withoutSlots).not.toContain("function hydrateInitialRouteSlots(");
+      expect(withoutSlots).not.toContain("replayFarmQueuedInteraction");
+      expect(withoutSlots).not.toContain("matchFarmRoute");
+      expect(withoutSlots).not.toContain("routeSlotRoots");
+      if (islandValues) {
+        const split = splitFarmClientEntry(withoutSlots);
+        expect(split.entry).not.toContain("activeRouteInterception");
+        expect(split.entry).not.toContain("matchInterceptedRouteSlot");
+        expect(split.router).toContain("const activeRouteInterception = null;");
+        expect(split.router).toContain("const matchInterceptedRouteSlot = () => null;");
+      }
+
+      const withSlots = generateEntry([slot], islandValues);
+      expect(withSlots).toContain("function renderClientRouteSlot(");
+      expect(withSlots).toContain("function replayPreHydrationClicks(");
+      expect(withSlots).toContain("function hydrateInitialRouteSlots(");
+      expect(withSlots).toContain("replayFarmQueuedInteraction");
+      expect(withSlots).toContain("function matchInterceptedRouteSlot(");
+      expect(withSlots).toContain("function renderRouteInterception(");
+      expect(withSlots).toContain("function clearRouteInterception(");
     }
   });
 });

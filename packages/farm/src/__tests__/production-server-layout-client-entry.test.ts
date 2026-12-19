@@ -3,10 +3,16 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { build } from "../build";
 import { loadConfig, resolveConfig } from "../config";
-import { layoutsCanCoverSamePage } from "../routing/layout-selector";
+import * as routeGroups from "../routing/route-groups";
+import {
+  getFarmServerTreeLayoutPatterns,
+  layoutsCanCoverSamePage,
+} from "../routing/layout-selector";
+import * as matcher from "../routing/matcher";
+import { logger } from "../utils";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -91,6 +97,45 @@ async function readPublicJavaScript(root: string): Promise<string> {
 }
 
 describe("server-only layouts in the client entry", () => {
+  it("checks docs coverage only for layouts with suppressed async hydration", async () => {
+    const root = await createFixture();
+    const covers = vi.spyOn(routeGroups, "routeBoundaryCoversDirectory");
+    const warn = vi.spyOn(logger, "warn");
+    try {
+      const asyncLayout = `export const hydrate = true;
+export default async function Layout({ children }) { return <section>{children}</section>; }`;
+      await write(root, "src/app/docs/layout.tsx", asyncLayout);
+      await write(root, "src/app/orphan/layout.tsx", asyncLayout);
+      await write(
+        root,
+        "src/app/unused/layout.tsx",
+        "export default function Layout({ children }) { return children; }",
+      );
+      await write(root, "content/docs/page.md", "# Guide");
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          images: { provider: "none" },
+          docs: { entry: "/docs", contentDir: "content/docs", search: false },
+        },
+        "production",
+      );
+      await build(config, { root, preset: "node-server" });
+
+      const warnings = warn.mock.calls.map(([message]) => String(message));
+      expect(
+        warnings.filter((message) => message.includes("is an async server component")),
+      ).toEqual([expect.stringContaining("/docs is an async server component")]);
+      expect(covers).toHaveBeenCalledWith("/orphan", "/docs");
+      expect(covers).not.toHaveBeenCalledWith("/unused", "/docs");
+    } finally {
+      warn.mockRestore();
+      covers.mockRestore();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
+
   it("keeps a server layout and its imports out of the public client output", async () => {
     const root = await createFixture();
     try {
@@ -107,6 +152,59 @@ describe("server-only layouts in the client entry", () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 180_000);
+});
+
+describe("getFarmServerTreeLayoutPatterns", () => {
+  const server = (pattern: string) => ({ pattern, shouldHydrate: false });
+  const client = (pattern: string) => ({ pattern, shouldHydrate: true });
+
+  it("compares plain layouts at segment boundaries without parsing them", () => {
+    const parse = vi.spyOn(matcher, "parseRoutePattern");
+    try {
+      const trees = getFarmServerTreeLayoutPatterns([
+        server("/"),
+        server("/shop"),
+        server("/Shop"),
+        server("/shopping"),
+        client("/shop/v1.0"),
+        server("/shop/v1.0/~cart"),
+        server("/shop/v1.01"),
+        server("/shop/v1.0"),
+        server("/other"),
+        client("/other/item"),
+        { ...server("/explicit"), serverTreeLayout: true },
+      ]);
+      expect([...trees]).toEqual([
+        "/",
+        "/shop",
+        "/shop/v1.0/~cart",
+        "/shop/v1.0",
+        "/other",
+        "/explicit",
+      ]);
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("preserves decoding, group exclusions and lazy validation", () => {
+    expect([...getFarmServerTreeLayoutPatterns([server("/shop/A"), client("/shop/%41")])]).toEqual([
+      "/shop/A",
+    ]);
+    expect([
+      ...getFarmServerTreeLayoutPatterns([server("/(a)/[...bad]/child"), client("/(b)/x")]),
+    ]).toEqual([]);
+    expect([
+      ...getFarmServerTreeLayoutPatterns([server("/"), client("/shop"), client("/[x]/[x]")]),
+    ]).toEqual(["/"]);
+    expect(() =>
+      getFarmServerTreeLayoutPatterns([server("/[id]/[id]"), client("/[...bad]/child")]),
+    ).toThrow(/duplicate/i);
+    expect(() =>
+      getFarmServerTreeLayoutPatterns([server("/shop"), client("/[...bad]/child")]),
+    ).toThrow(/catch-all/i);
+  });
 });
 
 describe("layoutsCanCoverSamePage", () => {

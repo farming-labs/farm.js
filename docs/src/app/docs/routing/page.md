@@ -283,6 +283,9 @@ from `@farm.js/core/navigation`, you can call `router.prefetch(href)` explicitly
 `router.refresh()` to reload the current page data.
 Viewport prefetch drops queued work when a link scrolls away or unmounts, unless another
 visible link still points to that destination. A link that comes back into view can prefetch again.
+Changing a link's `href` while it waits cancels that viewport request. The new destination
+can prefetch when the link enters the viewport again. Switching to `prefetch="intent"` or
+`prefetch={false}` also cancels a pending viewport request.
 In development, leaving during the short scroll delay cancels the timer too. Requests already
 in flight finish so a navigation can reuse them.
 Intent prefetches are deduplicated while active; after an attempt settles, a later hover,

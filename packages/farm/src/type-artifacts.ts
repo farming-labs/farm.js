@@ -60,7 +60,7 @@ export interface GenerateFarmTypeArtifactsOptions {
   i18n?: boolean;
   /** Compare generated content with disk without writing files. */
   check?: boolean;
-  /** @internal Shared build snapshot to reuse cached directory listings. */
+  /** @internal Reuse the build's directory listings and raw source text. */
   sourceSnapshot?: FarmSourceSnapshotStore;
   /** @internal Only the dev server reuses page literals between unified declaration updates. */
   programmaticRoutes?: ProgrammaticRouteCache;

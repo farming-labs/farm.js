@@ -42,6 +42,7 @@ import {
   getFarmSourceStamp,
   hasActiveFarmSourceSnapshot,
   hasFarmNodeModulesDirectory,
+  hasFarmPackageManifest,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
   noteFarmSourceReads,
@@ -616,8 +617,10 @@ export function getIslandStrategyExport(content: string | null): FarmIslandStrat
   if (!content) return null;
 
   const tokens = tokenizeModuleSource(content);
+  let foundIslandExport = false;
   for (let index = 0; index < tokens.length - 2; index++) {
     if (!isIslandExportStart(tokens, index)) continue;
+    foundIslandExport = true;
 
     let valueIndex = index + 3;
     if (tokens[valueIndex]?.value === ":") {
@@ -638,7 +641,7 @@ export function getIslandStrategyExport(content: string | null): FarmIslandStrat
     return literal.value;
   }
 
-  if (tokens.some((_token, index) => isIslandExportStart(tokens, index))) {
+  if (foundIslandExport) {
     throw new Error(
       'Farm island configuration must be a static "load", "interaction", "visible", or "idle" string literal.',
     );
@@ -1275,6 +1278,7 @@ export function enforceFarmIsolatedHydrationRouteBudget(
   }
 
   for (const layout of sortedLayouts) {
+    if (!layout.metadata.hasIsolatedClientBoundaries) continue;
     const hasRouteWideAncestor = sortedLayouts.some(
       (ancestor) =>
         ancestor !== layout &&
@@ -1282,7 +1286,7 @@ export function enforceFarmIsolatedHydrationRouteBudget(
         ancestor.metadata.shouldHydrate &&
         layoutAppliesToRoute(ancestor.pattern, layout.pattern),
     );
-    if (hasRouteWideAncestor && layout.metadata.hasIsolatedClientBoundaries) {
+    if (hasRouteWideAncestor) {
       if (options.serverOwners) {
         // Islands mode: the ancestor's root rebuilds this server layout from its tree, as
         // getClientModuleHydrationPlan plans a layout that hydrates as one root. Its module stays
@@ -3411,66 +3415,44 @@ function resolvePackageModuleSourcePath(
   specifier: string,
   root?: string,
 ): string | null {
-  const packageParts = specifier.split("/");
-  const packageName = specifier.startsWith("@")
-    ? packageParts.slice(0, 2).join("/")
-    : packageParts[0];
-  const packageSubpath = packageParts.slice(packageName.startsWith("@") ? 2 : 1).join("/");
-  const packageDirectory = findPackageDirectory(importerPath, packageName, root);
-  if (!packageDirectory) return null;
+  let slash = specifier.indexOf("/");
+  if (slash >= 0 && specifier.startsWith("@")) slash = specifier.indexOf("/", slash + 1);
+  const packageName = slash < 0 ? specifier : specifier.slice(0, slash);
+  const packageSubpath = slash < 0 ? "" : specifier.slice(slash + 1);
+  const file = findPackageJson(importerPath, packageName, root);
+  if (!file) return null;
 
-  const packageJsonPath = path.join(packageDirectory, "package.json");
-  const packageJson = readFarmPackageManifest(packageJsonPath);
-  const exportKey = packageSubpath ? `./${packageSubpath}` : ".";
-  const exportTarget = resolvePackageExport(packageJson?.exports, exportKey);
+  const directory = path.dirname(file);
+  const manifest = readFarmPackageManifest(file);
   const candidates = new Set<string>();
-
-  if (exportTarget?.startsWith("./")) {
-    candidates.add(path.resolve(packageDirectory, exportTarget));
-  }
-  if (packageSubpath) {
-    candidates.add(path.join(packageDirectory, packageSubpath));
-  } else {
-    for (const entry of [packageJson?.browser, packageJson?.module, packageJson?.main]) {
-      if (typeof entry === "string") candidates.add(path.resolve(packageDirectory, entry));
+  if (manifest) {
+    const target = resolvePackageExport(
+      manifest.exports,
+      packageSubpath ? `./${packageSubpath}` : ".",
+    );
+    if (target && target.startsWith("./")) candidates.add(path.resolve(directory, target));
+    if (!packageSubpath) {
+      for (const entry of [manifest.browser, manifest.module, manifest.main]) {
+        if (typeof entry === "string") candidates.add(path.resolve(directory, entry));
+      }
     }
-    candidates.add(path.join(packageDirectory, "index"));
   }
-
+  candidates.add(path.join(directory, packageSubpath || "index"));
   return resolveSourceCandidate(candidates);
 }
 
-function findPackageDirectory(
-  importerPath: string,
-  packageName: string,
-  root?: string,
-): string | null {
-  const searchRoots = new Set<string>();
-  let current = path.dirname(importerPath);
-  while (true) {
-    searchRoots.add(current);
-    const parent = path.dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-  if (root) {
-    current = path.resolve(root);
-    while (true) {
-      searchRoots.add(current);
-      const parent = path.dirname(current);
-      if (parent === current) break;
-      current = parent;
+function findPackageJson(importerPath: string, packageName: string, root?: string): string | null {
+  const seen = new Set<string>();
+  const search = (start: string) => {
+    for (let dir = start; !seen.has(dir); dir = path.dirname(dir)) {
+      seen.add(dir);
+      if (!hasFarmNodeModulesDirectory(dir)) continue;
+      const file = path.join(dir, "node_modules", packageName, "package.json");
+      if (hasFarmPackageManifest(file)) return file;
     }
-  }
-
-  for (const searchRoot of searchRoots) {
-    if (!hasFarmNodeModulesDirectory(searchRoot)) continue;
-    const packageDirectory = path.join(searchRoot, "node_modules", packageName);
-    if (fs.existsSync(path.join(packageDirectory, "package.json"))) {
-      return packageDirectory;
-    }
-  }
-  return null;
+    return null;
+  };
+  return search(path.dirname(importerPath)) || (root ? search(path.resolve(root)) : null);
 }
 
 function resolvePackageExport(exportsField: unknown, exportKey: string): string | null {
@@ -3788,42 +3770,44 @@ export function noteFarmClientReachableModuleChange(
  * code there.
  */
 export function getFarmClientReachableModules(directory: string, root: string): Set<string> {
-  const resolvedRoot = path.resolve(root);
-  const resolvedDirectory = path.resolve(directory);
-  const key = `${resolvedRoot}\0${resolvedDirectory}`;
+  const dir = path.resolve(directory);
+  const key = `${path.resolve(root)}\0${dir}`;
   const cached = clientReachableModules.get(key);
   if (cached) return cached.modules;
   const reachable = new Set<string>();
-  const reads = new Map<string, ClientReachableRead>();
+  // An entry can be reached through another entry before its own turn in the queue.
+  const reads = new Map<string, ClientReachableRead & { pending?: string[] }>();
+  const nonEntry = { entry: false };
   const queue: string[] = [];
   const walk = (current: string) => {
-    const entries = readFarmDirectoryEntries(current);
-    if (!entries) return;
-    for (const entry of entries) {
+    for (const entry of readFarmDirectoryEntries(current) || []) {
       const file = path.join(current, entry.name);
       if (entry.isDirectory()) {
         if (!entry.name.startsWith(".") && !CLIENT_PACKAGE_SCAN_SKIP.has(entry.name)) walk(file);
       } else if (isScannedSourceFile(entry.name)) {
-        const clientEntry = isClientEntrySource(readIfExists(file));
-        reads.set(file, { entry: clientEntry });
-        if (clientEntry) queue.push(file);
+        const source = readIfExists(file);
+        const client = isClientEntrySource(source);
+        if (client) queue.push(file);
+        reads.set(
+          file,
+          client ? { entry: true, pending: getClientReachableImports(source) } : nonEntry,
+        );
       }
     }
   };
-  walk(resolvedDirectory);
+  walk(dir);
   while (queue.length > 0) {
-    const file = path.resolve(queue.pop()!);
+    const file = queue.pop()!;
     if (reachable.has(file)) continue;
     reachable.add(file);
-    const imports = getClientReachableImports(readIfExists(file));
+    // Keep only the import signature once the entry has been visited.
     const read = reads.get(file);
-    if (read) read.imports = imports.join("\0");
-    else reads.set(file, { imports: imports.join("\0") });
+    const imports = (read && read.pending) || getClientReachableImports(readIfExists(file));
+    reads.set(file, { entry: read && read.entry, imports: imports.join("\0") });
     for (const specifier of imports) {
-      const imported = resolveImportedModule(file, specifier, root);
-      if (imported.local && imported.path && !reachable.has(path.resolve(imported.path))) {
-        queue.push(imported.path);
-      }
+      const { local, path: target } = resolveImportedModule(file, specifier, root);
+      const next = local && target && path.resolve(target);
+      if (next && !reachable.has(next)) queue.push(next);
     }
   }
   clientReachableModules.set(key, { modules: reachable, reads });

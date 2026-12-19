@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/stripe",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "description": "Stripe billing integration for Farm.js",
   "license": "MIT",
   "repository": {

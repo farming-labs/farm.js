@@ -7,6 +7,7 @@ import {
 } from "./routes-shared";
 import type { ProgrammaticRouteManifest } from "./routes";
 import { extractProgrammaticPageCallPathLiterals } from "./route-call-scanner";
+import type { FarmSourceSnapshotStore } from "./utils/source-snapshot";
 
 export interface LoadedProgrammaticRouteManifest {
   filePath: string;
@@ -81,14 +82,23 @@ export function readForProgrammaticRouteCache(
   return source;
 }
 
-function readPageLiterals(file: string, cache?: ProgrammaticRouteCache): string[] {
-  if (!cache) return extractProgrammaticPageCallPathLiterals(readFileSync(file, "utf8"));
+function readPageLiterals(
+  file: string,
+  cache?: ProgrammaticRouteCache,
+  build?: FarmSourceSnapshotStore,
+): string[] {
+  if (!cache) {
+    const source = build && build.peekSource(file);
+    return extractProgrammaticPageCallPathLiterals(
+      source === undefined ? readFileSync(file, "utf8") : source,
+    );
+  }
 
   // The watcher can miss an edit or deliver it after a scan has started.
   const key = resolve(file);
   const stamp = sourceStamp(key);
   const previous = cache.get(key);
-  if (previous?.stamp === stamp) return previous.paths;
+  if (previous && previous.stamp === stamp) return previous.paths;
   const paths = extractProgrammaticPageCallPathLiterals(readFileSync(key, "utf8"));
   cache.set(key, { stamp, paths });
   return paths;
@@ -98,6 +108,7 @@ export async function discoverProgrammaticRoutePaths(
   root: string,
   srcDir = "src",
   cache?: ProgrammaticRouteCache,
+  sourceSnapshot?: FarmSourceSnapshotStore,
 ): Promise<string[]> {
   const paths = new Set<string>();
   const files = new Set([
@@ -105,8 +116,10 @@ export async function discoverProgrammaticRoutePaths(
     ...(await findProgrammaticRouteSourceFiles(join(root, srcDir))),
   ]);
 
+  // Only a build's sources stay fixed between planning and type generation.
+  const build = sourceSnapshot && !sourceSnapshot.tracked ? sourceSnapshot : undefined;
   for (const filePath of files) {
-    for (const routePath of readPageLiterals(filePath, cache)) {
+    for (const routePath of readPageLiterals(filePath, cache, build)) {
       paths.add(normalizeProgrammaticRoutePath(routePath));
     }
   }

@@ -1578,7 +1578,14 @@ export default function Layout() { return <><Counter />{labels.join(",")}</>; }
       const islands = owners();
       expect(islands[0]!.metadata).toMatchObject({ shouldHydrate: true, serverTreeLayout: true });
       expect(islands[1]!.metadata.hasIsolatedClientBoundaries).toBe(true);
-      enforceFarmIsolatedHydrationRouteBudget(islands, [], () => true, { serverOwners: true });
+      const applies = vi.fn(() => true);
+      const clientLayout = { pattern: "/account", depth: 1, metadata: plan("shell.tsx") };
+      enforceFarmIsolatedHydrationRouteBudget([...islands, clientLayout], [], applies, {
+        serverOwners: true,
+      });
+      // Only the layout with isolated boundaries needs an ancestor check.
+      expect(applies.mock.calls).toEqual([["/", "/(catalog)"]]);
+      expect(clientLayout.metadata.shouldHydrate).toBe(true);
       // The root's React root rebuilds the nested layout, so the client entry never imports it.
       expect(islands[1]!.metadata).toMatchObject({
         shouldHydrate: true,
@@ -1809,6 +1816,22 @@ export function Chart() {}
     expect(() => getIslandStrategyExport("export const island = getStrategy();")).toThrow(
       /must be a static/,
     );
+  });
+
+  it("distinguishes an absent island declaration from a malformed first declaration", () => {
+    expect(getIslandStrategyExport("export const islands = 1;")).toBeNull();
+    expect(getIslandStrategyExport("export const")).toBeNull();
+    expect(getIslandStrategyExport('export const island: Strategy = "idle" as const;')).toBe(
+      "idle",
+    );
+    for (const source of [
+      "export const island",
+      "export const island: Strategy",
+      'export const island = "visible" + suffix;',
+      'export const island = choose(); export const island = "load";',
+    ]) {
+      expect(() => getIslandStrategyExport(source), source).toThrow(/must be a static/);
+    }
   });
 
   it("ignores unrelated island exports in imported server modules", () => {
@@ -2296,15 +2319,15 @@ export function Chart() {}
     expect(
       source.match(/const href = getFarmRoutedHref\(anchor\);\s+if \(!href\) return;/g),
     ).toHaveLength(2);
-    expect(source).toContain('const href = element.getAttribute("href");');
+    expect(source).toContain("if (getFarmPrefetchHref(element, trigger))");
     expect(
       source.match(
         /import \{[^}]*\bgetFarmRoutedHref\b[^}]*\} from "@farm\.js\/core\/internal\/client-runtime"/g,
       ),
     ).toHaveLength(2);
-    expect(source).toContain("prefetchObserver: null");
-    expect(source).toContain("this.observedPrefetchLinks.set(element, href);");
-    expect(source).toContain("this.activeViewportPrefetches < 4");
+    expect(source).toContain("this.viewportPrefetch ??= createFarmViewportPrefetch(");
+    expect(source).toContain("this.viewportPrefetch.observe(element);");
+    expect(source).toContain("this.viewportPrefetch?.unobserve(element);");
     expect(source).toContain("createHistoryState(");
     expect(source).toContain("revertBlockedPopState: function(from)");
     expect(source).toContain('if (action === "pop") this.revertBlockedPopState(from)');

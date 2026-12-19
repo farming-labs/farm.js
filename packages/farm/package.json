@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/core",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "description": "The core of Farm.js, the framework for the web and agents",
   "keywords": [
     "@farm.js/core",
@@ -202,6 +202,9 @@
       ],
       "internal/client-runtime": [
         "./dist/internal/client-runtime.d.ts"
+      ],
+      "internal/viewport-prefetch": [
+        "./dist/internal/viewport-prefetch.d.ts"
       ],
       "internal/client-error-overlay": [
         "./dist/internal/client-error-overlay.d.ts"
@@ -727,6 +730,11 @@
       "types": "./dist/internal/spa-router.d.ts",
       "import": "./dist/internal/spa-router.mjs",
       "require": "./dist/internal/spa-router.cjs"
+    },
+    "./internal/viewport-prefetch": {
+      "types": "./dist/internal/viewport-prefetch.d.ts",
+      "import": "./dist/internal/viewport-prefetch.mjs",
+      "require": "./dist/internal/viewport-prefetch.cjs"
     },
     "./internal/navigation-neutral": {
       "types": "./dist/internal/navigation-neutral.d.ts",

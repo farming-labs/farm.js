@@ -5,7 +5,7 @@ import { forwardRef, useEffect, useRef, useCallback, type AnchorHTMLAttributes }
 import { defineHostElement } from "@farm.js/islx/react";
 import { isFarmBlockedNavigationURL, resolveFarmNavigationURL } from "./navigation-url";
 import { targetsCurrentContext } from "./link-navigation";
-import { getFarmLinkIntentHref, hasPendingFarmLinkIntent, prefetchFarmLink } from "./link-prefetch";
+import { getFarmPrefetchHref, hasPendingFarmLinkIntent, prefetchFarmLink } from "./link-prefetch";
 import type { FarmViewTransitionMode } from "./spa-router";
 import { isFarmLocaleChangeHref, rememberFarmLinkLocale } from "../i18n/client-state";
 import { useOptionalFarm } from "../provider";
@@ -177,7 +177,10 @@ function LinkInner<TRoute extends string = DefaultRouteHref, THref extends strin
     cancelIntent();
     intentTimeoutRef.current = setTimeout(() => {
       intentTimeoutRef.current = null;
-      if (elementRef.current === element && getFarmLinkIntentHref(element) === resolvedHref) {
+      if (
+        elementRef.current === element &&
+        getFarmPrefetchHref(element, "intent") === resolvedHref
+      ) {
         doPrefetch();
       }
     }, prefetchDelay);

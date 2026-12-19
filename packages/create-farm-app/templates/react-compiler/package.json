@@ -11,19 +11,19 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@farm.js/core": "0.2.12",
+    "@farm.js/core": "0.2.13",
     "@farm.js/react": "0.2.0",
-    "@farming-labs/docs": "0.2.165",
-    "@farming-labs/farmjs": "0.2.165",
-    "@farming-labs/theme": "0.2.165",
+    "@farming-labs/docs": "0.2.166",
+    "@farming-labs/farmjs": "0.2.166",
+    "@farming-labs/theme": "0.2.166",
     "@fontsource-variable/geist": "5.3.0",
     "@fontsource-variable/geist-mono": "5.3.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@farm.js/cli": "0.2.12",
-    "@farm.js/devtools": "0.2.12",
+    "@farm.js/cli": "0.2.13",
+    "@farm.js/devtools": "0.2.13",
     "@playwright/test": "^1.52.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/node": "22.20.1",

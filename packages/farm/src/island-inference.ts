@@ -333,29 +333,35 @@ export function resolveFarmRouteRootStrategy(
   islandsMode: boolean,
 ): FarmIslandStrategy {
   const directory = route.directory ?? route.pattern;
-  const onRoute = layouts.filter((layout) =>
-    routeBoundaryCoversDirectory(layout.pattern, directory),
-  );
-  const declared = [
-    ...(page.islandStrategy ? [page.islandStrategy] : []),
-    ...onRoute.flatMap((layout) =>
-      (layout.shouldHydrate || layout.hasIsolatedClientBoundaries) && layout.islandStrategy
-        ? [layout.islandStrategy]
-        : [],
-    ),
-  ];
+  const matched: typeof layouts = [];
+  let declared = page.islandStrategy;
+  let layoutHydrates = false;
+  for (const layout of layouts) {
+    if (!layout.shouldHydrate && !layout.hasIsolatedClientBoundaries) continue;
+    if (!routeBoundaryCoversDirectory(layout.pattern, directory)) continue;
+    matched.push(layout);
+    if (layout.shouldHydrate) layoutHydrates = true;
+    if (layout.islandStrategy) {
+      declared = declared && declared !== layout.islandStrategy ? "load" : layout.islandStrategy;
+    }
+  }
   // The plans report "load" for a hydrating module that declares nothing, so whether anything is
   // declared is read from the root's modules below.
-  const combined = declared.every((strategy) => strategy === declared[0])
-    ? (declared[0] ?? "load")
-    : "load";
-  const layoutHydrates = onRoute.some((layout) => layout.shouldHydrate);
+  const combined = declared ?? "load";
   if (!islandsMode || (!page.shouldHydrate && !layoutHydrates)) return combined;
-  // A hydrating layout's root holds the whole layout chain; a client page's root holds the page.
-  const owners = [
-    route.modulePath,
-    ...(layoutHydrates ? onRoute.map((layout) => layout.modulePath) : []),
-  ];
+  const owners = [route.modulePath];
+  if (layoutHydrates) {
+    // Only a layout root needs its server ancestors. Replay the known matches
+    // in layout order so each directory is checked at most once.
+    let next = 0;
+    for (const layout of layouts) {
+      if (layout.shouldHydrate || layout.hasIsolatedClientBoundaries) {
+        if (layout !== matched[next]) continue;
+        next++;
+      } else if (!routeBoundaryCoversDirectory(layout.pattern, directory)) continue;
+      owners.push(layout.modulePath);
+    }
+  }
   const inference = inferFarmRouteRootStrategy(owners, root);
   if (inference.declared) return combined;
   return inference.strategy ?? "load";

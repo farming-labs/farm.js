@@ -2628,10 +2628,11 @@ async function buildClient(
     );
 
     for (const layout of clientLayouts) {
+      if (!layout.suppressedAsyncHydration) continue;
       const matchesBuiltRoute =
         pageRoutes.some((route) => layoutAppliesToRoute(layout.pattern, routeDirectory(route))) ||
         docsEntries.some((docsEntry) => layoutAppliesToRoute(layout.pattern, docsEntry));
-      if (matchesBuiltRoute && layout.suppressedAsyncHydration) {
+      if (matchesBuiltRoute) {
         logger.warn(
           `⚠️  ${describeSuppressedAsyncHydration(layout.pattern, layout.fallbackReason)}`,
         );
@@ -2698,7 +2699,7 @@ async function buildClient(
           const islandStrategy = resolveFarmRouteRootStrategy(
             route,
             metadata,
-            clientLayouts,
+            applicableClientLayouts.length > 0 ? clientLayouts : [],
             root,
             islandsMode,
           );
@@ -3416,6 +3417,8 @@ export function generateFarmClientRouteTableRuntime(options: {
    * route, params and layouts the document names (getFarmClientBootRoutes).
    */
   lazyMatcher?: boolean;
+  /** Whether the client entry registers any client route slots that use `matchFarmRoute`. */
+  routeSlots?: boolean;
 }): string {
   // A navigation that waits for the table fetches its page meanwhile, as a prefetch it then
   // reads. A navigation that streams would lose its stream to a prefetch, which reads the whole
@@ -3454,8 +3457,7 @@ ${
     ? `// The matcher, which loads with the table. Until then the entry matches only the document's own
 // path (readFarmClientBootRoute).
 let createFarmRouter = null;
-let isFarmRouteActive = null;
-let matchFarmRoute = null;
+let isFarmRouteActive = null;${options.routeSlots !== false ? "\nlet matchFarmRoute = null;" : ""}
 let clientRouteMatcher = null;
 let clientPageRouteMatcher = null;
 let farmClientBootRoute = null;`
@@ -3504,8 +3506,7 @@ function loadFarmClientRouteTable() {
 ${
   lazy
     ? `    createFarmRouter = module.createFarmRouter;
-    isFarmRouteActive = module.isFarmRouteActive;
-    matchFarmRoute = module.matchFarmRoute;
+    isFarmRouteActive = module.isFarmRouteActive;${options.routeSlots !== false ? "\n    matchFarmRoute = module.matchFarmRoute;" : ""}
 `
     : ""
 }    setFarmClientRoutes(module.default);
@@ -4095,12 +4096,6 @@ ${
   activeNavigation: null,
   pendingPrefetches: new Map(),
   prefetchGeneration: 0,
-  prefetchObserver: null,
-  observedPrefetchLinks: new Map(),
-  viewportPrefetchQueue: [],
-  viewportPrefetchTasksByHref: new Map(),
-  viewportPrefetchTasksByElement: new Map(),
-  activeViewportPrefetches: 0,
   scrollElements: new Map(),
   currentPath: window.location.pathname + window.location.search,
   currentHistoryIndex: null,
@@ -4108,89 +4103,15 @@ ${
 
   observeForPrefetch: function(element) {
     if (!("IntersectionObserver" in window)) return;
-
-    const href = element.getAttribute("href");
-    if (!href) return;
-    this.unobserveForPrefetch(element);
-    const observer = this.getPrefetchObserver("50px");
-    this.observedPrefetchLinks.set(element, href);
-    observer.observe(element);
+    // The lazy router can still own the installed prefetch method after loading this router.
+    this.viewportPrefetch ??= createFarmViewportPrefetch(
+      (href) => prefetchFarmLink(window.__FARM_SPA_ROUTER__ || this, href)
+    );
+    this.viewportPrefetch.observe(element);
   },
 
   unobserveForPrefetch: function(element) {
-    if (this.observedPrefetchLinks.delete(element)) {
-      this.prefetchObserver?.unobserve(element);
-    }
-    this.cancelViewportPrefetch(element);
-  },
-
-  getPrefetchObserver: function(rootMargin) {
-    if (this.prefetchObserver) return this.prefetchObserver;
-    const router = this;
-    this.prefetchObserver = new IntersectionObserver(function(entries) {
-      for (const entry of entries) {
-        const element = entry.target;
-        if (!entry.isIntersecting) {
-          router.cancelViewportPrefetch(element);
-          continue;
-        }
-        const href = router.observedPrefetchLinks.get(element);
-        if (href) router.enqueueViewportPrefetch(element, href);
-      }
-    }, { rootMargin: rootMargin });
-    return this.prefetchObserver;
-  },
-
-  enqueueViewportPrefetch: function(element, href) {
-    let task = this.viewportPrefetchTasksByHref.get(href);
-    if (task?.started) {
-      this.unobserveForPrefetch(element);
-      return;
-    }
-    if (!task) {
-      task = { href: href, elements: new Set(), started: false };
-      this.viewportPrefetchTasksByHref.set(href, task);
-      this.viewportPrefetchQueue.push(task);
-    }
-    task.elements.add(element);
-    this.viewportPrefetchTasksByElement.set(element, task);
-    this.drainViewportPrefetchQueue();
-  },
-
-  cancelViewportPrefetch: function(element) {
-    const task = this.viewportPrefetchTasksByElement.get(element);
-    if (!task) return;
-    this.viewportPrefetchTasksByElement.delete(element);
-    task.elements.delete(element);
-    if (task.elements.size > 0) return;
-    if (task.started) return;
-    if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
-      this.viewportPrefetchTasksByHref.delete(task.href);
-    }
-  },
-
-  drainViewportPrefetchQueue: function() {
-    while (this.activeViewportPrefetches < 4 && this.viewportPrefetchQueue.length > 0) {
-      const task = this.viewportPrefetchQueue.shift();
-      for (const element of task.elements) {
-        if (targetsCurrentContext(element)) break;
-        this.cancelViewportPrefetch(element);
-      }
-      if (task.elements.size === 0) continue;
-
-      // Until dispatch a link can still scroll out of view and give up its place.
-      task.started = true;
-      for (const element of task.elements) this.unobserveForPrefetch(element);
-      this.activeViewportPrefetches += 1;
-      // Through the installed router, so the lazy router's stand-in sees viewport prefetches too.
-      prefetchFarmLink(window.__FARM_SPA_ROUTER__ || this, task.href).finally(() => {
-        if (this.viewportPrefetchTasksByHref.get(task.href) === task) {
-          this.viewportPrefetchTasksByHref.delete(task.href);
-        }
-        this.activeViewportPrefetches -= 1;
-        this.drainViewportPrefetchQueue();
-      });
-    }
+    this.viewportPrefetch?.unobserve(element);
   },
 
   initializeHistory: function() {
@@ -4638,71 +4559,65 @@ ${
 const FARM_LAZY_ROUTER_STUB = `let farmLoadedRouter = null;
 let farmRouterLoading = null;
 const farmRouterReady = [];
-const farmRouterObserved = new Set();
+const farmRouterObserved = new Map();
 
 function loadFarmRouter() {
   // The router's first navigation needs the route table: fetch both at once.
-  if (!farmRouterLoading) prefetchFarmClientRouteTable();
-  return farmRouterLoading || (farmRouterLoading = import("./farm-client-router").then(function(module) {
+  if (farmRouterLoading) return farmRouterLoading;
+  prefetchFarmClientRouteTable();
+  return farmRouterLoading = import("./farm-client-router").then(module => {
     farmLoadedRouter = module.spaRouter;
     // The router module installs itself as the global; this object stays it, so a reference taken
     // before the router loaded, or a method wrapped on it, keeps working afterwards.
     window.__FARM_SPA_ROUTER__ = spaRouter;
     for (const ready of farmRouterReady.splice(0)) ready(farmLoadedRouter);
-    if (farmRouterViewport) farmRouterViewport.disconnect();
-    for (const element of farmRouterObserved) farmLoadedRouter.observeForPrefetch(element);
+    farmRouterViewport?.disconnect();
+    for (const [element, trigger] of farmRouterObserved) {
+      if (getFarmPrefetchHref(element, trigger)) farmLoadedRouter.observeForPrefetch(element);
+    }
     farmRouterObserved.clear();
     return farmLoadedRouter;
-  }, function(error) {
+  }, error => {
     farmRouterLoading = null;
     throw error;
-  }));
+  });
 }
 
-let farmRouterViewport = null;
-function farmRouterViewportObserver() {
-  return farmRouterViewport || (farmRouterViewport = new IntersectionObserver(function(entries) {
-    if (!entries.some(function(entry) { return entry.isIntersecting; })) return;
-    farmRouterViewport.disconnect();
-    void loadFarmRouter().catch(function() {});
-  }, { rootMargin: "50px" }));
+let farmRouterViewport;
+function warmFarmRouter() {
+  void loadFarmRouter().catch(() => {});
 }
 
 function farmRouterCall(name, beforeLoad) {
-  return function() {
-    const args = arguments;
-    if (farmLoadedRouter) return farmLoadedRouter[name].apply(farmLoadedRouter, args);
-    if (beforeLoad) return beforeLoad.apply(null, args);
-    return loadFarmRouter().then(function(router) { return router[name].apply(router, args); });
+  return (...args) => {
+    if (farmLoadedRouter) return farmLoadedRouter[name](...args);
+    if (beforeLoad) return beforeLoad(...args);
+    return loadFarmRouter().then(router => router[name](...args));
   };
 }
 
 function farmRouterSubscribe(name, loadNow) {
-  return function() {
-    const args = arguments;
-    if (farmLoadedRouter) return farmLoadedRouter[name].apply(farmLoadedRouter, args);
+  return farmRouterCall(name, (...args) => {
     let active = true;
     let cleanup;
-    farmRouterReady.push(function(router) {
-      if (active) cleanup = router[name].apply(router, args);
+    farmRouterReady.push(router => {
+      if (active) cleanup = router[name](...args);
     });
-    if (loadNow) void loadFarmRouter().catch(function() {});
-    return function() {
+    if (loadNow) warmFarmRouter();
+    return () => {
       active = false;
       if (cleanup) cleanup();
     };
-  };
+  });
 }
 
 const farmRouterStandIn = {
   get currentPath() {
     return farmLoadedRouter ? farmLoadedRouter.currentPath : window.location.pathname + window.location.search;
   },
-  navigate: function(href, options) {
+  navigate(href, options) {
     if (farmLoadedRouter) return farmLoadedRouter.navigate(href, options);
-    return loadFarmRouter().then(function(router) {
-      return router.navigate(href, options);
-    }, function() {
+    return loadFarmRouter().then(router => router.navigate(href, options), () => {
       if (options && (options.replace || options.action === "replace")) window.location.replace(href);
       else window.location.assign(href);
     });
@@ -4710,21 +4625,26 @@ const farmRouterStandIn = {
   refresh: farmRouterCall("refresh"),
   prefetch: farmRouterCall("prefetch"),
   // A watched link loads the router once it nears the viewport, which then prefetches it.
-  observeForPrefetch: farmRouterCall("observeForPrefetch", function(element) {
+  observeForPrefetch: farmRouterCall("observeForPrefetch", element => {
     if (!("IntersectionObserver" in window)) return;
-    farmRouterObserved.add(element);
-    farmRouterViewportObserver().observe(element);
+    farmRouterObserved.set(element, element.hasAttribute("data-farm-link") ? "viewport" : "manual");
+    farmRouterViewport ??= new IntersectionObserver(entries => {
+      if (entries.some(({ target, isIntersecting }) =>
+        isIntersecting && getFarmPrefetchHref(target, farmRouterObserved.get(target))
+      )) warmFarmRouter();
+    }, { rootMargin: "50px" });
+    farmRouterViewport.observe(element);
   }),
-  unobserveForPrefetch: farmRouterCall("unobserveForPrefetch", function(element) {
+  unobserveForPrefetch: farmRouterCall("unobserveForPrefetch", element => {
     farmRouterObserved.delete(element);
-    if (farmRouterViewport) farmRouterViewport.unobserve(element);
+    farmRouterViewport?.unobserve(element);
   }),
   pushState: farmRouterCall("pushState"),
   replaceState: farmRouterCall("replaceState"),
   handlePopState: farmRouterCall("handlePopState"),
-  getNavigationState: farmRouterCall("getNavigationState", function() { return IDLE_NAVIGATION_STATE; }),
-  shouldBlockUnload: farmRouterCall("shouldBlockUnload", function() { return false; }),
-  saveScrollPosition: farmRouterCall("saveScrollPosition", function() {}),
+  getNavigationState: farmRouterCall("getNavigationState", () => IDLE_NAVIGATION_STATE),
+  shouldBlockUnload: farmRouterCall("shouldBlockUnload", () => false),
+  saveScrollPosition: farmRouterCall("saveScrollPosition", () => {}),
   subscribeNavigation: farmRouterSubscribe("subscribeNavigation", false),
   addBlocker: farmRouterSubscribe("addBlocker", true),
   registerScrollElement: farmRouterSubscribe("registerScrollElement", true),
@@ -4747,9 +4667,7 @@ const spaRouter = new Proxy(farmRouterStandIn, {
 window.__FARM_SPA_ROUTER__ = spaRouter;
 
 // Links in server components have no handlers of their own, so intent is read from the document.
-const farmRouterIntent = onFarmLinkIntent(["mouseover", "pointerdown", "focusin"], function() {
-  void loadFarmRouter().catch(function() {});
-});
+const farmRouterIntent = onFarmLinkIntent(["mouseover", "pointerdown", "focusin"], warmFarmRouter);
 // In islands mode the boot script loads this entry on a hover or focus over a link, and that
 // event fired before these listeners existed: a link still under the pointer or focused is it.
 for (const link of document.querySelectorAll("a[href]:hover, a[href]:focus")) {
@@ -5088,9 +5006,12 @@ export function generateClientHydrationEntry(
   layoutRoutes.forEach((layout, index) => {
     const relativePath = toImportPath(layout.modulePath);
     const treeLayout = treeLayoutPatterns.has(layout.pattern);
+    // In islands mode the tree pass already checked every non-hydrating layout
+    // against these same patterns.
     const rendersOnClient =
       treeLayout ||
       (!layout.hasIsolatedClientBoundaries &&
+        (!islandValues || layout.shouldHydrate) &&
         hydratingLayoutPatterns.some((pattern) =>
           layoutsCanCoverSamePage(layout.pattern, pattern),
         ));
@@ -5214,7 +5135,8 @@ function isFarmDocsPath() {
 // Farm.js Client Runtime (no client components)
 ${cssImport}
 ${[layoutImports, ...lazyLayoutImportStatements].join("\n")}
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, installFarmLinkPrefetch, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
+import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, installFarmLinkPrefetch, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
@@ -5746,6 +5668,7 @@ async function createFarmServerTreePageElement() { return null; }
   return wrapFarmIsolatedClientGraph(React, element);
 }`
       : `function wrapFarmRouteClientGraph(element) { return element; }`;
+  const hasClientRouteSlots = clientRouteSlots.length > 0;
   clientRouteSlots.forEach((slot, index) => {
     const importPath = toImportPath(slot.modulePath);
     imports.push(`import RouteSlot${index} from "${importPath}";`);
@@ -5768,9 +5691,10 @@ ${lazyRoot ? "" : layoutImports}
 ${rendererClientImports}
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, targetsCurrentContext, rememberFarmLinkLocale, reconcileFarmDocumentHead, replayFarmQueuedInteraction, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
+import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
-${lazyMatcher ? "" : 'import { createFarmRouter, isFarmRouteActive, matchFarmRoute } from "@farm.js/core/router";'}
+${lazyMatcher ? "" : `import { createFarmRouter, isFarmRouteActive${hasClientRouteSlots ? ", matchFarmRoute" : ""} } from "@farm.js/core/router";`}
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
 ${i18nClientRuntime}
@@ -5796,15 +5720,20 @@ ${generateFarmClientRouteTableRuntime({
   docs: clientPages.some((page) => page.docs),
   streamNavigations: islandValues,
   lazyMatcher,
+  routeSlots: hasClientRouteSlots,
 })}
 ${generateClientPageDirectorySource()}
 
 ${lazyRendererRuntime}${isolatedHydrationRuntime}
 ${routeClientGraphRuntime}
 
-const clientRouteSlots = [
+${
+  hasClientRouteSlots
+    ? `const clientRouteSlots = [
 ${routeSlotEntries.join(",\n")}
-];
+];`
+    : ""
+}
 
 // Layout routes for wrapping client components
 const layoutRoutes = [
@@ -6049,7 +5978,9 @@ function renderFarmRoute(root, route) {
 }
 /*farm-root-end*/
 
-/*farm-router-start*/
+${
+  hasClientRouteSlots
+    ? `/*farm-router-start*/
 function matchesRoutePrefix(pathname, pattern) {
   return pattern === "/" ||
     isFarmRouteActive(pattern, getFarmRoutePathname(pathname), { exact: false });
@@ -6077,6 +6008,15 @@ function findClientRouteSlot(slot) {
       candidate.interception === slot.interception &&
       candidate.fallback === slot.fallback;
   });
+}
+`
+    : `/*farm-router-start*/
+const activeRouteInterception = null;
+const matchInterceptedRouteSlot = () => null;
+const findClientRouteSlot = () => undefined;
+const renderRouteInterception = () => false;
+const clearRouteInterception = () => false;
+/*farm-router-end*/`
 }
 
 /**
@@ -6156,7 +6096,9 @@ function readFarmDocumentPayload(doc) {
 }
 
 /*farm-router-end*/
-const routeSlotRoots = new Map();
+${
+  hasClientRouteSlots
+    ? `const routeSlotRoots = new Map();
 /*farm-router-start*/
 let activeRouteInterception = null;
 
@@ -6281,7 +6223,9 @@ function clearRouteInterception(destination) {
   return destination === active.from;
 }
 
-/*farm-router-end*/
+/*farm-router-end*/`
+    : ""
+}
 // State
 let reactRoot = null;
 let reactRootContainer = null;
@@ -6376,7 +6320,7 @@ ${
     return;
   }
 
-  hydrateInitialRouteSlots();
+  ${hasClientRouteSlots ? "hydrateInitialRouteSlots();" : ""}
 
   if (!matched) {
     return;
@@ -7205,7 +7149,7 @@ ${
     ${islandValues ? "const keepValues = keepFarmIslandValues(currentRoot);" : ""}
     const rootWasReactOwned = reactRootContainer === currentRoot;
     resetReactRoot();
-    resetRouteSlotRoots();
+    ${hasClientRouteSlots ? "resetRouteSlotRoots();" : ""}
     // A route whose layouts hydrate renders them for its own root (inline client components,
     // islands mode's layout trees), so the HTML of shared layouts is replaced too.
     const replacedSharedBoundary = rootWasReactOwned || hydrateLayouts
@@ -7223,7 +7167,7 @@ ${
     }
     ${islandValues ? "keepValues();" : ""}
     window.__FARM_ROUTE_SLOTS__ = nextRouteSlots;
-    hydrateInitialRouteSlots();
+    ${hasClientRouteSlots ? "hydrateInitialRouteSlots();" : ""}
 
     // Check if the new HTML contains an interactive route boundary.
     if (matched) {
@@ -7293,7 +7237,7 @@ ${
     if (!doc.documentElement || !doc.body) return false;
 
     resetReactRoot();
-    resetRouteSlotRoots();
+    ${hasClientRouteSlots ? "resetRouteSlotRoots();" : ""}
     ${isolatedHydrationEnabled ? "disposeFarmIsolatedClientBoundaries(document);" : ""}
 
     Array.from(document.documentElement.attributes).forEach(function(attr) {
@@ -8922,10 +8866,13 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
         return order || left.index - right.index;
       })
       .map(({ route }) => route);
-    const layoutHydrationEntries = layoutHydrationPlans.map((layout) => ({
-      ...layout,
-      ...layout.hydration,
-    }));
+    // A hydrating layout's root includes its server ancestors, so keep the entire
+    // chain when any layout can contribute to a page's strategy.
+    const layoutHydrationEntries = layoutHydrationPlans.some(
+      ({ hydration }) => hydration.shouldHydrate || hydration.hasIsolatedClientBoundaries,
+    )
+      ? layoutHydrationPlans.map((layout) => ({ ...layout, ...layout.hydration }))
+      : [];
     const pageRootStrategies = new Map<string, string>();
     for (const route of orderedPageRoutes) {
       if (isFarmMarkdownPageFile(route.modulePath)) continue;
