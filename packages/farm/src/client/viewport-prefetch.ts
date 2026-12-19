@@ -1,4 +1,4 @@
-import { getFarmPrefetchHref } from "./link-prefetch";
+import { getFarmPrefetchHref } from "./link-prefetch-href";
 
 const MAX_CONCURRENT = 4;
 
