@@ -13,7 +13,11 @@ import {
 } from "rolldown";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFarmClientChunksPlugin } from "../nitro/client-chunks";
-import { collectFarmIslandRoutes, type FarmIslandRoutes } from "../nitro/client-route-chunks";
+import {
+  collectFarmEagerIslands,
+  collectFarmIslandRoutes,
+  type FarmIslandRoutes,
+} from "../nitro/client-route-chunks";
 
 /**
  * In islands mode every island is an entry of its own, so automatic chunking split the modules
@@ -37,13 +41,20 @@ interface Fixture {
    * own, or a package's that declares them free of side effects (`pure`).
    */
   barrel?: { names: string[]; pure?: boolean };
+  /** Islands an island imports directly, as a client component renders another. */
+  islandImports?: Record<string, string[]>;
 }
 
 /**
  * An islands client: the entry imports each island dynamically, as islands mode's loader table
  * does. A shared module counts its evaluations and is large enough that copying never applies.
  */
-function sources({ islands, lazy = {}, barrel }: Fixture): Record<string, string> {
+function sources({
+  islands,
+  lazy = {},
+  barrel,
+  islandImports = {},
+}: Fixture): Record<string, string> {
   const shared = new Set([
     ...Object.values(islands).flat(),
     ...Object.values(lazy).flatMap((module) => module.imports),
@@ -87,6 +98,7 @@ ${value}`;
     const lazyImports = Object.entries(lazy).filter(([, module]) => module.importer === island);
     files[`${island}.mjs`] =
       `${imports.map((name) => `import { ${name} } from "${from(name)}";`).join("\n")}
+${(islandImports[island] ?? []).map((other) => `export { values as ${other}Values } from "./${other}.mjs";`).join("\n")}
 export const values = () => [${imports.map((name) => `${name}.length`).join(", ")}];
 ${lazyImports.map(([name]) => `export const ${name} = () => import("./${name}.mjs");`).join("\n")}`;
   }
@@ -113,6 +125,7 @@ async function bundle(
   routes: Record<string, string[]> | undefined,
   output: OutputOptions = {},
   moduleInfoReads?: Map<string, number>,
+  eager: string[] = [],
 ): Promise<Bundle> {
   // Real paths, as the bundler names modules.
   const dir = await realpath(await mkdtemp(path.join(tmpdir(), "farm-route-chunks-")));
@@ -129,11 +142,13 @@ async function bundle(
       islandRoutes![id] = [...(islandRoutes![id] ?? []), route];
     }
   }
-  const options = createFarmClientChunksPlugin({
+  const plugin = createFarmClientChunksPlugin({
     inlineCommonChunks: true,
     islandsReact: false,
     ...(islandRoutes ? { islandRoutes } : {}),
-  }).outputOptions.handler({ format: "esm", ...output });
+    eagerIslands: new Set(eager.map((island) => path.join(dir, "src", `${island}.mjs`))),
+  });
+  const options = plugin.outputOptions.handler({ format: "esm", ...output });
   if (moduleInfoReads) {
     // Count the route group's module info reads: each crosses the bundler's native boundary.
     const groups = (options?.codeSplitting as CodeSplittingOptions | undefined)?.groups ?? [];
@@ -162,6 +177,8 @@ async function bundle(
     input: path.join(dir, "src", "entry.mjs"),
     platform: "browser",
     preserveEntrySignatures: false,
+    // The hooks that read which modules the client imports dynamically.
+    plugins: [{ name: plugin.name, buildStart: plugin.buildStart, buildEnd: plugin.buildEnd }],
   });
   const result = await build.write({ ...(options ?? output), dir: path.join(dir, "out") });
   await build.close();
@@ -347,6 +364,57 @@ describe("islands mode's route chunks", () => {
     expect(result.filesOf("ab")).not.toEqual(result.filesOf("au"));
   });
 
+  it("puts islands that hydrate on load on the same routes in one file", async () => {
+    // a, b and c render on every route, d on one; c waits for an interaction.
+    const fixture: Fixture = {
+      islands: { a: ["ab"], b: ["ab"], c: ["ab"], d: ["ab"] },
+    };
+    const routes = { "/": ["a", "b", "c", "d"], "/docs": ["a", "b", "c"] };
+    const result = await bundle(fixture, routes, {}, undefined, ["a", "b", "d"]);
+
+    // Without the eager list, every island keeps a file of its own.
+    const separate = await bundle(fixture, routes);
+    expect(new Set(["a", "b"].flatMap((island) => separate.filesOf(island))).size).toBe(2);
+
+    expect(result.filesOf("a")).toHaveLength(1);
+    expect(result.filesOf("b")).toEqual(result.filesOf("a"));
+    // A deferred island and one on other routes keep their own files.
+    expect(result.filesOf("c")).not.toEqual(result.filesOf("a"));
+    expect(result.filesOf("d")).not.toEqual(result.filesOf("a"));
+
+    // Each island's import still gives its own exports, and running one runs neither the other's
+    // code nor its own twice.
+    const entry = result.chunks.find((chunk) => chunk.isEntry)!;
+    await import(pathToFileURL(path.join(result.dir, entry.fileName)).href);
+    const test = (globalThis as Record<string, any>).__farmRouteChunkTest;
+    const a = await test.islands.a();
+    const b = await test.islands.b();
+    expect(a).not.toBe(b);
+    expect(a.values()).toEqual([40 * 1024]);
+    expect(b.values()).toEqual([40 * 1024]);
+    expect(await test.islands.a()).toBe(a);
+    expect(test.evaluations).toEqual({ ab: 1 });
+  });
+
+  it("keeps an island another module imports in a file of its own", async () => {
+    // a imports b's module directly as well: b's code belongs with a, not with b's routes.
+    const fixture: Fixture = { islands: { a: ["ab"], b: ["ab"], c: ["ab"] } };
+    const result = await bundle(fixture, { "/": ["a", "b", "c"] }, {}, undefined, ["a", "b", "c"]);
+    const withImport = await bundle(
+      { islands: { a: ["ab"], b: ["ab"], c: ["ab"] }, islandImports: { a: ["b"] } },
+      { "/": ["a", "b", "c"] },
+      {},
+      undefined,
+      ["a", "b", "c"],
+    );
+
+    expect(result.filesOf("b")).toEqual(result.filesOf("a"));
+    expect(withImport.filesOf("c")).toEqual(withImport.filesOf("a"));
+    // b keeps one file of its own instead of joining a and c's.
+    expect(withImport.filesOf("b")).toHaveLength(1);
+    expect(withImport.filesOf("b")).not.toEqual(withImport.filesOf("a"));
+  });
+
   it("leaves chunks to an app whose output options split them", () => {
     const plugin = createFarmClientChunksPlugin({
       inlineCommonChunks: true,
@@ -378,6 +446,22 @@ describe("islands mode's route chunks", () => {
       const result = plugin.outputOptions.handler({ format: "esm", ...output });
       expect(JSON.stringify(result?.codeSplitting ?? {})).not.toContain("farm-route-shared");
     }
+  });
+});
+
+describe("collectFarmEagerIslands", () => {
+  it("lists the islands that hydrate on load wherever they render", () => {
+    const island = (name: string, islandStrategy: string) => ({
+      modulePath: `/app/src/${name}.tsx`,
+      islandStrategy,
+    });
+    const eager = collectFarmEagerIslands([
+      { isolatedBoundaries: [island("header", "load"), island("chart", "visible")] },
+      { isolatedBoundaries: [island("header", "load"), island("menu", "load")] },
+      // The same module waits elsewhere: loading it early there would change when it downloads.
+      { isolatedBoundaries: [island("menu", "idle")] },
+    ]);
+    expect([...eager]).toEqual(["/app/src/header.tsx"]);
   });
 });
 

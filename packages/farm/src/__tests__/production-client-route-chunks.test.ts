@@ -24,7 +24,11 @@ const PAGES = { one: ["A", "B", "C"], two: ["A", "B", "C"], other: ["D"] } as co
 
 type Pages = Record<string, readonly string[]>;
 
-async function createFixture(vite = "{}", pages: Pages = PAGES): Promise<string> {
+async function createFixture(
+  vite = "{}",
+  pages: Pages = PAGES,
+  strategies: Record<string, string> = {},
+): Promise<string> {
   const root = await fs.mkdtemp(path.join(packageRoot, ".tmp-client-route-chunks-"));
   await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
   // Junctions need no Windows privilege; the type is ignored on POSIX.
@@ -58,6 +62,7 @@ async function createFixture(vite = "{}", pages: Pages = PAGES): Promise<string>
       `
 "use client";
 import { useState } from "react";
+${strategies[island] ? `export const island = "${strategies[island]}";` : ""}
 ${shared.map((name) => `import { ${name} } from "../lib/${name}";`).join("\n")}
 
 export function ${island}() {
@@ -84,8 +89,12 @@ export default function Page() {
 }
 
 /** Builds the fixture: each shared module's files, and each page's preloaded files. */
-async function buildPages(vite?: string, pages: Pages = PAGES) {
-  const root = await createFixture(vite, pages);
+async function buildPages(
+  vite?: string,
+  pages: Pages = PAGES,
+  strategies: Record<string, string> = {},
+) {
+  const root = await createFixture(vite, pages, strategies);
   try {
     const userConfig = await loadConfig(root, undefined, "production");
     const config = await resolveConfig({ ...userConfig, root, telemetry: false }, "production");
@@ -120,7 +129,7 @@ async function buildPages(vite?: string, pages: Pages = PAGES) {
     } finally {
       await server.stop();
     }
-    return { loads, sharedFiles, preloads };
+    return { loads, sharedFiles, preloads, islandFile: (island: string) => islandFiles(island)[0] };
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
@@ -145,6 +154,17 @@ describe("islands mode's route chunks in a production build", () => {
     for (const page of ["one", "two"]) {
       expect([...loads[page]!].some((file) => sharedFiles.ab!.includes(file))).toBe(true);
     }
+  }, 120_000);
+
+  it("loads islands that hydrate together on the same routes from one file", async () => {
+    // A, B and C render on /one and /two; C waits for an interaction, D renders on /other.
+    const { islandFile, preloads } = await buildPages(undefined, PAGES, { C: "interaction" });
+
+    expect(islandFile("A")).toMatch(/^chunks\/islands-[0-9a-f]{8}-h[0-9a-f]+\.js$/);
+    expect(islandFile("B")).toBe(islandFile("A"));
+    expect(islandFile("C")).not.toBe(islandFile("A"));
+    expect(islandFile("D")).not.toBe(islandFile("A"));
+    expect(preloads.filter((file) => file === islandFile("A"))).toHaveLength(1);
   }, 120_000);
 
   it("merges no code of the islands a dynamic route's page reaches", async () => {

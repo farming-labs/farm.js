@@ -354,7 +354,7 @@ import {
 } from "./client-sourcemaps";
 import { startFarmClientBrotliAssets, writeFarmClientBrotliAssets } from "./client-brotli-assets";
 import { createFarmClientChunksPlugin } from "./client-chunks";
-import { collectFarmIslandRoutes } from "./client-route-chunks";
+import { collectFarmEagerIslands, collectFarmIslandRoutes } from "./client-route-chunks";
 import { resolveFarmInstrumentationFile } from "../instrumentation";
 import { getFarmPresetRuntime, resolveCloudflareProcessEnvFlags } from "../deployment";
 import { isFarmPreviewDeploymentEnvironment } from "../deployment-environment";
@@ -3110,7 +3110,9 @@ async function buildClient(
           createFarmClientChunksPlugin({
             inlineCommonChunks: platform === "web",
             islandsReact: islandsMode && isReactRenderer(config.renderer),
-            ...(platform === "web" && islandRoutes ? { islandRoutes, root } : {}),
+            ...(platform === "web" && islandRoutes
+              ? { islandRoutes, eagerIslands: collectFarmEagerIslands(clientPages), root }
+              : {}),
           }),
           farmServerOnlyEntriesPlugin({
             // A desktop app's client is the web target, and its `platform()` says "desktop".

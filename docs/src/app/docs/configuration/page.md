@@ -496,7 +496,11 @@ beyond the first): a page that loads several islands would otherwise load the sa
 their chunks. On a 765-page docs site, that bound made 755 pages load less JavaScript than they did
 without route chunks, where 524 had loaded more. A route
 loads the code of every island its server components can render, including one that a particular
-response leaves out, such as an island inside a conditional branch. See
+response leaves out, such as an island inside a conditional branch. Islands that hydrate on load
+(the default strategy) and render on the same routes share one file too
+(`chunks/islands-<id>-h<hash>.js`), unless another module imports one of them directly. An island
+that waits (`idle`, `visible` or `interaction`) or that a dynamic route's page renders keeps its
+own file. See
 [RFC 0020](https://github.com/farming-labs/farm.js/blob/main/rfcs/0020-route-chunk-groups.md).
 
 Setting `codeSplitting`, `advancedChunks`, `manualChunks`, or `inlineDynamicImports`, in

@@ -50,6 +50,35 @@ export function collectFarmIslandRoutes(
   return result;
 }
 
+/**
+ * The islands that hydrate as soon as their page loads (`load`) wherever they render, by module
+ * path and real path, as {@link collectFarmIslandRoutes} keys them.
+ */
+export function collectFarmEagerIslands(
+  clientRoutes: ReadonlyArray<{
+    isolatedBoundaries: ReadonlyArray<{ modulePath: string; islandStrategy?: string | null }>;
+  }>,
+): Set<string> {
+  const eager = new Set<string>();
+  const deferred = new Set<string>();
+  for (const route of clientRoutes) {
+    for (const { modulePath, islandStrategy } of route.isolatedBoundaries) {
+      (islandStrategy === "load" ? eager : deferred).add(modulePath);
+    }
+  }
+  const result = new Set<string>();
+  for (const modulePath of eager) {
+    if (deferred.has(modulePath)) continue;
+    result.add(modulePath);
+    try {
+      result.add(fs.realpathSync.native(modulePath));
+    } catch {
+      // Not a file on disk: the bundler keeps the path as given.
+    }
+  }
+  return result;
+}
+
 /** React's packages, which islands mode's React chunk owns (islands-react-chunk.ts). */
 const REACT_MODULE = /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/;
 
@@ -111,7 +140,9 @@ interface ModuleReaders {
 export function createFarmRouteChunkGroup(
   islandRoutes: FarmIslandRoutes,
   root: string,
+  eagerIslands: ReadonlySet<string> = new Set(),
 ): CodeSplittingGroup {
+  const eager = new Set([...eagerIslands].map(moduleKey));
   const routeIndexes = new Map<string, number>();
   const islands = new Map<string, number[]>();
   for (const [island, routes] of Object.entries(islandRoutes)) {
@@ -143,7 +174,7 @@ export function createFarmRouteChunkGroup(
       return true;
     },
     name(moduleId, context) {
-      names ??= planChunkNames(context, islands, included, [...routeIndexes.keys()], root);
+      names ??= planChunkNames(context, islands, included, [...routeIndexes.keys()], root, eager);
       return names.get(moduleId) ?? null;
     },
   };
@@ -160,13 +191,27 @@ function planChunkNames(
   included: ReadonlySet<string>,
   routePatterns: readonly string[],
   root: string,
+  eager: ReadonlySet<string>,
 ): Map<string, string> {
+  const islandGroups = new Map<string, string[]>();
   const readers = new Map<string, ModuleReaders>();
   const signatures = new Map<string, { modules: string[]; startSets: Set<string> }>();
   const factsOf = createModuleFacts(context);
   for (const id of included) {
     if (id === ROLLDOWN_RUNTIME_MODULE || STYLE_MODULE.test(id) || REACT_MODULE.test(id)) continue;
     const facts = factsOf(id);
+    const key = moduleKey(id);
+    if (facts && !facts.isEntry && eager.has(key) && islands.has(key)) {
+      // An island only the client's island loader imports: islands that hydrate as soon as the
+      // page loads on the same routes load together, so they can share a file.
+      if (facts.importerCount === 0 && facts.dynamicImporterCount === 1) {
+        const routes = [...new Set(islands.get(key))].sort((a, b) => a - b).join(",");
+        let group = islandGroups.get(routes);
+        if (!group) islandGroups.set(routes, (group = []));
+        group.push(id);
+      }
+      continue;
+    }
     if (!facts || facts.startPoint) continue;
     if (!readers.has(id)) collectReaders(id, factsOf, islands, included, readers);
     const reached = readers.get(id);
@@ -182,6 +227,16 @@ function planChunkNames(
     group.startSets.add([[...reached.islands].sort().join("\n"), lazy, entries].join("\0"));
   }
   const names = new Map<string, string>();
+  for (const [routes, group] of islandGroups) {
+    if (group.length < 2) continue;
+    const key = routes
+      .split(",")
+      .map((index) => routePatterns[Number(index)])
+      .sort()
+      .join("\n");
+    const name = `islands-${createHash("sha256").update(key).digest("hex").slice(0, 8)}`;
+    for (const id of group) names.set(id, name);
+  }
   // Route patterns and paths from the app's root, so a build names a chunk the same on every
   // machine and keeps its name when other routes change.
   const portable = (id: string) => moduleKey(path.relative(root, id));
@@ -208,6 +263,10 @@ interface ModuleFacts {
   isEntry: boolean;
   /** An entry or a dynamically imported module: a chunk starts with it. */
   startPoint: boolean;
+  /** How many modules import it statically. */
+  importerCount: number;
+  /** How many modules import it with `import()`. */
+  dynamicImporterCount: number;
   /** Declared free of side effects (`moduleSideEffects: false`). */
   sideEffectFree: boolean;
   /** Every module it is linked to: what it imports and what imports it, statically or not. */
@@ -235,17 +294,15 @@ function createModuleFacts(context: ChunkingContext): (id: string) => ModuleFact
       const isEntry = info.isEntry;
       const importedIds = info.importedIds;
       const dynamicImporters = info.dynamicImporters;
+      const importers = info.importers;
       known = {
         id,
         isEntry,
         startPoint: isEntry || dynamicImporters.length > 0,
+        importerCount: importers.length,
+        dynamicImporterCount: dynamicImporters.length,
         sideEffectFree: info.moduleSideEffects === false,
-        linked: [
-          ...importedIds,
-          ...info.dynamicallyImportedIds,
-          ...info.importers,
-          ...dynamicImporters,
-        ],
+        linked: [...importedIds, ...info.dynamicallyImportedIds, ...importers, ...dynamicImporters],
         shape: readModuleShape(info.code, importedIds, info.exports),
       };
     } else known = null;

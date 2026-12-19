@@ -73,6 +73,8 @@ export interface FarmClientChunksOptions {
    * one chunk per set of routes that load them ({@link createFarmRouteChunkGroup}).
    */
   islandRoutes?: FarmIslandRoutes;
+  /** Islands that hydrate when their page loads, which can share a file (`collectFarmEagerIslands`). */
+  eagerIslands?: ReadonlySet<string>;
   /** The app's root, which the merged chunks' names are independent of. */
   root?: string;
 }
@@ -113,7 +115,11 @@ export function createFarmClientChunksPlugin(options: FarmClientChunksOptions) {
         // order: the same output requirements as copying.
         const routeGroup =
           options.islandRoutes && compatible
-            ? createFarmRouteChunkGroup(options.islandRoutes, options.root ?? process.cwd())
+            ? createFarmRouteChunkGroup(
+                options.islandRoutes,
+                options.root ?? process.cwd(),
+                options.eagerIslands,
+              )
             : undefined;
         if (!inline && !islands && !routeGroup) return null;
         const groups = [

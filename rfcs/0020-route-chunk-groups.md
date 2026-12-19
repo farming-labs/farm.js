@@ -103,6 +103,16 @@ predate the bound on copies described above, which moves the median route to 26 
 The fixture assigns components to pages at random, so it merges less than an app whose islands
 render together.
 
+### Islands that hydrate together
+
+The islands themselves are dynamic entries, one file each. An island that hydrates on load
+(`collectFarmEagerIslands`: `load` wherever it renders), that only the client's island loader
+imports, and whose routes are known shares a file, `islands-<hash of its routes>`, with the other
+such islands on the same routes. A route renders all of them, so it loads no code it didn't load
+before; it makes one request for them instead of one each. Under strict execution order each
+island's module still runs when its own import does. Islands that wait for `idle`, `visible` or
+`interaction` keep their own files, so a merged file never makes one download earlier.
+
 ## Limits
 
 - A route loads the code of every island it reaches statically, including an island that a
