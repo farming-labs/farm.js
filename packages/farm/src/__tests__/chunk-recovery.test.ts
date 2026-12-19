@@ -157,9 +157,12 @@ describe("chunk error recovery", () => {
     link.href = href;
     document.head.append(link);
     try {
-      link.dispatchEvent(new Event("error"));
+      const failure = new Event("error");
+      link.dispatchEvent(failure);
       expect(reload).not.toHaveBeenCalled();
       expect(storage.getItem("attempt")).toBeNull();
+      // Observers such as the runtime error overlay still see a chunk error.
+      expect(isChunkLoadError(failure)).toBe(true);
 
       const rejection = new Event("unhandledrejection");
       Object.defineProperty(rejection, "reason", {
