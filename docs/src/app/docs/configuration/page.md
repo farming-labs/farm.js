@@ -482,8 +482,23 @@ priority.
 In islands mode, a React app's client build also puts React, its JSX runtime, and React DOM in one
 chunk.
 
+In islands mode, every island is an entry of its own, so automatic chunking splits the code islands
+share into a chunk for each combination of islands, even when those islands always render together.
+The web client instead puts the modules islands share into one chunk per set of routes that load
+them (`chunks/routes-<id>-h<hash>.js`). Farm.js knows each island's routes from the build: the islands
+that a route's page, layouts and route slots reach through server imports. A module's set also
+counts each lazy import and entry that reaches it, so a lazily imported module never loads the rest
+of a merged chunk. The build follows the bindings each module imports, as tree shaking does, so an
+island that imports one icon from a package's barrel file does not reach the others. Shared code
+that would form the same chunk either way keeps the bundler's chunk and the 32 KB copy. A route
+loads the code of every island its server components can render, including one that a particular
+response leaves out, such as an island inside a conditional branch. See
+[RFC 0020](https://github.com/farming-labs/farm.js/blob/main/rfcs/0020-route-chunk-groups.md).
+
 Setting `codeSplitting`, `advancedChunks`, `manualChunks`, or `inlineDynamicImports`, in
-`vite.build` or from a Vite plugin's `config` hook, replaces both with the app's own split.
+`vite.build` or from a Vite plugin's `config` hook, replaces all of these with the app's own split.
+An islands app that set its own `codeSplitting` only to put React in one chunk can remove it: the
+default already does.
 `codeSplitting: true` restores the bundler's automatic chunking. An output that sets
 `strictExecutionOrder: false` or `preserveModules` keeps automatic chunking too. Rolldown's strict
 execution order has an open issue with top-level `await` inside a static import cycle

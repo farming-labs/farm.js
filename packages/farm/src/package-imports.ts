@@ -199,7 +199,8 @@ const EXPORT_DECLARATION_RE =
 const LIST_STRING_OR_COMMENT_RE =
   /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
 
-function specifiers(list: string): Array<{ imported: string; local: string }> {
+/** The names of an import or export list (`a, b as c`), without type-only ones. */
+export function specifiers(list: string): Array<{ imported: string; local: string }> {
   return list
     .replace(LIST_STRING_OR_COMMENT_RE, (match, quoted?: string) => quoted ?? "")
     .split(",")

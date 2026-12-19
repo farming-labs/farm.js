@@ -354,6 +354,7 @@ import {
 } from "./client-sourcemaps";
 import { startFarmClientBrotliAssets, writeFarmClientBrotliAssets } from "./client-brotli-assets";
 import { createFarmClientChunksPlugin } from "./client-chunks";
+import { collectFarmIslandRoutes } from "./client-route-chunks";
 import { resolveFarmInstrumentationFile } from "../instrumentation";
 import { getFarmPresetRuntime, resolveCloudflareProcessEnvFlags } from "../deployment";
 import { isFarmPreviewDeploymentEnvironment } from "../deployment-environment";
@@ -2530,7 +2531,9 @@ async function buildClient(
     sourceSnapshot
       ? withFarmSourceSnapshotOf(sourceSnapshot, operation)
       : withFarmSourceSnapshot(operation);
-  const { clientLayouts, clientRouteSlots } = plan(() => {
+  // A page or layout the build couldn't inspect may render any island (client-route-chunks.ts).
+  let uninspectedRouteFile = false;
+  const { clientLayouts, clientRouteSlots, serverSlotPlans } = plan(() => {
     const clientLayouts = layoutRoutes.map((layout) => {
       try {
         const metadata = getCachedClientModuleHydrationPlan(
@@ -2558,6 +2561,7 @@ async function buildClient(
         };
       } catch (error) {
         logger.warn(`⚠️  Could not inspect layout file ${layout.modulePath}: ${error}`);
+        uninspectedRouteFile = true;
         return {
           ...layout,
           shouldHydrate: false,
@@ -2732,6 +2736,7 @@ async function buildClient(
         }
       } catch (error) {
         logger.warn(`⚠️  Could not inspect route file ${route.modulePath}: ${error}`);
+        uninspectedRouteFile = true;
       }
     }
 
@@ -2783,7 +2788,7 @@ async function buildClient(
         return false;
       }
     });
-    return { clientLayouts, clientRouteSlots };
+    return { clientLayouts, clientRouteSlots, serverSlotPlans };
   });
 
   // The docs runtime answers its own pages before the app's page routes, so the client table
@@ -2817,6 +2822,31 @@ async function buildClient(
   // without its client routes, so it fails the build here instead.
   createFarmRouter(clientRouteTable.map((route) => ({ path: route.pattern, meta: route })));
   await writeFarmClientRouteTable(path.dirname(outputDir), clientRouteTable);
+  // Islands mode's web client puts the modules islands share in one chunk per set of routes that
+  // load them. A docs adapter renders its pages under the app's layouts without a client route, so
+  // the islands of the layouts and slots there have no known routes and count as lazy entries.
+  const adapterDocsDirectories = adapterOwnsDocsRuntime
+    ? [
+        ...docsEntries,
+        ...pageRoutes.filter((route) => isAdapterDocsRoute(route.pattern)).map(routeDirectory),
+      ]
+    : [];
+  const islandRoutes =
+    islandsMode && !uninspectedRouteFile
+      ? collectFarmIslandRoutes(
+          clientPages,
+          adapterDocsDirectories.flatMap((directory) => [
+            ...clientLayouts
+              .filter((layout) => layoutAppliesToRoute(layout.pattern, directory))
+              .flatMap((layout) => layout.isolatedBoundaries),
+            ...serverSlotPlans
+              .filter(({ slot }) =>
+                layoutAppliesToRoute(slot.ownerDirectory ?? slot.ownerPattern, directory),
+              )
+              .flatMap(({ plan }) => plan.isolatedBoundaries),
+          ]),
+        )
+      : undefined;
 
   // The web client, then (for an app with a `mobile` block) the mobile client: the same entry
   // and graph with `platform()` as "mobile" and the shell's navigation delegate, written next to
@@ -3071,6 +3101,7 @@ async function buildClient(
           createFarmClientChunksPlugin({
             inlineCommonChunks: platform === "web",
             islandsReact: islandsMode && isReactRenderer(config.renderer),
+            ...(platform === "web" && islandRoutes ? { islandRoutes, root } : {}),
           }),
           farmServerOnlyEntriesPlugin({
             // A desktop app's client is the web target, and its `platform()` says "desktop".

@@ -1,4 +1,5 @@
 import type { CodeSplittingOptions, OutputOptions } from "rolldown";
+import { createFarmRouteChunkGroup, type FarmIslandRoutes } from "./client-route-chunks";
 import { createFarmIslandsReactOutput } from "./islands-react-chunk";
 
 /**
@@ -49,6 +50,13 @@ export interface FarmClientChunksOptions {
   inlineCommonChunks: boolean;
   /** Put React in one chunk ({@link createFarmIslandsReactOutput}): islands mode with React. */
   islandsReact: boolean;
+  /**
+   * Islands mode's web client: the routes each island renders on. Modules islands share go into
+   * one chunk per set of routes that load them ({@link createFarmRouteChunkGroup}).
+   */
+  islandRoutes?: FarmIslandRoutes;
+  /** The app's root, which the merged chunks' names are independent of. */
+  root?: string;
 }
 
 /**
@@ -67,11 +75,22 @@ export function createFarmClientChunksPlugin(options: FarmClientChunksOptions) {
       order: "post" as const,
       handler(output: OutputOptions): OutputOptions | null {
         if (CHUNKING_OPTIONS.some((key) => output[key] !== undefined)) return null;
-        const inline = options.inlineCommonChunks && canInlineCommonChunks(output);
+        const compatible = canInlineCommonChunks(output);
+        const inline = options.inlineCommonChunks && compatible;
         const islands = options.islandsReact ? createFarmIslandsReactOutput() : undefined;
-        if (!inline && !islands) return null;
+        // Captured modules leave their dependencies to other chunks, which needs strict execution
+        // order: the same output requirements as copying.
+        const routeGroup =
+          options.islandRoutes && compatible
+            ? createFarmRouteChunkGroup(options.islandRoutes, options.root ?? process.cwd())
+            : undefined;
+        if (!inline && !islands && !routeGroup) return null;
+        const groups = [
+          ...((islands?.codeSplitting as CodeSplittingOptions | undefined)?.groups ?? []),
+          ...(routeGroup ? [routeGroup] : []),
+        ];
         const codeSplitting: CodeSplittingOptions = {
-          ...(islands?.codeSplitting as CodeSplittingOptions | undefined),
+          ...(groups.length > 0 ? { groups } : {}),
           ...(inline
             ? {
                 experimentalInlineCommonChunks: {
@@ -83,6 +102,7 @@ export function createFarmClientChunksPlugin(options: FarmClientChunksOptions) {
         };
         return {
           ...output,
+          ...(routeGroup ? { strictExecutionOrder: true } : {}),
           codeSplitting,
           ...(islands ? { postBanner: output.postBanner ?? islands.postBanner } : {}),
         };

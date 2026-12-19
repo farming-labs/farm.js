@@ -47,8 +47,27 @@ function staticClosure(graph, start, into = new Set()) {
   return into;
 }
 
-/** Metrics for one fixture build. `routes` are pathnames; each maps to src/app<path>/page.tsx. */
-export function analyzeBuild(appRoot, routes) {
+/**
+ * The client modules a fixture route loads: its page, or in islands mode the client components its
+ * page and the root layout render, which hydrate as islands.
+ */
+export function routeModules(appRoot, route, islands) {
+  const page = `/src/app${route === "/" ? "" : route}/page.tsx`;
+  if (!islands) return [page];
+  const source = fs.readFileSync(path.join(appRoot, page), "utf8");
+  return [
+    "/src/components/site-header.tsx",
+    ...[...source.matchAll(/from "@\/components\/(c\d+)"/g)].map(
+      ([, component]) => `/src/components/${component}.tsx`,
+    ),
+  ];
+}
+
+/**
+ * Metrics for one fixture build. `routes` are pathnames; each maps to src/app<path>/page.tsx. In
+ * islands mode a route also loads the renderer (React DOM and the islands runtime).
+ */
+export function analyzeBuild(appRoot, routes, { islands = false } = {}) {
   const buildDir = path.join(appRoot, ".farm");
   const publicDir = path.join(buildDir, ".output/public");
   const graph = readGraph(publicDir);
@@ -64,15 +83,23 @@ export function analyzeBuild(appRoot, routes) {
   const missingPreloads = manifest.files.filter((file) => !graph.has(file));
   const entryClosure = staticClosure(graph, entryFile);
   const perRoute = {};
+  const renderer = islands ? (manifest.renderer ?? []) : [];
   for (const route of routes) {
-    const moduleId = `/src/app${route === "/" ? "" : route}/page.tsx`;
-    const preloadIndexes = [...manifest.entry, ...(manifest.modules[moduleId] ?? [])];
+    const moduleIds = routeModules(appRoot, route, islands);
+    const preloadIndexes = [
+      ...manifest.entry,
+      ...renderer,
+      ...moduleIds.flatMap((moduleId) => manifest.modules[moduleId] ?? []),
+    ];
     const preloads = [...new Set(preloadIndexes.map((index) => manifest.files[index]))];
-    const pageChunk = manifest.modules[moduleId]
-      ? manifest.files[manifest.modules[moduleId][0]]
-      : undefined;
     const closure = new Set(entryClosure);
-    if (pageChunk) staticClosure(graph, pageChunk, closure);
+    for (const index of renderer) staticClosure(graph, manifest.files[index], closure);
+    for (const moduleId of moduleIds) {
+      const chunk = manifest.modules[moduleId]
+        ? manifest.files[manifest.modules[moduleId][0]]
+        : undefined;
+      if (chunk) staticClosure(graph, chunk, closure);
+    }
     const files = [...closure];
     perRoute[route] = {
       // The entry script tag itself plus each modulepreload link.
@@ -117,8 +144,9 @@ export function analyzeBuild(appRoot, routes) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const [appRoot, ...routes] = process.argv.slice(2);
-  const result = analyzeBuild(appRoot, routes.length ? routes : ["/"]);
+  const islands = process.argv.includes("--islands");
+  const [appRoot, ...routes] = process.argv.slice(2).filter((arg) => arg !== "--islands");
+  const result = analyzeBuild(appRoot, routes.length ? routes : ["/"], { islands });
   const { perRoute: _perRoute, ...rest } = result;
   console.log(JSON.stringify(rest, null, 2));
 }
