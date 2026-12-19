@@ -2533,6 +2533,9 @@ async function buildClient(
       : withFarmSourceSnapshot(operation);
   // A page or layout the build couldn't inspect may render any island (client-route-chunks.ts).
   let uninspectedRouteFile = false;
+  // Islands a dynamic route's page reaches: which of them render differs by URL, so they share no
+  // routes for route chunks (client-route-chunks.ts).
+  const dynamicPageIslands: IsolatedClientBoundaryReference[] = [];
   const { clientLayouts, clientRouteSlots, serverSlotPlans } = plan(() => {
     const clientLayouts = layoutRoutes.map((layout) => {
       try {
@@ -2707,6 +2710,12 @@ async function buildClient(
             root,
             islandsMode,
           );
+          if (
+            metadata.hasIsolatedClientBoundaries &&
+            route.pattern.split("/").some((segment) => segment.startsWith("["))
+          ) {
+            dynamicPageIslands.push(...metadata.isolatedBoundaries);
+          }
           clientPages.push({
             ...route,
             relativePath,
@@ -2833,9 +2842,9 @@ async function buildClient(
     : [];
   const islandRoutes =
     islandsMode && !uninspectedRouteFile
-      ? collectFarmIslandRoutes(
-          clientPages,
-          adapterDocsDirectories.flatMap((directory) => [
+      ? collectFarmIslandRoutes(clientPages, [
+          ...dynamicPageIslands,
+          ...adapterDocsDirectories.flatMap((directory) => [
             ...clientLayouts
               .filter((layout) => layoutAppliesToRoute(layout.pattern, directory))
               .flatMap((layout) => layout.isolatedBoundaries),
@@ -2845,7 +2854,7 @@ async function buildClient(
               )
               .flatMap(({ plan }) => plan.isolatedBoundaries),
           ]),
-        )
+        ])
       : undefined;
 
   // The web client, then (for an app with a `mobile` block) the mobile client: the same entry
