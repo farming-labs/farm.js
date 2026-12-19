@@ -68,9 +68,22 @@ export interface FarmClientChunksOptions {
  * automatic chunking.
  */
 export function createFarmClientChunksPlugin(options: FarmClientChunksOptions) {
+  // Modules the client imports dynamically, from the finished module graph.
+  const dynamicallyImported = new Set<string>();
   return {
     name: "farm-client-chunks",
     enforce: "post" as const,
+    buildStart() {
+      dynamicallyImported.clear();
+    },
+    buildEnd(this: {
+      getModuleIds(): Iterable<string>;
+      getModuleInfo(id: string): { dynamicImporters: readonly string[] } | null;
+    }) {
+      for (const id of this.getModuleIds()) {
+        if ((this.getModuleInfo(id)?.dynamicImporters.length ?? 0) > 0) dynamicallyImported.add(id);
+      }
+    },
     outputOptions: {
       order: "post" as const,
       handler(output: OutputOptions): OutputOptions | null {
@@ -95,7 +108,10 @@ export function createFarmClientChunksPlugin(options: FarmClientChunksOptions) {
             ? {
                 experimentalInlineCommonChunks: {
                   maxSize: FARM_CLIENT_INLINE_CHUNK_BYTES,
-                  exclude: STYLE_MODULE,
+                  // A module the client also imports dynamically (under strict execution order it
+                  // has no facade chunk) keeps one chunk: a copy in a reader's chunk made that
+                  // reader the chunk a document preloads for it, with all of the reader's imports.
+                  exclude: [STYLE_MODULE, (id: string) => dynamicallyImported.has(id)],
                 },
               }
             : {}),
