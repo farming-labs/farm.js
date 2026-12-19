@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { initSync as initModuleLexer, parse as lexModule } from "es-module-lexer";
-import type { ChunkingContext, CodeSplittingGroup, ModuleInfo } from "rolldown";
+import type { ChunkingContext, CodeSplittingGroup } from "rolldown";
 import { specifiers } from "../package-imports";
 
 /**
@@ -163,11 +163,12 @@ function planChunkNames(
 ): Map<string, string> {
   const readers = new Map<string, ModuleReaders>();
   const signatures = new Map<string, { modules: string[]; startSets: Set<string> }>();
+  const factsOf = createModuleFacts(context);
   for (const id of included) {
     if (id === ROLLDOWN_RUNTIME_MODULE || STYLE_MODULE.test(id) || REACT_MODULE.test(id)) continue;
-    const info = context.getModuleInfo(id);
-    if (!info || isStartPoint(info)) continue;
-    if (!readers.has(id)) collectReaders(id, context, islands, included, readers);
+    const facts = factsOf(id);
+    if (!facts || facts.startPoint) continue;
+    if (!readers.has(id)) collectReaders(id, factsOf, islands, included, readers);
     const reached = readers.get(id);
     if (!reached || reached.islands.size === 0) continue;
     const lazy = [...reached.lazy].sort().join("\n");
@@ -201,9 +202,56 @@ function planChunkNames(
   return names;
 }
 
-/** An entry or a dynamically imported module: a chunk starts with it. */
-function isStartPoint(info: ModuleInfo): boolean {
-  return info.isEntry || info.dynamicImporters.length > 0;
+/** What the planner needs to know of a module, read once from the bundler's module info. */
+interface ModuleFacts {
+  id: string;
+  isEntry: boolean;
+  /** An entry or a dynamically imported module: a chunk starts with it. */
+  startPoint: boolean;
+  /** Declared free of side effects (`moduleSideEffects: false`). */
+  sideEffectFree: boolean;
+  /** Every module it is linked to: what it imports and what imports it, statically or not. */
+  linked: readonly string[];
+  shape: ModuleShape;
+}
+
+/**
+ * Reads each module's info from the bundler at most once.
+ *
+ * Each `getModuleInfo` call builds a new object, with the module's code, across the bundler's
+ * native boundary, and the chunking callback that plans the names keeps every one of them alive
+ * until it returns. Asking for a module on each edge of each start point's walk ran a large app's
+ * build out of memory; this keeps only the facts the plan uses, one set per module.
+ */
+function createModuleFacts(context: ChunkingContext): (id: string) => ModuleFacts | null {
+  const facts = new Map<string, ModuleFacts | null>();
+  return (id) => {
+    let known = facts.get(id);
+    if (known !== undefined) return known;
+    const info = context.getModuleInfo(id);
+    if (info) {
+      // Each property of the info is a getter that copies its value out of the bundler again, the
+      // module's whole code for `code`: read each one once.
+      const isEntry = info.isEntry;
+      const importedIds = info.importedIds;
+      const dynamicImporters = info.dynamicImporters;
+      known = {
+        id,
+        isEntry,
+        startPoint: isEntry || dynamicImporters.length > 0,
+        sideEffectFree: info.moduleSideEffects === false,
+        linked: [
+          ...importedIds,
+          ...info.dynamicallyImportedIds,
+          ...info.importers,
+          ...dynamicImporters,
+        ],
+        shape: readModuleShape(info.code, importedIds, info.exports),
+      };
+    } else known = null;
+    facts.set(id, known);
+    return known;
+  };
 }
 
 /** The names a module asks of another: some, all of them (a namespace), or none (`import "x"`). */
@@ -236,21 +284,25 @@ const unquote = (name: string) => name.replace(/^(["'])(.*)\1$/, "$2");
  * resolved it to: `importedIds` lists them in the order the code first names their specifiers.
  * A module the lexer can't read, or whose specifiers don't pair up, imports all it names.
  */
-function readModuleShape(info: ModuleInfo): ModuleShape {
+function readModuleShape(
+  code: string | null,
+  importedIds: readonly string[],
+  exportNames: readonly string[],
+): ModuleShape {
   const opaque: ModuleShape = {
-    imports: info.importedIds.map((id) => ({ id, names: "all" })),
+    imports: importedIds.map((id) => ({ id, names: "all" })),
     reexports: new Map(),
     stars: [],
-    exports: new Set(info.exports.filter((name) => name !== "*")),
+    exports: new Set(exportNames.filter((name) => name !== "*")),
   };
-  if (info.code == null) return opaque;
+  if (code == null) return opaque;
   if (!moduleLexerReady) {
     initModuleLexer();
     moduleLexerReady = true;
   }
   let lexed: ReturnType<typeof lexModule>;
   try {
-    lexed = lexModule(info.code);
+    lexed = lexModule(code);
   } catch {
     return opaque;
   }
@@ -258,9 +310,9 @@ function readModuleShape(info: ModuleInfo): ModuleShape {
   const declarations = imports.filter((entry) => entry.d === -1 && entry.n !== undefined);
   const specifierIds = new Map<string, string>();
   for (const { n } of declarations) {
-    if (!specifierIds.has(n!)) specifierIds.set(n!, info.importedIds[specifierIds.size]!);
+    if (!specifierIds.has(n!)) specifierIds.set(n!, importedIds[specifierIds.size]!);
   }
-  if (specifierIds.size !== info.importedIds.length) return opaque;
+  if (specifierIds.size !== importedIds.length) return opaque;
 
   const shape: ModuleShape = {
     imports: [],
@@ -272,7 +324,7 @@ function readModuleShape(info: ModuleInfo): ModuleShape {
   const locals = new Map<string, Binding>();
   for (const declaration of declarations) {
     const id = specifierIds.get(declaration.n!)!;
-    const statement = info.code.slice(declaration.ss, declaration.se);
+    const statement = code.slice(declaration.ss, declaration.se);
     const star = /^export\s*\*\s*(?:as\s+([\w$]+|"[^"]*"|'[^']*')\s*)?from\b/.exec(statement);
     if (star) {
       if (star[1]) shape.reexports.set(unquote(star[1]), { id, name: "*" });
@@ -333,40 +385,28 @@ function readModuleShape(info: ModuleInfo): ModuleShape {
  */
 function collectReaders(
   seed: string,
-  context: ChunkingContext,
+  factsOf: (id: string) => ModuleFacts | null,
   islands: ReadonlyMap<string, number[]>,
   included: ReadonlySet<string>,
   readers: Map<string, ModuleReaders>,
 ): void {
   const linked = new Set<string>();
-  const startPoints: ModuleInfo[] = [];
+  const startPoints: ModuleFacts[] = [];
   const pending = [seed];
   for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
     if (linked.has(id) || readers.has(id)) continue;
     linked.add(id);
-    const info = context.getModuleInfo(id);
-    if (!info) continue;
-    if (isStartPoint(info)) startPoints.push(info);
-    pending.push(
-      ...info.importedIds,
-      ...info.dynamicallyImportedIds,
-      ...info.importers,
-      ...info.dynamicImporters,
-    );
+    const facts = factsOf(id);
+    if (!facts) continue;
+    if (facts.startPoint) startPoints.push(facts);
+    for (const other of facts.linked) if (!linked.has(other)) pending.push(other);
   }
   for (const id of linked) {
     readers.set(id, { routes: new Set(), islands: new Set(), lazy: new Set(), entries: new Set() });
   }
 
-  const shapes = new Map<string, ModuleShape | null>();
-  const shapeOf = (id: string) => {
-    let shape = shapes.get(id);
-    if (shape === undefined) {
-      const info = context.getModuleInfo(id);
-      shapes.set(id, (shape = info ? readModuleShape(info) : null));
-    }
-    return shape;
-  };
+  const shapeOf = (id: string) => factsOf(id)?.shape ?? null;
+  const sideEffectFree = (id: string) => factsOf(id)?.sideEffectFree === true;
   // The names a module exports through `export *` too, for finding which star provides a name.
   const allExports = new Map<string, Set<string>>();
   const exportsOf = (id: string): ReadonlySet<string> => {
@@ -420,21 +460,26 @@ function collectReaders(
           ...[...shape.reexports.values()].map((binding) => binding.id),
           ...shape.stars,
         ]) {
-          if (context.getModuleInfo(dependency)?.moduleSideEffects === false) continue;
+          if (evaluated.has(dependency) || sideEffectFree(dependency)) continue;
           if (included.has(dependency)) run(dependency);
           pending.push(dependency);
         }
       }
     };
     // A name asked of a module that declares none it passes on: what its code imports provides it.
+    // A dropped module's imports are asked once, however many of its names are.
+    const provided = new Set<string>();
     const provide = (id: string) => {
       if (included.has(id) || id === start.id) run(id);
-      else for (const declaration of shapeOf(id)?.imports ?? []) requests.push(declaration);
+      else if (!provided.has(id)) {
+        provided.add(id);
+        for (const declaration of shapeOf(id)?.imports ?? []) requests.push(declaration);
+      }
     };
     for (let request = requests.pop(); request; request = requests.pop()) {
       const { id, names } = request;
       if (included.has(id) || id === start.id) run(id);
-      else if (context.getModuleInfo(id)?.moduleSideEffects !== false) evaluate(id);
+      else if (!sideEffectFree(id)) evaluate(id);
       if (names === "none") continue;
       const shape = shapeOf(id);
       if (!shape) continue;
