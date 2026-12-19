@@ -178,10 +178,10 @@ export default () => [${read.map((icon) => `Icon${icon}()`).join(", ")}];`;
         experimentalInlineCommonChunks: { maxSize: FARM_CLIENT_INLINE_CHUNK_BYTES },
       },
     });
-    const { exclude } = (webOutput()!.codeSplitting as any).experimentalInlineCommonChunks;
-    expect(exclude.test("/app/src/app/globals.css")).toBe(true);
-    expect(exclude.test("/app/src/card.module.scss?used")).toBe(true);
-    expect(exclude.test("/app/src/card.tsx")).toBe(false);
+    const [styles] = (webOutput()!.codeSplitting as any).experimentalInlineCommonChunks.exclude;
+    expect(styles.test("/app/src/app/globals.css")).toBe(true);
+    expect(styles.test("/app/src/card.module.scss?used")).toBe(true);
+    expect(styles.test("/app/src/card.tsx")).toBe(false);
   });
 
   it("leaves chunks to an app whose output options split them", () => {

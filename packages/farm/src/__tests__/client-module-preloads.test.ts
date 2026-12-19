@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { rolldown } from "rolldown";
 import { describe, expect, it, vi } from "vitest";
+import { createFarmClientChunksPlugin } from "../nitro/client-chunks";
 import {
   collectFarmClientModulePreloads,
   createFarmClientModulePreloadPlugin,
@@ -454,6 +455,59 @@ describe("client module preloads", () => {
       const files = (indexes: number[] = []) => indexes.map((index) => manifest.files[index]);
       expect(files(manifest.modules["/theme.js"])).toEqual([themeChunk.fileName]);
       expect(files(manifest.modules["/later.js"])[0]).toMatch(/^later-/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a module the client imports dynamically in one chunk for its preloads", async () => {
+    // `steps` is small enough to copy, the client imports it dynamically, and `hero` imports it
+    // statically. `hero` is itself imported dynamically and by `page`, so neither has a facade.
+    // Copied into `hero`, `steps` had two chunks, and documents preloaded `hero` and its imports
+    // for it.
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "farm-preloads-copied-")));
+    try {
+      const write = (file: string, code: string) => fs.writeFileSync(path.join(dir, file), code);
+      write(
+        "farm-client.js",
+        `globalThis.load = { hero: () => import("./hero.js"), steps: () => import("./steps.js"), page: () => import("./page.js") };`,
+      );
+      write("steps.js", `export const steps = "steps-${"s".repeat(500)}";`);
+      write(
+        "hero.js",
+        `import { steps } from "./steps.js"; export const hero = "hero-${"h".repeat(5000)}" + steps;`,
+      );
+      write("page.js", `import { hero } from "./hero.js"; export const page = "page" + hero;`);
+      const bundle = await rolldown({
+        input: { "farm-client": path.join(dir, "farm-client.js") },
+        preserveEntrySignatures: false,
+        plugins: [
+          createFarmClientChunksPlugin({ inlineCommonChunks: true, islandsReact: false }),
+          createFarmClientModulePreloadPlugin({
+            root: dir,
+            buildDir: dir,
+            entryName: "farm-client",
+          }),
+        ],
+      });
+      const { output } = await bundle.write({ dir: path.join(dir, "out"), format: "es" });
+      const holding = (module: string) =>
+        output
+          .filter(
+            (chunk) => chunk.type === "chunk" && chunk.moduleIds.includes(path.join(dir, module)),
+          )
+          .map((chunk) => chunk.fileName);
+      expect(holding("steps.js")).toEqual([expect.stringMatching(/^steps-/)]);
+
+      const manifest = (await readFarmClientModulePreloads(dir))!;
+      const files = (indexes: number[] = []) => indexes.map((index) => manifest.files[index]);
+      expect(files(manifest.modules["/steps.js"])).toEqual(holding("steps.js"));
+      // `hero` stays out of `page` too, and loads `steps` with it.
+      expect(holding("hero.js")).toEqual([expect.stringMatching(/^hero-/)]);
+      expect(files(manifest.modules["/hero.js"])).toEqual([
+        ...holding("hero.js"),
+        ...holding("steps.js"),
+      ]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
