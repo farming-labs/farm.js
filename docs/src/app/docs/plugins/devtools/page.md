@@ -57,6 +57,7 @@ the separate Hints plugin.
 | Systems     | Integration routes, middleware/provider/model counts, request middleware, and KV mount metadata.                                |
 | Plugins     | Active Farm.js plugins in execution order, with versions and declared server/client hook names.                                 |
 | Runtime     | Deployment target, Nitro preset, output directory, schedules, workflows, layers, feature switches, and environment key names.   |
+| Traffic     | Classified AI crawler, user-triggered agent, and human requests when `observability.tracing.classifyTraffic` is enabled.        |
 | Inspect     | Source and served JavaScript for already-transformed browser modules, with imports and importers.                               |
 | Diagnostics | Runtime configuration checks shared with `farm doctor`. These are not TypeScript or accessibility checks.                       |
 | Snapshot    | The current JSON snapshot, with syntax highlighting and copy support.                                                           |

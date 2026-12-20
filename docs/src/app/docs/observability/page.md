@@ -277,6 +277,43 @@ example in middleware. `classifyFarmClient(request)` also names clients that are
 as browsers, search crawlers and scripts, the way [Farm.js Infra analytics](/docs/infra-analytics#which-client-sent-a-request)
 reports them.
 
+## Tag AI crawler and agent traffic in request spans
+
+Request span traffic classification is opt-in. Enable `classifyTraffic` under `observability.tracing`
+to tag incoming request spans with `farm.traffic.category` and, when a known AI token matches,
+`farm.traffic.agent`:
+
+```ts title="farm.config.ts"
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  observability: {
+    tracing: {
+      classifyTraffic: true,
+    },
+  },
+});
+```
+
+`classifyFarmTraffic(userAgent)` reads from the shared `FARM_AI_CRAWLERS` list used by
+`agent.crawlers` `robots.txt` generation so robots rules and span tags never drift apart.
+User-triggered agents (`FARM_AI_USER_AGENTS`: `ChatGPT-User`, `Claude-User`, and `Perplexity-User`)
+are split out of the `search` group for tracing while remaining in `FARM_AI_CRAWLERS.search` so
+generated `robots.txt` output is unchanged.
+
+| Category           | Meaning                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------ |
+| `training-crawler` | AI training crawlers (`GPTBot`, `ClaudeBot`, `Google-Extended`, `CCBot`, and similar).     |
+| `search-crawler`   | AI search index crawlers (`OAI-SearchBot`, `Claude-SearchBot`, `PerplexityBot`).           |
+| `agent`            | User-triggered AI fetchers (`ChatGPT-User`, `Claude-User`, `Perplexity-User`).             |
+| `human`            | Requests whose `User-Agent` does not match a known AI crawler or agent token (no `agent`). |
+
+Raw `User-Agent` headers are never attached to spans. Outside production, Farm.js also keeps a
+bounded list of the 100 most recent classified requests (path only, never query strings) for the
+**Traffic** view in `@farm.js/devtools`. Requests under `/__farm/devtools` and `ignorePaths` are
+excluded. The matched route pattern and trace ID are recorded only while an OpenTelemetry SDK is
+registered, for example through `@farm.js/otel`; without one, the view shows the request path.
+
 ## Middleware event payloads
 
 Middleware events are emitted for both `farm.config.ts` middleware entries and `src/app/**/middleware.ts` files in development and production.
