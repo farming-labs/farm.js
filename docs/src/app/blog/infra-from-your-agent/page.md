@@ -47,36 +47,38 @@ In clients configured with JSON:
 
 The first time the agent uses it, Farm.js Infra opens in your browser. The page shows which app is asking, where approving sends you, and the access: **Read only**, or **Read and deploy**. Approve, and the agent is connected.
 
-<span id="what-you-can-ask" className="blog-heading-anchor" />
+<span id="what-it-can-read" className="blog-heading-anchor" />
 
-## What you can ask
+## What your agent can read
 
-| Ask                                     | What the agent does                                                  |
-| --------------------------------------- | -------------------------------------------------------------------- |
-| "Why did the last build fail?"          | Reads the build log with `get_build_logs`.                           |
-| "Any 500s in production today?"         | Searches runtime logs with `get_runtime_logs`.                       |
-| "Add STRIPE_KEY from my .env"           | Sets one variable with `set_env_vars` and keeps the rest.            |
-| "Ship main to production"               | Deploys with `deploy` and follows the build.                         |
-| "Roll back production"                  | Serves the previous deployment again with `rollback`, no rebuild.    |
-| "Point shop.example.com at this app"    | Adds the domain with `add_domain` and returns the DNS record to set. |
-| "Did last night's cron run?"            | Reads its runs with `list_cron_runs`.                                |
-| "What changed in the last few commits?" | Reads the repository with `list_commits` and `read_file`.            |
+Ask in plain words, and the agent picks the tool.
 
-The agent sees only the tools its access allows. With **Read only**, it can look but not change anything.
+| Ask                                     | What the agent reads                                   |
+| --------------------------------------- | ------------------------------------------------------ |
+| "Why did the last build fail?"          | The build log, with `get_build_logs`.                  |
+| "Any 500s in production today?"         | Runtime logs, with `get_runtime_logs`.                 |
+| "What's live right now?"                | Deployments and their status, with `list_deployments`. |
+| "Which requests failed on my preview?"  | The preview's request log, with `get_preview`.         |
+| "Did last night's cron run?"            | Its runs, with `list_cron_runs`.                       |
+| "What changed in the last few commits?" | The repository, with `list_commits` and `read_file`.   |
 
-<span id="previews" className="blog-heading-anchor" />
+With **Read only** access, that's all it can do.
 
-## Previews
+<span id="what-it-can-do" className="blog-heading-anchor" />
 
-[Instant Previews](/docs/preview), the public URLs `farm preview` gives an app running on your machine, are a resource now, like deployments. Ask "how is my preview doing?" and the agent lists your previews with `list_previews`, reads the requests one served with `get_preview`, and closes one with `stop_preview`.
+## What your agent can do
 
-Opening a preview happens on your machine, next to `farm dev`, so it's the CLI's job. To let your agent open one too, add the CLI's local server:
+With **Read and deploy**, it can change things too, with the same checks as the dashboard.
 
-```bash
-claude mcp add farm -- npx farm preview --mcp
-```
+| Ask                                  | What the agent does                                                  |
+| ------------------------------------ | -------------------------------------------------------------------- |
+| "Ship main to production"            | Deploys with `deploy` and follows the build.                         |
+| "Roll back production"               | Serves the previous deployment again with `rollback`, no rebuild.    |
+| "Add STRIPE_KEY from my .env"        | Sets one variable with `set_env_vars` and keeps the rest.            |
+| "Point shop.example.com at this app" | Adds the domain with `add_domain` and returns the DNS record to set. |
+| "Close my preview"                   | Stops it with `stop_preview`, so the URL can't reconnect.            |
 
-Then "give me a preview URL" returns a link like `https://my-app.preview.farmjs.dev`, with nothing built or deployed.
+> **Opening a preview.** The hosted server reads and stops [Instant Previews](/docs/preview); opening one runs on your machine. Add `npx farm preview --mcp` to your agent, and "give me a preview URL" returns one with nothing deployed. See [From a coding agent](/docs/preview#from-a-coding-agent).
 
 <span id="try-it" className="blog-heading-anchor" />
 

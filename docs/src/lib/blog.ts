@@ -427,8 +427,8 @@ export const infraMcpPost: BlogPost = {
 export const infraMcpSections = [
   ["the-short-version", "The short version"],
   ["connect", "Connect"],
-  ["what-you-can-ask", "What you can ask"],
-  ["previews", "Previews"],
+  ["what-it-can-read", "What it can read", "What your agent can read"],
+  ["what-it-can-do", "What it can do", "What your agent can do"],
   ["try-it", "Try it"],
 ] as const satisfies BlogSections;
 
