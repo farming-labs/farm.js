@@ -225,7 +225,7 @@ Subscribe the webhook endpoint to these events:
 
 | Event                                      | What Farm.js does with it                                                      |
 | ------------------------------------------ | ------------------------------------------------------------------------------ |
-| `checkout.session.completed`               | Fulfills the checkout                                                          |
+| `checkout.session.completed`               | Fulfills checkout only if `paymentStatus` is `paid` or `no_payment_required`   |
 | `checkout.session.async_payment_succeeded` | Fulfills a checkout paid with a delayed payment method, when the money arrives |
 | `customer.subscription.updated`            | Follows a plan switch made in Stripe                                           |
 | `customer.subscription.deleted`            | Ends the owner's plan when the subscription ends                               |
