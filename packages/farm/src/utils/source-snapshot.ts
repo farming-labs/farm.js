@@ -195,7 +195,9 @@ export class FarmSourceSnapshotStore {
  * package, a path or an export rather than by the importer, each a short string or a small
  * object. Every module that imports a package asks them again with the same key: the package's
  * manifest, directory and real path, which file an extensionless path names, and whether the
- * package's entry exports a name from a `"use client"` module.
+ * package's entry exports a name from a `"use client"` module. The app's import aliases and each
+ * route module's root inference are asked again by every plan, and hold for the whole build
+ * (`isFarmBuildSourceSnapshot`).
  */
 const BUILD_TRANSFORM_SHARED_SCOPES = [
   "package-manifest",
@@ -204,6 +206,8 @@ const BUILD_TRANSFORM_SHARED_SCOPES = [
   "realpath",
   "source-candidate",
   "export-kind",
+  "project-aliases",
+  "route-owner-inference",
 ] as const;
 
 /**
@@ -245,6 +249,15 @@ export function withFarmSourceSnapshot<T>(operation: () => T, store?: FarmSource
 /** @internal Whether a source snapshot is currently active on this call stack. */
 export function hasActiveFarmSourceSnapshot(): boolean {
   return snapshot !== undefined;
+}
+
+/**
+ * @internal Whether the active snapshot is an immutable build's: no source changes until the build
+ * ends, so an answer the dev server checks again in each plan (its files' stamps) lasts for the
+ * build. A `lasting` predicate for such answers.
+ */
+export function isFarmBuildSourceSnapshot(): boolean {
+  return snapshot !== undefined && !snapshotTracked;
 }
 
 /**

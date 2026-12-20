@@ -43,6 +43,7 @@ import {
   hasActiveFarmSourceSnapshot,
   hasFarmNodeModulesDirectory,
   hasFarmPackageManifest,
+  isFarmBuildSourceSnapshot,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
   noteFarmSourceReads,
@@ -3253,12 +3254,12 @@ function matchProjectImportAlias(alias: ProjectImportAlias, specifier: string): 
 
 function getProjectImportAliases(projectRoot: string): ProjectImportAlias[] {
   // Each bare import a plan resolves asks for the aliases; the config files' stamps are checked
-  // once per plan.
+  // once per plan, or once per build, whose config files cannot change while it runs.
   return memoizeInFarmSourceSnapshot(
     "project-aliases",
     farmSourceSnapshotPathKey(projectRoot),
     () => readProjectImportAliases(projectRoot),
-    () => false,
+    isFarmBuildSourceSnapshot,
   );
 }
 
