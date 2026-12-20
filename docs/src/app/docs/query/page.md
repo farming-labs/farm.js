@@ -6,15 +6,20 @@ section: "Data and APIs"
 
 # Query and Params
 
-Parse search params and route params with typed helpers on the server and synchronized state on the client.
+Parse search params and route params with typed helpers on the server and synchronized state on
+the client.
 
 ## Server parsing
 
 Page `search` / `searchParams` values are strings for single keys and ordered arrays for repeated
-keys, including empty values. Names such as `toString` and `hasOwnProperty` are ordinary query
-data, not inherited JavaScript methods. Farm.js omits `__proto__`, `constructor`, and `prototype`
-when converting request search parameters to objects. This representation is shared by
-development rendering, production SSR, page-data navigation, and hydration.
+keys, including empty values.
+
+- **Method names are plain keys.** Names such as `toString` and `hasOwnProperty` are ordinary
+  query data, not inherited JavaScript methods.
+- **Prototype keys are dropped.** Farm.js omits `__proto__`, `constructor`, and `prototype` when
+  converting request search parameters to objects.
+- **Every environment agrees.** This representation is shared by development rendering,
+  production SSR, page-data navigation, and hydration.
 
 `searchParams` is a promise, and its keys also read directly: `(await searchParams).q` and
 `searchParams.q` give the same value, in either server components engine, so a page written for
@@ -54,51 +59,72 @@ export function SearchControls() {
 }
 ```
 
-`throttleMs` coalesces rapid writes to the same query key. Updates to different keys are
-composed against the latest URL, and returning a value to the current URL cancels its queued write.
-The latest edit to each key wins across hook instances and overlapping multi-key updates, even
-with different throttle durations or an immediate writer. Superseding one key keeps unrelated keys
-in an older batch queued. Cancelling the newer edit does not restore an older superseded value.
-Hook values update immediately while the URL write is queued. Inline parsers, inline parser maps,
-parent rerenders, and other consumers of the same keys preserve those pending values; memoizing
-parsers is not required. Each queued key keeps its draft when another key commits.
-Consumers sharing a key parse incoming edits with their own parser, including while a URL write
-is queued. Different parser types therefore retain their own output types and defaults; removing
-a key is parsed like an absent URL value.
-Multiple `useQueryState` writers receive each other's edits immediately, even when both write
-in the same event before a throttled URL commit. A writer ignores only its own draft notification;
-there is no time window during which peer edits are dropped.
-If a component changes the key or parser it passes to the hook, the returned value is immediately
-re-parsed from the current URL plus active queued values for that URL. A queued write is cancelled
-when its owning hook changes keys or unmounts. Navigation to a different URL also discards its
-pending edits, including in a persistent layout; returning to the old URL does not restore discarded
-drafts. Writes to different query keys still compose across Farm.js's own query updates.
-
 Repeated keys have the same meaning during server rendering and in client hooks. For example,
 `?tag=react&tag=vite` is read as both values by `asArrayOf(asString)`.
 
-When Farm.js's SPA router is installed, shallow query pushes participate in its normal history index.
-Back/forward blockers therefore receive the rendered query location and can restore a blocked
-traversal without inserting a duplicate entry.
+### Shallow writes
 
 Writes are shallow by default: only the URL and the client hooks change, and the server does not
-render again. Pass `shallow: false` when server-rendered content depends on the query. Farm.js's SPA
-router then navigates to the new URL as a link to it would (`history: "replaceState"` replaces the
-entry and `scroll: true` scrolls to the top), so the page's `searchParams` and route data follow.
+render again.
+
+Pass `shallow: false` when server-rendered content depends on the query. Farm.js's SPA router
+then navigates to the new URL as a link to it would (`history: "replaceState"` replaces the entry
+and `scroll: true` scrolls to the top), so the page's `searchParams` and route data follow.
+
 The hook shows the new value right away. If the navigation is blocked or fails, it returns to the
 value in the URL.
 
+When Farm.js's SPA router is installed, shallow query pushes participate in its normal history
+index. Back/forward blockers therefore receive the rendered query location and can restore a
+blocked traversal without inserting a duplicate entry.
+
+### Throttled writes
+
+`throttleMs` coalesces rapid writes to the same query key. While writes are queued:
+
+- **Different keys compose.** Updates to different keys are composed against the latest URL.
+- **Returning to the URL's value cancels.** Returning a value to the current URL cancels its
+  queued write.
+- **The latest edit to each key wins** across hook instances and overlapping multi-key updates,
+  even with different throttle durations or an immediate writer.
+- **Older batches stay queued.** Superseding one key keeps unrelated keys in an older batch
+  queued.
+- **Superseded values stay gone.** Cancelling the newer edit does not restore an older superseded
+  value.
+
+### Pending values
+
+Hook values update immediately while the URL write is queued.
+
+- Inline parsers, inline parser maps, parent rerenders, and other consumers of the same keys
+  preserve those pending values; memoizing parsers is not required.
+- Each queued key keeps its draft when another key commits.
+
+### Hooks that share a key
+
+- **Each consumer uses its own parser.** Consumers sharing a key parse incoming edits with their
+  own parser, including while a URL write is queued. Different parser types therefore retain
+  their own output types and defaults; removing a key is parsed like an absent URL value.
+- **Writers see each other's edits at once.** Multiple `useQueryState` writers receive each
+  other's edits immediately, even when both write in the same event before a throttled URL
+  commit. A writer ignores only its own draft notification; there is no time window during which
+  peer edits are dropped.
+
+### Key changes, unmounts, and navigation
+
+- **Changing the key or parser.** If a component changes the key or parser it passes to the hook,
+  the returned value is immediately re-parsed from the current URL plus active queued values for
+  that URL.
+- **Changing keys or unmounting.** A queued write is cancelled when its owning hook changes keys
+  or unmounts.
+- **Navigating away.** Navigation to a different URL also discards its pending edits, including
+  in a persistent layout; returning to the old URL does not restore discarded drafts. Writes to
+  different query keys still compose across Farm.js's own query updates.
+
 ## Multiple query values
 
-Use `useQueryStates` when several controls should update together. This keeps the browser URL as the source of shareable state for filters, pagination, and tabs.
-Changing the parser map replaces the returned object with exactly the newly declared keys.
-
-`useQueryStates` receives drafts from both `useQueryState` and other `useQueryStates` instances
-immediately, before a throttled URL write. Each changed key is parsed with the receiving map's
-parser; unrelated local drafts are preserved, and the writer does not parse its own draft echo.
-Changing the parser map replaces its keyed subscriptions, and unmounting removes them. Receiving
-a peer's draft does not take ownership of its URL timer, so unmounting a reader does not cancel
-the writer's queued update.
+Use `useQueryStates` when several controls should update together. This keeps the browser URL as
+the source of shareable state for filters, pagination, and tabs.
 
 **src/components/product-filters.tsx**
 
@@ -136,6 +162,22 @@ export function ProductFilters() {
 }
 ```
 
+### Drafts from other hooks
+
+`useQueryStates` receives drafts from both `useQueryState` and other `useQueryStates` instances
+immediately, before a throttled URL write:
+
+- Each changed key is parsed with the receiving map's parser.
+- Unrelated local drafts are preserved.
+- The writer does not parse its own draft echo.
+- Receiving a peer's draft does not take ownership of its URL timer, so unmounting a reader does
+  not cancel the writer's queued update.
+
+### Changing the parser map
+
+Changing the parser map replaces the returned object with exactly the newly declared keys. It
+also replaces the hook's keyed subscriptions, and unmounting removes them.
+
 ## Route params
 
 Use route param parsers when dynamic segments should be typed before they hit your data layer.
@@ -155,17 +197,23 @@ export default async function UserPage({ params }: PageProps) {
 }
 ```
 
-When `parseRouteParams` or `loadRouteParams` receives `URLSearchParams`, repeated values retain URL
-order. The default `asArrayOf` format and scalar parsers receive the comma-joined value. A structured
-`asArrayOf` parser keeps every repeated entry as a distinct item, including commas within an item.
+When `parseRouteParams` or `loadRouteParams` receives `URLSearchParams`, repeated values retain
+URL order:
+
+- The default `asArrayOf` format and scalar parsers receive the comma-joined value.
+- A structured `asArrayOf` parser keeps every repeated entry as a distinct item, including commas
+  within an item.
+
 Object-based route params are unchanged.
 
 ## Pagination metadata
 
 `createPaginationMeta(searchParams, { totalItems, itemsPerPage })` returns a safe page, offset,
-limit, and next/previous flags for server-rendered lists. Missing, malformed, zero, negative, or
-unsafe `page` values fall back to page 1. `totalItems` must be a non-negative safe integer and
-`itemsPerPage` must be a positive safe integer; invalid configuration throws a `RangeError`.
+limit, and next/previous flags for server-rendered lists.
+
+Missing, malformed, zero, negative, or unsafe `page` values fall back to page 1. `totalItems` must
+be a non-negative safe integer and `itemsPerPage` must be a positive safe integer; invalid
+configuration throws a `RangeError`.
 
 ## Parser reference
 
@@ -180,6 +228,8 @@ unsafe `page` values fall back to page 1. `totalItems` must be a non-negative sa
 | `asIsoDate`         | Calendar-valid `YYYY-MM-DD` values.                       |
 | `asIsoDateTime`     | Calendar-valid ISO date-times with `Z` or numeric offset. |
 
+### Array items that contain commas
+
 `asArrayOf` keeps its existing comma-separated format by default. When items can contain commas,
 opt in to the structured format so generated URLs round-trip those values:
 
@@ -187,8 +237,9 @@ opt in to the structured format so generated URLs round-trip those values:
 const locations = asArrayOf(asString, { format: "structured" });
 ```
 
-The item parser still decides how each value is normalized. `asString` trims surrounding whitespace
-and treats an empty string as missing. Use an exact string parser when those values are significant:
+The item parser still decides how each value is normalized. `asString` trims surrounding
+whitespace and treats an empty string as missing. Use an exact string parser when those values
+are significant:
 
 ```ts
 import { asArrayOf, createParser } from "@farm.js/core/query";
@@ -200,14 +251,16 @@ const exactString = createParser<string>({
 const labels = asArrayOf(exactString, { format: "structured" });
 ```
 
-The structured parser still accepts ordinary comma URLs during migration and emits a versioned
-`~farm-array:v1:` representation only when the comma format would lose information. Because the
-default parser never reserves that namespace, existing literal values such as
+The structured parser still accepts ordinary comma URLs during migration. It emits a versioned
+`~farm-array:v1:` representation only when the comma format would lose information.
+
+Because the default parser never reserves that namespace, existing literal values such as
 `~farm-array:v1:["legacy"]` retain their comma-format meaning.
 
 ## Production notes
 
 - Parse query on the server before passing values to database queries.
 - Use defaults for values that should always be present in UI state.
-- Use `replaceState` for filters that change often, and `pushState` when each change should be browser-history navigable.
+- Use `replaceState` for filters that change often, and `pushState` when each change should be
+  browser-history navigable.
 - Keep large state out of the URL; store only the values users should be able to share.
