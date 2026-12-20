@@ -408,16 +408,63 @@ export function readFarmPackageManifest(file: string): Record<string, any> | nul
 }
 
 /**
+ * A directory's listing as the dev server last read it, kept with the directory's stamp. Adding,
+ * removing or renaming an entry changes the directory's mtime, so while the stamp holds a stat
+ * answers in place of a new listing: the dev server's scans (routes, route types, middleware,
+ * server packages) each walk the whole app at startup and again after edits.
+ */
+const stampedDirectoryListings = new Map<string, { stamp: string; entries: fs.Dirent[] }>();
+
+/**
+ * How long after its last change a directory's stamp is trusted: a filesystem that keeps coarse
+ * mtimes (a second, or two on FAT) gives an entry added within the same tick the stamp the listing
+ * had. Git calls such an entry racily clean, and reads it again the same way.
+ */
+const RACY_DIRECTORY_MS = 2000;
+
+function readStampedDirectoryEntries(dir: string): fs.Dirent[] | null {
+  const key = farmSourceSnapshotPathKey(dir);
+  let stat: fs.Stats | undefined;
+  try {
+    stat = fs.statSync(dir, { throwIfNoEntry: false });
+  } catch {
+    stat = undefined;
+  }
+  const stamp = stat?.isDirectory()
+    ? `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}:${stat.ino}`
+    : undefined;
+  const cached = stampedDirectoryListings.get(key);
+  if (cached && cached.stamp === stamp) return cached.entries;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    stampedDirectoryListings.delete(key);
+    return null;
+  }
+  // The stamp is taken before the listing, so a change while it is read changes the stamp too.
+  if (stamp && Date.now() - stat!.mtimeMs > RACY_DIRECTORY_MS) {
+    stampedDirectoryListings.set(key, { stamp, entries });
+  } else {
+    stampedDirectoryListings.delete(key);
+  }
+  return entries;
+}
+
+/**
  * @internal A directory's entries (`fs.readdirSync(dir, { withFileTypes: true })`), memoized
  * while a snapshot is active. Production build snapshots (`tracked: false`) keep non-null
- * listings across discovery, type generation, and bundle scans; dev snapshots (`tracked: true`)
- * drop them when the synchronous plan returns. Callers share the array and must not mutate it.
+ * listings across discovery, type generation, and bundle scans. Elsewhere (the dev server) a
+ * listing is reused while its directory's stamp holds, across plans and scans. Callers share the
+ * array and must not mutate it.
  */
 export function readFarmDirectoryEntries(dir: string): readonly fs.Dirent[] | null {
+  if (!snapshot) return readStampedDirectoryEntries(dir);
   return memoizeInFarmSourceSnapshot(
     "directory-entries",
     farmSourceSnapshotPathKey(dir),
     () => {
+      if (snapshotTracked) return readStampedDirectoryEntries(dir);
       try {
         return fs.readdirSync(dir, { withFileTypes: true });
       } catch {
