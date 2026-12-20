@@ -8,6 +8,7 @@ import {
   agentScanPost,
   agentWebsitePost,
   byocPost,
+  infraMcpPost,
   compilersPost,
   launchPost,
   mcpfsPost,
@@ -35,6 +36,23 @@ export interface PostArt {
 }
 
 export const POST_ART: Record<string, PostArt> = {
+  [infraMcpPost.href]: {
+    heading: (
+      <>
+        Infra, from your agent. <span>Deploy, debug, and preview from any MCP client.</span>
+      </>
+    ),
+    header: (
+      <div className="blog-post-artwork">
+        <div className="blog-post-still blog-post-still--infra-mcp" aria-hidden="true" />
+      </div>
+    ),
+    card: (
+      <div className="blog-post-artwork">
+        <div className="blog-post-still blog-post-still--infra-mcp" aria-hidden="true" />
+      </div>
+    ),
+  },
   [byocPost.href]: {
     heading: (
       <>
