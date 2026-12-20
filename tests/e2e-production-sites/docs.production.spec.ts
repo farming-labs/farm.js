@@ -1,5 +1,5 @@
 import { access, readFile } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test.beforeAll(async () => {
   await Promise.all([
@@ -185,6 +185,117 @@ test("docs version picker opens and links each line without JavaScript", async (
     await expect(page.getByText("Page module missing")).toHaveCount(0);
   } finally {
     await context.close();
+  }
+});
+
+async function waitForDocsHydration(page: Page) {
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const root = document.getElementById("farm-docs-root");
+        return (
+          root !== null && Object.keys(root).some((key) => key.startsWith("__reactContainer$"))
+        );
+      }),
+    )
+    .toBe(true);
+}
+
+// From 1024 to 1279px the runtime renders its phone-size On this page popover, which once took a
+// grid column of its own at the window's right edge (1273px is the window it was reported at).
+// Below 1024px the header lost its brand and kept the llms.txt cell's space empty beside search.
+for (const width of [320, 390, 820, 1000, 1024, 1180, 1273, 1440]) {
+  test(`docs header, page, and On this page fill the window at ${width}px`, async ({
+    browser,
+    baseURL,
+  }) => {
+    const context = await browser.newContext({ baseURL, viewport: { width, height: 900 } });
+    const page = await context.newPage();
+    try {
+      await page.goto("/docs/getting-started");
+      await waitForDocsHydration(page);
+      const layout = await page.evaluate(() => {
+        const box = (selector: string) => {
+          const element = document.querySelector(selector);
+          if (!element?.getClientRects().length) return null;
+          const { left, right } = element.getBoundingClientRect();
+          return { left: Math.round(left), right: Math.round(right) };
+        };
+        return {
+          viewport: document.documentElement.clientWidth,
+          scrollWidth: document.documentElement.scrollWidth,
+          header: box("#nd-subnav"),
+          brand: box("#nd-subnav > a"),
+          search: box("#nd-subnav button[data-search]"),
+          sidebar: box("#nd-sidebar"),
+          main: box("#nd-docs-layout > main"),
+          toc: box("#nd-toc"),
+        };
+      });
+      expect(layout.scrollWidth).toBe(layout.viewport);
+      expect(layout.header?.right).toBe(layout.viewport);
+      if (width >= 1024) {
+        // The sidebar, page, and On this page columns meet edge to edge across the window.
+        expect(layout.main?.left).toBe(layout.sidebar?.right);
+        expect(layout.toc?.left).toBe(layout.main?.right);
+        expect(layout.toc?.right).toBe(layout.viewport);
+        expect(layout.brand).toBeNull();
+        // The On this page column stands in for the popover's button, which once sat alone below
+        // the page at the bottom right.
+        await expect(page.locator("#nd-docs-layout [data-toc-popover]")).toBeHidden();
+      } else {
+        // The brand follows the menu button, and search ends the header.
+        expect(layout.brand).not.toBeNull();
+        expect(layout.viewport - layout.search!.right).toBeLessThanOrEqual(12);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test("docs menu drawers show the brand, a close cross, and version rows on the rails", async ({
+  browser,
+  baseURL,
+}) => {
+  // Below 768px the menu opens the runtime's phone drawer; up to 1023px it opens the sidebar.
+  for (const width of [390, 820]) {
+    const context = await browser.newContext({ baseURL, viewport: { width, height: 900 } });
+    const page = await context.newPage();
+    try {
+      await page.goto("/docs/getting-started");
+      await waitForDocsHydration(page);
+      await page.locator('#nd-subnav button[aria-label="Open Sidebar"]').click();
+      const drawer = page.locator(width < 768 ? "#nd-sidebar-mobile" : "#nd-sidebar");
+      await expect(drawer).toBeVisible();
+      const rails = await drawer.evaluate((aside) => {
+        const drawerBox = aside.getBoundingClientRect();
+        const versionBox = aside.querySelector(".farm-docs-version")!.getBoundingClientRect();
+        return {
+          start: Math.round(versionBox.left - drawerBox.left),
+          end: Math.round(drawerBox.right - versionBox.right),
+        };
+      });
+      if (width < 768) {
+        const row = drawer.locator(":scope > div:first-child > div");
+        expect(
+          await row.evaluate((element) => getComputedStyle(element, "::before").content),
+        ).toMatch(/^"FARM"/);
+        const close = drawer.locator('button[aria-controls="nd-sidebar-mobile"]');
+        await expect(close.locator("svg")).toBeHidden();
+        // The runtime's empty footer stays hidden instead of drawing a border across the drawer.
+        await expect(drawer.locator(":scope > div:empty")).toBeHidden();
+        // The phone drawer has no start border, so its version row starts on the rail itself.
+        expect(rails).toEqual({ start: 13, end: 14 });
+        await close.click();
+      } else {
+        expect(rails).toEqual({ start: 14, end: 14 });
+        await page.locator(".fd-tablet-sidebar-close").click();
+      }
+      await expect(drawer).toBeHidden();
+    } finally {
+      await context.close();
+    }
   }
 });
 
