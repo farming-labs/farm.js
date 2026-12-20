@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/cf-agent",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "description": "First-class Cloudflare Agents integration for Farm.js",
   "keywords": [
     "agents",

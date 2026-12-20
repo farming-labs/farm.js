@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/sanity",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "description": "Sanity CMS integration for Farm.js",
   "license": "MIT",
   "repository": {
