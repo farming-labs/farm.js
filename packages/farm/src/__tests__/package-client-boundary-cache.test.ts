@@ -465,6 +465,54 @@ describe("package client-boundary cache", () => {
     expect(modules.length).toBeGreaterThan(0);
   });
 
+  it("saves what transforms inspect after the plan, so the next dev server reads no package again", async () => {
+    const { root, cacheFile } = createProject();
+    // A package only a page's own module imports: no route module reaches it, so no plan does.
+    writeFiles(root, {
+      "node_modules/late-kit/package.json":
+        '{"name":"late-kit","type":"module","exports":{".":"./index.js"}}',
+      "node_modules/late-kit/index.js": '"use client";\nexport function Late() { return null; }\n',
+      "src/components/late.tsx":
+        'import { Late } from "late-kit";\nexport function Wrap() { return <Late />; }\n',
+    });
+    const importer = path.join(root, "src", "components", "late.tsx");
+    const config = await resolveConfig({ root, srcDir: "src" }, "development");
+    const routeManager = new RouteManager(config);
+    await routeManager.discoverRoutes();
+    routeManager.usePackageClientBoundaryCacheFile(cacheFile);
+    routeManager.generateClientManifest(root);
+    const saved = () => fs.readFileSync(cacheFile, "utf8").includes("late-kit");
+    expect(saved()).toBe(false);
+
+    vi.useFakeTimers();
+    try {
+      const inspect = () =>
+        routeManager.inspectPackages(() => isFarmPackageClientBoundary(importer, "late-kit", root));
+      expect(inspect()).toBe(true);
+      // Written after the renders that learned it, not during one.
+      expect(saved()).toBe(false);
+      vi.advanceTimersByTime(1000);
+      expect(saved()).toBe(true);
+
+      // The next dev server.
+      dropLatestPackageClientBoundaryCache();
+      const { reads } = countPackageReads();
+      expect(inspect()).toBe(true);
+      expect(reads).toEqual([]);
+      vi.restoreAllMocks();
+
+      // An entry saved before a package changes is not used: the package is read again.
+      dropLatestPackageClientBoundaryCache();
+      fs.writeFileSync(
+        path.join(root, "node_modules", "late-kit", "index.js"),
+        "export function Late() { return null; }\n",
+      );
+      expect(inspect()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the latest dev cache warm across ordinary app edits while invalidating dependency, config, and linked workspace edits", async () => {
     const { root, cacheFile } = createProject();
     // Add a symlinked workspace package outside node_modules to verify realpath invalidation.
