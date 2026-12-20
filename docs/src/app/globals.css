@@ -1447,16 +1447,7 @@ html[data-farm-docs-runtime="true"] figure.shiki code span {
   height: 16px;
   flex: 0 0 16px;
   margin-right: 8px;
-  background:
-    linear-gradient(currentColor 0 0) 0 0 / 4px 4px no-repeat,
-    linear-gradient(currentColor 0 0) 6px 0 / 10px 4px no-repeat,
-    linear-gradient(color-mix(in srgb, currentColor 64%, transparent) 0 0) 0 6px / 4px 4px no-repeat,
-    linear-gradient(color-mix(in srgb, currentColor 64%, transparent) 0 0) 6px 6px / 10px 4px
-      no-repeat,
-    linear-gradient(color-mix(in srgb, currentColor 34%, transparent) 0 0) 0 12px / 4px 4px
-      no-repeat,
-    linear-gradient(color-mix(in srgb, currentColor 34%, transparent) 0 0) 6px 12px / 6px 4px
-      no-repeat;
+  background: var(--farm-docs-mark);
 }
 
 #nd-docs-layout aside#nd-sidebar > div:first-child > div:first-child > a {
