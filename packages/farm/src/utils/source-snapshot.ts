@@ -408,10 +408,11 @@ export function readFarmPackageManifest(file: string): Record<string, any> | nul
 }
 
 /**
- * A directory's listing as the dev server last read it, kept with the directory's stamp. Adding,
+ * A directory's listing as this process last read it, kept with the directory's stamp. Adding,
  * removing or renaming an entry changes the directory's mtime, so while the stamp holds a stat
  * answers in place of a new listing: the dev server's scans (routes, route types, middleware,
- * server packages) each walk the whole app at startup and again after edits.
+ * server packages) each walk the whole app at startup and again after edits, and a build walks
+ * its inputs as it starts, plans and ends.
  */
 const stampedDirectoryListings = new Map<string, { stamp: string; entries: fs.Dirent[] }>();
 
@@ -422,13 +423,20 @@ const stampedDirectoryListings = new Map<string, { stamp: string; entries: fs.Di
  */
 const RACY_DIRECTORY_MS = 2000;
 
-function readStampedDirectoryEntries(dir: string): fs.Dirent[] | null {
+/**
+ * @internal `fs.readdirSync(dir, { withFileTypes: true })`, or null when it fails, reused while the
+ * directory's stamp holds (`stat`, when the caller has it). Callers share the array and must not
+ * mutate it.
+ */
+export function readFarmStampedDirectoryEntries(dir: string, known?: fs.Stats): fs.Dirent[] | null {
   const key = farmSourceSnapshotPathKey(dir);
-  let stat: fs.Stats | undefined;
-  try {
-    stat = fs.statSync(dir, { throwIfNoEntry: false });
-  } catch {
-    stat = undefined;
+  let stat = known;
+  if (!stat) {
+    try {
+      stat = fs.statSync(dir, { throwIfNoEntry: false });
+    } catch {
+      stat = undefined;
+    }
   }
   const stamp = stat?.isDirectory()
     ? `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}:${stat.ino}`
@@ -454,23 +462,17 @@ function readStampedDirectoryEntries(dir: string): fs.Dirent[] | null {
 /**
  * @internal A directory's entries (`fs.readdirSync(dir, { withFileTypes: true })`), memoized
  * while a snapshot is active. Production build snapshots (`tracked: false`) keep non-null
- * listings across discovery, type generation, and bundle scans. Elsewhere (the dev server) a
- * listing is reused while its directory's stamp holds, across plans and scans. Callers share the
- * array and must not mutate it.
+ * listings across discovery, type generation, and bundle scans. A listing is also reused while
+ * its directory's stamp holds (`readFarmStampedDirectoryEntries`): across a dev server's plans
+ * and scans, and from the walk a build makes of its inputs as it starts. Callers share the array
+ * and must not mutate it.
  */
 export function readFarmDirectoryEntries(dir: string): readonly fs.Dirent[] | null {
-  if (!snapshot) return readStampedDirectoryEntries(dir);
+  if (!snapshot) return readFarmStampedDirectoryEntries(dir);
   return memoizeInFarmSourceSnapshot(
     "directory-entries",
     farmSourceSnapshotPathKey(dir),
-    () => {
-      if (snapshotTracked) return readStampedDirectoryEntries(dir);
-      try {
-        return fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return null;
-      }
-    },
+    () => readFarmStampedDirectoryEntries(dir),
     (entries) => entries !== null && !snapshotTracked,
   );
 }
