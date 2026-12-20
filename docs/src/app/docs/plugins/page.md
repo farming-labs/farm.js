@@ -624,8 +624,8 @@ When it compresses a response, the plugin streams the encoded response body, add
 Compression applies to media types that actually shrink:
 
 - every `text/*` type
-- `application/json`, `application/javascript`, `application/xml`, `application/wasm`, and
-  `application/x-ndjson`
+- `application/json`, `application/javascript`, `application/xml`, `application/wasm`,
+  `application/ndjson`, and `application/x-ndjson`
 - any `+json` or `+xml` type, such as `image/svg+xml` or `application/manifest+json`
 - the uncompressed font formats: `font/ttf`, `font/otf`, and `application/vnd.ms-fontobject`
 
