@@ -17,15 +17,19 @@ generated server references; it does not install or wrap TanStack Query.
 
 > **Browser usage requires the server-function transform**
 >
-> The generated browser server references come from the `@farm.js/plugin/rsc` transform. Enable it
-> by adding the plugin and setting `experimental.serverActions: true` in `farm.config.ts`.
+> The generated browser server references need `experimental.serverActions: true` in
+> `farm.config.ts`. What else they need depends on the app:
 >
-> Without it, `useServerQuery`, `prefetchServerQuery`, and `fetchServerQuery` can only run during
-> server rendering. Importing a query module from `"use client"` code would bundle the server
-> handler into the browser, so Farm.js fails the build with a boundary error instead.
+> - **React in islands mode, Preact, Solid, Vue, Svelte, and custom renderers** run server
+>   functions on the same actions islands mode uses, so the flag is enough.
+> - **React outside islands mode** also needs the `@farm.js/plugin/rsc` plugin.
 >
-> In apps without the transform, call queries from server components, or expose an API route and
-> use [`apiClient` from `createApiClients()`](/docs/api-client) from client components.
+> Without them, a query module stays on the server. Importing it from `"use client"` code would
+> bundle the server handler into the browser, so Farm.js fails the build with a
+> `CLIENT_SERVER_FUNCTION` boundary error instead.
+>
+> In those apps, call queries from server code, or expose an API route and use
+> [`apiClient` from `createApiClients()`](/docs/api-client) from client components.
 
 ## Declare a query
 
