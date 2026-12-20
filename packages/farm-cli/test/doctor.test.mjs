@@ -884,6 +884,123 @@ test("prints a machine-readable report through the CLI", async () => {
   }
 });
 
+const DOCTOR_ENV_SECRET = "sk_live_doctor_env_secret";
+// Validators that quote the rejected value, like Valibot's default issue messages.
+const ECHO_ENV_CONFIG = `{
+    server: {
+      API_KEY: { "~standard": { version: 1, vendor: "test", validate: (value) => ({
+        issues: [{ message: "Received " + JSON.stringify(value), path: ["issue_path_marker"] }],
+      }) } },
+      PORT: (value) => { throw new Error("bad port " + value); },
+    },
+    public: {
+      PUBLIC_TOKEN: (value) => { throw new Error("bad token " + value); },
+    },
+  }`;
+const ECHO_ENV_VALUES = {
+  API_KEY: DOCTOR_ENV_SECRET,
+  PORT: DOCTOR_ENV_SECRET,
+  PUBLIC_TOKEN: DOCTOR_ENV_SECRET,
+};
+
+// Applied after createTempProject, which resolves the config to generate its types.
+async function editTempConfig(root, edit) {
+  const configPath = path.join(root, "farm.config.mjs");
+  await writeFile(configPath, edit(await readFile(configPath, "utf8")), "utf8");
+}
+
+function addEnvConfig(env) {
+  return (config) => config.replace("export default {", `export default {\n  env: ${env},`);
+}
+
+async function withProcessEnv(values, run) {
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, values);
+  try {
+    return await run();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+function assertNoEnvValues(text) {
+  assert.ok(!text.includes(DOCTOR_ENV_SECRET), `Doctor output leaked an env value:\n${text}`);
+  assert.ok(!text.includes("issue_path_marker"), `Doctor output leaked an issue path:\n${text}`);
+}
+
+test("reports invalid env keys without their values or validator messages", async () => {
+  const root = await createTempProject();
+  await editTempConfig(root, addEnvConfig(ECHO_ENV_CONFIG));
+
+  try {
+    const report = await withProcessEnv(ECHO_ENV_VALUES, () =>
+      runFarmDoctor({ root, offline: true, env: { CRON_SECRET: "configured" } }),
+    );
+    const check = report.checks.find((entry) => entry.code === "CONFIG_INVALID");
+    assert.equal(report.health, "error");
+    assert.equal(
+      check?.message,
+      "Invalid env: server API_KEY, server PORT, public PUBLIC_TOKEN. Check each value against its validator in farm.config.",
+    );
+    assertNoEnvValues(JSON.stringify(report));
+    assertNoEnvValues(formatFarmDoctorReport(report, { color: false }));
+
+    const singleRoot = await createTempProject();
+    await editTempConfig(
+      singleRoot,
+      addEnvConfig(`{ server: { API_KEY: (value) => { throw new Error("bad key " + value); } } }`),
+    );
+    try {
+      const single = await withProcessEnv({ API_KEY: DOCTOR_ENV_SECRET }, () =>
+        runFarmDoctor({ root: singleRoot, offline: true, env: { CRON_SECRET: "configured" } }),
+      );
+      assert.equal(
+        single.checks.find((entry) => entry.code === "CONFIG_INVALID")?.message,
+        'Invalid server env "API_KEY". Check its value against the validator in farm.config.',
+      );
+      assertNoEnvValues(JSON.stringify(single));
+    } finally {
+      await rm(singleRoot, { recursive: true, force: true });
+    }
+
+    for (const args of [[], ["--json"]]) {
+      await assert.rejects(
+        execFileAsync(process.execPath, [cliBin, "doctor", "--offline", "--root", root, ...args], {
+          env: { ...process.env, ...ECHO_ENV_VALUES, CRON_SECRET: "configured" },
+        }),
+        (error) => {
+          assert.equal(error.code, 1);
+          assert.match(error.stdout, /server API_KEY, server PORT, public PUBLIC_TOKEN/);
+          assertNoEnvValues(error.stdout);
+          assertNoEnvValues(error.stderr);
+          if (args.length) assert.equal(JSON.parse(error.stdout).health, "error");
+          return true;
+        },
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("keeps the message of a config error that is not env validation", async () => {
+  const root = await createTempProject();
+  await editTempConfig(root, (config) => config.replace("target: 'node'", "target: 'vercel-edge'"));
+
+  try {
+    const report = await runFarmDoctor({ root, offline: true, env: { CRON_SECRET: "configured" } });
+    assert.match(
+      report.checks.find((entry) => entry.code === "CONFIG_INVALID")?.message || "",
+      /^Deploy target "vercel-edge" is not supported/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("exits non-zero with a machine-readable report when a check fails", async () => {
   const root = await createTempProject();
 
