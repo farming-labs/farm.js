@@ -272,6 +272,7 @@ function renderFeatureMatrix(snapshot: FarmDevtoolsSnapshot): string {
     ["Server actions", snapshot.features.serverActions],
     ["Optimized boundary", snapshot.features.optimizedBoundary],
     ["Observability", snapshot.features.observability],
+    ["Traffic classification", snapshot.features.trafficClassification],
   ] as const;
   return `<div class="feature-matrix">${features
     .map(

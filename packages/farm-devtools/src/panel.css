@@ -838,6 +838,10 @@ body {
 }
 
 /* Tags carry a tone; the page heading's tag gets a live dot. */
+#farm-devtools .fd-tag[data-tone="info"] {
+  border-color: color-mix(in srgb, var(--fd-purple) 55%, transparent);
+  color: var(--fd-purple);
+}
 #farm-devtools .fd-tag[data-tone="warn"] {
   border-color: color-mix(in srgb, var(--fd-amber) 55%, transparent);
   color: var(--fd-amber);
@@ -893,6 +897,73 @@ body {
     400 26px/1.1 "Geist Mono Variable",
     monospace;
   letter-spacing: -0.04em;
+}
+#farm-devtools .fd-section > .fd-code-pane {
+  margin-top: 12px;
+  border: var(--fd-rule-soft);
+  border-radius: var(--fd-radius-card);
+  overflow: hidden;
+}
+#farm-devtools .fd-stats-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#farm-devtools .fd-traffic-controls {
+  display: grid;
+  gap: 12px;
+}
+#farm-devtools .fd-traffic-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#farm-devtools .fd-filter-chip {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--fd-line);
+  border-radius: var(--fd-radius);
+  background: transparent;
+  color: var(--fd-muted);
+  font:
+    400 11px/1.4 "Geist Mono",
+    monospace;
+}
+#farm-devtools .fd-filter-chip[aria-pressed="true"] {
+  color: var(--fd-fg);
+  background: var(--fd-active);
+  border-color: var(--fd-outline);
+  box-shadow: var(--fd-shadow);
+}
+#farm-devtools .fd-traffic-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto auto auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: var(--fd-rule-soft);
+}
+#farm-devtools .fd-traffic-row:last-child {
+  border-bottom: 0;
+}
+#farm-devtools .fd-traffic-path {
+  min-width: 0;
+}
+#farm-devtools .fd-traffic-path .fd-subtitle {
+  margin-top: 2px;
+}
+@media (max-width: 720px) {
+  #farm-devtools .fd-stats-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #farm-devtools .fd-stats-4 > .fd-stat:nth-child(3) {
+    border-left: 0;
+  }
+  #farm-devtools .fd-stats-4 > .fd-stat:nth-child(n + 3) {
+    border-top: var(--fd-rule);
+  }
+  #farm-devtools .fd-traffic-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+  }
 }
 @media (max-width: 500px) {
   #farm-devtools .fd-stat {

@@ -130,3 +130,94 @@ describe("Live Inspect", () => {
     expect(window.fetch).toHaveBeenCalledTimes(finalCalls);
   });
 });
+
+async function openTraffic(traffic?: unknown) {
+  window.history.replaceState(null, "", "#traffic");
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  });
+  window.fetch = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      project: { name: "app" },
+      counts: {},
+      routes: [],
+      apiRoutes: [],
+      diagnostics: [],
+      plugins: [],
+      ...(traffic !== undefined ? { traffic } : {}),
+      generatedAt: new Date().toISOString(),
+    }),
+  });
+  const root = document.createElement("div");
+  document.body.append(root);
+  panel = startPanel(root);
+  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Traffic"));
+  return root;
+}
+
+describe("Traffic view", () => {
+  it("explains how to enable traffic classification when disabled", async () => {
+    const root = await openTraffic({
+      enabled: false,
+      counts: { "training-crawler": 0, "search-crawler": 0, agent: 0, human: 0 },
+      recent: [],
+    });
+    expect(root.textContent).toContain("observability.tracing.classifyTraffic");
+  });
+
+  it("renders counts, escapes values, and filters by category and query", async () => {
+    const root = await openTraffic({
+      enabled: true,
+      counts: { "training-crawler": 1, "search-crawler": 1, agent: 1, human: 2 },
+      recent: [
+        {
+          timestamp: "2026-12-20T10:00:00.000Z",
+          method: "GET",
+          pathname: "/docs",
+          route: "/docs/:slug",
+          status: 200,
+          durationMs: 12,
+          traffic: { category: "training-crawler", agent: "GPTBot" },
+        },
+        {
+          timestamp: "2026-12-20T10:00:01.000Z",
+          method: "GET",
+          pathname: "/pricing",
+          status: 200,
+          durationMs: 8,
+          traffic: { category: "agent", agent: "ChatGPT-User" },
+        },
+        {
+          timestamp: "2026-12-20T10:00:02.000Z",
+          method: "GET",
+          pathname: "/<script>alert(1)</script>",
+          status: 200,
+          durationMs: 5,
+          traffic: { category: "human" },
+        },
+      ],
+    });
+    expect(root.querySelectorAll(".fd-traffic-row script")).toHaveLength(0);
+    expect(root.querySelectorAll(".fd-traffic-row")).toHaveLength(3);
+    expect(root.querySelector('[data-count="traffic"]')?.textContent).toBe("3");
+    expect(root.textContent).toContain("GPTBot");
+    expect(root.textContent).toContain("ChatGPT-User");
+
+    root.querySelector<HTMLButtonElement>('[data-traffic-category="agent"]')!.click();
+    expect(root.querySelectorAll(".fd-traffic-row")).toHaveLength(1);
+    expect(root.querySelector(".fd-traffic-row")?.textContent).toContain("ChatGPT-User");
+
+    root.querySelector<HTMLButtonElement>('[data-traffic-category="all"]')!.click();
+    const filter = root.querySelector<HTMLInputElement>("[data-filter]")!;
+    filter.value = "gptbot";
+    filter.dispatchEvent(new Event("input"));
+    expect(root.querySelectorAll(".fd-traffic-row")).toHaveLength(1);
+    expect(root.querySelector(".fd-traffic-row")?.textContent).toContain("/docs/:slug");
+  });
+});
