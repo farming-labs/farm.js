@@ -354,7 +354,11 @@ import {
 } from "./client-sourcemaps";
 import { startFarmClientBrotliAssets, writeFarmClientBrotliAssets } from "./client-brotli-assets";
 import { createFarmClientChunksPlugin } from "./client-chunks";
-import { collectFarmEagerIslands, collectFarmIslandRoutes } from "./client-route-chunks";
+import {
+  collectFarmEagerIslands,
+  collectFarmIslandRoutes,
+  collectFarmPartialIslandRoutes,
+} from "./client-route-chunks";
 import { resolveFarmInstrumentationFile } from "../instrumentation";
 import { getFarmPresetRuntime, resolveCloudflareProcessEnvFlags } from "../deployment";
 import { isFarmPreviewDeploymentEnvironment } from "../deployment-environment";
@@ -2840,22 +2844,25 @@ async function buildClient(
         ...pageRoutes.filter((route) => isAdapterDocsRoute(route.pattern)).map(routeDirectory),
       ]
     : [];
+  const adapterDocsIslands = adapterDocsDirectories.flatMap((directory) => [
+    ...clientLayouts
+      .filter((layout) => layoutAppliesToRoute(layout.pattern, directory))
+      .flatMap((layout) => layout.isolatedBoundaries),
+    ...serverSlotPlans
+      .filter(({ slot }) =>
+        layoutAppliesToRoute(slot.ownerDirectory ?? slot.ownerPattern, directory),
+      )
+      .flatMap(({ plan }) => plan.isolatedBoundaries),
+  ]);
   const islandRoutes =
     islandsMode && !uninspectedRouteFile
-      ? collectFarmIslandRoutes(clientPages, [
-          ...dynamicPageIslands,
-          ...adapterDocsDirectories.flatMap((directory) => [
-            ...clientLayouts
-              .filter((layout) => layoutAppliesToRoute(layout.pattern, directory))
-              .flatMap((layout) => layout.isolatedBoundaries),
-            ...serverSlotPlans
-              .filter(({ slot }) =>
-                layoutAppliesToRoute(slot.ownerDirectory ?? slot.ownerPattern, directory),
-              )
-              .flatMap(({ plan }) => plan.isolatedBoundaries),
-          ]),
-        ])
+      ? collectFarmIslandRoutes(clientPages, [...dynamicPageIslands, ...adapterDocsIslands])
       : undefined;
+  // Each URL of a dynamic route renders its own share of the islands its page reaches, so those
+  // islands have no routes; they still render only on the client routes that reach them.
+  const partialIslandRoutes = islandRoutes
+    ? collectFarmPartialIslandRoutes(clientPages, dynamicPageIslands, adapterDocsIslands)
+    : undefined;
 
   // The web client, then (for an app with a `mobile` block) the mobile client: the same entry
   // and graph with `platform()` as "mobile" and the shell's navigation delegate, written next to
@@ -3111,7 +3118,12 @@ async function buildClient(
             inlineCommonChunks: platform === "web",
             islandsReact: islandsMode && isReactRenderer(config.renderer),
             ...(platform === "web" && islandRoutes
-              ? { islandRoutes, eagerIslands: collectFarmEagerIslands(clientPages), root }
+              ? {
+                  islandRoutes,
+                  eagerIslands: collectFarmEagerIslands(clientPages),
+                  partialIslandRoutes,
+                  root,
+                }
               : {}),
           }),
           farmServerOnlyEntriesPlugin({

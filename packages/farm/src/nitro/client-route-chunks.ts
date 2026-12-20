@@ -25,6 +25,42 @@ export function collectFarmIslandRoutes(
   }>,
   unknown: ReadonlyArray<{ modulePath: string }> = [],
 ): FarmIslandRoutes {
+  const routes = routesByIsland(clientRoutes);
+  for (const { modulePath } of unknown) routes.delete(modulePath);
+  return toIslandRoutes(routes);
+}
+
+/**
+ * The routes each of `partial`'s islands can render on: islands that render on some responses of
+ * their routes and not others, such as the islands a dynamic route's page reaches, of which each
+ * URL renders its own. They stay lazy entries, but one that renders only on routes that load a
+ * module anyway doesn't keep that module out of the routes' chunks. Islands in `unknown`, which
+ * also render outside the client routes, are left out.
+ */
+export function collectFarmPartialIslandRoutes(
+  clientRoutes: ReadonlyArray<{
+    pattern: string;
+    isolatedBoundaries: ReadonlyArray<{ modulePath: string }>;
+  }>,
+  partial: ReadonlyArray<{ modulePath: string }>,
+  unknown: ReadonlyArray<{ modulePath: string }> = [],
+): FarmIslandRoutes {
+  const all = routesByIsland(clientRoutes);
+  const routes = new Map<string, Set<string>>();
+  for (const { modulePath } of partial) {
+    const islandRoutes = all.get(modulePath);
+    if (islandRoutes) routes.set(modulePath, islandRoutes);
+  }
+  for (const { modulePath } of unknown) routes.delete(modulePath);
+  return toIslandRoutes(routes);
+}
+
+function routesByIsland(
+  clientRoutes: ReadonlyArray<{
+    pattern: string;
+    isolatedBoundaries: ReadonlyArray<{ modulePath: string }>;
+  }>,
+): Map<string, Set<string>> {
   const routes = new Map<string, Set<string>>();
   for (const route of clientRoutes) {
     for (const { modulePath } of route.isolatedBoundaries) {
@@ -33,7 +69,10 @@ export function collectFarmIslandRoutes(
       islandRoutes.add(route.pattern);
     }
   }
-  for (const { modulePath } of unknown) routes.delete(modulePath);
+  return routes;
+}
+
+function toIslandRoutes(routes: ReadonlyMap<string, ReadonlySet<string>>): FarmIslandRoutes {
   const result: FarmIslandRoutes = {};
   for (const [modulePath, islandRoutes] of routes) {
     const sorted = [...islandRoutes].sort();
@@ -117,7 +156,9 @@ interface ModuleReaders {
  *
  * - the union of the routes of the islands that reach it;
  * - each other dynamic entry (a lazy import, the client's own runtime chunks) that reaches it, so
- *   loading one never pulls in modules it doesn't import; and
+ *   loading one never pulls in modules it doesn't import, unless it can load only on routes in
+ *   that union: a lazy import loads only where a module that imports it runs, and an island of a
+ *   dynamic route's page only on that route. Those routes load the module anyway; and
  * - each entry that reaches it.
  *
  * Modules with equal signatures share a chunk, so a route loads a merged chunk only when its
@@ -141,20 +182,24 @@ export function createFarmRouteChunkGroup(
   islandRoutes: FarmIslandRoutes,
   root: string,
   eagerIslands: ReadonlySet<string> = new Set(),
+  partialIslandRoutes: FarmIslandRoutes = {},
 ): CodeSplittingGroup {
   const eager = new Set([...eagerIslands].map(moduleKey));
   const routeIndexes = new Map<string, number>();
+  const indexes = (routes: readonly string[]) =>
+    routes.map((route) => {
+      let index = routeIndexes.get(route);
+      if (index === undefined) routeIndexes.set(route, (index = routeIndexes.size));
+      return index;
+    });
   const islands = new Map<string, number[]>();
   for (const [island, routes] of Object.entries(islandRoutes)) {
-    if (routes.length === 0) continue;
-    islands.set(
-      moduleKey(island),
-      routes.map((route) => {
-        let index = routeIndexes.get(route);
-        if (index === undefined) routeIndexes.set(route, (index = routeIndexes.size));
-        return index;
-      }),
-    );
+    if (routes.length > 0) islands.set(moduleKey(island), indexes(routes));
+  }
+  const partial = new Map<string, number[]>();
+  for (const [island, routes] of Object.entries(partialIslandRoutes)) {
+    const key = moduleKey(island);
+    if (routes.length > 0 && !islands.has(key)) partial.set(key, indexes(routes));
   }
 
   // The modules the bundler keeps: it asks `test` about each before the first `name`.
@@ -174,7 +219,15 @@ export function createFarmRouteChunkGroup(
       return true;
     },
     name(moduleId, context) {
-      names ??= planChunkNames(context, islands, included, [...routeIndexes.keys()], root, eager);
+      names ??= planChunkNames(
+        context,
+        islands,
+        partial,
+        included,
+        [...routeIndexes.keys()],
+        root,
+        eager,
+      );
       return names.get(moduleId) ?? null;
     },
   };
@@ -188,6 +241,7 @@ export function createFarmRouteChunkGroup(
 function planChunkNames(
   context: ChunkingContext,
   islands: ReadonlyMap<string, number[]>,
+  partial: ReadonlyMap<string, number[]>,
   included: ReadonlySet<string>,
   routePatterns: readonly string[],
   root: string,
@@ -197,6 +251,55 @@ function planChunkNames(
   const readers = new Map<string, ModuleReaders>();
   const signatures = new Map<string, { modules: string[]; startSets: Set<string> }>();
   const factsOf = createModuleFacts(context);
+  const readersOf = (id: string) => {
+    if (!readers.has(id)) collectReaders(id, factsOf, islands, included, readers);
+    return readers.get(id);
+  };
+  // The routes a lazy entry can load on, or null where it can load on any page. An island with
+  // partial routes loads only on them; a module imported with `import()` loads only where a
+  // module that imports it runs.
+  const possible = new Map<string, number[] | null>();
+  const possibleRoutes = (start: string): number[] | null => {
+    const known = possible.get(start);
+    if (known !== undefined) return known;
+    const own = partial.get(moduleKey(start));
+    if (own) {
+      possible.set(start, own);
+      return own;
+    }
+    // A cycle of lazy entries can load anywhere one of them can.
+    possible.set(start, null);
+    const facts = factsOf(start);
+    const routes = new Set<number>();
+    let bounded = facts !== null && !facts.isEntry && facts.dynamicImporters.length > 0;
+    for (const importer of bounded ? facts!.dynamicImporters : []) {
+      const islandRoutes = islands.get(moduleKey(importer));
+      if (islandRoutes) {
+        for (const route of islandRoutes) routes.add(route);
+        continue;
+      }
+      const importerFacts = factsOf(importer);
+      const importerReaders = readersOf(importer);
+      if (!importerFacts || importerFacts.isEntry || !importerReaders) {
+        bounded = false;
+        break;
+      }
+      const starts = importerFacts.startPoint
+        ? [importer, ...importerReaders.lazy]
+        : [...importerReaders.lazy];
+      if (importerReaders.entries.size > 0) bounded = false;
+      for (const route of importerReaders.routes) routes.add(route);
+      for (const other of starts) {
+        const otherRoutes = possibleRoutes(other);
+        if (!otherRoutes) bounded = false;
+        else for (const route of otherRoutes) routes.add(route);
+      }
+      if (!bounded) break;
+    }
+    const result = bounded && routes.size > 0 ? [...routes] : null;
+    possible.set(start, result);
+    return result;
+  };
   for (const id of included) {
     if (id === ROLLDOWN_RUNTIME_MODULE || STYLE_MODULE.test(id) || REACT_MODULE.test(id)) continue;
     const facts = factsOf(id);
@@ -213,18 +316,25 @@ function planChunkNames(
       continue;
     }
     if (!facts || facts.startPoint) continue;
-    if (!readers.has(id)) collectReaders(id, factsOf, islands, included, readers);
-    const reached = readers.get(id);
+    const reached = readersOf(id);
     if (!reached || reached.islands.size === 0) continue;
-    const lazy = [...reached.lazy].sort().join("\n");
+    const lazy = [...reached.lazy].sort();
     const entries = [...reached.entries].sort().join("\n");
-    const signature = [[...reached.routes].sort((a, b) => a - b).join(","), lazy, entries].join(
-      "\0",
-    );
+    // A lazy entry that loads only on routes that load the module anyway adds no reader.
+    const lazyReaders = lazy
+      .filter((start) => !possibleRoutes(start)?.every((route) => reached.routes.has(route)))
+      .join("\n");
+    const signature = [
+      [...reached.routes].sort((a, b) => a - b).join(","),
+      lazyReaders,
+      entries,
+    ].join("\0");
     let group = signatures.get(signature);
     if (!group) signatures.set(signature, (group = { modules: [], startSets: new Set() }));
     group.modules.push(id);
-    group.startSets.add([[...reached.islands].sort().join("\n"), lazy, entries].join("\0"));
+    group.startSets.add(
+      [[...reached.islands].sort().join("\n"), lazy.join("\n"), entries].join("\0"),
+    );
   }
   const names = new Map<string, string>();
   for (const [routes, group] of islandGroups) {
@@ -267,6 +377,8 @@ interface ModuleFacts {
   importerCount: number;
   /** How many modules import it with `import()`. */
   dynamicImporterCount: number;
+  /** The modules that import it with `import()`. */
+  dynamicImporters: readonly string[];
   /** Declared free of side effects (`moduleSideEffects: false`). */
   sideEffectFree: boolean;
   /** Every module it is linked to: what it imports and what imports it, statically or not. */
@@ -301,6 +413,7 @@ function createModuleFacts(context: ChunkingContext): (id: string) => ModuleFact
         startPoint: isEntry || dynamicImporters.length > 0,
         importerCount: importers.length,
         dynamicImporterCount: dynamicImporters.length,
+        dynamicImporters,
         sideEffectFree: info.moduleSideEffects === false,
         linked: [...importedIds, ...info.dynamicallyImportedIds, ...importers, ...dynamicImporters],
         shape: readModuleShape(info.code, importedIds, info.exports),

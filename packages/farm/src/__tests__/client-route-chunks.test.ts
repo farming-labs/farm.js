@@ -16,6 +16,7 @@ import { createFarmClientChunksPlugin } from "../nitro/client-chunks";
 import {
   collectFarmEagerIslands,
   collectFarmIslandRoutes,
+  collectFarmPartialIslandRoutes,
   type FarmIslandRoutes,
 } from "../nitro/client-route-chunks";
 
@@ -126,6 +127,7 @@ async function bundle(
   output: OutputOptions = {},
   moduleInfoReads?: Map<string, number>,
   eager: string[] = [],
+  partial: Record<string, string[]> = {},
 ): Promise<Bundle> {
   // Real paths, as the bundler names modules.
   const dir = await realpath(await mkdtemp(path.join(tmpdir(), "farm-route-chunks-")));
@@ -142,11 +144,20 @@ async function bundle(
       islandRoutes![id] = [...(islandRoutes![id] ?? []), route];
     }
   }
+  // Islands without known routes that render only on some of these routes.
+  const partialIslandRoutes: FarmIslandRoutes = {};
+  for (const [route, islands] of Object.entries(partial)) {
+    for (const island of islands) {
+      const id = path.join(dir, "src", `${island}.mjs`);
+      partialIslandRoutes[id] = [...(partialIslandRoutes[id] ?? []), route];
+    }
+  }
   const plugin = createFarmClientChunksPlugin({
     inlineCommonChunks: true,
     islandsReact: false,
     ...(islandRoutes ? { islandRoutes } : {}),
     eagerIslands: new Set(eager.map((island) => path.join(dir, "src", `${island}.mjs`))),
+    partialIslandRoutes,
   });
   const options = plugin.outputOptions.handler({ format: "esm", ...output });
   if (moduleInfoReads) {
@@ -288,18 +299,52 @@ describe("islands mode's route chunks", () => {
     expect(result.filesOf("ac")).toEqual(result.filesOf("x"));
   });
 
-  it("keeps a lazily imported module from loading the rest of its route's code", async () => {
-    // A search dialog island a imports lazily reads one of the modules the route's islands share.
+  it("keeps a lazily imported module from loading code its importer's routes don't", async () => {
+    // A search dialog island a imports lazily reads `bc`, which only /'s islands load: a also
+    // renders on /other.
+    const fixture: Fixture = {
+      ...TOGETHER,
+      lazy: { search: { importer: "a", imports: ["bc"] } },
+    };
+    const result = await bundle(fixture, { "/": ["a", "b", "c"], "/other": ["a"] });
+
+    expect(modulesIn(result, result.loads("search"), ["ab", "ac", "bc"])).toEqual(["bc"]);
+    // The modules only islands read still share a file.
+    expect(result.filesOf("ab")).toEqual(result.filesOf("ac"));
+    expect(result.filesOf("ab")).not.toEqual(result.filesOf("bc"));
+  });
+
+  it("puts what a lazily imported module reads in its route's file where the route loads it", async () => {
+    // a, which imports the search dialog, renders only on /, whose islands load `bc` anyway.
     const fixture: Fixture = {
       ...TOGETHER,
       lazy: { search: { importer: "a", imports: ["bc"] } },
     };
     const result = await bundle(fixture, { "/": ["a", "b", "c"] });
 
-    expect(modulesIn(result, result.loads("search"), ["ab", "ac", "bc"])).toEqual(["bc"]);
-    // The modules only islands read still share a file.
-    expect(result.filesOf("ab")).toEqual(result.filesOf("ac"));
-    expect(result.filesOf("ab")).not.toEqual(result.filesOf("bc"));
+    expect(result.filesOf("bc")).toHaveLength(1);
+    expect(result.filesOf("ab")).toEqual(result.filesOf("bc"));
+    expect(result.filesOf("ac")).toEqual(result.filesOf("bc"));
+    // Opening the dialog loads its own file and none the route didn't load.
+    const route = routeLoads(result, ["a", "b", "c"]);
+    expect(result.loads("search").filter((file) => !route.has(file))).toHaveLength(1);
+  });
+
+  it("merges what a dynamic route's page islands share with islands on all its URLs", async () => {
+    // a and b render on every URL of /posts/[slug] (its layout's islands); d is one of its page's.
+    const fixture: Fixture = { islands: { a: ["ab", "ad"], b: ["ab"], d: ["ad"] } };
+    const routes = { "/posts/[slug]": ["a", "b"] };
+
+    const result = await bundle(fixture, routes, {}, undefined, [], { "/posts/[slug]": ["d"] });
+    expect(result.filesOf("ad")).toEqual(result.filesOf("ab"));
+
+    // A page island that also renders on /about, where nothing else loads `ad`, keeps it apart.
+    const wider = await bundle(fixture, routes, {}, undefined, [], {
+      "/posts/[slug]": ["d"],
+      "/about": ["d"],
+    });
+    expect(wider.filesOf("ad")).not.toEqual(wider.filesOf("ab"));
+    expect(modulesIn(wider, wider.loads("d"), ["ab", "ad"])).toEqual(["ad"]);
   });
 
   it("follows the names an island imports through a package's barrel", async () => {
@@ -462,6 +507,23 @@ describe("collectFarmEagerIslands", () => {
       { isolatedBoundaries: [island("menu", "idle")] },
     ]);
     expect([...eager]).toEqual(["/app/src/header.tsx"]);
+  });
+});
+
+describe("collectFarmPartialIslandRoutes", () => {
+  it("lists the routes of islands that render on some of their routes' URLs", () => {
+    const island = (name: string) => ({ modulePath: `/app/${name}.tsx` });
+    const routes = collectFarmPartialIslandRoutes(
+      [
+        { pattern: "/posts/[slug]", isolatedBoundaries: [island("header"), island("sample")] },
+        { pattern: "/", isolatedBoundaries: [island("header"), island("search")] },
+        { pattern: "/docs/[...path]", isolatedBoundaries: [island("search")] },
+      ],
+      [island("sample"), island("search")],
+      // The docs adapter renders the search island outside client routes.
+      [island("search")],
+    );
+    expect(routes).toEqual({ [island("sample").modulePath]: ["/posts/[slug]"] });
   });
 });
 
