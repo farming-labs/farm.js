@@ -9,6 +9,7 @@ import { _runWithFarmRequestSpan } from "../tracing";
 import {
   configureFarmObservability,
   emitFarmEvent,
+  getFarmTrafficSummary,
   onFarmEvent,
   resetFarmObservability,
   runWithFarmRequestSpan,
@@ -28,6 +29,7 @@ describe("observability", () => {
     resetFarmObservability();
     exporter.reset();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
@@ -460,5 +462,144 @@ describe("observability", () => {
     expect(JSON.stringify(cacheEvent?.attributes ?? {})).not.toContain("alice@example.com");
     // A stable digest is exported instead so traces stay correlatable.
     expect(typeof cacheEvent?.attributes?.["farm.key_hash"]).toBe("string");
+  });
+
+  it("leaves traffic classification off when tracing is enabled without classifyTraffic", async () => {
+    configureFarmObservability({ tracing: true });
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/docs", { headers: { "user-agent": "GPTBot/1.2" } }),
+      () => new Response("ok"),
+    );
+    await processor.forceFlush();
+
+    const span = exporter.getFinishedSpans()[0];
+    expect(span?.attributes).not.toHaveProperty("farm.traffic.category");
+    expect(span?.attributes).not.toHaveProperty("farm.traffic.agent");
+    expect(getFarmTrafficSummary()).toEqual({
+      enabled: false,
+      counts: { "training-crawler": 0, "search-crawler": 0, agent: 0, human: 0 },
+      recent: [],
+    });
+  });
+
+  it("tags request spans and records recent requests when classifyTraffic is enabled", async () => {
+    configureFarmObservability({ tracing: { classifyTraffic: true, ignorePaths: ["/ignored"] } });
+    const cases: Array<[string, string | null, string, string | undefined]> = [
+      ["/train", "GPTBot/1.2", "training-crawler", "GPTBot"],
+      ["/search", "OAI-SearchBot/1.0", "search-crawler", "OAI-SearchBot"],
+      ["/user?secret=1", "ChatGPT-User/1.0", "agent", "ChatGPT-User"],
+      ["/home", "Mozilla/5.0 Chrome/131.0.0.0", "human", undefined],
+      ["/none", null, "human", undefined],
+    ];
+    for (const [pathname, ua] of cases) {
+      await runWithFarmRequestSpan(
+        new Request(`https://farm.test${pathname}`, {
+          headers: ua ? { "user-agent": ua } : {},
+        }),
+        () => {
+          if (pathname === "/user?secret=1") {
+            emitFarmEvent({ type: "route.matched", pathname: "/user", route: "/users/:id" });
+          }
+          return new Response("ok");
+        },
+      );
+    }
+    // DevTools and ignored paths should not appear in traffic history.
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/__farm/devtools.json", {
+        headers: { "user-agent": "GPTBot/1.2" },
+      }),
+      () => new Response("ok"),
+    );
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/ignored/health", {
+        headers: { "user-agent": "GPTBot/1.2" },
+      }),
+      () => new Response("ok"),
+    );
+    await processor.forceFlush();
+
+    const spans = exporter.getFinishedSpans();
+    for (const [pathname, , category, agent] of cases) {
+      const pathOnly = pathname.split("?")[0]!;
+      const span = spans.find((entry) => entry.attributes["url.path"] === pathOnly);
+      expect(span?.attributes["farm.traffic.category"]).toBe(category);
+      if (agent) {
+        expect(span?.attributes["farm.traffic.agent"]).toBe(agent);
+      } else {
+        expect(span?.attributes).not.toHaveProperty("farm.traffic.agent");
+      }
+      expect(span?.attributes).not.toHaveProperty("user_agent.original");
+    }
+
+    const summary = getFarmTrafficSummary();
+    expect(summary.enabled).toBe(true);
+    expect(summary.counts).toEqual({
+      "training-crawler": 1,
+      "search-crawler": 1,
+      agent: 1,
+      human: 2,
+    });
+    expect(summary.recent.map((entry) => entry.pathname)).toEqual([
+      "/none",
+      "/home",
+      "/user",
+      "/search",
+      "/train",
+    ]);
+    const agentEntry = summary.recent.find((entry) => entry.pathname === "/user");
+    expect(agentEntry).toMatchObject({
+      method: "GET",
+      pathname: "/user",
+      route: "/users/:id",
+      status: 200,
+      traffic: { category: "agent", agent: "ChatGPT-User" },
+    });
+    expect(JSON.stringify(summary)).not.toContain("secret=1");
+
+    resetFarmObservability();
+    expect(getFarmTrafficSummary().recent).toEqual([]);
+    expect(getFarmTrafficSummary().counts.human).toBe(0);
+  });
+
+  it("caps buffered traffic entries at 100 and skips buffering in production", async () => {
+    configureFarmObservability({ tracing: { classifyTraffic: true } });
+    for (let index = 0; index < 105; index += 1) {
+      await runWithFarmRequestSpan(
+        new Request(`https://farm.test/items/${index}`, {
+          headers: { "user-agent": "PerplexityBot/1.0" },
+        }),
+        () => new Response("ok"),
+      );
+    }
+    const devSummary = getFarmTrafficSummary();
+    expect(devSummary.counts["search-crawler"]).toBe(105);
+    expect(devSummary.recent).toHaveLength(100);
+    expect(devSummary.recent[0]?.pathname).toBe("/items/104");
+
+    resetFarmObservability();
+    exporter.reset();
+    vi.stubEnv("NODE_ENV", "production");
+    configureFarmObservability({ tracing: { classifyTraffic: true } });
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/prod", { headers: { "user-agent": "Claude-User/1.0" } }),
+      () => new Response("ok"),
+    );
+    await processor.forceFlush();
+
+    expect(exporter.getFinishedSpans()[0]?.attributes).toMatchObject({
+      "farm.traffic.category": "agent",
+      "farm.traffic.agent": "Claude-User",
+    });
+    expect(getFarmTrafficSummary().recent).toEqual([]);
+    expect(getFarmTrafficSummary().counts.agent).toBe(0);
+
+    vi.unstubAllEnvs();
+    vi.stubGlobal("__env__", {});
+    await runWithFarmRequestSpan(
+      new Request("https://farm.test/worker", { headers: { "user-agent": "GPTBot/1.2" } }),
+      () => new Response("ok"),
+    );
+    expect(getFarmTrafficSummary().recent).toEqual([]);
   });
 });
