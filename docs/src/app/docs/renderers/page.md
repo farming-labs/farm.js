@@ -53,9 +53,10 @@ so entry-point or capability changes cannot silently leave the documentation sta
 <!-- renderer-capability-matrix:end -->
 
 “Component head output” means markup emitted from inside the renderer's component model. All five
-renderers support Farm.js static metadata; Svelte additionally carries `<svelte:head>` output through
-its server adapter. “Route updates” describes what happens when Farm.js hands an existing browser
-root a freshly materialized route tree, not ordinary reactive updates inside a mounted component.
+renderers support Farm.js static metadata; Svelte additionally carries `<svelte:head>` output
+through its server adapter. “Route updates” describes what happens when Farm.js hands an existing
+browser root a freshly materialized route tree, not ordinary reactive updates inside a mounted
+component.
 
 The higher-level framework features below use those adapter primitives:
 
@@ -83,11 +84,14 @@ The higher-level framework features below use those adapter primitives:
 | Other integration UI providers and starters      | Available                | Provider-specific compatibility | React-oriented today | React-oriented today | React-oriented today |
 
 Follow the focused compatibility notes for [Preact](/docs/renderers/preact#react-compatibility),
-[Solid](/docs/renderers/solid#current-boundaries), [Vue](/docs/renderers/vue#current-boundaries), and
-[Svelte](/docs/renderers/svelte#current-boundaries) before choosing a non-React renderer for a
+[Solid](/docs/renderers/solid#current-boundaries), [Vue](/docs/renderers/vue#current-boundaries),
+and [Svelte](/docs/renderers/svelte#current-boundaries) before choosing a non-React renderer for a
 React-oriented UI surface.
 
-In experimental React Server Components, synchronous page and layout components are rendered through React, including supported server hooks such as `useId()`. A string or variable containing `async` does not make a component asynchronous. Stateful hooks and effects still belong in Client Components.
+In experimental React Server Components, synchronous page and layout components are rendered
+through React, including supported server hooks such as `useId()`. A string or variable containing
+`async` does not make a component asynchronous. Stateful hooks and effects still belong in Client
+Components.
 
 Preact resolves the React-shaped bindings through `preact/compat`. Solid exposes signal-backed
 getters, Vue exposes refs and computed values, and Svelte exposes readable stores. The underlying
@@ -115,11 +119,12 @@ import {
 ```
 
 Actions remain normal typed RPC calls. Solid exposes action state through reactive properties, Vue
-through refs, and Svelte through the callable action's readable-store subscription. Server queries
-share Farm.js's existing browser cache, invalidation, deduplication, stale-while-revalidate, focus,
-and reconnect behavior across all bindings. During server rendering a query binding returns an
-idle snapshot and starts no read, matching React's `useServerQuery`; the browser loads it after
-hydration.
+through refs, and Svelte through the callable action's readable-store subscription.
+
+Server queries share Farm.js's existing browser cache, invalidation, deduplication,
+stale-while-revalidate, focus, and reconnect behavior across all bindings. During server rendering
+a query binding returns an idle snapshot and starts no read, matching React's `useServerQuery`; the
+browser loads it after hydration.
 
 These bindings take a server function or server query, which browser code imports from its server
 module. In a Preact, Solid, Vue, Svelte, or custom-renderer app, turn that on with
@@ -132,12 +137,19 @@ export default defineConfig({
 });
 ```
 
-The browser then gets a reference for each server function instead of its code. Calling it posts
-the input to the current page, whose server runs the function with its validation and middleware
-and sends the result back, on the same actions islands mode uses. A query's result fills the shared
-cache, and a query still on the page reads again when an action invalidates its key. Without the
-flag, the import stops the build with `CLIENT_SERVER_FUNCTION`. Keep server functions in their own
-modules: in the browser, a module that defines one exports only its server functions.
+The browser then gets a reference for each server function instead of its code. A call goes
+through the same actions islands mode uses:
+
+1. The browser posts the input to the current page.
+2. The page's server runs the function with its validation and middleware.
+3. The server sends the result back.
+
+A query's result fills the shared cache, and a query still on the page reads again when an action
+invalidates its key.
+
+- **Without the flag,** the import stops the build with `CLIENT_SERVER_FUNCTION`.
+- **Keep server functions in their own modules.** In the browser, a module that defines one exports
+  only its server functions.
 
 ### Action forms
 
@@ -262,14 +274,14 @@ default export. [Custom renderers](/docs/renderers/custom) walks through each mo
 - `createRoot()` and `hydrateRoot()` return a root with `render(element)` and `unmount()`, plus the
   optional `renderRoute()` described under [Re-render behavior](#re-render-behavior).
 - A root from `createRoot()` replaces what is already in its container on its first render, as
-  React's does. Farm.js creates one over the server's markup when hydration throws, and over the last
-  page when a navigation replaces the root.
+  React's does. Farm.js creates one over the server's markup when hydration throws, and over the
+  last page when a navigation replaces the root.
 - Both modules must export `configureApp()` when the descriptor sets `appSetup`.
 - A renderer with its own file format lists its extensions in `componentExtensions` and compiles
   them in the Vite module. Farm.js reads a route's `hydrate` export from the file as written, before
-  that compiler runs, so `hydrate` must be the literal `true` or `false` in any format. A renderer
-  can read its own syntax instead with `hydration.resolve()`, and map its own file convention to
-  routes with `routes()`. See [Route files](/docs/renderers/custom#route-files) and
+  that compiler runs, so `hydrate` must be the literal `true` or `false` in any format.
+- A renderer can read its own syntax instead with `hydration.resolve()`, and map its own file
+  convention to routes with `routes()`. See [Route files](/docs/renderers/custom#route-files) and
   [Hydration](/docs/renderers/custom#hydration).
 - A JSX renderer names its runtime package in `jsxImportSource`. In development, Vite's dependency
   scan compiles JSX as React unless the app's tsconfig names a source, so Farm.js passes this one to
@@ -418,6 +430,43 @@ the two booleans.
 | Vue      | Node + Web streams | Node + Web streams |
 | Svelte   | Buffered           | Buffered           |
 
+### Streaming exports
+
+A renderer that advertises streaming must export the matching primitive from its server entry:
+
+- **`node` streaming** for the active runtime needs `renderToPipeableStream()`.
+- **`web` streaming** needs `renderToReadableStream()`, returning a WHATWG `ReadableStream`.
+- **Neither capability enabled:** Farm.js uses buffered `renderToString()`. Descriptors without a
+  `capabilities` field remain buffered for compatibility.
+
+Farm.js validates those declarations when the development server renderer starts and again in the
+generated production runtime. Production still checks the function before calling it, but only a
+primitive enabled by the resolved descriptor can be selected. This keeps the declaration and
+runtime export in agreement instead of treating an accidental export as support.
+
+A renderer that exports only `renderToReadableStream()` streams in development as well as in
+production builds.
+
+Farm.js also uses `renderToString()` for documents it sends whole, such as the not-found and error
+pages with their layouts. That's why `renderToString()` may return a promise, and it should wait for
+the renderer's own async content instead of throwing. The official renderers do this:
+
+- **Preact and Solid** use `renderToStringAsync()`.
+- **Vue's** `renderToString()` is already async.
+- **React** renders a document that suspends with its streaming renderer and waits for every
+  boundary before sending it.
+
+### Render errors
+
+How a renderer reports a render error depends on whether output has started:
+
+- **Before any output,** fail the stream (`onShellError()`, or an errored Web stream). Farm.js
+  answers with the error's status.
+- **After output has started,** the status is sent, so report the error through the `onError`
+  callback or option and end the stream. Farm.js logs it and the response ends with what was sent.
+
+In a production build, a Web stream that errors after output resets the connection instead.
+
 ### Re-render behavior
 
 `reconcilesRerenders` states whether re-rendering an existing root diffs the new tree against the
@@ -429,10 +478,12 @@ root. In both cases, a client navigation keeps matching DOM nodes, focus, and co
 
 Solid remains a compile-time fine-grained renderer: handing `root.render()` a freshly materialized
 tree replaces its nodes because there is no virtual DOM to diff. Farm.js therefore does not use
-ordinary root re-rendering for a shared Solid layout. The client runtime supplies route state to the
-adapter's optional `renderRoute()` method instead; the Solid adapter keeps the matching layout chain
-mounted and updates its page slot and params through signals. Changing the layout chain still mounts
-the new chain, as it does in the other renderers.
+ordinary root re-rendering for a shared Solid layout.
+
+Instead, the client runtime supplies route state to the adapter's optional `renderRoute()` method.
+The Solid adapter keeps the matching layout chain mounted and updates its page slot and params
+through signals. Changing the layout chain still mounts the new chain, as it does in the other
+renderers.
 
 Renderers that do not declare the field are treated as rebuilding, so nothing silently depends on
 reconciliation it will not get. The shared renderer conformance suite asserts the behavior each
@@ -468,59 +519,45 @@ export function hydrateRoot(
 takes props and returns an element tree rather than a component built by the renderer's own
 compiler. Farm.js gates integration provider components on this capability.
 
+The field defaults to `false`, so a renderer whose adapter has not been taught to handle function
+components fails with a clear error naming the renderer rather than rendering something broken.
+
 All official renderers support synchronous plain function components. React and Preact handle them
 through their native element model, while Vue and Solid materialize their returned element tree in
-the adapter. Vue and Svelte also need their adapters to distinguish a plain function from one of
-their own components, because both are functions at runtime: a native Vue functional component
-takes `(props, { slots, attrs, emit })` and returns VNodes, and a compiled Svelte component is a
-function too. Their adapters call only the functions Farm.js marked and render every other function
-as a native component, so Vue functional components keep their slots, attrs, and emit.
+the adapter.
+
+Vue and Svelte also need their adapters to distinguish a plain function from one of their own
+components, because both are functions at runtime:
+
+- A native Vue functional component takes `(props, { slots, attrs, emit })` and returns VNodes.
+- A compiled Svelte component is a function too.
+
+Their adapters call only the functions Farm.js marked and render every other function as a native
+component, so Vue functional components keep their slots, attrs, and emit.
 
 Farm.js resolves the ambiguity at build time rather than guessing. A provider component in a
 production build must be an importable module reference, so the module's extension answers the
-question: a `.svelte` provider under the Svelte renderer is a Svelte component, while a `.tsx` one is
-a function component. The check uses the extensions the renderer itself declares in
-`componentExtensions`, not the resolved set, which always includes `.ts`, `.tsx`, `.js`, and `.jsx`.
-Components that are not renderer-compiled are marked so the adapter calls them instead of
-instantiating them.
+question: a `.svelte` provider under the Svelte renderer is a Svelte component, while a `.tsx` one
+is a function component.
+
+The check uses the extensions the renderer itself declares in `componentExtensions`, not the
+resolved set, which always includes `.ts`, `.tsx`, `.js`, and `.jsx`. Components that are not
+renderer-compiled are marked so the adapter calls them instead of instantiating them.
 
 Async plain function components are not part of this contract. Official adapters reject them with
 an actionable error instead of rendering a promise, an empty string, or `[object Object]`. Resolve
 the data before creating the element tree or use the renderer's native asynchronous primitives.
-A page is the exception: with any renderer but React, Farm.js awaits an async page component itself,
-in development and in production builds, and hands the renderer the elements it returns. That's
-how `page.md` pages render with every renderer.
 
-The field defaults to `false`, so a renderer whose adapter has not been taught to handle function
-components fails with a clear error naming the renderer rather than rendering something broken.
+A page is the exception: with any renderer but React, Farm.js awaits an async page component
+itself, in development and in production builds, and hands the renderer the elements it returns.
+That's how `page.md` pages render with every renderer.
 
-Farm.js builds the production client and SSR graphs in parallel by default. If a renderer's compiler
-plugin uses process-global mutable caches, set `buildConcurrency: "serial"` on its descriptor. The
-official Vue renderer does this because `@vitejs/plugin-vue` shares SFC descriptor and script caches
-between plugin instances.
+### Build concurrency
 
-A renderer advertising `node` streaming for the active runtime must export
-`renderToPipeableStream()` from its server entry. A renderer advertising `web` streaming must
-export `renderToReadableStream()` returning a WHATWG `ReadableStream`. Farm.js validates those
-declarations when the development server renderer starts and again in the generated production
-runtime. Production still checks the function before calling it, but only a primitive enabled by
-the resolved descriptor can be selected. This keeps the declaration and runtime export in
-agreement instead of treating an accidental export as support. Farm.js uses buffered
-`renderToString()` when neither capability is enabled. Descriptors without a `capabilities` field
-remain buffered for compatibility. A renderer that exports only `renderToReadableStream()` streams
-in development as well as in production builds.
-
-A render error before any output should fail the stream (`onShellError()`, or an errored Web
-stream), and Farm.js answers with the error's status. After output has started, the status is sent,
-so report the error through the `onError` callback or option and end the stream. Farm.js logs it and
-the response ends with what was sent. In a production build, a Web stream that errors after output
-resets the connection instead.
-
-Farm.js also uses `renderToString()` for documents it sends whole, such as the not-found and error
-pages with their layouts, so it may return a promise and should wait for the renderer's own async
-content instead of throwing: the official Preact renderer uses `renderToStringAsync()`, Solid uses
-`renderToStringAsync()`, and Vue's `renderToString()` is already async. React renders a document
-that suspends with its streaming renderer and waits for every boundary before sending it.
+Farm.js builds the production client and SSR graphs in parallel by default. If a renderer's
+compiler plugin uses process-global mutable caches, set `buildConcurrency: "serial"` on its
+descriptor. The official Vue renderer does this because `@vitejs/plugin-vue` shares SFC descriptor
+and script caches between plugin instances.
 
 ### Hydration errors
 
@@ -571,22 +608,26 @@ export const POST = createEndpoint(
 );
 ```
 
-React, Preact, Solid, Vue, and Svelte components can call this endpoint through the same generated client.
-Database access, secrets, validation, cache invalidation, middleware, and the server-function
-handler remain on the server.
+React, Preact, Solid, Vue, and Svelte components can call this endpoint through the same generated
+client. Database access, secrets, validation, cache invalidation, middleware, and the
+server-function handler remain on the server.
 
 Import from a subpath such as `@farm.js/core/api` rather than `@farm.js/core`: the root entry
-imports React, which an app on another renderer doesn't install. `notFound()`, `redirect()`, and
-`permanentRedirect()` from `@farm.js/core/navigation` work with every renderer. Its
-`useRouter()`, `usePathname()`, and `useSearchParams()` are React hooks: Preact runs them through
-`preact/compat`, and with Solid, Vue, Svelte, or a custom renderer they throw, so read the route
-from the renderer's bindings instead.
+imports React, which an app on another renderer doesn't install.
+
+From `@farm.js/core/navigation`:
+
+- `notFound()`, `redirect()`, and `permanentRedirect()` work with every renderer.
+- `useRouter()`, `usePathname()`, and `useSearchParams()` are React hooks. Preact runs them through
+  `preact/compat`, and with Solid, Vue, Svelte, or a custom renderer they throw, so read the route
+  from the renderer's bindings instead.
 
 ## Switch renderers deliberately
 
-The renderer option is application-wide. Do not mix React, Preact, Solid, Vue, and Svelte route components
-in the same route tree. Share server modules, schemas, API clients, CSS, and plain TypeScript across
-renderers; rewrite component and client-state code using the selected renderer's native primitives.
+The renderer option is application-wide. Do not mix React, Preact, Solid, Vue, and Svelte route
+components in the same route tree. Share server modules, schemas, API clients, CSS, and plain
+TypeScript across renderers; rewrite component and client-state code using the selected renderer's
+native primitives.
 
 The Basic and Better Auth templates support every renderer directly:
 
