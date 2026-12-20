@@ -9,6 +9,7 @@ import * as fs from "fs";
 import * as path from "path";
 import type { ViteDevServer } from "vite";
 import { toFileModuleUrl } from "../utils/file-module";
+import { readFarmDirectoryEntries } from "../utils/source-snapshot";
 import type { IncomingMessage, ServerResponse } from "http";
 import type {
   FarmMiddlewareConfig,
@@ -172,13 +173,18 @@ export class MiddlewareManager {
     directory: string,
     discovered: Array<{ location: MiddlewareRouteLocation; middleware: DiscoveredMiddleware }>,
   ): Promise<void> {
-    if (!fs.existsSync(dir)) {
-      return;
+    // The other startup scans list the same folders: a listing whose folder is unchanged is reused.
+    let entries = readFarmDirectoryEntries(dir);
+    if (!entries) {
+      if (!fs.existsSync(dir)) {
+        return;
+      }
+      // A folder that exists but cannot be listed fails discovery as it always did.
+      entries = fs.readdirSync(dir, { withFileTypes: true });
     }
 
     // The parent already joined each child path. Let Node handle app roots and trailing separators.
     const prefix = directory && !dir.endsWith(path.sep) ? dir + path.sep : "";
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
     // The listing names the candidates, so a folder without one (nearly every folder) costs no
     // further check. A name that is not a plain file (a link) is checked as before.
     const listed = new Map(entries.map((entry) => [entry.name, entry]));

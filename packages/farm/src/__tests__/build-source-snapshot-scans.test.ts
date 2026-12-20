@@ -390,6 +390,44 @@ describe("build source snapshot shared scans and source reads", () => {
     expect(after?.map((entry) => entry.name).sort()).toEqual(["about", "page.tsx"]);
   });
 
+  it("reuses a dev listing while its folder is unchanged, and lists a changed or recent one again", () => {
+    const root = createTempProject({
+      "src/app/page.tsx": "export default function Home() { return null; }",
+    });
+    const appDir = path.join(root, "src", "app");
+    const listings = () => {
+      const readdir = vi.spyOn(fs, "readdirSync");
+      // A dev plan, and a scan outside one (middleware, server packages).
+      const names = [
+        withFarmSourceSnapshot(
+          () => readFarmDirectoryEntries(appDir),
+          new FarmSourceSnapshotStore(),
+        ),
+        readFarmDirectoryEntries(appDir),
+      ].map((entries) => entries?.map((entry) => entry.name).sort());
+      const count = readdir.mock.calls.filter(([dir]) => dir === appDir).length;
+      readdir.mockRestore();
+      return { names, count };
+    };
+
+    // A folder changed within the last two seconds may share its mtime with a later change.
+    expect(listings()).toEqual({ names: [["page.tsx"], ["page.tsx"]], count: 2 });
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(appDir, old, old);
+    readFarmDirectoryEntries(appDir);
+    expect(listings()).toEqual({ names: [["page.tsx"], ["page.tsx"]], count: 0 });
+
+    // A new entry changes the folder's stamp.
+    fs.writeFileSync(path.join(appDir, "layout.tsx"), "export default function L() {}");
+    fs.utimesSync(appDir, old, new Date(Date.now() - 30_000));
+    expect(listings().names).toEqual([
+      ["layout.tsx", "page.tsx"],
+      ["layout.tsx", "page.tsx"],
+    ]);
+    fs.rmSync(appDir, { recursive: true });
+    expect(readFarmDirectoryEntries(appDir)).toBeNull();
+  });
+
   it("reuses snapshot source text in readRouteRenderingDirectiveFromFile without rereading disk", () => {
     const root = createTempProject({
       "src/app/page.tsx": '"use ssg; 60";\nexport default function Home() { return null; }\n',
