@@ -19,6 +19,7 @@ import {
 import {
   farmSourceSnapshotPathKey,
   hasFarmNodeModulesDirectory,
+  isFarmBuildSourceSnapshot,
   memoizeInFarmSourceSnapshot,
 } from "./utils/source-snapshot";
 
@@ -349,14 +350,17 @@ export function ensureFarmPackageClientReference(
     `export { __farm_reference__ as ${exportName} };`,
     "",
   ].join("\n");
-  // Every route module that imports the export asks for its reference. The plan checks the file
-  // once, and the next plan checks it again.
+  // Every route module that imports the export asks for its reference. The dev server's plan
+  // checks the file once, and its next plan checks it again. Nothing else writes the file during a
+  // build (its path names its source), so a build's later plans and transforms only check that it
+  // is still there, and write it again if it was removed.
   memoizeInFarmSourceSnapshot(
     "client-reference-file",
     `${file}\0${source}`,
     () => writeIfChanged(file, source),
-    () => false,
+    isFarmBuildSourceSnapshot,
   );
+  if (isFarmBuildSourceSnapshot() && !fs.existsSync(file)) writeIfChanged(file, source);
   return file;
 }
 
