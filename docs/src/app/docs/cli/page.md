@@ -311,6 +311,7 @@ farm preview --port 3000
 farm preview --name stripe-webhook
 farm preview --url http://localhost:4319
 farm preview --dry-run
+farm preview --mcp
 ```
 
 `farm preview` exposes the app that is already running locally. It does not build or deploy the app.

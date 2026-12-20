@@ -553,6 +553,62 @@ test("keeps relay credentials out of native preview results", { skip: !nativeTun
   }
 });
 
+test(
+  "reports a native preview once it is live and closes it on abort",
+  { skip: !nativeTunnel },
+  async () => {
+    const gateway = await createPreviewGatewayTestServer();
+    const previousRelay = process.env.FARM_PREVIEW_RELAY_URL;
+    process.env.FARM_PREVIEW_RELAY_URL = "ws://native.preview.test/agent";
+    let resolveExit;
+    const exit = new Promise((resolve) => {
+      resolveExit = resolve;
+    });
+    const calls = [];
+    nativeTunnelRuntimeOverride = {
+      async startPreviewAgent() {
+        return { sessionId: "ready-session", publicUrl: "https://ready.preview.farmjs.dev" };
+      },
+      async stopPreviewAgent(sessionId) {
+        calls.push(["stop", sessionId]);
+        resolveExit(null);
+        return true;
+      },
+      async waitPreviewAgentExit() {
+        return await exit;
+      },
+    };
+    const controller = new AbortController();
+    const ready = [];
+
+    try {
+      const running = previewFarm({
+        provider: "farm",
+        port: 3000,
+        noProbe: true,
+        gatewayUrl: gateway.url,
+        name: "ready",
+        signal: controller.signal,
+        onReady: (preview) => ready.push(preview),
+      });
+      while (!ready.length) await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(ready, [
+        { publicUrl: "https://ready.preview.farmjs.dev", localUrl: "http://localhost:3000" },
+      ]);
+      assert.deepEqual(calls, []);
+
+      controller.abort();
+      const result = await running;
+      assert.equal(result.publicUrl, "https://ready.preview.farmjs.dev");
+      assert.deepEqual(calls[0], ["stop", "ready-session"]);
+    } finally {
+      nativeTunnelRuntimeOverride = undefined;
+      restoreEnv("FARM_PREVIEW_RELAY_URL", previousRelay);
+      await gateway.close();
+    }
+  },
+);
+
 test("runs the managed preview through the native tunnel lifecycle", async () => {
   let resolveWait;
   const wait = new Promise((resolve) => {

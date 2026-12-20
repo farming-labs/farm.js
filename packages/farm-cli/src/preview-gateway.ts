@@ -61,6 +61,10 @@ export interface RunPreviewGatewayOptions {
   maxConcurrentRequests?: number;
   requestTimeoutMs?: number;
   maxResponseBodyBytes?: number;
+  /** Called once the public URL is live, without the session's control credential. */
+  onReady?: (session: { publicUrl: string; expiresAt?: number }) => void;
+  /** Closes the session, like Ctrl+C. */
+  signal?: AbortSignal;
 }
 
 export interface ForwardGatewayRequestOptions {
@@ -154,6 +158,8 @@ export async function runPreviewGateway(
   const cleanup = () => controller.abort();
   process.once("SIGINT", cleanup);
   process.once("SIGTERM", cleanup);
+  if (options.signal?.aborted) cleanup();
+  else options.signal?.addEventListener("abort", cleanup, { once: true });
 
   logger.success("Preview URL ready.");
   logger.info(`Public: ${session.publicUrl}`);
@@ -163,6 +169,10 @@ export async function runPreviewGateway(
     logger.info(`Expires: ${new Date(session.expiresAt).toLocaleString()}`);
   }
   logger.info("Forwarding requests until Ctrl+C. Remote traffic will be logged below.");
+  options.onReady?.({
+    publicUrl: session.publicUrl,
+    ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
+  });
   let expirationTimer: NodeJS.Timeout | undefined;
   const scheduleExpiration = () => {
     if (!session.expiresAt) return;
@@ -256,6 +266,7 @@ export async function runPreviewGateway(
   } finally {
     process.removeListener("SIGINT", cleanup);
     process.removeListener("SIGTERM", cleanup);
+    options.signal?.removeEventListener("abort", cleanup);
     if (expirationTimer) clearTimeout(expirationTimer);
     controller.abort();
     for (const requestController of requestControllers.values()) requestController.abort();
