@@ -11,9 +11,9 @@
   },
   "dependencies": {
     "@farm.js/core": "0.2.14",
-    "@farming-labs/docs": "0.2.167",
-    "@farming-labs/farmjs": "0.2.167",
-    "@farming-labs/theme": "0.2.167",
+    "@farming-labs/docs": "0.2.168",
+    "@farming-labs/farmjs": "0.2.168",
+    "@farming-labs/theme": "0.2.168",
     "@fontsource-variable/geist": "5.3.0",
     "@fontsource-variable/geist-mono": "5.3.0",
     "react": "^19.0.0",
