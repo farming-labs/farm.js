@@ -12,6 +12,7 @@ import {
 import {
   farmSourceSnapshotPathKey,
   hasActiveFarmSourceSnapshot,
+  isFarmBuildSourceSnapshot,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceReads,
   traceFarmSourceReadGroups,
@@ -230,11 +231,13 @@ function getRouteOwnerInference(
   const resolvedOwner = farmSourceSnapshotPathKey(owner);
   const cacheKey = `${resolvedRoot}\n${resolvedOwner}`;
   if (hasActiveFarmSourceSnapshot()) {
+    // A build's plans and entries all ask for each owner shared by their routes (a layout), and its
+    // files cannot change while the build runs, so their stamps are checked once per build.
     return memoizeInFarmSourceSnapshot(
       "route-owner-inference",
       cacheKey,
       () => getStampedRouteOwnerInference(resolvedOwner, cacheKey, root),
-      () => false,
+      isFarmBuildSourceSnapshot,
     );
   }
   return getStampedRouteOwnerInference(resolvedOwner, cacheKey, root);

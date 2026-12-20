@@ -9,6 +9,7 @@ import { scanRoutePatterns } from "../routing/generate-route-types";
 import { scanAppRouteFiles } from "../routing/scan-app-dir";
 import { discoverMiddlewareRoutes } from "../nitro/universal-build";
 import { resolveFarmPackageDefaultEntry, traceFarmExport } from "../islands-react-server-exports";
+import { inferFarmRouteRootStrategy } from "../island-inference";
 import { readRouteRenderingDirectiveFromFile } from "../ssg";
 import {
   collectFarmServerBundledPackageInfo,
@@ -116,6 +117,41 @@ describe("build source snapshot shared scans and source reads", () => {
     expect(transform("b")).toEqual({ ...first, later: `${later}.ts` });
     expect(calls(realpath, kit)).toBe(kitRealpaths);
     expect(calls(stat, entry)).toBe(entryStats);
+  });
+
+  it("checks a route owner's files and the app's aliases once per build, and once per dev plan", () => {
+    const root = createTempProject({
+      "tsconfig.json": '{"compilerOptions":{"paths":{"~/*":["./src/*"]}}}',
+      "src/app/layout.tsx":
+        'import { Like } from "~/like";\nexport default function Layout({ children }) { return <Like>{children}</Like>; }',
+      "src/like.tsx":
+        '"use client";\nimport { useState } from "react";\nexport function Like({ children }) {\n  const [on, set] = useState(false);\n  return <button onClick={() => set(!on)}>{children}</button>;\n}',
+    });
+    const layout = path.join(root, "src/app/layout.tsx");
+    const tsconfig = path.join(root, "tsconfig.json");
+    const like = path.join(root, "src/like.tsx");
+    const statsPerPlan = (plan: (operation: () => unknown) => unknown) => {
+      // Each plan (a route's transform or the SSR entry's) asks for the layout every route shares.
+      const infer = () => inferFarmRouteRootStrategy([layout], root);
+      expect(plan(infer)).toMatchObject({ strategy: "interaction", files: [like] });
+      const stat = vi.spyOn(fs, "statSync");
+      expect(plan(infer)).toMatchObject({ strategy: "interaction", files: [like] });
+      expect(plan(() => resolveImportedModule(layout, "~/like", root).path)).toBe(like);
+      const calls = (file: string) => stat.mock.calls.filter(([target]) => target === file).length;
+      const counts = [calls(tsconfig), calls(layout), calls(like)];
+      stat.mockRestore();
+      return counts;
+    };
+
+    const build = new FarmSourceSnapshotStore(false);
+    expect(statsPerPlan((operation) => withFarmSourceSnapshotOf(build, operation))).toEqual([
+      0, 0, 0,
+    ]);
+    // The dev server's files can change between plans, so each plan checks their stamps again.
+    const dev = new FarmSourceSnapshotStore();
+    for (const count of statsPerPlan((operation) => withFarmSourceSnapshot(operation, dev))) {
+      expect(count).toBeGreaterThan(0);
+    }
   });
 
   it("keeps looking for a nearer package even when the outer manifest is known", () => {
