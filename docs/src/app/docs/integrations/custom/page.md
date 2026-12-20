@@ -6,9 +6,12 @@ section: "Integrations"
 
 # Custom Integrations
 
-Use a custom integration when a service is bigger than a helper function. A good integration owns the contract between the app and the service: config, routes, typed callers, database models, lifecycle checks, request behavior, and any UI/provider setup the app needs.
+Use a custom integration when a service is bigger than a helper function. A good integration owns
+the contract between the app and the service: config, routes, typed callers, database models,
+lifecycle checks, request behavior, and any UI/provider setup the app needs.
 
-Farm.js integrations are declared with `defineIntegration`. They are registered in `farm.config.ts`, then Farm.js turns them into pre-plugins during config resolution.
+Farm.js integrations are declared with `defineIntegration`. They are registered in `farm.config.ts`,
+then Farm.js turns them into pre-plugins during config resolution.
 
 ## Minimal integration
 
@@ -46,7 +49,8 @@ export default defineConfig({
 });
 ```
 
-The route is now mounted at `/api/acme/status`. Because it was created with `integrationRoute.get`, Farm.js can also derive the callable API shape.
+The route is now mounted at `/api/acme/status`. Because it was created with `integrationRoute.get`,
+Farm.js can also derive the callable API shape.
 
 ## Choose the HTTP surface
 
@@ -79,11 +83,16 @@ uses the same registration and caller setup.
 ### Shared registration
 
 The examples in this guide use the integration-only `createIntegrations()` factory, so the
-`billing` key becomes the first segment after `api` or `apiClient`. If the app already uses
-`createApiClients()` for file or plugin routes, [add the integration registry type to that same setup](/docs/api-client#integration-callers)
-instead. Import the existing pair from `src/lib/api.ts` and use
-`api.integrations.billing` / `apiClient.integrations.billing` for the calls below; do not create
-a second pair. The integration definitions and registration stay the same.
+`billing` key becomes the first segment after `api` or `apiClient`.
+
+If the app already uses `createApiClients()` for file or plugin routes,
+[add the integration registry type to that same setup](/docs/api-client#integration-callers)
+instead:
+
+- Import the existing pair from `src/lib/api.ts`; do not create a second pair.
+- Use `api.integrations.billing` / `apiClient.integrations.billing` for the calls below.
+
+The integration definitions and registration stay the same.
 
 Register the integration once:
 
@@ -186,14 +195,20 @@ export async function startCheckoutOnServer() {
 
 Both calls have typed input, typed `data`, and typed `error`. The Zod body schema also validates the
 incoming request at runtime.
-A route with a body schema reads JSON unless it sets `bodyFormat: "form"`. A browser on another
-origin that sends such a route a body declared as anything other than `application/json` or
-`application/*+json` gets `415`, and a body it sends with no `Content-Type` is not read as JSON;
-the same rules as [API routes](/docs/api-routes). Same-origin requests and callers that send no
-`Origin` or `Referer`, such as webhooks, keep every content type. Set `bodyFormat: "form"` on a
-route that takes form posts from another origin.
-Integration clients decode both `application/json` and structured JSON media types such as
-`application/problem+json`, so structured success and error payloads remain available to callers.
+
+**Request bodies.** A route with a body schema reads JSON unless it sets `bodyFormat: "form"`. A
+body that a browser on another origin sends to such a route follows the same rules as
+[API routes](/docs/api-routes):
+
+- A body declared as anything other than `application/json` or `application/*+json` gets `415`.
+- A body sent with no `Content-Type` is not read as JSON.
+
+Same-origin requests and callers that send no `Origin` or `Referer`, such as webhooks, keep every
+content type. Set `bodyFormat: "form"` on a route that takes form posts from another origin.
+
+**Responses.** Integration clients decode both `application/json` and structured JSON media types
+such as `application/problem+json`, so structured success and error payloads remain available to
+callers.
 
 ### 2. `endpoints`: grouped owned handlers
 
@@ -226,8 +241,8 @@ export const billing = defineIntegration({
 });
 ```
 
-Farm.js flattens this object into `routes`, mounts the same HTTP handler, and generates the same typed
-callers:
+Farm.js flattens this object into `routes`, mounts the same HTTP handler, and generates the same
+typed callers:
 
 **client code**
 
@@ -324,19 +339,21 @@ export async function startCheckoutOnServer() {
 Unlike `routes` and `endpoints`, `api` does **not** create `POST /api/billing/checkout`. The app or
 another service must implement that URL.
 
-If you provide `api` together with `routes` or `endpoints`, Farm.js still mounts the handlers, but the
-explicit `api` object replaces all automatic caller derivation for that integration. Use that
-combination only when you intentionally want caller names or operations that differ from the route
-paths, and keep the declared methods and paths synchronized. Built-in integrations may use this
-advanced combination to keep a stable public caller contract; most application integrations do not
-need it.
+**Combining `api` with `routes` or `endpoints`.** Farm.js still mounts the handlers, but the
+explicit `api` object replaces all automatic caller derivation for that integration.
+
+Use that combination only when you intentionally want caller names or operations that differ from
+the route paths, and keep the declared methods and paths synchronized. Built-in integrations may use
+this advanced combination to keep a stable public caller contract; most application integrations do
+not need it.
 
 The integration's `api:` field is a contract. It is different from the returned `api` value, which
 is the server caller for that contract. `apiClient` is the browser caller.
 
 ## Full shape
 
-The full interface is intentionally flat. Lifecycle hooks are top-level fields instead of being wrapped in a `lifecycle` object.
+The full interface is intentionally flat. Lifecycle hooks are top-level fields instead of being
+wrapped in a `lifecycle` object.
 
 ```ts
 type IntegrationAuthoringShape = {
@@ -360,7 +377,8 @@ type IntegrationAuthoringShape = {
 };
 ```
 
-In normal app code you do not need to write this type by hand. `defineIntegration` preserves the exact route, endpoint, config, and schema types for inference.
+In normal app code you do not need to write this type by hand. `defineIntegration` preserves the
+exact route, endpoint, config, and schema types for inference.
 
 ## Compose integration and application plugins
 
@@ -405,11 +423,11 @@ export const auth = defineIntegration({
 application plugin has no owner; its `integration` field remains optional and `undefined` when the
 plugin is registered globally.
 
-`forIntegration<T>()` is a type-only binding: it does not wrap the plugin or add runtime data. It gives
-every server hook the exact instance type and makes `defineIntegration` reject a plugin whose
+`forIntegration<T>()` is a type-only binding: it does not wrap the plugin or add runtime data. It
+gives every server hook the exact instance type and makes `defineIntegration` reject a plugin whose
 expected instance does not match the configured `instance`. If the configured value is
-`{ auth: betterAuth() }`, bind `{ auth: BetterAuthInstance }` and
-`integration.instance.auth.api` is fully checked and autocompleted.
+`{ auth: betterAuth() }`, bind `{ auth: BetterAuthInstance }` and `integration.instance.auth.api` is
+fully checked and autocompleted.
 
 A bound plugin cannot be registered directly in the global `plugins` array. TypeScript rejects that
 configuration because Farm.js cannot provide an owning integration there. Contribute it through the
@@ -464,9 +482,9 @@ export default defineConfig({
 
 Farm.js normalizes the integration lifecycle plugin, its contributed plugins, and the application's
 global plugins into one list. Normal plugin ordering still applies, including `enforce: "pre"` and
-`enforce: "post"`. Contributed plugins inherit the integration's `serverRuntime` ownership, and Farm.js
-rejects duplicate plugin names within one integration. Diagnostic tooling can inspect provenance
-with `getFarmIntegrationPluginOwner(plugin)`.
+`enforce: "post"`. Contributed plugins inherit the integration's `serverRuntime` ownership, and
+Farm.js rejects duplicate plugin names within one integration. Diagnostic tooling can inspect
+provenance with `getFarmIntegrationPluginOwner(plugin)`.
 
 The binding is server-only. Farm.js does not serialize the integration instance or private metadata
 into a client plugin bundle. Only data explicitly returned from `client.public` can cross that
@@ -474,7 +492,8 @@ boundary.
 
 ## Config validation
 
-Use `config` when an integration needs secrets or user options. Farm.js resolves config in this order:
+Use `config` when an integration needs secrets or user options. Farm.js resolves config in this
+order:
 
 1. `defaults`
 2. values loaded from `env`
@@ -516,11 +535,13 @@ export const acme = defineIntegration({
 });
 ```
 
-`ctx.integrationConfig` is the parsed config. If validation fails, the app fails during integration startup instead of later during a request.
+`ctx.integrationConfig` is the parsed config. If validation fails, the app fails during integration
+startup instead of later during a request.
 
 ## Lifecycle hooks
 
-Lifecycle hooks receive the same base context plus the parsed `integrationConfig`, a `log` helper, and cleanup support.
+Lifecycle hooks receive the same base context plus the parsed `integrationConfig`, a `log` helper,
+and cleanup support.
 
 | Hook            | When it runs                             | Use it for                                                                              |
 | --------------- | ---------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -567,7 +588,8 @@ export const acme = defineIntegration({
 });
 ```
 
-`ctx.cleanup(callback)` registers cleanup that runs after `dispose`. Calling `ctx.cleanup()` with no callback runs the registered cleanups immediately.
+`ctx.cleanup(callback)` registers cleanup that runs after `dispose`. Calling `ctx.cleanup()` with no
+callback runs the registered cleanups immediately.
 
 ## Typed routes
 
@@ -580,7 +602,8 @@ not two `[id]` segments, so both identifiers reach the handler. Farm.js rejects 
 `constructor`, and `prototype` as parameter names, including catch-all parameters. Validation
 applies to plain routes, typed builders, grouped endpoints, and raw integration objects.
 
-`integrationRoute` is the route factory. It supports `get`, `post`, `put`, `patch`, `delete`, `options`, and `head`.
+`integrationRoute` is the route factory. It supports `get`, `post`, `put`, `patch`, `delete`,
+`options`, and `head`.
 
 ```ts
 import { defineIntegration, integrationRoute } from "@farm.js/core";
@@ -615,7 +638,8 @@ export const billing = defineIntegration({
 });
 ```
 
-For body and query validation you can use Zod, any parser with `parse`, any parser with `safeParse` or `safeParseAsync`, or a Standard Schema compatible validator through `~standard.validate`.
+For body and query validation you can use Zod, any parser with `parse`, any parser with `safeParse`
+or `safeParseAsync`, or a Standard Schema compatible validator through `~standard.validate`.
 
 ## Endpoints object
 
@@ -691,7 +715,8 @@ export const acme = defineIntegration({
 });
 ```
 
-`endpoint.route(path, ...)` is useful when multiple methods share one path. A namespace with one method can be called directly and still keeps the method accessor.
+`endpoint.route(path, ...)` is useful when multiple methods share one path. A namespace with one
+method can be called directly and still keeps the method accessor.
 
 If the integration also declares `routes` or `endpoints`, this explicit tree replaces the caller
 tree Farm.js would derive from them. It does not replace or remove their HTTP handlers.
@@ -742,11 +767,14 @@ integrationRoute.get("/api/acme/admin", {
 });
 ```
 
-`before` can return a `Response` to short-circuit the handler. `after` receives `ctx.response` for both normal handler responses and short-circuit responses, and can mutate it or return a replacement.
+`before` can return a `Response` to short-circuit the handler. `after` receives `ctx.response` for
+both normal handler responses and short-circuit responses, and can mutate it or return a
+replacement.
 
 ## Integration middleware
 
-Top-level `middleware` is for request behavior that is not tied to one route. It uses a matcher and can short-circuit the request.
+Top-level `middleware` is for request behavior that is not tied to one route. It uses a matcher and
+can short-circuit the request.
 
 ```ts
 export const authGate = defineIntegration({
@@ -768,7 +796,8 @@ export const authGate = defineIntegration({
 });
 ```
 
-Use top-level middleware for auth gates, tenant loading, rewrites, rate-limit checks, or provider-specific request enrichment.
+Use top-level middleware for auth gates, tenant loading, rewrites, rate-limit checks, or
+provider-specific request enrichment.
 
 ## Context reference
 
@@ -794,12 +823,14 @@ Route handlers, route middleware, and route hooks receive `ctx` with these field
 | `config`                   | Resolved Farm.js config.                                                        |
 | `isDev` / `isProd`         | Runtime mode flags.                                                             |
 
-`ctx.req.set(key, value, { exposeToPage: true })` can expose values to page props. Avoid exposing secrets.
-`ctx.requestContext` remains as a deprecated compatibility alias for existing integrations.
+`ctx.req.set(key, value, { exposeToPage: true })` can expose values to page props. Avoid exposing
+secrets. `ctx.requestContext` remains as a deprecated compatibility alias for existing integrations.
 
 ## Database schema
 
-Declare `schema` when an integration owns database records. Farm.js maps that schema to the integration ORM so route handlers and lifecycle hooks can use `ctx.args.db`. This path is separate from KV mounts read with `getStorage()`.
+Declare `schema` when an integration owns database records. Farm.js maps that schema to the
+integration ORM so route handlers and lifecycle hooks can use `ctx.args.db`. This path is separate
+from KV mounts read with `getStorage()`.
 
 ```ts
 import { defineIntegration, defineSchema, integrationRoute } from "@farm.js/core";
@@ -864,11 +895,14 @@ export const billing = defineIntegration({
 });
 ```
 
-If an integration does not define `schema`, `ctx.args.db` throws. Use `ctx.args.storage.getClient()` only when the integration needs the raw database or provider client.
+If an integration does not define `schema`, `ctx.args.db` throws. Use `ctx.args.storage.getClient()`
+only when the integration needs the raw database or provider client.
 
 ## Database client config
 
-The app supplies the integration database client once. `storage.client` is the current beta config name; a raw database object here is not returned by `getStorage()` and does not configure a KV mount:
+The app supplies the integration database client once. `storage.client` is the current beta config
+name; a raw database object here is not returned by `getStorage()` and does not configure a KV
+mount:
 
 **farm.config.ts**
 
@@ -889,11 +923,15 @@ export default defineConfig({
 });
 ```
 
-The integration code still uses `ctx.args.db`, not SQLite-specific APIs. If the app later switches to another supported client, the integration surface stays the same. See [Database and ORM Clients](/docs/integrations/orm-storage) for PostgreSQL, direct application ORM use, and adapter-owned databases.
+The integration code still uses `ctx.args.db`, not SQLite-specific APIs. If the app later switches
+to another supported client, the integration surface stays the same. See
+[Database and ORM Clients](/docs/integrations/orm-storage) for PostgreSQL, direct application ORM
+use, and adapter-owned databases.
 
 ## Providers
 
-Use `providers` for client SDKs, context providers, or integration metadata that the app shell can compose.
+Use `providers` for client SDKs, context providers, or integration metadata that the app shell can
+compose.
 
 ```tsx
 // src/components/acme-provider.tsx
@@ -932,16 +970,23 @@ export const acme = defineIntegration({
 ```
 
 Farm.js statically imports the component into development and production client entries and composes
-the same provider during server rendering. Use the standard `@/` source alias, a relative path, or
-a package specifier; `export` defaults to `default`. Keep the provider module client-safe and
-provider props public-safe. Secrets belong in server config and lifecycle hooks. Passing an opaque
-function directly remains available to development and custom server-renderer callers, but a full
-production build reports an actionable error because Farm.js cannot trace that function's imports
-without also exposing the server configuration module.
+the same provider during server rendering.
+
+- **`module`** takes the standard `@/` source alias, a relative path, or a package specifier.
+- **`export`** defaults to `default`.
+
+Keep the provider module client-safe and provider props public-safe. Secrets belong in server config
+and lifecycle hooks.
+
+**Opaque functions.** Passing an opaque function directly remains available to development and
+custom server-renderer callers. A full production build reports an actionable error for it,
+because Farm.js cannot trace that function's imports without also exposing the server configuration
+module.
 
 ## Logging
 
-The `log` callback receives lifecycle and request events. Use it for observability, tests, and debugging integration behavior.
+The `log` callback receives lifecycle and request events. Use it for observability, tests, and
+debugging integration behavior.
 
 ```ts
 export const acme = defineIntegration({
@@ -958,11 +1003,15 @@ export const acme = defineIntegration({
 });
 ```
 
-Common phases are `registered`, `validate`, `setup`, `ready`, `dispose`, `request:start`, `request:end`, and `request:error`. Logging is observational: a synchronous throw or rejected promise from the callback is isolated and does not prevent integration startup, request handling, response delivery, or shutdown.
+Common phases are `registered`, `validate`, `setup`, `ready`, `dispose`, `request:start`,
+`request:end`, and `request:error`. Logging is observational: a synchronous throw or rejected
+promise from the callback is isolated and does not prevent integration startup, request handling,
+response delivery, or shutdown.
 
 ## Client and server usage
 
-Automatic callers read the registered integration API manifest in the browser and the registered runtime on the server.
+Automatic callers read the registered integration API manifest in the browser and the registered
+runtime on the server.
 
 ```ts
 import { createIntegrations } from "@farm.js/core/client";
@@ -1002,7 +1051,8 @@ export const { api, apiClient } = createIntegrations({
 
 - Define a stable `category` and `type`.
 - Keep app namespace keys predictable in `farm.config.ts`.
-- Add integration tests for valid input, invalid input, middleware short-circuiting, hooks, and client caller inference.
+- Add integration tests for valid input, invalid input, middleware short-circuiting, hooks, and
+  client caller inference.
 - Add database tests with real data when `schema` is present.
 - Log enough request metadata to debug failures without logging secrets.
 - Document env vars, route paths, API callers, and database models for app teams.
