@@ -8,7 +8,11 @@ import { RouteManager } from "../routing/route-manager";
 import { scanRoutePatterns } from "../routing/generate-route-types";
 import { scanAppRouteFiles } from "../routing/scan-app-dir";
 import { discoverMiddlewareRoutes } from "../nitro/universal-build";
-import { resolveFarmPackageDefaultEntry, traceFarmExport } from "../islands-react-server-exports";
+import {
+  farmRelativeImportFiles,
+  resolveFarmPackageDefaultEntry,
+  traceFarmExport,
+} from "../islands-react-server-exports";
 import { inferFarmRouteRootStrategy } from "../island-inference";
 import { readRouteRenderingDirectiveFromFile } from "../ssg";
 import {
@@ -152,6 +156,36 @@ describe("build source snapshot shared scans and source reads", () => {
     for (const count of statsPerPlan((operation) => withFarmSourceSnapshot(operation, dev))) {
       expect(count).toBeGreaterThan(0);
     }
+  });
+
+  it("keeps a relative import's file for the rest of a build, and retries misses", () => {
+    const root = createTempProject({
+      "src/a.tsx": "",
+      "src/b.tsx": "",
+      "src/button.tsx": "export {};",
+    });
+    const button = path.join(root, "src/button.tsx");
+    const later = path.join(root, "src/later.ts");
+    const code = 'import "./button";\nimport "./later";';
+    const stats = (plan: (operation: () => string[]) => string[]) => {
+      const transform = (name: string) =>
+        plan(() => farmRelativeImportFiles(code, path.join(root, "src", name + ".tsx")));
+      expect(transform("a")).toEqual([button]);
+      // A file a module missed may be written before the next one asks.
+      fs.writeFileSync(later, "export {};");
+      const stat = vi.spyOn(fs, "statSync");
+      expect(transform("b")).toEqual([button, later]);
+      const count = stat.mock.calls.filter(([file]) => file === button).length;
+      stat.mockRestore();
+      fs.rmSync(later);
+      return count;
+    };
+
+    const build = new FarmSourceSnapshotStore(false);
+    expect(stats((operation) => withFarmSourceSnapshotOf(build, operation))).toBe(0);
+    // The dev server's files can be deleted between plans, so each plan resolves them again.
+    const dev = new FarmSourceSnapshotStore();
+    expect(stats((operation) => withFarmSourceSnapshot(operation, dev))).toBeGreaterThan(0);
   });
 
   it("keeps looking for a nearer package even when the outer manifest is known", () => {
