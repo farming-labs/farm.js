@@ -22,6 +22,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { initSync as initModuleLexer, parse as lexModule } from "es-module-lexer";
 import type { Plugin } from "vite";
+import type { FarmSourceSnapshotStore } from "./utils/source-snapshot";
 
 /**
  * Packages optimized by default: the list Next.js ships, which Farm apps share, and the docs
@@ -406,6 +407,28 @@ export function resolveFarmOptimizedPackageImports(
 
 const SOURCE_RE = /\.(?:[cm]?[jt]sx?)$/;
 
+interface FarmPackageImportsBuildCache {
+  /** The package each importing directory finds, by directory and package name. */
+  packageDirs: Map<string, string | undefined>;
+  /** Each installed package's barrel, by its real directory. */
+  barrelsAt: Map<string, ReturnType<typeof readFarmPackageBarrelAt>>;
+}
+
+// What a build's plugins learned, kept as long as its source snapshot: the browser and server
+// builds import the same packages, and an icon set's barrel stats thousands of modules.
+const buildCaches = new WeakMap<FarmSourceSnapshotStore, FarmPackageImportsBuildCache>();
+
+function getBuildCache(
+  sourceSnapshot: FarmSourceSnapshotStore | undefined,
+): FarmPackageImportsBuildCache {
+  let cache = sourceSnapshot && buildCaches.get(sourceSnapshot);
+  if (!cache) {
+    cache = { packageDirs: new Map(), barrelsAt: new Map() };
+    if (sourceSnapshot) buildCaches.set(sourceSnapshot, cache);
+  }
+  return cache;
+}
+
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The Vite plugin: modules import the deep modules of optimized packages. */
@@ -419,6 +442,12 @@ export function farmPackageImportsPlugin(options: {
    * external, or a condition that picks another entry keeps the import as written.
    */
   bundle?: boolean;
+  /**
+   * The build's source snapshot, which no file changes while it lasts: every plugin given the same
+   * one shares the packages it found and the barrels it read, so the browser and server builds
+   * read each barrel once.
+   */
+  sourceSnapshot?: FarmSourceSnapshotStore;
 }): Plugin {
   const { packages, bundle = false } = options;
   const barrels = new Map<string, FarmPackageBarrel | null>();
@@ -430,8 +459,7 @@ export function farmPackageImportsPlugin(options: {
     }
     return entry;
   };
-  const packageDirs = new Map<string, string | undefined>();
-  const barrelsAt = new Map<string, ReturnType<typeof readFarmPackageBarrelAt>>();
+  const { packageDirs, barrelsAt } = getBuildCache(options.sourceSnapshot);
   // Matched by the bundler, so a module that imports none of the packages never reaches the hook.
   const mentionsPackage = new RegExp(`["'](?:${[...packages].map(escapeRegExp).join("|")})["']`);
   return {

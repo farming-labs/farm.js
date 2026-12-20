@@ -3240,6 +3240,7 @@ async function buildClient(
               config.experimental?.optimizePackageImports,
             ),
             bundle: true,
+            sourceSnapshot,
           }),
           farmBuildRecordPlugin(),
         ],
@@ -7917,6 +7918,7 @@ async function buildSSRInMemory(
           root,
           packages: resolveFarmOptimizedPackageImports(config.experimental?.optimizePackageImports),
           bundle: true,
+          sourceSnapshot,
         }),
         ...(hasRuntimeConfigModule
           ? [
