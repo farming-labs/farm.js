@@ -22,6 +22,10 @@ export interface RunNativePreviewTunnelOptions {
   minConnectedMs?: number;
   /** Waits before each reconnection attempt. */
   reconnectDelaysMs?: readonly number[];
+  /** Called once the public URL is live. The tunnel keeps running until it ends or `signal` aborts. */
+  onReady?: (session: PreviewAgentSession) => void;
+  /** Closes the tunnel, like Ctrl+C. */
+  signal?: AbortSignal;
 }
 
 // The hosted relay runs on Vercel Functions, which end every connection after their maximum
@@ -56,6 +60,8 @@ export async function runNativePreviewTunnel(
 
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
+  if (options.signal?.aborted) stop();
+  else options.signal?.addEventListener("abort", stop, { once: true });
 
   logger.success("Preview URL ready.");
   logger.info(`Public: ${session.publicUrl}`);
@@ -65,6 +71,7 @@ export async function runNativePreviewTunnel(
     logger.info(`Expires: ${new Date(plan.expiresAt).toLocaleString()}`);
   }
   logger.info("Forwarding requests through the native tunnel until Ctrl+C.");
+  options.onReady?.(session);
 
   try {
     for (;;) {
@@ -111,6 +118,7 @@ export async function runNativePreviewTunnel(
   } finally {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
+    options.signal?.removeEventListener("abort", stop);
     await runtime.stopPreviewAgent(current.sessionId).catch(() => false);
   }
 }
