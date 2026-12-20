@@ -6,7 +6,8 @@ section: "Content"
 
 # Markdown Mirrors
 
-Expose markdown versions of app pages so agents, crawlers, docs tools, and support workflows can read rendered content as text.
+Expose markdown versions of app pages so agents, crawlers, docs tools, and support workflows can
+read rendered content as text.
 
 Every app page receives a markdown representation automatically:
 
@@ -43,12 +44,14 @@ description: A markdown-first static page.
 <Callout>Farm.js can render MDX from the app router.</Callout>
 ```
 
-This creates `/about` automatically. Because the route is source-authored markdown, Farm.js also serves the raw source at `/about.md` by default.
+This creates `/about` automatically. Because the route is source-authored markdown, Farm.js also
+serves the raw source at `/about.md` by default.
 
-Like any page, a Markdown page renders on each request. Add `export const dynamic = "force-static";`
-to its source to prerender it at build time, or `export const revalidate = 300;` to revalidate it, as
-described in [Static rendering](/docs/server-rendering#static-rendering). The Markdown copy at
-`/about.md` leaves these exports out, since they configure the page rather than add to it.
+Like any page, a Markdown page renders on each request. Add
+`export const dynamic = "force-static";` to its source to prerender it at build time, or
+`export const revalidate = 300;` to revalidate it, as described in
+[Static rendering](/docs/server-rendering#static-rendering). The Markdown copy at `/about.md`
+leaves these exports out, since they configure the page rather than add to it.
 
 ## Override a React page
 
@@ -80,21 +83,32 @@ Farm.js is free and open source.
 The browser still renders `page.tsx` at `/pricing`. Requests to `/pricing.md`, or requests to
 `/pricing` with `Accept: text/markdown`, receive the exact contents of `page.md`.
 
-The source is served only for a page an anonymous visitor may open. Farm.js checks by requesting the
-page as a new request through the same plugin `runtime.before` hooks, middleware, and integration
-guards, with its own `cookies()` and `headers()` and only standard browser headers (no
-cookies, `Authorization`, custom headers such as an API key, or the caller's IP address). The check
-renders the page's HTML as that visitor to the end, without streaming or following redirects, so a
-guard in `page.tsx` or `layout.tsx` counts too, even a `redirect()` under a `<Suspense>` boundary.
-The page has a `.md` version only when it answers with its HTML and the page itself renders in it;
-a redirect to sign-in, a `401`, a `403`, an error, or a layout that shows a sign-in prompt instead
-of its children means it has none. `/account.md` answers `404` even for a
-signed-in caller, and the page is left out of `llms-full.txt`. The check drops `X-Forwarded-For`,
-`X-Real-IP`, `Forwarded`, and `Via`, and in a production build the server reports the documentation address
-`192.0.2.1` as its client, so a page behind an IP allowlist has no public `.md` version either. In
-development the check arrives from the dev server's loopback address. A source sent to a request
-with cookies or `Authorization` uses `Cache-Control: private, no-store`, so only anonymous requests
-fill a shared cache.
+### Private pages
+
+The source is served only for a page an anonymous visitor may open. Farm.js checks by requesting
+the page as a new request:
+
+- **Same guards.** The request goes through the same plugin `runtime.before` hooks, middleware,
+  and integration guards, with its own `cookies()` and `headers()`.
+- **Only standard browser headers.** It carries no cookies, `Authorization`, custom headers such
+  as an API key, or the caller's IP address.
+- **Rendered to the end.** The check renders the page's HTML as that visitor to the end, without
+  streaming or following redirects. A guard in `page.tsx` or `layout.tsx` counts too, even a
+  `redirect()` under a `<Suspense>` boundary.
+
+The page has a `.md` version only when it answers with its HTML and the page itself renders in it.
+A redirect to sign-in, a `401`, a `403`, an error, or a layout that shows a sign-in prompt instead
+of its children means it has none. `/account.md` then answers `404` even for a signed-in caller,
+and the page is left out of `llms-full.txt`.
+
+The check in detail:
+
+- **Client address.** The check drops `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, and `Via`. In
+  a production build the server reports the documentation address `192.0.2.1` as its client, so a
+  page behind an IP allowlist has no public `.md` version either. In development the check
+  arrives from the dev server's loopback address.
+- **Caching.** A source sent to a request with cookies or `Authorization` uses
+  `Cache-Control: private, no-store`, so only anonymous requests fill a shared cache.
 
 ## Configure MDX components
 
@@ -146,7 +160,8 @@ export function CopyButton({ text }: { text: string }) {
 ```
 
 Islands need `mdx.components` to be a module path. Components from a package that marks itself
-`"use client"` render as static HTML on Markdown pages, and Farm.js logs which packages it left static.
+`"use client"` render as static HTML on Markdown pages, and Farm.js logs which packages it left
+static.
 
 ## Restrict exposed pages
 
@@ -173,12 +188,15 @@ export default defineConfig({
 | /docs    | /docs.md        |
 
 Under a [`basePath`](/docs/configuration#application-base-path) or an i18n locale prefix, mirror
-URLs keep the prefix, and a home page's mirror is `<prefix>/index.md`: `/console/index.md` and
-`/console/fr/index.md` for `basePath: "/console"` with a `fr` locale. The page's `Link` header,
-head alternate, and `Content-Location` name that URL, as `llms.txt` and the default MCP server do;
-`/console.md` and `/console/fr.md` also serve it. `md.expose` entries are route
-paths without the prefix, as in the example above, so `"/pricing"` exposes `/console/pricing.md` and
-`/console/fr/pricing.md`.
+URLs keep the prefix. For example, with `basePath: "/console"` and a `fr` locale:
+
+- **The home page.** Its mirror is `<prefix>/index.md`: `/console/index.md` and
+  `/console/fr/index.md`. The page's `Link` header, head alternate, and `Content-Location` name
+  that URL, as `llms.txt` and the default MCP server do. `/console.md` and `/console/fr.md` also
+  serve it.
+- **`md.expose`.** Entries are route paths without the prefix, as in the
+  [Restrict exposed pages](#restrict-exposed-pages) example, so `"/pricing"` exposes
+  `/console/pricing.md` and `/console/fr/pricing.md`.
 
 ## Use cases
 
@@ -206,8 +224,6 @@ mirrors, and `/llms-full.txt`, which inlines them. See
 ## Per-route options
 
 Routes can include a display title and cache override.
-Literal entries use exact matching without compiling a regular expression. Dynamic entries such
-as `/docs/[...slug]` retain pattern matching; the first matching entry supplies the route options.
 
 ```ts
 export default defineConfig({
@@ -225,15 +241,13 @@ export default defineConfig({
 });
 ```
 
+Literal entries use exact matching without compiling a regular expression. Dynamic entries such
+as `/docs/[...slug]` retain pattern matching; the first matching entry supplies the route options.
+
 ## What gets returned
 
-Markdown mirrors call the rendered page, strip scripts/styles and elements hidden by an attribute (`aria-hidden="true"`, or `hidden` except `hidden="until-found"`, which the browser can reveal), convert HTML headings, paragraphs, lists (ordered lists keep their numbers), blockquotes, tables (as GFM tables), and code blocks (keeping a `language-*` class or `data-language` as the fence language) into markdown, then return `text/markdown`. The mirror is built without CSS, so text hidden only by a stylesheet (`display: none`, a collapsed menu) still appears. Mark decorative text `aria-hidden` to keep it out of the mirror as well as out of screen readers.
-
-Content without any `hidden` text (case-insensitive) skips hidden-element parsing. Any occurrence
-still uses the same attribute-aware parser, including quoted values, revealable content, and forms.
-
-When a layout row needs spaces between adjacent items, conversion assembles the row once rather
-than copying it for each separator. Existing prose, letter-split words, and whitespace stay unchanged.
+Markdown mirrors call the rendered page, convert its HTML into markdown, then return
+`text/markdown`.
 
 **Terminal**
 
@@ -248,65 +262,127 @@ curl -H "Accept: text/markdown" http://localhost:3000/pricing
 ```
 
 Farm.js returns the same markdown representation with `Content-Type: text/markdown`,
-`Content-Location: /pricing.md`, and `Vary: Accept`. The HTML response also advertises the
-`.md` URL through a `Link` header and a `<link rel="alternate" type="text/markdown">` tag in the
-document head, while ordinary browser requests continue to receive HTML. Set
-`metadata.alternates.types["text/markdown"]` to point the head link somewhere else.
+`Content-Location: /pricing.md`, and `Vary: Accept`.
 
-Converted mirrors preserve the page response's `Set-Cookie` headers, including on redirects, sign-in errors,
-partial views, `HEAD`, and conditional `304` responses. A mirror that sets cookies uses
-`Cache-Control: private, no-store`, even when `md.cache` is enabled, so a shared cache cannot replay
-one reader's session cookies to another. So does a mirror of a request with cookies or
-`Authorization`, since the page was rendered for that reader. Other mirrors keep their configured
-cache policy.
+The HTML response also advertises the `.md` URL through a `Link` header and a
+`<link rel="alternate" type="text/markdown">` tag in the document head, while ordinary browser
+requests continue to receive HTML. Set `metadata.alternates.types["text/markdown"]` to point the
+head link somewhere else.
 
-If the page returns a non-HTML response, such as a JSON error or a `429` rate limit, Farm.js returns
-that response and its headers (including `Retry-After`) without dispatching the page again.
-Bodyless `204`, `205`, and `304` responses also pass through, even if they declare an HTML content
-type; they are not converted or filtered by partial-view parameters. Pass-through responses keep
-the page's own content type and cache policy. `HEAD` keeps the status and
-headers but omits the body. Sign-in redirects and non-HTML `401`/`403` responses continue to use
-the Markdown explanations with the original status. Unused bodies from these explanations and
-terminal `HEAD` responses are cancelled without delaying the response.
+### How HTML becomes Markdown
+
+| In the rendered page                                                                              | In the mirror                                                                      |
+| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Headings, paragraphs, blockquotes                                                                 | Converted into markdown                                                            |
+| Lists                                                                                             | Converted into markdown; ordered lists keep their numbers                          |
+| Tables                                                                                            | GFM tables                                                                         |
+| Code blocks                                                                                       | Fenced code, keeping a `language-*` class or `data-language` as the fence language |
+| Scripts and styles                                                                                | Stripped                                                                           |
+| Elements hidden by an attribute (`aria-hidden="true"`, or `hidden` except `hidden="until-found"`) | Stripped                                                                           |
+| `hidden="until-found"` elements, which the browser can reveal                                     | Kept                                                                               |
+| Text hidden only by a stylesheet (`display: none`, a collapsed menu)                              | Kept, since the mirror is built without CSS                                        |
+
+Mark decorative text `aria-hidden` to keep it out of the mirror as well as out of screen readers.
+
+Conversion in detail:
+
+- **Hidden-element parsing.** Content without any `hidden` text (case-insensitive) skips
+  hidden-element parsing. Any occurrence still uses the same attribute-aware parser, including
+  quoted values, revealable content, and forms.
+- **Layout rows.** When a layout row needs spaces between adjacent items, conversion assembles the
+  row once rather than copying it for each separator. Existing prose, letter-split words, and
+  whitespace stay unchanged.
+
+### Prerendered pages
+
+Prerendered pages, such as those exporting `dynamic = "force-static"`, are served as static files
+in production. What a request at the page's URL gets when its `Accept` names `text/markdown` or
+`text/plain` depends on the target:
+
+- **On Vercel and on targets whose server sends the files itself, such as Node,** the request
+  still reaches the server and gets the Markdown, and the file's HTML is sent with `Vary: Accept`.
+- **Platforms that serve files before the server runs, such as Netlify and Cloudflare,** answer
+  those requests with the HTML.
+
+Every prerendered page sends the `Link` header and has a working `.md` URL, so agents can follow
+the header or request the `.md` URL directly.
+
+### Cookies and caching
+
+Converted mirrors preserve the page response's `Set-Cookie` headers, including on redirects,
+sign-in errors, partial views, `HEAD`, and conditional `304` responses.
+
+- **A mirror that sets cookies** uses `Cache-Control: private, no-store`, even when `md.cache` is
+  enabled, so a shared cache cannot replay one reader's session cookies to another.
+- **A mirror of a request with cookies or `Authorization`** does too, since the page was rendered
+  for that reader.
+- **Other mirrors** keep their configured cache policy.
+
+### Non-HTML and bodyless responses
+
+Some page responses pass through instead of being converted:
+
+- **Non-HTML responses,** such as a JSON error or a `429` rate limit. Farm.js returns that
+  response and its headers (including `Retry-After`) without dispatching the page again.
+- **Bodyless `204`, `205`, and `304` responses,** even if they declare an HTML content type. They
+  are not converted or filtered by partial-view parameters.
+
+Pass-through responses keep the page's own content type and cache policy. `HEAD` keeps the status
+and headers but omits the body.
+
+Sign-in redirects and non-HTML `401`/`403` responses continue to use the Markdown explanations
+with the original status. Unused bodies from these explanations and terminal `HEAD` responses are
+cancelled without delaying the response.
+
+### HTML error pages
 
 HTML `4xx` and `5xx` responses keep their original status and full converted error message.
-Partial-view parameters (`outline`, `section`, `max_tokens`, `cursor`, and `actions`) do not
-filter or replace errors, and a matching `If-None-Match` does not turn an error into `304`.
-Converted errors preserve `WWW-Authenticate`, `Proxy-Authenticate`, `Retry-After`, and `Allow`
-when present. Generated sign-in and redirect explanations also preserve these headers,
-including retry guidance. HTML-specific content lengths, encodings, and ETags are not copied
-onto the converted body. Successful-page views keep their normal selection and validation behavior.
+
+- **Views do not apply.** Partial-view parameters (`outline`, `section`, `max_tokens`, `cursor`,
+  and `actions`) do not filter or replace errors, and a matching `If-None-Match` does not turn an
+  error into `304`. Successful-page views keep their normal selection and validation behavior.
+- **Headers kept.** Converted errors preserve `WWW-Authenticate`, `Proxy-Authenticate`,
+  `Retry-After`, and `Allow` when present. Generated sign-in and redirect explanations also
+  preserve these headers, including retry guidance.
+- **Headers dropped.** HTML-specific content lengths, encodings, and ETags are not copied onto the
+  converted body.
+
+### Conditional and range requests
 
 The internal HTML request omits `If-Match`, `If-Unmodified-Since`, `If-None-Match`,
-`If-Modified-Since`, `Range`, and `If-Range`.
-An HTML cache hit or byte fragment cannot be used to construct the Markdown representation.
-Farm.js evaluates `If-None-Match` against the selected Markdown view's own ETag after conversion;
-HTML ETags do not validate the mirror. Generated mirrors have no `Last-Modified` date and ignore
-`If-Modified-Since`. Byte ranges are not supported: a range request receives the complete selected
-view (or `304` for a matching Markdown ETag), not a slice of HTML. This does not change ordinary
-HTML requests or the page's application-level middleware checks.
+`If-Modified-Since`, `Range`, and `If-Range`. An HTML cache hit or byte fragment cannot be used to
+construct the Markdown representation. This does not change ordinary HTML requests or the page's
+application-level middleware checks.
 
-Mirrors and raw Markdown sources evaluate `If-Match` before `If-None-Match`, after page and
-view validation. Their ETags are weak: `If-Match: *` succeeds for an existing successful
-representation, but an entity-tag (even the current weak ETag or its strong-looking form)
-cannot satisfy strong comparison. A failed match returns an empty `412` response with
-`Cache-Control: no-store`; it does not replace page errors, redirects, or invalid-view errors.
-Use `If-None-Match` for cache revalidation. `If-Unmodified-Since` is ignored because these
-Markdown representations have no modification date; the HTML page's date is not reused.
+How a mirror answers these headers:
+
+- **`If-None-Match`.** Farm.js evaluates it against the selected Markdown view's own ETag after
+  conversion; HTML ETags do not validate the mirror.
+- **`If-Modified-Since`.** Generated mirrors have no `Last-Modified` date and ignore it.
+- **Byte ranges** are not supported: a range request receives the complete selected view (or
+  `304` for a matching Markdown ETag), not a slice of HTML.
+
+Mirrors and raw Markdown sources evaluate `If-Match` before `If-None-Match`, after page and view
+validation:
+
+- **Their ETags are weak.** `If-Match: *` succeeds for an existing successful representation, but
+  an entity-tag (even the current weak ETag or its strong-looking form) cannot satisfy strong
+  comparison.
+- **A failed match** returns an empty `412` response with `Cache-Control: no-store`. It does not
+  replace page errors, redirects, or invalid-view errors.
+- **`If-Unmodified-Since` is ignored** because these Markdown representations have no
+  modification date; the HTML page's date is not reused.
+
+Use `If-None-Match` for cache revalidation.
+
+### Cancellation
 
 The internal page request carries the caller's abort signal. In development, disconnecting the
 Markdown client also cancels the internal HTTP page fetch, including while its body is being read.
+
 Rendering and server-side fetches that observe their request's signal can stop cooperatively;
 cancellation does not undo work or side effects that have already completed. Normal response
 completion does not cancel the request.
-
-Prerendered pages, such as those exporting `dynamic = "force-static"`, are served as static files in
-production. On Vercel and on targets whose server sends the files itself, such as Node, a
-request at the page's URL whose `Accept` names `text/markdown` or `text/plain` still reaches the
-server and gets the Markdown, and the file's HTML is sent with `Vary: Accept`. Platforms that serve
-files before the server runs, such as Netlify and Cloudflare, answer those requests with the HTML.
-Every prerendered page sends the `Link` header and has a working `.md` URL, so agents can follow
-the header or request the `.md` URL directly.
 
 ## Read part of a page
 
@@ -350,9 +426,11 @@ Continue: /guide.md?max_tokens=2000&cursor=48.k3j9x2a1 (about 3100 more tokens)
 ```
 
 The same link is in a `Link: </guide.md?max_tokens=2000&cursor=48.k3j9x2a1>; rel="next"` header,
-and the last part has neither. A part never splits a code block unless the block alone is larger
-than the budget; then the part closes the block and the next one reopens it with the same language,
-so every part is valid Markdown. Token counts are estimates of about four characters per token.
+and the last part has neither.
+
+A part never splits a code block unless the block alone is larger than the budget; then the part
+closes the block and the next one reopens it with the same language, so every part is valid
+Markdown. Token counts are estimates of about four characters per token.
 
 Continuation, restart, and outline links keep the page's own query, so
 `/products.md?category=shoes&max_tokens=2000` keeps reading the shoes listing. The view parameters
@@ -401,42 +479,46 @@ curl "http://localhost:3000/contact.md?actions"
   page itself. Same-origin targets are root-relative; a form that only submits through JavaScript
   has no `action` and is marked `requiresJavaScript`.
 - `fields` carry each control's name, type, label, preset value, and constraints (`required`,
-  `pattern`, `min`, `max`, `minLength`, `maxLength`, `accept`). Radio buttons and checkboxes that
-  share a name become one field with `options`, as do a select's options. Disabled controls are left
-  out, since a browser would not submit them. Hidden fields keep their values, so a submission
-  without JavaScript can be repeated; password and file inputs never include a value.
+  `pattern`, `min`, `max`, `minLength`, `maxLength`, `accept`):
+  - Radio buttons and checkboxes that share a name become one field with `options`, as do a
+    select's options.
+  - Disabled controls are left out, since a browser would not submit them.
+  - Hidden fields keep their values, so a submission without JavaScript can be repeated.
+  - Password and file inputs never include a value.
 - `submit` lists the buttons, with a button's own `formaction` or `formmethod` when it has one.
 - A React server action form, rendered with React's hidden `$ACTION_` fields, includes
   `serverAction.id`.
 - A form that submits to an API route exposed as an MCP tool by
   [`@farm.js/mcp`](/docs/plugins/mcp) includes `tool`: the tool `name` and the MCP `endpoint` that
-  serves it, so an agent can call the tool instead of posting the form. The match uses the form's
-  method and resolved action against the running MCP server's tools. The caller's `authorize`
-  policy still decides whether that tool is available to it.
+  serves it, so an agent can call the tool instead of posting the form.
+  - The match uses the form's method and resolved action against the running MCP server's tools.
+  - The caller's `authorize` policy still decides whether that tool is available to it.
 
-A `page.md` source has no forms, so its `?actions` view is an empty list. The view carries an
-`ETag` like every other Markdown response. Like the mirror itself, it is rendered with the caller's
-request, so it shows the forms that caller would see. Farm.js still renders the page and extracts its
-forms, but skips converting its content to Markdown when only the actions JSON is needed. Error
-responses still return their full Markdown explanation. When a mirror needs both the forms and
-Markdown, they share the same prepared HTML content within that request; nothing is cached across
-callers.
+How the view is served:
+
+- **`page.md` sources.** A `page.md` source has no forms, so its `?actions` view is an empty list.
+- **ETags.** The view carries an `ETag` like every other Markdown response.
+- **Per caller.** Like the mirror itself, it is rendered with the caller's request, so it shows the
+  forms that caller would see.
+- **Rendering.** Farm.js still renders the page and extracts its forms, but skips converting its
+  content to Markdown when only the actions JSON is needed. Error responses still return their
+  full Markdown explanation.
+- **Shared HTML.** When a mirror needs both the forms and Markdown, they share the same prepared
+  HTML content within that request; nothing is cached across callers.
 
 ## React Server Components apps
 
-Apps built with `defineConfig` from `@farm.js/plugin/rsc` serve the same mirrors. Every page answers
-at its `.md` URL and to `Accept: text/markdown`, with `?outline`, `?section`, `?max_tokens`, and
-`?actions`. HTML pages send the `Link` header and the `<link rel="alternate" type="text/markdown">`
-head tag, a missing `.md` page answers a Markdown 404, and reads fire `agent.read` events. The mirror renders the page through the normal request path, so middleware
-and sign-in gates apply, and a page that must not be shared keeps its private `Cache-Control`.
-Under a `basePath` or locale prefix, a home page's mirror is `<prefix>/index.md` and `md.expose`
-lists route paths without the prefix, as described above.
+Apps built with `defineConfig` from `@farm.js/plugin/rsc` serve the same mirrors:
 
-RSC pages default to `private, no-store`, so their mirrors do too. A page whose middleware declares
-`cache: "public"` and sets a shareable `Cache-Control` has a mirror that `md.cache` may cache when
-it is requested without an `Authorization` header or any cookie besides the deployment cookie,
-which names a release rather than a visitor. A mirror never sets the deployment cookie, and one that carries a cookie the page or its middleware set is sent with
-`private, no-store`, so caches never replay a response cookie to another reader.
+- Every page answers at its `.md` URL and to `Accept: text/markdown`, with `?outline`,
+  `?section`, `?max_tokens`, and `?actions`.
+- HTML pages send the `Link` header and the `<link rel="alternate" type="text/markdown">` head
+  tag.
+- A missing `.md` page answers a Markdown 404, and reads fire `agent.read` events.
+- The mirror renders the page through the normal request path, so middleware and sign-in gates
+  apply, and a page that must not be shared keeps its private `Cache-Control`.
+- Under a `basePath` or locale prefix, a home page's mirror is `<prefix>/index.md` and
+  `md.expose` lists route paths without the prefix, as described above.
 
 Set the same `md` options on the RSC config:
 
@@ -448,17 +530,37 @@ export default defineConfig({
 });
 ```
 
-`md: false` turns mirrors off. `page.md` and `page.mdx` pages are not part of the RSC pipeline
+`md: false` turns mirrors off.
+
+`page.md` and `page.mdx` pages are not part of the RSC pipeline
 (`serverComponents: { mode: "rsc" }`) yet: their URLs answer 404, and `farm dev`, `farm build` and
 `farm doctor` name each one. Islands mode serves them.
 
+### Caching mirrors in RSC apps
+
+RSC pages default to `private, no-store`, so their mirrors do too. `md.cache` may cache a page's
+mirror when both hold:
+
+- The page's middleware declares `cache: "public"` and sets a shareable `Cache-Control`.
+- The mirror is requested without an `Authorization` header or any cookie besides the deployment
+  cookie, which names a release rather than a visitor.
+
+A mirror never sets the deployment cookie. One that carries a cookie the page or its middleware set
+is sent with `private, no-store`, so caches never replay a response cookie to another reader.
+
+### llms.txt in RSC apps
+
 RSC apps also serve `/llms.txt` by default, listing their static pages with links to these mirrors.
-It is answered after middleware, like a page, and lists the same pages as in other Farm.js apps. Under
-a `basePath` it answers at `/console/llms.txt` and links each page at its public URL
-(`/console/index.md` for the home page), on the root layout's `metadataBase` when it has one;
-`include`, `exclude`, and `md.expose` match route paths. Pages a path-specific guard or a route
-`guard` covers, and pages that render noindex, are left out. Set `agent.llmsTxt` with the same
-options as core; `full: true` adds `/llms-full.txt`, and `false` turns both off:
+It is answered after middleware, like a page.
+
+- **Pages listed.** It lists the same pages as in other Farm.js apps. Pages a path-specific guard
+  or a route `guard` covers, and pages that render noindex, are left out.
+- **Under a `basePath`.** It answers at `/console/llms.txt` and links each page at its public URL
+  (`/console/index.md` for the home page), on the root layout's `metadataBase` when it has one.
+  `include`, `exclude`, and `md.expose` match route paths.
+
+Set `agent.llmsTxt` with the same options as core; `full: true` adds `/llms-full.txt`, and `false`
+turns both off:
 
 ```ts title="vite.config.ts"
 export default defineConfig({
@@ -476,4 +578,5 @@ the same `pages` and `defaults` (and, for `llms-full.ts`, `markdown`) as in othe
 - Use `cache` for stable public pages.
 - Add `page.md` beside `page.tsx` when the generated representation needs a precise override.
 - Use `page.md` or `page.mdx` alone when markdown is the page source of truth.
-- Use markdown mirrors for docs, pricing, policies, changelogs, release notes, and help center pages.
+- Use markdown mirrors for docs, pricing, policies, changelogs, release notes, and help center
+  pages.
