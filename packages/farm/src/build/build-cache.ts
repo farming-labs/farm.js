@@ -8,6 +8,7 @@ import { createBundledEnv } from "../env";
 import { FARM_COMPILE_CACHE_DIR } from "../nitro/node-server-entry";
 import { generatesFarmVercelDeploymentId } from "../nitro/vercel-skew-protection";
 import { getFarmSourceRoots } from "../source-roots";
+import { readFarmStampedDirectoryEntries } from "../utils/source-snapshot";
 import { FARM_VERSION } from "../version";
 import { startFarmBuildRecord, stopFarmBuildRecord, type FarmBuildRecord } from "./build-record";
 
@@ -777,6 +778,12 @@ function walkTreeSnapshot(
     skipDirs: ReadonlySet<string>;
     skipPaths?: ReadonlySet<string>;
     hashRecentBeforeMs?: number;
+    /**
+     * Reuse a directory's listing while its stamp holds: the app's inputs, which route discovery
+     * lists between the walk as the build starts and the one as it ends. Never output, which the
+     * build rewrites.
+     */
+    reuseListings?: boolean;
   },
 ): WalkSnapshot | null {
   const dirs: DirStamp[] = [];
@@ -805,11 +812,17 @@ function walkTreeSnapshot(
     if (visitedRealDirs.has(realDir)) return true;
     visitedRealDirs.add(realDir);
 
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dirPath, { withFileTypes: true });
-    } catch {
-      return false;
+    let entries: readonly fs.Dirent[];
+    if (options.reuseListings) {
+      const listed = readFarmStampedDirectoryEntries(dirPath, dirStat);
+      if (!listed) return false;
+      entries = listed;
+    } else {
+      try {
+        entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      } catch {
+        return false;
+      }
     }
 
     dirs.push([dirPath, dirStat.size, dirStat.mtimeMs, dirStat.ctimeMs]);
@@ -906,6 +919,7 @@ function snapshotInputs(
     skipDirs: SKIPPED_WALK_DIRS,
     skipPaths,
     hashRecentBeforeMs,
+    reuseListings: true,
   });
 }
 
