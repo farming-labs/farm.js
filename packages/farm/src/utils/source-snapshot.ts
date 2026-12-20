@@ -195,9 +195,9 @@ export class FarmSourceSnapshotStore {
  * package, a path or an export rather than by the importer, each a short string or a small
  * object. Every module that imports a package asks them again with the same key: the package's
  * manifest, directory and real path, which file an extensionless path names, and whether the
- * package's entry exports a name from a `"use client"` module. The app's import aliases and each
- * route module's root inference are asked again by every plan, and hold for the whole build
- * (`isFarmBuildSourceSnapshot`).
+ * package's entry exports a name from a `"use client"` module. The app's import aliases, each
+ * route module's root inference and the file each relative import names are asked again by every
+ * plan, and hold for the whole build (`isFarmBuildSourceSnapshot`).
  */
 const BUILD_TRANSFORM_SHARED_SCOPES = [
   "package-manifest",
@@ -208,6 +208,7 @@ const BUILD_TRANSFORM_SHARED_SCOPES = [
   "export-kind",
   "project-aliases",
   "route-owner-inference",
+  "resolve-relative",
 ] as const;
 
 /**

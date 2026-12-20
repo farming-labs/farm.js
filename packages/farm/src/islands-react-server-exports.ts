@@ -21,6 +21,7 @@ import {
   farmSourceSnapshotPathKey,
   hasActiveFarmSourceSnapshot,
   hasFarmNodeModulesDirectory,
+  isFarmBuildSourceSnapshot,
   memoizeInFarmSourceSnapshot,
   noteFarmSourceRead,
   readFarmPackageManifest,
@@ -312,11 +313,14 @@ function resolveRelative(from: string, specifier: string): string | null {
   const dir = path.dirname(from);
   const key = `${dir}\0${specifier}`;
   if (hasActiveFarmSourceSnapshot()) {
+    // The dev server asks again in each plan (a file can be deleted); a build's files stay put
+    // while it runs, so what a module resolved holds for the rest of the build. A miss is asked
+    // again: a later step may write the file.
     return memoizeInFarmSourceSnapshot(
       "resolve-relative",
       key,
       () => resolveRelativeUncached(dir, specifier),
-      () => false,
+      (resolved) => resolved !== null && isFarmBuildSourceSnapshot(),
     );
   }
   const cached = resolveRelativeCache.get(key);
