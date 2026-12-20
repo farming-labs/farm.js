@@ -87,13 +87,11 @@ A few things to ask:
 
 [Instant Previews](/docs/preview) are a resource like deployments. `list_previews` shows the previews you opened in the organization, `get_preview` the requests one served, and `stop_preview` closes its URL so it can't reconnect. Previews are personal, as on the dashboard's Previews page: the agent sees your own.
 
-The hosted server can't open a preview, because the tunnel has to start on the machine running the app. To let an agent on your machine open one, add the CLI's local server as well:
+The hosted server can't open a preview, because the tunnel has to start on the machine running the app. The next CLI release adds a local server that lets an agent on your machine open one. Once it's out, add it as well:
 
 ```bash
 claude mcp add farm -- npx farm preview --mcp
 ```
-
-See [From a coding agent](/docs/preview#from-a-coding-agent).
 
 ## Permissions and limits
 
