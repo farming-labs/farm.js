@@ -74,7 +74,25 @@ group is React-specific.
   no routes and keeps automatic chunking.
 - A docs adapter renders its routes under the app's layouts without a client route. Islands of the
   layouts and route slots that apply to such a route get no routes.
+- Each URL of a dynamic route renders its own share of the islands its page reaches, so those
+  islands get no routes either.
 - An island without routes counts as a lazy entry: a chunk it loads holds only modules it reaches.
+
+### Lazy readers with bounded routes
+
+A lazy entry that can load only on routes that load a module anyway doesn't count in that module's
+signature: on those routes, loading it fetches nothing the route's islands didn't. A dynamic route's
+page island can load only on the client routes that reach it. A lazy import (`import()`) can load
+only where one of its importers runs, which is bounded when each importer is an island with routes,
+a page island of a dynamic route, or a module that only such readers and other bounded lazy entries
+reach. An importer that an entry reaches, an island of a docs adapter's layouts, or a cycle of lazy
+entries can load anywhere, and keeps its reader.
+
+On a 765-page islands docs app, a docs page's library code was split by the dozens of samples,
+docs components and dialogs that its catch-all docs page renders or that islands load with
+`import()`. Bounding them cut the JavaScript files a page loads by 7 or 8 (a docs page 96 to 88,
+the home page 129 to 122) and 3 to 8 KB brotli per page. The client-chunking benchmark, whose only
+lazy import loads code no island shares, builds the same output.
 
 ### The 32 KB copy
 
@@ -118,7 +136,8 @@ island's module still runs when its own import does. Islands that wait for `idle
 - A route loads the code of every island it reaches statically, including an island that a
   particular response doesn't render (a conditional branch, a closed dialog).
 - An island that hydrates late (`visible`, `idle`, `interaction`) can load a merged chunk earlier
-  than its own modules would have, when an island that hydrates at load shares it.
+  than its own modules would have, when an island that hydrates at load shares it. So can a lazy
+  entry with bounded routes, which loads the merged chunk the route's islands would load.
 - A module that the bundler keeps for another reader counts as run by every importer, so a mixed
   module (its own code plus re-exports) can add its whole import list to an importer's reach. That
   only widens a signature: the affected module may load on a route that doesn't need it.

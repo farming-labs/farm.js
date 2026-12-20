@@ -488,7 +488,9 @@ The web client instead puts the modules islands share into one chunk per set of 
 them (`chunks/routes-<id>-h<hash>.js`). Farm.js knows each island's routes from the build: the islands
 that a route's page, layouts and route slots reach through server imports. A module's set also
 counts each lazy import and entry that reaches it, so a lazily imported module never loads the rest
-of a merged chunk. The build follows the bindings each module imports, as tree shaking does, so an
+of a merged chunk on a route that doesn't load that chunk already. A lazy import that loads only
+where its importer renders, or an island of a dynamic route's page, which renders only on the
+routes that reach it, doesn't count where those routes' islands load the module anyway. The build follows the bindings each module imports, as tree shaking does, so an
 island that imports one icon from a package's barrel file does not reach the others. Shared code
 that would form the same chunk either way keeps the bundler's chunk and the 32 KB copy, except that
 a shared chunk stays a file once its extra copies would add 32 KB in all (its size times the copies

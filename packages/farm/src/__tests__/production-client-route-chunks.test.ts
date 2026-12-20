@@ -28,6 +28,7 @@ async function createFixture(
   vite = "{}",
   pages: Pages = PAGES,
   strategies: Record<string, string> = {},
+  layoutIslands: readonly string[] = [],
 ): Promise<string> {
   const root = await fs.mkdtemp(path.join(packageRoot, ".tmp-client-route-chunks-"));
   await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
@@ -48,7 +49,13 @@ async function createFixture(
   );
   await write(
     "src/app/layout.tsx",
-    `export default function Layout({ children }) { return <html><body>{children}</body></html>; }`,
+    `
+${layoutIslands.map((island) => `import { ${island} } from "../components/${island}";`).join("\n")}
+
+export default function Layout({ children }) {
+  return <html><body>${layoutIslands.map((island) => `<${island} />`).join("")}{children}</body></html>;
+}
+`,
   );
   for (const shared of ["ab", "ac", "bc"]) {
     await write(
@@ -93,8 +100,9 @@ async function buildPages(
   vite?: string,
   pages: Pages = PAGES,
   strategies: Record<string, string> = {},
+  layoutIslands: readonly string[] = [],
 ) {
-  const root = await createFixture(vite, pages, strategies);
+  const root = await createFixture(vite, pages, strategies, layoutIslands);
   try {
     const userConfig = await loadConfig(root, undefined, "production");
     const config = await resolveConfig({ ...userConfig, root, telemetry: false }, "production");
@@ -178,6 +186,20 @@ describe("islands mode's route chunks in a production build", () => {
       expect(sharedFiles[shared]!.length).toBeGreaterThan(0);
       expect(sharedFiles[shared]!.filter((file) => file.includes("/routes-"))).toEqual([]);
     }
+  }, 120_000);
+
+  it("loads the code a dynamic route's page islands share with its layout's from one file", async () => {
+    // The layout renders A and B on every URL, so each URL loads `ab`, `ac` and `bc` whichever of
+    // the page's islands it renders.
+    const { sharedFiles } = await buildPages(undefined, { "posts/[slug]": ["C"], other: [] }, {}, [
+      "A",
+      "B",
+    ]);
+
+    expect(sharedFiles.ab).toHaveLength(1);
+    expect(sharedFiles.ab![0]).toMatch(/^chunks\/routes-[0-9a-f]{8}-h[0-9a-f]+\.js$/);
+    expect(sharedFiles.ac).toEqual(sharedFiles.ab);
+    expect(sharedFiles.bc).toEqual(sharedFiles.ab);
   }, 120_000);
 
   it("keeps the bundler's chunks for an app that sets codeSplitting", async () => {

@@ -75,6 +75,11 @@ export interface FarmClientChunksOptions {
   islandRoutes?: FarmIslandRoutes;
   /** Islands that hydrate when their page loads, which can share a file (`collectFarmEagerIslands`). */
   eagerIslands?: ReadonlySet<string>;
+  /**
+   * Islands without known routes that render only on some of these routes, such as a dynamic
+   * route's page islands (`collectFarmPartialIslandRoutes`).
+   */
+  partialIslandRoutes?: FarmIslandRoutes;
   /** The app's root, which the merged chunks' names are independent of. */
   root?: string;
 }
@@ -119,6 +124,7 @@ export function createFarmClientChunksPlugin(options: FarmClientChunksOptions) {
                 options.islandRoutes,
                 options.root ?? process.cwd(),
                 options.eagerIslands,
+                options.partialIslandRoutes,
               )
             : undefined;
         if (!inline && !islands && !routeGroup) return null;
