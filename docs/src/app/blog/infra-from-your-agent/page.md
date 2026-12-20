@@ -70,7 +70,7 @@ The agent sees only the tools its access allows. With **Read only**, it can look
 
 [Instant Previews](/docs/preview), the public URLs `farm preview` gives an app running on your machine, are a resource now, like deployments. Ask "how is my preview doing?" and the agent lists your previews with `list_previews`, reads the requests one served with `get_preview`, and closes one with `stop_preview`.
 
-Opening a preview happens on your machine, next to `farm dev`, so it's the CLI's job. Coming in the next CLI release: a local server that lets your agent open one too. Once it's out, add it with:
+Opening a preview happens on your machine, next to `farm dev`, so it's the CLI's job. To let your agent open one too, add the CLI's local server:
 
 ```bash
 claude mcp add farm -- npx farm preview --mcp
