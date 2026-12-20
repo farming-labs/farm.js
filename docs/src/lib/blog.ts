@@ -413,6 +413,24 @@ export const mcpfsSections = [
   ["try-it", "Try it"],
 ] as const satisfies BlogSections;
 
+export const previewMcpPost: BlogPost = {
+  href: "/blog/preview-from-your-agent",
+  title: "Preview from your agent. A public URL for your local app, with no deploy.",
+  description:
+    "Ask your coding agent for a preview URL. Instant Preview now works over MCP, so the app running on your machine gets a public HTTPS link in seconds, and nothing is built or deployed.",
+  ...AUTHOR,
+  date: "Dec 2026",
+  dateTime: "2026-12-20",
+  category: "Release",
+};
+
+export const previewMcpSections = [
+  ["the-short-version", "The short version"],
+  ["add-it-to-your-agent", "Add it to your agent"],
+  ["ask-for-a-preview", "Ask for a preview"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
 export const byocPost: BlogPost = {
   href: "/blog/bring-your-own-cloud",
   title: "Bring your own cloud. Push to deploy to your own server.",
@@ -435,6 +453,7 @@ export const byocSections = [
 // The index features the first entry, so the 0.2 release stays pinned above newer posts.
 export const posts: readonly { post: BlogPost; sections: BlogSections }[] = [
   { post: releasePreviewPost, sections: releasePreviewSections },
+  { post: previewMcpPost, sections: previewMcpSections },
   { post: byocPost, sections: byocSections },
   { post: mcpfsPost, sections: mcpfsSections },
   { post: openshipPost, sections: openshipSections },

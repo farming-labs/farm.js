@@ -1,0 +1,1 @@
+Preview from your agent. A public URL for your local app, with no build and no deploy. Beside the title, the Farm.js logo drawn in gray pixels is wired down to a ready preview at https://my-app.preview.farmjs.dev.

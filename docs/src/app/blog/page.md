@@ -11,6 +11,10 @@ Releases, engineering notes, and ideas.
 
 What changed since Farm.js 0.1, from backend-only apps and Rust endpoints to React rendering, native screens, and Farm.js Infra.
 
+## [Preview from your agent. A public URL for your local app, with no deploy.](/blog/preview-from-your-agent)
+
+Ask your coding agent for a preview URL. Instant Preview now works over MCP, so the app running on your machine gets a public HTTPS link in seconds, and nothing is built or deployed.
+
 ## [Bring your own cloud. Push to deploy to your own server.](/blog/bring-your-own-cloud)
 
 Farm.js Infra now deploys to servers you own. Run one command on the server, and every push builds there and goes live over HTTPS, with a preview for each branch and your own domain.

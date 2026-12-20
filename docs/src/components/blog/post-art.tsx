@@ -8,6 +8,7 @@ import {
   agentScanPost,
   agentWebsitePost,
   byocPost,
+  previewMcpPost,
   compilersPost,
   launchPost,
   mcpfsPost,
@@ -35,6 +36,23 @@ export interface PostArt {
 }
 
 export const POST_ART: Record<string, PostArt> = {
+  [previewMcpPost.href]: {
+    heading: (
+      <>
+        Preview from your agent. <span>A public URL for your local app, with no deploy.</span>
+      </>
+    ),
+    header: (
+      <div className="blog-post-artwork">
+        <div className="blog-post-still blog-post-still--preview-mcp" aria-hidden="true" />
+      </div>
+    ),
+    card: (
+      <div className="blog-post-artwork">
+        <div className="blog-post-still blog-post-still--preview-mcp" aria-hidden="true" />
+      </div>
+    ),
+  },
   [byocPost.href]: {
     heading: (
       <>
