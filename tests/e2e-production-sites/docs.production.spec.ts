@@ -214,6 +214,8 @@ for (const width of [320, 390, 820, 1000, 1024, 1180, 1273, 1440]) {
     try {
       await page.goto("/docs/getting-started");
       await waitForDocsHydration(page);
+      // The theme builds the TOC from page headings after React registers the root.
+      if (width >= 1024) await expect(page.locator("#nd-toc")).toBeVisible();
       const layout = await page.evaluate(() => {
         const box = (selector: string) => {
           const element = document.querySelector(selector);
