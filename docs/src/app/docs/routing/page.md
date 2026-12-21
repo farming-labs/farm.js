@@ -6,7 +6,8 @@ section: "Core"
 
 # Routing
 
-Farm.js uses an app directory routing model with static routes, dynamic segments, catch-all routes, and typed navigation.
+Farm.js uses an app directory routing model with static routes, dynamic segments, catch-all routes,
+and typed navigation.
 
 The examples on this page use the default React renderer. Solid uses `.tsx`/`.jsx` route files, Vue
 uses `.vue`, and Svelte uses `.svelte`. The route tree and server contracts stay the same; see
@@ -14,10 +15,7 @@ uses `.vue`, and Svelte uses `.svelte`. The route tree and server contracts stay
 
 ## File routes
 
-In `farm dev`, the HTML includes the routes and layouts the page needs to start. The first
-navigation or link prefetch that needs the full route manifest loads it as a separate module.
-For larger apps, Farm.js sends each route's module path once and reuses it for that route's preload list.
-When you add or remove a page, Farm.js refreshes the manifest before it reloads open pages.
+Page files under `src/app` map to URLs:
 
 | File                            | URL           |
 | ------------------------------- | ------------- |
@@ -31,6 +29,12 @@ With Vue, the same routes use names such as `src/app/page.vue` and
 `src/app/blog/[slug]/page.vue`.
 
 With Svelte, use `src/app/page.svelte` and `src/app/blog/[slug]/page.svelte`.
+
+In `farm dev`, the HTML includes the routes and layouts the page needs to start. The first
+navigation or link prefetch that needs the full route manifest loads it as a separate module.
+
+For larger apps, Farm.js sends each route's module path once and reuses it for that route's preload
+list. When you add or remove a page, Farm.js refreshes the manifest before it reloads open pages.
 
 ## Programmatic routes
 
@@ -72,7 +76,8 @@ export default defineRoutes(({ page, api }) => [
 - Paths don't need the `/api` prefix that file API routes live under, and they can end in a file
   extension such as `/feed.xml` or `/data.json`.
 - `page()` and `layout()` take a component plus the route options covered below: data, guards,
-  search params, pending, error and not-found UI, and [route runtime](/docs/route-runtime) settings.
+  search params, pending, error and not-found UI, and
+  [route runtime](/docs/route-runtime) settings.
 - Programmatic pages join the same route table as file routes, so generated route types,
   `PageProps` and typed links include them. Programmatic API routes are not in the generated API
   client types yet; use a file route under `src/app/api` when you need a typed client.
@@ -86,9 +91,10 @@ features, URLs a folder can't express, and route lists generated from data or co
 ### Routes files never reach the browser
 
 A routes file holds server code: guards, `data` hooks, `staticPaths`, `generateMetadata`, API
-handlers, and the database clients and credentials they import. The browser never loads it. When
-a programmatic page or layout hydrates, its client copy imports only the module that defines its
-`component` (and its `pending` component), so give every component its own module and import it
+handlers, and the database clients and credentials they import. The browser never loads it.
+
+When a programmatic page or layout hydrates, its client copy imports only the module that defines
+its `component` (and its `pending` component). Give every component its own module and import it
 into the routes file:
 
 **src/features/admin/page.tsx**
@@ -124,21 +130,31 @@ export default defineRoutes(({ page }) => [
 
 Farm.js finds each component's module from the routes it evaluates on the server, so the route list
 can be built any way you like: helpers, lists imported from other modules, definition objects, or
-options assigned after `page()` returns. Its params, search, guard, and data run on the server,
-and the page hydrates from the props the server resolved for the document.
+options assigned after `page()` returns.
 
-A client build fails when a hydrating page or layout's component has no module of its own: it is
-declared in the routes file or another module that defines routes, computed there
-(`component: memo(AdminPage)`), or imported straight from a package. A module defines routes when
-it holds route definitions in any shape (exported lists, objects or maps of routes, routes kept
-behind a function) or calls `page()`, `layout()`, `api()`, or `defineRoutes()`; a component module
-that imports one counts too. Move the component to its own module, or re-export the package
-component from one. Several unrelated modules exporting the same component also fail the build
-unless the routes file imports it from one of them. A client build also fails if any browser module
-imports a module that defines routes, or if a component's imports reach a Node builtin; import the
-component, server function, or helper from its own module instead. The one exception is the
-action-only proxy that [route actions](#route-actions) get with Server Actions enabled. Pages and
-layouts that don't hydrate ship no client code, so these rules don't apply to them.
+The page's params, search, guard, and data run on the server, and the page hydrates from the props
+the server resolved for the document.
+
+#### What fails the client build
+
+A client build fails when:
+
+- **A hydrating page or layout's component has no module of its own.** It is declared in the
+  routes file or another module that defines routes, computed there
+  (`component: memo(AdminPage)`), or imported straight from a package. Move the component to its
+  own module, or re-export the package component from one.
+- **Several unrelated modules export the same component,** unless the routes file imports it from
+  one of them.
+- **A browser module imports a module that defines routes, or a component's imports reach a Node
+  builtin.** Import the component, server function, or helper from its own module instead. The one
+  exception is the action-only proxy that [route actions](#route-actions) get with Server Actions
+  enabled.
+
+A module defines routes when it holds route definitions in any shape (exported lists, objects or
+maps of routes, routes kept behind a function) or calls `page()`, `layout()`, `api()`, or
+`defineRoutes()`. A component module that imports one counts too.
+
+Pages and layouts that don't hydrate ship no client code, so these rules don't apply to them.
 
 Farm.js can't trace a route written as a plain object literal that no module exports. While such a
 route exists, a component module is only accepted when neither it nor anything it imports could
@@ -187,12 +203,16 @@ export default function FeedLayout({
 }
 ```
 
-`default.tsx` renders when no page in that slot matches. A client-side navigation from `/feed` to
-`/feed/photo/42` selects `@modal/(.)photo/[id]/page.tsx`, places it in the existing modal slot, and
-keeps the surrounding feed state alive. A direct request or browser reload at `/feed/photo/42`
-renders the canonical `photo/[id]/page.tsx` instead. `router.refresh()`, Back and Forward render
-the entry again as it was opened: an open modal stays open over the page it was opened from, and a
-page stays a page.
+`default.tsx` renders when no page in that slot matches. Which page renders for the intercepted URL
+depends on how it is reached:
+
+- **Client-side navigation.** A navigation from `/feed` to `/feed/photo/42` selects
+  `@modal/(.)photo/[id]/page.tsx`, places it in the existing modal slot, and keeps the surrounding
+  feed state alive.
+- **Direct request or reload.** A direct request or browser reload at `/feed/photo/42` renders the
+  canonical `photo/[id]/page.tsx` instead.
+- **Refresh and history.** `router.refresh()`, Back and Forward render the entry again as it was
+  opened: an open modal stays open over the page it was opened from, and a page stays a page.
 
 Interception markers are relative to the slot's owning route:
 
@@ -204,8 +224,8 @@ Interception markers are relative to the slot's owning route:
 | `(...)`    | App root               |
 
 Make an intercepting slot a Client Component when it needs event handlers such as closing a modal
-with `router.back()`. Farm.js falls back to canonical document navigation if it cannot safely mount the
-intercepted slot in the current page.
+with `router.back()`. Farm.js falls back to canonical document navigation if it cannot safely mount
+the intercepted slot in the current page.
 
 Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`) render no named slots yet, so their
 layouts get no prop for an `@name` folder. `farm dev`, `farm build` and `farm doctor` name each one.
@@ -239,11 +259,13 @@ export const generateStaticParams: GenerateStaticParams<"/users/[id]"> = async (
 ];
 ```
 
-The list is used only when the route renders statically: add `export const dynamic =
-"force-static";` (or a positive `revalidate`) to prerender one page per entry. Without it, the
-route still renders on each request. `farm build` names every route that exports a list and reads
-no request data (cookies, headers, search params) as eligible for static rendering. It doesn't
-change how the route renders, since imported code it can't inspect may still read the request.
+The list is used only when the route renders statically. Add
+`export const dynamic = "force-static";` (or a positive `revalidate`) to prerender one page per
+entry. Without it, the route still renders on each request.
+
+`farm build` names every route that exports a list and reads no request data (cookies, headers,
+search params) as eligible for static rendering. It doesn't change how the route renders, since
+imported code it can't inspect may still read the request.
 
 For an optional catch-all such as `/docs/[[...slug]]`, omit `slug` or return `slug: []` to
 generate the parent `/docs` page. Farm.js exposes that empty capture as `params.slug === ""`, the
@@ -253,85 +275,11 @@ or an empty array.
 
 ## Typed navigation
 
-Farm.js writes the route union into the consolidated `src/farm.d.ts` declaration file. Link hrefs and route component props accept real routes without widening everything to plain string. Link hrefs can also include query strings and hash fragments.
-Changing only the fragment preserves SPA state, honors push versus replace history, and does not
-request route data again.
-Links inherit the first `<base target>` in the document when the anchor has no target or an empty
-`target`. For example, `<base target="_blank">` opens links in a new tab, and
-`<a href="/about" target="_self">` navigates in the app, including in RSC mode.
+Farm.js writes the route union into the consolidated `src/farm.d.ts` declaration file. Link hrefs
+and route component props accept real routes without widening everything to plain string. Link
+hrefs can also include query strings and hash fragments.
 
-A click handler can cancel link navigation with `event.preventDefault()`. Links with a
-`download` attribute use the browser's download behavior, including when the attribute has no filename.
-Farm.js skips automatic prefetch for downloads and links that open in another tab, window, or
-frame. This applies to every `Link` prefetch mode, including when the target comes from `<base>`.
-
-In production, hovering, focusing, or pressing a plain `<a>` can load the route table and router
-before you click. Farm.js skips this work for downloads, links to other tabs or frames,
-absolute URLs, URLs starting with `//`, and fragment-only links like `#settings`.
-The next in-app link can still load the routing code before the click.
-
-Relative navigation, prefetch, and shallow history URLs resolve against the current document in
-development and production. For example, `?tab=settings` from `/users/123?tab=profile` keeps
-`/users/123`, and `456` from `/users/123` resolves to `/users/456`.
-Native anchor behavior still takes precedence: for example, a `Link` with a `download` attribute is
-handled by the browser instead of Farm.js's SPA router. Absolute URI schemes such as `mailto:`, `tel:`,
-`sms:`, and same-origin `blob:` URLs are passed through unchanged and are never prefetched as app routes. Literal custom
-schemes such as `customapp:open` are validated from their URI grammar and work without registration.
-`Link` skips automatic prefetch when its destination has the current path and query,
-even if the fragment changes. A different query can still prefetch. With `useRouter()`
-from `@farm.js/core/navigation`, you can call `router.prefetch(href)` explicitly or
-`router.refresh()` to reload the current page data.
-Viewport prefetch drops queued work when a link scrolls away or unmounts, unless another
-visible link still points to that destination. A link that comes back into view can prefetch again.
-Changing a link's `href` while it waits cancels that viewport request. The new destination
-can prefetch when the link enters the viewport again. Switching to `prefetch="intent"` or
-`prefetch={false}` also cancels a pending viewport request.
-In development, leaving during the short scroll delay cancels the timer too. Requests already
-in flight finish so a navigation can reuse them.
-Intent prefetches are deduplicated while active; after an attempt settles, a later hover,
-focus, or touch can retry while successful route data remains deduplicated by the router cache.
-A `Link` prefetches the same way on a page that never hydrates, such as a page with no client
-component or a server component in islands mode. It writes a mode other than the default into its
-HTML (`data-farm-prefetch="intent"`, and `data-farm-prefetch-delay` for a `prefetchDelay` other
-than 50ms), and the router follows it. Its `replace`, `scroll={false}`, and `viewTransition`
-options apply to a click there too, in development and production.
-In a production islands build, the client router loads when a viewport-prefetch link in a hydrated
-island first nears the viewport, or on the first link hover, focus, tap, or navigation, and then
-prefetches. `Link`s in server components follow their modes once the router has loaded.
-If a link with `prefetch="intent"` is still hovered or focused at that point, its
-`prefetchDelay` starts then. Moving away before the router loads starts no request.
-When the delay ends, Farm.js checks that the link is still in the document, still
-allows intent prefetch, and has the same `href`. A new destination needs a fresh hover,
-focus, or touch.
-The development page-data router reuses a successfully decoded JSON prefetch response when
-navigation overlaps it with the same URL, interception origin, and active layout chain.
-Refreshes and different contexts fetch independently, and failed prefetches are retried by
-navigation. Cancelling a waiting
-navigation does not cancel its background prefetch. Deferred streaming responses keep independent
-requests and cancellation ownership; a waiting navigation starts its own request once the
-prefetch response headers identify a deferred stream.
-Production HTML navigation also reuses matching in-flight prefetches. Different interception
-contexts and deployment identities stay separate; failed prefetches are retried by navigation.
-Refresh bypasses pending prefetches, and clearing the cache prevents their late responses from
-repopulating it. Cancelling navigation does not abort a shared background prefetch.
-When a production HTML request redirects, Farm.js hands the original URL to a full document
-navigation so the browser preserves the redirect destination, fragments, and push/replace history.
-Prefetching a redirect never navigates the page or caches destination HTML under the original URL.
-When development page data redirects (a `redirect()` or thrown 3xx `Response` from the page, its
-layouts, metadata, or route data, or route middleware that redirects), the router continues the
-navigation at the target instead of reloading the document. The target takes the history entry
-the redirecting URL would have had and inherits its fragment unless the target has its own; a
-cross-origin target, or a chain of more than 20 redirects, becomes a document navigation.
-Prefetching such a link neither caches nor reports the redirect.
-A same-origin link whose response is not HTML, such as an RSS feed, JSON, or a file served by an API
-route, is handed to the browser the same way, so it opens as its own document. Prefetching such a
-link never caches it as page HTML.
-Internal `Link` hrefs stay app-relative: when `basePath: "/console"` is configured, `href="/about"`
-renders and navigates to `/console/about`. Do not add the base path to route hrefs yourself.
-For a reusable custom-scheme type, use ``ExternalHref<`customapp:${string}`>`` (or declaration-merge
-`LinkExternalUriSchemes` when the scheme should belong to the default `ExternalHref` union).
-A `Link` whose href is a `javascript:` URL renders without an `href`, and a click on it is ignored and
-logged, under React 18, React 19, and Preact alike, so an untrusted URL passed to `Link` cannot run script.
+### The Link component
 
 **Client navigation**
 
@@ -348,10 +296,15 @@ export function Nav() {
 }
 ```
 
-On `/docs`, both `#settings` and `/docs#settings` scroll to the anchor without loading
-route data. Back and Forward between fragments keep the page mounted. Native
-`hashchange` listeners still work, and `<a href="#">` scrolls to the top. A different
-pathname, query string, or intercepted-route context still performs route navigation.
+- **Base path.** Internal `Link` hrefs stay app-relative: when `basePath: "/console"` is
+  configured, `href="/about"` renders and navigates to `/console/about`. Do not add the base path
+  to route hrefs yourself.
+- **Custom URI scheme types.** For a reusable custom-scheme type, use
+  ``ExternalHref<`customapp:${string}`>`` (or declaration-merge
+  `LinkExternalUriSchemes` when the scheme should belong to the default `ExternalHref` union).
+- **`javascript:` URLs.** A `Link` whose href is a `javascript:` URL renders without an `href`,
+  and a click on it is ignored and logged, under React 18, React 19, and Preact alike, so an
+  untrusted URL passed to `Link` cannot run script.
 
 #### Link in Solid, Vue, and Svelte
 
@@ -410,9 +363,127 @@ resolveLinkAttributes({ href: "/products/[id]", params: { id: 42 }, replace: tru
 
 Spread the result onto an `<a>`. Values that are `undefined` mean the attribute is absent.
 
+### Fragment links
+
+Changing only the fragment preserves SPA state, honors push versus replace history, and does not
+request route data again.
+
+On `/docs`, both `#settings` and `/docs#settings` scroll to the anchor without loading
+route data. Back and Forward between fragments keep the page mounted. Native
+`hashchange` listeners still work, and `<a href="#">` scrolls to the top. A different
+pathname, query string, or intercepted-route context still performs route navigation.
+
+### Native link behavior
+
+Links keep the browser's own anchor behavior where it applies:
+
+- **`<base target>`.** Links inherit the first `<base target>` in the document when the anchor has
+  no target or an empty `target`. For example, `<base target="_blank">` opens links in a new tab,
+  and `<a href="/about" target="_self">` navigates in the app, including in RSC mode.
+- **Cancelled clicks.** A click handler can cancel link navigation with `event.preventDefault()`.
+- **Downloads.** Native anchor behavior still takes precedence: links with a `download` attribute
+  use the browser's download behavior, including when the attribute has no filename. A `Link` with
+  a `download` attribute is handled by the browser instead of Farm.js's SPA router.
+- **Other URI schemes.** Absolute URI schemes such as `mailto:`, `tel:`, `sms:`, and same-origin
+  `blob:` URLs are passed through unchanged and are never prefetched as app routes. Literal custom
+  schemes such as `customapp:open` are validated from their URI grammar and work without
+  registration.
+- **Relative URLs.** Relative navigation, prefetch, and shallow history URLs resolve against the
+  current document in development and production. For example, `?tab=settings` from
+  `/users/123?tab=profile` keeps `/users/123`, and `456` from `/users/123` resolves to
+  `/users/456`.
+
+### Prefetching
+
+`Link` prefetches automatically according to its `prefetch` mode. With `useRouter()` from
+`@farm.js/core/navigation`, you can call `router.prefetch(href)` explicitly or `router.refresh()`
+to reload the current page data.
+
+**Links that skip prefetch.** Farm.js skips automatic prefetch for downloads and links that open in
+another tab, window, or frame. This applies to every `Link` prefetch mode, including when the
+target comes from `<base>`. `Link` also skips automatic prefetch when its destination has the
+current path and query, even if the fragment changes. A different query can still prefetch.
+
+**Viewport prefetch** drops queued work when a link scrolls away or unmounts, unless another
+visible link still points to that destination. A link that comes back into view can prefetch
+again. A pending viewport request is also cancelled:
+
+- when a link's `href` changes while it waits. The new destination can prefetch when the link
+  enters the viewport again.
+- when the link switches to `prefetch="intent"` or `prefetch={false}`.
+- in development, when the link leaves during the short scroll delay, which cancels the timer too.
+
+Requests already in flight finish so a navigation can reuse them.
+
+**Intent prefetches** are deduplicated while active. After an attempt settles, a later hover,
+focus, or touch can retry while successful route data remains deduplicated by the router cache.
+
+**Pages that never hydrate.** A `Link` prefetches the same way on a page that never hydrates, such
+as a page with no client component or a server component in islands mode. It writes a mode other
+than the default into its HTML (`data-farm-prefetch="intent"`, and `data-farm-prefetch-delay` for
+a `prefetchDelay` other than 50ms), and the router follows it.
+
+Its `replace`, `scroll={false}`, and `viewTransition` options apply to a click there too, in
+development and production.
+
+**Production islands builds.** In a production islands build, the client router loads when a
+viewport-prefetch link in a hydrated island first nears the viewport, or on the first link hover,
+focus, tap, or navigation, and then prefetches. `Link`s in server components follow their modes
+once the router has loaded.
+
+If a link with `prefetch="intent"` is still hovered or focused at that point, its `prefetchDelay`
+starts then. Moving away before the router loads starts no request. When the delay ends, Farm.js
+checks that the link is still in the document, still allows intent prefetch, and has the same
+`href`. A new destination needs a fresh hover, focus, or touch.
+
+**Plain anchors in production.** In production, hovering, focusing, or pressing a plain `<a>` can
+load the route table and router before you click. Farm.js skips this work for downloads, links to
+other tabs or frames, absolute URLs, URLs starting with `//`, and fragment-only links like
+`#settings`. The next in-app link can still load the routing code before the click.
+
+### Prefetch reuse
+
+**In development,** the page-data router reuses a successfully decoded JSON prefetch response when
+navigation overlaps it with the same URL, interception origin, and active layout chain.
+
+- Refreshes and different contexts fetch independently.
+- Failed prefetches are retried by navigation.
+- Cancelling a waiting navigation does not cancel its background prefetch.
+- Deferred streaming responses keep independent requests and cancellation ownership; a waiting
+  navigation starts its own request once the prefetch response headers identify a deferred stream.
+
+**In production,** HTML navigation also reuses matching in-flight prefetches.
+
+- Different interception contexts and deployment identities stay separate.
+- Failed prefetches are retried by navigation.
+- Refresh bypasses pending prefetches, and clearing the cache prevents their late responses from
+  repopulating it.
+- Cancelling navigation does not abort a shared background prefetch.
+
+### Redirects and non-HTML responses
+
+**Production HTML redirects.** When a production HTML request redirects, Farm.js hands the original
+URL to a full document navigation so the browser preserves the redirect destination, fragments,
+and push/replace history. Prefetching a redirect never navigates the page or caches destination
+HTML under the original URL.
+
+**Non-HTML responses.** A same-origin link whose response is not HTML, such as an RSS feed, JSON,
+or a file served by an API route, is handed to the browser the same way, so it opens as its own
+document. Prefetching such a link never caches it as page HTML.
+
+**Development page-data redirects.** When development page data redirects (a `redirect()` or
+thrown 3xx `Response` from the page, its layouts, metadata, or route data, or route middleware that
+redirects), the router continues the navigation at the target instead of reloading the document.
+
+- The target takes the history entry the redirecting URL would have had and inherits its fragment
+  unless the target has its own.
+- A cross-origin target, or a chain of more than 20 redirects, becomes a document navigation.
+- Prefetching such a link neither caches nor reports the redirect.
+
 ## Lightweight router helpers
 
-Use the lightweight router when client components, layouts, breadcrumbs, tabs, or tests need to match app routes without adding a separate routing library.
+Use the lightweight router when client components, layouts, breadcrumbs, tabs, or tests need to
+match app routes without adding a separate routing library.
 
 **src/lib/router.ts**
 
@@ -439,32 +510,7 @@ const href = router.build("/docs/[[...slug]]", {
 });
 ```
 
-This returns `/docs/core/routing`. Optional catch-all params can be omitted, static routes win over dynamic routes, and route groups such as `(marketing)` do not appear in the URL.
-
-Programmatic route patterns must remain stable when a browser parses their URLs. Farm.js rejects
-dot-only segments, encoded path separators or control characters, and raw backslashes instead of
-building a URL that the browser would canonicalize to a different route. Ordinary encoded static
-segments such as `/files/hello%20farm` remain supported.
-
-These matching rules also apply with experimental React Server Components enabled. Farm.js prepares page precedence when the route entry initializes, so filesystem discovery order cannot make `/users/[id]` hide `/users/new`. Optional catch-all pages match both their parent URL and deeper paths.
-
-Route matching decodes each URL path segment once before comparing static names or exposing
-`params`. Route names remain literal (including `%`), and malformed percent escapes remain literal
-instead of aborting the request.
-
-A required or optional catch-all must be the final URL segment. Farm.js reports paths such as
-`docs/[...slug]/edit/page.tsx` during route discovery because the catch-all would otherwise consume
-the `edit` segment and make the route unreachable.
-
-Each dynamic segment in one route must have a unique parameter name. Farm.js rejects paths such as
-`teams/[id]/members/[id]/page.tsx` instead of silently replacing the outer `id` value.
-The prototype-sensitive names `__proto__`, `constructor`, and `prototype` are reserved because
-JavaScript cannot represent them safely in the plain `params` object.
-For navigation state, `router.isActive(pattern, pathname, { exact: false })` also matches
-descendants after dynamic segments, such as `/users/42/settings` for `/users/[id]`.
-
-Supplied path parameters must contain non-empty segments; omit an optional catch-all instead of
-passing an empty string.
+This returns `/docs/core/routing`.
 
 Client components can pass the same route list to `useRouter` when they want current route params:
 
@@ -480,6 +526,44 @@ export function CurrentUserTab() {
 }
 ```
 
+### Matching rules
+
+- **Optional catch-all params** can be omitted.
+- **Static routes win** over dynamic routes.
+- **Route groups** such as `(marketing)` do not appear in the URL.
+- **Each segment is decoded once.** Route matching decodes each URL path segment once before
+  comparing static names or exposing `params`. Route names remain literal (including `%`), and
+  malformed percent escapes remain literal instead of aborting the request.
+- **Active descendants.** For navigation state,
+  `router.isActive(pattern, pathname, { exact: false })` also matches descendants after dynamic
+  segments, such as `/users/42/settings` for `/users/[id]`.
+
+These matching rules also apply with experimental React Server Components enabled. Farm.js prepares
+page precedence when the route entry initializes, so filesystem discovery order cannot make
+`/users/[id]` hide `/users/new`. Optional catch-all pages match both their parent URL and deeper
+paths.
+
+### Route pattern rules
+
+Route patterns, and the params you supply for them, must follow these rules:
+
+- **Browser-stable patterns.** Programmatic route patterns must remain stable when a browser parses
+  their URLs. Farm.js rejects dot-only segments, encoded path separators or control characters,
+  and raw backslashes instead of building a URL that the browser would canonicalize to a different
+  route. Ordinary encoded static segments such as `/files/hello%20farm` remain supported.
+- **Catch-alls come last.** A required or optional catch-all must be the final URL segment. Farm.js
+  reports paths such as `docs/[...slug]/edit/page.tsx` during route discovery because the
+  catch-all would otherwise consume the `edit` segment and make the route unreachable.
+- **Unique parameter names.** Each dynamic segment in one route must have a unique parameter name.
+  Farm.js rejects paths such as `teams/[id]/members/[id]/page.tsx` instead of silently replacing
+  the outer `id` value.
+- **Reserved names.** The prototype-sensitive names `__proto__`, `constructor`, and `prototype` are
+  reserved because JavaScript cannot represent them safely in the plain `params` object.
+- **Non-empty params.** Supplied path parameters must contain non-empty segments; omit an optional
+  catch-all instead of passing an empty string.
+
+### Imperative navigation
+
 Imperative `push()` and `replace()` calls use SPA navigation for same-origin routes. Absolute
 cross-origin URLs use normal document navigation instead of Farm.js's local page-data endpoint.
 Internal router paths use the configured application `basePath`, matching `Link`; already-prefixed
@@ -488,12 +572,15 @@ paths are preserved.
 Router navigation only leaves the page for `http:`, `https:`, `mailto:`, and `tel:` URLs. A
 `javascript:`, `data:`, `vbscript:`, or `blob:` target is ignored and logged as a console error,
 after the browser's own URL parsing, so leading spaces, mixed case, and embedded tabs are caught
-too. This makes `router.push(searchParams.get("next"))` safe against script URLs, but you should
+too.
+
+This makes `router.push(searchParams.get("next"))` safe against script URLs, but you should
 still check that a redirect target from the query string points somewhere you expect.
 
 ## Navigation blocking
 
-Use `useBlocker` when a client component needs to protect unsaved work before SPA navigation continues.
+Use `useBlocker` when a client component needs to protect unsaved work before SPA navigation
+continues.
 
 ```tsx
 "use client";
@@ -510,7 +597,8 @@ export function ProductForm({ isDirty }: { isDirty: boolean }) {
 }
 ```
 
-Blockers apply to Farm.js SPA navigation and browser unload prompts. They improve UX, but they do not replace server-side validation or persistence checks.
+Blockers apply to Farm.js SPA navigation and browser unload prompts. They improve UX, but they do
+not replace server-side validation or persistence checks.
 
 ## Navigation delegates
 
@@ -541,24 +629,36 @@ export default defineClient({
 });
 ```
 
-The delegate gets the resolved absolute `url`, `from` and `to` paths as blockers see them, and
-`action` (`"push"`, or `"replace"` for `Link replace`, `router.replace()` and `{ replace: true }`).
+The delegate gets:
+
+- the resolved absolute `url`
+- `from` and `to` paths as blockers see them
+- `action`: `"push"`, or `"replace"` for `Link replace`, `router.replace()` and
+  `{ replace: true }`
+
 It runs after blockers, for `Link`, plain same-origin anchors, `navigateTo`, router `push` and
 `replace`, and redirects after an islands-mode server action. A taken navigation leaves the page,
 URL and navigation state untouched and fires no navigation events.
 
-These are not offered: back/forward (the host owns its own stack), `router.refresh()` and the
-refresh after a server action, same-page hash links, and document navigations (other origins,
-locale switches, routes that need a full page load), which a WebView's own navigation callback
-sees. A delegate that throws is logged and treated as declining. `delegateNavigation` returns a
-function that removes the delegate, and it is also exported from `@farm.js/core/client`. Apps
-on the RSC pipeline (`serverComponents: { mode: "rsc" }`) run the RSC router, which offers link clicks,
-router `push` and `replace`, and redirects after a server action; it has no client entry, so
-register the delegate from a client component.
+These navigations are not offered to the delegate:
+
+- back/forward (the host owns its own stack)
+- `router.refresh()` and the refresh after a server action
+- same-page hash links
+- document navigations (other origins, locale switches, routes that need a full page load), which
+  a WebView's own navigation callback sees
+
+A delegate that throws is logged and treated as declining. `delegateNavigation` returns a function
+that removes the delegate, and it is also exported from `@farm.js/core/client`.
+
+Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`) run the RSC router, which offers
+link clicks, router `push` and `replace`, and redirects after a server action. It has no client
+entry, so register the delegate from a client component.
 
 ## Page state
 
-Use page state for shallow UI state that belongs in browser history but should not reload route data: modals, drawers, selected panels, or temporary filters.
+Use page state for shallow UI state that belongs in browser history but should not reload route
+data: modals, drawers, selected panels, or temporary filters.
 
 ```tsx
 "use client";
@@ -579,11 +679,14 @@ export function ProductToolbar() {
 }
 ```
 
-Page state is stored in `history.state`, so back/forward navigation restores the previous state without changing the URL unless you pass an href.
+Page state is stored in `history.state`, so back/forward navigation restores the previous state
+without changing the URL unless you pass an href.
 
 ## Scroll restoration
 
-Farm.js restores window scroll during SPA navigation. Register nested scroll areas when a layout owns its own scroll container.
+Farm.js restores window scroll during SPA navigation. Register nested scroll areas when a layout
+owns its own scroll container.
+
 Positions are saved per history entry, like the browser does: Back and Forward return to where you
 left each visit, even when the same URL is in history twice, and locations with different query
 strings keep independent positions. A link with `scroll={false}` keeps the current scroll.
@@ -599,14 +702,15 @@ export function DocsSidebar() {
 }
 ```
 
-Use stable keys per scroll container. If two elements share a key, the latest mounted element owns that stored position.
+Use stable keys per scroll container. If two elements share a key, the latest mounted element owns
+that stored position.
 
 ## Route announcements
 
 A client navigation does not load a new document, so a screen reader has nothing to read on its
-own. Farm.js announces the page instead. After a navigation renders, Farm.js puts the page's title into a
-visually hidden live region (`aria-live="assertive"`, `aria-atomic="true"`) at the end of `<body>`.
-When the title is empty it reads the first `h1`, then the pathname.
+own. Farm.js announces the page instead. After a navigation renders, Farm.js puts the page's title
+into a visually hidden live region (`aria-live="assertive"`, `aria-atomic="true"`) at the end of
+`<body>`. When the title is empty it reads the first `h1`, then the pathname.
 
 - The first load is not announced: the screen reader reads that document itself.
 - A navigation is announced when its pathname or title changed. Back and forward are announced.
@@ -628,7 +732,10 @@ End-to-end tests can read the announcement from `#farm-route-announcer`.
 
 ## Route data cache
 
-Programmatic routes can cache the value returned from `data.main`. This is useful for product pages, docs pages, dashboards, and other route data that should be reused during server rendering or prefetching.
+Programmatic routes can cache the value returned from `data.main`. This is useful for product
+pages, docs pages, dashboards, and other route data that should be reused during server rendering
+or prefetching.
+
 The first `createRoute` argument is a pathname pattern only; declare typed search parameters with
 `search` and add query strings or hashes when building a navigation URL.
 
@@ -660,11 +767,26 @@ export async function saveProduct(id: string, name: string) {
 }
 ```
 
-`key` enables caching. When a cached entry is still fresh, Farm.js reuses the previous `data.main` result. `before` still runs for each request, and `after` still runs with the returned data, so setup and logging hooks keep their normal behavior.
+`key` enables caching. When a cached entry is still fresh, Farm.js reuses the previous `data.main`
+result. `before` still runs for each request, and `after` still runs with the returned data, so
+setup and logging hooks keep their normal behavior.
 
-`staleTime` accepts a number of milliseconds or a duration string such as `"500ms"`, `"30s"`, `"5m"`, or `"1h"`. Omit `staleTime` when data should stay cached until invalidated. A `staleTime` of `0` (or `"0ms"`) means "always revalidate": `data.main` runs for every request and its result is never cached or shared, as with `createServerQuery`. Any other value, such as a negative number or `"5 minutes"`, throws when the route is defined.
+`staleTime` accepts a number of milliseconds or a duration string such as `"500ms"`, `"30s"`,
+`"5m"`, or `"1h"`.
 
-Farm.js also tags route data by the rendered path, so `revalidatePath("/products/123")` invalidates the matching route data entry. Below a `basePath` or in a locale, both the route path (`/products/123`) and the public path (`/console/fr/products/123`) clear it. Use `tags` or `paths` when one mutation should refresh more than one route:
+- **Omitted:** data stays cached until invalidated.
+- **`0` (or `"0ms"`):** "always revalidate". `data.main` runs for every request and its result is
+  never cached or shared, as with `createServerQuery`.
+- **Any other value,** such as a negative number or `"5 minutes"`, throws when the route is
+  defined.
+
+### Invalidating route data
+
+Farm.js also tags route data by the rendered path, so `revalidatePath("/products/123")` invalidates
+the matching route data entry. Below a `basePath` or in a locale, both the route path
+(`/products/123`) and the public path (`/console/fr/products/123`) clear it.
+
+Use `tags` or `paths` when one mutation should refresh more than one route:
 
 ```tsx
 export const ProductRoute = createRoute("/products/[id]", {
@@ -680,7 +802,13 @@ export const ProductRoute = createRoute("/products/[id]", {
 });
 ```
 
-Cache keys are part of your data security model. If data depends on the current user, role, tenant, locale, or draft mode, include that value in `key` or avoid caching that route. Route cache invalidation improves freshness, but API routes and server functions still need their own authorization checks.
+### Cache keys and security
+
+Cache keys are part of your data security model. If data depends on the current user, role,
+tenant, locale, or draft mode, include that value in `key` or avoid caching that route.
+
+Route cache invalidation improves freshness, but API routes and server functions still need their
+own authorization checks.
 
 ## Route actions
 
@@ -708,11 +836,17 @@ const sendInvite = useAction(sendInviteFn);
 await sendInvite({ email: "ada@example.com" });
 ```
 
-Attach actions to a route when they are commands on that route's resource. This gives the page a
-typed namespace for related mutations, lets `useAction(route)` select a declared default, and lets
-Farm.js expose an action-only client proxy without shipping the route loader, component, or database
-code to the browser. The action still uses Farm.js's server-function transport; it does not become a
-public URL such as `/products/update`.
+### Attaching actions to a route
+
+Attach actions to a route when they are commands on that route's resource. This:
+
+- gives the page a typed namespace for related mutations
+- lets `useAction(route)` select a declared default
+- lets Farm.js expose an action-only client proxy without shipping the route loader, component, or
+  database code to the browser
+
+The action still uses Farm.js's server-function transport; it does not become a public URL such as
+`/products/update`.
 
 With React Server Components and Server Actions enabled, a programmatic route can own named server
 functions. Keep the functions in a dedicated server module so Farm.js can replace the route with an
@@ -752,8 +886,8 @@ export const publishProduct = createServerFn({
 ```
 
 Attach the imported functions to the route. `defaultAction` selects the function returned by
-`route.action` and used by `useAction(route)`. When the route has one action, or no explicit default,
-Farm.js selects the first declared action.
+`route.action` and used by `useAction(route)`. When the route has one action, or no explicit
+default, Farm.js selects the first declared action.
 
 **src/features/products/product.route.tsx**
 
@@ -779,6 +913,13 @@ export const ProductRoute = createRoute("/products/[id]", {
 });
 ```
 
+Route action entries must be imported identifiers such as `{ update }` or
+`{ update: updateProduct }`. Do not create them inline inside `createRoute`; the separate module is
+the server boundary Farm.js uses to generate safe browser references. When provided,
+`defaultAction` must be a string literal matching one of those entries.
+
+### Calling actions from server code
+
 Server code calls either the default or a named action as a normal typed function. Direct calls run
 in process, while input/output validation, middleware, declared errors, and invalidation keep their
 server-function behavior.
@@ -787,6 +928,8 @@ server-function behavior.
 await ProductRoute.action({ id: "p1", name: "Keyboard" });
 await ProductRoute.actions.publish({ id: "p1" });
 ```
+
+### Calling actions from Client Components
 
 In a Client Component, `useAction(ProductRoute)` wraps the default function in a callable RPC and
 adds React state. Call the wrapper itself; no `.submit()` method is required.
@@ -808,21 +951,28 @@ export function RenameProduct({ id }: { id: string }) {
 }
 ```
 
-The wrapper exposes `pending`, `status`, `data`, `error`, `reset`, `formAction`, and `Form`. It keeps
-the action's input, result, and declared error types. Choose another named action explicitly when
-needed:
+The wrapper exposes `pending`, `status`, `data`, `error`, `reset`, `formAction`, and `Form`. It
+keeps the action's input, result, and declared error types. Choose another named action explicitly
+when needed:
 
 ```tsx
 const publish = useAction(ProductRoute.actions.publish);
 const result = await publish({ id: "p1" });
 ```
 
-For both `useAction` and `useServerFn`, `pending` means at least one submission since the last
-reset is still running. `status`, `result` / `data`, and `error` describe the latest submission.
-If that submission finishes before an older one, its status becomes `success` or `error` while
-`pending` remains `true`. Finishing older work only reduces the pending count; it cannot replace
-the latest result, error, or status. A new submission sets status back to `pending`, and `reset()`
-returns it to `idle`.
+### Submission state
+
+For both `useAction` and `useServerFn`:
+
+- `pending` means at least one submission since the last reset is still running.
+- `status`, `result` / `data`, and `error` describe the latest submission.
+- A new submission sets status back to `pending`, and `reset()` returns it to `idle`.
+
+If the latest submission finishes before an older one, its status becomes `success` or `error`
+while `pending` remains `true`. Finishing older work only reduces the pending count; it cannot
+replace the latest result, error, or status.
+
+### Progressive forms
 
 The same wrapper supports progressive forms. The form performs a native server action before
 hydration and uses the tracked RPC lifecycle after hydration:
@@ -839,11 +989,6 @@ return (
 );
 ```
 
-Route action entries must be imported identifiers such as `{ update }` or
-`{ update: updateProduct }`. Do not create them inline inside `createRoute`; the separate module is
-the server boundary Farm.js uses to generate safe browser references. When provided, `defaultAction`
-must be a string literal matching one of those entries.
-
 `useAction` keeps `Form`'s component identity stable across renders, including when you pass
 inline `optimistic` callbacks or change the target action. Existing fields retain their DOM
 identity, unsaved input, focus, and selection. Submissions use the latest action and options;
@@ -851,7 +996,9 @@ React's normal form reset after a successful function action still applies.
 
 ## Deferred route data
 
-Use `defer()` for secondary data that should not delay the route shell. Farm.js returns the value from `data.main` as soon as its directly awaited work finishes, then streams explicitly deferred fields into nested React Suspense boundaries.
+Use `defer()` for secondary data that should not delay the route shell. Farm.js returns the value
+from `data.main` as soon as its directly awaited work finishes, then streams explicitly deferred
+fields into nested React Suspense boundaries.
 
 **src/features/products/page.tsx**
 
@@ -898,17 +1045,34 @@ export const ProductRoute = createRoute("/products/[id]", {
 });
 ```
 
-In this example, both requests start together, but only `getProduct` controls when the route shell is ready. `getProductReviews` does not block the shell. The component receives `reviews` as `Deferred<Review[]>`, so React `use()` resolves it with full type inference.
+In this example, both requests start together, but only `getProduct` controls when the route shell
+is ready. `getProductReviews` does not block the shell. The component receives `reviews` as
+`Deferred<Review[]>`, so React `use()` resolves it with full type inference.
 
-`data.after` runs after `main` returns and receives the deferred promise without waiting for it. This keeps logging and request cleanup hooks from extending the stream; await a deferred field inside `after` only when that delay is intentional.
+Use `defer()` for independent secondary sections such as reviews, recommendations, activity, or
+analytics. Keep data required for the title, authorization decision, redirect, or primary
+above-the-fold content directly awaited in `main`. `defer()` is explicit: ordinary nested promises
+are not automatically treated as streamed route data.
 
-Farm.js uses a streaming page-data response for SPA navigation and serializes settled deferred values for hydration. Rejections expose a generic `DeferredDataError` to the browser while the original error remains in server logs. Deferred values and their resolved results must be JSON-serializable when they cross into a hydrated component.
+`data.after` runs after `main` returns and receives the deferred promise without waiting for it.
+This keeps logging and request cleanup hooks from extending the stream; await a deferred field
+inside `after` only when that delay is intentional.
 
-Use `defer()` for independent secondary sections such as reviews, recommendations, activity, or analytics. Keep data required for the title, authorization decision, redirect, or primary above-the-fold content directly awaited in `main`. `defer()` is explicit: ordinary nested promises are not automatically treated as streamed route data.
+Farm.js uses a streaming page-data response for SPA navigation and serializes settled deferred
+values for hydration. Rejections expose a generic `DeferredDataError` to the browser while the
+original error remains in server logs. Deferred values and their resolved results must be
+JSON-serializable when they cross into a hydrated component.
 
 ## Typed Search Params
 
-Programmatic routes can validate URL search params and define cleanup rules in one place. Use `search.schema` for typed route input, `stripDefaults` for clean URLs, `preserve` for params that should carry across links, and `temporary` for one-time UI params.
+Programmatic routes can validate URL search params and define cleanup rules in one place:
+
+| Option          | Use it for                            |
+| --------------- | ------------------------------------- |
+| `search.schema` | typed route input                     |
+| `stripDefaults` | clean URLs                            |
+| `preserve`      | params that should carry across links |
+| `temporary`     | one-time UI params                    |
 
 ```tsx
 import { createRoute } from "@farm.js/core";
@@ -939,7 +1103,8 @@ export const ProductRoute = createRoute("/products/[id]", {
 });
 ```
 
-With that route, `/products/123?tab=info&locale=am&toast=saved` gives the component typed search data:
+With that route, `/products/123?tab=info&locale=am&toast=saved` gives the component typed search
+data:
 
 ```ts
 {
@@ -949,19 +1114,31 @@ With that route, `/products/123?tab=info&locale=am&toast=saved` gives the compon
 }
 ```
 
-After the route has consumed it, Farm.js can clean the URL to `/products/123?locale=am`. `tab=info` is removed because it matches the schema default, and `toast=saved` is removed because it is temporary.
+After the route has consumed it, Farm.js can clean the URL to `/products/123?locale=am`.
+`tab=info` is removed because it matches the schema default, and `toast=saved` is removed because
+it is temporary.
 
-Farm.js writes this canonical URL to the address bar and history on a document load and on client navigation, in development and production, so Back returns to `/products/123?locale=am` rather than showing `toast=saved` again. A link's fragment is kept.
+Farm.js writes this canonical URL to the address bar and history on a document load and on client
+navigation, in development and production, so Back returns to `/products/123?locale=am` rather
+than showing `toast=saved` again. A link's fragment is kept.
 
-`preserve` is used by Farm.js links. If the current page is `/products?locale=am`, then a link to `/products/[id]` carries `locale=am` unless the link already provides its own `locale`.
+`preserve` is used by Farm.js links. If the current page is `/products?locale=am`, then a link to
+`/products/[id]` carries `locale=am` unless the link already provides its own `locale`.
 
-The server render applies it from the request URL, so the rendered `href` already carries the param and the page hydrates with the same one, in development and production builds alike. Only routes that declare `preserve` are sent to the browser for this, and a build without any sends nothing.
+The server render applies it from the request URL, so the rendered `href` already carries the
+param and the page hydrates with the same one, in development and production builds alike. Only
+routes that declare `preserve` are sent to the browser for this, and a build without any sends
+nothing.
 
-Use this for tab state, pagination defaults, locale/tenant preservation, preview mode, and one-time params such as `toast=saved`. Keep security-sensitive values out of search params; they are user-editable URL state, not trusted server state.
+Use this for tab state, pagination defaults, locale/tenant preservation, preview mode, and one-time
+params such as `toast=saved`. Keep security-sensitive values out of search params; they are
+user-editable URL state, not trusted server state.
 
 ## Route context
 
-Use `context` in `farm.config.ts` for request-scoped dependencies that guards and route data need: sessions, tenants, feature flags, or database clients. The value is available to programmatic route `guard`, `data.before`, `data.main`, cache key functions, and `data.after`.
+Use `context` in `farm.config.ts` for request-scoped dependencies that guards and route data need:
+sessions, tenants, feature flags, or database clients. The value is available to programmatic
+route `guard`, `data.before`, `data.main`, cache key functions, and `data.after`.
 
 ```ts
 import { defineConfig } from "@farm.js/core";
@@ -990,11 +1167,14 @@ declare module "@farm.js/core" {
 }
 ```
 
-Route context is server-only. Farm.js passes it to guards and data hooks without serializing it into browser props, so keep raw database clients and secrets in `context` and return only safe page data from `data.main`.
+Route context is server-only. Farm.js passes it to guards and data hooks without serializing it
+into browser props, so keep raw database clients and secrets in `context` and return only safe
+page data from `data.main`.
 
 ## Route guards
 
-Use `guard` when a route should be allowed or blocked before route data loads. Guards run after params/search validation and before `data.before` or `data.main`.
+Use `guard` when a route should be allowed or blocked before route data loads. Guards run after
+params/search validation and before `data.before` or `data.main`.
 
 ```tsx
 import { createRoute, redirect } from "@farm.js/core";
@@ -1016,11 +1196,21 @@ export const DashboardRoute = createRoute("/dashboard", {
 });
 ```
 
-Use `guard` for route flow: auth redirects, role gates, tenant checks, and early `notFound()` decisions. Use `data.before` when you want to prepare values that `data.main` needs. A guard is not a complete authorization boundary; repeat sensitive authorization inside API routes and server functions because those can be requested directly.
+Use `guard` for route flow: auth redirects, role gates, tenant checks, and early `notFound()`
+decisions. Use `data.before` when you want to prepare values that `data.main` needs.
+
+A guard is not a complete authorization boundary; repeat sensitive authorization inside API routes
+and server functions because those can be requested directly.
 
 ## Route UI states
 
-Programmatic routes can define local `pending`, `error`, and `notFound` components. `pending` is used as the Suspense fallback while route data resolves. `error` handles guard/data errors. `notFound` handles `notFound()` thrown from guard or data hooks.
+Programmatic routes can define local `pending`, `error`, and `notFound` components:
+
+| Option     | Handles                                                 |
+| ---------- | ------------------------------------------------------- |
+| `pending`  | Used as the Suspense fallback while route data resolves |
+| `error`    | Guard/data errors                                       |
+| `notFound` | `notFound()` thrown from guard or data hooks            |
 
 ```tsx
 import { notFound } from "@farm.js/core";
@@ -1041,7 +1231,8 @@ export const ProductRoute = createRoute("/products/[id]", {
 });
 ```
 
-Redirects are not rendered through `error`; they escape so Farm.js can return a real redirect response.
+Redirects are not rendered through `error`; they escape so Farm.js can return a real redirect
+response.
 
 When a guard or data hook throws and Farm.js renders `error` or `notFound`, the route's
 `generateMetadata` does not run: the document keeps only layout and static metadata, so a refused
@@ -1049,7 +1240,8 @@ request never carries the title or description of the resource it was refused.
 
 ## Nested segments
 
-Folders become URL segments. Use normal folders for visible path segments and dynamic folders when the value comes from the URL.
+Folders become URL segments. Use normal folders for visible path segments and dynamic folders when
+the value comes from the URL.
 
 **Route tree**
 
@@ -1072,11 +1264,13 @@ This creates `/`, `/dashboard`, `/dashboard/settings`, `/blog/:slug`, and `/docs
 
 ## Markdown pages
 
-Use `page.md` or `page.mdx` for static content routes. They behave like app pages, participate in layouts, and get route types.
+Use `page.md` or `page.mdx` for static content routes. They behave like app pages, participate in
+layouts, and get route types.
 
 Markdown/MDX visual routes currently use the React content renderer. Preact treats this as a
 `preact/compat` surface, while Solid, Vue, and Svelte applications can still serve renderer-neutral
-API content or ordinary static assets but should use renderer-owned component pages for visual routes.
+API content or ordinary static assets but should use renderer-owned component pages for visual
+routes.
 
 **src/app/about/page.mdx**
 
@@ -1087,46 +1281,14 @@ This page renders at `/about` and exposes source at `/about.md`.
 ```
 
 When `page.tsx` and `page.md` or `page.mdx` share a folder, the React file owns the HTML route and
-the markdown file becomes its exact `.md` representation. Without a sidecar, Farm.js derives markdown
-from the rendered React page automatically.
+the markdown file becomes its exact `.md` representation. Without a sidecar, Farm.js derives
+markdown from the rendered React page automatically.
 
 ## Metadata And OG Images
 
-Export `metadata` for static head tags or `generateMetadata` when the values depend on route params, search params, middleware data, or route data. Farm.js merges layout metadata from root to leaf, then applies the page metadata last.
-
-Export `viewport` (or `generateViewport`) for the viewport tag, as in Next.js. Layouts and the page
-merge from root to page over the default `width=device-width, initial-scale=1`; `themeColor` and
-`colorScheme` render their own tags. Every document starts its head with `<meta charset="utf-8">` and
-the viewport tag, including one a root layout renders itself, unless that layout writes the tag.
-
-```tsx
-import type { Viewport } from "@farm.js/core";
-
-export const viewport: Viewport = {
-  maximumScale: 1,
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
-    { media: "(prefers-color-scheme: dark)", color: "#0a0a0a" },
-  ],
-};
-```
-
-During HTML-based client navigation, Farm.js reconciles the destination document's title, meta tags,
-canonical and alternate links, icons, manifest link, and
-[page JSON-LD](/docs/configuration#agent-readiness). Tags omitted by the destination are removed,
-so metadata from the previous route cannot remain active.
-
-A layout can define a default title and a `%s` template for child segments. The layout itself uses
-the default; a child string title is substituted into the nearest parent template:
-
-```tsx
-export const metadata = {
-  title: {
-    default: "Acme",
-    template: "%s | Acme",
-  },
-};
-```
+Export `metadata` for static head tags or `generateMetadata` when the values depend on route
+params, search params, middleware data, or route data. Farm.js merges layout metadata from root to
+leaf, then applies the page metadata last.
 
 **src/app/products/[id]/page.tsx**
 
@@ -1162,7 +1324,32 @@ export default function ProductPage() {
 }
 ```
 
-Use `generateMetadata` in a layout when the same dynamic metadata flow should apply to every page in a route subtree. Farm.js passes the matched route params to each layout and merges the result before applying the page metadata. A catch-all docs layout can therefore load the current document for every nested docs URL:
+During HTML-based client navigation, Farm.js reconciles the destination document's title, meta
+tags, canonical and alternate links, icons, manifest link, and
+[page JSON-LD](/docs/configuration#agent-readiness). Tags omitted by the destination are removed,
+so metadata from the previous route cannot remain active.
+
+### Title templates
+
+A layout can define a default title and a `%s` template for child segments. The layout itself uses
+the default; a child string title is substituted into the nearest parent template:
+
+```tsx
+export const metadata = {
+  title: {
+    default: "Acme",
+    template: "%s | Acme",
+  },
+};
+```
+
+### Dynamic metadata in layouts
+
+Use `generateMetadata` in a layout when the same dynamic metadata flow should apply to every page
+in a route subtree. Farm.js passes the matched route params to each layout and merges the result
+before applying the page metadata.
+
+A catch-all docs layout can therefore load the current document for every nested docs URL:
 
 **src/app/docs/[...slug]/layout.tsx**
 
@@ -1194,7 +1381,33 @@ export default function DocsLayout({ children }: LayoutProps) {
 }
 ```
 
-Pair this layout with `opengraph-image.tsx` in the same `[...slug]` segment to generate a different PNG for each document. `generateMetadata` supplies the title, description, and social fields; the image file renders the PNG described below. Leave `openGraph.images` and `twitter.images` unset when Farm.js should attach the nearest generated image automatically. An explicit image value still takes precedence.
+Pair this layout with `opengraph-image.tsx` in the same `[...slug]` segment to generate a different
+PNG for each document. `generateMetadata` supplies the title, description, and social fields; the
+image file renders the PNG described below.
+
+Leave `openGraph.images` and `twitter.images` unset when Farm.js should attach the nearest
+generated image automatically. An explicit image value still takes precedence.
+
+### Viewport
+
+Export `viewport` (or `generateViewport`) for the viewport tag, as in Next.js. Layouts and the page
+merge from root to page over the default `width=device-width, initial-scale=1`; `themeColor` and
+`colorScheme` render their own tags.
+
+```tsx
+import type { Viewport } from "@farm.js/core";
+
+export const viewport: Viewport = {
+  maximumScale: 1,
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#0a0a0a" },
+  ],
+};
+```
+
+Every document starts its head with `<meta charset="utf-8">` and the viewport tag, including one a
+root layout renders itself, unless that layout writes the tag.
 
 ### Article fields
 
@@ -1219,14 +1432,20 @@ export async function generateMetadata({ params }: MetadataProps<"/blog/[slug]">
 }
 ```
 
-`publishedTime` and `modifiedTime` take an ISO string or a `Date` and render
-`article:published_time` and `article:modified_time`. `authors` and `tags` take a string or an
-array and render one `article:author` or `article:tag` per item. `section` renders
-`article:section`. Other `openGraph.type` values ignore these fields.
+| Field           | Takes                     | Renders                       |
+| --------------- | ------------------------- | ----------------------------- |
+| `publishedTime` | an ISO string or a `Date` | `article:published_time`      |
+| `modifiedTime`  | an ISO string or a `Date` | `article:modified_time`       |
+| `authors`       | a string or an array      | one `article:author` per item |
+| `tags`          | a string or an array      | one `article:tag` per item    |
+| `section`       | a string                  | `article:section`             |
+
+Other `openGraph.type` values ignore these fields.
 
 ### Video previews
 
-`openGraph.videos` adds a short loop to the link preview in apps that play one, such as Messages, Telegram, and Discord. Other apps keep showing `openGraph.images`, so set both:
+`openGraph.videos` adds a short loop to the link preview in apps that play one, such as Messages,
+Telegram, and Discord. Other apps keep showing `openGraph.images`, so set both:
 
 **src/app/page.tsx**
 
@@ -1239,11 +1458,29 @@ export const metadata = {
 };
 ```
 
-Each entry renders `og:video`, plus `og:video:secure_url`, `og:video:type`, `og:video:width`, and `og:video:height` when set. `url` and `secureUrl` resolve against `metadataBase` like image URLs, and a plain string is shorthand for `{ url }`. Point `url` at the media file itself, such as an MP4 in `public/`, not at a player page. Files in `public/` answer `Range` requests with `206 Partial Content` in development and from a self-hosted server, which Safari and Messages need before they play a video. Discord plays the video only when `openGraph.type` is `"video"` or starts with `"video."`.
+- **Tags.** Each entry renders `og:video`, plus `og:video:secure_url`, `og:video:type`,
+  `og:video:width`, and `og:video:height` when set.
+- **URLs.** `url` and `secureUrl` resolve against `metadataBase` like image URLs, and a plain
+  string is shorthand for `{ url }`.
+- **The media file.** Point `url` at the media file itself, such as an MP4 in `public/`, not at a
+  player page. Files in `public/` answer `Range` requests with `206 Partial Content` in
+  development and from a self-hosted server, which Safari and Messages need before they play a
+  video.
+- **Discord.** Discord plays the video only when `openGraph.type` is `"video"` or starts with
+  `"video."`.
 
-Open Graph merges one level, so `videos` set in a layout applies to every page under it. Set it on the page that owns the video, or set `videos: []` in a page that should not inherit it.
+Open Graph merges one level, so `videos` set in a layout applies to every page under it. Set it on
+the page that owns the video, or set `videos: []` in a page that should not inherit it.
 
-X ignores `og:video` and plays a link's video only in a Player Card, which loads a player page in an iframe. Farm.js adds one for you: a page with `openGraph.videos` also gets `twitter:card` set to `player` and a `twitter:player` that points at `/_farm/video-player.html`, a bare player page Farm.js serves when a renderer is enabled. Backend-only apps with `renderer: false` do not serve or build this page. With `metadataBase: "https://acme.test"`, the example above renders:
+#### X Player Cards
+
+X ignores `og:video` and plays a link's video only in a Player Card, which loads a player page in
+an iframe. Farm.js adds one for you: a page with `openGraph.videos` also gets `twitter:card` set to
+`player` and a `twitter:player` that points at `/_farm/video-player.html`.
+
+That is a bare player page Farm.js serves when a renderer is enabled. Backend-only apps with
+`renderer: false` do not serve or build this page. With `metadataBase: "https://acme.test"`, the
+example above renders:
 
 ```html
 <meta name="twitter:card" content="player" />
@@ -1255,13 +1492,38 @@ X ignores `og:video` and plays a link's video only in a Player Card, which loads
 <meta name="twitter:player:height" content="1260" />
 ```
 
-The player uses the first entry whose `type` is unset or starts with `video/`, and its `width` and `height`, or 1200 by 630 when they are unset. A first `openGraph.images` entry on the same origin becomes the player's poster. The player autoplays muted and loops videos up to 10 seconds long, as X's Player Card policy allows; longer videos wait for the play button. X also asks for `twitter:site` on a Player Card, so set it to your X handle.
+The player:
 
-A click on a Player Card plays the video rather than opening your site, so the player links back to the page when `openGraph.url` is set on the same origin. Once a video of 10 seconds or less is autoplaying, the player hides its controls and a click opens that page in a new tab. Opened directly instead of inside a card, the player page redirects to that page. A longer video, or one the browser refuses to autoplay, keeps its controls and no link.
+- uses the first entry whose `type` is unset or starts with `video/`, and its `width` and
+  `height`, or 1200 by 630 when they are unset.
+- uses a first `openGraph.images` entry on the same origin as its poster.
+- autoplays muted and loops videos up to 10 seconds long, as X's Player Card policy allows; longer
+  videos wait for the play button.
 
-Only videos on the page's own origin get a player, so the player page never plays a URL your app did not serve: a relative URL, or one on the `metadataBase` origin. The player page is a static file, so a site-wide `X-Frame-Options: DENY` from `headers()` does not keep X from framing it. Files in `public/` are served before it, so a `public/_farm/video-player.html` replaces it.
+X also asks for `twitter:site` on a Player Card, so set it to your X handle. X shows
+`twitter:image`, or `og:image` when that is unset, until someone plays the card. Clients without
+Player Card support keep showing the image.
 
-A `twitter.card` other than `"player"`, including one a layout sets, keeps that card, and `twitter: { players: [] }` turns the player off. Set `twitter.players` to use your own player page instead, such as one your video host provides:
+A click on a Player Card plays the video rather than opening your site, so the player links back to
+the page when `openGraph.url` is set on the same origin:
+
+- Once a video of 10 seconds or less is autoplaying, the player hides its controls and a click
+  opens that page in a new tab.
+- Opened directly instead of inside a card, the player page redirects to that page.
+- A longer video, or one the browser refuses to autoplay, keeps its controls and no link.
+
+Only videos on the page's own origin get a player, so the player page never plays a URL your app
+did not serve: a relative URL, or one on the `metadataBase` origin.
+
+The player page is a static file, so a site-wide `X-Frame-Options: DENY` from `headers()` does not
+keep X from framing it. Files in `public/` are served before it, so a
+`public/_farm/video-player.html` replaces it.
+
+#### Turning off or replacing the player
+
+A `twitter.card` other than `"player"`, including one a layout sets, keeps that card, and
+`twitter: { players: [] }` turns the player off. Set `twitter.players` to use your own player page
+instead, such as one your video host provides:
 
 ```tsx
 export const metadata = {
@@ -1272,13 +1534,18 @@ export const metadata = {
 };
 ```
 
-Each entry renders `twitter:player`, `twitter:player:width`, and `twitter:player:height`, plus `twitter:player:stream` when `streamUrl` is set, and `card` defaults to `"player"`. `playerUrl` and `streamUrl` resolve against `metadataBase`. The page must load over HTTPS inside X's iframe, so serve it without `X-Frame-Options: DENY` or a `frame-ancestors` policy that blocks X.
+Each entry renders `twitter:player`, `twitter:player:width`, and `twitter:player:height`, plus
+`twitter:player:stream` when `streamUrl` is set, and `card` defaults to `"player"`. `playerUrl` and
+`streamUrl` resolve against `metadataBase`.
 
-X shows `twitter:image`, or `og:image` when that is unset, until someone plays the card. Clients without Player Card support keep showing the image.
+The page must load over HTTPS inside X's iframe, so serve it without `X-Frame-Options: DENY` or a
+`frame-ancestors` policy that blocks X.
 
 ### Favicons
 
-Place favicon files in `public/`, then declare them through the root layout metadata. Files in `public/` are served from the application root, so `public/favicon.svg` is available at `/favicon.svg`.
+Place favicon files in `public/`, then declare them through the root layout metadata. Files in
+`public/` are served from the application root, so `public/favicon.svg` is available at
+`/favicon.svg`.
 
 **src/app/layout.tsx**
 
@@ -1304,7 +1571,11 @@ export const metadata: Metadata = {
 };
 ```
 
-Root layout metadata applies the favicon to every route. Nested layouts and pages can override individual icon entries through their own metadata. Do not render a `<link rel="icon">` element from the layout component; declaring `metadata.icons` lets Farm.js place the tags in the document head in both development and production.
+Root layout metadata applies the favicon to every route. Nested layouts and pages can override
+individual icon entries through their own metadata.
+
+Do not render a `<link rel="icon">` element from the layout component; declaring `metadata.icons`
+lets Farm.js place the tags in the document head in both development and production.
 
 ### Site verification
 
@@ -1332,7 +1603,8 @@ deep, so a nested layout or page adds tokens and replaces the ones it repeats.
 
 ### Application metadata routes
 
-Use server-only metadata files when crawlers or browsers need an application-level document rather than an HTML `<meta>` tag. Farm.js discovers five conventions in `src/app` and route segments:
+Use server-only metadata files when crawlers or browsers need an application-level document rather
+than an HTML `<meta>` tag. Farm.js discovers five conventions in `src/app` and route segments:
 
 | File           | Public route            | Default return type      |
 | -------------- | ----------------------- | ------------------------ |
@@ -1342,9 +1614,20 @@ Use server-only metadata files when crawlers or browsers need an application-lev
 | `llms.ts`      | `/llms.txt`             | `MetadataRoute.LlmsTxt`  |
 | `llms-full.ts` | `/llms-full.txt`        | `MetadataRoute.LlmsTxt`  |
 
-The default export can be a literal value or a sync or async function. Functions receive the matched `params`, the current `Request`, its `URLSearchParams`, and the concrete route-segment `path`.
+The default export can be a literal value or a sync or async function. Functions receive the
+matched `params`, the current `Request`, its `URLSearchParams`, and the concrete route-segment
+`path`.
 
-Without a root `sitemap.ts`, Farm.js serves a generated `/sitemap.xml` of the app's static pages; see [`agent.sitemap`](/docs/configuration#sitemap). Add `sitemap.ts` when the sitemap should list dynamic pages such as products or posts.
+Generated metadata routes accept `GET` and `HEAD` and return `405` for other methods. They
+revalidate by default. Export `revalidate = 300` for shared CDN caching or `revalidate = false`
+only for permanently immutable output. A returned `Response` is an escape hatch for custom XML,
+headers, or status codes.
+
+#### Sitemap
+
+Without a root `sitemap.ts`, Farm.js serves a generated `/sitemap.xml` of the app's static pages;
+see [`agent.sitemap`](/docs/configuration#sitemap). Add `sitemap.ts` when the sitemap should list
+dynamic pages such as products or posts.
 
 **src/app/sitemap.ts**
 
@@ -1374,6 +1657,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
 Farm.js escapes XML values and supports language alternates through `alternates.languages`.
 
+#### Robots
+
 **src/app/robots.ts**
 
 ```ts
@@ -1391,6 +1676,10 @@ export default function robots(): MetadataRoute.Robots {
   };
 }
 ```
+
+A root `robots.ts` replaces the robots.txt that [`agent.crawlers`](/docs/configuration#ai-crawlers)
+generates, and a `public/robots.txt` wins over both. All three take `/robots.txt` from the docs
+engine.
 
 `robots.txt` controls crawling. Per-page indexing directives belong in `metadata.robots`, which
 renders a `<meta name="robots">` tag. Besides `index` and `follow`, it accepts `noarchive`,
@@ -1412,9 +1701,7 @@ export const metadata: Metadata = {
 };
 ```
 
-A root `robots.ts` replaces the robots.txt that [`agent.crawlers`](/docs/configuration#ai-crawlers)
-generates, and a `public/robots.txt` wins over both. All three take `/robots.txt` from the docs
-engine.
+#### Web app manifest
 
 **src/app/manifest.ts**
 
@@ -1438,6 +1725,11 @@ export default function manifest(): MetadataRoute.Manifest {
 }
 ```
 
+Farm.js automatically adds the nearest discovered manifest to rendered page heads unless
+`metadata.manifest` already supplies an explicit URL.
+
+#### llms.txt and llms-full.txt
+
 **src/app/llms.ts**
 
 ```ts
@@ -1457,28 +1749,49 @@ export default function llms({
 }
 ```
 
-`llms.ts` renders the [llmstxt.org](https://llmstxt.org) format: `title` as the H1, `summary` as a
-quote, `details` as Markdown, and each section as an H2 list of links. To write the whole file
-yourself, return it as a string instead; Farm.js serves it as the complete file and adds a final newline
-when it is missing. Besides the usual arguments, its function receives `pages`, the app's static
-pages, each linking to its Markdown mirror when `md` exposes one and to the page itself otherwise, and
-`defaults`, the index [`agent.llmsTxt`](/docs/configuration#agent-readiness) would serve, so it can
-extend the generated file instead of starting over. An `llms.ts` replaces `agent.llmsTxt` at its path.
+`llms.ts` renders the [llmstxt.org](https://llmstxt.org) format:
 
-`llms-full.ts` serves `/llms-full.txt` the same way. When it returns the structured format, Farm.js
-inlines the Markdown mirror of every same-origin link that has one; a string is served as the
-complete file, with a final newline added when missing. Its function
-also receives `markdown(url)`, which reads a page's mirror without the request's cookies and returns
-`null` when the page is unavailable.
+| Field      | Rendered as                  |
+| ---------- | ---------------------------- |
+| `title`    | the H1                       |
+| `summary`  | a quote                      |
+| `details`  | Markdown                     |
+| `sections` | an H2 list of links for each |
+
+To write the whole file yourself, return it as a string instead; Farm.js serves it as the complete
+file and adds a final newline when it is missing.
+
+Besides the usual arguments, its function receives:
+
+- `pages`, the app's static pages, each linking to its Markdown mirror when `md` exposes one and to
+  the page itself otherwise
+- `defaults`, the index [`agent.llmsTxt`](/docs/configuration#agent-readiness) would serve, so it
+  can extend the generated file instead of starting over
+
+An `llms.ts` replaces `agent.llmsTxt` at its path.
+
+`llms-full.ts` serves `/llms-full.txt` the same way:
+
+- When it returns the structured format, Farm.js inlines the Markdown mirror of every same-origin
+  link that has one.
+- A string is served as the complete file, with a final newline added when missing.
+- Its function also receives `markdown(url)`, which reads a page's mirror without the request's
+  cookies and returns `null` when the page is unavailable.
 
 ```ts
 // src/app/llms-full.ts: reuse the llms.txt structure and let Farm.js inline each page
 export { default } from "./llms";
 ```
 
-Farm.js automatically adds the nearest discovered manifest to rendered page heads unless `metadata.manifest` already supplies an explicit URL. A nested file keeps its route prefix: `src/app/docs/sitemap.ts` is served at `/docs/sitemap.xml`, and a file under `[tenant]` receives the concrete tenant param.
+#### Where metadata routes are served
 
-With the [docs engine](/docs/docs-engine) enabled, a root `sitemap.ts`, `robots.ts`, `llms.ts`, or `llms-full.ts` takes its path from the docs engine, which keeps serving the ones the app does not define. An app sitemap replaces the docs engine's instead of extending it, so list the docs pages in it when crawlers should find them there.
+A nested file keeps its route prefix: `src/app/docs/sitemap.ts` is served at `/docs/sitemap.xml`,
+and a file under `[tenant]` receives the concrete tenant param.
+
+With the [docs engine](/docs/docs-engine) enabled, a root `sitemap.ts`, `robots.ts`, `llms.ts`, or
+`llms-full.ts` takes its path from the docs engine, which keeps serving the ones the app does not
+define. An app sitemap replaces the docs engine's instead of extending it, so list the docs pages
+in it when crawlers should find them there.
 
 [React Server Components](/docs/server-rendering#react-server-components) apps serve `sitemap.ts`,
 `robots.ts`, `manifest.ts`, `llms.ts`, and `llms-full.ts` the same way, after middleware and below
@@ -1486,9 +1799,8 @@ a `basePath`, in place of the generated files, and add the nearest manifest to t
 production build bundles these files only when the app has one; `farm dev` serves a file added
 while it runs.
 
-Generated metadata routes accept `GET` and `HEAD` and return `405` for other methods. They revalidate by default. Export `revalidate = 300` for shared CDN caching or `revalidate = false` only for permanently immutable output. A returned `Response` is an escape hatch for custom XML, headers, or status codes.
-
-`feed.ts` is not reserved yet because feeds need an explicit RSS, Atom, or JSON Feed contract. Use an API or programmatic route for feeds until that format is defined.
+`feed.ts` is not reserved yet because feeds need an explicit RSS, Atom, or JSON Feed contract. Use
+an API or programmatic route for feeds until that format is defined.
 
 ### Alternate representations
 
@@ -1518,7 +1830,8 @@ URL. Restricting `md.expose` or setting `md: false` removes the link along with 
 
 ### Static metadata images
 
-Place `opengraph-image.png` next to a page or layout segment for a zero-code, route-local social image. Farm.js supports `.png`, `.jpg`, `.jpeg`, `.gif`, and `.webp` files.
+Place `opengraph-image.png` next to a page or layout segment for a zero-code, route-local social
+image. Farm.js supports `.png`, `.jpg`, `.jpeg`, `.gif`, and `.webp` files.
 
 ```txt
 src/app/
@@ -1529,7 +1842,9 @@ src/app/
       page.tsx
 ```
 
-The root image is the application fallback. `/products/opengraph-image.png` applies to product pages and their descendants, while unrelated routes continue using the root image. Farm.js automatically reads the image dimensions and content type.
+The root image is the application fallback. `/products/opengraph-image.png` applies to product
+pages and their descendants, while unrelated routes continue using the root image. Farm.js
+automatically reads the image dimensions and content type.
 
 Add accessible preview text with an optional sidecar file:
 
@@ -1539,11 +1854,16 @@ Add accessible preview text with an optional sidecar file:
 Acme product catalog preview
 ```
 
-Farm.js serves the file through the extensionless `/products/opengraph-image` endpoint and adds a content fingerprint to the URL emitted in page metadata. Fingerprinted requests receive immutable caching, while direct unversioned requests revalidate with an `ETag`.
+Farm.js serves the file through the extensionless `/products/opengraph-image` endpoint and adds a
+content fingerprint to the URL emitted in page metadata. Fingerprinted requests receive immutable
+caching, while direct unversioned requests revalidate with an `ETag`.
 
-Use `twitter-image.png` when X/Twitter needs a different image. Otherwise, social platforms can use the Open Graph image. An explicit `metadata.openGraph.images` or `metadata.twitter.images` value always wins over a matching file.
+Use `twitter-image.png` when X/Twitter needs a different image. Otherwise, social platforms can use
+the Open Graph image. An explicit `metadata.openGraph.images` or `metadata.twitter.images` value
+always wins over a matching file.
 
-Static images inside a dynamic segment are shared by every concrete route. Use a generated image when the preview must depend on route params.
+Static images inside a dynamic segment are shared by every concrete route. Use a generated image
+when the preview must depend on route params.
 
 [React Server Components](/docs/server-rendering#react-server-components) apps serve static and
 generated `opengraph-image` and `twitter-image` files the same way, at the same URLs, with the same
@@ -1553,7 +1873,14 @@ serves a file added while it runs.
 
 ### Generated metadata images
 
-Place `opengraph-image.tsx` or `twitter-image.tsx` next to a route segment when the image needs data or route params. Return ordinary stateless JSX: Farm.js owns the image endpoint and PNG renderer, so the component does not import `ImageResponse` or declare an API URL. The renderer is `@vercel/og`, which the app installs with `pnpm add @vercel/og`; `farm build` fails with that command when a generated image exists and the package is missing. Farm.js also adds the nearest matching image to the page head when `openGraph.images` or `twitter.images` is not already set.
+Place `opengraph-image.tsx` or `twitter-image.tsx` next to a route segment when the image needs data
+or route params. Return ordinary stateless JSX: Farm.js owns the image endpoint and PNG renderer, so
+the component does not import `ImageResponse` or declare an API URL.
+
+The renderer is `@vercel/og`, which the app installs with `pnpm add @vercel/og`; `farm build` fails
+with that command when a generated image exists and the package is missing. Farm.js also adds the
+nearest matching image to the page head when `openGraph.images` or `twitter.images` is not already
+set.
 
 **src/app/products/[id]/opengraph-image.tsx**
 
@@ -1582,11 +1909,39 @@ export default async function ProductOpenGraphImage({ params }: PageProps) {
 }
 ```
 
-For `/products/42`, Farm.js calls the component with `params.id === "42"`, serves the generated PNG at `/products/42/opengraph-image`, and emits `og:image`, `og:image:width`, `og:image:height`, and `og:image:alt` tags. A nested page such as `/products/42/reviews` inherits this image until a nearer route segment defines its own. The component and its data-loading code remain on the server.
+For `/products/42`, Farm.js:
 
-`className` supports the image renderer's Tailwind utility set, including arbitrary values. Inline `style` can be used with it and wins when both set the same property. This is not a browser screenshot: image JSX supports flex layout, typography, borders, gradients, absolute positioning, and embedded images, but not CSS Grid, animations, media queries, pseudo-elements, hooks, or stateful and class components. The application stylesheet and custom Tailwind plugins are not executed. Use an absolute URL for an `<img>` source.
+- calls the component with `params.id === "42"`
+- serves the generated PNG at `/products/42/opengraph-image`
+- emits `og:image`, `og:image:width`, `og:image:height`, and `og:image:alt` tags
 
-Farm.js uses 1200 by 630 when `size` is omitted and includes Geist as the default font. Export `fonts` to embed a custom brand font:
+A nested page such as `/products/42/reviews` inherits this image until a nearer route segment
+defines its own. The component and its data-loading code remain on the server.
+
+Keep only one implementation for each image kind in a segment. For example, defining both
+`opengraph-image.png` and `opengraph-image.tsx` produces a build error.
+
+#### Styling image JSX
+
+`className` supports the image renderer's Tailwind utility set, including arbitrary values. Inline
+`style` can be used with it and wins when both set the same property.
+
+This is not a browser screenshot:
+
+- **Supported:** flex layout, typography, borders, gradients, absolute positioning, and embedded
+  images.
+- **Not supported:** CSS Grid, animations, media queries, pseudo-elements, hooks, or stateful and
+  class components.
+
+The application stylesheet and custom Tailwind plugins are not executed. Use an absolute URL for an
+`<img>` source.
+
+#### Size and fonts
+
+Farm.js uses 1200 by 630 when `size` is omitted. For broad social-platform compatibility, use 1200
+by 630; generated JSX routes emit PNG automatically.
+
+Farm.js includes Geist as the default font. Export `fonts` to embed a custom brand font:
 
 ```tsx
 const brandFont = fetch("https://cdn.example.com/fonts/Brand-Bold.ttf").then((response) =>
@@ -1598,11 +1953,19 @@ export const fonts = [
 ];
 ```
 
-Satori-compatible TTF, OTF, and WOFF files are supported; WOFF2 is not. Set `fontFamily: "Brand"` on the element that uses the font.
+Satori-compatible TTF, OTF, and WOFF files are supported; WOFF2 is not. Set `fontFamily: "Brand"`
+on the element that uses the font.
 
-Generated images revalidate on every request by default. Export `revalidate = 300` to let a CDN cache the route for five minutes, or `revalidate = false` only when the output is permanently immutable. Farm.js emits an `ETag`, supports conditional requests and `HEAD`, and performs JSX-to-image rendering internally.
+#### Caching and other return values
 
-For advanced renderers, the default export may still return a `Response`, string, or bytes. To preserve the earlier React-to-SVG behavior, export `contentType = "image/svg+xml"` and return an SVG element. A returned `Response` keeps its own status, headers, and body.
+Generated images revalidate on every request by default. Export `revalidate = 300` to let a CDN
+cache the route for five minutes, or `revalidate = false` only when the output is permanently
+immutable. Farm.js emits an `ETag`, supports conditional requests and `HEAD`, and performs
+JSX-to-image rendering internally.
+
+For advanced renderers, the default export may still return a `Response`, string, or bytes. To
+preserve the earlier React-to-SVG behavior, export `contentType = "image/svg+xml"` and return an
+SVG element. A returned `Response` keeps its own status, headers, and body.
 
 #### With Preact, Solid, Vue, and Svelte
 
@@ -1634,16 +1997,16 @@ An `opengraph-image.svelte` works the same way, with `params`, `searchParams`, a
 with them and can be async, so load data there and return the renderer's elements: Vue's `h()`, for
 example, in `opengraph-image.ts`.
 
-Farm.js renders the image with the app's renderer, as it renders a page, and draws that markup. Inline
-`style` attributes become the image's styles, and `class` takes the same utilities as `className`.
-The supported CSS is the same as above, and the image renders once on the server, so there are no
-hooks, effects, or client state.
-
-Keep only one implementation for each image kind in a segment. For example, defining both `opengraph-image.png` and `opengraph-image.tsx` produces a build error. For broad social-platform compatibility, use 1200 by 630; generated JSX routes emit PNG automatically.
+Farm.js renders the image with the app's renderer, as it renders a page, and draws that markup.
+Inline `style` attributes become the image's styles, and `class` takes the same utilities as
+`className`. The supported CSS is the same as above, and the image renders once on the server, so
+there are no hooks, effects, or client state.
 
 ### Image responses in API routes
 
-When an image needs its own URL, such as a share card per record or a badge another site embeds, return `ImageResponse` from an API route. `@farm.js/core/og` exports the same `@vercel/og` renderer that generated metadata images use. Install it once for both with `pnpm add @vercel/og`.
+When an image needs its own URL, such as a share card per record or a badge another site embeds,
+return `ImageResponse` from an API route. `@farm.js/core/og` exports the same `@vercel/og` renderer
+that generated metadata images use. Install it once for both with `pnpm add @vercel/og`.
 
 **src/app/api/og/route.tsx**
 
@@ -1673,11 +2036,34 @@ export async function GET(request: Request) {
 }
 ```
 
-`ImageResponse` is a standard `Response` with a PNG body. Its options take `width`, `height`, `fonts`, `emoji`, and `debug` alongside the usual `status` and `headers`. The element goes to the renderer as written, so style it with `style` or the `tw` prop; the `className` conversion described above applies only to metadata image files. Like generated metadata images, it takes React JSX.
+`ImageResponse` is a standard `Response` with a PNG body. Its options take `width`, `height`,
+`fonts`, `emoji`, and `debug` alongside the usual `status` and `headers`.
 
-Outside development the response defaults to `cache-control: public, immutable, no-transform, max-age=31536000`. Pass a lowercase `cache-control` header when the image can change, for example `headers: { "cache-control": "public, max-age=300" }`.
+The element goes to the renderer as written, so style it with `style` or the `tw` prop; the
+`className` conversion described above applies only to metadata image files. Like generated
+metadata images, it takes React JSX.
 
-`@farm.js/core/og` is server-only. Importing it from a client component fails the build, and the development request, with an error that names the importing module. Importing it from server code without `@vercel/og` installed fails the same way and names the install command. On Node presets, including `node-server` and Vercel Functions, Farm.js copies `@vercel/og` and its wasm and font files into the server output whenever the server bundle imports it. On the Cloudflare Worker presets, `cloudflare-pages` and `cloudflare-module`, Farm.js bundles the `@vercel/og` edge build into the Worker, loads its wasm files as precompiled modules, and inlines its default font. On `netlify-edge`, Farm.js bundles the same edge build into the edge function and inlines its wasm files and default font, so Netlify does not bundle `@vercel/og` from `node_modules`. Other edge presets are not supported. Farm.js's Nitro version has no `vercel-edge` preset, so deploy to Vercel with the `vercel` preset, which runs Node functions.
+Outside development the response defaults to
+`cache-control: public, immutable, no-transform, max-age=31536000`. Pass a lowercase
+`cache-control` header when the image can change, for example
+`headers: { "cache-control": "public, max-age=300" }`.
+
+#### Imports and deployment
+
+`@farm.js/core/og` is server-only. Importing it from a client component fails the build, and the
+development request, with an error that names the importing module. Importing it from server code
+without `@vercel/og` installed fails the same way and names the install command.
+
+How Farm.js ships `@vercel/og` depends on the preset:
+
+| Preset                                                                    | What Farm.js does                                                                                                                                           |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Node presets, including `node-server` and Vercel Functions                | Copies `@vercel/og` and its wasm and font files into the server output whenever the server bundle imports it                                                |
+| The Cloudflare Worker presets, `cloudflare-pages` and `cloudflare-module` | Bundles the `@vercel/og` edge build into the Worker, loads its wasm files as precompiled modules, and inlines its default font                              |
+| `netlify-edge`                                                            | Bundles the same edge build into the edge function and inlines its wasm files and default font, so Netlify does not bundle `@vercel/og` from `node_modules` |
+
+Other edge presets are not supported. Farm.js's Nitro version has no `vercel-edge` preset, so
+deploy to Vercel with the `vercel` preset, which runs Node functions.
 
 ### Other meta tags
 
@@ -1702,9 +2088,9 @@ next page's.
 ## File Route States
 
 Use `loading.*` and `error.*` next to a file route to define route-local loading and error states.
-Use `.tsx`/`.jsx` with React, Preact, or Solid, `.vue` with Vue, and `.svelte` with Svelte. Farm.js picks the
-nearest matching boundary, so `src/app/dashboard/error.tsx` handles `/dashboard` and nested dashboard
-pages unless a deeper segment defines its own boundary.
+Use `.tsx`/`.jsx` with React, Preact, or Solid, `.vue` with Vue, and `.svelte` with Svelte. Farm.js
+picks the nearest matching boundary, so `src/app/dashboard/error.tsx` handles `/dashboard` and
+nested dashboard pages unless a deeper segment defines its own boundary.
 
 ```txt
 src/app/
@@ -1724,7 +2110,8 @@ export default function DashboardLoading(props: LoadingProps) {
 }
 ```
 
-`loading.tsx` is used as the Suspense fallback when the page or nested content suspends while rendering.
+`loading.tsx` is used as the Suspense fallback when the page or nested content suspends while
+rendering.
 
 **src/app/dashboard/error.tsx**
 
@@ -1746,7 +2133,9 @@ export default function DashboardError({ error, reset }: ErrorProps) {
 }
 ```
 
-`error.tsx` receives `error`, `reset`, `params`, `path`, `search`, `searchParams`, middleware data, and plugin context. The closest route error boundary handles normal render/data failures. Redirects and `notFound()` still escape to Farm.js's redirect and not-found handling.
+`error.tsx` receives `error`, `reset`, `params`, `path`, `search`, `searchParams`, middleware data,
+and plugin context. The closest route error boundary handles normal render/data failures.
+Redirects and `notFound()` still escape to Farm.js's redirect and not-found handling.
 
 ### redirect() and notFound()
 
@@ -1766,46 +2155,26 @@ export default async function ProductPage({ params }: PageProps<"/products/[id]"
 }
 ```
 
-While the response has not started, Farm.js answers with the real status: `307` or `308` with a
-`Location` header, or `404` with the app's configured not-found page. That includes a synchronous page
-under a `loading.tsx` boundary, and an async page in production, which Farm.js awaits before rendering.
+**While the response has not started,** Farm.js answers with the real status: `307` or `308` with
+a `Location` header, or `404` with the app's configured not-found page. That includes a synchronous
+page under a `loading.tsx` boundary, and an async page in production, which Farm.js awaits before
+rendering.
 
-When the call happens after a loading boundary already streamed the `200` shell (a component behind
-`<Suspense>` that finishes later, or an async page in development), the status can no longer
-change. Like Next.js, Farm.js finishes the document so it recovers in the browser: an `http(s)`
-redirect replaces the location, and `notFound()` swaps the page for the app's not-found page,
-marks the document `noindex`, and skips hydrating the page that threw. The layouts are already on
-screen, so the not-found page renders without them; if it needs context a layout provides, Farm.js
-shows its built-in not-found page instead.
+**After a loading boundary already streamed the `200` shell** (a component behind `<Suspense>`
+that finishes later, or an async page in development), the status can no longer change. Like
+Next.js, Farm.js finishes the document so it recovers in the browser:
 
-With experimental RSC enabled, failures before the HTML shell is sent render the nearest
-`error.tsx` through RSC and SSR with status `500` and `Cache-Control: private, no-store`.
-`{ mode: "rsc" }` answers unmatched URLs and `notFound()` (in a page, in middleware, or in the action
-of a form posted without JavaScript) with a `404` and the app's not-found page inside the root
-layout, or a plain `404` when the app has none. A client navigation to such a URL renders the
-not-found page in place without loading a document, so Back returns to the previous page; with no
-not-found page, it loads the URL as a document. When `notFound()` runs after the shell streamed,
-the browser loads the not-found page for the URL in the page's place, inside the root layout, and
-marks the document `noindex`; an app without one gets Farm.js's built-in not-found page. A
-`redirect()` after the shell streamed replaces the page with its target. A form
-posted without JavaScript whose action calls `redirect()` gets a `303`, so the browser loads the
-target with a `GET`.
-RSC loading and error boundaries follow the selected page's file ancestors, including route
-groups and catch-all folders. For example, `/users/[id]/error.tsx` does not handle a sibling
-`/users/new/page.tsx`. Failures before page selection, such as middleware errors, use only the
-root error boundary when one exists.
-This fallback uses a standalone document shell, outside the failed page/layout tree, so a broken
-layout cannot prevent the error UI from rendering. Client boundaries receive a client-owned
-`reset()` that reloads the current URL. Production responses show a generic error message;
-the original exception stays in server logs. Development responses can show the error message.
+- An `http(s)` redirect replaces the location.
+- `notFound()` swaps the page for the app's not-found page, marks the document `noindex`, and
+  skips hydrating the page that threw.
 
-If no boundary exists, or the boundary itself fails during SSR, Farm.js returns a generic non-cacheable
-500 response. Failures after streaming starts cannot change the already-sent status code and remain
-subject to React's streaming recovery behavior.
+The layouts are already on screen, so the not-found page renders without them; if it needs context
+a layout provides, Farm.js shows its built-in not-found page instead.
 
-Place `not-found.*` at the app root to customize unmatched URLs. When the component lives elsewhere,
-set its project-relative path explicitly; Farm.js uses the same file in development and production and
-fails startup or build when the path is missing or incompatible with the selected renderer:
+#### Not-found and error pages
+
+Place `not-found.*` at the app root to customize unmatched URLs. When the component lives
+elsewhere, set its project-relative path explicitly:
 
 ```ts title="farm.config.ts"
 export default defineConfig({
@@ -1815,15 +2184,54 @@ export default defineConfig({
 });
 ```
 
+Farm.js uses the same file in development and production and fails startup or build when the path
+is missing or incompatible with the selected renderer.
+
 The not-found page renders inside the root layouts, and an `error.tsx` page inside its route's
 layouts. Neither streams: Farm.js sends each document whole, with its `404` or error status, after
 every lazy component, `use()` read, or other Suspense boundary in the page and its layouts has
 resolved, in development and production. A document that does not suspend renders in one
 synchronous pass.
 
+If no boundary exists, or the boundary itself fails during SSR, Farm.js returns a generic
+non-cacheable 500 response. Failures after streaming starts cannot change the already-sent status
+code and remain subject to React's streaming recovery behavior.
+
+#### With React Server Components
+
+**Errors.** With experimental RSC enabled, failures before the HTML shell is sent render the
+nearest `error.tsx` through RSC and SSR with status `500` and `Cache-Control: private, no-store`.
+
+- RSC loading and error boundaries follow the selected page's file ancestors, including route
+  groups and catch-all folders. For example, `/users/[id]/error.tsx` does not handle a sibling
+  `/users/new/page.tsx`.
+- Failures before page selection, such as middleware errors, use only the root error boundary when
+  one exists.
+- This fallback uses a standalone document shell, outside the failed page/layout tree, so a broken
+  layout cannot prevent the error UI from rendering.
+- Client boundaries receive a client-owned `reset()` that reloads the current URL.
+- Production responses show a generic error message; the original exception stays in server logs.
+  Development responses can show the error message.
+
+**Not found.** `{ mode: "rsc" }` answers unmatched URLs and `notFound()` (in a page, in middleware,
+or in the action of a form posted without JavaScript) with a `404` and the app's not-found page
+inside the root layout, or a plain `404` when the app has none.
+
+- A client navigation to such a URL renders the not-found page in place without loading a
+  document, so Back returns to the previous page; with no not-found page, it loads the URL as a
+  document.
+- When `notFound()` runs after the shell streamed, the browser loads the not-found page for the URL
+  in the page's place, inside the root layout, and marks the document `noindex`; an app without
+  one gets Farm.js's built-in not-found page.
+
+**Redirects.** A `redirect()` after the shell streamed replaces the page with its target. A form
+posted without JavaScript whose action calls `redirect()` gets a `303`, so the browser loads the
+target with a `GET`.
+
 ## Catch-all routes
 
-Catch-all routes are useful for docs, CMS content, and nested marketing pages where the page is resolved from content instead of a fixed file for every URL.
+Catch-all routes are useful for docs, CMS content, and nested marketing pages where the page is
+resolved from content instead of a fixed file for every URL.
 
 **src/app/docs/[...slug]/page.tsx**
 
@@ -1838,7 +2246,8 @@ export default function DocsPage({ params }: PageProps<"/docs/[...slug]">) {
 
 ## Route groups
 
-Use route groups to organize files without adding URL segments. They are useful when an app has multiple shells.
+Use route groups to organize files without adding URL segments. They are useful when an app has
+multiple shells.
 
 **Route groups**
 
@@ -1861,7 +2270,9 @@ inside the group, nested inside the parent layouts, so `(marketing)/layout.tsx` 
 
 ## Pending Navigation UI
 
-Use `useNavigation()` for global route-transition UI: top progress bars, disabled navigation buttons, optimistic shells, or app-wide busy indicators. It tracks SPA navigations started by `Link` and `navigateTo`.
+Use `useNavigation()` for global route-transition UI: top progress bars, disabled navigation
+buttons, optimistic shells, or app-wide busy indicators. It tracks SPA navigations started by
+`Link` and `navigateTo`.
 
 ```tsx
 "use client";
@@ -1875,11 +2286,18 @@ export function TopProgress() {
 }
 ```
 
-`navigation.state` is `"loading"` while route data is being fetched and returns to `"idle"` after the route is committed. `navigation.to` includes the target `pathname`, `search`, `hash`, and full `href`. Use route `loading.tsx` for segment-level Suspense fallbacks, and `useNavigation()` when the surrounding app shell should react to a navigation.
+`navigation.state` is `"loading"` while route data is being fetched and returns to `"idle"` after
+the route is committed. `navigation.to` includes the target `pathname`, `search`, `hash`, and full
+`href`.
+
+Use route `loading.tsx` for segment-level Suspense fallbacks, and `useNavigation()` when the
+surrounding app shell should react to a navigation.
 
 ## View Transitions
 
-Pass `viewTransition` to `Link` or `navigateTo` when a navigation should use the browser View Transitions API. Farm.js starts the transition after route data is ready and falls back to normal SPA navigation when the browser does not support it.
+Pass `viewTransition` to `Link` or `navigateTo` when a navigation should use the browser View
+Transitions API. Farm.js starts the transition after route data is ready and falls back to normal
+SPA navigation when the browser does not support it.
 
 ```tsx
 import { Link, navigateTo } from "@farm.js/core/client";
@@ -1895,7 +2313,9 @@ export function GalleryLink() {
 await navigateTo("/gallery", { viewTransition: true });
 ```
 
-Use this for image galleries, dashboards that keep the same app shell, settings panes, and modal-to-page flows. Keep important loading states in `loading.tsx` or `useNavigation()`; view transitions are visual polish, not a loading boundary.
+Use this for image galleries, dashboards that keep the same app shell, settings panes, and
+modal-to-page flows. Keep important loading states in `loading.tsx` or `useNavigation()`; view
+transitions are visual polish, not a loading boundary.
 
 ## Navigation workflow
 
@@ -1904,4 +2324,5 @@ Use this for image galleries, dashboards that keep the same app shell, settings 
 3. Use `Link` for internal navigation and plain anchors for external URLs.
 4. Keep dynamic route values encoded in the href string, such as `/blog/${slug}`.
 
-Run `farm generate` when you want to refresh generated types outside the dev server, such as in CI or after a large file move.
+Run `farm generate` when you want to refresh generated types outside the dev server, such as in CI
+or after a large file move.
