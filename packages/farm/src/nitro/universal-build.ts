@@ -229,7 +229,7 @@ import {
 import { createFarmClientEntryStylesheetPlugin } from "./client-entry-stylesheet";
 import {
   createPrerenderGzipQueue,
-  filterPrerenderOnlyFarmRouteRules,
+  filterPrerenderServerRouteRules,
   isGzipOnlyCompressPublicAssets,
   prunePrerenderOnlyFarmRouteRules,
 } from "./prerender-optimization";
@@ -17855,12 +17855,12 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     }
   });
   if (farmPrerenderRouteRulePaths.size > 0) {
-    // Only the parent Nitro instance checks `{ prerender: true }` via `canPrerender()`.
-    // Stripping prerender-only rules from a cloned config keeps the temporary prerender
-    // server from compiling and bundling hundreds of no-op route rules.
+    // Only the parent Nitro instance checks `{ prerender: true }` via `canPrerender()`, and only
+    // the final server sends a page's headers. Stripping both from a cloned config keeps the
+    // temporary prerender server from compiling a rule for every page.
     nitroInstance.hooks.hook("prerender:config", (prerendererConfig) => {
       if (prerendererConfig.routeRules) {
-        prerendererConfig.routeRules = filterPrerenderOnlyFarmRouteRules(
+        prerendererConfig.routeRules = filterPrerenderServerRouteRules(
           prerendererConfig.routeRules,
           farmPrerenderRouteRulePaths,
         );

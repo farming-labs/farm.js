@@ -7,7 +7,7 @@ import zlib from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   createPrerenderGzipQueue,
-  filterPrerenderOnlyFarmRouteRules,
+  filterPrerenderServerRouteRules,
   isGzipOnlyCompressPublicAssets,
   isPrerenderOnlyFarmRouteRule,
   prunePrerenderOnlyFarmRouteRules,
@@ -55,27 +55,47 @@ describe("prerender route-rule pruning", () => {
     expect(isPrerenderOnlyFarmRouteRule(undefined)).toBe(false);
   });
 
-  it("filters prerender-only rules without mutating the source object", () => {
+  it("drops the page rules the prerender server does not use, without mutating the source", () => {
+    const staticHeaders = { "cache-control": "public, max-age=0, must-revalidate" };
     const original = {
       "/**": { prerender: false },
       "/docs/a": { prerender: true },
       "/docs/b": { prerender: true, headers: {} },
-      "/docs/c": { prerender: true, headers: { Link: '</docs/c.md>; rel="alternate"' } },
-      "/user-added": { prerender: true },
+      // The rule every prerendered page gets, and one with its Markdown mirror's Link header.
+      "/docs/c": { prerender: true, headers: staticHeaders },
+      "/docs/d": {
+        prerender: true,
+        headers: { ...staticHeaders, Link: '</docs/d.md>; rel="alternate"' },
+      },
+      "/user-added": { prerender: true, headers: staticHeaders },
       "/chunks/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },
     };
-    const allowed = new Set(["/docs/a", "/docs/b", "/docs/c"]);
+    const snapshot = structuredClone(original);
 
-    const filtered = filterPrerenderOnlyFarmRouteRules(original, allowed);
-
-    expect(filtered).toEqual({
+    expect(
+      filterPrerenderServerRouteRules(
+        original,
+        new Set(["/docs/a", "/docs/b", "/docs/c", "/docs/d"]),
+      ),
+    ).toEqual({
       "/**": { prerender: false },
-      "/docs/c": { prerender: true, headers: { Link: '</docs/c.md>; rel="alternate"' } },
-      "/user-added": { prerender: true },
+      "/user-added": { prerender: true, headers: staticHeaders },
       "/chunks/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } },
     });
-    expect(original["/docs/a"]).toEqual({ prerender: true });
-    expect(original["/docs/b"]).toEqual({ prerender: true, headers: {} });
+    expect(original).toEqual(snapshot);
+  });
+
+  it("keeps the page rules that change what the prerenderer saves", () => {
+    const rules = {
+      "/typed": { prerender: true, headers: { "Content-Type": "text/plain" } },
+      "/encoded": { prerender: true, headers: { "content-encoding": "gzip" } },
+      "/linked": { prerender: true, headers: { "x-nitro-prerender": "/next" } },
+      "/moved": { prerender: true, redirect: "/elsewhere" },
+      "/cached": { prerender: true, cache: { maxAge: 60 }, headers: { "x-test": "1" } },
+      "/disabled": { prerender: false, headers: { "x-test": "1" } },
+      "/malformed": { prerender: true, headers: ["x-test"] },
+    };
+    expect(filterPrerenderServerRouteRules(rules, new Set(Object.keys(rules)))).toEqual(rules);
   });
 
   it("prunes prerender-only rules in place and reports whether anything changed", () => {
