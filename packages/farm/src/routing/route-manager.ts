@@ -4,7 +4,11 @@ import {
   resolveFarmServerComponentsMode,
 } from "../server-components-mode";
 import { getFarmServerTreeLayoutPatterns } from "./layout-selector";
-import { getLoadedFarmDevModuleServer, loadFarmDevModule } from "../dev-module";
+import {
+  compileFarmDevModule,
+  getLoadedFarmDevModuleServer,
+  loadFarmDevModule,
+} from "../dev-module";
 import type {
   FarmConfig,
   ParsedRoute,
@@ -340,6 +344,9 @@ function realPathOutsideNodeModules(target: string): string | null {
     return null;
   }
 }
+
+/** How many pages past the one that runs Vite compiles at once. */
+const COMPILE_AHEAD = 8;
 
 /**
  * Manages route discovery and matching for the Farm.js application
@@ -782,32 +789,56 @@ export class RouteManager {
     options?: { kind?: "page" | "layout"; needStaticPaths?: boolean },
   ): Promise<{ module: RouteModule; source?: string }> {
     const kind = options?.kind ?? "page";
-    if (
-      this.staticRouteConfigExtraction &&
-      !this.programmaticPages.has(modulePath) &&
-      !this.programmaticLayouts.has(modulePath)
-    ) {
-      const source = await this.readRouteSourceForConfig(modulePath);
-      if (source !== undefined) {
-        let extracted = this.staticRouteConfigCache.get(modulePath);
-        if (!extracted) {
-          extracted = extractStaticRouteModuleConfig(modulePath, source);
-          this.staticRouteConfigCache.set(modulePath, extracted);
-        }
-        if (
-          extracted.status === "resolved" &&
-          !(options?.needStaticPaths && extracted.hasStaticPathsExport)
-        ) {
-          return { module: extracted.config as RouteModule, source };
-        }
-      }
-    }
+    const literal = await this.readLiteralRouteConfig(modulePath, options?.needStaticPaths);
+    if (literal) return literal;
 
     const loaded =
       kind === "layout"
         ? ((await this.loadLayoutModule(modulePath)) as unknown as RouteModule)
         : await this.loadRouteModule(modulePath);
     return { module: loaded };
+  }
+
+  /** The config a route file writes as literals, or `undefined` when its module has to run. */
+  private async readLiteralRouteConfig(
+    modulePath: string,
+    needStaticPaths?: boolean,
+  ): Promise<{ module: RouteModule; source?: string } | undefined> {
+    if (
+      !this.staticRouteConfigExtraction ||
+      this.programmaticPages.has(modulePath) ||
+      this.programmaticLayouts.has(modulePath)
+    ) {
+      return undefined;
+    }
+    const source = await this.readRouteSourceForConfig(modulePath);
+    if (source === undefined) return undefined;
+
+    let extracted = this.staticRouteConfigCache.get(modulePath);
+    if (!extracted) {
+      extracted = extractStaticRouteModuleConfig(modulePath, source);
+      this.staticRouteConfigCache.set(modulePath, extracted);
+    }
+    if (extracted.status !== "resolved" || (needStaticPaths && extracted.hasStaticPathsExport)) {
+      return undefined;
+    }
+    return { module: extracted.config as RouteModule, source };
+  }
+
+  /** Compiles a page that `loadRouteConfigModule` loads soon, unless its config is all literals. */
+  private async compileRouteConfigModule(
+    modulePath: string,
+    needStaticPaths: boolean,
+  ): Promise<void> {
+    if (
+      !this.viteServer ||
+      this.programmaticPages.has(modulePath) ||
+      isFarmMarkdownPageFile(modulePath) ||
+      (await this.readLiteralRouteConfig(modulePath, needStaticPaths))
+    ) {
+      return;
+    }
+    await compileFarmDevModule(this.viteServer, modulePath);
   }
 
   /** Resolve route rules, inherited layouts, and the page export in precedence order. */
@@ -2513,14 +2544,22 @@ export class RouteManager {
 
     const i18n = this.getI18nConfig();
     const docsAdapterRoutes = this.getDocsAdapterRoutes();
+    let loaded = 0;
+    let next = 1;
     const result = await collectSSGPages(
       routes,
-      async (filePath, route) =>
-        (
-          await this.loadRouteConfigModule(filePath, {
-            needStaticPaths: route.isDynamic,
-          })
-        ).module,
+      async (filePath, route) => {
+        loaded++;
+        const { module } = await this.loadRouteConfigModule(filePath, {
+          needStaticPaths: route.isDynamic,
+        });
+        // Pages run one at a time, in order, while Vite compiles the ones that follow.
+        while (next < routes.length && next < loaded + COMPILE_AHEAD) {
+          const ahead = routes[next++]!;
+          void this.compileRouteConfigModule(ahead.filePath, ahead.isDynamic).catch(() => {});
+        }
+        return module;
+      },
       {
         suggestStaticRendering: shouldSuggestStaticRenderingForI18n(i18n),
         ...(docsAdapterRoutes ? { docsAdapterRoutes } : {}),
