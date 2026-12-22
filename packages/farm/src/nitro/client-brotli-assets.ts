@@ -83,23 +83,36 @@ function toUrlPath(clientOutputDir: string, file: string): string {
   return `/${relative.split(path.sep).join("/")}`;
 }
 
+interface CompressionCache {
+  dir: string;
+  /** The entries `dir` held as the build started, so a miss costs no failed read. */
+  names: ReadonlySet<string>;
+}
+
+async function openCompressionCache(dir: string): Promise<CompressionCache> {
+  // A directory that cannot be made or read is an empty cache; its writes fail and are ignored.
+  await mkdir(dir, { recursive: true }).catch(() => {});
+  return { dir, names: new Set(await readdir(dir).catch(() => [])) };
+}
+
 async function readOrWriteCache(
-  cacheDir: string | undefined,
+  cache: CompressionCache | undefined,
   cacheName: string,
   compute: () => Promise<Buffer>,
 ): Promise<Buffer> {
-  if (!cacheDir) return compute();
-  const cacheFile = path.join(cacheDir, cacheName);
-  try {
-    return await readFile(cacheFile);
-  } catch {
-    // Cache miss; compute and persist below.
+  if (!cache) return compute();
+  const cacheFile = path.join(cache.dir, cacheName);
+  if (cache.names.has(cacheName)) {
+    try {
+      return await readFile(cacheFile);
+    } catch {
+      // Removed since the listing; compute and persist below.
+    }
   }
 
   const bytes = await compute();
   const tmp = `${cacheFile}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   try {
-    await mkdir(cacheDir, { recursive: true });
     await writeFile(tmp, bytes);
     await rename(tmp, cacheFile);
   } catch {
@@ -111,11 +124,11 @@ async function readOrWriteCache(
 function compressBrotliWithCache(
   source: Buffer,
   quality: number,
-  cacheDir?: string,
+  cache?: CompressionCache,
   sourceHash?: string,
 ): Promise<Buffer> {
   const hash = sourceHash ?? crypto.createHash("sha256").update(source).digest("hex");
-  return readOrWriteCache(cacheDir, `q${quality}-t-${hash}.br`, () =>
+  return readOrWriteCache(cache, `q${quality}-t-${hash}.br`, () =>
     compressBrotli(source, {
       params: {
         [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
@@ -129,14 +142,14 @@ function compressBrotliWithCache(
 function compressZstdWithCache(
   source: Buffer,
   level: number,
-  cacheDir?: string,
+  cache?: CompressionCache,
   sourceHash?: string,
 ): Promise<Buffer> {
   if (!compressZstd) {
     throw new Error("zstd compression is not supported in this Node runtime.");
   }
   const hash = sourceHash ?? crypto.createHash("sha256").update(source).digest("hex");
-  return readOrWriteCache(cacheDir, `z${level}-${hash}.zst`, () =>
+  return readOrWriteCache(cache, `z${level}-${hash}.zst`, () =>
     compressZstd(source, {
       params: {
         [zstdConstants.ZSTD_c_compressionLevel!]: level,
@@ -200,6 +213,8 @@ export async function startFarmClientBrotliAssets(
   // file begins immediately.
   eligible.sort((left, right) => left.size - right.size);
   const queue = [...eligible];
+  const cache =
+    options.cacheDir && queue.length > 0 ? await openCompressionCache(options.cacheDir) : undefined;
   const generatedBrotli: CompressedAssetEntry[] = [];
   const generatedZstd: CompressedAssetEntry[] = [];
   const worker = async (): Promise<void> => {
@@ -208,11 +223,11 @@ export async function startFarmClientBrotliAssets(
       if (item === undefined) return;
       const source = await readFile(item.file);
       if (source.length < MIN_COMPRESSED_BYTES) continue;
-      const sourceHash = options.cacheDir
+      const sourceHash = cache
         ? crypto.createHash("sha256").update(source).digest("hex")
         : undefined;
       if (item.needBr) {
-        const bytes = await compressBrotliWithCache(source, quality, options.cacheDir, sourceHash);
+        const bytes = await compressBrotliWithCache(source, quality, cache, sourceHash);
         generatedBrotli.push({
           file: item.file,
           relativePath: path.relative(clientOutputDir, `${item.file}.br`),
@@ -220,7 +235,7 @@ export async function startFarmClientBrotliAssets(
         });
       }
       if (item.needZst) {
-        const bytes = await compressZstdWithCache(source, zstdLevel, options.cacheDir, sourceHash);
+        const bytes = await compressZstdWithCache(source, zstdLevel, cache, sourceHash);
         generatedZstd.push({
           file: item.file,
           relativePath: path.relative(clientOutputDir, `${item.file}.zst`),
@@ -244,13 +259,15 @@ export async function startFarmClientBrotliAssets(
     async writeTo(targetDirs: readonly string[]): Promise<string[]> {
       const { generatedBrotli: brEntries, generatedZstd: zstEntries } = await compressionPromise;
       const allEntries = [...brEntries, ...zstEntries];
+      const folders = new Set(allEntries.map((entry) => path.dirname(entry.relativePath)));
+      await Promise.all(
+        targetDirs.flatMap((dir) =>
+          [...folders].map((folder) => mkdir(path.join(dir, folder), { recursive: true })),
+        ),
+      );
       await Promise.all(
         allEntries.flatMap((entry) =>
-          targetDirs.map(async (dir) => {
-            const destination = path.join(dir, entry.relativePath);
-            await mkdir(path.dirname(destination), { recursive: true });
-            await writeFile(destination, entry.bytes);
-          }),
+          targetDirs.map((dir) => writeFile(path.join(dir, entry.relativePath), entry.bytes)),
         ),
       );
       return [...existingBrotli, ...brEntries.map((entry) => entry.file)].sort();
