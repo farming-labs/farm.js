@@ -352,7 +352,12 @@ export async function createServer(
     if (resolveFarmServerComponentsMode(readFarmServerComponentsConfig(rscConfig))) {
       const { createFarmRscDevServer, farmAppUsesRscPipeline, resolveFarmRscCheckConfig } =
         await import("../rsc-pipeline");
-      await options.ensureServerComponentsPackages?.(rscConfig, root);
+      const { inspectFarmServerComponents } = await import("../server-components-status");
+      // The CLI's installer reads core through the CLI's own CommonJS copy. An app that misses no
+      // package has nothing to install, so it does not load core a second time to learn that.
+      if (inspectFarmServerComponents(rscConfig, root).missingPackages.length > 0) {
+        await options.ensureServerComponentsPackages?.(rscConfig, root);
+      }
       if (farmAppUsesRscPipeline(await resolveFarmRscCheckConfig(rscConfig, root, mode), root)) {
         const rscServer = await createFarmRscDevServer(rscConfig, {
           root,
