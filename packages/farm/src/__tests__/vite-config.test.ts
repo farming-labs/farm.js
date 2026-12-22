@@ -191,7 +191,7 @@ it("declares client and SSR development environments without adding production b
   const configure = plugin.config as Function;
   expect(configure({}, { command: "serve", mode: "development" }).environments).toEqual({
     client: {},
-    ssr: {},
+    ssr: { dev: { preTransformRequests: true } },
   });
   expect(configure({}, { command: "build", mode: "production" }).environments).toBeUndefined();
 });

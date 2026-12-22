@@ -9,9 +9,11 @@ import {
   transformFarmServerFns,
 } from "./server-fn-transform";
 import {
+  getFarmSsrDevEnvironmentOptions,
   invalidateFailedFarmDevModules,
   invalidateFarmDevDependents,
   loadFarmDevModule,
+  silenceFarmSsrPreTransformErrors,
 } from "./dev-module";
 import { createBundledEnv } from "./env";
 import { createRunnableDevEnvironment, parseSync } from "vite";
@@ -2321,7 +2323,9 @@ export function farmPlugin(
         define: getEnvDefines(options, configEnv),
         // Keep development module ownership explicit; the RSC plugin adds its
         // environment only when enabled. Production environment setup is unchanged.
-        ...(!isBuild ? { environments: { client: {}, ssr: {} } } : {}),
+        ...(!isBuild
+          ? { environments: { client: {}, ssr: getFarmSsrDevEnvironmentOptions(userConfig) } }
+          : {}),
         server: {
           ...(farmOwnsDevCors ? { cors: false } : {}),
           fs: {
@@ -2380,6 +2384,7 @@ export function farmPlugin(
     },
 
     async configureServer(viteServer) {
+      silenceFarmSsrPreTransformErrors(viteServer);
       // At the front of the stack, so a tunnelled request is checked before any plugin's
       // middleware, Farm's routes, and Vite's file serving.
       viteServer.middlewares.stack.unshift({
