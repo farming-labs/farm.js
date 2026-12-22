@@ -1,4 +1,4 @@
-import { loadFarmDevModule } from "../dev-module";
+import { compileFarmDevModule, loadFarmDevModule } from "../dev-module";
 import { mergePluginAPIRoutes, type PluginAPIDispatch } from "./plugin-route-runtime";
 import type { FarmPlugin } from "../plugin";
 import * as fs from "fs";
@@ -98,6 +98,9 @@ class VersionedAPIRouteMap extends Map<string, APIRoute> {
   }
 }
 
+/** How many route files past the one that runs Vite compiles at once. */
+const COMPILE_AHEAD = 8;
+
 export class APIRouteManager {
   private plugins: readonly FarmPlugin[];
   private routes: VersionedAPIRouteMap = new VersionedAPIRouteMap();
@@ -194,8 +197,13 @@ export class APIRouteManager {
         ? withFarmSourceSnapshotOf(this.sourceSnapshot, () => this.findRouteFiles(apiDir))
         : this.findRouteFiles(apiDir);
 
-      for (const filePath of routeFiles) {
+      let next = 1;
+      for (const [index, filePath] of routeFiles.entries()) {
         await this.loadRoute(filePath, appDir);
+        // Routes run one at a time, in order, while Vite compiles the ones that follow.
+        while (this.viteServer && next < routeFiles.length && next <= index + COMPILE_AHEAD) {
+          void compileFarmDevModule(this.viteServer, routeFiles[next++]!);
+        }
       }
 
       await this.loadRootRoutes(appDir);
