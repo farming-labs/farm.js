@@ -1243,11 +1243,15 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           env: getResolvedEnv(),
         });
         const srcDir = c.srcDir ?? "src";
-        const clientOptimizeDeps = resolveFarmClientOptimizeDeps(
-          path.resolve(root, srcDir),
-          root,
-          env.command === "serve" ? path.resolve(root, c.distDir ?? ".farm", "cache") : undefined,
-        );
+        // Only the dev server pre-bundles, and finding what to pre-bundle reads the app's packages.
+        const clientOptimizeDeps =
+          env.command === "serve"
+            ? resolveFarmClientOptimizeDeps(
+                path.resolve(root, srcDir),
+                root,
+                path.resolve(root, c.distDir ?? ".farm", "cache"),
+              )
+            : { include: [], exclude: [] };
         const outDir = c.outDir ?? "dist";
         const deploymentId = normalizeFarmDeploymentId(
           options.deploymentId ||
