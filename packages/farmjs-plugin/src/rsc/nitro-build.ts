@@ -416,16 +416,35 @@ async function traceRscBundleDependencies(
   serverDir: string,
   rscDir: string,
   ssrDir: string | null,
+  traceCache: DependencyTraceCache,
 ): Promise<void> {
   const { traceNodeModules } = await import("nf3");
   const traces: Array<[string[], string[]]> = [
     [listModuleFiles(rscDir), ["react-server", "node", "import", "default"]],
     [ssrDir ? listModuleFiles(ssrDir) : [], ["node", "import", "default"]],
   ];
+  let cache = traceCache;
   for (const [files, conditions] of traces) {
     if (files.length === 0) continue;
-    await traceNodeModules(files, { rootDir: root, outDir: serverDir, conditions });
+    cache = nextDependencyTraceCache(cache);
+    await traceNodeModules(files, { rootDir: root, outDir: serverDir, conditions, nft: { cache } });
   }
+}
+
+/** What `@vercel/nft` keeps in the `cache` object a trace is given. */
+type DependencyTraceCache = { analysisCache?: Map<string, { isESM: boolean }> };
+
+/**
+ * The cache for the next trace of the same files. Parsing the bundles is most of a trace, and what
+ * they import doesn't depend on the trace's conditions: each trace resolves that again. A CommonJS
+ * file is analyzed again, because the analyzer can resolve a `require.resolve()` in it, which does
+ * use the conditions of its trace.
+ */
+function nextDependencyTraceCache(cache: DependencyTraceCache): DependencyTraceCache {
+  return {
+    ...cache,
+    analysisCache: new Map([...(cache.analysisCache ?? [])].filter(([, { isESM }]) => isESM)),
+  };
 }
 
 /**
@@ -689,6 +708,8 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     // module graph cannot otherwise see their bare package imports. Trace both
     // entry points explicitly to keep node-server output self-contained.
     traceDeps: [rendererPath, ...(ssrPath ? [ssrPath] : [])],
+    // Kept for the traces that follow the build, which read the same bundles again.
+    traceOpts: { nft: { cache: {} } },
     // Externalize rsc/ssr so we don't bundle (they reference Vite-generated manifest). We copy dist into server output after build.
     rollupConfig: {
       external: (id: string) => {
@@ -743,7 +764,11 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   mkdirSync(serverDistDir, { recursive: true });
   copyDir(rscSrc, path.join(serverDistDir, "rsc"));
   if (ssrSrc) copyDir(ssrSrc, path.join(serverDistDir, "ssr"));
-  if (!workers) await traceRscBundleDependencies(root, serverDir, rscSrc, ssrSrc);
+  if (!workers) {
+    // Nitro copies its config, so the cache it filled is the one on its own options.
+    const traceCache = nitro.options.traceOpts?.nft?.cache ?? {};
+    await traceRscBundleDependencies(root, serverDir, rscSrc, ssrSrc, traceCache);
+  }
   // Stub manifest if missing (RSC plugin may write it after our hook runs)
   const rscDestDir = path.join(serverDistDir, "rsc");
   const manifestDest = path.join(rscDestDir, "__vite_rsc_assets_manifest.js");
