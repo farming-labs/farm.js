@@ -431,6 +431,16 @@ Farm.js is inspired by:
 - **[@lazarv/react-server](https://github.com/lazarv/react-server)** - For RSC implementation insights
 - **[Remix](https://remix.run/)** - For web-first development principles
 
+### Sponsored by Neon
+
+<a href="https://neon.com">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://neon.com/brand/neon-logo-dark-color.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://neon.com/brand/neon-logo-light-color.svg">
+    <img src="https://neon.com/brand/neon-logo-dark-color.svg" alt="Neon" width="160" />
+  </picture>
+</a>
+
 ---
 
 <div align="center">
