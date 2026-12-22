@@ -9,7 +9,7 @@ import { brotliCompress, constants, createBrotliCompress, createGzip, gzip } fro
 
 type ZstdCompressFn = (
   buf: zlib.InputType,
-  options: { params?: Record<number, number> },
+  options: { params?: Record<number, number>; pledgedSrcSize?: number },
   callback: (error: Error | null, result: Buffer) => void,
 ) => void;
 type CreateZstdCompressFn = (options?: {
@@ -178,6 +178,8 @@ function encodeText(text: string | Uint8Array, encoding: SupportedEncoding): Pro
   if (encoding === "zstd" && zstdBuffer) {
     return zstdBuffer(input, {
       params: { [zstdConstants.ZSTD_c_compressionLevel!]: ZSTD_LEVEL },
+      // Without the size, zstd prepares a window for a body of any length.
+      pledgedSrcSize: input.byteLength,
     });
   }
   return encoding === "br"
