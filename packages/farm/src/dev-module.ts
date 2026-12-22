@@ -1,4 +1,11 @@
-import type { EnvironmentModuleNode, Plugin, RunnableDevEnvironment, ViteDevServer } from "vite";
+import type {
+  EnvironmentModuleNode,
+  EnvironmentOptions,
+  Plugin,
+  RunnableDevEnvironment,
+  UserConfig,
+  ViteDevServer,
+} from "vite";
 
 const LAZY_FARM_DEV_SERVER = Symbol.for("farm.lazyDevModuleServer");
 
@@ -94,6 +101,32 @@ export async function resolveFarmDevModuleServer(
   return lazy ? await lazy.load() : server;
 }
 
+/**
+ * @internal The SSR environment's options in development. Vite compiles the imports of a module as
+ * it serves the module to the browser, and off by default for SSR, where the runner then asks for
+ * them one by one: a page waited for each of its components in turn. The app's own setting wins.
+ */
+export function getFarmSsrDevEnvironmentOptions(userConfig: UserConfig): EnvironmentOptions {
+  const preTransformRequests =
+    userConfig.environments?.ssr?.dev?.preTransformRequests ??
+    userConfig.server?.preTransformRequests ??
+    true;
+  return { dev: { preTransformRequests } };
+}
+
+/**
+ * @internal Leaves a module that fails to compile ahead of time to the render that imports it, which
+ * reports the error: Vite would log it a second time.
+ */
+export function silenceFarmSsrPreTransformErrors(server: ViteDevServer): void {
+  const ssr = server.environments?.ssr;
+  // Files an app lists to warm up have no render waiting for them, so Vite reports those.
+  if (!ssr?.warmupRequest || server.config.server?.warmup?.ssrFiles?.length) return;
+  ssr.warmupRequest = async (url) => {
+    await ssr.transformRequest(url).catch(() => {});
+  };
+}
+
 const failedModules = new WeakMap<object, Map<string, Promise<unknown>>>();
 const startedContainers = new WeakSet<object>();
 
@@ -182,6 +215,19 @@ export async function loadFarmDevModule<T = Record<string, any>>(
     );
     throw error;
   }
+}
+
+/**
+ * @internal Compiles a module that `loadFarmDevModule` loads next, without running it. A failure is
+ * left for that load to report.
+ */
+export async function compileFarmDevModule(server: FarmDevModuleServer, id: string): Promise<void> {
+  const environments = getLoadedFarmDevModuleServer(server)?.environments;
+  // The first load starts the plugins, which a module must not be compiled before.
+  const container = (environments?.client as { pluginContainer?: object } | undefined)
+    ?.pluginContainer;
+  if (!container || !startedContainers.has(container)) return;
+  await environments!.ssr?.transformRequest?.(id).catch(() => {});
 }
 
 /**

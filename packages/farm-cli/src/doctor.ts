@@ -8,6 +8,7 @@ import {
   generateFarmTypeArtifacts,
   getFarmSourceRoots,
   getFarmDocsRouteTypeEntries,
+  getFarmEnvValidationIssues,
   hasPolyroutePluginOption,
   inspectFarmServerComponents,
   loadConfig,
@@ -1689,8 +1690,16 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
+// Validator messages can quote the rejected value, so env failures report keys only.
 function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  const issues = getFarmEnvValidationIssues(error);
+  if (!issues?.length) return error instanceof Error ? error.message : String(error);
+  if (issues.length === 1) {
+    const [{ scope, key }] = issues as [(typeof issues)[number]];
+    return `Invalid ${scope} env "${key}". Check its value against the validator in farm.config.`;
+  }
+  const keys = issues.map(({ scope, key }) => `${scope} ${key}`).join(", ");
+  return `Invalid env: ${keys}. Check each value against its validator in farm.config.`;
 }
 
 function formatCount(value: number, noun: string): string {

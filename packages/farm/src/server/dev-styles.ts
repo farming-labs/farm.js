@@ -56,16 +56,22 @@ export function collectDevStylesheetUrls(
 ): string[] {
   const seen = new Set<string>();
   for (const mod of modules) {
-    const file = (mod.id ?? mod.file ?? "").split("?")[0]!;
+    const rawFile = mod.id ?? mod.file;
+    if (!rawFile) continue;
+    const queryIndex = rawFile.indexOf("?");
+    const file = queryIndex === -1 ? rawFile : rawFile.slice(0, queryIndex);
     if (!STYLE_EXTENSIONS.test(file)) continue;
     const cssModule = file.includes(".module.");
     if (cssModule && !options.cssModules) continue;
     const url = mod.url;
     if (!url || !url.startsWith("/")) continue;
-    const bare = url.split("?")[0]!;
+    const urlQueryIndex = url.indexOf("?");
+    const bare = urlQueryIndex === -1 ? url : url.slice(0, urlQueryIndex);
     if (bare === alreadyLinked) continue;
     seen.add(cssModule ? `${bare}?direct` : bare);
   }
+  if (seen.size === 0) return [];
+  if (seen.size === 1) return [seen.values().next().value!];
   return [...seen].sort();
 }
 

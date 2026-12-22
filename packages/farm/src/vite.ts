@@ -9,9 +9,11 @@ import {
   transformFarmServerFns,
 } from "./server-fn-transform";
 import {
+  getFarmSsrDevEnvironmentOptions,
   invalidateFailedFarmDevModules,
   invalidateFarmDevDependents,
   loadFarmDevModule,
+  silenceFarmSsrPreTransformErrors,
 } from "./dev-module";
 import { createBundledEnv } from "./env";
 import { createRunnableDevEnvironment, parseSync } from "vite";
@@ -223,6 +225,7 @@ import {
   isFarmConfigFile,
 } from "./layers";
 import { generateFarmDevClientManifestModule } from "./server/dev-client-manifest";
+import { watchPathsOutsideRoot } from "./server/watch-paths";
 import { farmEnvironmentFunctionsPlugin } from "./environment-vite";
 import { FARM_VERSION } from "./version";
 import { createDeferredDataResponse } from "./deferred";
@@ -2320,7 +2323,9 @@ export function farmPlugin(
         define: getEnvDefines(options, configEnv),
         // Keep development module ownership explicit; the RSC plugin adds its
         // environment only when enabled. Production environment setup is unchanged.
-        ...(!isBuild ? { environments: { client: {}, ssr: {} } } : {}),
+        ...(!isBuild
+          ? { environments: { client: {}, ssr: getFarmSsrDevEnvironmentOptions(userConfig) } }
+          : {}),
         server: {
           ...(farmOwnsDevCors ? { cors: false } : {}),
           fs: {
@@ -2379,6 +2384,7 @@ export function farmPlugin(
     },
 
     async configureServer(viteServer) {
+      silenceFarmSsrPreTransformErrors(viteServer);
       // At the front of the stack, so a tunnelled request is checked before any plugin's
       // middleware, Farm's routes, and Vite's file serving.
       viteServer.middlewares.stack.unshift({
@@ -2530,11 +2536,14 @@ export function farmPlugin(
         });
       }
       const sourceRoots = getFarmSourceRoots(farmConfig);
-      server.watcher.add(sourceRoots.map((source) => path.join(source.root, source.srcDir)));
-      // A layer's config sits at its root, beside the srcDir watched above. Watch the root, not
-      // the config path: chokidar skips a path that does not exist yet, and a layer that starts
-      // without a config can gain one. The app root's watch already covers a layer inside it.
-      server.watcher.add(farmConfig.layers.map((layer) => layer.root));
+      // Vite watches the app root, which holds the project's srcDir and any layer inside it. A
+      // layer elsewhere needs its own watch, and its config sits at its root, beside its srcDir.
+      // Watch the root, not the config path: chokidar skips a path that does not exist yet, and a
+      // layer that starts without a config can gain one.
+      watchPathsOutsideRoot(server, server.config.root, [
+        ...sourceRoots.map((source) => path.join(source.root, source.srcDir)),
+        ...farmConfig.layers.map((layer) => layer.root),
+      ]);
       if (farmConfig.i18n.enabled) {
         server.watcher.add(
           farmConfig.i18n.locales.map((locale) =>
@@ -6678,7 +6687,7 @@ if (import.meta.hot) {
       noteFarmClientReachableModuleChange(id, change.event, { appSource });
       invalidateFarmClientOnlyScan(id, change.event);
       invalidateFarmRouteRootInferences(id, change.event);
-      dropLatestPackageClientBoundaryCache();
+      dropLatestPackageClientBoundaryCache(id);
     },
     async handleHotUpdate(ctx: HmrContext) {
       // A file changed while a deferred setup still discovers routes: handle it against the result.

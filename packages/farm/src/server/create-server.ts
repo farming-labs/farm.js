@@ -57,6 +57,7 @@ import type { FarmInstrumentationLifecycle, FarmInstrumentationModule } from "..
 import { isReactRenderer, loadFarmRendererVitePlugins, resolveFarmRenderer } from "../renderer";
 import { createFarmReactRefreshPlugins } from "../react-refresh";
 import { createFarmDevLoopbackPlugin } from "./dev-loopback";
+import { watchPathsOutsideRoot } from "./watch-paths";
 import type { FarmDeferredDevSetup } from "../dev/deferred-setup";
 
 export const DEFAULT_FARM_DEV_SERVER_PORT = 3000;
@@ -351,7 +352,12 @@ export async function createServer(
     if (resolveFarmServerComponentsMode(readFarmServerComponentsConfig(rscConfig))) {
       const { createFarmRscDevServer, farmAppUsesRscPipeline, resolveFarmRscCheckConfig } =
         await import("../rsc-pipeline");
-      await options.ensureServerComponentsPackages?.(rscConfig, root);
+      const { inspectFarmServerComponents } = await import("../server-components-status");
+      // The CLI's installer reads core through the CLI's own CommonJS copy. An app that misses no
+      // package has nothing to install, so it does not load core a second time to learn that.
+      if (inspectFarmServerComponents(rscConfig, root).missingPackages.length > 0) {
+        await options.ensureServerComponentsPackages?.(rscConfig, root);
+      }
       if (farmAppUsesRscPipeline(await resolveFarmRscCheckConfig(rscConfig, root, mode), root)) {
         const rscServer = await createFarmRscDevServer(rscConfig, {
           root,
@@ -938,7 +944,7 @@ export async function startDevServer(
     const now = await snapshot();
     // The running server watched the files known when it was created. The modules its
     // instrumentation file imports are known only now, and Vite watches none outside the root.
-    if (current) watchFilesOutsideRoot(current, root, restartFiles);
+    if (current) watchPathsOutsideRoot(current, root, restartFiles);
     for (const file of before.keys()) if (!now.has(file)) before.delete(file);
     for (const [file, text] of now) if (!before.has(file)) before.set(file, text);
     loaded = before;
@@ -1287,7 +1293,7 @@ function reportFarmRestartFileEdits(
   files: () => ReadonlySet<string>,
   onConfigChange: (file: string) => void,
 ): void {
-  watchFilesOutsideRoot(server, root, files());
+  watchPathsOutsideRoot(server, root, files());
   for (const event of ["add", "change", "unlink"] as const) {
     server.watcher.on(event, (file: string) => {
       const resolved = path.resolve(file);
@@ -1345,15 +1351,6 @@ function writeFarmRscTypeArtifacts(
     // The first write reports the failure.
     () => {},
   );
-}
-
-/** Vite watches the app root; a restart file outside it needs a watch of its own. */
-function watchFilesOutsideRoot(server: ViteDevServer, root: string, files: Iterable<string>): void {
-  const outside = [...files].filter((file) => {
-    const relative = path.relative(root, file);
-    return relative.startsWith("..") || path.isAbsolute(relative);
-  });
-  if (outside.length > 0) server.watcher.add(outside);
 }
 
 /** Reports .env and other restart file edits from every server Vite creates, a restarted one too. */

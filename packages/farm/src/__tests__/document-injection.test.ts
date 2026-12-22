@@ -22,7 +22,7 @@ const universalBuildSource = fs.readFileSync(
 // composer, then the buffered response's footer injection.
 function extractEmittedFullDocumentInjection(): string {
   const composeStart = universalBuildSource.indexOf(
-    "const composeFarmFullDocument = function(markup) {",
+    "const composeFarmFullDocument = function(markup, listed) {",
   );
   const composeEnd = universalBuildSource.indexOf("\n        };\n", composeStart);
   const injectStart = universalBuildSource.indexOf(

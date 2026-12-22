@@ -10,7 +10,7 @@ import { localizeActiveFarmHref } from "../i18n/client-state";
 import type { FarmI18nLocale } from "../i18n/types";
 import { getFarmTrailingSlashPreference } from "../trailing-slash";
 import { applyFarmBasePath, getFarmBasePath } from "../base-path";
-import { FARM_LINK_PREFETCH_DELAY } from "./link-prefetch";
+import { FARM_LINK_PREFETCH_DELAY } from "./link-prefetch-href";
 import { hasAbsoluteNavigationHref as isExternalUrl } from "./link-navigation";
 import { getFarmSearchPreserveRoutes } from "./search-preserve-routes";
 import { _peekCurrentRequestUrl } from "../server/request-bridge";

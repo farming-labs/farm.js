@@ -6,7 +6,9 @@ section: "Data and APIs"
 
 # Server Queries
 
-`createServerQuery` defines a typed server read with one structured cache key. The same declaration works during server rendering, through a generated browser server reference, with browser prefetch, and in `useServerQuery`.
+`createServerQuery` defines a typed server read with one structured cache key. The same
+declaration works during server rendering, through a generated browser server reference, with
+browser prefetch, and in `useServerQuery`.
 
 The browser lifecycle is intentionally familiar to React Query and TanStack Query users: request
 deduplication, prefetching, `staleTime`, stale-while-revalidate, focus and reconnect refresh, shared
@@ -15,12 +17,18 @@ generated server references; it does not install or wrap TanStack Query.
 
 > **Browser usage requires the server-function transform**
 >
-> The generated browser server references come from the `@farm.js/plugin/rsc` transform, enabled by
-> adding the plugin and setting `experimental.serverActions: true` in `farm.config.ts`. Without it,
-> `useServerQuery`, `prefetchServerQuery`, and `fetchServerQuery` can only run during server
-> rendering: importing a query module from `"use client"` code would bundle the server handler into
-> the browser, and Farm.js fails the build with a boundary error instead. In apps without the
-> transform, call queries from server components, or expose an API route and use
+> The generated browser server references need `experimental.serverActions: true` in
+> `farm.config.ts`. What else they need depends on the app:
+>
+> - **React in islands mode, Preact, Solid, Vue, Svelte, and custom renderers** run server
+>   functions on the same actions islands mode uses, so the flag is enough.
+> - **React outside islands mode** also needs the `@farm.js/plugin/rsc` plugin.
+>
+> Without them, a query module stays on the server. Importing it from `"use client"` code would
+> bundle the server handler into the browser, so Farm.js fails the build with a
+> `CLIENT_SERVER_FUNCTION` boundary error instead.
+>
+> In those apps, call queries from server code, or expose an API route and use
 > [`apiClient` from `createApiClients()`](/docs/api-client) from client components.
 
 ## Declare a query
@@ -51,9 +59,16 @@ export const productQuery = createServerQuery({
 });
 ```
 
-Farm.js adds the server-module boundary during compilation. Keep exported `createServerQuery` declarations out of files with `"use client"`, just like `createServerFn` declarations.
+Farm.js adds the server-module boundary during compilation. Keep exported `createServerQuery`
+declarations out of files with `"use client"`, just like `createServerFn` declarations.
 
-The `input`, `output`, and middleware contracts are the same as `createServerFn`. Input is validated before the key and handler run. Output is validated before it enters either the server or browser cache. A value that route data or another producer cached under the same key also passes the query's `output` schema before the query returns it, so a narrow schema keeps out fields another producer stored.
+The `input`, `output`, and middleware contracts are the same as `createServerFn`:
+
+- **Input** is validated before the key and handler run.
+- **Output** is validated before it enters either the server or browser cache.
+- **Values other producers cached** under the same key, such as route data, also pass the query's
+  `output` schema before the query returns them, so a narrow schema keeps out fields another
+  producer stored.
 
 ## Call on the server
 
@@ -66,7 +81,8 @@ export default async function ProductPage({ params }: { params: { id: string } }
 }
 ```
 
-Matching calls in one render request share the same in-flight promise. The handler runs once and every caller receives the validated result.
+Matching calls in one render request share the same in-flight promise. The handler runs once and
+every caller receives the validated result.
 
 ## Prefetch in the browser
 
@@ -85,7 +101,8 @@ export function ProductLink({ id }: { id: string }) {
 }
 ```
 
-Concurrent prefetches and mounted consumers use one browser request. A successful prefetch is immediately available to `useServerQuery`.
+Concurrent prefetches and mounted consumers use one browser request. A successful prefetch is
+immediately available to `useServerQuery`.
 
 ## Read with browser SWR
 
@@ -112,38 +129,61 @@ export function ProductPrice({ id }: { id: string }) {
 }
 ```
 
-The hook returns `data`, `error`, `status`, `pending`, `fetching`, `stale`, and `refetch`. Stale data remains visible while Farm.js refreshes it in the background. Stale queries also refresh on window focus and reconnect unless those options are disabled.
+The hook returns `data`, `error`, `status`, `pending`, `fetching`, `stale`, and `refetch`. Stale
+data remains visible while Farm.js refreshes it in the background. Stale queries also refresh on
+window focus and reconnect unless those options are disabled.
 
-The browser cache lives only in the browser. During server rendering, `useServerQuery` (and the
-Solid, Vue, and Svelte bindings) returns an idle snapshot and starts no read; the browser loads the
-query after hydration. `fetchServerQuery` and `prefetchServerQuery` called on the server run the
-query directly for that request, so the query's own `key` and `staleTime` decide what is shared
-between requests. One visitor's result never reaches another visitor through the browser cache.
+### The browser cache during server rendering
+
+The browser cache lives only in the browser. During server rendering:
+
+- **`useServerQuery`** (and the Solid, Vue, and Svelte bindings) returns an idle snapshot and starts
+  no read; the browser loads the query after hydration.
+- **`fetchServerQuery` and `prefetchServerQuery`** called on the server run the query directly for
+  that request, so the query's own `key` and `staleTime` decide what is shared between requests.
+
+One visitor's result never reaches another visitor through the browser cache.
+
+### Pause automatic reads
 
 Set `enabled: false` to pause automatic reads, invalidation refetches, and focus/reconnect refresh.
-An already-running read is not cancelled. Switching back to `enabled: true` checks the cache again:
-missing or stale data refreshes, fresh data is reused, and pending work is deduplicated. This does
-not add polling or continuously refetch when `staleTime` is zero. Explicit `refetch()` remains
-available while automatic reads are disabled.
+An already-running read is not cancelled. Explicit `refetch()` remains available while automatic
+reads are disabled.
 
-`refetch()` always starts fresh work. If an older request finishes afterward, its result is returned
-to its original caller but cannot replace the newer cached value.
+Switching back to `enabled: true` checks the cache again: missing or stale data refreshes, fresh
+data is reused, and pending work is deduplicated. This does not add polling or continuously refetch
+when `staleTime` is zero.
 
-Invalidating a query while its read is pending keeps that response stale, even if the response
-timestamp is newer than the invalidation or its canonical key is learned only on arrival.
-The original caller still receives its result. Enabled mounted consumers refresh after the old
-work settles; an imperative read with `swr: false` waits for fresh data on the next call.
-Unrelated invalidations and invalidations before a read starts do not invalidate that read.
-Broadcast invalidations for keys a client cache does not own are retained only by active
-request-lifetime trackers, not indefinitely by every cache. Cached, subscribed, and pending keys
-still receive invalidations, including keys reached through provisional aliases.
+### Imperative reads
 
-Use `fetchServerQuery(productQuery, input)` for an imperative browser read that should participate in deduplication and SWR. Calling the generated `productQuery(input)` reference directly still returns plain typed data, but the fetch helper supplies the browser cache lifecycle.
+Use `fetchServerQuery(productQuery, input)` for an imperative browser read that should participate
+in deduplication and SWR. Calling the generated `productQuery(input)` reference directly still
+returns plain typed data, but the fetch helper supplies the browser cache lifecycle.
 
 With SWR enabled (the default), every imperative reader receives the existing stale value
 immediately while one shared refresh runs, including readers arriving after that refresh starts.
 An initial read without cached data still waits. Set `swr: false` to wait for the in-flight
 result, or `force: true` to start and await a new request instead of joining it.
+
+### Refetch and pending reads
+
+`refetch()` always starts fresh work. If an older request finishes afterward, its result is
+returned to its original caller but cannot replace the newer cached value.
+
+Invalidating a query while its read is pending keeps that response stale, even if the response
+timestamp is newer than the invalidation or its canonical key is learned only on arrival:
+
+- **The original caller** still receives its result.
+- **Enabled mounted consumers** refresh after the old work settles.
+- **An imperative read with `swr: false`** waits for fresh data on the next call.
+
+How far an invalidation reaches:
+
+- Unrelated invalidations and invalidations before a read starts do not invalidate that read.
+- Broadcast invalidations for keys a client cache does not own are retained only by active
+  request-lifetime trackers, not indefinitely by every cache.
+- Cached, subscribed, and pending keys still receive invalidations, including keys reached through
+  provisional aliases.
 
 ## Invalidate after a mutation
 
@@ -170,7 +210,10 @@ export const updateProduct = createServerFn({
 });
 ```
 
-During a browser server-action call, Farm.js carries structured invalidations back with the action response. Mounted stale queries refetch automatically, and concurrent consumers still produce one request.
+During a browser server-action call, Farm.js carries structured invalidations back with the action
+response. Mounted stale queries refetch automatically, and concurrent consumers still produce one
+request.
+
 If invalidation arrives while a query is still resolving its canonical server key, the invalidation
 follows that key and the older response cannot make the entry fresh again.
 
@@ -181,7 +224,8 @@ consumers continue to share that read.
 
 ## Share keys with routes and APIs
 
-Server queries use the existing route-data cache namespace and tag. They do not create a separate server cache.
+Server queries use the existing route-data cache namespace and tag. They do not create a separate
+server cache.
 
 For a key used in several features, keep its factory in a module that is safe to import from both
 the browser and server. Plain string and array keys remain the default and require no helper:
@@ -231,17 +275,9 @@ const result = await api.products.get(
 );
 ```
 
-The route, API caller, and server query now read and invalidate the same canonical key. Default API keys remain isolated by request origin; only an explicit structured key opts into cross-feature sharing.
-
-When overlapping server-query requests use different function references but resolve to the same
-canonical key, a late older response cannot replace a newer request's cached result. Each caller
-still receives its own result. Once both references' keys are known, newer pending and error states
-are protected too. A key cannot be associated with a previously unknown reference until a Farm.js
-transport returns its cache metadata; plain-data transports remain scoped to the function and input.
-
-Expired shared-cache entries keep their aliases and invalidation marks while a related subscription
-or request is active. Releasing an owner rechecks that key without scanning unrelated pending
-entries. Retargeting an alias also releases the previous target's metadata once it has no owner.
+The route, API caller, and server query now read and invalidate the same canonical key. Default
+API keys remain isolated by request origin; only an explicit structured key opts into
+cross-feature sharing.
 
 ### Share optimistic updates
 
@@ -288,6 +324,21 @@ Server-function mutations reach the same shared cache through `useMutation`: pas
 key-targeted `request.optimistic` updates and `request.invalidate` targets, as described in
 [Track mutations in React](/docs/api-client#track-mutations-in-react).
 
+### Overlapping requests and expired entries
+
+When overlapping server-query requests use different function references but resolve to the same
+canonical key:
+
+- A late older response cannot replace a newer request's cached result. Each caller still receives
+  its own result.
+- Once both references' keys are known, newer pending and error states are protected too.
+- A key cannot be associated with a previously unknown reference until a Farm.js transport returns
+  its cache metadata; plain-data transports remain scoped to the function and input.
+
+Expired shared-cache entries keep their aliases and invalidation marks while a related subscription
+or request is active. Releasing an owner rechecks that key without scanning unrelated pending
+entries. Retargeting an alias also releases the previous target's metadata once it has no owner.
+
 ## Cache lifetime
 
 | `staleTime`                         | Server behavior                                                     | Browser behavior                                                   |
@@ -296,7 +347,8 @@ key-targeted `request.optimistic` updates and `request.invalidate` targets, as d
 | duration such as `"30s"` or `30000` | Store in the shared route-data cache until stale                    | Return fresh data until the duration expires, then use SWR         |
 | `false`                             | Store until explicit invalidation                                   | Keep fresh until explicit invalidation                             |
 
-Numbers are milliseconds. Duration strings support `ms`, `s`, `m`, and `h`. Failed handlers and invalid output are never cached.
+Numbers are milliseconds. Duration strings support `ms`, `s`, `m`, and `h`. Failed handlers and
+invalid output are never cached.
 
 When the app configures a [client cache adapter](/docs/api-client#persist-the-client-cache),
 declare `persist: true` on a query to allow its results to be stored on the device and rendered
@@ -318,22 +370,32 @@ export const accountQuery = createServerQuery({
 });
 ```
 
-Authentication middleware still runs for every query invocation, including cache hits. The request signal aborts when the underlying server-action request is cancelled.
+Authentication middleware still runs for every query invocation, including cache hits. The request
+signal aborts when the underlying server-action request is cancelled.
 
 ## Security practices
 
-- Treat a server-query reference as transport, not authorization. Verify authentication, role, tenant, and resource ownership on the server.
-- Include every identity that changes the result in a persistent key. For private data, use keys such as `["account", context.user.id, accountId]`, not only `["account", accountId]`.
-- Prefer request-only caching by omitting `staleTime` when a safe shared persistent key is not available.
-- Keep output schemas narrow so private database fields cannot enter the browser cache accidentally.
-- Never place secrets, tokens, or raw session objects in keys; keys can appear in diagnostics and invalidation metadata.
+- Treat a server-query reference as transport, not authorization. Verify authentication, role,
+  tenant, and resource ownership on the server.
+- Include every identity that changes the result in a persistent key. For private data, use keys
+  such as `["account", context.user.id, accountId]`, not only `["account", accountId]`.
+- Prefer request-only caching by omitting `staleTime` when a safe shared persistent key is not
+  available.
+- Keep output schemas narrow so private database fields cannot enter the browser cache
+  accidentally.
+- Never place secrets, tokens, or raw session objects in keys; keys can appear in diagnostics and
+  invalidation metadata.
 - Use API routes instead of server queries for intentionally cross-origin or public HTTP contracts.
 
 ## Production practices
 
 - Keep keys small, deterministic, and serializable.
-- Use one key for one data shape. Route data, API responses, and queries should share a key only when their cached value contracts match.
-- Prefetch on strong intent such as pointer focus, viewport proximity, or an immediately likely next step.
-- Render stale data with a quiet `fetching` state instead of replacing useful content with a full loading screen.
+- Use one key for one data shape. Route data, API responses, and queries should share a key only
+  when their cached value contracts match.
+- Prefetch on strong intent such as pointer focus, viewport proximity, or an immediately likely
+  next step.
+- Render stale data with a quiet `fetching` state instead of replacing useful content with a full
+  loading screen.
 - Invalidate immediately after the database transaction succeeds.
-- Return typed expected states such as `notFound` or `forbidden`; reserve thrown errors for unexpected failures.
+- Return typed expected states such as `notFound` or `forbidden`; reserve thrown errors for
+  unexpected failures.

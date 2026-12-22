@@ -88,20 +88,25 @@ const count = ref(0);
 </template>
 ```
 
-Farm.js reads `hydrate` from the file before Vue compiles it, so write the literal `true` or `false`. Any declaration works,
-including a type annotation or an export list. A value Farm.js can't read without running the code,
-such as an expression, an import, or a re-export, fails the build with an error that names the file.
+Farm.js reads `hydrate` from the file before Vue compiles it, so write the literal `true` or
+`false`. Any declaration works, including a type annotation or an export list. A value Farm.js can't
+read without running the code, such as an expression, an import, or a re-export, fails the build
+with an error that names the file.
 
 Farm.js server-renders the SFC with `createSSRApp` and Vue's native Node or WHATWG Web stream, then
-uses `createSSRApp` again to claim the existing browser markup. Output starts once the render waits
-on unfinished work, such as an `await` in `<script setup>`. A `redirect()`, `notFound()`, or error
-thrown before that sets the response status, in development and production. One thrown after it
-arrives once the response has started, so the status stays 200.
+uses `createSSRApp` again to claim the existing browser markup.
+
+Output starts once the render waits on unfinished work, such as an `await` in `<script setup>`.
+A `redirect()`, `notFound()`, or error thrown:
+
+- **before that** sets the response status, in development and production.
+- **after it** arrives once the response has started, so the status stays 200.
 
 ## Call Farm.js server code
 
 API routes, endpoint schemas, server functions, middleware, cache, storage, and observability are
-renderer-neutral. Call them from the SFC with `apiClient`, created once in `src/lib/api.ts` as shown in [API Client](/docs/api-client#create-both-callers-once):
+renderer-neutral. Call them from the SFC with `apiClient`, created once in `src/lib/api.ts` as
+shown in [API Client](/docs/api-client#create-both-callers-once):
 
 ```vue
 <script setup lang="ts">
@@ -122,8 +127,8 @@ async function callServer() {
 ```
 
 The endpoint can call a validated `createServerFn`; its handler, database access, and secrets remain
-in the server bundle. With `experimental.serverActions`, browser code can also import the server function and call it
-directly; see [callable actions](/docs/renderers#native-client-bindings).
+in the server bundle. With `experimental.serverActions`, browser code can also import the server
+function and call it directly; see [callable actions](/docs/renderers#native-client-bindings).
 
 ## Install Vue plugins
 
@@ -152,11 +157,15 @@ export default defineVueApp((app, { ssr }) => {
 });
 ```
 
-Farm.js calls the function for every Vue app it creates: once per server render, so plugin state such
-as a Pinia store is never shared between requests, and once for each hydrated root in the browser.
-`ssr` is `true` on the server. State created during the server render is not transferred to the
-browser; stores start from their initial state when the page hydrates. In development, edits to the
-module apply on the next request.
+Farm.js calls the function for every Vue app it creates:
+
+- **On the server,** once per server render, so plugin state such as a Pinia store is never shared
+  between requests. `ssr` is `true` on the server.
+- **In the browser,** once for each hydrated root. `ssr` is `false` there.
+
+State created during the server render is not transferred to the browser; stores start from their
+initial state when the page hydrates. In development, edits to the module apply on the next
+request.
 
 ## Current boundaries
 
@@ -176,16 +185,23 @@ theme.toggleTheme();
 module, which needs `experimental.serverActions`; see
 [callable actions](/docs/renderers#native-client-bindings).
 
-The composables return Vue refs and computed values. `useStore(store)` binds your own state, a
-store from `createStore` in `@farm.js/core/renderer-client`, to a read-only ref; see
-[Shared client state](/docs/renderers#shared-client-state). `Link` from `@farm.js/vue/bindings`
-navigates and prefetches like the React one; see [Link in Solid, Vue, and Svelte](/docs/routing#link-in-solid-vue-and-svelte).
-`useAction(fn).Form` renders a form that submits through the action; see
-[action forms](/docs/renderers#action-forms). Fetchers and integration providers remain
-React-oriented today. `withDocs()` from `@farming-labs/farmjs` builds docs pages with Vue;
-see [Docs adapters on any renderer](/docs/docs-engine#docs-adapters-on-any-renderer). Markdown and MDX pages and [programmatic UI routes](/docs/routing#programmatic-routes) render with Vue, and an
-`opengraph-image.vue` component draws a
-[generated metadata image](/docs/routing#generated-metadata-images).
+The composables return Vue refs and computed values. These also work with Vue:
+
+- **Your own state.** `useStore(store)` binds your own state, a store from `createStore` in
+  `@farm.js/core/renderer-client`, to a read-only ref; see
+  [Shared client state](/docs/renderers#shared-client-state).
+- **Links.** `Link` from `@farm.js/vue/bindings` navigates and prefetches like the React one; see
+  [Link in Solid, Vue, and Svelte](/docs/routing#link-in-solid-vue-and-svelte).
+- **Action forms.** `useAction(fn).Form` renders a form that submits through the action; see
+  [action forms](/docs/renderers#action-forms).
+- **Docs pages.** `withDocs()` from `@farming-labs/farmjs` builds docs pages with Vue; see
+  [Docs adapters on any renderer](/docs/docs-engine#docs-adapters-on-any-renderer).
+- **Content and programmatic routes.** Markdown and MDX pages and
+  [programmatic UI routes](/docs/routing#programmatic-routes) render with Vue.
+- **Metadata images.** An `opengraph-image.vue` component draws a
+  [generated metadata image](/docs/routing#generated-metadata-images).
+
+Fetchers and integration providers remain React-oriented today.
 
 The Better Auth starter includes native Vue SFC routes, composables, and forms:
 

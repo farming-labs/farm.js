@@ -70,16 +70,18 @@ export async function buildFarm(options: BuildFarmOptions = {}) {
       // is only called by --desktop.
       if (typeof userConfig.desktop !== "function") validateFarmDesktopConfig(userConfig.desktop);
 
-      // serverComponents: load package installer only when an RSC option is present.
+      const buildRuntime = buildRuntimeResult.value;
+      // serverComponents: load the package installer, and the CommonJS copy of core it reads, only
+      // when an RSC option is present and a package it needs is missing.
       if (
         process.env.FARM_SKIP_RSC_INSTALL !== "1" &&
         (userConfig.serverComponents !== undefined ||
-          userConfig.experimental?.serverComponents !== undefined)
+          userConfig.experimental?.serverComponents !== undefined) &&
+        buildRuntime.inspectFarmServerComponents(userConfig, root).missingPackages.length > 0
       ) {
         const { ensureFarmRscPackages } = await import("./rsc-packages");
         await ensureFarmRscPackages(userConfig, root);
       }
-      const buildRuntime = buildRuntimeResult.value;
       if (
         buildRuntime.farmAppUsesRscPipeline(
           await buildRuntime.resolveFarmRscCheckConfig(userConfig, root, mode),

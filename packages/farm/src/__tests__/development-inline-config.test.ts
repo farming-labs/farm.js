@@ -292,6 +292,29 @@ describe("development inline config", () => {
     }
   }, 60_000);
 
+  it("asks for the React Server Components packages only when one is missing", async () => {
+    // The CLI answers by loading a second copy of core, so an app that needs nothing is not asked.
+    const { root, config } = await createProject();
+    const install = vi.fn(async () => {
+      throw new Error("installer reached");
+    });
+    const start = async (serverComponents: FarmUserConfig["serverComponents"]) =>
+      startDevServer({ ...config, serverComponents }, await getAvailablePort(), {
+        ensureServerComponentsPackages: install,
+      });
+
+    const server = await start({ mode: "islands" });
+    servers.add(server);
+    expect((await request(server, "/api/ping")).status).toBe(200);
+    expect(install).not.toHaveBeenCalled();
+
+    await expect(start({ mode: "rsc" })).rejects.toThrow("installer reached");
+    expect(install).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ serverComponents: { mode: "rsc" } }),
+      root,
+    );
+  }, 60_000);
+
   it("preserves resolved fields in a partial runtime config", async ({ onTestFinished }) => {
     const { config, root } = await createProject();
     await fs.mkdir(path.join(root, "base"));

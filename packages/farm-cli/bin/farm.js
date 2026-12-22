@@ -707,7 +707,29 @@ program
   .option("--login", "Sign in again instead of reusing the saved Farm Preview account")
   .option("--dry-run", "Validate target detection and print the preview plan without opening it")
   .option("--no-probe", "Skip local reachability check when --port is provided")
+  .option("--mcp", "Serve Instant Preview to a coding agent as an MCP server over stdio")
   .action(async (options) => {
+    if (options.mcp) {
+      try {
+        const { runPreviewMcpServer } = require("../dist/index.js");
+        await runPreviewMcpServer(
+          {
+            root: options.root,
+            configPath: options.config,
+            host: options.host,
+            gatewayUrl: options.gateway,
+            provider: options.provider,
+            project: options.project,
+            trustGateway: options.trustGateway,
+          },
+          version,
+        );
+        process.exit(0);
+      } catch (error) {
+        console.error("Failed to serve Instant Preview over MCP:", error);
+        process.exit(1);
+      }
+    }
     try {
       const { previewFarm } = require("../dist/index.js");
       await previewFarm({

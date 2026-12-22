@@ -413,6 +413,25 @@ export const mcpfsSections = [
   ["try-it", "Try it"],
 ] as const satisfies BlogSections;
 
+export const infraMcpPost: BlogPost = {
+  href: "/blog/infra-from-your-agent",
+  title: "Infra, from your agent. Deploy, debug, and preview from any MCP client.",
+  description:
+    "Farm.js Infra has an MCP server. Connect Claude Code, Cursor, or any MCP client, approve once, and your agent can deploy, roll back, read logs, change settings, and manage previews.",
+  ...AUTHOR,
+  date: "Dec 2026",
+  dateTime: "2026-12-20",
+  category: "Release",
+};
+
+export const infraMcpSections = [
+  ["the-short-version", "The short version"],
+  ["connect", "Connect"],
+  ["what-it-can-read", "What it can read", "What your agent can read"],
+  ["what-it-can-do", "What it can do", "What your agent can do"],
+  ["try-it", "Try it"],
+] as const satisfies BlogSections;
+
 export const byocPost: BlogPost = {
   href: "/blog/bring-your-own-cloud",
   title: "Bring your own cloud. Push to deploy to your own server.",
@@ -435,6 +454,7 @@ export const byocSections = [
 // The index features the first entry, so the 0.2 release stays pinned above newer posts.
 export const posts: readonly { post: BlogPost; sections: BlogSections }[] = [
   { post: releasePreviewPost, sections: releasePreviewSections },
+  { post: infraMcpPost, sections: infraMcpSections },
   { post: byocPost, sections: byocSections },
   { post: mcpfsPost, sections: mcpfsSections },
   { post: openshipPost, sections: openshipSections },

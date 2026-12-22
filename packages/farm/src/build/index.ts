@@ -521,7 +521,7 @@ async function createProjectModuleServer(
           ...viteConfig.environments,
           ssr: {
             ...viteConfig.environments?.ssr,
-            ...(await createFarmProjectModuleSsrEnvironment()),
+            ...(await createFarmProjectModuleSsrEnvironment(viteConfig)),
           },
         },
   });

@@ -1,3 +1,4 @@
+import { attachFarmEnvValidationIssues } from "./env-issues";
 import type { FarmPluginOptionsSchema } from "./plugin-options";
 import { formatIssuePath, isPromiseLike } from "./standard-schema-issues";
 import { readFarmEnvironmentValue } from "./utils/runtime-env";
@@ -110,11 +111,14 @@ export function resolveEnv<TConfig extends FarmEnvConfig<any, any> | undefined>(
 
   if (failures.length === 1) {
     const [{ scope, key, message }] = failures as [EnvFailure];
-    throw new Error(`Invalid ${scope} env "${key}": ${message}`);
+    throw attachFarmEnvValidationIssues(
+      new Error(`Invalid ${scope} env "${key}": ${message}`),
+      failures,
+    );
   }
   if (failures.length > 1) {
     const lines = failures.map(({ scope, key, message }) => `  - ${scope} ${key}: ${message}`);
-    throw new Error(`Invalid env:\n${lines.join("\n")}`);
+    throw attachFarmEnvValidationIssues(new Error(`Invalid env:\n${lines.join("\n")}`), failures);
   }
 
   return resolved;
