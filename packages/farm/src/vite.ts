@@ -223,6 +223,7 @@ import {
   isFarmConfigFile,
 } from "./layers";
 import { generateFarmDevClientManifestModule } from "./server/dev-client-manifest";
+import { watchPathsOutsideRoot } from "./server/watch-paths";
 import { farmEnvironmentFunctionsPlugin } from "./environment-vite";
 import { FARM_VERSION } from "./version";
 import { createDeferredDataResponse } from "./deferred";
@@ -2530,11 +2531,14 @@ export function farmPlugin(
         });
       }
       const sourceRoots = getFarmSourceRoots(farmConfig);
-      server.watcher.add(sourceRoots.map((source) => path.join(source.root, source.srcDir)));
-      // A layer's config sits at its root, beside the srcDir watched above. Watch the root, not
-      // the config path: chokidar skips a path that does not exist yet, and a layer that starts
-      // without a config can gain one. The app root's watch already covers a layer inside it.
-      server.watcher.add(farmConfig.layers.map((layer) => layer.root));
+      // Vite watches the app root, which holds the project's srcDir and any layer inside it. A
+      // layer elsewhere needs its own watch, and its config sits at its root, beside its srcDir.
+      // Watch the root, not the config path: chokidar skips a path that does not exist yet, and a
+      // layer that starts without a config can gain one.
+      watchPathsOutsideRoot(server, server.config.root, [
+        ...sourceRoots.map((source) => path.join(source.root, source.srcDir)),
+        ...farmConfig.layers.map((layer) => layer.root),
+      ]);
       if (farmConfig.i18n.enabled) {
         server.watcher.add(
           farmConfig.i18n.locales.map((locale) =>
