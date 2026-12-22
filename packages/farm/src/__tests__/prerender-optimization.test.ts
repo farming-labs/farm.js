@@ -9,6 +9,7 @@ import {
   createPrerenderGzipQueue,
   filterPrerenderServerRouteRules,
   isGzipOnlyCompressPublicAssets,
+  hasPrerenderedBody,
   isPrerenderOnlyFarmRouteRule,
   prunePrerenderOnlyFarmRouteRules,
 } from "../nitro/prerender-optimization";
@@ -161,5 +162,59 @@ describe("overlapped prerender gzip queue", () => {
     expect(fs.existsSync(path.join(docsDir, "skipped.html.gz"))).toBe(false);
     expect(fs.existsSync(path.join(docsDir, "errored.html.gz"))).toBe(false);
     expect(fs.existsSync(path.join(publicDir, "..", "escape.html.gz"))).toBe(false);
+  });
+
+  /** A route as Nitro hands it to `prerender:generate`: each read of `contents` decodes the page. */
+  function nitroRoute(body: string) {
+    let buffer = Buffer.from(new TextEncoder().encode(body).buffer);
+    let decodes = 0;
+    return {
+      fileName: "/page/index.html",
+      get contents() {
+        decodes += 1;
+        return buffer.toString("utf8");
+      },
+      set contents(value: string) {
+        buffer = Buffer.from(value);
+      },
+      get data() {
+        return buffer.buffer as ArrayBuffer;
+      },
+      decodes: () => decodes,
+    };
+  }
+
+  it("decodes a page once to compress it, and never when it isn't compressed", async () => {
+    const publicDir = createTempDir();
+    fs.mkdirSync(path.join(publicDir, "page"));
+    const html = `<!doctype html>${"é prerendered ".repeat(200)}`;
+    const queue = createPrerenderGzipQueue(publicDir);
+
+    const page = nitroRoute(html);
+    queue.enqueue(page);
+    const image = Object.assign(nitroRoute(html), { fileName: "/page/image.png" });
+    queue.enqueue(image);
+    await queue.flush();
+
+    expect(page.decodes()).toBe(1);
+    expect(image.decodes()).toBe(0);
+    const written = fs.readFileSync(path.join(publicDir, "page/index.html.gz"));
+    expect(zlib.gunzipSync(written).toString("utf8")).toBe(html);
+  });
+
+  it("tells an empty page from one with a body without decoding it", () => {
+    for (const body of ["", " ", "a", "é", "x".repeat(10_000)]) {
+      const route = nitroRoute(body);
+      expect(hasPrerenderedBody(route)).toBe(body !== "");
+      // A hook can replace the page; Nitro then keeps the new text in a pooled buffer.
+      for (const replaced of ["", "b", "y".repeat(10_000)]) {
+        route.contents = replaced;
+        expect(hasPrerenderedBody(route)).toBe(replaced !== "");
+      }
+      expect(route.decodes()).toBe(0);
+    }
+    expect(hasPrerenderedBody({ contents: "a" })).toBe(true);
+    expect(hasPrerenderedBody({ contents: "" })).toBe(false);
+    expect(hasPrerenderedBody({})).toBe(false);
   });
 });
