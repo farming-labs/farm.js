@@ -231,6 +231,7 @@ import {
   createPrerenderGzipQueue,
   filterPrerenderOnlyFarmRouteRules,
   isGzipOnlyCompressPublicAssets,
+  hasPrerenderedBody,
   prunePrerenderOnlyFarmRouteRules,
 } from "./prerender-optimization";
 import { createFarmRouter, matchFarmRoute } from "../router";
@@ -17775,7 +17776,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     nitroInstance.hooks.hook("prerender:generate", (route) => {
       // A page kept server-handled sends the header itself; a route rule would outlive the file.
       if (route.skip) return;
-      if (!route.contents || !route.contentType?.toLowerCase().includes("html")) return;
+      if (!route.contentType?.toLowerCase().includes("html") || !hasPrerenderedBody(route)) return;
       const alternatePath = getFarmMarkdownAlternatePath(config.md, route.route, {
         routePathname: (pathname) => routeManager.toRoutePathname(pathname),
       });
@@ -17803,8 +17804,10 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       // A page kept server-handled answers with its own nonce. The hashes of this one render
       // would replace it on every response and block the scripts of each later render.
       if (route.skip) return;
-      if (!route.contents || !route.contentType?.toLowerCase().includes("html")) return;
-      const staticCsp = await applyFarmCspHashesToHtml(route.contents, config.security);
+      if (!route.contentType?.toLowerCase().includes("html")) return;
+      const html = route.contents;
+      if (!html) return;
+      const staticCsp = await applyFarmCspHashesToHtml(html, config.security);
       if (!staticCsp) return;
 
       route.contents = staticCsp.html;

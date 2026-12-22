@@ -98,6 +98,14 @@ export interface PrerenderGzipQueue {
   flush(): Promise<void>;
 }
 
+/**
+ * Whether a prerendered page has a body. Nitro decodes the whole page each time `contents` is
+ * read; `data` is the buffer behind it, which is empty only when the page is.
+ */
+export function hasPrerenderedBody(route: { contents?: string; data?: ArrayBuffer }): boolean {
+  return route.data ? route.data.byteLength > 0 : Boolean(route.contents);
+}
+
 function gzipBuffer(payload: Buffer): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     zlib.gzip(payload, (error, compressed) => {
@@ -157,13 +165,16 @@ export function createPrerenderGzipQueue(
   return {
     enqueue(route) {
       if (route.skip || route.error) return;
-      if (typeof route.fileName !== "string" || typeof route.contents !== "string") return;
+      if (typeof route.fileName !== "string") return;
       if (route.fileName.endsWith(".map") || !PRERENDER_GZIP_TEXT_EXT_RE.test(route.fileName)) {
         return;
       }
       const filePath = path.join(resolvedPublicDir, route.fileName);
       if (!filePath.startsWith(publicDirPrefix)) return;
-      const payload = Buffer.from(route.contents, "utf8");
+      // Nitro decodes the whole page each time `contents` is read.
+      const contents = route.contents;
+      if (typeof contents !== "string") return;
+      const payload = Buffer.from(contents, "utf8");
       if (payload.length < PRERENDER_GZIP_MIN_BYTES) return;
       pending.push({ targetPath: `${filePath}.gz`, payload });
       pump();
