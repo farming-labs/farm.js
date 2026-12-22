@@ -10,7 +10,7 @@ const compressBrotli = promisify(brotliCompress);
 
 type ZstdCompressFn = (
   buf: zlib.InputType,
-  options: { params?: Record<number, number> },
+  options: { params?: Record<number, number>; pledgedSrcSize?: number },
   callback: (error: Error | null, result: Buffer) => void,
 ) => void;
 
@@ -141,6 +141,9 @@ function compressZstdWithCache(
       params: {
         [zstdConstants.ZSTD_c_compressionLevel!]: level,
       },
+      // Without the size, zstd allocates and clears a window for files of any size: at level 9,
+      // milliseconds of work for a chunk that compresses in a tenth of one.
+      pledgedSrcSize: source.length,
     }),
   );
 }
