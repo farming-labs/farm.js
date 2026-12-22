@@ -16,6 +16,8 @@ import {
   findFarmReactServerClientModules,
   findFarmReactServerClientNames,
   findFarmServerBundledPackage,
+  persistPackageScanCache,
+  usePackageScanCacheFile,
   type FarmServerBundledPackage,
 } from "../islands-react-server-exports";
 import { isFarmIslandStrategy, type FarmIslandStrategy } from "../island";
@@ -29,6 +31,7 @@ import { logger } from "../utils";
 import {
   getPackageClientBoundaryCache,
   PackageInspectionTrace,
+  runWithPackageClientBoundaryCacheFile,
 } from "./package-client-boundary-cache";
 import { formatFarmHydrateExportError, readFarmHydrateExport } from "./hydrate-export";
 import {
@@ -49,6 +52,7 @@ import {
   noteFarmSourceReads,
   readFarmDirectoryEntries,
   readFarmPackageManifest,
+  withFarmSourceSnapshot,
 } from "./source-snapshot";
 
 export {
@@ -3857,8 +3861,25 @@ export function getFarmClientReachableModules(directory: string, root: string): 
  * packages stay out of the pre-bundle (their own dependencies stay in, through `pkg > dep`) and
  * the browser gets one copy of each. A package that defines fonts stays out too, so Farm's font
  * compiler transforms it.
+ *
+ * What it learns about packages is kept in `cacheDir` for the next start, in the files `farm dev`
+ * uses. An entry applies again only while every file it was read from is unchanged.
  */
 export function resolveFarmClientOptimizeDeps(
+  directory: string,
+  root: string,
+  cacheDir: string = path.join(root, ".farm", "cache"),
+): { include: string[]; exclude: string[] } {
+  // One lookup reads each file and inspects each package once, however many modules import it.
+  const resolve = () => withFarmSourceSnapshot(() => findClientOptimizeDeps(directory, root));
+  usePackageScanCacheFile(path.join(cacheDir, "package-scans.json"));
+  const boundaries = path.join(cacheDir, "client-boundaries.json");
+  const result = runWithPackageClientBoundaryCacheFile(boundaries, resolve);
+  persistPackageScanCache();
+  return result;
+}
+
+function findClientOptimizeDeps(
   directory: string,
   root: string,
 ): { include: string[]; exclude: string[] } {
