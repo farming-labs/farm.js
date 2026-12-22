@@ -1,4 +1,4 @@
-import type { DevEnvironment, EnvironmentOptions } from "vite";
+import type { DevEnvironment, EnvironmentOptions, UserConfig } from "vite";
 
 /**
  * The SSR environment of the build's project module server, which loads route modules for the
@@ -14,13 +14,20 @@ import type { DevEnvironment, EnvironmentOptions } from "vite";
  * turns on Node's source map support for the whole process, which then reads the source map of
  * every package file the build loads. Everything else matches Vite's default server module runner.
  */
-export async function createFarmProjectModuleSsrEnvironment(): Promise<EnvironmentOptions> {
+export async function createFarmProjectModuleSsrEnvironment(
+  config: UserConfig = {},
+): Promise<EnvironmentOptions> {
   const vite = await import("vite");
   const { ModuleRunner, createNodeImportMeta } = await import("vite/module-runner");
   return {
     dev: {
+      // Compile a module's imports together: the runner asks for them one at a time.
+      preTransformRequests:
+        config.environments?.ssr?.dev?.preTransformRequests ??
+        config.server?.preTransformRequests ??
+        true,
       createEnvironment(name, config) {
-        return vite.createRunnableDevEnvironment(name, config, {
+        const environment = vite.createRunnableDevEnvironment(name, config, {
           runner: (environment: DevEnvironment) =>
             new ModuleRunner({
               transport: {
@@ -32,6 +39,11 @@ export async function createFarmProjectModuleSsrEnvironment(): Promise<Environme
               sourcemapInterceptor: "prepareStackTrace",
             }),
         });
+        // The load that imports a broken module reports it. Vite would log it here as well.
+        environment.warmupRequest = async (url) => {
+          await environment.transformRequest(url).catch(() => {});
+        };
+        return environment;
       },
     },
   };
