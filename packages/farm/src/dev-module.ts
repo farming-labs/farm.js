@@ -185,6 +185,19 @@ export async function loadFarmDevModule<T = Record<string, any>>(
 }
 
 /**
+ * @internal Compiles a module that `loadFarmDevModule` loads next, without running it. A failure is
+ * left for that load to report.
+ */
+export async function compileFarmDevModule(server: FarmDevModuleServer, id: string): Promise<void> {
+  const environments = getLoadedFarmDevModuleServer(server)?.environments;
+  // The first load starts the plugins, which a module must not be compiled before.
+  const container = (environments?.client as { pluginContainer?: object } | undefined)
+    ?.pluginContainer;
+  if (!container || !startedContainers.has(container)) return;
+  await environments!.ssr?.transformRequest?.(id).catch(() => {});
+}
+
+/**
  * @internal Invalidates `file` and the SSR modules that import it, up to an importer that accepts
  * its updates, when that chain reaches one of `targets` (modules whose exports something still
  * holds, such as API route handlers), so importing a target next runs the new code. Returns the
