@@ -36,23 +36,40 @@ export function isPrerenderOnlyFarmRouteRule(rule: unknown): boolean {
 }
 
 /**
- * Returns a shallow copy of `routeRules` without `{ prerender: true }`-only rules
- * (optionally restricted to `allowedPaths`). Used for `prerender:config` so the
- * parent Nitro instance's `routeRules` object is never mutated while `canPrerender`
- * still needs it.
+ * The response headers that decide what the prerenderer saves for a page: Nitro reads the page's
+ * type and the routes it asks to prerender next, and the client decodes the body by its encoding.
  */
-export function filterPrerenderOnlyFarmRouteRules<T extends Record<string, unknown>>(
+const PRERENDER_READ_HEADERS = new Set(["content-type", "content-encoding", "x-nitro-prerender"]);
+
+/**
+ * Whether the prerender server renders and saves a page the same without this rule: it only marks
+ * the page and sets headers the prerenderer does not read.
+ */
+function isUnusedByPrerenderServer(rule: unknown): boolean {
+  if (!rule || typeof rule !== "object" || Array.isArray(rule)) return false;
+  const { headers, ...rest } = rule as Record<string, unknown>;
+  if (!isPrerenderOnlyFarmRouteRule(rest)) return false;
+  if (headers === undefined) return true;
+  if (!headers || typeof headers !== "object" || Array.isArray(headers)) return false;
+  return Object.keys(headers).every((name) => !PRERENDER_READ_HEADERS.has(name.toLowerCase()));
+}
+
+/**
+ * Returns a shallow copy of `routeRules` without the rules of `pagePaths` that change nothing the
+ * prerenderer saves. Every prerendered page has a rule with its static file's headers, and h3
+ * compares each rule with every other as it compiles them into a server, so the temporary
+ * prerender server of a large site would spend longer on those rules than on its pages. The final
+ * server gets them from the parent Nitro instance, whose `routeRules` are left as they are.
+ */
+export function filterPrerenderServerRouteRules<T extends Record<string, unknown>>(
   routeRules: T,
-  allowedPaths?: ReadonlySet<string>,
+  pagePaths: ReadonlySet<string>,
 ): T {
-  const filtered: Record<string, unknown> = {};
-  for (const [route, rule] of Object.entries(routeRules)) {
-    if ((!allowedPaths || allowedPaths.has(route)) && isPrerenderOnlyFarmRouteRule(rule)) {
-      continue;
-    }
-    filtered[route] = rule;
-  }
-  return filtered as T;
+  return Object.fromEntries(
+    Object.entries(routeRules).filter(
+      ([route, rule]) => !pagePaths.has(route) || !isUnusedByPrerenderServer(rule),
+    ),
+  ) as T;
 }
 
 /**
