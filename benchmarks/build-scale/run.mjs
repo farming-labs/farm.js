@@ -179,6 +179,8 @@ function outputDigests(app, farmRepo) {
     .map((entry) =>
       path.relative(root, path.join(entry.parentPath, entry.name)).replace(/\\/g, "/"),
     )
+    // V8's code cache of the server modules, whose bytes differ between any two builds.
+    .filter((file) => !file.startsWith("server/.compile-cache/"))
     .sort();
   for (const file of paths) {
     let contents = fs.readFileSync(path.join(root, file));
