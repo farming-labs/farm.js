@@ -433,8 +433,10 @@ Farm.js is inspired by:
 
 ### Sponsored by Neon
 
-<a href="https://neon.com/#gh-dark-mode-only"><img src="https://neon.com/brand/neon-logo-dark-color.svg#gh-dark-mode-only" alt="Neon" width="160" /></a>
-<a href="https://neon.com/#gh-light-mode-only"><img src="https://neon.com/brand/neon-logo-light-color.svg#gh-light-mode-only" alt="Neon" width="160" /></a>
+<a href="https://neon.com/#gh-dark-mode-only"><img src="https://neon.com/brand/neon-logo-dark-color.svg#gh-dark-mode-only" alt="Neon" width="120" /></a>
+<a href="https://neon.com/#gh-light-mode-only"><img src="https://neon.com/brand/neon-logo-light-color.svg#gh-light-mode-only" alt="Neon" width="120" /></a>
+
+Want to support Farm.js? [Become a sponsor](https://github.com/sponsors/farming-labs).
 
 ---
 
