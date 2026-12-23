@@ -94,22 +94,39 @@ the inspector.
 
 Keep **Inspect** open while editing an already-loaded browser module. DevTools retains your
 selected module and refreshes its source and cached output after Vite completes the HMR update.
-While an update is pending, the previous code stays visible with an explicit stale label. Failed
-updates and a disconnected development server also label that code instead of presenting it as
-current. Fix the error or reconnect to resume updates; **Refresh** is available after an error.
+
+DevTools labels stale code instead of presenting it as current:
+
+- **While an update is pending,** the previous code stays visible with an explicit stale label.
+- **After a failed update, or while the development server is disconnected,** that code is
+  labeled too. Fix the error or reconnect to resume updates; **Refresh** is available after an
+  error.
 
 This uses the application's existing Vite HMR connection, not polling or a second socket. Other
 views keep their filters and selection and indicate when to refresh the workspace snapshot.
-A full page reload closes DevTools with the application; reopen it afterward. Standalone access
-to `/__farm/devtools` has no parent-app HMR connection, so use **Refresh** there. With
-`inspect: false`, the HMR listener is not installed. Hiding the launcher does not disable it.
+
+A few cases work differently:
+
+- **A full page reload** closes DevTools with the application; reopen it afterward.
+- **Standalone access** to `/__farm/devtools` has no parent-app HMR connection, so use
+  **Refresh** there.
+- **With `inspect: false`,** the HMR listener is not installed. Hiding the launcher does not
+  disable it.
+
+### Eligible modules and limits
 
 Only known, already-transformed browser modules inside the project are eligible. Server-only
 modules, virtual modules, dependencies, hidden paths, and symlinks escaping the project are
-excluded. Supported source extensions are JS/TS (including JSX, TSX, MJS, CJS, MTS, and CTS),
-CSS, Vue, Svelte, and the renderer's own `componentExtensions`, such as a custom renderer's
-`.leaf`. The list is capped at 500 modules. Source and generated output are each
-limited to 1 MiB; the display shows up to 1,500 lines, while Copy includes the full bounded text.
+excluded.
+
+Supported source extensions are JS/TS (including JSX, TSX, MJS, CJS, MTS, and CTS), CSS, Vue,
+Svelte, and the renderer's own `componentExtensions`, such as a custom renderer's `.leaf`.
+
+Limits:
+
+- The list is capped at 500 modules.
+- Source and generated output are each limited to 1 MiB.
+- The display shows up to 1,500 lines, while Copy includes the full bounded text.
 
 ## Options
 
