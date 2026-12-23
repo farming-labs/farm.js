@@ -46,6 +46,10 @@ export default async function Account() {
 export async function visitor() { return (await cookies()).get("user")?.value ?? "none"; }`,
   "src/app/greeting/page.tsx": `import { visitor } from "../../lib/visitor";
 export default async function Greeting() { return <main>hello {await visitor()}</main>; }`,
+  "src/app/shop/terms/page.tsx": page("terms of sale"),
+  "src/app/shop/cart/page.tsx": page("cart"),
+  "src/app/shop/stock/page.tsx": page("stock"),
+  "src/app/shop/sale/page.tsx": page("sale"),
   "src/app/admin/page.tsx": page("admin"),
   "src/app/admin/middleware.ts": `export default function middleware(request) {
   if (!request.headers.get("cookie")?.includes("session=")) return new Response("sign in", { status: 401 });
@@ -60,6 +64,11 @@ const routeRules = {
   "/account": { prerender: true },
   "/greeting": { prerender: true },
   "/admin": { prerender: true },
+  // More specific rules make exceptions to a wildcard.
+  "/shop/**": { prerender: true },
+  "/shop/cart": { prerender: false },
+  "/shop/stock": { render: "dynamic" as const },
+  "/shop/sale": { prerender: false, swr: 60 },
 };
 
 async function buildApp(
@@ -107,6 +116,7 @@ const writtenPages = [
   "index.html",
   "news/a/index.html",
   "pricing/index.html",
+  "shop/terms/index.html",
 ];
 
 describe("route rules that prerender pages", () => {

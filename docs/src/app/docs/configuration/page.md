@@ -2091,6 +2091,24 @@ app. The build renders each page once. It keeps the page on the server, and logs
 A page with dynamic segments needs `generateStaticParams`. Data the render fetched stays as built
 until the next deployment. Use `isr` or `swr` seconds for a page that should refresh.
 
+Only the pages a rule names change. A more specific rule makes an exception:
+
+```ts
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  routeRules: {
+    "/shop/**": { prerender: true },
+    "/shop/cart": { prerender: false },
+    "/shop/sale": { prerender: false, swr: 60 },
+  },
+});
+```
+
+`/shop/cart` renders on each request, and `/shop/sale` is cached and refreshed after 60 seconds. For
+a single page, you can export [`dynamic` or `revalidate`](/docs/server-rendering) from its file
+instead.
+
 ### Cached responses
 
 On Vercel, `swr` and `isr` store responses in Vercel's CDN. Give them seconds: `true` keeps the first
