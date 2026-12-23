@@ -75,8 +75,12 @@ describe("shouldInspectClientBoundary: mentions inside literals", () => {
       '  _jsx("code", { children: "import { readFile } from \\"fs\\";\\nrequire(\\"path/posix\\");" });',
       `  _jsx("code", { children: "const os = require('os');" });`,
       "}",
+      // A highlighted sample is one string for each token.
+      `  _jsxs("span", { children: ["import ", "fs", " from ", _jsx("span", { children: "node:fs" })] });`,
+      'const token = highlight(/* module name */ "node:fs");',
       // A builtin's name as a plain value is not a specifier.
       'const kind = "url";',
+      'const runtimes = { from: "node:fs", names: ["node:path", "node:20"] };',
       "const sample = `process.env.TOKEN and node:path`;",
       'const snippet = `import { readFile } from "fs";`;',
       "const pattern = /process.env|node:/;",
@@ -108,6 +112,21 @@ describe("shouldInspectClientBoundary: mentions inside literals", () => {
       'const p = import("node:fs/promises");',
       'import { readFile } from "fs";',
       'const posix = require("path/posix");',
+      'import fs from"node:fs";export{fs};',
+      'import {\n  readFile,\n} from\n  "node:fs";',
+      'const p = import(\n    "node:fs"\n);',
+      'const p = import(/* @vite-ignore */ "node:fs");',
+      'const p = import /* lazy */ ("node:fs");',
+      'const p = import(\n  // Loaded on demand.\n  "node:fs"\n);',
+      `const p = import(// ${"a long comment ".repeat(20)}\r\n  "node:fs");`,
+      `import fs from${" ".repeat(256)}"node:fs";`,
+      'const p = import(("node:fs"));',
+      'const os = (require)?.("node:os");',
+      'const os = requir\\u0065("node:os");',
+      'import fs from\u00a0"node:fs";',
+      'import fs from /* server */ "node:fs";',
+      'const os = require (  "node:os"  );',
+      "export { join } from 'node:path';",
     ]) {
       const findings = analyze(code);
       expect(findings.envKeys.length + findings.builtinImports.length).toBeGreaterThan(0);
