@@ -1,6 +1,6 @@
 import { ENCODINGS, selectEncoding, type SupportedEncoding } from "../accept-encoding";
 import { _withFarmResponseHeaders } from "../owned-response";
-import type { FarmPlugin, FarmPluginContext } from "../plugin";
+import type { FarmPlugin, FarmPluginContext, FarmPluginRuntimeAfterEvent } from "../plugin";
 import type { FarmRequest, FarmResponse } from "../types";
 import { pipeline, Readable, type Transform } from "node:stream";
 import { promisify } from "node:util";
@@ -401,9 +401,12 @@ export function compressFarmResponse(
 }
 
 export function createCompressionPlugin({
+  leavesAsIs,
   beforeRequest: overrideBeforeRequest,
   afterResponse: overrideAfterResponse,
 }: {
+  /** @internal Whether to send this answer as it is, with no `Vary` on an encoding. */
+  leavesAsIs?: (event: FarmPluginRuntimeAfterEvent) => boolean;
   /**
    * Registers the flat `beforeRequest` hook, which only `farm dev` calls; production never runs
    * it. Use `runtime.before` in a plugin of your own for work that must also run in production.
@@ -428,9 +431,9 @@ export function createCompressionPlugin({
     enforce: "post",
 
     runtime: {
-      after({ request, response, isProd }) {
-        if (!isProd) return;
-        return compressFarmResponse(request, response);
+      after(event) {
+        if (!event.isProd || leavesAsIs?.(event)) return;
+        return compressFarmResponse(event.request, event.response);
       },
     },
 

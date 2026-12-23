@@ -10021,8 +10021,15 @@ function farmWebMCPCallRoute(pathname) {
 }`
       : ""
   }
-const configuredPlugins = [
-  ${hasCompressionRuntime && hasPluginRuntime ? "createCompressionPlugin()," : ""}
+${
+  hasCompressionRuntime && hasPluginRuntime
+    ? `// The route payloads of requests a Nitro cache rule answers. The rule stores the response and
+// refuses one that varies on an encoding it never saw, so compression leaves it as it is.
+const farmRuleCachedRoutes = new WeakSet();
+`
+    : ""
+}const configuredPlugins = [
+  ${hasCompressionRuntime && hasPluginRuntime ? "createCompressionPlugin({ leavesAsIs: ({ route }) => farmRuleCachedRoutes.has(route) })," : ""}
   ${hasRuntimeIntegrationConfig ? "...resolveIntegrationPlugins(serverRuntimeIntegrations)," : ""}
   ${nativeMCP.pluginSource}
   ${
@@ -15763,6 +15770,11 @@ async function handleFarmFetch(request, context) {${
     () =>
       runWithFarmRequestSpan(request, async () => {
         const runtimeOptions = farmPluginRuntime ? getFarmPluginRequestOptions(request, requestUrl) : null;${
+          hasCompressionRuntime && hasPluginRuntime
+            ? `
+        if (runtimeOptions && context?.routeRuleCache) farmRuleCachedRoutes.add(runtimeOptions.route);`
+            : ""
+        }${
           hasInfraAnalyticsRuntime
             ? `
         const farmAnalyticsOptions = farmInfraAnalytics
