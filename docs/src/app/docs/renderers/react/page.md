@@ -1067,8 +1067,10 @@ Updating `items` then does not execute `Inventory` or its JSX row-render callbac
 LIS is a runtime move planner over compiler-prepared rows, not a claim that the future contents of
 an array are known at build time. For example, changing `[A, B, C, D]` to `[D, A, B, C]` keeps
 `[A, B, C]` as the LIS and moves only `D`. Reversing four rows needs three moves because the LIS has
-length one. Insertions and removals still do their necessary DOM work; LIS only minimizes moves
-among surviving keys.
+length one.
+
+Insertions and removals still do their necessary DOM work; LIS only minimizes moves among surviving
+keys.
 
 When an update keeps every row and changes only a few positions, such as swapping two rows, Farm.js
 compares the new keys with the committed order position by position, confirms that the changed
@@ -1721,11 +1723,12 @@ Some `toSpliced()` calls select a dedicated path:
 For exact-window replacement, the spread may evaluate to zero, one, or many items.
 
 Farm.js preserves the original method lookup, evaluates every argument once in its original order,
-and preserves the native call, return value, coercion, and thrown errors. The runtime records
-metadata only after the native call proves that the evaluated position is already a safe integer and
-the evaluated delete count is already a positive safe integer. A custom method or a count that is
-zero, negative, fractional, non-numeric, or otherwise unsafe still runs normally but takes complete
-keyed reconciliation.
+and preserves the native call, return value, coercion, and thrown errors.
+
+The runtime records metadata only after the native call proves that the evaluated position is
+already a safe integer and the evaluated delete count is already a positive safe integer. A custom
+method or a count that is zero, negative, fractional, non-numeric, or otherwise unsafe still runs
+normally but takes complete keyed reconciliation.
 
 **At update time,** Farm.js validates the committed native source, result length, source token,
 normalized position, clamped removal count, and any incoming key before changing the DOM. The owner
@@ -1753,8 +1756,9 @@ incoming row is prepared.
 **Same-key window refresh.** If the incoming interval has the same length and exactly the same keys
 in the same order, Farm.js first evaluates all keys and binding snapshots and resolves every changed
 target across the complete interval. It then patches only changed bindings in place and updates each
-stored row object, so later delegated or cached handlers observe the latest data. No descriptor or
-DOM row is created, and every row keeps its identity, focus, and text selection.
+stored row object, so later delegated or cached handlers observe the latest data.
+
+No descriptor or DOM row is created, and every row keeps its identity, focus, and text selection.
 
 Validated same-key row and window refreshes also keep the existing row map and element lookup, and
 skip redundant cache cleanup after the bindings are patched. Source and key validation still run,
@@ -1797,9 +1801,10 @@ reconciliation before fast-path mutation.
 **Queued windows that grow or shrink.** A queued chain may also contain disjoint grow or shrink
 windows. Farm.js maps every immediate-source position through earlier length changes, proves that
 the source and final intervals remain disjoint, and prepares all local key reuse, fresh rows,
-binding updates, cleanup, and per-window LIS moves before changing the DOM. Adjacent windows and
-empty incoming intervals remain eligible. An overlapping structural window or a key transferred
-between windows keeps complete reconciliation.
+binding updates, cleanup, and per-window LIS moves before changing the DOM.
+
+Adjacent windows and empty incoming intervals remain eligible. An overlapping structural window or a
+key transferred between windows keeps complete reconciliation.
 
 **Fallbacks.** The proof requires compiler-owned host rows whose render and key do not observe the
 row index. These keep complete keyed reconciliation:
@@ -1827,8 +1832,9 @@ so modules with only single-row operations or batch insertion retain no window-r
 
 When every keyed list in a component is plain and has no identity, `Set` membership, or `Map` lookup
 targets, single-item position hints (including range removal) select a smaller runtime without
-target tracking. Ordinary map and append updates and complete reconciliation remain available. Any
-sibling with targets, conditional content, host scopes, or broader structural hints retains the
+target tracking. Ordinary map and append updates and complete reconciliation remain available.
+
+Any sibling with targets, conditional content, host scopes, or broader structural hints retains the
 corresponding full-capability runtime. Batch insertion and window replacement keep their existing
 runtimes. This changes payload size, not array-method or React behavior.
 
@@ -1845,15 +1851,19 @@ setItems((current) => {
 
 Farm.js recognizes the concise functional-setter form and a setter block containing exactly one
 direct `return`. It preserves the original method lookup, native call, returned array, and thrown
-errors. Metadata is recorded only when the result is an ordinary native array, the executed method
-is the native `toReversed()` method, and the reorder chain starts at the committed collection. A
-custom or unavailable method therefore keeps its normal behavior and never enters the fast path.
+errors.
+
+Metadata is recorded only when the result is an ordinary native array, the executed method is the
+native `toReversed()` method, and the reorder chain starts at the committed collection. A custom or
+unavailable method therefore keeps its normal behavior and never enters the fast path.
 
 At update time, Farm.js verifies the committed source token, equal lengths, every source row
-identity, and the exact reversed result before moving the DOM. The runtime leaves one row in place
-and moves the other rows through connected `insertBefore()` operations, the minimum `n - 1` moves
-for a reverse. It does not call row keys, recreate descriptors, reread bindings, or run the generic
-LIS calculation. Existing elements, handlers, form state, and focus stay attached to their keys.
+identity, and the exact reversed result before moving the DOM.
+
+The runtime leaves one row in place and moves the other rows through connected `insertBefore()`
+operations, the minimum `n - 1` moves for a reverse. It does not call row keys, recreate
+descriptors, reread bindings, or run the generic LIS calculation. Existing elements, handlers, form
+state, and focus stay attached to their keys.
 
 Multiple concise native reorder setters may run before the same compiler flush:
 
@@ -2097,10 +2107,12 @@ setItems((current) =>
 ```
 
 Here the maps retain the preceding reorder lineage instead of turning the final value into an
-unhinted snapshot. An exact reverse uses the direct minimum-move reverse path and patches only
-changed rows. An earlier sort retains its general permutation proof, so Farm.js creates one
-source-item lookup, runs LIS once, and still skips key and binding reads for unchanged rows. Map
-segments on both sides of a reorder flatten replacements back to the same committed source rows.
+unhinted snapshot.
+
+An exact reverse uses the direct minimum-move reverse path and patches only changed rows. An earlier
+sort retains its general permutation proof, so Farm.js creates one source-item lookup, runs LIS
+once, and still skips key and binding reads for unchanged rows. Map segments on both sides of a
+reorder flatten replacements back to the same committed source rows.
 
 The same proof can cross adjacent setter calls in one synchronous block:
 
@@ -2277,8 +2289,10 @@ At build time, Farm.js recognizes a concise functional setter or a setter block 
 one direct value-returning `return`. The returned expression must directly call native `filter()`
 with a synchronous, one-parameter predicate from the compiler's safe expression subset. The
 predicate may be a concise expression or a block containing exactly one direct value-returning
-`return`. The native `filter()` still runs normally. Its generated wrapper records rejected
-positions and links queued filters to the last committed array.
+`return`.
+
+The native `filter()` still runs normally. Its generated wrapper records rejected positions and
+links queued filters to the last committed array.
 
 At update time, Farm.js validates the native-array chain, result lengths, surviving item identities,
 and surviving keys before changing the DOM. It then removes only rejected row elements, updates
@@ -2673,9 +2687,10 @@ return (
 
 The compiler expands those derived locals, records the state cells used by the collection,
 predicate, comparator, and window arguments, and subscribes the keyed boundary to only those
-dependencies. When one changes, the pipeline runs once to produce the next collection. The existing
-keyed-row runtime then reuses surviving rows, patches their bindings, and applies LIS to the new key
-order. An unrelated state update does not rerun the pipeline or the outer component.
+dependencies. When one changes, the pipeline runs once to produce the next collection.
+
+The existing keyed-row runtime then reuses surviving rows, patches their bindings, and applies LIS
+to the new key order. An unrelated state update does not rerun the pipeline or the outer component.
 
 The initial pipeline contract supports:
 
@@ -3424,10 +3439,12 @@ Each update hint has its own deterministic and targeted tests:
 - **Removal, append, and map chains.** 2,000 randomized queued filter-or-slice, append, and map
   transitions plus 2,000 transitions with maps before the append match normal React, with both
   structural sources retaining their committed survivor positions through the composed fast path.
+
   Targeted tests require survivor DOM identity, changed-survivor-only binding writes, mixed
   filter/slice chains, controlled-input focus and selection, multiple maps, multi-boundary sharing,
   Strict Mode hydration, nested unmount cleanup, changed-key and removed-key reuse fallback, and
   atomic validation before mutation.
+
 - **Prepends:**
   - 2,000 deterministic keyed-array prepends match normal React. Targeted tests require key,
     descriptor, and binding reads to equal only the inserted prefix, preserve every existing DOM
@@ -3470,11 +3487,14 @@ Each update hint has its own deterministic and targeted tests:
   identity, custom-method and identity fallback, StrictMode hydration, and unmount-before-flush
   cleanup.
 - **Same-key edits followed by a sort.** 2,000 deterministic same-key edits followed by native
-  sorting match normal React. Targeted tests require one source-to-final descriptor scan for
-  consecutive maps and one changed-row binding read, preserve every keyed DOM node, compose queued
-  map/sort and map/sort/reverse pipelines, dispatch moved-row events with the newest item and index,
-  and preserve controlled-input focus and selection. They cover changed-key, custom-method, and
-  Array-subclass fallback, Strict Mode hydration, and unmount-before-flush cleanup.
+  sorting match normal React.
+
+  Targeted tests require one source-to-final descriptor scan for consecutive maps and one
+  changed-row binding read, preserve every keyed DOM node, compose queued map/sort and
+  map/sort/reverse pipelines, dispatch moved-row events with the newest item and index, and preserve
+  controlled-input focus and selection. They cover changed-key, custom-method, and Array-subclass
+  fallback, Strict Mode hydration, and unmount-before-flush cleanup.
+
 - **Maps with structural steps:**
   - 2,000 deterministic mapped structural removals, another 2,000 randomized updates with maps
     interleaved between filter/slice steps and a final reorder, 2,000 randomized terminal
