@@ -1,6 +1,6 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 
-import { boxStyle, type BoxStyleProps } from "./styles";
+import { boxStyle, type BoxStyleProps } from "./styles.js";
 
 export interface PhotoPickerProps extends BoxStyleProps {
   /** The control's content, such as `"Choose a photo"`. The picker adds no visuals of its own. */

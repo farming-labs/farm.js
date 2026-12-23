@@ -1,9 +1,9 @@
 import type { CSSProperties, ReactNode } from "react";
 
-import { Image } from "./Image";
-import { Pressable } from "./Pressable";
-import { Text } from "./Text";
-import { View } from "./View";
+import { Image } from "./Image.js";
+import { Pressable } from "./Pressable.js";
+import { Text } from "./Text.js";
+import { View } from "./View.js";
 
 /** A row template. The same shape renders as a DOM row or a native cell. */
 export interface ListRow {

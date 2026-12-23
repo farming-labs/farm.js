@@ -1,6 +1,13 @@
 import type { CSSProperties } from "react";
 
-import { color, radius, space, type ColorToken, type RadiusToken, type SpaceToken } from "./tokens";
+import {
+  color,
+  radius,
+  space,
+  type ColorToken,
+  type RadiusToken,
+  type SpaceToken,
+} from "./tokens.js";
 
 /** Layout and surface props shared by box-like primitives (`View`, `Pressable`). */
 export interface BoxStyleProps {
