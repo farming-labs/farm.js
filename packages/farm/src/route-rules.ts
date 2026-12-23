@@ -36,6 +36,11 @@ export interface FarmRouteRule extends FarmRouteRuntimeConfig {
 
 export type FarmRouteRules = Record<string, FarmRouteRule>;
 
+/** Whether a rule asks the build to write the pages it covers as files. */
+export function isPrerenderRouteRule(rule: FarmRouteRule): boolean {
+  return rule.render === undefined ? rule.prerender === true : rule.render === "static";
+}
+
 export function normalizeRouteRules(routeRules: FarmRouteRules | undefined): FarmRouteRules {
   if (!routeRules) return {};
 

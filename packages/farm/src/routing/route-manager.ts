@@ -30,7 +30,11 @@ import {
   toRootRelativeUrlPath,
   toViteModuleId,
 } from "../utils";
-import { collectSSGPages, resolveRouteRenderingConfigFromFile } from "../ssg";
+import {
+  collectSSGPages,
+  resolveRouteRenderingConfigFromFile,
+  type PrerenderRuleSelection,
+} from "../ssg";
 import type {
   ProgrammaticPageRoute,
   ProgrammaticLayoutRoute,
@@ -2531,8 +2535,8 @@ export class RouteManager {
    */
   async collectSSGPages(
     options: {
-      /** experimental.staticPages: also list pages the build may prerender. */
-      staticCandidates?: boolean;
+      /** Also list pages the build may prerender: all of them, or those a route rule names. */
+      staticCandidates?: boolean | PrerenderRuleSelection;
     } = {},
   ): Promise<SSGCollectionResult> {
     const routes = Array.from(this.routes.values()).map((entry) => ({
@@ -2565,7 +2569,9 @@ export class RouteManager {
         ...(docsAdapterRoutes ? { docsAdapterRoutes } : {}),
         // A localized URL's render depends on the locale the request resolves, so i18n apps keep
         // every page that asks for nothing on the server.
-        ...(options.staticCandidates && !i18n ? { staticCandidates: true } : {}),
+        ...(options.staticCandidates && !i18n
+          ? { staticCandidates: options.staticCandidates }
+          : {}),
         ...(this.staticRouteConfigExtraction
           ? { readSource: (filePath) => this.readRouteSourceForConfig(filePath) }
           : {}),

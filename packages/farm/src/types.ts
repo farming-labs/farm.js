@@ -902,7 +902,8 @@ export interface SSGCollectionResult {
   /** Routes that will be server-rendered on each request */
   ssr: string[];
   /**
-   * experimental.staticPages: pages among `ssr` that the build may prerender, one entry per URL.
+   * Pages among `ssr` that the build may prerender (experimental.staticPages, or a route rule),
+   * one entry per URL.
    * Present only when the build asked for them.
    */
   staticCandidates?: SSGPage[];

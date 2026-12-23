@@ -434,7 +434,7 @@ export default function Broken() { return <main />; }`,
     expect(result.staticCandidates?.[2]).toMatchObject({ filePath: posts, params: { slug: "a" } });
     // Candidates replace the hint. A list that fails to load keeps its route on the server.
     expect(warn).toHaveBeenCalledOnce();
-    expect(warn.mock.calls[0]?.[0]).toContain('keeping "/broken/[id]" server-handled');
+    expect(warn.mock.calls[0]?.[0]).toContain('Keeping "/broken/[id]" server-handled');
     expect(warn.mock.calls[0]?.[0]).toContain("offline");
   });
 
