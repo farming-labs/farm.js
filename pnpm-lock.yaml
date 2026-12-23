@@ -16,9 +16,9 @@ patchedDependencies:
   env-runner@0.2.3:
     hash: l2rvdcd72z3xt3hjnj4k4adnyi
     path: patches/env-runner@0.2.3.patch
-  nitro@3.0.260903-beta:
-    hash: l2a5b7lqxvjeakdt2layzwck24
-    path: patches/nitro@3.0.260903-beta.patch
+  nitro@3.0.261221-rc:
+    hash: oorvb2nhldd72fgirik2dcd6du
+    path: patches/nitro@3.0.261221-rc.patch
 
 importers:
 
@@ -32,10 +32,10 @@ importers:
         version: 10.4.1
       h3:
         specifier: 2.0.8
-        version: 2.0.8(crossws@0.4.12)(ocache@0.3.0)
+        version: 2.0.8
       nitro:
-        specifier: 3.0.260903-beta
-        version: 3.0.260903-beta(patch_hash=l2a5b7lqxvjeakdt2layzwck24)
+        specifier: 3.0.261221-rc
+        version: 3.0.261221-rc(patch_hash=oorvb2nhldd72fgirik2dcd6du)
       oxfmt:
         specifier: ^0.27.0
         version: 0.27.0
@@ -166,7 +166,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -209,7 +209,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/api-mcp:
     dependencies:
@@ -243,7 +243,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/api-server:
     dependencies:
@@ -296,7 +296,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/authjs-integration:
     dependencies:
@@ -330,7 +330,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/autumn-integration:
     dependencies:
@@ -376,7 +376,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/basic:
     dependencies:
@@ -425,7 +425,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/bot-demo:
     dependencies:
@@ -456,7 +456,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/cf-agent:
     dependencies:
@@ -496,7 +496,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
       wrangler:
         specifier: 4.111.0
         version: 4.111.0(@cloudflare/workers-types@5.20260716.1)
@@ -539,7 +539,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/content-demo:
     dependencies:
@@ -573,7 +573,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/convex-integration:
     dependencies:
@@ -616,7 +616,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/custom-renderer:
     dependencies:
@@ -659,7 +659,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -692,7 +692,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/desktop-electrobun:
     dependencies:
@@ -729,7 +729,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/docs-integration:
     dependencies:
@@ -766,7 +766,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/email-integrations/resend-example:
     dependencies:
@@ -803,7 +803,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/eve-agent:
     dependencies:
@@ -840,7 +840,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/farm-auth:
     dependencies:
@@ -874,7 +874,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/federation-demo/host:
     dependencies:
@@ -905,7 +905,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/federation-demo/remote:
     dependencies:
@@ -936,7 +936,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/hints-demo:
     dependencies:
@@ -970,7 +970,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/i18n:
     dependencies:
@@ -998,7 +998,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/isolated-hydration:
     dependencies:
@@ -1029,7 +1029,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/isolated-hydration/ui-kit: {}
 
@@ -1065,7 +1065,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/jobs-integration:
     dependencies:
@@ -1099,7 +1099,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/jobs-trigger:
     dependencies:
@@ -1133,7 +1133,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/local-first:
     dependencies:
@@ -1173,7 +1173,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/mobile:
     dependencies:
@@ -1225,7 +1225,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/mobile-minimal:
     dependencies:
@@ -1259,7 +1259,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/msw-demo:
     dependencies:
@@ -1290,7 +1290,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/partytown-demo:
     dependencies:
@@ -1321,7 +1321,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/polar-integration:
     dependencies:
@@ -1367,7 +1367,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/preact-renderer:
     dependencies:
@@ -1457,7 +1457,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/react-compiler:
     dependencies:
@@ -1503,7 +1503,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/react-compiler-dashboard:
     dependencies:
@@ -1562,7 +1562,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/rsc-demo:
     dependencies:
@@ -1620,7 +1620,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/scripts-demo:
     dependencies:
@@ -1651,7 +1651,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/search-demo:
     dependencies:
@@ -1682,7 +1682,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/server-components:
     dependencies:
@@ -1782,7 +1782,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/server-components/fixtures/workspace-ui:
     dependencies:
@@ -1882,7 +1882,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/stripe-integration:
     dependencies:
@@ -1919,7 +1919,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/stripe-integrations/drizzle:
     dependencies:
@@ -1977,7 +1977,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/stripe-integrations/prisma:
     dependencies:
@@ -2035,7 +2035,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/stripe-integrations/prisma-org:
     dependencies:
@@ -2093,7 +2093,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -2148,7 +2148,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/stylex-demo:
     dependencies:
@@ -2182,7 +2182,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/supabase-integration:
     dependencies:
@@ -2216,7 +2216,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   examples/svelte-renderer:
     dependencies:
@@ -2290,7 +2290,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -2364,7 +2364,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       wabt:
         specifier: ^1.0.39
         version: 1.0.39
@@ -2401,7 +2401,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   examples/workos-integration:
     dependencies:
@@ -2435,7 +2435,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@20.19.21)
+        version: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   packages/create-farm-app:
     dependencies:
@@ -2505,7 +2505,7 @@ importers:
         version: 2.0.0
       h3:
         specifier: 2.0.8
-        version: 2.0.8(crossws@0.4.12)(ocache@0.3.0)
+        version: 2.0.8
       image-size:
         specifier: ^2.0.4
         version: 2.0.4
@@ -2516,8 +2516,8 @@ importers:
         specifier: ^12.0.2
         version: 12.0.2
       nitro:
-        specifier: 3.0.260903-beta
-        version: 3.0.260903-beta(patch_hash=l2a5b7lqxvjeakdt2layzwck24)
+        specifier: 3.0.261221-rc
+        version: 3.0.261221-rc(patch_hash=oorvb2nhldd72fgirik2dcd6du)
       pg:
         specifier: ^8.20.0
         version: 8.20.0
@@ -2544,7 +2544,7 @@ importers:
         version: 2.0.0-alpha.10
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)(yaml@2.9.0)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -2616,8 +2616,8 @@ importers:
         specifier: 5.12.7
         version: 5.12.7
       h3-nitro-floor:
-        specifier: npm:h3@2.0.1-rc.31
-        version: /h3@2.0.1-rc.31
+        specifier: npm:h3@2.1.2
+        version: /h3@2.1.2(crossws@0.4.17)(ocache@0.3.3)
       hono:
         specifier: 4.13.14
         version: 4.13.14
@@ -2653,7 +2653,7 @@ importers:
         version: 4.3.3
       tsup:
         specifier: ^8.3.5
-        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)
+        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)(yaml@2.9.0)
       typescript:
         specifier: ^5.3.3
         version: 5.9.3
@@ -2675,13 +2675,13 @@ importers:
         version: 22.20.5
       tsup:
         specifier: ^8.5.1
-        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)
+        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)(yaml@2.9.0)
       typescript:
         specifier: ^5.3.3
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -2716,7 +2716,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -2754,7 +2754,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -2836,7 +2836,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -2854,7 +2854,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -2876,13 +2876,13 @@ importers:
         version: 0.17.4(@babel/core@8.0.10)(@cloudflare/workers-types@4.20260702.1)(react@19.3.1)(rolldown@1.3.4)(supports-color@10.2.2)(vite@8.4.1)(zod@4.6.7)
       tsup:
         specifier: ^8.5.1
-        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)
+        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)(yaml@2.9.0)
       typescript:
         specifier: ^5.3.3
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -2978,7 +2978,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -2996,7 +2996,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3030,7 +3030,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3051,7 +3051,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3085,7 +3085,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3134,13 +3134,13 @@ importers:
         version: 0.24.6(@opentelemetry/api@1.9.1)(ai@7.0.159)(miniflare@4.20260710.0)(vite@8.4.1)
       tsup:
         specifier: ^8.5.1
-        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)
+        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)(yaml@2.9.0)
       typescript:
         specifier: ^5.3.3
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3165,7 +3165,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3183,7 +3183,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3214,7 +3214,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3310,7 +3310,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3328,7 +3328,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3350,7 +3350,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(msw@2.15.0)(vite@8.4.1)
@@ -3378,7 +3378,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3437,7 +3437,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3487,13 +3487,13 @@ importers:
         version: 10.29.8(preact-render-to-string@6.7.0)
       tsup:
         specifier: ^8.3.5
-        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)
+        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)(yaml@2.9.0)
       typescript:
         specifier: ^5.3.3
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3514,7 +3514,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3566,7 +3566,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3584,7 +3584,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3618,13 +3618,13 @@ importers:
         version: 19.2.8(react@19.2.8)
       tsup:
         specifier: ^8.3.5
-        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)
+        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)(yaml@2.9.0)
       typescript:
         specifier: ^5.3.3
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3633,7 +3633,7 @@ importers:
     devDependencies:
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3664,7 +3664,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3685,7 +3685,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3706,7 +3706,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3728,7 +3728,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3749,7 +3749,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3777,13 +3777,13 @@ importers:
         version: 1.9.18
       tsup:
         specifier: ^8.3.5
-        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)
+        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)(yaml@2.9.0)
       typescript:
         specifier: ^5.3.3
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3805,7 +3805,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3849,7 +3849,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3893,13 +3893,13 @@ importers:
         version: 5.56.8
       tsup:
         specifier: ^8.3.5
-        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)
+        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)(yaml@2.9.0)
       typescript:
         specifier: ^5.3.3
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3941,7 +3941,7 @@ importers:
         version: 1.17.5(@netlify/blobs@11.1.1)
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3968,7 +3968,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -3999,7 +3999,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -4027,13 +4027,13 @@ importers:
         version: 25.0.1(supports-color@10.2.2)
       tsup:
         specifier: ^8.3.5
-        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)
+        version: 8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)(yaml@2.9.0)
       typescript:
         specifier: ^5.3.3
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -4061,7 +4061,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -4086,7 +4086,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -4104,7 +4104,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -4125,7 +4125,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -4156,13 +4156,13 @@ importers:
         version: 2.0.0
       h3:
         specifier: 2.0.8
-        version: 2.0.8(crossws@0.4.12)(ocache@0.3.0)
+        version: 2.0.8
       nf3:
         specifier: 0.3.24
         version: 0.3.24
       nitro:
-        specifier: 3.0.260903-beta
-        version: 3.0.260903-beta(patch_hash=l2a5b7lqxvjeakdt2layzwck24)
+        specifier: 3.0.261221-rc
+        version: 3.0.261221-rc(patch_hash=oorvb2nhldd72fgirik2dcd6du)
       picocolors:
         specifier: ^1.0.0
         version: 1.1.1
@@ -4202,7 +4202,7 @@ importers:
         version: 5.9.3
       vite:
         specifier: 8.4.1
-        version: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+        version: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
         version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1)
@@ -7297,7 +7297,7 @@ packages:
       periscopic: 4.0.3
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
-      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)(yaml@2.9.0)
     dev: false
 
   /@farm.js/tunnel-darwin-arm64@0.1.3:
@@ -7919,7 +7919,7 @@ packages:
     dependencies:
       '@bytecodealliance/jco-transpile': 0.25.0
       oxc-minify: 0.151.0
-      vite: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
     dev: true
 
   /@farming-labs/skew@0.1.0:
@@ -9211,7 +9211,7 @@ packages:
       '@module-federation/dts-plugin': 2.9.2(typescript@5.9.3)
       '@module-federation/runtime': 2.9.2
       '@module-federation/sdk': 2.9.2
-      vite: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
     transitivePeerDependencies:
       - bufferutil
       - typescript
@@ -11093,8 +11093,8 @@ packages:
   /@oxc-project/types@0.160.0:
     resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
 
-  /@oxc-project/types@0.161.0:
-    resolution: {integrity: sha512-9vJdwWhmlmA/bqykS4fdREI7aDvCjoYucXAB8ARsIZWFLx/1NeNXhTPgQab6ZuDp99exJXBlY1mY/oJf7rXYqg==}
+  /@oxc-project/types@0.164.0:
+    resolution: {integrity: sha512-1JjEcP70HexWwqyVcprAljkmeuPuX455ayiUrqnbXEt3NeN/N0+qxCkln3Gywccyd625TfmrqY3nwoLyKO6r6g==}
     dev: true
 
   /@oxfmt/darwin-arm64@0.27.0:
@@ -11467,7 +11467,7 @@ packages:
       debug: 4.4.3(supports-color@10.2.2)
       magic-string: 0.30.21
       picocolors: 1.1.1
-      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vite-prerender-plugin: 0.5.13(vite@8.4.1)
       zimmerframe: 1.1.4
     transitivePeerDependencies:
@@ -11504,7 +11504,7 @@ packages:
       '@prefresh/utils': 1.2.1
       '@rollup/pluginutils': 4.2.1
       preact: 10.29.8(preact-render-to-string@6.7.0)
-      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
     transitivePeerDependencies:
       - supports-color
     dev: false
@@ -13763,8 +13763,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-android-arm-eabi@1.4.0:
-    resolution: {integrity: sha512-XvouOmCwiV6erLhn4u3gtzT3RE/tXmtG+0HS4r7t1sbUmSLzK4ZUsi8/dexfb/jGEgmjdh+9vWjsOz6pjpHw0Q==}
+  /@rolldown/binding-android-arm-eabi@1.6.0:
+    resolution: {integrity: sha512-YMjMgmqf/nk+tzo2uKPmggduG4Ep9PU55Q9neFpo1b22ptLEl0+Ojww4pPh9uFaI7En7ylfX/RUh9WU6RBGq6w==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm]
     os: [android]
@@ -13780,8 +13780,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-android-arm64@1.4.0:
-    resolution: {integrity: sha512-Yp+iVZ3jPyljcLjH+0uJvcWZ4Gn92+hSoWyEJ76YL7LlPT1D5jxIdhi7tFdAJcszVVHn0bE3XnjWtoeMrQnGjA==}
+  /@rolldown/binding-android-arm64@1.6.0:
+    resolution: {integrity: sha512-Arp/Q73KCgnKzor/mYxJe7+Ev3d6aO+hdkK18DdILNRANJ+13MuE5GW6b1msPa56Glselr+WIIMIgvWswbGuMg==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [android]
@@ -13797,8 +13797,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-darwin-arm64@1.4.0:
-    resolution: {integrity: sha512-vROGxLbehwpEJznzoVmAt6unArrRCBVTXAaBnldxHCASDhenMULoPjqZzkWwnQ3/20C/pERj/adTTr9PQynl6w==}
+  /@rolldown/binding-darwin-arm64@1.6.0:
+    resolution: {integrity: sha512-kUcrlr6013TFzjkM4tcZfPFRERTn2RsGgrOjdxCCPrp1Qnx1DXN3fwAQDAtfO7i2KzpzcnVc90YSeI3/8KHGhQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [darwin]
@@ -13814,8 +13814,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-darwin-x64@1.4.0:
-    resolution: {integrity: sha512-A12NhHpNYUBQn6zyQ3Di58VvGdcJID2Knd0+fjOiEA9AnOYl/A4D61skc/J/2DNU4XUB6v59ALhuJQwPUFxXXw==}
+  /@rolldown/binding-darwin-x64@1.6.0:
+    resolution: {integrity: sha512-3yNPT2FTwiEBdkevHdXKtP8a0Q6voIUrSQFPEoljKSPJYEUZybGKkWM1sOxbkpC7MxGKEfx7QjIZN0Fjd1KQWA==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [darwin]
@@ -13831,8 +13831,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-freebsd-x64@1.4.0:
-    resolution: {integrity: sha512-JQEGbCIyh3JiOZwWd4R4AJUSo0g6f4jdsJIkgFizVqw/57rc8j4a3VAw8gJUehSXTH0ZDPSUJWTvuexqZj63lQ==}
+  /@rolldown/binding-freebsd-x64@1.6.0:
+    resolution: {integrity: sha512-76kz89+iJAc5BsCB9/l1+uD0/OcTAEs2sfYD5chqZzYI8Ndpt8omRYrh5PkXfx7ZGtdLj/0QAPOSvMEKiTnVYA==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [freebsd]
@@ -13848,8 +13848,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-arm-gnueabihf@1.4.0:
-    resolution: {integrity: sha512-uIqIOaVL+fXepn9456vCfc6kd1Vej9juCiQHP55tifjtKOvl6k4zVTeEUNcJUHXCSSmDgcTuvMtQU8o9SaDQrQ==}
+  /@rolldown/binding-linux-arm-gnueabihf@1.6.0:
+    resolution: {integrity: sha512-8cKhSRoBx+lZlsSC2wLmxFYRZTdhFL9i2nbmX7X87yV3q0684LJuV/BGLXfegeLq5UDY4I4aaEiMkx3hRaZhlw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm]
     os: [linux]
@@ -13865,8 +13865,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-arm64-gnu@1.4.0:
-    resolution: {integrity: sha512-OLLIjbthXdV25tvt0t/Jg1lOQb3BIIBRd3FwBpIR8w5pLJW5RkWwEEU6izcmh8kTBFOz79MKukqNrt5BNuYLCw==}
+  /@rolldown/binding-linux-arm64-gnu@1.6.0:
+    resolution: {integrity: sha512-UqQU5+Sb1Pz69Owl0aOWPFy0d1n3HAKM5aVATw2nH3IpoZkfMi96p5vJRtjJxEPfPRaA3v5Kdku1ExbeM7lG0A==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [linux]
@@ -13882,8 +13882,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-arm64-musl@1.4.0:
-    resolution: {integrity: sha512-m82cq/8eVjEwNHiqY50PWlMUH7H41PJVuj4B5i6oHjRLvst5uelqfE4ssd+pOcRW0bFn4cyzZ50gXimZghlwSg==}
+  /@rolldown/binding-linux-arm64-musl@1.6.0:
+    resolution: {integrity: sha512-i1FzHA/zY03Ri01exOVOjfDEGn2agbJFWcVjUdr13dGHfoLk6L4O/sN/3eyBBhtFJkPamKYols5Z2fIFk7GonA==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [linux]
@@ -13899,8 +13899,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-ppc64-gnu@1.4.0:
-    resolution: {integrity: sha512-PE0c4F0YSFEu8Ce0QnCoI63gtFQqT2WrJM2PGN3lcR0iXL6CNLMx9h2NrGf4nOWurIvjKBUx8SJ0ol11jNvj+Q==}
+  /@rolldown/binding-linux-ppc64-gnu@1.6.0:
+    resolution: {integrity: sha512-2Yj9aJhXZUXjg832eLgdqx1MFqsLWLC0285bJOPDk8xywNaDMqUo+hDhglwDA0/sj25U0RzB7wGZBxbHGWKxug==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [ppc64]
     os: [linux]
@@ -13916,8 +13916,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-s390x-gnu@1.4.0:
-    resolution: {integrity: sha512-dZdyz6Jopus+HPoGUnFu+y2zJoBdueWw+WV1B3nOaKi//sUnxp6gjLNYlb/srfPnFR/aSX4n3JbdhclzZgDRDA==}
+  /@rolldown/binding-linux-s390x-gnu@1.6.0:
+    resolution: {integrity: sha512-t3ULUwmiMOnCY/g7FlqGJMbjiNZ0L0JcwD9LKQfo+UOVgC2EYStbptS7E0CkyquNAv1RuVISfLgjkLyNo9KIlw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [s390x]
     os: [linux]
@@ -13933,8 +13933,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-x64-gnu@1.4.0:
-    resolution: {integrity: sha512-ORhO42q6+vHmpu9jns2WB3WoBYGLJLJYqtFJLRow0J+WqdGls0W6WTfYIPS6U0/j4JRzkcdH/KEAi1Pa83mcjQ==}
+  /@rolldown/binding-linux-x64-gnu@1.6.0:
+    resolution: {integrity: sha512-Y9Re7e4aVfA/lfgVMbbMb9+D2d4kZzqnIz1EpfM38anIuz2fE1TkJt+143oXY7qvOk+lyVBxljBXWaWRdUZlCg==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [linux]
@@ -13950,8 +13950,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-linux-x64-musl@1.4.0:
-    resolution: {integrity: sha512-7vfFdVAExGFf2Kh9RDJKtID/M/p/BDohXjWXHonANmFu+cPgYqpTFjsm7KgBkKnBo1LYcz4yTn1QISl+W9GGzw==}
+  /@rolldown/binding-linux-x64-musl@1.6.0:
+    resolution: {integrity: sha512-OxehJv+vK1JmD950aDJ60SdunzRWgXs3CEu0L7TSObEN9KLfK6ivszN2t7U+Yyd5oFK7ltkkfd3IAdio5triJw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [linux]
@@ -13967,8 +13967,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-openharmony-arm64@1.4.0:
-    resolution: {integrity: sha512-xR9cPk5OrPYlvVfbnI9VdomeeGweeuVAlcZ+KepplkhRkmG3+ySWW7tAvdPCfH0qXprZUSYUrK5zeGH8/YsyEw==}
+  /@rolldown/binding-openharmony-arm64@1.6.0:
+    resolution: {integrity: sha512-RaxEZO6i52uiwpySyPtHtt+5piyxCGuK+3wKiR79rYpEa8S0/4ckQ4589m8yhRZuRWuZo8JsmfhT/LDF8GbLCA==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [openharmony]
@@ -13985,13 +13985,13 @@ packages:
       '@oxc-project/types': 0.160.0
     optional: true
 
-  /@rolldown/binding-wasm32-wasi@1.4.0:
-    resolution: {integrity: sha512-Bi7qc/VJz4duyeXTJ1nI0HO/D+maonNcInrCFx3llXWWVJvZWRWpWUPNnGcdmf9X+cZtX0vJaFWC7dVUKFGpvw==}
+  /@rolldown/binding-wasm32-wasi@1.6.0:
+    resolution: {integrity: sha512-YNbCfRtylAMEQkflmrQoUXmkmJ1lURu/Fm7SWHw3Pb3ZRhnFiOc4Ma+57/qHGF2tiQfOW/3J7gUk6xHpzw1Maw==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
     cpu: [wasm32]
     requiresBuild: true
     dependencies:
-      '@oxc-project/types': 0.161.0
+      '@oxc-project/types': 0.164.0
     dev: true
     optional: true
 
@@ -14003,8 +14003,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-win32-arm64-msvc@1.4.0:
-    resolution: {integrity: sha512-/MMbq8Mi+juPmbS28EBuGF9ehP3iN2ExyxuZFae8msWHV0bOsxGD4/9GS/awOTy351CakTPUMBWRHFXdKYjFgw==}
+  /@rolldown/binding-win32-arm64-msvc@1.6.0:
+    resolution: {integrity: sha512-8sFFBSzh/1HOH31mK2lvjVKsWB/nWS8SpxV/WmaJEsvhr2xQ4umPknatY2vDVPlq/L8om65dGZyRDlnz5gwD1Q==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [arm64]
     os: [win32]
@@ -14020,8 +14020,8 @@ packages:
     requiresBuild: true
     optional: true
 
-  /@rolldown/binding-win32-x64-msvc@1.4.0:
-    resolution: {integrity: sha512-5o9rlhYacTJjg6lmW/FxDNzVUhXja0OIsEZ0eexT5aauCaFlWu4bv5zCt2ZcXq3Wq2C6RWSEHjBemldmwIOj4A==}
+  /@rolldown/binding-win32-x64-msvc@1.6.0:
+    resolution: {integrity: sha512-LQWydeQypYkdXkFeOVqhzvqajAsiVGaUdwOSa4lojwYv17SNCpelIPhLeTiZt3suqe8SEk1toilbAw77g3pRAw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [win32]
@@ -14049,7 +14049,7 @@ packages:
       '@babel/core': 8.0.10
       picomatch: 4.0.7
       rolldown: 1.3.4
-      vite: 8.4.1(@types/node@20.19.21)
+      vite: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
 
   /@rolldown/pluginutils@1.0.0-rc.3:
     resolution: {integrity: sha512-eybk3TjzzzV97Dlj5c+XrBFW57eTNhzod66y9HrBlzJ6NsCrWCp/2kaPS3K9wJmurBC0Tdw4yPjXKZqlznim3Q==}
@@ -14800,7 +14800,7 @@ packages:
       magic-string: 1.4.3
       obug: 2.1.4
       svelte: 5.56.8
-      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitefu: 1.1.3(vite@8.4.1)
     dev: false
 
@@ -14961,7 +14961,7 @@ packages:
       '@tailwindcss/node': 4.3.3
       '@tailwindcss/oxide': 4.3.3
       tailwindcss: 4.3.3
-      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)(yaml@2.9.0)
     dev: true
 
   /@tanstack/ai-client@1.4.0(@opentelemetry/api@1.9.1)(zod@4.6.7):
@@ -15721,7 +15721,7 @@ packages:
       '@rolldown/pluginutils': 1.0.0-rc.3
       '@types/babel__core': 7.20.5
       react-refresh: 0.18.0
-      vite: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
     transitivePeerDependencies:
       - supports-color
     dev: true
@@ -15743,7 +15743,7 @@ packages:
         optional: true
     dependencies:
       '@rolldown/pluginutils': 1.0.1
-      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)(yaml@2.9.0)
     dev: false
 
   /@vitejs/plugin-rsc@0.5.38(react-dom@19.3.1)(react-server-dom-webpack@19.3.1)(react@19.3.1)(vite@8.4.1):
@@ -15768,7 +15768,7 @@ packages:
       srvx: 1.0.8
       strip-literal: 4.0.0
       turbo-stream: 3.2.1
-      vite: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitefu: 1.1.3(vite@8.4.1)
     dev: true
 
@@ -15780,7 +15780,7 @@ packages:
       vue: ^3.2.25
     dependencies:
       '@rolldown/pluginutils': 1.0.1
-      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vue: 3.5.44(typescript@5.9.3)
     dev: false
 
@@ -15829,7 +15829,7 @@ packages:
       estree-walker: 3.0.3
       magic-string: 1.4.3
       msw: 2.15.0(@types/node@22.20.5)(typescript@5.9.3)
-      vite: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
     dev: true
 
   /@vitest/mocker@5.0.5(vite@8.4.1):
@@ -15847,7 +15847,7 @@ packages:
       '@vitest/spy': 5.0.5
       estree-walker: 3.0.3
       magic-string: 1.4.3
-      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)(yaml@2.9.0)
 
   /@vitest/spy@5.0.5:
     resolution: {integrity: sha512-lwJRExuH417257Q5wv9QYugN9IMJkoxcrKrYxGPQkBzl7wlNpTUxD/5yNX4ESKVUIShKPgkGchYPFMWOOk0wzw==}
@@ -16262,7 +16262,7 @@ packages:
       consola: 3.4.2
       croner: 10.0.1
       jiti: 2.7.0
-      nitro: 3.0.260903-beta(patch_hash=l2a5b7lqxvjeakdt2layzwck24)
+      nitro: 3.0.260903-beta
       srvx: 1.0.5
       unstorage: 2.0.0-alpha.10
     dev: false
@@ -16311,7 +16311,7 @@ packages:
       partyserver: 0.5.8(@cloudflare/workers-types@4.20260702.1)
       partysocket: 1.3.0(react@19.3.1)
       react: 19.3.1
-      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       yaml: 2.9.0
       yargs: 18.0.0
       zod: 4.6.7
@@ -16368,7 +16368,7 @@ packages:
       partyserver: 0.5.8(@cloudflare/workers-types@5.20260716.1)
       partysocket: 1.3.0(react@19.3.1)
       react: 19.3.1
-      vite: 8.4.1(@types/node@20.19.21)
+      vite: 8.4.1(@types/node@20.19.21)(yaml@2.9.0)
       yaml: 2.9.0
       yargs: 18.0.0
       zod: 4.6.7
@@ -18052,16 +18052,6 @@ packages:
     dependencies:
       uncrypto: 0.1.3
 
-  /crossws@0.4.10(srvx@0.11.22):
-    resolution: {integrity: sha512-pz3oubH/dt12KjqsUB0IuXW4nwRDQ583iDsP4555Cpdqx0NoU7pGlWBcayyFI8f/l/idRpgjMEfwuOxSWJYlIA==}
-    peerDependencies:
-      srvx: '>=0.11.5'
-    peerDependenciesMeta:
-      srvx:
-        optional: true
-    dependencies:
-      srvx: 0.11.22
-
   /crossws@0.4.12(srvx@0.11.22):
     resolution: {integrity: sha512-aypfsr6t0uNvkqaZc6zvBfXzC6pLI0/sIulpkV6RwCVtZqG5ebBzv4weImKK0VNCj91Wl9F5j7p5WU4MNrybng==}
     peerDependencies:
@@ -18072,7 +18062,7 @@ packages:
     dependencies:
       srvx: 0.11.22
 
-  /crossws@0.4.12(srvx@1.0.5):
+  /crossws@0.4.12(srvx@1.0.11):
     resolution: {integrity: sha512-aypfsr6t0uNvkqaZc6zvBfXzC6pLI0/sIulpkV6RwCVtZqG5ebBzv4weImKK0VNCj91Wl9F5j7p5WU4MNrybng==}
     peerDependencies:
       srvx: '>=0.11.5'
@@ -18080,19 +18070,18 @@ packages:
       srvx:
         optional: true
     dependencies:
-      srvx: 1.0.5
+      srvx: 1.0.11
     dev: false
 
-  /crossws@0.4.12(srvx@1.0.8):
-    resolution: {integrity: sha512-aypfsr6t0uNvkqaZc6zvBfXzC6pLI0/sIulpkV6RwCVtZqG5ebBzv4weImKK0VNCj91Wl9F5j7p5WU4MNrybng==}
+  /crossws@0.4.17(srvx@1.0.11):
+    resolution: {integrity: sha512-YG2kyfafNXKmu7e6k64yrj6whrw7m5sBIsOSXOlJ/72X3TQWRQuw8DhvXFDcBk8HF77PnTSygnm7xpYCTnFpow==}
     peerDependencies:
       srvx: '>=0.11.5'
     peerDependenciesMeta:
       srvx:
         optional: true
     dependencies:
-      srvx: 1.0.8
-    dev: false
+      srvx: 1.0.11
 
   /css-background-parser@0.1.0:
     resolution: {integrity: sha512-2EZLisiZQ+7m4wwur/qiYJRniHX4K5Tc9w93MT3AS0WS1u5kaZ4FKXlOTBhOjc+CgEgPiGY+fX1yWD8UwpEqUA==}
@@ -18980,12 +18969,20 @@ packages:
     resolution: {integrity: sha512-S8EFBKyznRwPVwayK187cYjvnpgC92xy+q0BIF++V965pfjMVVRbQ/HoTYGA/1EHmZ7E68k6Heq+4WnvVhOL5w==}
     hasBin: true
     dependencies:
-      crossws: 0.4.12(srvx@1.0.8)
+      crossws: 0.4.12(srvx@1.0.11)
       exsolve: 1.1.1
       httpxy: 0.5.5
-      srvx: 1.0.8
+      srvx: 1.0.11
     dev: false
     patched: true
+
+  /env-runner@0.3.15:
+    resolution: {integrity: sha512-5BDKWx8imeh01y6xqKfuXKoWY3/gtXCYUPIi7RwTd/p0euaLoY3xICjQWKxmMd3nvledRvKKjFxT9HbYvmgSnQ==}
+    hasBin: true
+    dependencies:
+      crossws: 0.4.17(srvx@1.0.11)
+      srvx: 1.0.11
+    dev: false
 
   /error-stack-parser-es@1.0.5:
     resolution: {integrity: sha512-5qucVt2XcuGMcEGgWI7i+yZpmpByQ8J1lHhcL7PwqCwu9FPP3VUXzT4ltHe5i2z9dePwEHcDVOAfSnHsOlCXRA==}
@@ -20724,7 +20721,7 @@ packages:
       ufo: 1.6.4
       uncrypto: 0.1.3
 
-  /h3@2.0.1-rc.22(crossws@0.4.10):
+  /h3@2.0.1-rc.22(crossws@0.4.12):
     resolution: {integrity: sha512-Esv0DMIuPkCTSWCA0vO73vcTqwzH1wjSrAO1TXNu/K3up1sZHa9EKMapbmxCDYBeymC3fVTk4qxp7ogQWQ+KgA==}
     engines: {node: '>=20.11.1'}
     hasBin: true
@@ -20734,13 +20731,13 @@ packages:
       crossws:
         optional: true
     dependencies:
-      crossws: 0.4.10(srvx@0.11.22)
+      crossws: 0.4.12(srvx@0.11.22)
       rou3: 0.8.1
       srvx: 0.11.22
 
-  /h3@2.0.1-rc.31:
-    resolution: {integrity: sha512-AG7qZzF99a0BSYoXT3evJgIhwSIUKow7R+hwkLRZS06WJ9nbSb7QXUDgs1ByBjp6svTvl++N/GKA7I9YPz9cQQ==}
-    engines: {node: '>=20.11.1'}
+  /h3@2.0.8:
+    resolution: {integrity: sha512-ENuKlF9kC6E6PrvY1PUyE0qkrnnPTIt2/v48uyEEfTVfgoiqBCE0uwwf++2XrWwT1gxjQBDLQ8PAsmZVniKvTw==}
+    engines: {node: '>=20.19.0'}
     hasBin: true
     peerDependencies:
       crossws: ^0.4.12
@@ -20751,9 +20748,9 @@ packages:
       ocache:
         optional: true
     dependencies:
-      rou3: 0.9.2
+      rou3: 1.0.0
       srvx: 1.0.8
-    dev: true
+    dev: false
 
   /h3@2.0.8(crossws@0.4.12)(ocache@0.3.0):
     resolution: {integrity: sha512-ENuKlF9kC6E6PrvY1PUyE0qkrnnPTIt2/v48uyEEfTVfgoiqBCE0uwwf++2XrWwT1gxjQBDLQ8PAsmZVniKvTw==}
@@ -20768,11 +20765,29 @@ packages:
       ocache:
         optional: true
     dependencies:
-      crossws: 0.4.12(srvx@1.0.5)
+      crossws: 0.4.12(srvx@1.0.11)
       ocache: 0.3.0
       rou3: 1.0.0
-      srvx: 1.0.8
+      srvx: 1.0.11
     dev: false
+
+  /h3@2.1.2(crossws@0.4.17)(ocache@0.3.3):
+    resolution: {integrity: sha512-dg3f8qE/v9U5KORmzTo8uTpp9HdjnQkEfRrEow0V5t4gxzrLJEA1jR2A+XP4CwaVrVsYN36d02JaS/gezHttTA==}
+    engines: {node: '>=20.19.0'}
+    hasBin: true
+    peerDependencies:
+      crossws: ^0.4.12
+      ocache: '>=0.3.0'
+    peerDependenciesMeta:
+      crossws:
+        optional: true
+      ocache:
+        optional: true
+    dependencies:
+      crossws: 0.4.17(srvx@1.0.11)
+      ocache: 0.3.3
+      rou3: 1.0.0
+      srvx: 1.0.11
 
   /has-bigints@1.1.0:
     resolution: {integrity: sha512-R3pbpkcIqv2Pm3dUwgjclDRVmWpTJW2DcMzcIhEXEx1oh/CEMObMm3KLmRJOdvhM7o4uQBnwr8pzRK2sJWIqfg==}
@@ -23711,10 +23726,10 @@ packages:
         optional: true
     dependencies:
       consola: 3.4.2
-      crossws: 0.4.10(srvx@0.11.22)
+      crossws: 0.4.12(srvx@0.11.22)
       db0: 0.3.4(@libsql/client@0.17.4)(mysql2@3.24.6)
       env-runner: 0.1.16(miniflare@4.20260710.0)
-      h3: 2.0.1-rc.22(crossws@0.4.10)
+      h3: 2.0.1-rc.22(crossws@0.4.12)
       hookable: 6.1.1
       nf3: 0.3.22
       ocache: 0.1.5
@@ -23724,7 +23739,7 @@ packages:
       srvx: 0.11.22
       unenv: 2.0.0-rc.24
       unstorage: 2.0.0-alpha.7(db0@0.3.4)(ofetch@2.0.0-alpha.3)
-      vite: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
     transitivePeerDependencies:
       - '@azure/app-configuration'
       - '@azure/cosmos'
@@ -23757,13 +23772,13 @@ packages:
       - uploadthing
       - wrangler
 
-  /nitro@3.0.260903-beta(patch_hash=l2a5b7lqxvjeakdt2layzwck24):
+  /nitro@3.0.260903-beta:
     resolution: {integrity: sha512-54gANPi62O8rfMvepiJUVuIzEIinYfpeHbebywlLxvVTgIYXDwSvpaU9Id+0sJOBjBx0wC1/CVYXJkH7SY+l0g==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     dependencies:
       consola: 3.4.2
-      crossws: 0.4.12(srvx@1.0.5)
+      crossws: 0.4.12(srvx@1.0.11)
       db0: 0.4.1
       env-runner: 0.2.3(patch_hash=l2rvdcd72z3xt3hjnj4k4adnyi)
       h3: 2.0.8(crossws@0.4.12)(ocache@0.3.0)
@@ -23772,9 +23787,22 @@ packages:
       ocache: 0.3.0
       rolldown: 1.3.4
       rou3: 0.9.2
-      srvx: 1.0.5
+      srvx: 1.0.11
       unenv: 2.0.0-rc.24
       unstorage: 2.0.0-alpha.10
+    dev: false
+
+  /nitro@3.0.261221-rc(patch_hash=oorvb2nhldd72fgirik2dcd6du):
+    resolution: {integrity: sha512-iiZXZBLUR1uRmwlW4njWnqdif7bDIskybuVitfxfZMnS4Q0R6BFPOpxXysri9ot9MhLeu75vkrRO38T1GgO7RA==}
+    engines: {node: '>=22.22.0'}
+    hasBin: true
+    dependencies:
+      crossws: 0.4.17(srvx@1.0.11)
+      env-runner: 0.3.15
+      h3: 2.1.2(crossws@0.4.17)(ocache@0.3.3)
+      ocache: 0.3.3
+      rou3: 1.0.0
+      srvx: 1.0.11
     dev: false
     patched: true
 
@@ -24006,6 +24034,9 @@ packages:
   /ocache@0.3.0:
     resolution: {integrity: sha512-RS/9P0zeBb0gDJmadGERLH8lZNXK7xbufTDhclkXGvFGTsj0G4M5/cLk+mizcERH29mLXNnocfB5wjcK70wGJg==}
     dev: false
+
+  /ocache@0.3.3:
+    resolution: {integrity: sha512-FvttiASZtEWuRBKMcue1N1bOPzgBmlZ3Y1ZWgqKg+gEyYuiRQQe4Sf81G86dXCp+wNHFd9iVeWvhZn4iv8McOw==}
 
   /ofetch@1.5.1:
     resolution: {integrity: sha512-2W4oUZlVaqAPAil6FUg/difl6YhqhUR7x2eZY4bQCko22UXg3hptq9KLQdqFClV+Wu85UX7hNtdGTngi/1BxcA==}
@@ -24596,7 +24627,7 @@ packages:
     resolution: {integrity: sha512-0WdnFQYUrPGGTFu1uOqD2s7omwua8xaeYGdO6rb88oD5yJ/4pPHDA4sdWqfD8wQVfCny563n/HQS7zTFft+f/g==}
     dev: false
 
-  /postcss-load-config@6.0.1(postcss@8.5.32):
+  /postcss-load-config@6.0.1(postcss@8.5.32)(yaml@2.9.0):
     resolution: {integrity: sha512-oPtTM4oerL+UXmx+93ytZVN82RrlY/wPUV8IeDxFrzIjXOLF1pN+EmKPLbubvKHT2HC20xXsCAH2Z+CKV6Oz/g==}
     engines: {node: '>= 18'}
     peerDependencies:
@@ -24616,6 +24647,7 @@ packages:
     dependencies:
       lilconfig: 3.1.3
       postcss: 8.5.32
+      yaml: 2.9.0
     dev: true
 
   /postcss-value-parser@4.2.0:
@@ -25817,7 +25849,7 @@ packages:
       glob: 10.5.0
     dev: false
 
-  /rolldown-plugin-dts@0.16.11(rolldown@1.4.0)(supports-color@10.2.2)(typescript@5.9.3):
+  /rolldown-plugin-dts@0.16.11(rolldown@1.6.0)(supports-color@10.2.2)(typescript@5.9.3):
     resolution: {integrity: sha512-9IQDaPvPqTx3RjG2eQCK5GYZITo203BxKunGI80AGYicu1ySFTUyugicAaTZWRzFWh9DSnzkgNeMNbDWBbSs0w==}
     engines: {node: '>=20.18.0'}
     peerDependencies:
@@ -25845,7 +25877,7 @@ packages:
       dts-resolver: 2.1.2
       get-tsconfig: 4.12.0
       magic-string: 0.30.21
-      rolldown: 1.4.0
+      rolldown: 1.6.0
       typescript: 5.9.3
     transitivePeerDependencies:
       - oxc-resolver
@@ -25877,30 +25909,30 @@ packages:
       '@rolldown/binding-win32-arm64-msvc': 1.3.4
       '@rolldown/binding-win32-x64-msvc': 1.3.4
 
-  /rolldown@1.4.0:
-    resolution: {integrity: sha512-Ta8smLdthVphb6Zmlyv4YisqDiIYDEbBq1YredOKKeZ2BiA20iQNdXH2Ox6k8y0g+sqH3JOu46rvnaU2MmO8nQ==}
+  /rolldown@1.6.0:
+    resolution: {integrity: sha512-H0C5vEUKNnSf+RE2ZAx4VHMOX8taWVXwTaQTXVvluKxJyew/IBeyK+WzAIobk4CkV7RGkxb43SVnggpsk4O3MQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     dependencies:
-      '@oxc-project/types': 0.161.0
+      '@oxc-project/types': 0.164.0
       '@rolldown/pluginutils': 1.0.1
     optionalDependencies:
-      '@rolldown/binding-android-arm-eabi': 1.4.0
-      '@rolldown/binding-android-arm64': 1.4.0
-      '@rolldown/binding-darwin-arm64': 1.4.0
-      '@rolldown/binding-darwin-x64': 1.4.0
-      '@rolldown/binding-freebsd-x64': 1.4.0
-      '@rolldown/binding-linux-arm-gnueabihf': 1.4.0
-      '@rolldown/binding-linux-arm64-gnu': 1.4.0
-      '@rolldown/binding-linux-arm64-musl': 1.4.0
-      '@rolldown/binding-linux-ppc64-gnu': 1.4.0
-      '@rolldown/binding-linux-s390x-gnu': 1.4.0
-      '@rolldown/binding-linux-x64-gnu': 1.4.0
-      '@rolldown/binding-linux-x64-musl': 1.4.0
-      '@rolldown/binding-openharmony-arm64': 1.4.0
-      '@rolldown/binding-wasm32-wasi': 1.4.0
-      '@rolldown/binding-win32-arm64-msvc': 1.4.0
-      '@rolldown/binding-win32-x64-msvc': 1.4.0
+      '@rolldown/binding-android-arm-eabi': 1.6.0
+      '@rolldown/binding-android-arm64': 1.6.0
+      '@rolldown/binding-darwin-arm64': 1.6.0
+      '@rolldown/binding-darwin-x64': 1.6.0
+      '@rolldown/binding-freebsd-x64': 1.6.0
+      '@rolldown/binding-linux-arm-gnueabihf': 1.6.0
+      '@rolldown/binding-linux-arm64-gnu': 1.6.0
+      '@rolldown/binding-linux-arm64-musl': 1.6.0
+      '@rolldown/binding-linux-ppc64-gnu': 1.6.0
+      '@rolldown/binding-linux-s390x-gnu': 1.6.0
+      '@rolldown/binding-linux-x64-gnu': 1.6.0
+      '@rolldown/binding-linux-x64-musl': 1.6.0
+      '@rolldown/binding-openharmony-arm64': 1.6.0
+      '@rolldown/binding-wasm32-wasi': 1.6.0
+      '@rolldown/binding-win32-arm64-msvc': 1.6.0
+      '@rolldown/binding-win32-x64-msvc': 1.6.0
     dev: true
 
   /rollup@4.67.2:
@@ -25956,11 +25988,11 @@ packages:
 
   /rou3@0.9.2:
     resolution: {integrity: sha512-3SOzvaAg8rkHrXtRjpCvCvbyO5to9oOO27Z/XqHEYXfMRVSw/qMIVdmaOk9W2lcRLtR6dlqTjo9hDeJk70QBYQ==}
+    dev: false
 
   /rou3@1.0.0:
     resolution: {integrity: sha512-ySeaQkSrua+ut9g+65I7FHqOFBaY8tV0FmccXItoq0q21se32Q3u4YiW7/RqXSosWgYJaaKwRHXy3BST9PeCNQ==}
     engines: {node: '>=20.19.0'}
-    dev: false
 
   /router@2.2.0(supports-color@10.2.2):
     resolution: {integrity: sha512-nLTrUKm2UyiL7rlhapu/Zl45FwNgkZGaCpZbIHajDYgwlJCOzLSk+cIPAnsEqV955GjILJnKbdQC1nVPz+gAYQ==}
@@ -26602,6 +26634,11 @@ packages:
 
   /srvx@0.11.22:
     resolution: {integrity: sha512-LqZxxBDMKuMAZzFzJnDCkFOrs9MZQZr0LvHiO/SuSZVdQaXD7xQ5UWTUxheJrQPve1qk9MG2B/yttUvJxw8egQ==}
+    engines: {node: '>=20.16.0'}
+    hasBin: true
+
+  /srvx@1.0.11:
+    resolution: {integrity: sha512-EiQ9BorpHby+cp3qjYhQ/zIV4TYW7MrFqj20c64nkpScOpSC5Vx66kvmonm61q4oWm3dlk94KpWFntbo9sLVmg==}
     engines: {node: '>=20.16.0'}
     hasBin: true
 
@@ -27303,8 +27340,8 @@ packages:
       diff: 8.0.2
       empathic: 2.0.0
       hookable: 5.5.3
-      rolldown: 1.4.0
-      rolldown-plugin-dts: 0.16.11(rolldown@1.4.0)(supports-color@10.2.2)(typescript@5.9.3)
+      rolldown: 1.6.0
+      rolldown-plugin-dts: 0.16.11(rolldown@1.6.0)(supports-color@10.2.2)(typescript@5.9.3)
       semver: 7.7.3
       tinyexec: 1.0.1
       tinyglobby: 0.2.17
@@ -27334,7 +27371,7 @@ packages:
     engines: {node: '>=0.6.x'}
     dev: true
 
-  /tsup@8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3):
+  /tsup@8.5.1(postcss@8.5.32)(supports-color@10.2.2)(typescript@5.9.3)(yaml@2.9.0):
     resolution: {integrity: sha512-xtgkqwdhpKWr3tKPmCkvYmS9xnQK3m3XgxZHwSUjvfTjp7YfXe5tT3GgWi0F2N+ZSMsOeWeZFh7ZZFg5iPhing==}
     engines: {node: '>=18'}
     hasBin: true
@@ -27363,7 +27400,7 @@ packages:
       joycon: 3.1.1
       picocolors: 1.1.1
       postcss: 8.5.32
-      postcss-load-config: 6.0.1(postcss@8.5.32)
+      postcss-load-config: 6.0.1(postcss@8.5.32)(yaml@2.9.0)
       resolve-from: 5.0.0
       rollup: 4.67.2
       source-map: 0.7.6
@@ -28144,7 +28181,7 @@ packages:
       merge-anything: 5.1.7
       solid-js: 1.9.18
       solid-refresh: 0.6.3(solid-js@1.9.18)(supports-color@10.2.2)
-      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       vitefu: 1.1.3(vite@8.4.1)
     transitivePeerDependencies:
       - supports-color
@@ -28155,7 +28192,7 @@ packages:
     peerDependencies:
       vite: ^2 || ^3 || ^4 || ^5 || ^6 || ^7 || ^8
     dependencies:
-      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)(yaml@2.9.0)
     dev: false
 
   /vite-prerender-plugin@0.5.13(vite@8.4.1):
@@ -28169,10 +28206,10 @@ packages:
       simple-code-frame: 1.3.0
       source-map: 0.7.6
       stack-trace: 1.0.0
-      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
     dev: false
 
-  /vite@8.4.1(@types/node@20.19.21):
+  /vite@8.4.1(@types/node@20.19.21)(yaml@2.9.0):
     resolution: {integrity: sha512-2bl8n3+GkKBKQQR8CZC+t+3NvjWCBNh9S0Dbfu7hr7+Jjeg71jcZk7uKF6mo8GZXjIws+Nl6jhvAfHUO320VuQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
@@ -28221,11 +28258,12 @@ packages:
       postcss: 8.5.34
       rolldown: 1.3.4
       tinyglobby: 0.2.17
+      yaml: 2.9.0
     optionalDependencies:
       fsevents: 2.3.3
       napi-windows-process-start-time: 0.1.0
 
-  /vite@8.4.1(@types/node@22.20.5)(esbuild@0.27.3):
+  /vite@8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0):
     resolution: {integrity: sha512-2bl8n3+GkKBKQQR8CZC+t+3NvjWCBNh9S0Dbfu7hr7+Jjeg71jcZk7uKF6mo8GZXjIws+Nl6jhvAfHUO320VuQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
@@ -28275,11 +28313,12 @@ packages:
       postcss: 8.5.34
       rolldown: 1.3.4
       tinyglobby: 0.2.17
+      yaml: 2.9.0
     optionalDependencies:
       fsevents: 2.3.3
       napi-windows-process-start-time: 0.1.0
 
-  /vite@8.4.1(@types/node@22.20.5)(esbuild@0.28.1):
+  /vite@8.4.1(@types/node@22.20.5)(esbuild@0.28.1)(yaml@2.9.0):
     resolution: {integrity: sha512-2bl8n3+GkKBKQQR8CZC+t+3NvjWCBNh9S0Dbfu7hr7+Jjeg71jcZk7uKF6mo8GZXjIws+Nl6jhvAfHUO320VuQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
@@ -28329,59 +28368,6 @@ packages:
       postcss: 8.5.34
       rolldown: 1.3.4
       tinyglobby: 0.2.17
-    optionalDependencies:
-      fsevents: 2.3.3
-      napi-windows-process-start-time: 0.1.0
-
-  /vite@8.4.1(@types/node@22.20.5)(yaml@2.9.0):
-    resolution: {integrity: sha512-2bl8n3+GkKBKQQR8CZC+t+3NvjWCBNh9S0Dbfu7hr7+Jjeg71jcZk7uKF6mo8GZXjIws+Nl6jhvAfHUO320VuQ==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    hasBin: true
-    peerDependencies:
-      '@types/node': ^20.19.0 || >=22.12.0
-      '@vitejs/devtools': ^0.7.1 || ^0.8.0
-      esbuild: ^0.27.0 || ^0.28.0
-      jiti: '>=1.21.0'
-      less: ^4.0.0
-      sass: ^1.70.0
-      sass-embedded: ^1.70.0
-      stylus: '>=0.54.8'
-      sugarss: ^5.0.0
-      terser: ^5.16.0
-      tsx: ^4.8.1
-      yaml: ^2.4.2
-    peerDependenciesMeta:
-      '@types/node':
-        optional: true
-      '@vitejs/devtools':
-        optional: true
-      esbuild:
-        optional: true
-      jiti:
-        optional: true
-      less:
-        optional: true
-      sass:
-        optional: true
-      sass-embedded:
-        optional: true
-      stylus:
-        optional: true
-      sugarss:
-        optional: true
-      terser:
-        optional: true
-      tsx:
-        optional: true
-      yaml:
-        optional: true
-    dependencies:
-      '@types/node': 22.20.5
-      lightningcss: 1.33.0
-      picomatch: 4.0.7
-      postcss: 8.5.34
-      rolldown: 1.3.4
-      tinyglobby: 0.2.17
       yaml: 2.9.0
     optionalDependencies:
       fsevents: 2.3.3
@@ -28395,7 +28381,7 @@ packages:
       vite:
         optional: true
     dependencies:
-      vite: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
 
   /vitest@5.0.5(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(jsdom@25.0.1)(vite@8.4.1):
     resolution: {integrity: sha512-cPODOMF8YnkiiYtDdHo6n4wWmBrOBBbOIYH2d33M4l3CdNn72h+qMmO6uXffUN6A5AZFXNND/d+krS9mgkXRfg==}
@@ -28454,7 +28440,7 @@ packages:
       tinybench: 6.2.2
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.28.1)(yaml@2.9.0)
       why-is-node-running: 3.2.1
     transitivePeerDependencies:
       - msw
@@ -28515,7 +28501,7 @@ packages:
       tinybench: 6.2.2
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       why-is-node-running: 3.2.1
     transitivePeerDependencies:
       - msw
@@ -28576,7 +28562,7 @@ packages:
       tinybench: 6.2.2
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 8.4.1(@types/node@22.20.5)(yaml@2.9.0)
+      vite: 8.4.1(@types/node@22.20.5)(esbuild@0.27.3)(yaml@2.9.0)
       why-is-node-running: 3.2.1
     transitivePeerDependencies:
       - msw

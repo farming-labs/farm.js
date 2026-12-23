@@ -760,7 +760,11 @@ async function writeAzureEntry(buildDir: string): Promise<Pick<NitroConfig, "ent
   const entry = path.join(buildDir, "farm-azure-entry.mjs");
   const nitroAzureUtils = core.resolveNitroAzureUtils(runtimeRequire.resolve("nitro"));
   writeFileSync(entry, core.createFarmAzureEntry({ nitroAzureUtils }), "utf-8");
-  return { entry, azure: { config: { platform: { apiRuntime: core.AZURE_API_RUNTIME } } } };
+  return {
+    entry,
+    // Farm.js's entry exports the `handle` function that Azure's version 3 model calls.
+    azure: { functionsVersion: 3, config: { platform: { apiRuntime: core.AZURE_API_RUNTIME } } },
+  };
 }
 
 export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void> {

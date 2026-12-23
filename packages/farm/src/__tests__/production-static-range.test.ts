@@ -1,7 +1,9 @@
 // @vitest-environment node
 
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -255,8 +257,20 @@ describe("createNitroStaticRangePlugin", () => {
       expect(load(`${handlerFile}?import`)).toBe(FARM_NITRO_STATIC_HANDLER_SOURCE);
       expect(load(path.join(nitroDir, "app", "internal", "static.mjs"))).toBeNull();
 
+      // The installed Nitro answers ranges, so Farm keeps its handler and changes two details.
+      const nitroHandler = path.join(
+        path.dirname(realpathSync(createRequire(import.meta.url).resolve("nitro/package.json"))),
+        "dist/runtime/internal/static.mjs",
+      );
+      await fs.copyFile(nitroHandler, handlerFile);
+      const adapted = load(handlerFile);
+      expect(adapted).toContain(
+        'const Encodings = {"zstd":".zst","br":".br","gzip":".gz","identity":""};',
+      );
+      expect(adapted).toContain("Promise.resolve(readAsset(id, range))");
+
       await fs.writeFile(handlerFile, 'event.res.headers.set("Accept-Ranges", "bytes");');
-      expect(load(handlerFile)).toBeNull();
+      expect(() => load(handlerFile)).toThrow("Nitro's static file handler changed");
     } finally {
       await fs.rm(nitroDir, { recursive: true, force: true });
     }
