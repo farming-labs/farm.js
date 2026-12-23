@@ -537,8 +537,6 @@ test("navigations and actions name the deployment that rendered the page", async
     expect((await navigation).headers()[header], `navigation from ${start}`).toBe(deploymentId);
     await expect(page.getByRole("heading", { name: "Action" })).toBeVisible();
 
-    // In islands mode, an action is matched by the deployment cookie instead of the header.
-    if (mode === "islands") continue;
     const action = page.waitForRequest((sent) => sent.method() === "POST");
     await page.getByLabel("Title").fill(`Deployment ${randomUUID()}`);
     await page.getByRole("button", { name: "Add", exact: true }).click();

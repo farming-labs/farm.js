@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import type { ActionRequestInit } from "@farm.js/islx/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { subscribeFarmCacheInvalidation } from "../cache-invalidation";
 import { getFarmClientDataCache } from "../client-cache";
+import { createFarmDeploymentMismatchResponse } from "../deployment";
 import { farmIslandsLazyActionInterceptor } from "../islands-action-call";
 import { farmIslandsActionInterceptor } from "../islands-action-client";
 // What a page that runs a server query has loaded: the runtime that keeps the query making a call.
@@ -15,6 +17,7 @@ describe.each([
 ])("%s", (_name, interceptor) => {
   afterEach(() => {
     getFarmClientDataCache().delete("todos");
+    vi.unstubAllGlobals();
   });
 
   it("returns the value of Farm's result, and drops the keys the action invalidated", async () => {
@@ -60,6 +63,50 @@ describe.each([
       name: "ServerActionError",
       message: "Server function failed",
     });
+  });
+
+  it("names the deployment that rendered the page with each call", async () => {
+    const sent: unknown[] = [];
+    const next = async (request?: ActionRequestInit) => sent.push(request?.headers);
+    await interceptor(call, next);
+    vi.stubGlobal("__FARM_DEPLOYMENT_ID__", "release-a");
+    await interceptor(call, next);
+    expect(sent).toEqual([undefined, { "x-farm-deployment-id": "release-a" }]);
+  });
+
+  it("reports a call another deployment refused, and throws its error", async () => {
+    vi.stubGlobal("__FARM_DEPLOYMENT_ID__", "release-a");
+    const dispatched: Event[] = [];
+    vi.stubGlobal("dispatchEvent", (event: Event) => dispatched.push(event));
+    const refused = Object.assign(new Error("Server action failed: 409"), {
+      response: createFarmDeploymentMismatchResponse({
+        clientDeploymentId: "release-a",
+        serverDeploymentId: "release-b",
+      }),
+    });
+    const error = await interceptor(call, () => Promise.reject(refused)).catch((error) => error);
+    expect(error).toMatchObject({
+      name: "FarmDeploymentMismatchError",
+      clientDeploymentId: "release-a",
+      serverDeploymentId: "release-b",
+    });
+    expect(dispatched).toMatchObject([{ type: "farm:deployment-mismatch", detail: error }]);
+  });
+
+  it("does not take an action's own 409 for another deployment", async () => {
+    vi.stubGlobal("__FARM_DEPLOYMENT_ID__", "release-a");
+    const dispatchEvent = vi.fn();
+    vi.stubGlobal("dispatchEvent", dispatchEvent);
+    const failed = Object.assign(new Error("Server action failed: 409"), {
+      response: new Response("", {
+        status: 409,
+        headers: { "x-farm-deployment-id": "release-a" },
+      }),
+    });
+    await expect(interceptor(call, () => Promise.reject(failed))).rejects.toMatchObject({
+      name: "ServerActionError",
+    });
+    expect(dispatchEvent).not.toHaveBeenCalled();
   });
 
   it("sends the call when it is made", () => {

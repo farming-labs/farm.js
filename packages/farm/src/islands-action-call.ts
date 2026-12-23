@@ -10,6 +10,7 @@ import {
   setActionNavigator,
   type ActionInterceptor,
 } from "@farm.js/islx/client";
+import { getFarmIslandsActionRequest } from "./islands-action-request";
 import { beginFarmServerQueryAction } from "./server-query-call";
 
 type FarmIslandsActionClient = typeof import("./islands-action-client");
@@ -35,7 +36,7 @@ export const farmIslandsLazyActionInterceptor: ActionInterceptor = (call, next) 
   // Taken when the call is made: a server query reads the call it is making at that moment.
   const invocation = beginFarmServerQueryAction(call.id, call.args);
   // Sent now, in islx's order; only its result waits for the action client.
-  const response = next();
+  const response = next(getFarmIslandsActionRequest());
   // Its failure is handled once the action client has loaded, not reported as unhandled before.
   response.catch(() => {});
   return loadFarmIslandsActionClient().then((client) =>

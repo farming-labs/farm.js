@@ -5,9 +5,11 @@
  * `ServerFnFailure` it was on the server. Islands mode imports it on the first call, or when the
  * page holds a reference (RFC 0013); see `islands-action-call.ts`.
  */
-import type { ActionInterceptor } from "@farm.js/islx/client";
+import type { ActionInterceptor, ActionResponseError } from "@farm.js/islx/client";
 import { applyFarmCacheInvalidations } from "./cache-invalidation";
+import { createFarmDeploymentMismatchError, isFarmDeploymentMismatchResponse } from "./deployment";
 import { isFarmIslandsActionResult } from "./islands-action-protocol";
+import { getFarmIslandsActionRequest, getFarmPageDeploymentId } from "./islands-action-request";
 import {
   beginFarmServerQueryAction,
   type FarmServerQueryActionInvocation,
@@ -48,6 +50,15 @@ export function createFarmServerFnTransportError(value: unknown): Error {
   return error;
 }
 
+/** Reports a call another deployment refused, as the RSC engine does, and returns its error. */
+function reportDeploymentMismatch(response: Response): Error | undefined {
+  const deploymentId = getFarmPageDeploymentId();
+  if (!isFarmDeploymentMismatchResponse(response, deploymentId)) return undefined;
+  const error = createFarmDeploymentMismatchError(response, deploymentId || "unknown");
+  globalThis.dispatchEvent?.(new CustomEvent("farm:deployment-mismatch", { detail: error }));
+  return error;
+}
+
 /** The value a call made by `invocation` returns, from the islx `response` it got. */
 export async function completeFarmIslandsAction(
   invocation: FarmServerQueryActionInvocation,
@@ -57,6 +68,9 @@ export async function completeFarmIslandsAction(
   try {
     result = await response;
   } catch (error) {
+    const refused = (error as Partial<ActionResponseError> | undefined)?.response;
+    const mismatch = refused && reportDeploymentMismatch(refused);
+    if (mismatch) throw mismatch;
     // islx answers an undeclared failure with a status; the caller sees what RSC throws.
     if (error instanceof Error && error.message.startsWith("Server action failed")) {
       throw createFarmServerFnTransportError(undefined);
@@ -73,4 +87,7 @@ export async function completeFarmIslandsAction(
 
 export const farmIslandsActionInterceptor: ActionInterceptor = (call, next) =>
   // Taken when the call is made: a server query reads the call it is making at that moment.
-  completeFarmIslandsAction(beginFarmServerQueryAction(call.id, call.args), next());
+  completeFarmIslandsAction(
+    beginFarmServerQueryAction(call.id, call.args),
+    next(getFarmIslandsActionRequest()),
+  );
