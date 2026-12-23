@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 
-import { boxStyle, type BoxStyleProps } from "./styles";
+import { boxStyle, type BoxStyleProps } from "./styles.js";
 
 export interface PressableProps extends BoxStyleProps {
   children?: ReactNode;
