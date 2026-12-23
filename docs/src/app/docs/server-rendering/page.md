@@ -199,9 +199,11 @@ The build-time render then decides:
 - **The query string.** A file answers every query string, so a render that reads the query keeps
   the page on the server too. That covers the `search` or `searchParams` props of the page, its
   slots or `generateMetadata`, read anywhere they're passed, and `useSearchParams()`,
-  `useQueryState()` or a renderer router's `searchParams` in any component it renders. A Farm.js
-  link to a route whose `search.preserve` carries a param over from the URL counts too. Reading
-  only the path, as `usePathname()` does, keeps the page a candidate.
+  `useQueryState()` or a renderer router's `searchParams` in any component it renders.
+
+  A Farm.js link to a route whose `search.preserve` carries a param over from the URL counts too.
+  Reading only the path, as `usePathname()` does, keeps the page a candidate.
+
 - **Errors and middleware data.** A render that answers an error status, throws (in a Suspense
   boundary too), or gets middleware data also keeps the page on the server. A page that throws logs
   a warning, and the build carries on.
@@ -722,8 +724,10 @@ Islands mode renders on Farm.js's own pipeline, so it runs all of these.
 Before this flag ran the RSC pipeline it only switched off isolated hydration, so some apps set it
 without using React Server Components. If such an app uses `auth`, `integrations` or another
 feature above that RSC cannot run yet, nothing is installed and it keeps running without React
-Server Components, with a warning that says why. `{ mode: "rsc" }` is always treated as a
-deliberate choice. `farm doctor` reports which way an app goes.
+Server Components, with a warning that says why.
+
+`{ mode: "rsc" }` is always treated as a deliberate choice. `farm doctor` reports which way an app
+goes.
 
 #### Route contract
 

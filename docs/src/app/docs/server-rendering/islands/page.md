@@ -99,10 +99,11 @@ and `export` blocks, not in its frontmatter or its fenced code examples.
 ### Tables, selects, SVG and lists
 
 `<f-island>` cannot sit between a `<table>` and its rows, a `<select>` and its options, an `<svg>`
-and its shapes, or a `<ul>` and its items. When a client component renders a row, an option, a
-shape or a list item directly inside its parent, the whole parent becomes the island. The
-parent's server parts travel as a server tree and its client components hydrate in its root, so
-the HTML matches React Server Components'.
+and its shapes, or a `<ul>` and its items.
+
+When a client component renders a row, an option, a shape or a list item directly inside its
+parent, the whole parent becomes the island. The parent's server parts travel as a server tree and
+its client components hydrate in its root, so the HTML matches React Server Components'.
 
 ### Hydration in the browser
 
@@ -247,10 +248,12 @@ layout that hydrates as one root around a client theme provider. See
 
 - **The runtime still has to arrive.** It is about 95 KB. The entry and router load on the first
   navigation or interaction. React, React DOM and islx, three quarters of it, load once a client
-  component renders or hydrates: an island when its trigger fires, not a navigation to it. A visit
-  that only navigates loads about 27 KB in ten pages, but a visitor who interacts has downloaded
-  more JavaScript in total than with `"rsc"`. The savings are in what a visit pays before the page
-  can be used.
+  component renders or hydrates: an island when its trigger fires, not a navigation to it.
+
+  A visit that only navigates loads about 27 KB in ten pages, but a visitor who interacts has
+  downloaded more JavaScript in total than with `"rsc"`. The savings are in what a visit pays before
+  the page can be used.
+
 - **A client component that hydrates at load** starts the runtime at once, so that page sends more
   JavaScript than `"rsc"`, not less: about 77 to 80 KB against 69.5 KB on a small app. The
   production build keeps navigation code in a separate 8 KB chunk, loaded on the first link hover,
@@ -266,8 +269,11 @@ layout that hydrates as one root around a client theme provider. See
 - **A layout that hydrates as one root costs more data until it hydrates.** The router
   swaps the next page's HTML in, so the layout keeps waiting, and the response carries that HTML as
   well as the page's server tree. That is 4.4 KB per navigation on shop pages against 3.8 KB with
-  `"rsc"`, three quarters of it the page's HTML. React, React DOM and islx stay unloaded meanwhile,
-  which saves more: 2.5 KB of JavaScript per navigation instead of 9.7, averaged over ten.
+  `"rsc"`, three quarters of it the page's HTML.
+
+  React, React DOM and islx stay unloaded meanwhile, which saves more: 2.5 KB of JavaScript per
+  navigation instead of 9.7, averaged over ten.
+
 - **A small page's HTML is a little larger.** The shop page is 0.4 KB larger, for islx's island
   markers and props.
 
