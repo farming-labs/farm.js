@@ -149,7 +149,7 @@ Set `authorize` before anyone else can reach the app; a middleware or plugin gua
 
 A guard on `basePath` also sees these requests:
 
-- **`__agent-unit/continue` and `__agent-unit/sweep`:** agent-unit's internal requests. They carry `AGENT_UNIT_SECRET` as a bearer token.
+- **`__agent-unit/continue` and `__agent-unit/sweep`:** agent-unit's internal requests. They carry `AGENT_UNIT_SECRET` as a bearer token or, without it, a `farmjs-signature` header signed with `FARMJS_API_KEY`.
 - **`__agent-unit/wake`, `answer`, and `cancel`:** [Farm.js Infra's](#approve-runs-in-farmjs-infra) calls. They carry a `farmjs-signature` header.
 
 Let them through, rather than redirecting them to a sign-in page, so a yielded run continues in a fresh invocation and Netlify's scheduled sweep reaches the server. agent-unit checks the secret and the signature itself.
