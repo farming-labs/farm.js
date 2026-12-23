@@ -154,11 +154,11 @@ sentryPlugin({
 
 Only the browser DSN and scalar options cross into the browser bundle. Without `browserDsn` no browser code is registered and `@sentry/browser` stays out of the browser bundle.
 
-Each browser error Farm.js reports is tagged with:
+Each browser error Farm.js reports carries:
 
-- the Farm.js error phase (`farm.phase`)
-- the page it happened on
-- the route pattern, when the error happened during a navigation
+- the Farm.js error phase, as the `farm.phase` tag
+- the path of the page it happened on, as `path` in the `page` context
+- the route pattern, as `route` in the `page` context, when the error happened during a navigation
 
 Farm.js reports only the errors it catches. Window errors and unhandled rejections are left to Sentry's own handlers, so they are reported once, with Sentry's mechanism.
 
