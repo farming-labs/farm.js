@@ -2892,6 +2892,7 @@ async function buildClient(
           .map((route) => route.modulePath),
       ],
       root,
+      { reactServer: islandsMode },
     ),
   );
   const buildTarget = async (platform: "web" | "mobile") => {
