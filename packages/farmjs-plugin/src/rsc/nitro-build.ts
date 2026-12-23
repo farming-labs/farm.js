@@ -635,6 +635,25 @@ function populateWorkerProcessEnv(serverDir: string): void {
   );
 }
 
+/**
+ * Write the Azure Static Web Apps function entry Farm.js's own build writes, in place of Nitro's,
+ * which fails every request. It is loaded here, not with this module: this plugin also works with
+ * versions of @farm.js/core that have no such entry, whose other builds must not fail over it.
+ */
+async function writeAzureEntry(buildDir: string): Promise<Pick<NitroConfig, "entry" | "azure">> {
+  const core = await import("@farm.js/core/internal/production-node-env");
+  if (typeof core.createFarmAzureEntry !== "function") {
+    throw new Error(
+      "[FARM] A React Server Components build for Azure Static Web Apps needs a newer @farm.js/core. " +
+        "Update @farm.js/core to the version of @farm.js/plugin.",
+    );
+  }
+  const entry = path.join(buildDir, "farm-azure-entry.mjs");
+  const nitroAzureUtils = core.resolveNitroAzureUtils(runtimeRequire.resolve("nitro"));
+  writeFileSync(entry, core.createFarmAzureEntry({ nitroAzureUtils }), "utf-8");
+  return { entry, azure: { config: { platform: { apiRuntime: core.AZURE_API_RUNTIME } } } };
+}
+
 export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void> {
   const { rendererPath, publicDir, ssrPath, assetsDir, root, preset = "vercel" } = options;
   const outputDir = options.outputDir ?? path.join(root, ".output");
@@ -662,6 +681,7 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     "utf-8",
   );
   const entryPath = writeRscEntryFile(buildDir, rendererPath, ssrPath);
+  const azure = preset === "azure-swa" ? await writeAzureEntry(buildDir) : undefined;
   const registeredRuntimePackages = new Map(runtimePackagesByRoot.get(path.resolve(root)) ?? []);
   for (const [packageName, packageRoot] of detectBundledRscRuntimes(rendererPath)) {
     registeredRuntimePackages.set(packageName, packageRoot);
@@ -691,7 +711,10 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     dev: false,
     alias: {
       h3: runtimeRequire.resolve("h3"),
+      // The Azure entry is written beside the app, which may not depend on Nitro itself.
+      ...(azure ? { "nitro/app": runtimeRequire.resolve("nitro/app") } : {}),
     },
+    ...azure,
     output: presetOwnsLayout
       ? { dir: outputDir }
       : {
@@ -743,6 +766,12 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   }
 
   const nitro = await createNitro(config);
+  if (azure) {
+    // The prerender server takes requests from the build, not from Azure.
+    nitro.hooks.hook("prerender:config", (prerendererConfig) => {
+      delete prerendererConfig.entry;
+    });
+  }
   const serverDir = nitro.options.output.serverDir;
   await prepare(nitro);
   await copyPublicAssets(nitro);
