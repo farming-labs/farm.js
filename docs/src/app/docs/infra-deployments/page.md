@@ -206,7 +206,13 @@ When a branch that one of your servers deploys has an open pull request, Infra's
 | Any deployment, on a server with `--domain`          | `https://<project>-<id>.<domain>`           |
 | Your own domains                                     | Production only                             |
 
-On a server with its name from Infra, deployment URLs go through the same gateway as [Instant Preview](/docs/preview), over an outbound connection from the server. These deployments stay online there: production, the newest deployment of each branch deployed in the last 14 days (so a pull request's link keeps working), and the 5 newest deployments of each project. Through the gateway, a response is buffered and can be at most 5 MiB, so a streamed response arrives whole, and WebSocket upgrades don't pass through. Production and your own domains are served by the server directly, without these limits.
+On a server with its name from Infra, deployment URLs go through the same gateway as [Instant Preview](/docs/preview), over an outbound connection from the server. These deployments stay online there:
+
+- Production.
+- The newest deployment of each branch deployed in the last 14 days, so a pull request's link keeps working.
+- The 5 newest deployments of each project.
+
+Through the gateway, a response is buffered and can be at most 5 MiB, so a streamed response arrives whole, and WebSocket upgrades don't pass through. Production and your own domains are served by the server directly, without these limits.
 
 ### Starting on demand
 
