@@ -135,43 +135,56 @@ Register `projectRoutes` in `defineConfig({ plugins: [projectRoutes] })`. Farm.j
 they do not register a route until you return a method definition. Nested scopes work too.
 Paths must be literal, canonical `/api` paths without query strings or trailing slashes.
 
+Use `definePlugin()` and retain its inferred return type: annotating the value as the broad
+`FarmPlugin` type erases its route literals. The factory and handlers stay server-only. See
+[scoped API callers](/docs/api-client#scoped-dynamic-routes) for the generated browser/server caller.
+Existing provider integration route factories are unchanged; `routes` here adds handlers to the
+plugin interface, not a second integration registry.
+
+### Input and output schemas
+
 All `input` fields and `output` are optional. Zod and Standard Schema validators are supported,
 including asynchronous refinements and transformations. Handlers receive parsed values and
 defaults; callers use the schema's input type for bodies, query strings, and headers. URL
 parameters remain strings (or arrays of strings for catch-alls) on the caller side. A params
 schema must describe the named parameters in the complete composed path.
 
-Invalid input produces a JSON `400` response before endpoint middleware or the handler runs.
-Malformed JSON and the configured request body size limit retain the normal API behavior.
-The optional `output` schema validates and transforms plain JSON handler results; an output
-validation failure is a server error, not a client `400`. Raw `Response` results bypass output
-validation so cookies, files, and streams are not consumed or rewritten. Do not use `output`
-to claim a type for arbitrary raw response bodies.
+How validation behaves on each side of the handler:
 
-Use the existing endpoint `middleware` array for authentication and authorization. A scoped
-project ID is routing data, not proof that the caller owns the project. Runtime plugin hooks,
-app middleware, HEAD/405 handling, and response headers still apply in development and Nitro
-production output. File and plugin routes may contribute different methods to the same path;
-duplicate methods and equivalent dynamic shapes fail registration.
-Plugin routes require the default universal production build; the legacy `universal: false`
-build fails with an actionable error instead of silently omitting these handlers.
+- **Invalid input** produces a JSON `400` response before endpoint middleware or the handler
+  runs. Malformed JSON and the configured request body size limit retain the normal API
+  behavior.
+- **Plain JSON handler results** are validated and transformed by the optional `output` schema.
+  An output validation failure is a server error, not a client `400`.
+- **Raw `Response` results** bypass output validation so cookies, files, and streams are not
+  consumed or rewritten. Do not use `output` to claim a type for arbitrary raw response bodies.
 
 When [`openapi`](/docs/openapi) is enabled, plugin routes appear in the generated document with
 their input schemas. A route definition accepts the same `openapi` metadata as `createEndpoint`,
 for example `openapi: { hidden: true }` for a route that should stay out of it.
 
+### Authorization and request handling
+
+Use the existing endpoint `middleware` array for authentication and authorization. A scoped
+project ID is routing data, not proof that the caller owns the project. Runtime plugin hooks,
+app middleware, HEAD/405 handling, and response headers still apply in development and Nitro
+production output.
+
+### When routes are registered
+
 Route factories run synchronously during discovery/build and again at production startup.
 Keep paths and methods stable across environments; put per-request decisions in handlers or
-middleware. Production checks the runtime table against the build manifest. Restart the dev
-server after changing a config-owned plugin factory, and run `farm generate` to refresh checked-in
-artifacts. Request-driven registration and hot replacement of config-owned plugin state are not
-part of this initial API.
+middleware. Production checks the runtime table against the build manifest.
 
-Use `definePlugin()` and retain its inferred return type: annotating the value as the broad
-`FarmPlugin` type erases its route literals. The factory and handlers stay server-only. See
-[scoped API callers](/docs/api-client#scoped-dynamic-routes) for the generated browser/server caller.
-Existing provider integration route factories are unchanged; `routes` here adds handlers to the
-plugin interface, not a second integration registry.
+- **Shared paths.** File and plugin routes may contribute different methods to the same path;
+  duplicate methods and equivalent dynamic shapes fail registration.
+- **Universal builds only.** Plugin routes require the default universal production build; the
+  legacy `universal: false` build fails with an actionable error instead of silently omitting
+  these handlers.
+- **After changing a config-owned plugin factory,** restart the dev server and run
+  `farm generate` to refresh checked-in artifacts.
+- **Not in this initial API:** request-driven registration and hot replacement of config-owned
+  plugin state.
 
 ## A complete runtime plugin
 
