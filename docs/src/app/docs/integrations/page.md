@@ -256,13 +256,17 @@ export const { api, apiClient } = createIntegrations<AppIntegrations>({
 
 `apiClient` is the browser caller. `api` is the server caller. Both preserve the same integration namespace so a route like `/api/billing/checkout` can become `api.billing.checkout.post(...)`, and a single-method endpoint can be called directly when there is only one method.
 
-HTTP calls use the same API-root rules on both sides. For example, `baseURL:
-"https://example.com/backend/v2"` maps `/api/billing/status` to
+HTTP calls use the same API-root rules on both sides. For example,
+`baseURL: "https://example.com/backend/v2"` maps `/api/billing/status` to
 `https://example.com/backend/v2/billing/status` for browser calls and server HTTP fallback.
-A root-relative base such as `/backend/v2` uses the browser origin or the server request's origin.
-Server-specific and per-call `baseURL` overrides follow the same rules. Registered local handlers
-still dispatch at their canonical route path without an HTTP round trip; a gateway prefix does
-not remount them. Only forward credentials to trusted HTTP destinations.
+
+- **Root-relative bases.** A root-relative base such as `/backend/v2` uses the browser origin or
+  the server request's origin.
+- **Overrides.** Server-specific and per-call `baseURL` overrides follow the same rules.
+- **Local handlers.** Registered local handlers still dispatch at their canonical route path
+  without an HTTP round trip; a gateway prefix does not remount them.
+
+Only forward credentials to trusted HTTP destinations.
 
 ## Integration surface
 
@@ -461,19 +465,28 @@ export const { api, apiClient } = createIntegrations<AppIntegrations>({
 once, for both browser HTTP calls and server dispatch (including the server HTTP fallback).
 The existing separate factories and explicit-source overloads accept the same option.
 
-Custom header precedence, lowest to highest, is: forwarded server request headers, instance
-defaults, operation-definition headers, then per-call `headers`. Overrides are case-insensitive;
-per-call headers remain plain objects. Farm.js still controls protocol/body headers, such as its
-integration marker and JSON/form encoding. Resolver failures return `{ data: null, error }`
-without dispatching or fetching.
+Custom header precedence, lowest to highest, is:
+
+1. forwarded server request headers
+2. instance defaults
+3. operation-definition headers
+4. per-call `headers`
+
+The example's English server default therefore overrides a forwarded language; omit that default
+if the incoming request should decide it.
+
+Overrides are case-insensitive; per-call headers remain plain objects. Farm.js still controls
+protocol/body headers, such as its integration marker and JSON/form encoding. Resolver failures
+return `{ data: null, error }` without dispatching or fetching.
 
 The second, server-options argument to `createIntegrations` can provide a different `headers`
-resolver for `api`; it replaces the first argument's header defaults rather than merging them.
-Keep any server-only version in a server-only module. A function or the server-options argument
-does not itself hide secrets from a browser bundle. For ordinary session cookies, retain Farm.js's
-existing request forwarding and browser credential behavior instead of copying secrets into
-shared defaults. The example's English server default overrides a forwarded language; omit that
-default if the incoming request should decide it.
+resolver for `api`. It replaces the first argument's header defaults rather than merging them.
+
+- **Keep any server-only version in a server-only module.** A function or the server-options
+  argument does not itself hide secrets from a browser bundle.
+- **Keep session cookies out of shared defaults.** For ordinary session cookies, retain Farm.js's
+  existing request forwarding and browser credential behavior instead of copying secrets into
+  shared defaults.
 
 ## Cancellation and deadlines
 
