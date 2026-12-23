@@ -107,6 +107,7 @@ export {
   _markFarmOwnedResponse,
   _withFarmResponseHeaders,
 } from "../owned-response";
+export type { FarmAgentJsonLd } from "../agent-config";
 export {
   createFarmAgentRobots,
   resolveFarmAgentCrawlers,

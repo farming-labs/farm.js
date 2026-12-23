@@ -1793,7 +1793,7 @@ ${
   );`
       : `const metadata = ${routeMetadata};`
   }
-  const renderedHead = renderMetadataHead(metadata, { pathname: url.pathname });
+  const renderedHead = renderMetadataHead(metadata, { pathname: url.pathname, jsonLd: ${JSON.stringify(ctx.jsonLd ?? false)} });
   // Injected into <head> by the SSR entry (React renders only the charset), and swapped in by the
   // browser entry on client navigation.
   const metadataHead =

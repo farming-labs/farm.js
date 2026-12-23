@@ -1,5 +1,6 @@
 import type { FarmMarkdownResolvedConfig } from "@farm.js/core/markdown";
 import type {
+  FarmAgentJsonLd,
   ResolvedFarmAgentCrawlers,
   ResolvedFarmAgentSitemap,
   ResolvedFarmLlmsTxtConfig,
@@ -243,6 +244,9 @@ export interface EntryContext {
 
   /** Resolved `agent.crawlers`: the generated `/robots.txt`, set only when it is on. */
   crawlers?: ResolvedFarmAgentCrawlers;
+
+  /** `agent.jsonLd`: the site-level JSON-LD in each page's head. */
+  jsonLd?: boolean | FarmAgentJsonLd;
 
   /**
    * Serve `sitemap.ts`, `robots.ts`, `manifest.ts`, `llms.ts` and `llms-full.ts` route files, as

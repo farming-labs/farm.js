@@ -75,6 +75,7 @@ import { FARM_METADATA_IMAGE_QUERY, generateRscEntry } from "./entries/rsc.js";
 import { resolveMarkdownConfig, type FarmMarkdownUserConfig } from "@farm.js/core/markdown";
 import type {
   FarmAgentCrawlers,
+  FarmAgentJsonLd,
   FarmAgentSitemapUserConfig,
   FarmLlmsTxtUserConfig,
 } from "@farm.js/core/internal/production-runtime";
@@ -262,10 +263,12 @@ export interface FarmRscConfig {
    * of the same pages. Same options as core's `agent.llmsTxt` and
    * `agent.sitemap`; `false` turns each off. `crawlers` serves a generated
    * `/robots.txt` for AI search and training crawlers, off by default, with the
-   * same options as core's `agent.crawlers`.
-   * @default { llmsTxt: { full: false }, sitemap: true }
+   * same options as core's `agent.crawlers`. `jsonLd` describes the site to search
+   * engines in each page's head, as core's `agent.jsonLd` does.
+   * @default { llmsTxt: { full: false }, sitemap: true, jsonLd: { type: "WebSite" } }
    */
   agent?: {
+    jsonLd?: boolean | FarmAgentJsonLd;
     llmsTxt?: boolean | FarmLlmsTxtUserConfig;
     sitemap?: boolean | FarmAgentSitemapUserConfig;
     crawlers?: boolean | FarmAgentCrawlers;
@@ -1107,6 +1110,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           middleware?: FarmMiddlewareConfig;
           md?: FarmMarkdownUserConfig | boolean;
           agent?: {
+            jsonLd?: boolean | FarmAgentJsonLd;
             llmsTxt?: boolean | FarmLlmsTxtUserConfig;
             sitemap?: boolean | FarmAgentSitemapUserConfig;
             crawlers?: boolean | FarmAgentCrawlers;
@@ -1296,6 +1300,8 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
         const sitemap = resolveFarmAgentSitemap(c.agent?.sitemap ?? true);
         // Off by default, as in core: a generated robots.txt from agent.crawlers.
         const crawlers = resolveFarmAgentCrawlers(c.agent?.crawlers);
+        // Core's default for an app with pages: a WebSite built from the page's metadata.
+        const jsonLd = c.agent?.jsonLd ?? { type: "WebSite" };
         // Each page file's last change, for the sitemap's lastmod, as core's build reads it.
         const pageLastModified: Record<string, string> = {};
         for (const source of getFarmSourceRoots(c)) {
@@ -1481,6 +1487,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           sitemap,
           ...(sitemap.enabled ? { pageLastModified } : {}),
           ...(crawlers.enabled ? { crawlers } : {}),
+          jsonLd,
           ...(appMetadataRoutes ? { appMetadataRoutes } : {}),
           ...(metadataImages.static || metadataImages.generated ? { metadataImages } : {}),
           i18n,
