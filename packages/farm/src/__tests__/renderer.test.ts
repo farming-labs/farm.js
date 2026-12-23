@@ -276,6 +276,46 @@ describe("renderer configuration", () => {
     }
   });
 
+  it("loads a renderer package's ES module build, not the one it ships for require()", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "farm-renderer-esm-"));
+    try {
+      const packageRoot = path.join(root, "node_modules", "@acme", "dual-renderer");
+      await mkdir(packageRoot, { recursive: true });
+      const plugin = (build: string) =>
+        `function createFarmRendererPlugin() { return { name: "${build}" }; }`;
+      await Promise.all([
+        writeFile(path.join(root, "package.json"), "{}"),
+        writeFile(
+          path.join(packageRoot, "package.json"),
+          JSON.stringify({
+            name: "@acme/dual-renderer",
+            exports: {
+              "./vite": {
+                types: "./vite.d.ts",
+                import: { default: "./vite.mjs" },
+                require: "./vite.cjs",
+              },
+            },
+          }),
+        ),
+        writeFile(path.join(packageRoot, "vite.mjs"), `export ${plugin("import")}`),
+        writeFile(
+          path.join(packageRoot, "vite.cjs"),
+          `exports.createFarmRendererPlugin = ${plugin("require")}`,
+        ),
+      ]);
+      const renderer = resolveFarmRenderer({
+        name: "dual",
+        vite: "@acme/dual-renderer/vite",
+        server: "@acme/dual-renderer/server",
+        client: "@acme/dual-renderer/client",
+      });
+      expect(await loadFarmRendererVitePlugins(renderer, root)).toEqual([{ name: "import" }]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("preserves an explicit serial production-build policy", () => {
     const renderer = resolveFarmRenderer({
       name: "stateful-compiler",

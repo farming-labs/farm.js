@@ -821,6 +821,41 @@ export function resolveFarmRendererModule(root: string, specifier: string): stri
   return requireFromApp.resolve(specifier);
 }
 
+/** The file an `exports` entry gives `import()` in Node: the first key, in order, that matches. */
+function pickImportTarget(entry: unknown): string | undefined {
+  if (typeof entry === "string") return entry;
+  if (!entry || typeof entry !== "object") return undefined;
+  for (const [condition, value] of Object.entries(entry)) {
+    if (condition !== "node" && condition !== "import" && condition !== "default") continue;
+    const target = pickImportTarget(value);
+    if (target) return target;
+  }
+  return undefined;
+}
+
+/**
+ * The file `import()` gets for `specifier` from the app. `require.resolve` names a package's
+ * CommonJS build, and one that requires Vite, an ES module, fails to load while another import is
+ * still loading that copy of Vite. That happens when the app's Vite is not the copy core uses.
+ */
+function resolveFarmRendererImport(root: string, specifier: string): string {
+  const required = resolveFarmRendererModule(root, specifier);
+  if (path.extname(required) !== ".cjs") return required;
+  const name = specifier.split("/", specifier.startsWith("@") ? 2 : 1).join("/");
+  for (let directory = path.dirname(required); ; directory = path.dirname(directory)) {
+    const manifestPath = path.join(directory, "package.json");
+    if (fs.existsSync(manifestPath)) {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      if (manifest.name === name) {
+        const target = pickImportTarget(manifest.exports?.[`.${specifier.slice(name.length)}`]);
+        const file = target && path.resolve(directory, target);
+        return file && fs.existsSync(file) ? file : required;
+      }
+    }
+    if (path.dirname(directory) === directory) return required;
+  }
+}
+
 /**
  * Compile React JSX with the automatic runtime even when the app has no tsconfig.json.
  * esbuild only picks the runtime up from `compilerOptions.jsx`, so a hand-written app
@@ -854,7 +889,7 @@ export async function loadFarmRendererVitePlugins(
   // An app without pages compiles no components.
   if (isFarmRendererDisabled(renderer)) return [];
 
-  const modulePath = resolveFarmRendererModule(root, renderer.vite);
+  const modulePath = resolveFarmRendererImport(root, renderer.vite);
   const rendererModule = (await import(pathToFileURL(modulePath).href)) as FarmRendererViteModule;
 
   if (typeof rendererModule.createFarmRendererPlugin !== "function") {
