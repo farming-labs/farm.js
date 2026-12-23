@@ -107,10 +107,15 @@ user-agents, HTTP request or response bodies, or error messages.
 ### Tool call payloads
 
 Farm.js Infra shows a tool call's arguments and result in its event details. Before sending them,
-Farm.js replaces the value of every key that looks secret with `[redacted]`: any key containing
-`password`, `passwd`, `passphrase`, `secret`, `token`, `api_key` or `apiKey`, `authorization`,
-`cookie`, `credential`, `private_key` or `session`, at any depth. An argument or result larger
-than 8 KB as JSON, or nested more than 32 levels deep, is left out, and the event says so.
+Farm.js applies two rules:
+
+- **Secret-looking keys are redacted.** Farm.js replaces the value of every key that looks secret
+  with `[redacted]`, at any depth: any key containing `password`, `passwd`, `passphrase`,
+  `secret`, `token`, `apikey`, `api_key` or `api-key`, `authorization` or `authorisation`,
+  `cookie`, `credential`, `privatekey`, `private_key` or `private-key`, or `session`. The match
+  ignores case, so `apiKey`, `API_KEY` and `Authorization` are redacted too.
+- **Large or deep payloads are left out.** An argument or result larger than 8 KB as JSON, or
+  nested more than 32 levels deep, is left out, and the event says so.
 
 Redaction only looks at key names. A secret inside a string, such as a tool result that prints a
 connection string, is sent as it is. Everyone in the Farm.js Infra organization can read the
@@ -211,9 +216,11 @@ for a client Farm.js doesn't list.
 
 `path` is the path the request asked for, below the app's `basePath`: `/users/42` for a request to
 `https://shop.example/users/42?ref=mail`. Farm.js Infra shows it in the request log and keeps the
-template for grouping, so Top routes still count `/users/[id]` once. Anything in your paths
-reaches Farm.js Infra and is kept for seven days. If your paths carry what shouldn't leave the app,
-such as a token in a reset link (`/reset/<token>`) or an email address, set `analytics: false`.
+template for grouping, so Top routes still count `/users/[id]` once.
+
+Anything in your paths reaches Farm.js Infra and is kept for seven days. If your paths carry what
+shouldn't leave the app, such as a token in a reset link (`/reset/<token>`) or an email address,
+set `analytics: false`.
 
 A path longer than 1,024 characters, or one starting with `//`, is left out and the request is
 reported by its template alone. Farm.js versions before paths send no `path`.
@@ -252,13 +259,15 @@ including the ones nothing has called yet, without the app sending anything. It 
 - `app`: Farm.js's version, the renderer, the base path and the build (the deployment ID, or
   `development`).
 - `packages`: the installed versions of the app's `@farm.js/*` and `@farming-labs/*` packages.
-- `mcp.servers`: each MCP server's name, version, path and `authorization` (`"required"` when it
-  runs `authorize` or a guard covers its path, `"none"` for a public server), its tools (name,
-  title, description, whether it's an API endpoint, `defineTool` or a server function, the
-  read-only, destructive, idempotent and open-world hints, and the input and output JSON Schemas),
-  its resources (name, URI or template, MIME type) and its prompts (name, description, argument
-  schema). The [docs engine](/docs/docs-engine)'s MCP endpoint is listed too, with the tools it
-  lists over `tools/list` as standalone tools, without resources or prompts.
+- `mcp.servers`: for each MCP server:
+  - its name, version and path;
+  - `authorization`: `"required"` when it runs `authorize` or a guard covers its path, `"none"`
+    for a public server;
+  - its tools: name, title, description, whether it's an API endpoint, `defineTool` or a server
+    function, the read-only, destructive, idempotent and open-world hints, and the input and
+    output JSON Schemas;
+  - its resources: name, URI or template, MIME type;
+  - its prompts: name, description, argument schema.
 - `webmcp`: whether `@farm.js/webmcp` is on, and the browser tools the app's source defines with
   `defineWebMCPTool` or `registerWebMCPTool`: name, title, description, hints, and the input schema
   when it's written out (`inputSchemaSource: "literal"`). A schema built at runtime, such as
@@ -269,6 +278,9 @@ including the ones nothing has called yet, without the app sending anything. It 
 - `agent`: the API catalog, `llms.txt` and OpenAPI spec, when they're on.
 - `plugins`: the names of the app's plugins.
 - `site.url`: the public origin the app is served from, or `null`. See [Site URL](#site-url).
+
+The [docs engine](/docs/docs-engine)'s MCP endpoint is listed in `mcp.servers` too, with the tools
+it lists over `tools/list` as standalone tools, without resources or prompts.
 
 It never includes keys, file paths, integration configuration or anything a request carries. The
 only value it reads from the environment is the site's own public origin.
@@ -329,10 +341,15 @@ view with protected servers' tools and endpoint routes. Apps now ignore that hea
 ## Delivery
 
 Analytics never delays or changes a response. Events are queued in memory and sent in the
-background through the runtime's `waitUntil`, in batches of up to 50, with a two-second timeout per
-request and bounded retries. At most 500 events are held, and an event is dropped after five
-minutes or five failed attempts. When the server shuts down, Farm.js tries once more to send what's
-queued. It's best-effort: a crash or a platform's runtime limit can drop events.
+background through the runtime's `waitUntil`:
+
+- **Batches.** Events are sent in batches of up to 50 events and 128 KiB, with a two-second
+  timeout per request and bounded retries. An event too large to send on its own is dropped.
+- **Queue limit.** At most 500 events are held.
+- **Dropped events.** An event is dropped after five minutes or five failed attempts.
+- **Shutdown.** When the server shuts down, Farm.js tries once more to send what's queued.
+
+It's best-effort: a crash or a platform's runtime limit can drop events.
 
 ## What it can't see
 
