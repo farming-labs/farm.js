@@ -364,6 +364,7 @@ import {
 } from "./client-route-chunks";
 import { resolveFarmInstrumentationFile } from "../instrumentation";
 import {
+  canSendCompressedResponses,
   getFarmPresetRuntime,
   resolveCloudflareNodeModuleFlags,
   resolveCloudflareProcessEnvFlags,
@@ -8659,7 +8660,9 @@ function generateVirtualEntryCode(
   const farmMobileShells = farmMobileClient && config.mobileShells ? config.mobileShells : null;
   // Node and Bun both implement node:zlib's streaming compressors; edge runtimes have no zlib.
   const hasCompressionRuntime =
-    config.compress && resolveFarmInstrumentationRuntime(preset) !== "edge";
+    config.compress &&
+    resolveFarmInstrumentationRuntime(preset) !== "edge" &&
+    canSendCompressedResponses(preset);
   // agent.crawlers serves /robots.txt unless a root robots.ts owns it.
   const servesAgentRobotsTxt =
     Boolean(config.agent?.crawlers?.enabled) &&
