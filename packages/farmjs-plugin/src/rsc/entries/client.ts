@@ -298,7 +298,8 @@ function farmCommitPayload(payload, signal) {
 ${ctx.clientCachePersistence?.imports ?? ""}
 ${actionSetup}
 ${ctx.clientCachePersistence?.init ?? ""}
-const farmDeploymentId = ${JSON.stringify(ctx.deploymentId)};
+// Set in the page's head, before the script that loads this client (see the SSR entry).
+const farmDeploymentId = window.__FARM_DEPLOYMENT_ID__;
 
 function reportDeploymentMismatch(response) {
   const error = createFarmDeploymentMismatchError(response, farmDeploymentId);

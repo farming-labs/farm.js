@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Locator, Request } from "@playwright/test";
 import { expect, test, type Page } from "./fixtures";
@@ -488,6 +488,52 @@ function documentRequests(page: Page): string[] {
   });
   return documents;
 }
+
+test("navigations and actions name the deployment that rendered the page", async ({
+  page,
+  request,
+}) => {
+  const header = "x-farm-deployment-id";
+  const deploymentId = (await request.get("/action")).headers()[header];
+  expect(deploymentId).toBeTruthy();
+
+  // A page rendered on request, and one prerendered by the build.
+  for (const start of ["/", "/static/a"]) {
+    // Islands mode can fetch the page before the click, and RSC mode adds .rsc to its URL.
+    const navigation = page.waitForRequest(
+      (sent) =>
+        sent.resourceType() === "fetch" && /^\/action(\.rsc)?$/.test(new URL(sent.url()).pathname),
+    );
+    await page.goto(start);
+    await hydrated(page);
+    await page.getByRole("link", { name: "Action", exact: true }).click();
+    expect((await navigation).headers()[header], `navigation from ${start}`).toBe(deploymentId);
+    await expect(page.getByRole("heading", { name: "Action" })).toBeVisible();
+
+    // In islands mode, an action is matched by the deployment cookie instead of the header.
+    if (mode === "islands") continue;
+    const action = page.waitForRequest((sent) => sent.method() === "POST");
+    await page.getByLabel("Title").fill(`Deployment ${randomUUID()}`);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    expect((await action).headers()[header], `action from ${start}`).toBe(deploymentId);
+  }
+});
+
+test("a deploy leaves the names of unchanged client files alone", async ({ request }) => {
+  test.skip(dev, "the dev server's client files have no content hash");
+  // A file's name is a hash of its content, so an ID in one file renames it and its importers.
+  const deploymentId = (await request.get("/action")).headers()["x-farm-deployment-id"];
+  expect(deploymentId).toBeTruthy();
+  // Cloudflare Pages keeps the server in a `_worker.js` directory next to the client files.
+  const files = readdirSync(publicDir, { recursive: true, encoding: "utf8" }).filter(
+    (file) => file.endsWith(".js") && file.split(path.sep)[0] !== "_worker.js",
+  );
+  expect(files.length).toBeGreaterThan(0);
+  const named = files.filter((file) =>
+    readFileSync(path.join(publicDir, file), "utf8").includes(deploymentId),
+  );
+  expect(named).toEqual([]);
+});
 
 test("a server action runs from a form, with JavaScript, without reloading the page", async ({
   page,
