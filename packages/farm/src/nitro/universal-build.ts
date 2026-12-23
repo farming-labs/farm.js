@@ -7858,8 +7858,9 @@ async function buildSSRInMemory(
         noExternal:
           preset === "cloudflare-module"
             ? [
-                "@farm.js/core",
-                "@farm.js/core/image",
+                // Every Farm.js package, so they share this build's core. The Worker's bundler
+                // would give the others a second copy, with the build tools core loads.
+                /^@farm\.js\//,
                 "better-call",
                 ...(metadataImageRoutes.some((image) => image.sourceType === "module")
                   ? ["@vercel/og"]
