@@ -31,20 +31,28 @@ function write(files: Record<string, string>): void {
 it("parses each bundle once and still traces each one with its own conditions", async () => {
   root = realpathSync(mkdtempSync(path.join(tmpdir(), "farm-rsc-trace-")));
   const conditional = JSON.stringify({
-    ".": { "react-server": "./server.js", default: "./client.js" },
+    ".": { nitro: "./nitro.js", "react-server": "./server.js", default: "./client.js" },
   });
   write({
     "package.json": '{"type":"module"}',
+    // Give Nitro its own condition so it cannot satisfy the SSR assertion with its first trace.
+    // This fixture has no static pages and needs no listening prerender worker.
+    "nitro.config.mjs": `export default {
+      exportConditions: ["nitro"],
+      hooks: { "prerender:routes": (routes) => routes.clear() },
+    };`,
     "dist/client/asset.txt": "asset",
     "dist/rsc/index.js":
       'import "imported"; import "locator"; export default { fetch: () => new Response("ok") };',
     "dist/ssr/index.js": 'import "imported"; import "locator"; export const render = () => "ok";',
     "node_modules/imported/package.json": `{"name":"imported","version":"1.0.0","type":"module","exports":${conditional}}`,
+    "node_modules/imported/nitro.js": "export {};",
     "node_modules/imported/server.js": "export {};",
     "node_modules/imported/client.js": "export {};",
     "node_modules/locator/package.json": '{"name":"locator","version":"1.0.0","main":"index.js"}',
     "node_modules/locator/index.js": 'module.exports = () => require.resolve("resolved");',
     "node_modules/resolved/package.json": `{"name":"resolved","version":"1.0.0","exports":${conditional}}`,
+    "node_modules/resolved/nitro.js": "module.exports = 1;",
     "node_modules/resolved/server.js": "module.exports = 1;",
     "node_modules/resolved/client.js": "module.exports = 1;",
   });
@@ -69,6 +77,7 @@ it("parses each bundle once and still traces each one with its own conditions", 
 
   const modules = path.join(outputDir, "server/node_modules");
   for (const file of ["imported", "resolved"].flatMap((name) => [
+    `${name}/nitro.js`,
     `${name}/server.js`,
     `${name}/client.js`,
   ])) {
