@@ -165,4 +165,11 @@ Warnings identify behavior that can be valid locally but needs attention before 
 
 ## Security
 
-Doctor reads the development snapshot described in [Runtime JSON](/docs/devtools#runtime-json). A report contains project paths, route structure, integration names, package versions, and environment key names, but never environment values, provider credentials, storage connection details, request data, cookies, or application records. `farm doctor --json` follows the same rule. When `env` validation fails, the `CONFIG_INVALID` message names only the scope and key of each invalid variable, such as `Invalid env: server API_KEY, public PUBLIC_TOKEN.`, because a validator's own message can quote the rejected value. Run `farm dev` or `farm build` to see the validator's full message. `--registry` contacts only the public npm registry; provider services are never probed.
+Doctor reads the development snapshot described in [Runtime JSON](/docs/devtools#runtime-json). Every report, including the one `farm doctor --json` prints:
+
+- **Contains** project paths, route structure, integration names, package versions, and environment key names.
+- **Never contains** environment values, provider credentials, storage connection details, request data, cookies, or application records.
+
+When `env` validation fails, the `CONFIG_INVALID` message names only the scope and key of each invalid variable, such as `Invalid env: server API_KEY, public PUBLIC_TOKEN.`, because a validator's own message can quote the rejected value. Run `farm dev` or `farm build` to see the validator's full message.
+
+`--registry` contacts only the public npm registry; provider services are never probed.
