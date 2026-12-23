@@ -6,10 +6,14 @@ section: "Data and APIs"
 
 # Local-First Patterns
 
-A local-first application renders immediately from data it already holds, applies writes to the
-screen before the server confirms them, and treats the network as a background concern instead of a
-prerequisite. You do not need a sync engine, a client database, or a second backend to get most of
-that experience. Farm.js's server queries, API client cache, and mutation options compose into
+A local-first application:
+
+- renders immediately from data it already holds;
+- applies writes to the screen before the server confirms them;
+- treats the network as a background concern instead of a prerequisite.
+
+You do not need a sync engine, a client database, or a second backend to get most of that
+experience. Farm.js's server queries, API client cache, and mutation options compose into
 local-first behavior on top of the routes and handlers you already ship.
 
 This guide is organized as four patterns, from least to most involved. Each pattern keeps the write
@@ -20,10 +24,13 @@ nothing bypasses your validation, authorization, or database code.
 >
 > Farm.js's browser cache is shared, typed, and invalidation-aware, but it lives in memory. A page
 > reload starts from an empty client cache, and there is no built-in durable queue that replays
-> mutations submitted while offline. The patterns here deliver instant navigation, optimistic
-> writes, and graceful reconnection; they do not make cold starts or long offline editing sessions
-> work without the network. The [limits section](#know-the-limits) covers where the boundary is and
-> what to do when you need more.
+> mutations submitted while offline.
+>
+> - **The patterns here deliver** instant navigation, optimistic writes, and graceful reconnection.
+> - **They do not make** cold starts or long offline editing sessions work without the network.
+>
+> The [limits section](#know-the-limits) covers where the boundary is and what to do when you need
+> more.
 
 ## Pattern 1: Instant reads
 
@@ -217,10 +224,14 @@ export function RenameButton({ id, name }: { id: string; name: string }) {
 
 `invalidate: { targets, refetch: true }` refreshes the previously cached read in the background
 after the mutation succeeds, so watchers converge on the canonical server result without a visible
-loading state. A route reference target resolves with the input in its tuple:
-`[apiClient.products.get]` matches a read made without input, and a read made with input needs the
-same input in the target, `[apiClient.products.get, { query: { category } }]`, or an explicit
-shared cache key so the two resolve to the same entry.
+loading state.
+
+A route reference target resolves with the input in its tuple:
+
+- `[apiClient.products.get]` matches a read made without input.
+- A read made with input needs the same input in the target,
+  `[apiClient.products.get, { query: { category } }]`, or an explicit shared cache key so the two
+  resolve to the same entry.
 
 ## Pattern 3: Survive a flaky network
 
