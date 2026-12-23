@@ -615,6 +615,8 @@ helpers. Register them from `@farm.js/core/plugin/server`.
 The production compression plugin negotiates Zstandard (`zstd`, feature-detected on Node runtimes
 with built-in zstd support), Brotli, or gzip from `Accept-Encoding`. It runs on Node and Bun
 servers; on edge runtimes such as Cloudflare Workers the platform compresses responses instead.
+It is off on `aws-lambda` and `stormkit`, whose functions return text as a string and can't carry
+compressed bytes in it. Let the CDN in front of the function, such as CloudFront, compress there.
 
 When it compresses a response, the plugin streams the encoded response body, adds
 `Vary: Accept-Encoding`, and removes the identity `Content-Length`.

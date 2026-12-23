@@ -34,6 +34,17 @@ export function getFarmPresetRuntime(preset: string): FarmPresetRuntime {
   return "unknown";
 }
 
+/**
+ * Presets whose function returns text responses as a string. Their adapters look at the content type
+ * alone and read a compressed page as UTF-8, which destroys it.
+ */
+const STRING_BODY_PRESETS = new Set(["aws-lambda", "stormkit"]);
+
+/** Whether a response the server compresses reaches the browser intact on this preset. */
+export function canSendCompressedResponses(preset: string): boolean {
+  return !STRING_BODY_PRESETS.has(preset);
+}
+
 export interface FarmDeploymentMismatch {
   clientDeploymentId: string;
   serverDeploymentId: string;
