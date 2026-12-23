@@ -200,9 +200,9 @@ See [Vue Renderer](/docs/renderers/vue) for the complete SFC conventions.
 
 | Nuxt API                 | Farm.js Vue equivalent                                  |
 | ------------------------ | ------------------------------------------------------- |
-| `<NuxtLink to="/about">` | `<a href="/about">`                                     |
+| `<NuxtLink to="/about">` | `<Link href="/about">` from `@farm.js/vue/bindings`     |
 | `navigateTo("/sign-in")` | `redirect("/sign-in")` in server code                   |
-| client `navigateTo()`    | assign `window.location` or use an ordinary anchor      |
+| client `navigateTo()`    | `useRouter().push()` from `@farm.js/vue/bindings`       |
 | `useRoute().params`      | typed page props declared with `defineProps`            |
 | `useRoute().query`       | typed page props or `URLSearchParams` in client code    |
 | `definePageMeta()`       | named `metadata`, `generateMetadata`, and route exports |

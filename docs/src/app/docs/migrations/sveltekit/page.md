@@ -240,15 +240,15 @@ progressive enhancement intentionally when replacing SvelteKit form actions.
 
 ## Replace navigation and app state
 
-| SvelteKit API                 | Farm.js Svelte equivalent                                  |
-| ----------------------------- | ---------------------------------------------------------- |
-| ordinary internal `<a>` links | ordinary `<a>` elements (full page loads)                  |
-| `goto()`                      | `createRouter().push()` from `@farm.js/svelte/bindings`    |
-| `redirect()`                  | `redirect()` from `@farm.js/core/navigation`               |
-| `error(404)`                  | `notFound()`                                               |
-| page params                   | `params` from `$props()`                                   |
-| URL search values             | `searchParams` from `$props()` or browser URL state        |
-| `$app/state` or `$app/stores` | route props, Svelte runes/stores, or renderer-neutral APIs |
+| SvelteKit API                 | Farm.js Svelte equivalent                                             |
+| ----------------------------- | --------------------------------------------------------------------- |
+| ordinary internal `<a>` links | `Link` from `@farm.js/svelte/link`; a plain `<a>` loads the full page |
+| `goto()`                      | `createRouter().push()` from `@farm.js/svelte/bindings`               |
+| `redirect()`                  | `redirect()` from `@farm.js/core/navigation`                          |
+| `error(404)`                  | `notFound()`                                                          |
+| page params                   | `params` from `$props()`                                              |
+| URL search values             | `searchParams` from `$props()` or browser URL state                   |
+| `$app/state` or `$app/stores` | route props, Svelte runes/stores, or renderer-neutral APIs            |
 
 Choose the smallest state owner. Do not move server-derived user or tenant data into a global
 browser store unless it is safe to expose.
