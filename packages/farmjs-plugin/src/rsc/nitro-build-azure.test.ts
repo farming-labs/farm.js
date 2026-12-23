@@ -12,7 +12,7 @@ import { buildRscNitro } from "./nitro-build";
 
 const site = "https://example.azurestaticapps.net";
 
-// Lists one static page to the prerender pass, and otherwise echoes the request.
+// Lists one static page to the prerender pass and echoes the request as Flight or JSON.
 const RENDERER = `
 export default {
   async fetch(request) {
@@ -25,6 +25,11 @@ export default {
         : new Response("<html>static " + url.pathname + "</html>", {
             headers: { "content-type": "text/html" },
           });
+    }
+    if (request.headers.get("accept") === "text/x-component") {
+      return new Response("0:" + JSON.stringify(request.url) + "\\n", {
+        headers: { "content-type": "text/x-component" },
+      });
     }
     return Response.json(
       { url: request.url, cookie: request.headers.get("cookie"), body: await request.text() },
@@ -84,7 +89,10 @@ describe("an RSC build for Azure Static Web Apps", () => {
       JSON.stringify({ method: "GET", headers: {}, params: {}, ...request }),
     ]);
     const result = JSON.parse(stdout);
-    return { ...result, body: JSON.parse(result.body) };
+    if (result.headers["content-type"]?.startsWith("application/json")) {
+      result.body = JSON.parse(result.body);
+    }
+    return result;
   }
 
   it("answers the URL the visitor asked for, with their cookies", async () => {
@@ -97,6 +105,16 @@ describe("an RSC build for Azure Static Web Apps", () => {
       { name: "a", value: "1" },
       { name: "b", value: "2" },
     ]);
+  });
+
+  it("returns the RSC payload for a client navigation", async () => {
+    const url = `${site}/account.rsc?tab=1`;
+    const payload = await invoke({
+      headers: { "x-ms-original-url": url, accept: "text/x-component" },
+    });
+    expect(payload.status).toBe(200);
+    expect(payload.headers["content-type"]).toContain("text/x-component");
+    expect(payload.body).toBe(`0:"${url}"\n`);
   });
 
   it("passes an API request's body on", async () => {
