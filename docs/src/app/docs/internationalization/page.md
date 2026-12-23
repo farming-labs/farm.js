@@ -326,6 +326,11 @@ The English and French results occupy different cache entries even though the ap
 
 Static routes with URL prefixes expand once per locale. `routing: "none"` keeps localized pages dynamic because one static URL cannot safely contain multiple languages. PPR shell keys also include the locale and, when URLs use prefixes, the request origin that the shell's `hreflang` links point at.
 
+A `swr` or `cache` [route rule](/docs/configuration#cached-responses) stores a page by its public
+URL, so name the locale URLs it should cover, such as `"/fr/blog/**": { swr: 3600 }`. A URL without
+a locale prefix is not stored while cookie or `Accept-Language` detection is on, because the
+visitor's language decides its answer.
+
 ## Document language, direction, and SEO
 
 Farm.js sets these values during server rendering:

@@ -9367,7 +9367,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
       : ""
   }${
     hasI18nRuntime
-      ? "\n  createFarmLocaleCookie,\n  getFarmLocaleVaryHeaders,\n  localizeFarmHref,\n  renderFarmLocaleAlternateLinks,\n  stripFarmLocaleFromPathname,"
+      ? "\n  createFarmLocaleCookie,\n  _farmPathDetectsLocale,\n  getFarmLocaleVaryHeaders,\n  localizeFarmHref,\n  renderFarmLocaleAlternateLinks,\n  stripFarmLocaleFromPathname,"
       : ""
   }${
     hasInstrumentation
@@ -15718,11 +15718,17 @@ function createFarmRuntimeHookErrorResponse(request, error) {
 ${
   hasFarmNitroCacheRouteRule(config.routeRules)
     ? `
-// Whether something that may be a guard runs for this path. The Nitro entry asks before a swr or
-// cache route rule answers, which must not share a guarded response. getRequest returns the
-// request and its client address, for the function matchers that read them.
-export function farmPathMeetsGuard(pathname, getRequest) {
+// Whether the answer for this path depends on who asks: something that may be a guard runs for it,
+// or their cookie or Accept-Language decides its locale. The Nitro entry asks before a swr or
+// cache route rule answers, which gives every visitor the same. getRequest returns the request
+// and its client address, for the function matchers that read them.
+export function farmPathNeedsVisitor(pathname, getRequest) {
   return farmPluginRuntimeKeepsResponsesPrivate${
+    config.i18n.enabled
+      ? `
+    || _farmPathDetectsLocale(pathname, farmI18nConfig)`
+      : ""
+  }${
     hasMiddlewareRuntime
       ? `
     || farmMiddlewareRunner.meetsGuard(pathname, ${
@@ -17026,7 +17032,7 @@ async function buildNitroUniversal(
 // Keeps SSR adapter helpers decoupled from Nitro's H3 runtime so direct Node requests
 // do not load Nitro's router or hooks on cold start.
 
-import handler, { farmPrepareNativeRoutes, farmProductionLifecycle, createFarmNodeRequestAbortSignal${guardsNitroCacheRouteRules ? ", farmPathMeetsGuard" : ""}${imageRuntime === "node" && !needsSharpRuntime ? ", disableFarmImageHandler" : ""}${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
+import handler, { farmPrepareNativeRoutes, farmProductionLifecycle, createFarmNodeRequestAbortSignal${guardsNitroCacheRouteRules ? ", farmPathNeedsVisitor" : ""}${imageRuntime === "node" && !needsSharpRuntime ? ", disableFarmImageHandler" : ""}${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
     imageRuntime === "node" && !needsSharpRuntime ? "\ndisableFarmImageHandler()" : ""
   }${
     nodeAdapterModule
@@ -17040,7 +17046,7 @@ useFarmNodePageResponse(FastResponse)`
 export {
   createFarmNodeRequestAbortSignal,
   farmPrepareNativeRoutes,
-  farmProductionLifecycle,${guardsNitroCacheRouteRules ? "\n  farmPathMeetsGuard," : ""}
+  farmProductionLifecycle,${guardsNitroCacheRouteRules ? "\n  farmPathNeedsVisitor," : ""}
   handler,
 }
 
@@ -17182,7 +17188,7 @@ import {
   createFarmNodeRequestAbortSignal,
   createResponseFinishedHook,
   ${nodeAdapterModule ? "farmDirectFetch,\n  " : ""}farmPrepareNativeRoutes,
-  farmProductionLifecycle,${guardsNitroCacheRouteRules ? "\n  farmPathMeetsGuard," : ""}
+  farmProductionLifecycle,${guardsNitroCacheRouteRules ? "\n  farmPathNeedsVisitor," : ""}
   handler,
   resolveTrustedLocalOriginFromSocket,
   ${nodeAdapterModule ? "toFarmNodeResponse," : ""}
@@ -17314,8 +17320,9 @@ ${
   guardsNitroCacheRouteRules
     ? `
 // A swr or cache route rule renders without the request's cookies and headers, and gives
-// visitors who arrive together one answer. A guard has to see each visitor's own request, so
-// a request that meets one skips the rule's cache and is answered as if it had no such rule.
+// visitors who arrive together one answer. A guard has to see each visitor's own request, and
+// so does locale detection, so a path with either skips the rule's cache and is answered as if
+// it had no such rule.
 const farmRuleCacheKey = Symbol.for('farm.routeRuleCache')
 const farmGuardMetInRuleCache = new Error('[Farm.js] Middleware guards this path, so its route rule cannot cache it.')
 export function guardFarmCacheRule(cached) {
@@ -17325,7 +17332,7 @@ export function guardFarmCacheRule(cached) {
     if ((req.method !== 'GET' && req.method !== 'HEAD') || req.headers.has('range')) {
       return cached(event, next)
     }
-    if (!farmPathMeetsGuard(new URL(req.url).pathname, () => ({
+    if (!farmPathNeedsVisitor(new URL(req.url).pathname, () => ({
       request: req._request || req,
       clientAddress: resolveFarmClientAddress(event),
     }))) {

@@ -26,6 +26,24 @@ export function getFarmLocaleVaryHeaders(
   return headers;
 }
 
+/**
+ * @internal Whether the locale of `pathname` depends on the visitor: the URL names none, and their
+ * cookie or `Accept-Language` may. Such a response is never stored for others.
+ */
+export function _farmPathDetectsLocale(pathname: string, config: ResolvedFarmI18nConfig): boolean {
+  if (!config.enabled) return false;
+  const match = resolveFarmLocalePath(pathname, config);
+  const source = match.explicit ? "url" : "default";
+  return (
+    getFarmLocaleVaryHeaders(config, {
+      locale: match.locale ?? config.defaultLocale,
+      source,
+      pathname: match.pathname,
+      persist: false,
+    }).length > 0
+  );
+}
+
 export function resolveFarmLocaleRequest(
   request: Request,
   config: ResolvedFarmI18nConfig,
