@@ -645,12 +645,13 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   console.log(`[FARM] Building RSC server with Nitro (preset: ${preset})...`);
 
   const buildDir = path.join(root, ".nitro");
-  // Vercel's Build Output API has its own layout (functions/, static/), which the preset owns when
-  // the caller names the deployment directory (`farm build`). Without one, the output keeps the
-  // server/ and public/ layout that hand-written post-build scripts copy from.
-  // Cloudflare Pages runs `_worker.js` beside the static files, which the preset lays out too.
+  // Each preset lays the output out for its host: Netlify publishes dist/, and Vercel, AWS Amplify,
+  // Azure and Zeabur look for their own function and static folders. The preset's layout applies
+  // when the caller names the deployment directory (`farm build`). Without one, the output keeps
+  // the server/ and public/ layout that hand-written post-build scripts copy from, except on
+  // Cloudflare Pages, which runs `_worker.js` beside the static files.
   const workers = isRscWorkersPreset(preset);
-  const presetOwnsLayout = (options.outputDir !== undefined && preset === "vercel") || workers;
+  const presetOwnsLayout = options.outputDir !== undefined || workers;
 
   // The server sets NODE_ENV to "production" unless the deployment chose one, as the core
   // node-server output does. The RSC and SSR bundles read it at runtime: left unset, React loads
