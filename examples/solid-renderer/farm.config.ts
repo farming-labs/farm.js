@@ -1,4 +1,4 @@
-import { defineConfig } from "@farm.js/core";
+import { defineConfig } from "@farm.js/core/config";
 import { solid } from "@farm.js/solid";
 
 export default defineConfig({

@@ -1,4 +1,4 @@
-import { defineConfig } from "@farm.js/core";
+import { defineConfig } from "@farm.js/core/config";
 import { vue } from "@farm.js/vue";
 
 export default defineConfig({
