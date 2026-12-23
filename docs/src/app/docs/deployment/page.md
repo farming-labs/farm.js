@@ -274,8 +274,12 @@ real app.
 ## Chunk error recovery
 
 Farm.js installs client-side chunk recovery automatically in the generated browser runtime. When
-the browser fails to load a JavaScript or CSS chunk after a deployment, Farm.js reloads the current
-page once so the app can pick up the newest asset manifest.
+a module script, an applied stylesheet or an unhandled dynamic import fails to load after a
+deployment, Farm.js reloads the current page once to pick up the newest asset manifest.
+
+A failed `preload` or `modulepreload` hint alone leaves the page open. For example, if an optional
+formatter fails to load and your app catches the import error, the user can keep editing plain
+text without losing a draft. The next unhandled chunk failure can still trigger recovery.
 
 This is meant for stale deploy assets, where a user has an older HTML page open while the server
 now points at newer chunks. Farm.js stores a short session guard per page before reloading, so

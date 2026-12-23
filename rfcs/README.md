@@ -26,3 +26,4 @@ implementation changes default behavior.
 | [0019: Keep an open page on the release that rendered it](./0019-skew-protection.md)                     | Implemented in part                        |                                                            |
 | [0020: Merge islands' shared client code by the routes that load it](./0020-route-chunk-groups.md)       | Implemented (islands mode)                 |                                                            |
 | [0021: Let layouts size the page](./0021-page-layout.md)                                                 | Implemented                                |                                                            |
+| [0022: Keep the current page when a resource hint fails](./0022-preload-recovery.md)                     | Implemented                                |                                                            |
