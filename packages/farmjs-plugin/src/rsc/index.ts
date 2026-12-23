@@ -1090,6 +1090,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
             optimizedBoundary?: boolean;
           };
           srcDir?: string;
+          distDir?: string;
           outDir?: string;
           basePath?: string;
           trailingSlash?: boolean;
@@ -1242,7 +1243,11 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           env: getResolvedEnv(),
         });
         const srcDir = c.srcDir ?? "src";
-        const clientOptimizeDeps = resolveFarmClientOptimizeDeps(path.resolve(root, srcDir), root);
+        const clientOptimizeDeps = resolveFarmClientOptimizeDeps(
+          path.resolve(root, srcDir),
+          root,
+          env.command === "serve" ? path.resolve(root, c.distDir ?? ".farm", "cache") : undefined,
+        );
         const outDir = c.outDir ?? "dist";
         const deploymentId = normalizeFarmDeploymentId(
           options.deploymentId ||

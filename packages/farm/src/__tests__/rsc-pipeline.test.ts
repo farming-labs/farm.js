@@ -104,6 +104,7 @@ describe("experimental.serverComponents from farm.config", () => {
     const config = (await createFarmRscViteConfig(
       {
         srcDir: "web",
+        distDir: ".output",
         basePath: "/docs",
         trailingSlash: true,
         middleware,
@@ -132,6 +133,7 @@ describe("experimental.serverComponents from farm.config", () => {
       experimental: { serverComponents: { mode: "rsc" }, serverActions: true },
     });
     // Read by the pipeline's own config hook rather than defineConfig.
+    expect(config.distDir).toBe(".output");
     expect(config.i18n).toEqual({ locales: ["en"], defaultLocale: "en" });
     expect(config.resolve).toEqual({ alias: { "#app": "/web" } });
 

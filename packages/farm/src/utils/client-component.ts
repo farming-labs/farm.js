@@ -3862,16 +3862,17 @@ export function getFarmClientReachableModules(directory: string, root: string): 
  * the browser gets one copy of each. A package that defines fonts stays out too, so Farm's font
  * compiler transforms it.
  *
- * What it learns about packages is kept in `cacheDir` for the next start, in the files `farm dev`
- * uses. An entry applies again only while every file it was read from is unchanged.
+ * With `cacheDir`, the lookup saves package scans and client boundaries for the next start.
+ * An entry applies again only while every file it was read from is unchanged.
  */
 export function resolveFarmClientOptimizeDeps(
   directory: string,
   root: string,
-  cacheDir: string = path.join(root, ".farm", "cache"),
+  cacheDir?: string,
 ): { include: string[]; exclude: string[] } {
   // One lookup reads each file and inspects each package once, however many modules import it.
   const resolve = () => withFarmSourceSnapshot(() => findClientOptimizeDeps(directory, root));
+  if (!cacheDir) return resolve();
   usePackageScanCacheFile(path.join(cacheDir, "package-scans.json"));
   const boundaries = path.join(cacheDir, "client-boundaries.json");
   const result = runWithPackageClientBoundaryCacheFile(boundaries, resolve);

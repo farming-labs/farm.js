@@ -122,6 +122,7 @@ const FARM_RSC_CONFIG_KEYS = [
 
 /** Read by the RSC pipeline's own config hook, which `defineConfig` does not copy. */
 const FARM_RSC_PASSTHROUGH_KEYS = [
+  "distDir",
   "i18n",
   "cache",
   "redirects",

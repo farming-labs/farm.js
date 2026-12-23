@@ -400,6 +400,7 @@ describe("client pre-bundling under React Server Components", () => {
       include: ["rq > rq-core"],
       exclude: ["rq", "ui"],
     });
+    expect(fs.existsSync(path.join(root, ".farm"))).toBe(false);
   });
 
   it("leaves out a package that defines fonts, which only Farm's font compiler can build", () => {
@@ -431,12 +432,13 @@ describe("client pre-bundling under React Server Components", () => {
         'import { Button } from "ui";\nimport { plain } from "plain";\nexport default () => null;\n',
       "src/app/other/page.tsx": 'import { Button } from "ui";\nexport default () => null;\n',
     });
+    const cacheDir = path.join(root, ".output", "cache");
     // Each start loads the module again, so nothing it remembers in memory is left.
     const start = async () => {
       vi.resetModules();
       const { resolveFarmClientOptimizeDeps: resolve } = await import("../utils/client-component");
       const read = vi.spyOn(fs, "readFileSync");
-      const result = resolve(path.join(root, "src"), root);
+      const result = resolve(path.join(root, "src"), root, cacheDir);
       const files = read.mock.calls.map(([file]) => String(file));
       read.mockRestore();
       return { result, files: files.filter((file) => /node_modules.+\.js$/.test(file)) };
@@ -444,6 +446,9 @@ describe("client pre-bundling under React Server Components", () => {
     const first = await start();
     expect(first.files.length).toBeGreaterThan(0);
     expect(first.result).toEqual({ include: [], exclude: ["ui"] });
+    expect(fs.existsSync(path.join(cacheDir, "package-scans.json"))).toBe(true);
+    expect(fs.existsSync(path.join(cacheDir, "client-boundaries.json"))).toBe(true);
+    expect(fs.existsSync(path.join(root, ".farm"))).toBe(false);
 
     const second = await start();
     expect(second.result).toEqual(first.result);
