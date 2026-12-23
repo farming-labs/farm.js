@@ -2129,8 +2129,10 @@ that:
 - has an error status, or
 - streams a Suspense boundary.
 
-A response that middleware let through stays private too, as in
-[Responses behind middleware](/docs/cache-ppr#responses-behind-middleware).
+A path that middleware may guard skips the rule's cache on a production server. The middleware
+reads each visitor's own request, cookies and headers included, and what it lets through stays
+private, as in [Responses behind middleware](/docs/cache-ppr#responses-behind-middleware). To keep
+the stored copy, set `cache: "public"` on middleware that never decides who may read a page.
 
 On Netlify, an `isr` rule caches a response on Netlify's CDN only when Farm.js sends it with a
 shared `Cache-Control`. A response Farm.js marks `private` or `no-store` is never stored for other
