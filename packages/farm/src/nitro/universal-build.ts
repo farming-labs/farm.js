@@ -74,6 +74,7 @@ import {
   hasFarmMobileClientEntry,
   removeFarmMobileClientManifest,
 } from "./mobile-client";
+import { createPlaceholderReplacer } from "./placeholders";
 import type { RouteManager, ApplicationMetadataRouteEntry } from "../routing/route-manager";
 import {
   compareRoutePatternSpecificity,
@@ -16840,48 +16841,30 @@ async function buildNitroUniversal(
         }),
       )
     : null;
-  for (const output of Object.values(ssrBundle)) {
-    if (output.type !== "chunk") continue;
-    if (encodedMobileShellClient && output.code.includes(FARM_MOBILE_SHELL_CLIENT_PLACEHOLDER)) {
-      output.code = output.code
-        .split(FARM_MOBILE_SHELL_CLIENT_PLACEHOLDER)
-        .join(encodedMobileShellClient);
-    }
-    if (output.code.includes(FARM_DOCS_MODULE_PRELOADS_PLACEHOLDER)) {
-      output.code = output.code
-        .split(FARM_DOCS_MODULE_PRELOADS_PLACEHOLDER)
-        .join(encodedDocsModulePreloads);
-    }
-    if (output.code.includes(FARM_CLIENT_MODULE_PRELOADS_PLACEHOLDER)) {
-      output.code = output.code
-        .split(FARM_CLIENT_MODULE_PRELOADS_PLACEHOLDER)
-        .join(encodedClientModulePreloads);
-    }
-    if (output.code.includes(FARM_CLIENT_ROUTE_TABLE_PLACEHOLDER)) {
-      output.code = output.code
-        .split(FARM_CLIENT_ROUTE_TABLE_PLACEHOLDER)
-        .join(encodedClientRouteTable);
-    }
-    // split/join rather than replaceAll: the package's lib target predates
-    // ES2021, and a fixed token needs no regex escaping either way.
-    if (output.code.includes(FARM_CLIENT_STYLESHEET_PLACEHOLDER)) {
-      output.code = output.code
-        .split(FARM_CLIENT_STYLESHEET_PLACEHOLDER)
-        .join(encodedClientStylesheet);
-    }
-    if (output.code.includes(FARM_CLIENT_CSS_HREF_PLACEHOLDER)) {
-      output.code = output.code.split(FARM_CLIENT_CSS_HREF_PLACEHOLDER).join(clientCssHref);
-    }
-    if (output.code.includes(FARM_CLIENT_JS_SRC_PLACEHOLDER)) {
-      output.code = output.code.split(FARM_CLIENT_JS_SRC_PLACEHOLDER).join(clientJsSrc);
-    }
-    if (output.code.includes(FARM_CLIENT_BOOT_SRC_PLACEHOLDER)) {
+  const fillPlaceholders = createPlaceholderReplacer({
+    [FARM_DOCS_MODULE_PRELOADS_PLACEHOLDER]: () => encodedDocsModulePreloads,
+    [FARM_CLIENT_MODULE_PRELOADS_PLACEHOLDER]: () => encodedClientModulePreloads,
+    [FARM_CLIENT_ROUTE_TABLE_PLACEHOLDER]: () => encodedClientRouteTable,
+    [FARM_CLIENT_STYLESHEET_PLACEHOLDER]: () => encodedClientStylesheet,
+    [FARM_CLIENT_CSS_HREF_PLACEHOLDER]: () => clientCssHref,
+    [FARM_CLIENT_JS_SRC_PLACEHOLDER]: () => clientJsSrc,
+    [FARM_CLIENT_BOOT_SRC_PLACEHOLDER]: () => {
       // Server code that can send the boot entry needs the file the client build emits with it.
       if (!clientBootSrc) {
         throw new IncompleteClientBuildOutputError("farm-client-boot is missing");
       }
-      output.code = output.code.split(FARM_CLIENT_BOOT_SRC_PLACEHOLDER).join(clientBootSrc);
-    }
+      return clientBootSrc;
+    },
+    ...(encodedMobileShellClient
+      ? { [FARM_MOBILE_SHELL_CLIENT_PLACEHOLDER]: () => encodedMobileShellClient }
+      : {}),
+  });
+  for (const output of Object.values(ssrBundle)) {
+    if (output.type !== "chunk") continue;
+    // `code` is a getter that can copy the whole chunk out of Rolldown, so read it once.
+    const { code } = output;
+    const filled = fillPlaceholders(code);
+    if (filled !== code) output.code = filled;
     if (
       config.mobileClient &&
       output.code.includes(JSON.stringify(FARM_NATIVE_STYLESHEETS_PLACEHOLDER))
