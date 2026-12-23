@@ -101,17 +101,28 @@ directly; see [callable actions](/docs/renderers#native-client-bindings).
 
 The renderer uses the official `@preact/preset-vite`, which aliases React and React DOM imports to
 `preact/compat`. This lets many existing Farm.js client components and hooks run without shipping a
-second UI runtime. On the server, Farm.js's own modules, `@farm.js/preact`, and your app's modules use
-`preact/compat` too, so pages that call `notFound()` or `redirect()` or use hooks from
-`@farm.js/preact/bindings` build and render without React installed. A third-party package that
-imports `react` still loads React on the server. Compatibility for third-party React integration
-providers still depends on each provider, so verify provider UI before relying on it in production.
+second UI runtime.
 
-React Server Components remain React-only. `withDocs()` from `@farming-labs/farmjs` builds docs
-pages with Preact; see [Docs adapters on any renderer](/docs/docs-engine#docs-adapters-on-any-renderer). Integration UI providers should be
-treated as compatibility surfaces until their Preact paths are covered by dedicated tests. Markdown
-and MDX pages, [generated metadata images](/docs/routing#generated-metadata-images), and
-[programmatic UI routes](/docs/routing#programmatic-routes) render with Preact.
+On the server, Farm.js's own modules, `@farm.js/preact`, and your app's modules use `preact/compat`
+too. Pages that call `notFound()` or `redirect()` or use hooks from `@farm.js/preact/bindings`
+therefore build and render without React installed.
+
+Third-party React code still depends on React or on the provider:
+
+- **Packages.** A third-party package that imports `react` still loads React on the server.
+- **Integration providers.** Compatibility for third-party React integration providers still
+  depends on each provider, so verify provider UI before relying on it in production. Treat
+  integration UI providers as compatibility surfaces until their Preact paths are covered by
+  dedicated tests.
+
+React Server Components remain React-only. These work with Preact:
+
+- **Docs pages.** `withDocs()` from `@farming-labs/farmjs` builds docs pages with Preact; see
+  [Docs adapters on any renderer](/docs/docs-engine#docs-adapters-on-any-renderer).
+- **Content and programmatic routes.** Markdown and MDX pages and
+  [programmatic UI routes](/docs/routing#programmatic-routes) render with Preact.
+- **Metadata images.** [Generated metadata images](/docs/routing#generated-metadata-images) render
+  with Preact too.
 
 ## Experimental AOT compiler
 
