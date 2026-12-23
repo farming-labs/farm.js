@@ -12,7 +12,8 @@ export { createFarmSearchParams, searchParamsToObject } from "../search-params";
 export { setFarmTrailingSlashPreference } from "../trailing-slash";
 export { setFarmBasePath, stripFarmBasePath } from "../base-path";
 export { getHashTargetElement } from "./hash-target";
-export { getFarmPrefetchHref, installFarmLinkPrefetch, prefetchFarmLink } from "./link-prefetch";
+export { getFarmPrefetchHref } from "./link-prefetch-href";
+export { installFarmLinkPrefetch, prefetchFarmLink } from "./link-prefetch";
 export {
   getFarmRoutedHref,
   readFarmLinkNavigateOptions,

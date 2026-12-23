@@ -229,11 +229,20 @@ test("react-tweet's server Tweet renders, with client parts that import CSS modu
   page,
   request,
 }) => {
-  expect((await request.get("/compat/tweet")).status()).toBe(200);
+  const response = await request.get("/compat/tweet");
+  expect(response.status()).toBe(200);
+  expect(await response.text()).toContain("A tweet rendered by a server component");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const errors = await open(page, "/compat/tweet");
-  await expect(page.getByTestId("tweet")).toBeVisible();
-  // The tweet's images and data come from Twitter's CDN, which a sandbox may not reach.
-  expect(errors.filter((error) => !/Failed to load resource/.test(error))).toEqual([]);
+  const tweet = page.getByTestId("tweet");
+  await expect(tweet).toContainText("A tweet rendered by a server component, from fixture data.");
+  await expect(tweet).toContainText("@farmjs");
+  // "Copy link" is react-tweet's client component; its CSS module makes the button a flex row.
+  const copy = tweet.getByRole("button", { name: "Copy link" });
+  await expect(copy).toHaveCSS("display", "flex");
+  await copy.click();
+  await expect(copy).toContainText("Copied!");
+  expect(errors).toEqual([]);
 });
 
 test("react-hook-form's hooks work in a client component", async ({ page }) => {

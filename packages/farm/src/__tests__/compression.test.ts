@@ -645,6 +645,29 @@ describe("compression plugin", () => {
     });
 
     it.runIf(isZstdCompressionSupported())(
+      "tells zstd the size of a complete body, text or bytes",
+      async () => {
+        const manager = createManager();
+        const text = "<p>préchauffé</p>".repeat(128);
+        for (const body of [text, new TextEncoder().encode(text)]) {
+          const response = await manager.runRuntimeRequest(
+            new Request("https://farm.test/", { headers: { "accept-encoding": "zstd" } }),
+            () => new Response(body, { headers: { "content-type": "text/html" } }),
+          );
+          const compressed = Buffer.from(await response.arrayBuffer());
+          expect(response.headers.get("content-encoding")).toBe("zstd");
+          // The frame header stores the content size only when the compressor knew it.
+          expect(compressed[4]! & 0b1110_0000).not.toBe(0);
+          expect(
+            (zlib as unknown as { zstdDecompressSync: (buf: Buffer) => Buffer })
+              .zstdDecompressSync(compressed)
+              .toString(),
+          ).toBe(text);
+        }
+      },
+    );
+
+    it.runIf(isZstdCompressionSupported())(
       "negotiates zstd for buffered and streaming responses when supported by Node",
       async () => {
         const zstdDecompressSync = (

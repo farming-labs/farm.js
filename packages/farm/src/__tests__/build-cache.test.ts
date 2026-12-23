@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import fs from "node:fs/promises";
-import { existsSync } from "node:fs";
+import fsSync, { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -202,6 +202,27 @@ describe("whole-build disk cache", () => {
     });
     expect(existsSync(resolveFarmBuildCacheFile(root))).toBe(false);
     expect(await checkFarmBuildCacheHit(context)).toBe(false);
+  });
+
+  it("lists an unchanged input folder once per build, and sees an entry added while it runs", async () => {
+    const { root, context, pageFile } = await makeTempProject();
+    const appDir = path.dirname(pageFile);
+    startBuildsLater();
+    const readdir = vi.spyOn(fsSync, "readdirSync");
+    await recordBuild(context);
+    // The walk as the build ends reuses the listings of the walk as it started.
+    expect(readdir.mock.calls.filter(([dir]) => dir === appDir)).toHaveLength(1);
+    readdir.mockRestore();
+    expect(await checkFarmBuildCacheHit(context)).toBe(true);
+
+    const fresh = await makeTempProject();
+    const freshAppDir = path.dirname(fresh.pageFile);
+    startBuildsLater();
+    await recordBuild(fresh.context, async () => {
+      await fs.writeFile(path.join(freshAppDir, "about.tsx"), "export const about = 1;\n");
+    });
+    expect(existsSync(resolveFarmBuildCacheFile(fresh.root))).toBe(false);
+    expect(existsSync(resolveFarmBuildCacheFile(root))).toBe(true);
   });
 
   it("records no manifest for builds that overlapped in one process", async () => {
@@ -647,5 +668,83 @@ describe("whole-build disk cache", () => {
     expect(resolveFarmBuildCacheFile(dynamicProject.root)).toBe(
       path.resolve(dynamicProject.root, ".farm", "cache", "build-manifest.json"),
     );
+  });
+
+  it("avoids duplicate root sentinel and linked-package scans during cache write and hit", async () => {
+    const { root, context } = await makeTempProject();
+    const linkedPkg = await makeTempDir("farm-build-cache-linked-");
+    await fs.writeFile(path.join(linkedPkg, "package.json"), '{"name":"@mono/ui"}\n', "utf8");
+    await fs.writeFile(path.join(linkedPkg, "index.js"), "export const ui = 1;\n", "utf8");
+    await fs.writeFile(path.join(root, "tsconfig.json"), '{"compilerOptions":{}}\n', "utf8");
+    const nodeModulesDir = path.join(root, "node_modules");
+    const scopeDir = path.join(nodeModulesDir, "@mono");
+    await fs.mkdir(scopeDir, { recursive: true });
+    await fs.symlink(linkedPkg, path.join(scopeDir, "ui"));
+
+    const pkgJsonPath = path.join(root, "package.json");
+    const session = beginFarmBuildCache(context);
+    expect(session).toBeDefined();
+
+    const readdirSpy = vi.spyOn(fsSync, "readdirSync");
+    const readFileSpy = vi.spyOn(fsSync, "readFileSync");
+    try {
+      await writeFarmBuildCacheManifest(context, session, Date.now() + 10_000);
+      const writeNodeModulesScans = readdirSpy.mock.calls.filter(
+        ([dir]) => path.resolve(String(dir)) === path.resolve(nodeModulesDir),
+      ).length;
+      const writePkgReads = readFileSpy.mock.calls.filter(
+        ([file]) => path.resolve(String(file)) === path.resolve(pkgJsonPath),
+      ).length;
+      expect(writeNodeModulesScans).toBe(1);
+      expect(writePkgReads).toBe(1);
+
+      readdirSpy.mockClear();
+      readFileSpy.mockClear();
+
+      await expect(checkFarmBuildCacheHit(context)).resolves.toBe(true);
+      const hitNodeModulesScans = readdirSpy.mock.calls.filter(
+        ([dir]) => path.resolve(String(dir)) === path.resolve(nodeModulesDir),
+      ).length;
+      expect(hitNodeModulesScans).toBe(1);
+    } finally {
+      readdirSpy.mockRestore();
+      readFileSpy.mockRestore();
+      endFarmBuildCache(session);
+    }
+  });
+
+  it("skips hashing root sentinels on metadata mismatch while still catching same-size same-mtime edits", async () => {
+    const { root, context } = await makeTempProject();
+    const pkgJsonPath = path.join(root, "package.json");
+    await recordBuild(context);
+    await expect(checkFarmBuildCacheHit(context)).resolves.toBe(true);
+
+    // Same-size edit with restored mtime: metadata matches on platforms where ctime doesn't differ
+    // (or ctime differs on POSIX), and content hash still invalidates the manifest.
+    const originalStat = await fs.stat(pkgJsonPath);
+    await fs.writeFile(pkgJsonPath, '{"name":"dem0","type":"module"}\n', "utf8");
+    await fs.utimes(pkgJsonPath, originalStat.atime, originalStat.mtime);
+    await expect(checkFarmBuildCacheHit(context)).resolves.toBe(false);
+
+    // Re-record baseline, then make a size-changing edit: verifySentinel short-circuits before
+    // reading the file for SHA-256.
+    await recordBuild(context);
+    await expect(checkFarmBuildCacheHit(context)).resolves.toBe(true);
+    await fs.writeFile(
+      pkgJsonPath,
+      '{"name":"demo-changed-size","type":"module","version":"1.0.0"}\n',
+      "utf8",
+    );
+
+    const readFileSpy = vi.spyOn(fsSync, "readFileSync");
+    try {
+      await expect(checkFarmBuildCacheHit(context)).resolves.toBe(false);
+      const pkgReads = readFileSpy.mock.calls.filter(
+        ([file]) => path.resolve(String(file)) === path.resolve(pkgJsonPath),
+      ).length;
+      expect(pkgReads).toBe(0);
+    } finally {
+      readFileSpy.mockRestore();
+    }
   });
 });

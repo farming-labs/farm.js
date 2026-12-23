@@ -12,7 +12,11 @@ import {
 import { runNativePreviewTunnel } from "./preview-native";
 import { createHttpLocalUrl } from "./local-url";
 import { startPreviewMarkerProxy } from "./preview-local-proxy";
-import { authorizePreviewGatewayPlan, parsePreviewDuration } from "./preview-auth";
+import {
+  authorizePreviewGatewayPlan,
+  parsePreviewDuration,
+  type PreviewAuthRuntime,
+} from "./preview-auth";
 import { resolvePreviewProject } from "./preview-project";
 
 export interface PreviewFarmOptions {
@@ -32,6 +36,21 @@ export interface PreviewFarmOptions {
   login?: boolean;
   /** Send a Farm.js Infrastructure API key to a gateway you run (`--trust-gateway`). */
   trustGateway?: boolean;
+  /**
+   * Called once the public URL is live. `previewFarm` itself resolves only when the preview
+   * ends, so a caller that keeps working while it runs (`farm preview --mcp`) waits for this.
+   */
+  onReady?: (preview: PreviewReady) => void;
+  /** Closes the preview, like Ctrl+C. */
+  signal?: AbortSignal;
+  /** Sign-in hooks: how to open the browser, ask questions, and keep the key. */
+  authRuntime?: PreviewAuthRuntime;
+}
+
+export interface PreviewReady {
+  publicUrl: string;
+  localUrl: string;
+  expiresAt?: number;
 }
 
 export interface PreviewTarget {
@@ -96,11 +115,20 @@ export async function previewFarm(options: PreviewFarmOptions = {}): Promise<Pre
       forceLogin: options.login,
       trustGateway: options.trustGateway,
       root: options.root,
+      ...(options.authRuntime ? { runtime: options.authRuntime } : {}),
     });
     logger.info(`Relay: ${authorizedPlan.relayUrl}`);
     logger.info("Opening native Farm preview tunnel...");
     try {
-      const session = await runNativePreviewTunnel(authorizedPlan);
+      const session = await runNativePreviewTunnel(authorizedPlan, {
+        signal: options.signal,
+        onReady: (ready) =>
+          options.onReady?.({
+            publicUrl: ready.publicUrl,
+            localUrl: target.localUrl,
+            ...(authorizedPlan.expiresAt ? { expiresAt: authorizedPlan.expiresAt } : {}),
+          }),
+      });
       return {
         target,
         plan: redactPreviewGatewayPlan(authorizedPlan),
@@ -113,6 +141,8 @@ export async function previewFarm(options: PreviewFarmOptions = {}): Promise<Pre
       );
       const session = await runPreviewGateway(authorizedPlan, {
         timeoutMs: options.timeoutMs,
+        signal: options.signal,
+        onReady: (ready) => options.onReady?.({ ...ready, localUrl: target.localUrl }),
       });
       return {
         target,
@@ -137,7 +167,10 @@ export async function previewFarm(options: PreviewFarmOptions = {}): Promise<Pre
   try {
     const plan = createPreviewTunnelPlan(proxy.target, options);
     logger.info("Opening public tunnel...");
-    const publicUrl = await runPreviewTunnel(plan, options.timeoutMs ?? 30000);
+    const publicUrl = await runPreviewTunnel(plan, options.timeoutMs ?? 30000, {
+      signal: options.signal,
+      onReady: (url) => options.onReady?.({ publicUrl: url, localUrl: target.localUrl }),
+    });
     return { target, plan, publicUrl };
   } finally {
     await proxy.close();
@@ -355,6 +388,7 @@ export function parsePreviewPublicUrl(
 export async function runPreviewTunnel(
   plan: PreviewTunnelPlan,
   timeoutMs: number,
+  options: { onReady?: (publicUrl: string) => void; signal?: AbortSignal } = {},
 ): Promise<string> {
   const child = spawn(plan.command, plan.args, {
     env: {
@@ -376,6 +410,8 @@ export async function runPreviewTunnel(
   };
   process.once("SIGINT", cleanup);
   process.once("SIGTERM", cleanup);
+  if (options.signal?.aborted) cleanup();
+  else options.signal?.addEventListener("abort", cleanup, { once: true });
 
   try {
     publicUrl = await new Promise<string>((resolve, reject) => {
@@ -435,6 +471,7 @@ export async function runPreviewTunnel(
       });
     });
 
+    options.onReady?.(publicUrl);
     await waitForTunnelExit(child);
     return publicUrl;
   } catch (error) {
@@ -447,6 +484,7 @@ export async function runPreviewTunnel(
   } finally {
     process.removeListener("SIGINT", cleanup);
     process.removeListener("SIGTERM", cleanup);
+    options.signal?.removeEventListener("abort", cleanup);
   }
 }
 

@@ -6,7 +6,8 @@ section: "Reference"
 
 # CLI
 
-Use the Farm.js CLI to run, build, generate types, migrate apps, deploy output, and add integrations.
+Use the Farm.js CLI to run, build, generate types, migrate apps, deploy output, and add
+integrations.
 
 ## Create an app
 
@@ -21,11 +22,12 @@ pnpm create @farm.js/app stripe-app --template stripe
 pnpm create @farm.js/app --list-templates
 ```
 
-See [Getting Started](/docs/getting-started#choose-a-starter) for the complete create-app template catalog.
+See [Getting Started](/docs/getting-started#choose-a-starter) for the complete create-app template
+catalog.
 
 React is the default renderer. `--renderer preact`, `--renderer solid`, `--renderer vue`, and
-`--renderer svelte` are available with the Basic and Better Auth starters; the other starters use React. See
-[Renderers](/docs/renderers) for setup and feature compatibility.
+`--renderer svelte` are available with the Basic and Better Auth starters; the other starters use
+React. See [Renderers](/docs/renderers) for setup and feature compatibility.
 
 ## Discover commands from an agent
 
@@ -37,13 +39,19 @@ configuration. For example, list the commands that accept `--json`:
 farm agent commands --json | jq -r '.commands[] | select(any(.options[]; .long == "--json")) | .path | join(" ")'
 ```
 
-The result contains `schemaVersion` (currently `1`), `cliVersion`, and a flat
-`commands` array. Each entry has a tokenized `path` (for example,
-`["schema", "check"]`), a description, aliases for its final token, positional
-arguments with `required` and `variadic` indicators, and options. Each option
-includes its flags, description, short or long spelling when available, and
-whether its value is required, optional, or absent. Consumers should accept
-additional fields in version 1. Project-specific commands such as
+The result contains `schemaVersion` (currently `1`), `cliVersion`, and a flat `commands` array.
+Each entry in `commands` has:
+
+- a tokenized `path`, for example `["schema", "check"]`
+- a description
+- aliases for its final token
+- positional arguments, with `required` and `variadic` indicators
+- options
+
+Each option includes its flags, description, short or long spelling when available, and whether
+its value is required, optional, or absent.
+
+Consumers should accept additional fields in version 1. Project-specific commands such as
 `farm <plugin> migrate` are outside the built-in catalog.
 
 Run `farm agent commands` for a plain-text list.
@@ -121,32 +129,47 @@ farm upgrade --latest --dry-run
 `--latest` selects the newest stable release published under npm's `latest` tag. `--beta` selects
 the newest prerelease published under the `beta` tag. Exactly one release channel is required.
 
-Farm.js reads the app's dependencies and upgrades every published `@farm.js/*` package together. It
-detects npm, pnpm, Yarn, or Bun from `packageManager` and lockfiles, preserves whether each package
-is a regular, development, optional, or peer dependency (including packages repeated across sections), and skips local `workspace:`, `file:`,
-`link:`, `portal:`, and `catalog:` references. Use `--dry-run` to inspect the commands without
-changing the project.
+Farm.js reads the app's dependencies and upgrades every published `@farm.js/*` package together:
+
+- **Package manager.** It detects npm, pnpm, Yarn, or Bun from `packageManager` and lockfiles.
+- **Dependency type.** It preserves whether each package is a regular, development, optional, or
+  peer dependency, including packages repeated across sections.
+- **Local references.** It skips local `workspace:`, `file:`, `link:`, `portal:`, and `catalog:`
+  references.
+
+Use `--dry-run` to inspect the commands without changing the project.
+
+### pnpm workspaces
 
 In a pnpm workspace, run `farm upgrade` from the app you want to upgrade. A member without
 its own `packageManager` or lockfile uses the workspace's package manager. Farm.js runs the
 commands in the member directory. It passes `--workspace-root` to `pnpm add` only when
 the app itself contains `pnpm-workspace.yaml`, as new starters do.
 
+### Vite version
+
 `@farm.js/core` pins an exact Vite version. When the app declares `vite` in `dependencies` or
 `devDependencies`, as new starters do, `farm upgrade` installs the upgraded core first and then
-saves `vite` at the exact version that core pins. An app that kept another Vite version would
-install core's copy beside its own and load two Vites. `farm upgrade` leaves `vite` alone when it
-already matches, is a local reference, or is only a peer dependency.
+saves `vite` at the exact version that core pins.
+
+An app that kept another Vite version would install core's copy beside its own and load two Vites.
+
+`farm upgrade` leaves `vite` alone when it already matches, is a local reference, or is only a peer
+dependency.
+
+### CLI and core versions
 
 `farm dev` runs the web dev server from the app's own `@farm.js/core`, the copy its config and
-modules import, even when `@farm.js/cli` was released with another core version, and warns when the
-two versions differ. An app without its own core (or whose core has no `./server` export) uses the
-CLI's copy, as do `farm dev --desktop` and `--mobile`. Keep the two on the same release, which
-`farm upgrade` does.
+modules import, even when `@farm.js/cli` was released with another core version. It warns when the
+two versions differ.
+
+An app without its own core (or whose core has no `./server` export) uses the CLI's copy, as do
+`farm dev --desktop` and `--mobile`. Keep the two on the same release, which `farm upgrade` does.
 
 ## Provider names
 
-The integration generator supports ai, stripe, supabase, workos, auth0, clerk, better-auth, authjs, autumn, polar, resend, sanity, strapi, jobs-trigger, jobs-inngest, and unkey.
+The integration generator supports ai, stripe, supabase, workos, auth0, clerk, better-auth, authjs,
+autumn, polar, resend, sanity, strapi, jobs-trigger, jobs-inngest, and unkey.
 
 ## Add integrations
 
@@ -168,6 +191,29 @@ farm generate
 farm generate --check
 ```
 
+`farm dev` refreshes generated route/API types automatically when page and API route files change.
+Use `farm generate` when you want to refresh the same files outside the dev server, such as in CI,
+before publishing a package, or after moving files while the dev server was stopped.
+
+When integration database schemas are configured, `farm generate` also writes schema artifacts if
+Farm.js can detect the data layer. Pass `--orm` and `--output` when you want explicit schema output
+for a migration step.
+
+### Check generated files in CI
+
+`farm generate --check` computes the route, API, environment, and i18n declarations without writing
+to disk. It exits non-zero and lists every missing, stale, or obsolete generated file. Use it after
+a normal generation step when generated types are committed:
+
+```yaml
+- run: farm generate --check
+```
+
+Schema output flags such as `--orm` and `--output` cannot be combined with `--check`; database
+schema generation can depend on migrations and remains an explicit write operation.
+
+### Dev server address and startup
+
 `farm dev` listens on loopback only, on both `127.0.0.1` and `::1`, so an Android emulator
 (`10.0.2.2`) and `adb reverse` reach it without exposing it. `farm dev --host` listens on every
 interface and prints the LAN URLs; `--host <address>` binds one address. `vite.server.host` sets
@@ -178,18 +224,6 @@ discovery, the hydration plan, API routes, and middleware. A request that arrive
 that setup and then gets its normal response. If setup fails, the server reports the error once,
 closes, and exits, as before.
 
-`farm dev` refreshes generated route/API types automatically when page and API route files change. Use `farm generate` when you want to refresh the same files outside the dev server, such as in CI, before publishing a package, or after moving files while the dev server was stopped.
-
-When integration database schemas are configured, `farm generate` also writes schema artifacts if Farm.js can detect the data layer. Pass `--orm` and `--output` when you want explicit schema output for a migration step.
-
-`farm generate --check` computes the route, API, environment, and i18n declarations without writing to disk. It exits non-zero and lists every missing, stale, or obsolete generated file. Use it after a normal generation step when generated types are committed:
-
-```yaml
-- run: farm generate --check
-```
-
-Schema output flags such as `--orm` and `--output` cannot be combined with `--check`; database schema generation can depend on migrations and remains an explicit write operation.
-
 ## Framework migrations
 
 ```bash
@@ -199,13 +233,39 @@ farm migrate next --write
 farm migrate tanstack --write
 ```
 
-Framework migrations are deterministic codemods. They inspect the project, print a dry-run plan by default, and only write when `--write` is passed. Existing target files are skipped unless `--force` is passed.
+Framework migrations are deterministic codemods. They inspect the project, print a dry-run plan by
+default, and only write when `--write` is passed. Existing target files are skipped unless
+`--force` is passed.
 
-The Next.js migrator copies `app` or `src/app` into Farm.js's `src/app`, creates `farm.config.ts`, creates a minimal root layout when needed, rewrites supported imports from `next/link`, `next/navigation`, and `next/headers`, and updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`. It copies the `middleware.*` or Next 16 `proxy.*` file that sits next to the app directory (project root or `src/`) to `src/app/middleware.*`, exposes a `proxy` or default export as the named `middleware` export Farm.js calls, and warns when a `matcher` string uses regular-expression syntax that needs a `RegExp`.
+Both migrators, Next.js and TanStack, leave source files in place and print manual review notes for
+framework-specific APIs.
 
-The TanStack migrator converts file routes from `src/routes` or `routes` into `src/app/**/page.tsx`, maps `$id` to `[id]`, maps `$` to `[...splat]`, adds a default export for simple `component: ComponentName` route files, and updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`. A pathless `_layout` (or `__root`) route whose `beforeLoad` guards child routes is flattened away, so the migrator warns that the check is not active until it moves into middleware.
+### Next.js App Router
 
-Both migrators leave source files in place and print manual review notes for framework-specific APIs.
+The Next.js migrator:
+
+- copies `app` or `src/app` into Farm.js's `src/app`
+- creates `farm.config.ts`, and a minimal root layout when needed
+- rewrites supported imports from `next/link`, `next/navigation`, and `next/headers`
+- updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`
+
+**Middleware.** It copies the `middleware.*` or Next 16 `proxy.*` file that sits next to the app
+directory (project root or `src/`) to `src/app/middleware.*`. It exposes a `proxy` or default
+export as the named `middleware` export Farm.js calls. It warns when a `matcher` string uses
+regular-expression syntax that needs a `RegExp`.
+
+### TanStack Router
+
+The TanStack migrator:
+
+- converts file routes from `src/routes` or `routes` into `src/app/**/page.tsx`
+- maps `$id` to `[id]` and `$` to `[...splat]`
+- adds a default export for simple `component: ComponentName` route files
+- updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`
+
+**Route guards.** A pathless `_layout` (or `__root`) route whose `beforeLoad` guards child routes
+is flattened away, so the migrator warns that the check is not active until it moves into
+middleware.
 
 ## Run command migrations
 
@@ -215,7 +275,9 @@ farm migrate --dry-run
 farm migrate --command "pnpm prisma migrate deploy"
 ```
 
-`farm migrate` runs one-shot commands from `migrations.commands` in `farm.config.ts`. Use it for app-owned database migrations, integration tables, provider setup commands, and CI steps that should happen before `farm build`.
+`farm migrate` runs one-shot commands from `migrations.commands` in `farm.config.ts`. Use it for
+app-owned database migrations, integration tables, provider setup commands, and CI steps that should
+happen before `farm build`.
 
 **farm.config.ts**
 
@@ -238,7 +300,8 @@ export default defineConfig({
 });
 ```
 
-Commands run sequentially and stop on the first failure. `--dry-run` prints the commands without executing them.
+Commands run sequentially and stop on the first failure. `--dry-run` prints the commands without
+executing them.
 
 ## Instant preview
 
@@ -248,11 +311,20 @@ farm preview --port 3000
 farm preview --name stripe-webhook
 farm preview --url http://localhost:4319
 farm preview --dry-run
+farm preview --mcp
 ```
 
-`farm preview` exposes the app that is already running locally. It does not build or deploy the app. Use it when a teammate, webhook provider, OAuth provider, mobile device, or browser automation tool needs a public URL for the current `farm dev` session.
+`farm preview` exposes the app that is already running locally. It does not build or deploy the app.
+Use it when a teammate, webhook provider, OAuth provider, mobile device, or browser automation tool
+needs a public URL for the current `farm dev` session.
 
-Farm.js detects the running app on common local ports, or you can pass `--port` / `--url` when the app is running somewhere specific. By default `@farm.js/tunnel` tries to open one outbound WebSocket to the hosted Farm.js Preview relay and returns a URL such as `https://stripe-webhook.preview.farmjs.dev`. During the relay rollout, the CLI falls back to compatibility gateway polling if the native connection is unavailable.
+Farm.js detects the running app on common local ports, or you can pass `--port` / `--url` when the
+app is running somewhere specific.
+
+By default `@farm.js/tunnel` tries to open one outbound WebSocket to the hosted Farm.js Preview
+relay and returns a URL such as `https://stripe-webhook.preview.farmjs.dev`. During the relay
+rollout, the CLI falls back to compatibility gateway polling if the native connection is
+unavailable.
 
 The preview terminal logs forwarded traffic:
 
@@ -261,11 +333,17 @@ GET /api/hello?name=something -> 200 621ms
 POST /api/auth/login -> 200 580ms
 ```
 
-The local `farm dev` terminal logs the matched page, API route, and middleware work. Client components hydrate through the same public URL; early button clicks are queued and replayed after hydration so slow dev-mode module loading does not lose the click.
+The local `farm dev` terminal logs the matched page, API route, and middleware work. Client
+components hydrate through the same public URL; early button clicks are queued and replayed after
+hydration so slow dev-mode module loading does not lose the click.
 
-`farm login`, `farm whoami` and `farm logout` manage the saved Farm.js Preview sign-in without starting a preview. The key `farm login` saves is for previews only; for [analytics](/docs/infra-analytics), create a Site analytics key on the [API keys page](https://app.farmjs.dev/dashboard/settings) and set it as `FARMJS_API_KEY`.
+`farm login`, `farm whoami` and `farm logout` manage the saved Farm.js Preview sign-in without
+starting a preview. The key `farm login` saves is for previews only; for
+[analytics](/docs/infra-analytics), create a Site analytics key on the
+[API keys page](https://app.farmjs.dev/dashboard/settings) and set it as `FARMJS_API_KEY`.
 
-See [Instant Preview](/docs/preview) for webhook setup, custom gateway configuration, troubleshooting, and security notes.
+See [Instant Preview](/docs/preview) for webhook setup, custom gateway configuration,
+troubleshooting, and security notes.
 
 ## Diagnose the app
 
@@ -279,17 +357,36 @@ farm doctor --fix
 farm doctor --json
 ```
 
-`farm doctor` first probes the running app at `http://localhost:3000`. A live app provides the most accurate result because Farm.js can report its resolved routes, API methods, middleware, integrations, storage mounts, schedules, workflows, layers, and deployment runtime. When no app is running, the command falls back to config and filesystem checks.
+`farm doctor` first probes the running app at `http://localhost:3000`. A live app provides the most
+accurate result because Farm.js can report its resolved routes, API methods, middleware,
+integrations, storage mounts, schedules, workflows, layers, and deployment runtime. When no app is
+running, the command falls back to config and filesystem checks.
 
-Pass `--port` or `--url` when the app runs somewhere else. An explicitly requested runtime that cannot be reached is reported as a warning before the project checks. Use `--offline` to skip the runtime probe. Add `--registry` to verify that the public `@farm.js/core` and `@farm.js/create-app` beta tags resolve and to warn when an exact Farm.js dependency is stale.
+These flags change what it checks:
 
-Project checks cover Node and pnpm support, package-manager and workspace resolution, generated type freshness, selected renderer and integration entrypoints, routing, deployment, storage, and schedules. The command is read-only by default: it does not install dependencies, run package-manager scripts, update generated files, or contact providers. Registry access is opt-in.
+- **`--port` or `--url`.** Pass one when the app runs somewhere else. An explicitly requested
+  runtime that cannot be reached is reported as a warning before the project checks.
+- **`--offline`.** Skips the runtime probe.
+- **`--registry`.** Verifies that the public `@farm.js/core` and `@farm.js/create-app` beta tags
+  resolve, and warns when an exact Farm.js dependency is stale.
 
-A completed check exits 0 for a ready report or warnings and 1 for failed checks. With `--json`, an invalid invocation exits 2 and prints an error object with code `DOCTOR_INVALID_ARGUMENTS` on stdout.
+Project checks cover Node and pnpm support, package-manager and workspace resolution, generated type
+freshness, selected renderer and integration entrypoints, routing, deployment, storage, and
+schedules.
 
-`farm doctor --fix` applies only corrections Farm.js can make without replacing application code. Today that means creating a missing `src/app/layout.tsx`; an existing file is never overwritten. The command reruns diagnostics after each correction and reports exactly which files it created.
+The command is read-only by default: it does not install dependencies, run package-manager scripts,
+update generated files, or contact providers. Registry access is opt-in.
 
-See [Doctor](/docs/doctor) for diagnostics, the JSON contract, and CI examples, and [Built-in DevTools](/docs/devtools) for the browser dashboard.
+A completed check exits 0 for a ready report or warnings and 1 for failed checks. With `--json`, an
+invalid invocation exits 2 and prints an error object with code `DOCTOR_INVALID_ARGUMENTS` on
+stdout.
+
+`farm doctor --fix` applies only corrections Farm.js can make without replacing application code.
+Today that means creating a missing `src/app/layout.tsx`; an existing file is never overwritten. The
+command reruns diagnostics after each correction and reports exactly which files it created.
+
+See [Doctor](/docs/doctor) for diagnostics, the JSON contract, and CI examples, and
+[Built-in DevTools](/docs/devtools) for the browser dashboard.
 
 ## Check agent readiness
 
@@ -321,11 +418,17 @@ a URL with a path is treated as the app's `basePath`, and `--path` picks the pag
 | MCP                     | The MCP endpoint (from the catalog, `--mcp`, or `/api/mcp`) answers a 401 with `WWW-Authenticate`.                          |
 | MCP discovery           | `/.well-known/ai-catalog.json`, `<endpoint>/server-card`, or `llms.txt` points clients to the endpoint. Info.               |
 
-A surface that is off is reported as info or a warning with the config that turns it on, such as
-`agent: { llmsTxt: true }`. A surface that is advertised but broken, such as an OpenAPI spec listed in
-the catalog that does not answer, fails, and the command exits with code 1. `--json` prints the
-report for CI. The MCP check sends one unauthenticated `initialize` request; every other check is a
-`GET` or `HEAD`.
+Surfaces that are off and surfaces that are broken are reported differently:
+
+- **A surface that is off** is reported as info or a warning, with the config that turns it on,
+  such as `agent: { llmsTxt: true }`.
+- **A surface that is advertised but broken**, such as an OpenAPI spec listed in the catalog that
+  does not answer, fails, and the command exits with code 1.
+
+`--json` prints the report for CI.
+
+**Requests it sends.** The MCP check sends one unauthenticated `initialize` request; every other
+check is a `GET` or `HEAD`.
 
 ## Explain a route
 
@@ -345,7 +448,8 @@ farm explain /products/42 --json
 Request paths are not required to contain valid percent escapes. `farm explain` keeps a malformed
 segment raw, matching the runtime router, instead of aborting the diagnostic with a URI error.
 
-Use the text output while debugging and `--json` for tooling. The command is read-only and fails when no page route matches the supplied URL.
+Use the text output while debugging and `--json` for tooling. The command is read-only and fails
+when no page route matches the supplied URL.
 
 ## Build
 
@@ -353,11 +457,13 @@ Use the text output while debugging and `--json` for tooling. The command is rea
 farm build
 ```
 
-`farm build` respects `deploy.target`, `output`, and provider-specific output options from `farm.config.ts`.
+`farm build` respects `deploy.target`, `output`, and provider-specific output options from
+`farm.config.ts`.
 
 ### Reuse an unchanged build
 
-When nothing the last build read has changed and its output is still in place, `farm build` reuses that build instead of running again:
+When nothing the last build read has changed and its output is still in place, `farm build` reuses
+that build instead of running again:
 
 ```text
 ⚡ Reused the previous build: nothing it read has changed (preset: node-server). Set FARM_BUILD_CACHE=0 to build anyway.
@@ -366,11 +472,14 @@ When nothing the last build read has changed and its output is still in place, `
 The build records what it read in `.farm/cache/build-manifest.json`:
 
 - the app's files outside `node_modules` and output directories
-- every module its bundles loaded, including workspace packages and files in `node_modules`, and every file Vite read for one, such as a stylesheet's `@import`s
-- every folder an `import.meta.glob` lists, so a file added under one, even in a new subfolder, rebuilds
+- every module its bundles loaded, including workspace packages and files in `node_modules`, and
+  every file Vite read for one, such as a stylesheet's `@import`s
+- every folder an `import.meta.glob` lists, so a file added under one, even in a new subfolder,
+  rebuilds
 - `farm.config` and the files it imports, every config value, and the tsconfig files it extends
 - the lockfile and the build's environment variables
-- the files in each output directory, except V8's code cache in `.output/server/.compile-cache`, which the built Node server adds to when it starts
+- the files in each output directory, except V8's code cache in `.output/server/.compile-cache`,
+  which the built Node server adds to when it starts
 
 | `FARM_BUILD_CACHE` | Behavior                                   |
 | ------------------ | ------------------------------------------ |
@@ -378,9 +487,20 @@ The build records what it read in `.farm/cache/build-manifest.json`:
 | `0`                | Always build.                              |
 | `1`                | Also reuse a build that prerendered pages. |
 
-A build that prerendered pages is not reused by default, because a page's HTML can depend on data no file holds, such as a CMS or database. Apps with plugins, Vite plugins, the docs engine, a mobile or desktop target, or a page that generates its static paths always build. So does a build whose inputs changed while it ran, or in the two seconds before, and one with an `import.meta.glob` whose folder the cache cannot name, such as one with a `base` option.
+A build that prerendered pages is not reused by default, because a page's HTML can depend on data
+no file holds, such as a CMS or database.
 
-The record does not see a file the build reads without importing it from outside the app, such as a Tailwind `@source` directory, or a native package the server output copies from `node_modules`. If a build depends on one, set `FARM_BUILD_CACHE=0`.
+**Builds that are never reused.** These always build:
+
+- an app with plugins, Vite plugins, the docs engine, a mobile or desktop target, or a page that
+  generates its static paths
+- a build whose inputs changed while it ran, or in the two seconds before
+- a build with an `import.meta.glob` whose folder the cache cannot name, such as one with a `base`
+  option
+
+**Files the record misses.** The record does not see a file the build reads without importing it
+from outside the app, such as a Tailwind `@source` directory, or a native package the server output
+copies from `node_modules`. If a build depends on one, set `FARM_BUILD_CACHE=0`.
 
 ## Plan a deployment
 
@@ -389,7 +509,9 @@ farm deploy --plan
 farm deploy --vercel --prod --plan
 ```
 
-`farm deploy --plan` resolves the target, Nitro preset, runtime, output directory, and exact build and provider commands. It does not build, inspect build output, check credentials, or call a deployment CLI. This makes it safe to use during review and in CI policy checks.
+`farm deploy --plan` resolves the target, Nitro preset, runtime, output directory, and exact build
+and provider commands. It does not build, inspect build output, check credentials, or call a
+deployment CLI. This makes it safe to use during review and in CI policy checks.
 
 ## Cron commands
 
@@ -401,13 +523,17 @@ farm cron run dailyCleanup --url http://localhost:4319
 farm dev --cron
 ```
 
-`farm cron run` reads the named schedule from `farm.config.ts`, sends GET to its configured route, and forwards `CRON_SECRET` as bearer authorization. `farm dev --cron` runs the same routes on their UTC schedules in memory, prevents overlap inside the local process, and stops with the dev server.
+`farm cron run` reads the named schedule from `farm.config.ts`, sends GET to its configured route,
+and forwards `CRON_SECRET` as bearer authorization. `farm dev --cron` runs the same routes on their
+UTC schedules in memory, prevents overlap inside the local process, and stops with the dev server.
 
 See [Cron](/docs/cron) for configuration, production adapters, security, and reliability semantics.
 
 ## MCP CLI and filesystem projection
 
-`farm mcp` connects to any Farm.js site (`/mcp`), `@farm.js/mcp` app (`/api/mcp`), or standard Streamable HTTP MCP server and gives agents and developers progressive, Unix-native discovery on macOS, Windows, and Linux.
+`farm mcp` connects to any Farm.js site (`/mcp`), `@farm.js/mcp` app (`/api/mcp`), or standard
+Streamable HTTP MCP server. It gives agents and developers progressive, Unix-native discovery on
+macOS, Windows, and Linux.
 
 ```bash
 # Discover via /.well-known/ai-catalog.json, /api/mcp, or /mcp and cache the catalog
@@ -441,18 +567,74 @@ farm mcp mount http://localhost:3000 /mnt/app --fuse
 farm mcp mount http://localhost:3000 /mnt/app --virtiofs --dry-run
 ```
 
-- **Bearer tokens stay out of disk:** `--bearer-token-env <ENV_VAR>` stores only the environment variable name in `~/.farm/mcp/profiles.json` (or `FARM_MCP_HOME`), never the token value. No token is sent unless a variable is named, so a token meant for one server never reaches another. To use `FARM_MCP_TOKEN`, name it like any other variable: `--bearer-token-env FARM_MCP_TOKEN`.
-- **Profiles keep their server:** without `--profile`, `farm mcp connect` and `farm mcp mount` name the profile after the server's reported name (`farm-api` for every `@farm.js/mcp` app that keeps the default). When that name already belongs to a profile for another endpoint, the command fails with `MCP_PROFILE_CONFLICT` and leaves the saved profile, its token variable, and the active profile unchanged. Pass `--profile <name>` to save the new server under its own name, or `--profile` with the existing name to replace it.
-- **Stdin only without arguments:** `farm mcp call` and mounted `tools/<name>` scripts read a JSON object from stdin only when you pass no tool flags, positional JSON, or `--input`, so a stdin pipe that stays open, as in agent shells, never blocks a call. A tool with no parameters sends `{}` without reading stdin, and `-` always reads it, with flags overriding its fields.
-- **Safety guardrails:** `--read-only` refuses any tool not marked `readOnlyHint: true`. Tools marked `destructiveHint: true` require `--yes` to execute.
-- **Server text can't drive your terminal:** tool, resource, and prompt names and descriptions in `help`, `search`, `status`, error messages, and the files `mount` writes show control characters as visible `\xNN` escapes, so a server can't rewrite a tool's `[destructive]` badge, retitle the terminal, or write the clipboard. `--json` output and the payloads `read` and `call` print are passed through unchanged.
-- **Bounded requests:** Each MCP request reads at most 16 MiB of response body (JSON or SSE) and fails with `MCP_RESPONSE_TOO_LARGE` past that. A request that runs past its timeout (15 seconds by default, including the body) fails with `MCP_TIMEOUT`, and the CLI sends the server `notifications/cancelled` for it (except `initialize`, which MCP clients may not cancel). A cancelled tool call may already have changed remote state. The discovery documents `farm mcp connect` reads (`/.well-known/ai-catalog.json`, the server card, and `/.well-known/agent-skills/index.json`) and skills read over HTTP have the same size and time limits, and fail with `MCP_RESPONSE_TOO_LARGE` or `MCP_TIMEOUT` naming the URL.
-- **Catalog drift detection:** `farm mcp status --check-stale` compares the cached `X-Farm-MCP-Catalog-ETag` against the live server.
-- **Complete catalogs:** `farm mcp connect` follows `nextCursor` on every list and fails closed instead of caching a partial catalog when a server repeats a cursor or one list passes 100,000 entries or 4,096 pages.
-- **SHA-256 skill integrity:** Reading or projecting `skill://` resources verifies `_meta.digest` and fails closed on mismatch.
-- **Own files only:** `farm mcp mount` refuses a non-empty directory it did not create and never writes through a symlink inside the mount. `farm mcp unmount <dir>` requires the `.mcpfs.json` marker, removes only what `mount` wrote, and leaves the directory in place when you added files to it.
-
 See [API MCP](/docs/plugins/mcp) for server configuration, skills, and caching hooks.
+
+### Tokens and profiles
+
+**Bearer tokens stay out of disk.** `--bearer-token-env <ENV_VAR>` stores only the environment
+variable name in `~/.farm/mcp/profiles.json` (or `FARM_MCP_HOME`), never the token value. No token
+is sent unless a variable is named, so a token meant for one server never reaches another. To use
+`FARM_MCP_TOKEN`, name it like any other variable: `--bearer-token-env FARM_MCP_TOKEN`.
+
+**Profiles keep their server.** Without `--profile`, `farm mcp connect` and `farm mcp mount` name
+the profile after the server's reported name (`farm-api` for every `@farm.js/mcp` app that keeps
+the default).
+
+When that name already belongs to a profile for another endpoint, the command fails with
+`MCP_PROFILE_CONFLICT`. It leaves the saved profile, its token variable, and the active profile
+unchanged. To continue:
+
+- Pass `--profile <name>` to save the new server under its own name.
+- Pass `--profile` with the existing name to replace it.
+
+### Tool calls
+
+**Stdin only without arguments.** `farm mcp call` and mounted `tools/<name>` scripts read a JSON
+object from stdin only when you pass no tool flags, positional JSON, or `--input`. A stdin pipe
+that stays open, as in agent shells, therefore never blocks a call.
+
+A tool with no parameters sends `{}` without reading stdin, and `-` always reads it, with flags
+overriding its fields.
+
+**Safety guardrails.** `--read-only` refuses any tool not marked `readOnlyHint: true`. Tools
+marked `destructiveHint: true` require `--yes` to execute.
+
+### Request limits
+
+Each MCP request is bounded:
+
+| Limit                       | Value                 | Past it, the request fails with |
+| --------------------------- | --------------------- | ------------------------------- |
+| Response body (JSON or SSE) | at most 16 MiB        | `MCP_RESPONSE_TOO_LARGE`        |
+| Timeout, including the body | 15 seconds by default | `MCP_TIMEOUT`                   |
+
+When a request runs past its timeout, the CLI sends the server `notifications/cancelled` for it
+(except `initialize`, which MCP clients may not cancel). A cancelled tool call may already have
+changed remote state.
+
+The discovery documents `farm mcp connect` reads (`/.well-known/ai-catalog.json`, the server card,
+and `/.well-known/agent-skills/index.json`) and skills read over HTTP have the same size and time
+limits. They fail with `MCP_RESPONSE_TOO_LARGE` or `MCP_TIMEOUT` naming the URL.
+
+**Complete catalogs.** `farm mcp connect` follows `nextCursor` on every list. It fails closed
+instead of caching a partial catalog when a server repeats a cursor or one list passes 100,000
+entries or 4,096 pages.
+
+### Integrity and output
+
+- **Server text can't drive your terminal.** Tool, resource, and prompt names and descriptions show
+  control characters as visible `\xNN` escapes in `help`, `search`, `status`, error messages, and
+  the files `mount` writes. This stops a server from rewriting a tool's `[destructive]` badge,
+  retitling the terminal, or writing the clipboard. `--json` output and the payloads `read` and
+  `call` print are passed through unchanged.
+- **Catalog drift detection.** `farm mcp status --check-stale` compares the cached
+  `X-Farm-MCP-Catalog-ETag` against the live server.
+- **SHA-256 skill integrity.** Reading or projecting `skill://` resources verifies `_meta.digest`
+  and fails closed on mismatch.
+- **Own files only.** `farm mcp mount` refuses a non-empty directory it did not create and never
+  writes through a symlink inside the mount. `farm mcp unmount <dir>` requires the `.mcpfs.json`
+  marker, removes only what `mount` wrote, and leaves the directory in place when you added files
+  to it.
 
 ## Production notes
 

@@ -1,15 +1,19 @@
 import { getFarmLinkHref, readBaseTarget } from "./link-navigation";
+import {
+  FARM_LINK_PREFETCH_ATTRIBUTE,
+  FARM_LINK_PREFETCH_DELAY,
+  FARM_LINK_PREFETCH_DELAY_ATTRIBUTE,
+  getFarmPrefetchHref,
+  isAnchorInDocument,
+} from "./link-prefetch-href";
 import { isFarmCurrentPage, resolveFarmNavigationURL } from "./navigation-url";
 
-/**
- * `Link` writes its prefetch mode here when it is not the default (intent and viewport):
- * `"intent"`, `"viewport"`, `"render"` or `"none"`.
- */
-export const FARM_LINK_PREFETCH_ATTRIBUTE = "data-farm-prefetch";
-/** `Link` writes its `prefetchDelay` here when it is not the default. */
-export const FARM_LINK_PREFETCH_DELAY_ATTRIBUTE = "data-farm-prefetch-delay";
-/** The default `prefetchDelay` of `Link`, in milliseconds. */
-export const FARM_LINK_PREFETCH_DELAY = 50;
+export {
+  FARM_LINK_PREFETCH_ATTRIBUTE,
+  FARM_LINK_PREFETCH_DELAY,
+  FARM_LINK_PREFETCH_DELAY_ATTRIBUTE,
+  getFarmPrefetchHref,
+};
 
 const LINK = "a[data-farm-link][href]";
 const INTENT_EVENTS = ["mouseover", "focusin", "touchstart"] as const;
@@ -33,24 +37,6 @@ interface LinkPrefetchRouter {
 function readRouter(): LinkPrefetchRouter | undefined {
   const router = (window as { __FARM_SPA_ROUTER__?: LinkPrefetchRouter }).__FARM_SPA_ROUTER__;
   if (router && typeof router.prefetch === "function") return router;
-}
-
-function inDocument(anchor: HTMLAnchorElement): boolean {
-  return anchor.isConnected && anchor.ownerDocument === document;
-}
-
-/** The anchor can change while an intent timer or a viewport request is waiting. */
-export function getFarmPrefetchHref(
-  anchor: HTMLAnchorElement,
-  trigger: "intent" | "viewport" | "manual" | undefined,
-): string | null {
-  // The router can also observe ordinary anchors explicitly, without a Link marker.
-  if (trigger !== "manual") {
-    if (!trigger || !inDocument(anchor) || !anchor.hasAttribute("data-farm-link")) return null;
-    const mode = anchor.getAttribute(FARM_LINK_PREFETCH_ATTRIBUTE);
-    if (mode !== null && mode !== trigger) return null;
-  }
-  return getFarmLinkHref(anchor);
 }
 
 /** Only automatic prefetch skips the current page. A pending navigation may leave it. */
@@ -153,10 +139,10 @@ export function installFarmLinkPrefetch(): () => void {
   // removes anchors; the router holds the ones it watches until they are handed back.
   const release = (all = false) => {
     for (const anchor of timers.keys()) {
-      if (all || !inDocument(anchor)) cancelIntent(anchor);
+      if (all || !isAnchorInDocument(anchor)) cancelIntent(anchor);
     }
     for (const anchor of observed) {
-      if (!all && inDocument(anchor)) continue;
+      if (!all && isAnchorInDocument(anchor)) continue;
       observed.delete(anchor);
       readRouter()?.unobserveForPrefetch?.(anchor);
     }

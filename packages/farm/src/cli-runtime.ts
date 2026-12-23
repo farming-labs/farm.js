@@ -18,6 +18,7 @@ export {
   formatMissingFarmConfigMessage,
   getFarmSourceRoots,
 } from "./layers";
+export { getFarmEnvValidationIssues } from "./env-issues";
 export { resolveFarmComponentExtensions } from "./renderer";
 export { resolveRouteRenderingConfig } from "./ssg";
 export { getFarmPresetRuntime } from "./deployment";

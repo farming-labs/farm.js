@@ -10,7 +10,7 @@ import {
 import { defineIntegration } from "../integrations";
 import { REACT_RENDERER } from "../renderer";
 import type { FarmConfig } from "../types";
-import { splitRoutePath } from "../utils";
+import { matchRouteParts, splitRoutePath } from "../utils";
 
 /** "/test" is not an absolute path on Windows, so resolve it per platform. */
 const TEST_ROOT = path.resolve("/test");
@@ -22,6 +22,7 @@ vi.mock("../utils", async () => {
   return {
     ...actual,
     globFiles: vi.fn(),
+    matchRouteParts: vi.fn(actual.matchRouteParts),
     splitRoutePath: vi.fn(actual.splitRoutePath),
     resolveAppPath: vi.fn((root, ...paths) => `${root}/${paths.join("/")}`),
     logger: {
@@ -1463,5 +1464,59 @@ describe("RouteManager markdown route modules", () => {
     const html = renderToStaticMarkup(await (routeModule.default as any)({}));
     expect(html).toContain("callout: Read me");
     expect((globalThis as Record<string, unknown>)[counterKey]).toBe(1);
+  });
+});
+
+describe("RouteManager static route index", () => {
+  it("matches static routes in O(1) without scanning while preserving empty-segment, encoded-slash, and dynamic fallback semantics", async () => {
+    const { globFiles } = await import("../utils");
+    const staticPages = Array.from({ length: 100 }, (_, i) => `docs/page-${i}/page.tsx`);
+    vi.mocked(globFiles).mockImplementation(async (pattern: string) => {
+      if (pattern.includes("page")) {
+        return [
+          "page.tsx",
+          "(marketing)/pricing/page.tsx",
+          "a/b/page.tsx",
+          "café/page.tsx",
+          ...staticPages,
+          "[slug]/page.tsx",
+        ];
+      }
+      return [];
+    });
+
+    const manager = new RouteManager({
+      root: TEST_ROOT,
+      srcDir: "src",
+    } as Required<FarmConfig>);
+    await manager.discoverRoutes();
+
+    vi.mocked(matchRouteParts).mockClear();
+    expect(manager.matchRoute("/").route?.pattern).toBe("/");
+    expect(manager.matchRoute("/pricing").route?.pattern).toBe("/pricing");
+    expect(manager.matchRoute("/pricing/").route?.pattern).toBe("/pricing");
+    expect(manager.matchRoute("/a/b").route?.pattern).toBe("/a/b");
+    expect(manager.matchRoute("/caf%C3%A9").route?.pattern).toBe("/café");
+    expect(manager.matchRoute("/docs/page-99").route?.pattern).toBe("/docs/page-99");
+    expect(vi.mocked(matchRouteParts)).not.toHaveBeenCalled();
+
+    // Empty segments never hit static routes; dynamic routes still match as before.
+    expect(manager.matchRoute("//").route).toBeNull();
+    const doubleSlash = manager.matchRoute("//pricing");
+    expect(doubleSlash.route?.pattern).toBe("/[slug]");
+    expect(doubleSlash.params).toEqual({ slug: "pricing" });
+
+    // A single segment containing a decoded slash or NUL byte must not collide with static /a/b.
+    const encodedSlash = manager.matchRoute("/a%2Fb");
+    expect(encodedSlash.route?.pattern).toBe("/[slug]");
+    expect(encodedSlash.params).toEqual({ slug: "a/b" });
+    const encodedNul = manager.matchRoute("/a%00b");
+    expect(encodedNul.route?.pattern).toBe("/[slug]");
+    expect(encodedNul.params).toEqual({ slug: "a\0b" });
+
+    // Missing paths only check dynamic routes, never the 100 static pages.
+    vi.mocked(matchRouteParts).mockClear();
+    expect(manager.matchRoute("/a/b/c").route).toBeNull();
+    expect(vi.mocked(matchRouteParts)).toHaveBeenCalledTimes(1);
   });
 });

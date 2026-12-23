@@ -12,6 +12,7 @@ import {
   resolveFarmOptimizedPackageImports,
   rewriteFarmPackageImports,
 } from "../package-imports";
+import { FarmSourceSnapshotStore } from "../utils/source-snapshot";
 
 const roots: string[] = [];
 const servers: ViteDevServer[] = [];
@@ -314,7 +315,11 @@ describe("resolveFarmOptimizedPackageImports", () => {
 
 describe("farmPackageImportsPlugin in a production build", () => {
   /** Builds src/entry.js for the browser and returns the modules it loaded and its code. */
-  async function bundle(root: string, config: InlineConfig = {}) {
+  async function bundle(
+    root: string,
+    config: InlineConfig = {},
+    sourceSnapshot?: FarmSourceSnapshotStore,
+  ) {
     let modules: string[] = [];
     const output = (await viteBuild({
       root,
@@ -332,7 +337,12 @@ describe("farmPackageImportsPlugin in a production build", () => {
         },
       },
       plugins: [
-        farmPackageImportsPlugin({ root, packages: new Set(["icons"]), bundle: true }),
+        farmPackageImportsPlugin({
+          root,
+          packages: new Set(["icons"]),
+          bundle: true,
+          sourceSnapshot,
+        }),
         {
           name: "record-modules",
           buildEnd() {
@@ -362,6 +372,31 @@ describe("farmPackageImportsPlugin in a production build", () => {
     ]);
     expect(code).toContain('"zap"');
     expect(code).toContain('"sun"');
+  });
+
+  it("reads each barrel once for the browser and server builds of one build", async () => {
+    const root = tempRoot();
+    const entry = path.join(iconPackage(root), "dist/index.mjs");
+    write(root, {
+      "package.json": '{"name":"app","type":"module"}',
+      "src/entry.js": 'import { Zap } from "icons";\nexport default Zap;\n',
+    });
+    const icons = async (config: InlineConfig, sourceSnapshot?: FarmSourceSnapshotStore) =>
+      (await bundle(root, config, sourceSnapshot)).modules
+        .filter((id) => id.includes("/node_modules/icons/"))
+        .map((id) => path.basename(id));
+    const browser: InlineConfig = {};
+    const server: InlineConfig = { build: { ssr: true } };
+
+    const build = new FarmSourceSnapshotStore(false);
+    expect(await icons(browser, build)).toEqual(["zap.mjs"]);
+    // A client boundary barrel keeps its imports. The build's server bundle reuses the barrel its
+    // browser bundle read (no file changes while a build runs), so it does not see the edit...
+    fs.writeFileSync(entry, `"use client";\n${fs.readFileSync(entry, "utf8")}`);
+    expect(await icons(server, build)).toEqual(["zap.mjs"]);
+    // ...while another build, or a plugin given no build snapshot, reads the barrel again.
+    expect(await icons(server, new FarmSourceSnapshotStore(false))).toContain("index.mjs");
+    expect(await icons(server)).toContain("index.mjs");
   });
 
   it("follows a package's own copy of the icons from the module that imports it", async () => {

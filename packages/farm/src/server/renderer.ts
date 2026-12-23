@@ -817,6 +817,15 @@ export class ServerRenderer {
   private defaultMCPServer?: ReturnType<typeof createFarmDefaultMCPServer>;
   private cachedGlobalStylesheetHref?: string | null;
   private globalStylesheetWatcherAttached = false;
+  private devStyleHrefsVersion = 0;
+  private devStyleHrefsWatcherAttached = false;
+  private cachedDevStyleHrefs?: {
+    graph: ViteDevServer["moduleGraph"];
+    moduleCount: number;
+    version: number;
+    globalHref: string | null;
+    hrefs: readonly string[];
+  };
 
   constructor(
     config: FarmRendererResolvedConfig,
@@ -995,9 +1004,46 @@ export class ServerRenderer {
 
   /// Stylesheets the app imported through JS (fontsource packages, component
   /// CSS) that the document must link alongside globals.css — see #658.
-  private collectDevStyleHrefs(globalHref = this.devGlobalStylesheetHref()): string[] {
+  private collectDevStyleHrefs(globalHref = this.devGlobalStylesheetHref()): readonly string[] {
     const graph = this.viteServer?.moduleGraph;
     if (!graph) return [];
+    const moduleCount = graph.idToModuleMap.size;
+    if (typeof this.viteServer?.watcher?.on === "function") {
+      if (!this.devStyleHrefsWatcherAttached) {
+        this.devStyleHrefsWatcherAttached = true;
+        const invalidate = () => {
+          this.devStyleHrefsVersion++;
+        };
+        this.viteServer.watcher.on("add", invalidate);
+        this.viteServer.watcher.on("unlink", invalidate);
+        this.viteServer.watcher.on("change", invalidate);
+      }
+      const cached = this.cachedDevStyleHrefs;
+      if (
+        cached &&
+        cached.graph === graph &&
+        cached.moduleCount === moduleCount &&
+        cached.version === this.devStyleHrefsVersion &&
+        cached.globalHref === globalHref
+      ) {
+        return cached.hrefs;
+      }
+      const hrefs = collectDevStylesheetUrls(
+        graph.idToModuleMap.values(),
+        globalHref ?? undefined,
+        {
+          cssModules: true,
+        },
+      );
+      this.cachedDevStyleHrefs = {
+        graph,
+        moduleCount,
+        version: this.devStyleHrefsVersion,
+        globalHref,
+        hrefs,
+      };
+      return hrefs;
+    }
     return collectDevStylesheetUrls(graph.idToModuleMap.values(), globalHref ?? undefined, {
       cssModules: true,
     });
@@ -1021,7 +1067,7 @@ export class ServerRenderer {
     },
     styles?: {
       globalHref: string | null;
-      styleHrefs: string[];
+      styleHrefs: readonly string[];
     },
   ): FarmDevClientManifest {
     const layouts: Array<{ pattern?: unknown }> = (req as any).__FARM_LAYOUTS__ || [];
@@ -1495,7 +1541,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
 </script>`;
     // Renderer-emitted head markup (<svelte:head>) goes last: the docs page's <title> comes first.
     const head = [
-      ...this.collectDevStyleLinks(),
+      ...this.collectDevStyleLinks(styleHrefs),
       `<script type="module" src="/@vite/client"></script>`,
       source.includes("window._$HY") ? "" : this.rendererRuntime.generateHydrationScript?.(),
       bootstrapScript,

@@ -28,6 +28,7 @@ describe("@farm.js/core/internal/cli-runtime", () => {
     const runtime = await import("../cli-runtime");
     expect(typeof runtime.loadConfig).toBe("function");
     expect(typeof runtime.logger.info).toBe("function");
+    expect(typeof runtime.getFarmEnvValidationIssues).toBe("function");
   });
 
   // Islands mode renders on islx, which loads React: only an islands app may reach it.

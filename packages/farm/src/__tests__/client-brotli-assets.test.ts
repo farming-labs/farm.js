@@ -139,6 +139,19 @@ describe("writeFarmClientBrotliAssets", () => {
   });
 
   it.runIf(typeof zstdDecompressSync === "function")(
+    "tells zstd the size of each file it compresses",
+    async () => {
+      const dir = await clientOutput({ "chunks/page-h0123abcd.js": script });
+      await writeFarmClientBrotliAssets(dir, 6, { zstd: true });
+      const compressed = await readFile(join(dir, "chunks/page-h0123abcd.js.zst"));
+
+      // The frame header stores the content size only when the compressor knew it.
+      expect(compressed[4]! & 0b1110_0000).not.toBe(0);
+      expect(zstdDecompressSync!(compressed).toString()).toBe(script);
+    },
+  );
+
+  it.runIf(typeof zstdDecompressSync === "function")(
     "emits .zst alongside .br when zstd: true, predicts outputUrlPaths, preserves existing .zst, and caches per level",
     async () => {
       const css = `.card { padding: 1rem; }\n`.repeat(80);

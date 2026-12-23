@@ -10,13 +10,8 @@ Expose HTTP handlers from src/app/api and validate input with schemas before han
 
 ## Route handlers
 
-API route modules export HTTP methods. Farm.js discovers them, runs the route pipeline, and can generate typed client callers from the route shape.
-
-Routes in one app source must have distinct URL shapes. For example, `/api/users/[id]` and
-`/api/users/[slug]` conflict even though their parameter names differ. Parameters must have unique,
-non-reserved names, and catch-alls must be the final segment. These checks also run in RSC builds.
-If a project overrides a layer's equivalent dynamic shape, the project route replaces it completely,
-so handlers do not receive parameters named by the lower-priority route.
+API route modules export HTTP methods. Farm.js discovers them, runs the route pipeline, and can
+generate typed client callers from the route shape.
 
 **src/app/api/hello/route.ts**
 
@@ -55,27 +50,50 @@ export const GET = createEndpoint(async () =>
 `createEndpoint("/api/settings", { method: "POST" }, handler)`, which have no export name to read it
 from. There it defaults to `GET`.
 
-A handler, or a helper it calls, can end the request by throwing a `Response`, as
-`auth.user({ required: true })` does with a `401`. Farm.js sends that `Response` as the answer, in
-development and production. `redirect()` and `notFound()` from `@farm.js/core/navigation` end it
-too: a redirect answers with its status and `Location`, and `notFound()` with a JSON `404`. Any
-other thrown value is logged and answered with a `500`.
+### End a request early
 
-Use [`createApiClients()`](/docs/api-client) in one shared `src/lib/api.ts` to return `{ api, apiClient }`
-from the generated router. Both callers reuse this route definition: `api` dispatches locally on
-the server and `apiClient` sends HTTP requests. Endpoint middleware runs for both; outer HTTP
-middleware is not replayed by direct calls. Never import endpoint modules into the shared caller file.
+A handler, or a helper it calls, can end the request by throwing. Farm.js answers according to what
+was thrown:
+
+| Thrown value                                                             | Answer                                         |
+| ------------------------------------------------------------------------ | ---------------------------------------------- |
+| A `Response`, as `auth.user({ required: true })` throws one with a `401` | that `Response`, in development and production |
+| `redirect()` from `@farm.js/core/navigation`                             | the redirect's status and `Location`           |
+| `notFound()` from `@farm.js/core/navigation`                             | a JSON `404`                                   |
+| Any other value                                                          | a `500`, after the value is logged             |
+
+### Typed callers
+
+Use [`createApiClients()`](/docs/api-client) in one shared `src/lib/api.ts` to return
+`{ api, apiClient }` from the generated router. Both callers reuse this route definition: `api`
+dispatches locally on the server and `apiClient` sends HTTP requests.
+
+Endpoint middleware runs for both; outer HTTP middleware is not replayed by direct calls. Never
+import endpoint modules into the shared caller file.
+
+### URL shape rules
+
+Farm.js checks the routes in one app source, and these checks also run in RSC builds:
+
+- URL shapes must be distinct. For example, `/api/users/[id]` and `/api/users/[slug]` conflict even
+  though their parameter names differ.
+- Parameters must have unique, non-reserved names.
+- Catch-alls must be the final segment.
+
+If a project overrides a layer's equivalent dynamic shape, the project route replaces it
+completely, so handlers do not receive parameters named by the lower-priority route.
 
 <span id="experimental-rust-routes" />
 <span id="experimental-rust-and-go-routes" />
 
 ## Experimental Rust, Go, and Python routes
 
-Opt in by adding Polyroute to `vite.plugins`. Farm.js discovers `src/app/api/**/route.rs`,
+Opt in by adding Polyroute to `vite.plugins`. Farm.js then discovers `src/app/api/**/route.rs`,
 `src/app/api/**/route.go`, and `src/app/api/**/route.py` and serves them through the same API
-router and middleware as a TypeScript handler. Removing the plugin turns this discovery off. This
-early integration has been tested with Polyroute’s default V8 WebAssembly runtime, on the targets
-listed below.
+router and middleware as a TypeScript handler. Removing the plugin turns this discovery off.
+
+This early integration has been tested with Polyroute’s default V8 WebAssembly runtime, on the
+targets listed below.
 
 Rust, Go, and Python route discovery ships in Farm.js `0.2.0`, and these routes join the generated
 API client in `0.2.1`. To use the versions tested together, install Farm.js core, the CLI, and
@@ -96,34 +114,54 @@ export default defineConfig({
 });
 ```
 
+### Rust routes
+
 For example, put the [prime-counting handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.7/examples/polyglot/app/api/primes/route.rs)
 at `src/app/api/primes/route.rs`. Start `farm dev` and request `/api/primes?limit=10` to get
 `{"limit":10,"primes":4}`. The Rust handler decides which HTTP methods it accepts.
 
+### Go routes
+
 A Go route is a `main` package with its own `go.mod` beside `route.go`, built with Go 1.27.1 or
 newer. Other `.go` files in that directory belong to the route, but only `route.go` defines the URL.
+
 Copy Polyroute’s [slug handler](https://github.com/farming-labs/polyroute/tree/v0.1.0-beta.7/examples/polyglot/app/api/slug)
 (`route.go`, `go.mod`, and `go.sum`) into `src/app/api/slug/`, then request
-`/api/slug?text=Hello%20Farm.js` to get `{"slug":"hello-farm-js","text":"Hello Farm.js"}`. The first build
-downloads the route’s Go modules, so it needs the Go module proxy or a module cache that has them.
+`/api/slug?text=Hello%20Farm.js` to get `{"slug":"hello-farm-js","text":"Hello Farm.js"}`.
+
+The first build downloads the route’s Go modules, so it needs the Go module proxy or a module cache
+that has them.
+
+### Python routes
 
 A Python route defines a function per HTTP method, such as `def POST(request: Request) -> Response`,
 with `Request` and `Response` imported from Polyroute’s `polyroute` module. It can import the
-standard library and modules beside `route.py`, but only `route.py` defines the URL. Build it with
-componentize-py 0.26 (`pip install componentize-py==0.26.0`). Copy Polyroute’s
+standard library and modules beside `route.py`, but only `route.py` defines the URL.
+
+Build it with componentize-py 0.26 (`pip install componentize-py==0.26.0`). componentize-py runs
+the route’s top-level code once, at build time, and snapshots the result.
+
+Copy Polyroute’s
 [stats handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.7/examples/polyglot/app/api/stats/route.py)
 to `src/app/api/stats/route.py`, then `POST` `[1, 2, 3, 4]` to `/api/stats` to get
-`{"count":4,"mean":2.5,"median":2.5}`. componentize-py runs the route’s top-level code once, at
-build time, and snapshots the result.
+`{"count":4,"mean":2.5,"median":2.5}`.
+
+### In the generated API client
 
 From Farm.js `0.2.1`, the generated API client includes these routes. Farm.js can’t read a schema
 from Rust, Go, or Python, so by default the route gets every HTTP method, untyped: a call accepts
 any `query` and `body`, and `data` is `any`. A method the handler doesn’t accept returns the
 handler’s own response, such as a 405.
 
-To type a route, add a TypeScript declaration file beside it: `route.d.rs.ts` for `route.rs`,
-`route.d.go.ts` for `route.go`, or `route.d.py.ts` for `route.py`. Declare each method the handler
-accepts with `TypedEndpoint<Body, Query, Response>`:
+To type a route, add a TypeScript declaration file beside it:
+
+| Route file | Declaration file |
+| ---------- | ---------------- |
+| `route.rs` | `route.d.rs.ts`  |
+| `route.go` | `route.d.go.ts`  |
+| `route.py` | `route.d.py.ts`  |
+
+Declare each method the handler accepts with `TypedEndpoint<Body, Query, Response>`:
 
 ```ts title="src/app/api/primes/route.d.rs.ts"
 import type { TypedEndpoint } from "@farm.js/core/api";
@@ -136,9 +174,13 @@ export declare const GET: TypedEndpoint<
 ```
 
 The client then offers only `apiClient.primes.get()`, requires a numeric `limit`, and types `data`
-as `{ limit: number; primes: number }`. `farm dev` regenerates the client when the file changes, and
-`farm generate` and `farm build` read it too. Nothing checks the declaration against the handler,
-so keep the two in step when you change either one.
+as `{ limit: number; primes: number }`.
+
+`farm dev` regenerates the client when the file changes, and `farm generate` and `farm build` read
+it too. Nothing checks the declaration against the handler, so keep the two in step when you change
+either one.
+
+### Build and deploy
 
 Run `farm build` on a machine with the toolchain for each route language. The deployed server
 needs none of them. How a route loads its compiled WebAssembly depends on the target:
@@ -146,38 +188,70 @@ needs none of them. How a route loads its compiled WebAssembly depends on the ta
 - **Node server, Bun, Deno, Vercel, and Netlify** read it from files beside the server code, so
   deploy the whole output. The `node-server`, `bun`, and `deno-server` presets write the files next
   to the server bundle, and the Vercel and Netlify builds put them inside the server function.
-  Called locally, the built Vercel and Netlify functions served Rust, Go, and Python routes; they
-  haven't run on a deployment yet. A `deno-server` build from Farm.js `0.2.7` runs on Deno 2.4 or
-  newer. Earlier versions import Node’s built-in modules without the `node:` prefix, so their builds
-  need Deno 2.9 or newer (see [Nitro preset pass-through](/docs/deployment#nitro-preset-pass-through)).
 - **Cloudflare** can't read those files, and workerd refuses to compile WebAssembly from bytes.
   From Farm.js `0.2.5` with Polyroute `0.1.0-beta.5` or newer, a Cloudflare build imports each
   route's WebAssembly as a Worker module instead, which Cloudflare compiles when the Worker is
-  uploaded. With an older Polyroute, the build fails and names the upgrade. A Worker can't run
-  Polyroute's `experimental.workers` or `experimental.runtime: "wasmtime"`, so a Cloudflare build
-  with either fails and says to remove it. The Worker's size limit, 3 MB compressed on the Free
-  plan and 10 MB on Paid, decides which routes fit. Compressed, the
-  Rust prime-counting route added about 120 KiB, the slug route about 415 KiB built with TinyGo and
-  1.9 MiB with Go, and the Python stats route about 6.2 MiB. Deployed with Wrangler
-  4.171.0 and the `cloudflare-module` preset, a Worker with a TypeScript route and the Rust, TinyGo,
-  and Python example routes started in under 10 ms, and every route answered. Measured from one
-  client, including the network, the TypeScript, Rust, and TinyGo routes answered in 72 to 272 ms.
-  The Python route took 1.05 s on its first request, which instantiates its 11 MB uncompressed core
-  module in that isolate, and 0.16 to 0.71 s on the four after it. The test didn't record which
-  isolate served each request.
+  uploaded.
+
+Limits by target:
+
+- **Vercel and Netlify.** Called locally, the built Vercel and Netlify functions served Rust, Go,
+  and Python routes; they haven't run on a deployment yet.
+- **Deno.** A `deno-server` build from Farm.js `0.2.7` runs on Deno 2.4 or newer. Earlier versions
+  import Node’s built-in modules without the `node:` prefix, so their builds need Deno 2.9 or newer
+  (see [Nitro preset pass-through](/docs/deployment#nitro-preset-pass-through)).
+- **Cloudflare with an older Polyroute.** The build fails and names the upgrade.
+- **Cloudflare with worker threads or Wasmtime.** A Worker can't run Polyroute's
+  `experimental.workers` or `experimental.runtime: "wasmtime"`, so a Cloudflare build with either
+  fails and says to remove it.
+
+#### Cloudflare Worker size and startup
+
+The Worker's size limit, 3 MB compressed on the Free plan and 10 MB on Paid, decides which routes
+fit. Compressed, the example routes added:
+
+| Route                         | Added to the Worker, compressed |
+| ----------------------------- | ------------------------------- |
+| Rust prime-counting route     | about 120 KiB                   |
+| Slug route, built with TinyGo | about 415 KiB                   |
+| Slug route, built with Go     | about 1.9 MiB                   |
+| Python stats route            | about 6.2 MiB                   |
+
+Deployed with Wrangler 4.171.0 and the `cloudflare-module` preset, a Worker with a TypeScript route
+and the Rust, TinyGo, and Python example routes started in under 10 ms, and every route answered.
+Measured from one client, including the network:
+
+- The TypeScript, Rust, and TinyGo routes answered in 72 to 272 ms.
+- The Python route took 1.05 s on its first request, which instantiates its 11 MB uncompressed core
+  module in that isolate, and 0.16 to 0.71 s on the four after it.
+
+The test didn't record which isolate served each request.
+
+### Startup on the Node server
 
 The Node server starts each route before it listens, so a route's first request doesn't wait for
-its WebAssembly to compile and its instance to start. This shipped in Farm.js `0.2.0-beta.2` and needs
-Polyroute `0.1.0-beta.2` or newer. With an older Polyroute, each route starts on its first request.
-Measured locally, the slug route's first request dropped from 51 ms to 24 ms and the prime-counting
-route's from 20 ms to 17 ms, and the server took 29 ms longer to start listening. A route that fails
-to start logs the error, and its first request tries again.
+its WebAssembly to compile and its instance to start. A route that fails to start logs the error,
+and its first request tries again.
 
-Use this for an endpoint whose latency is dominated by computation. In the local Farm.js benchmark
-at ten connections, Rust lowered warm p95 for the CPU-heavy request from 57.92 ms to 35.00 ms.
-For a light request on that same route it increased p95 from 3.08 ms to 4.06 ms. Go and Python add
-more fixed cost per request: Polyroute measured routes that do almost no work at about 4× a
-TypeScript one. Measure your own endpoint before choosing a language. [Benchmark methodology and results](https://github.com/farming-labs/polyroute/blob/6ec6f02cac043b21be23f33e19bd5dd70a7212a8/docs/benchmarks/2026-11-26-farm-route-output.md).
+This shipped in Farm.js `0.2.0-beta.2` and needs Polyroute `0.1.0-beta.2` or newer. With an older
+Polyroute, each route starts on its first request.
+
+Measured locally, the slug route's first request dropped from 51 ms to 24 ms and the prime-counting
+route's from 20 ms to 17 ms, and the server took 29 ms longer to start listening.
+
+### When to use a native route
+
+Use a Rust, Go, or Python route for an endpoint whose latency is dominated by computation. Measure
+your own endpoint before choosing a language.
+
+- **A CPU-heavy request in Rust.** In the local Farm.js benchmark at ten connections, Rust lowered
+  warm p95 for the CPU-heavy request from 57.92 ms to 35.00 ms.
+- **A light request in Rust.** For a light request on that same route, it increased p95 from
+  3.08 ms to 4.06 ms.
+- **Go and Python** add more fixed cost per request: Polyroute measured routes that do almost no
+  work at about 4× a TypeScript one.
+
+[Benchmark methodology and results](https://github.com/farming-labs/polyroute/blob/6ec6f02cac043b21be23f33e19bd5dd70a7212a8/docs/benchmarks/2026-11-26-farm-route-output.md).
 
 ### Worker threads
 
@@ -193,18 +267,24 @@ polyroute({
 });
 ```
 
-List paths from the project root. A path that doesn't match a file fails the build with
-`INVALID_OPTIONS`, so a typo can't leave a route on the main thread. `workers: true` moves every
-route. Each listed route gets its own pool of `threads`, which defaults to one less than the
-server's available parallelism. The Node server starts the threads before it listens. `farm dev`
-still serves every route on the main thread.
+- **`routes`** takes paths from the project root. A path that doesn't match a file fails the build
+  with `INVALID_OPTIONS`, so a typo can't leave a route on the main thread.
+- **`workers: true`** moves every route.
+- **`threads`** is the size of the pool each listed route gets for itself. It defaults to one less
+  than the server's available parallelism.
+- **The Node server** starts the threads before it listens.
+- **`farm dev`** still serves every route on the main thread.
 
-List only the routes that compute. Each request to a worker route costs a message to a thread and
-back, so a route that does little work gets slower. Each thread has its own instance of the route,
-so global state lasts only across the requests that thread serves, and memory grows with the
-thread count. In Polyroute's measurement of a Farm.js production server, ten connections counted
-primes in Rust while a separate TypeScript route took requests. That route's p50 was 24–72 ms with
-the Rust route on the main thread and 1.4–2.9 ms with it on two worker threads.
+List only the routes that compute, because a worker route has costs:
+
+- Each request to a worker route costs a message to a thread and back, so a route that does little
+  work gets slower.
+- Each thread has its own instance of the route, so global state lasts only across the requests
+  that thread serves, and memory grows with the thread count.
+
+In Polyroute's measurement of a Farm.js production server, ten connections counted primes in Rust
+while a separate TypeScript route took requests. That route's p50 was 24–72 ms with the Rust route
+on the main thread and 1.4–2.9 ms with it on two worker threads.
 [Method and results](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.3/docs/benchmarks/2026-12-01-route-performance-round.md#worker-threads).
 
 ### TinyGo
@@ -217,20 +297,27 @@ in `farm build`. The route's source and `go.mod` stay the same. The build machin
 polyroute({ experimental: { tinygo: { scheduler: "none" } } });
 ```
 
-For Polyroute's slug route, the compiled route shrank from 6.9 MB to 1.8 MB and its first request
-dropped from 137 ms to 65 ms. With `scheduler: "none"`, it shrank to 0.9 MB, its first request
-took 40 ms, and its CPU time per request fell from 366 µs to 249 µs. A route that starts a
-goroutine, or uses a package that does, fails to build with that setting. `tinygo: true` keeps
-TinyGo's scheduler, which runs goroutines.
+With `scheduler: "none"`, a route that starts a goroutine, or uses a package that does, fails to
+build. `tinygo: true` keeps TinyGo's scheduler, which runs goroutines.
 
-TinyGo supports less of Go's standard library and reflection, so some packages don't build. A
-TinyGo build is an LLVM compile and takes longer: 25–40 seconds for the slug route. `farm dev`
-still builds Go routes with Go, so a route that only TinyGo rejects fails in `farm build`, not in
-development.
+TinyGo has limits:
+
+- It supports less of Go's standard library and reflection, so some packages don't build.
+- A TinyGo build is an LLVM compile and takes longer: 25–40 seconds for the slug route.
+- `farm dev` still builds Go routes with Go, so a route that only TinyGo rejects fails in
+  `farm build`, not in development.
+
+For Polyroute's slug route:
+
+- **With TinyGo,** the compiled route shrank from 6.9 MB to 1.8 MB and its first request dropped
+  from 137 ms to 65 ms.
+- **With `scheduler: "none"`,** it shrank to 0.9 MB, its first request took 40 ms, and its CPU time
+  per request fell from 366 µs to 249 µs.
+
 [Method and results](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.3/docs/benchmarks/2026-12-01-route-performance-round.md#tinygo).
 
-Neither option can be combined with Polyroute's `experimental.runtime: "wasmtime"`; the build fails
-with `INVALID_OPTIONS`.
+Neither `experimental.workers` nor `experimental.tinygo` can be combined with Polyroute's
+`experimental.runtime: "wasmtime"`; the build fails with `INVALID_OPTIONS`.
 
 ## MCP tool opt-in
 
@@ -251,18 +338,20 @@ export const GET = createEndpoint(
 ```
 
 The route still owns validation and endpoint middleware. The top-level `mcp` config separately owns
-transport authentication in `farm.config.ts`. Alternatively, select explicitly pathed endpoint
-instances in `mcp.tools` and return allowed tool names from `mcp.authorize` to control discovery
-and invocation per caller. The same list can include standalone `defineTool()` definitions from
-`@farm.js/mcp` for operations without an HTTP route. See the [API MCP guide](/docs/plugins/mcp)
-for mixed composition, generated names, and security boundaries.
+transport authentication in `farm.config.ts`.
+
+Alternatively, select explicitly pathed endpoint instances in `mcp.tools` and return allowed tool
+names from `mcp.authorize` to control discovery and invocation per caller. The same list can
+include standalone `defineTool()` definitions from `@farm.js/mcp` for operations without an HTTP
+route.
+
+See the [API MCP guide](/docs/plugins/mcp) for mixed composition, generated names, and security
+boundaries.
 
 ## Next-style exports
 
-You can also manually export GET, POST, PATCH, and other handlers from the route file. Farm.js keeps this familiar while layering typed helpers around it.
-
-Generated API client types follow runtime value exports. Comments, string examples, and type-only
-exports named after HTTP methods do not create callable endpoints.
+You can also manually export GET, POST, PATCH, and other handlers from the route file. Farm.js
+keeps this familiar while layering typed helpers around it.
 
 **src/app/api/status/route.ts**
 
@@ -272,16 +361,21 @@ export async function GET() {
 }
 ```
 
+Generated API client types follow runtime value exports. Comments, string examples, and type-only
+exports named after HTTP methods do not create callable endpoints.
+
 ## Validation
 
 > **Zod and standard schema**
 >
-> Endpoint and integration route inputs can use Zod or compatible standard-schema validators so the handler sees parsed input instead of raw unknown data.
+> Endpoint and integration route inputs can use Zod or compatible standard-schema validators so the
+> handler sees parsed input instead of raw unknown data.
 
 ## Route file shape
 
-Farm.js follows the familiar route-file convention: each route lives in `src/app/api/**/route.ts` and exports one or more HTTP methods.
-The equivalent `route.tsx`, `route.js`, and `route.jsx` filenames use the same discovery and generated-type behavior.
+Farm.js follows the familiar route-file convention: each route lives in `src/app/api/**/route.ts`
+and exports one or more HTTP methods. The equivalent `route.tsx`, `route.js`, and `route.jsx`
+filenames use the same discovery and generated-type behavior.
 
 ```txt
 src/app/api/hello/route.ts          -> /api/hello
@@ -289,23 +383,29 @@ src/app/api/users/[id]/route.ts     -> /api/users/:id
 src/app/api/files/[...path]/route.ts -> /api/files/*
 ```
 
+Use `createEndpoint` when you want input validation and typed client generation. Use plain `GET`,
+`POST`, `PATCH`, and friends when you want to handle the raw `Request`.
+
+Plain handlers always receive that `Request`; parameter names such as `request`, `context`, or
+`ctx` do not change the calling convention. Use `createEndpoint` for the parsed
+`{ body, query, headers }` context.
+
+### HEAD and unsupported methods
+
+`HEAD` follows normal HTTP semantics. A route can export a dedicated `HEAD` handler, otherwise
+Farm.js uses its `GET` handler and returns the same status and headers without a response body.
+
+This also applies to production RSC builds. They support `QUERY` exports, prefer an explicit
+`HEAD` handler, and return `405` with an `Allow` header for unsupported methods.
+
+### Unicode and duplicate routes
+
 Static route directory names may contain Unicode. Browsers percent-encode those path segments;
 Farm.js decodes both the discovered route and request segment before matching them.
 
 Defining the same method and path twice within one app source is an error, including in
 production RSC builds. The error names both files. Project routes may still override matching
 methods from a layer; other methods on the layer route remain available.
-
-Use `createEndpoint` when you want input validation and typed client generation. Use plain `GET`, `POST`, `PATCH`, and friends when you want to handle the raw `Request`.
-Plain handlers always receive that `Request`; parameter names such as `request`, `context`, or `ctx`
-do not change the calling convention. Use `createEndpoint` for the parsed `{ body, query, headers }`
-context.
-
-`HEAD` follows normal HTTP semantics. A route can export a dedicated `HEAD` handler, otherwise Farm.js
-uses its `GET` handler and returns the same status and headers without a response body.
-
-This also applies to production RSC builds. They support `QUERY` exports, prefer an explicit
-`HEAD` handler, and return `405` with an `Allow` header for unsupported methods.
 
 ## Body and query input
 
@@ -326,33 +426,69 @@ export const GET = createEndpoint(
 );
 ```
 
-Farm.js parses and validates `body`, `query`, and `headers` before middleware or handler code runs. Header schema keys use the lower-case names exposed by the Fetch `Headers` API. Invalid input returns a `400` response with structured validation issues. Each issue in `details` has a `path` and `code`. Its `message` is a generic `"Invalid value"`, because a validator's own message can quote what it expected, such as a literal header token; only refinement messages you write (`code: "custom"`) and type mismatches (`code: "invalid_type"`, which name types, not values) are returned as is.
+Farm.js parses and validates `body`, `query`, and `headers` before middleware or handler code runs.
+Header schema keys use the lower-case names exposed by the Fetch `Headers` API.
+
+### Validation errors
+
+Invalid input returns a `400` response with structured validation issues. Each issue in `details`
+has a `path` and `code`.
+
+An issue's `message` is a generic `"Invalid value"`, because a validator's own message can quote
+what it expected, such as a literal header token. Only these are returned as is:
+
+- refinement messages you write (`code: "custom"`)
+- type mismatches (`code: "invalid_type"`), which name types, not values
+
+### Input and output types
 
 Generated callers use the schema's **input** type for body and query values; middleware and
 handlers receive its parsed **output** type. For example, a field declared as
 `z.string().transform(Number)` is sent as a string and received by the handler as a number.
-Defaulted fields may be omitted by the caller. The same distinction applies to multipart
-`toFormData(...)` inputs, Standard Schema input/output types, and both `api` and `apiClient`
-from `createApiClients()`. Validation still runs on the server; this does not send schemas or
-transforms to the browser. Existing endpoints without transforms retain their input types.
+Defaulted fields may be omitted by the caller.
 
-Malformed `application/json` and `application/*+json` bodies return `400` before endpoint middleware
-or handler code executes, including when the endpoint does not declare a body schema. Empty declared
-JSON receives the same response for non-QUERY methods. A bodyless `QUERY` remains valid
-because QUERY requires `Content-Type` and generated clients attach `application/json` even when the
-endpoint declares no body. Malformed `multipart/form-data` also returns `400` instead of becoming an
-absent body; an empty `application/x-www-form-urlencoded` body is a valid empty form and parses as an
-empty object. Callers that omit `Content-Type` retain the permissive JSON parsing path for
-compatibility.
+The same distinction applies to:
+
+- multipart `toFormData(...)` inputs
+- Standard Schema input/output types
+- both `api` and `apiClient` from `createApiClients()`
+
+Validation still runs on the server; this does not send schemas or transforms to the browser.
+Existing endpoints without transforms retain their input types.
+
+### Malformed and empty bodies
+
+These requests get a `400` before endpoint middleware or handler code executes:
+
+- **Malformed JSON.** A malformed `application/json` or `application/*+json` body, including when
+  the endpoint does not declare a body schema.
+- **Empty JSON.** An empty declared JSON body, for non-QUERY methods.
+- **Malformed multipart.** A malformed `multipart/form-data` body, instead of becoming an absent
+  body.
+
+These stay valid:
+
+- **A bodyless `QUERY`,** because QUERY requires `Content-Type` and generated clients attach
+  `application/json` even when the endpoint declares no body.
+- **An empty `application/x-www-form-urlencoded` body,** which is a valid empty form and parses as
+  an empty object.
+- **A request without `Content-Type`.** Callers that omit it retain the permissive JSON parsing
+  path for compatibility.
+
+### Cross-origin form posts
 
 An endpoint whose `body` schema is JSON (any schema not wrapped in `multipart()`) answers `415`
 before middleware or handler code runs when a browser on another origin sends a body declared as
-anything other than `application/json` or `application/*+json`. `text/plain`,
-`application/x-www-form-urlencoded`, and `multipart/form-data` are the types a page on another
-site can post with the visitor's cookies and no CORS preflight, so this keeps such a page from
-submitting a form that the schema would accept. A request counts as cross-origin when its `Origin`
-(or, without one, its `Referer`) differs from the app's, or when the browser sends
-`Sec-Fetch-Site: cross-site`; `Origin: null` is refused too. Unchanged:
+anything other than `application/json` or `application/*+json`.
+
+`text/plain`, `application/x-www-form-urlencoded`, and `multipart/form-data` are the types a page
+on another site can post with the visitor's cookies and no CORS preflight. The `415` keeps such a
+page from submitting a form that the schema would accept.
+
+A request counts as cross-origin when its `Origin` (or, without one, its `Referer`) differs from
+the app's, or when the browser sends `Sec-Fetch-Site: cross-site`. `Origin: null` is refused too.
+
+Unchanged:
 
 - The app's own pages can still post forms to the endpoint, which is how a `<fetcher.Form>` submits
   before hydration.
@@ -365,8 +501,11 @@ To accept form posts from another origin, such as an OAuth `response_mode=form_p
 wrap the body schema in `multipart()`. That endpoint then reads urlencoded and multipart bodies
 from any origin, and its generated caller takes `toFormData(...)`.
 
+### Aborted uploads
+
 If an upload is aborted while Farm.js is buffering its body, Farm.js rejects it before invoking the
 endpoint. This does not roll back work in a handler that has already started.
+
 On Node, finishing an upload is not an abort: only an interrupted upload or an early response
 disconnect cancels the request signal.
 
@@ -397,8 +536,8 @@ export const QUERY = createQueryEndpoint(
 ```
 
 The helper infers the validated `body` inside the handler and exposes the same input and response
-types to the generated client. QUERY requests must include a `Content-Type` header; Farm.js's generated
-client sets `application/json` automatically. A raw handler is also valid:
+types to the generated client. QUERY requests must include a `Content-Type` header; Farm.js's
+generated client sets `application/json` automatically. A raw handler is also valid:
 
 ```ts
 export async function QUERY(request: Request) {
@@ -407,15 +546,18 @@ export async function QUERY(request: Request) {
 }
 ```
 
-Keep `QUERY` handlers read-only. Use `POST`, `PATCH`, or another unsafe method when the operation
-changes server state. A server can advertise accepted query media types with an `Accept-Query`
-response header. Cross-origin browser requests use a CORS preflight, so include `QUERY` in the
-configured `cors.methods` list when that list is restricted.
+- **Keep `QUERY` handlers read-only.** Use `POST`, `PATCH`, or another unsafe method when the
+  operation changes server state.
+- **Advertise accepted media types.** A server can advertise accepted query media types with an
+  `Accept-Query` response header.
+- **Allow it in CORS.** Cross-origin browser requests use a CORS preflight, so include `QUERY` in
+  the configured `cors.methods` list when that list is restricted.
 
 ## Uploads and streaming results
 
-Use `multipart()` when an endpoint accepts files. Farm.js parses the request as `FormData`, preserves
-`Blob`/`File` values and repeated fields, then runs the same body-schema validation used for JSON:
+Use `multipart()` when an endpoint accepts files. Farm.js parses the request as `FormData`,
+preserves `Blob`/`File` values and repeated fields, then runs the same body-schema validation used
+for JSON:
 
 ```ts
 import { createEndpoint, jsonStream, multipart } from "@farm.js/core/api";
@@ -446,24 +588,33 @@ export const POST = createEndpoint(
 );
 ```
 
-`jsonStream()` uses newline-delimited JSON (`application/x-ndjson`). It sends each typed event as
-soon as the source yields it, respects response backpressure, cancels the source when the reader
-disconnects, and defaults to `Cache-Control: no-store`. Use ordinary `Response` objects for binary
-downloads or protocols that are not JSON event streams.
+`jsonStream()` uses newline-delimited JSON (`application/x-ndjson`). It:
 
-The client decoder rejects malformed NDJSON with its original `SyntaxError` and cancels the
-source without waiting for cleanup or an unread response clone. Explicit stream cancellation
-and early iterator return still await the producer's cleanup.
+- sends each typed event as soon as the source yields it
+- respects response backpressure
+- cancels the source when the reader disconnects
+- defaults to `Cache-Control: no-store`
 
-When Farm.js bridges a streamed `Response` to Node, a failed response write also cancels the
-upstream body. Put producer cleanup in the stream's `cancel()` callback. Farm.js preserves the
-original write error and does not wait indefinitely for that cleanup to finish.
-Disconnects follow the same rule, including when the connection closes under backpressure:
-Farm.js releases its reader and response listeners without waiting for app-owned cancellation work.
+Use ordinary `Response` objects for binary downloads or protocols that are not JSON event streams.
+
+### Stream cancellation and errors
+
+- **Malformed NDJSON.** The client decoder rejects malformed NDJSON with its original `SyntaxError`
+  and cancels the source without waiting for cleanup or an unread response clone.
+- **Explicit cancellation.** Explicit stream cancellation and early iterator return still await the
+  producer's cleanup.
+- **Failed writes on Node.** When Farm.js bridges a streamed `Response` to Node, a failed response
+  write also cancels the upstream body. Put producer cleanup in the stream's `cancel()` callback.
+  Farm.js preserves the original write error and does not wait indefinitely for that cleanup to
+  finish.
+- **Disconnects** follow the same rule, including when the connection closes under backpressure:
+  Farm.js releases its reader and response listeners without waiting for app-owned cancellation
+  work.
 
 ## Endpoint middleware
 
-Put plain async functions in `middleware`. There is no middleware factory and no `next()` callback. Functions run in declaration order after endpoint input validation.
+Put plain async functions in `middleware`. There is no middleware factory and no `next()`
+callback. Functions run in declaration order after endpoint input validation.
 
 **src/app/api/projects/[id]/route.ts**
 
@@ -530,15 +681,26 @@ Middleware return values have deliberate control-flow meaning:
 | `false`      | Stops and returns Farm.js's JSON `403 Forbidden` response.                               |
 | `Response`   | Stops and returns that response unchanged. Use this for custom status, body, or headers. |
 
-Only literal `false` is the default denial signal. Returning `null`, `undefined`, an array, or another value is an error, which catches forgotten returns instead of silently skipping authorization. Context is shallowly frozen, duplicate keys are rejected, and `__proto__`, `constructor`, and `prototype` cannot be provided as context keys.
+Only literal `false` is the default denial signal. Returning `null`, `undefined`, an array, or
+another value is an error, which catches forgotten returns instead of silently skipping
+authorization.
 
-Endpoint middleware is local to one `createEndpoint` declaration and can use its validated input. Use `src/app/**/middleware.ts` for path-level behavior shared by many routes, such as request tracing, common headers, or an early rewrite before endpoint parsing.
+Context is shallowly frozen, duplicate keys are rejected, and `__proto__`, `constructor`, and
+`prototype` cannot be provided as context keys.
 
-Put endpoint guards in `middleware`. `createEndpoint` throws if you pass a `use` option, which Farm.js never ran.
+Endpoint middleware is local to one `createEndpoint` declaration and can use its validated input.
+Use `src/app/**/middleware.ts` for path-level behavior shared by many routes, such as request
+tracing, common headers, or an early rewrite before endpoint parsing.
+
+Put endpoint guards in `middleware`. `createEndpoint` throws if you pass a `use` option, which
+Farm.js never ran.
 
 > **Authorization boundary**
 >
-> Derive users, roles, tenants, and rate-limit identities from the trusted `Request` or server state. Middleware context is created only on the server and is never accepted from client input. Keep resource-specific permission checks close to the resource query even when shared authentication runs in middleware.
+> Derive users, roles, tenants, and rate-limit identities from the trusted `Request` or server
+> state. Middleware context is created only on the server and is never accepted from client input.
+> Keep resource-specific permission checks close to the resource query even when shared
+> authentication runs in middleware.
 
 ## Typed expected errors
 
@@ -599,8 +761,9 @@ errors and are not converted into a declared failure. Endpoints without an `erro
 keep the existing `Error` client type.
 
 The generated client makes this endpoint RPC-like to call, but the transport remains a regular HTTP
-request and JSON error response. Existing endpoint definitions using `schema` and `fail` continue to
-work as deprecated aliases; use `data` and `error` in new code for consistency with server functions.
+request and JSON error response. Existing endpoint definitions using `schema` and `fail` continue
+to work as deprecated aliases; use `data` and `error` in new code for consistency with server
+functions.
 
 ## Client inference
 
@@ -620,7 +783,11 @@ await api.users.get({
 });
 ```
 
-The exact generated shape comes from route generation. Body and query schemas become typed caller input, and path segments become the nested `api.users.get` style namespace. During `farm dev`, Farm.js regenerates route/API types when page or API route files are added, changed, or removed. Run `farm generate` when you want the same refresh outside the dev server.
+The exact generated shape comes from route generation. Body and query schemas become typed caller
+input, and path segments become the nested `api.users.get` style namespace.
+
+During `farm dev`, Farm.js regenerates route/API types when page or API route files are added,
+changed, or removed. Run `farm generate` when you want the same refresh outside the dev server.
 
 ## Declare invalidation with the mutation
 
@@ -650,16 +817,20 @@ export const PATCH = createEndpoint(
 );
 ```
 
-Farm.js applies declared keys, tags, and paths to the server cache after the handler succeeds. Normal
-`api.products.patch(...)` callers also receive the key invalidations through response metadata, so
-matching browser queries become stale without repeating an `invalidate` option. A response with a
-status of 400 or higher, or middleware that stops before the handler, does not invalidate.
+Farm.js applies declared keys, tags, and paths to the server cache after the handler succeeds.
+Normal `api.products.patch(...)` callers also receive the key invalidations through response
+metadata, so matching browser queries become stale without repeating an `invalidate` option.
+
+A response with a status of 400 or higher, or middleware that stops before the handler, does not
+invalidate.
 
 The resolver receives validated body, query, and headers plus the accumulated typed middleware
 context. Invalidation is declarative rather than inferred: database writes do not reliably reveal
-every affected query. Existing client-side `invalidate` options remain supported for
-caller-specific cache relationships, and handlers can continue calling `invalidate(...)` or
-`revalidatePath(...)` directly.
+every affected query.
+
+Existing client-side `invalidate` options remain supported for caller-specific cache
+relationships, and handlers can continue calling `invalidate(...)` or `revalidatePath(...)`
+directly.
 
 ## Mount another backend framework
 
@@ -674,8 +845,8 @@ ones the app handles:
 - `mountNodeHandler` from `@farm.js/core/api/node` for any Node.js `(req, res)` listener, such as
   Express, Koa, Fastify, and Nest.
 
-The frameworks named on this page are the ones Farm.js's tests mount. Another framework works the same
-way once you pass its fetch handler or its Node.js listener.
+The frameworks named on this page are the ones Farm.js's tests mount. Another framework works the
+same way once you pass its fetch handler or its Node.js listener.
 
 ### Hono and Elysia
 
@@ -777,12 +948,12 @@ headers, so server-sent events work. Some things a Node.js server provides are n
 
 - **Node.js runtimes only.** `mountNodeHandler` imports `node:http`. Use `mountFetchHandler` for
   edge and worker targets.
-- **No socket.** `req.socket.remoteAddress` is not set, so `req.ip` in Express is `undefined`. WebSocket
-  upgrades and the framework's own `listen()`, timeouts, and keep-alive settings do not apply;
-  Farm.js's server handles the connection.
-- **Errors go to Farm.js.** If the listener throws, rejects, or calls `next(error)` before it responds,
-  Farm.js answers as it does for any failed route. A Connect-style `next()` with no response answers
-  `404`.
+- **No socket.** `req.socket.remoteAddress` is not set, so `req.ip` in Express is `undefined`.
+  WebSocket upgrades and the framework's own `listen()`, timeouts, and keep-alive settings do not
+  apply; Farm.js's server handles the connection.
+- **Errors go to Farm.js.** If the listener throws, rejects, or calls `next(error)` before it
+  responds, Farm.js answers as it does for any failed route. A Connect-style `next()` with no
+  response answers `404`.
 
 ### Base path
 
@@ -794,8 +965,8 @@ headers, so server-sent events work. Some things a Node.js server provides are n
   the mount rather than to the site.
 - **Without `stripMountPath`** (the default), the app receives the request unchanged, with the full
   URL. Give it the route's public path as its base path, such as `basePath("/api/hono")` in Hono,
-  `prefix: "/api/elysia"` in Elysia, or `app.use("/api/express", router)` in Express. With any other
-  base path, every request misses its routes and gets the app's own 404.
+  `prefix: "/api/elysia"` in Elysia, or `app.use("/api/express", router)` in Express. With any
+  other base path, every request misses its routes and gets the app's own 404.
 
 ### Without the helper
 
@@ -815,9 +986,9 @@ export { handle as GET, handle as POST };
 ### What a mounted app gets from Farm.js
 
 - **Only the methods you export.** Farm.js answers a method the route file does not export with
-  `405` before the app sees it. Leave out `HEAD` to keep Farm.js answering it from your `GET` export,
-  as for any route. Export plain names (`export const { GET, POST } = ...`): Farm.js reads the route's
-  methods from its export names.
+  `405` before the app sees it. Leave out `HEAD` to keep Farm.js answering it from your `GET`
+  export, as for any route. Export plain names (`export const { GET, POST } = ...`): Farm.js reads
+  the route's methods from its export names.
 - **One plain route.** `createEndpoint` features that come from each endpoint's declared shape do
   not apply to the app's routes: typed client inference, OpenAPI generation, typed errors, MCP tool
   opt-in, declared invalidation, and endpoint middleware. Use `createEndpoint` routes for those,
@@ -828,4 +999,6 @@ and Nest 11 on Node, in development and in a `node-server` production build.
 
 ## When to use integrations instead
 
-Use API routes for app-owned endpoints. Use integrations when a provider or feature needs a package-like surface: config validation, lifecycle hooks, database schemas, middleware, providers, and typed callers bundled together.
+Use API routes for app-owned endpoints. Use integrations when a provider or feature needs a
+package-like surface: config validation, lifecycle hooks, database schemas, middleware, providers,
+and typed callers bundled together.

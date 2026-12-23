@@ -138,19 +138,27 @@ describe("production layout ordering", () => {
           return Reflect.construct(target, args);
         },
       });
-    let selected;
-    try {
-      globalThis.URL = count(NativeURL, "urls");
-      globalThis.RegExp = count(NativeRegExp, "expressions");
-      globalThis.Set = count(NativeSet, "sets");
-      selected = r.select("/docs/start/edit");
-    } finally {
-      globalThis.URL = NativeURL;
-      globalThis.RegExp = NativeRegExp;
-      globalThis.Set = NativeSet;
-    }
-    expect(selected).toEqual(previous(r.layouts, "/docs/start/edit"));
-    expect(counts).toEqual({ urls: 1, expressions: 0, sets: 0 });
+    const measure = (pathname: string) => {
+      counts.urls = counts.expressions = counts.sets = 0;
+      let selected;
+      try {
+        globalThis.URL = count(NativeURL, "urls");
+        globalThis.RegExp = count(NativeRegExp, "expressions");
+        globalThis.Set = count(NativeSet, "sets");
+        selected = r.select(pathname);
+      } finally {
+        globalThis.URL = NativeURL;
+        globalThis.RegExp = NativeRegExp;
+        globalThis.Set = NativeSet;
+      }
+      expect(selected).toEqual(previous(r.layouts, pathname));
+      return { ...counts };
+    };
+    // A plain pathname is already normalized, so it needs no URL parse.
+    expect(measure("/docs/start/edit")).toEqual({ urls: 0, expressions: 0, sets: 0 });
+    // Any other pathname is normalized through URL exactly once.
+    expect(measure("/caf%C3%A9/edit")).toEqual({ urls: 1, expressions: 0, sets: 0 });
+    expect(measure("/docs//start/edit/")).toEqual({ urls: 1, expressions: 0, sets: 0 });
   });
 
   it("does not mutate collected descriptors or share mutable result arrays", () => {

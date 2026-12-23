@@ -4,7 +4,11 @@ import {
   resolveFarmServerComponentsMode,
 } from "../server-components-mode";
 import { getFarmServerTreeLayoutPatterns } from "./layout-selector";
-import { getLoadedFarmDevModuleServer, loadFarmDevModule } from "../dev-module";
+import {
+  compileFarmDevModule,
+  getLoadedFarmDevModuleServer,
+  loadFarmDevModule,
+} from "../dev-module";
 import type {
   FarmConfig,
   ParsedRoute,
@@ -341,12 +345,17 @@ function realPathOutsideNodeModules(target: string): string | null {
   }
 }
 
+/** How many pages past the one that runs Vite compiles at once. */
+const COMPILE_AHEAD = 8;
+
 /**
  * Manages route discovery and matching for the Farm.js application
  */
 export class RouteManager {
   private config: FarmRendererResolvedConfig;
   private routes: Map<string, RouteEntry> = new Map();
+  private staticRoutes: Map<string, RouteEntry> = new Map();
+  private dynamicRoutes: RouteEntry[] = [];
   private pageRouteShapes: Map<string, RouteEntry> = new Map();
   private layouts: Map<string, RouteEntry> = new Map();
   private orderedLayouts: OrderedLayoutEntry[] = [];
@@ -456,6 +465,8 @@ export class RouteManager {
         await next.discoverInto();
         this.invalidateClientManifest();
         this.routes = next.routes;
+        this.staticRoutes = next.staticRoutes;
+        this.dynamicRoutes = next.dynamicRoutes;
         this.pageRouteShapes = next.pageRouteShapes;
         this.layouts = next.layouts;
         this.orderedLayouts = next.orderedLayouts;
@@ -570,6 +581,18 @@ export class RouteManager {
         compareRouteEntries(left, right),
       ),
     );
+    this.staticRoutes = new Map();
+    this.dynamicRoutes = [];
+    for (const routeEntry of this.routes.values()) {
+      if (routeEntry.route.segments.some((segment) => segment.isDynamic)) {
+        this.dynamicRoutes.push(routeEntry);
+      } else {
+        const key = routeEntry.route.segments.map((segment) => segment.segment).join("\0");
+        if (!this.staticRoutes.has(key)) {
+          this.staticRoutes.set(key, routeEntry);
+        }
+      }
+    }
     this.metadataRoutes = new Map(
       Array.from(this.metadataRoutes.entries()).sort(([, left], [, right]) =>
         compareRouteEntries(left, right),
@@ -632,15 +655,21 @@ export class RouteManager {
     let matchedRoute: RouteEntry | null = null;
     let params: Record<string, string> = {};
 
-    for (const routeEntry of this.routes.values()) {
-      if (hasEmptySegment && !routeEntry.route.segments.some((segment) => segment.isDynamic)) {
-        continue;
+    if (!hasEmptySegment) {
+      const staticMatch = this.getStaticRoute(pathParts);
+      if (staticMatch) {
+        matchedRoute = staticMatch;
       }
-      const match = matchRouteParts(pathParts, routeEntry.route.segments);
-      if (match.matches) {
-        matchedRoute = routeEntry;
-        params = match.params;
-        break;
+    }
+
+    if (!matchedRoute) {
+      for (const routeEntry of this.dynamicRoutes) {
+        const match = matchRouteParts(pathParts, routeEntry.route.segments);
+        if (match.matches) {
+          matchedRoute = routeEntry;
+          params = match.params;
+          break;
+        }
       }
     }
 
@@ -760,32 +789,56 @@ export class RouteManager {
     options?: { kind?: "page" | "layout"; needStaticPaths?: boolean },
   ): Promise<{ module: RouteModule; source?: string }> {
     const kind = options?.kind ?? "page";
-    if (
-      this.staticRouteConfigExtraction &&
-      !this.programmaticPages.has(modulePath) &&
-      !this.programmaticLayouts.has(modulePath)
-    ) {
-      const source = await this.readRouteSourceForConfig(modulePath);
-      if (source !== undefined) {
-        let extracted = this.staticRouteConfigCache.get(modulePath);
-        if (!extracted) {
-          extracted = extractStaticRouteModuleConfig(modulePath, source);
-          this.staticRouteConfigCache.set(modulePath, extracted);
-        }
-        if (
-          extracted.status === "resolved" &&
-          !(options?.needStaticPaths && extracted.hasStaticPathsExport)
-        ) {
-          return { module: extracted.config as RouteModule, source };
-        }
-      }
-    }
+    const literal = await this.readLiteralRouteConfig(modulePath, options?.needStaticPaths);
+    if (literal) return literal;
 
     const loaded =
       kind === "layout"
         ? ((await this.loadLayoutModule(modulePath)) as unknown as RouteModule)
         : await this.loadRouteModule(modulePath);
     return { module: loaded };
+  }
+
+  /** The config a route file writes as literals, or `undefined` when its module has to run. */
+  private async readLiteralRouteConfig(
+    modulePath: string,
+    needStaticPaths?: boolean,
+  ): Promise<{ module: RouteModule; source?: string } | undefined> {
+    if (
+      !this.staticRouteConfigExtraction ||
+      this.programmaticPages.has(modulePath) ||
+      this.programmaticLayouts.has(modulePath)
+    ) {
+      return undefined;
+    }
+    const source = await this.readRouteSourceForConfig(modulePath);
+    if (source === undefined) return undefined;
+
+    let extracted = this.staticRouteConfigCache.get(modulePath);
+    if (!extracted) {
+      extracted = extractStaticRouteModuleConfig(modulePath, source);
+      this.staticRouteConfigCache.set(modulePath, extracted);
+    }
+    if (extracted.status !== "resolved" || (needStaticPaths && extracted.hasStaticPathsExport)) {
+      return undefined;
+    }
+    return { module: extracted.config as RouteModule, source };
+  }
+
+  /** Compiles a page that `loadRouteConfigModule` loads soon, unless its config is all literals. */
+  private async compileRouteConfigModule(
+    modulePath: string,
+    needStaticPaths: boolean,
+  ): Promise<void> {
+    if (
+      !this.viteServer ||
+      this.programmaticPages.has(modulePath) ||
+      isFarmMarkdownPageFile(modulePath) ||
+      (await this.readLiteralRouteConfig(modulePath, needStaticPaths))
+    ) {
+      return;
+    }
+    await compileFarmDevModule(this.viteServer, modulePath);
   }
 
   /** Resolve route rules, inherited layouts, and the page export in precedence order. */
@@ -2273,8 +2326,28 @@ export class RouteManager {
     return matchingLayouts;
   }
 
+  private getStaticRoute(pathnameParts: readonly string[]): RouteEntry | null {
+    if (this.staticRoutes.size === 0) return null;
+    const key =
+      pathnameParts.length === 0
+        ? ""
+        : pathnameParts.length === 1
+          ? pathnameParts[0]!
+          : pathnameParts.join("\0");
+    const candidate = this.staticRoutes.get(key);
+    if (!candidate) return null;
+    const segments = candidate.route.segments;
+    if (segments.length !== pathnameParts.length) return null;
+    for (let index = 0; index < segments.length; index++) {
+      if (segments[index]!.segment !== pathnameParts[index]) return null;
+    }
+    return candidate;
+  }
+
   private matchPageRoute(pathnameParts: readonly string[]): RouteEntry | null {
-    for (const routeEntry of this.routes.values()) {
+    const staticMatch = this.getStaticRoute(pathnameParts);
+    if (staticMatch) return staticMatch;
+    for (const routeEntry of this.dynamicRoutes) {
       if (matchRouteParts(pathnameParts, routeEntry.route.segments).matches) return routeEntry;
     }
     return null;
@@ -2285,6 +2358,7 @@ export class RouteManager {
     pathnameParts: readonly string[],
     interceptFrom?: string,
   ): MatchedRouteSlot[] {
+    if (this.routeSlots.size === 0) return [];
     const normalizedFrom = interceptFrom
       ? this.toRoutePathname(new URL(interceptFrom, "http://farm.local").pathname)
       : undefined;
@@ -2470,14 +2544,22 @@ export class RouteManager {
 
     const i18n = this.getI18nConfig();
     const docsAdapterRoutes = this.getDocsAdapterRoutes();
+    let loaded = 0;
+    let next = 1;
     const result = await collectSSGPages(
       routes,
-      async (filePath, route) =>
-        (
-          await this.loadRouteConfigModule(filePath, {
-            needStaticPaths: route.isDynamic,
-          })
-        ).module,
+      async (filePath, route) => {
+        loaded++;
+        const { module } = await this.loadRouteConfigModule(filePath, {
+          needStaticPaths: route.isDynamic,
+        });
+        // Pages run one at a time, in order, while Vite compiles the ones that follow.
+        while (next < routes.length && next < loaded + COMPILE_AHEAD) {
+          const ahead = routes[next++]!;
+          void this.compileRouteConfigModule(ahead.filePath, ahead.isDynamic).catch(() => {});
+        }
+        return module;
+      },
       {
         suggestStaticRendering: shouldSuggestStaticRenderingForI18n(i18n),
         ...(docsAdapterRoutes ? { docsAdapterRoutes } : {}),
