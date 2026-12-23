@@ -288,6 +288,12 @@ import {
   collectServerOnlySSRAssets,
   createServerReadSSRAssetsPlugin,
 } from "./ssr-public-assets";
+import {
+  AZURE_API_RUNTIME,
+  AZURE_PRESET,
+  createFarmAzureEntry,
+  resolveNitroAzureUtils,
+} from "./azure-entry";
 import { createFarmNetlifyEntry, resolveNitroNetlifyEntry } from "./netlify-entry";
 import { farmStripPlatformConfigPlugin } from "../build/strip-platform-config";
 import {
@@ -17327,6 +17333,16 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       }),
     );
   }
+  const farmAzureEntryPath =
+    preset === AZURE_PRESET ? path.join(ssrOutputDir, "farm-azure-entry.mjs") : null;
+  if (farmAzureEntryPath) {
+    await fs.writeFile(
+      farmAzureEntryPath,
+      createFarmAzureEntry({
+        nitroAzureUtils: resolveNitroAzureUtils(resolveNitroPackageEntry(root)),
+      }),
+    );
+  }
   // Nitro's Workers entry exposes the worker's bindings on `globalThis.__env__`
   // for each request; its Pages entry does not. Farm's env reader and unstorage's
   // Cloudflare drivers look for them there, so set it before any route runs.
@@ -17437,6 +17453,12 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     ...(farmNodeServerEntryPath ? { entry: farmNodeServerEntryPath } : {}),
     ...(farmBunServerEntryPath ? { entry: farmBunServerEntryPath } : {}),
     ...(farmNetlifyEntryPath ? { entry: farmNetlifyEntryPath } : {}),
+    ...(farmAzureEntryPath
+      ? {
+          entry: farmAzureEntryPath,
+          azure: { config: { platform: { apiRuntime: AZURE_API_RUNTIME } } },
+        }
+      : {}),
     // The response hooks that keep Farm's headers under a route rule's (nitro-entry).
     ...(usesNitroResponseHook ? { features: { runtimeHooks: true } } : {}),
     rootDir: root,
@@ -17848,7 +17870,12 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       prerendererConfig.output = { ...prerendererConfig.output };
       delete prerendererConfig.output.serverDir;
     }
-    if (farmNodeServerEntryPath || farmBunServerEntryPath || farmNetlifyEntryPath) {
+    if (
+      farmNodeServerEntryPath ||
+      farmBunServerEntryPath ||
+      farmNetlifyEntryPath ||
+      farmAzureEntryPath
+    ) {
       delete prerendererConfig.entry;
     }
   });
