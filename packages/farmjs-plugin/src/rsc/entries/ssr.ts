@@ -14,6 +14,9 @@ export function generateSsrEntry(ctx: EntryContext): string {
   const debugLog = `// Debug disabled`;
   // Only a global stylesheet the build found: a guessed path 404s in apps that import their CSS.
   const globalsCssPath = ctx.globalCssPath ?? "";
+  // `<` is escaped because the ID is an app's own string and this goes into an inline script.
+  const deploymentId = JSON.stringify(ctx.deploymentId)?.replace(/</g, "\\u003c");
+  const deploymentIdTag = `<script>window.__FARM_DEPLOYMENT_ID__=${deploymentId}</script>`;
 
   return `
 import React from 'react';
@@ -48,6 +51,10 @@ function escapeHtmlAttribute(value) {
 const cssLinkTag = resolvedCssHref
   ? '<link rel="stylesheet" href="' + escapeHtmlAttribute(resolvedCssHref) + '" as="style" data-precedence="default">'
   : '';
+
+// The client reads its deployment ID from the page, as Farm.js's other clients do. Written into the
+// client bundle, it would rename the entry, and every file that imports it, on each deploy.
+const deploymentIdTag = ${JSON.stringify(deploymentIdTag)};
 
 // Work on bytes: chunk boundaries need not align with UTF-8 code points.
 function injectBeforeStream(markerText, tagOrResolve) {
@@ -142,8 +149,10 @@ export async function renderHTML(firstArg, options = {}) {
   // calls client references on the server (for example, a "use client" Counter).
   const payload = await createFromReadableStream(s1);
   const rootElement = payload.root;
-  // The route's resolved metadata as head tags (core's renderMetadataHead), then the stylesheet.
-  const headTags = (typeof payload.metadataHead === 'string' ? payload.metadataHead : '') + cssLinkTag;
+  // The route's resolved metadata as head tags (core's renderMetadataHead), then the stylesheet and
+  // the deployment ID, which is set there before any script that loads the client.
+  const headTags =
+    (typeof payload.metadataHead === 'string' ? payload.metadataHead : '') + cssLinkTag + deploymentIdTag;
   
   function Root() {
     return rootElement;
