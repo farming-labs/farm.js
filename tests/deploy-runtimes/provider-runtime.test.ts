@@ -453,11 +453,26 @@ export async function GET(request: Request) {
 }
 `.trim(),
   );
-  // The built server reads `storage` from farm.config.ts.
+  // An installed plugin package imports the core, as @farm.js/devtools does.
+  const pluginRoot = path.join(root, "node_modules", "@farm.js", "test-plugin");
+  await fs.mkdir(pluginRoot, { recursive: true });
+  await fs.writeFile(
+    path.join(pluginRoot, "package.json"),
+    JSON.stringify({ name: "@farm.js/test-plugin", type: "module", exports: "./index.js" }),
+  );
+  await fs.writeFile(
+    path.join(pluginRoot, "index.js"),
+    `import { definePlugin } from "@farm.js/core/plugin";
+export const testPlugin = () => definePlugin({ name: "test:plugin" });
+`,
+  );
+  // The built server reads `storage` from farm.config.ts, and loads the plugin with it.
   await fs.writeFile(
     path.join(root, "farm.config.ts"),
     `
+import { testPlugin } from "@farm.js/test-plugin";
 export default {
+  plugins: [testPlugin()],
   env: { server: { FARM_RUNTIME_SECRET: (value: string | undefined) => value } },
   storage: { mounts: { cache: { driver: "cloudflare-kv-binding", binding: "FARM_CACHE" } } },
 };
