@@ -81,11 +81,18 @@ export default defineConfig({
 | `env`     | a frozen snapshot of `process.env`              |
 | `root`    | the app root                                    |
 
-The function runs once when `farm dev --desktop` starts, again when an edit changes it or a `.env`
-edit changes a variable it reads from `env`, and once per `farm build --desktop`. When the block it
-returns changes, the window reopens with it. A web build never calls it. Only the values it returns reach the generated shell; the function and
-anything it imports never ship, so it may read files, call the network, or use `env`. The returned
-block is validated with errors that name the OS and field, such as
+When the function runs:
+
+- **`farm dev --desktop`** runs it once when it starts, and again when an edit changes it or a
+  `.env` edit changes a variable it reads from `env`. When the block it returns changes, the window
+  reopens with it.
+- **`farm build --desktop`** runs it once per build.
+- **A web build** never calls it.
+
+Only the values it returns reach the generated shell; the function and anything it imports never
+ship, so it may read files, call the network, or use `env`.
+
+The returned block is validated with errors that name the OS and field, such as
 `desktop (os: windows): window.width must be a whole number of points between 100 and 16384.`
 
 ```sh
@@ -165,11 +172,14 @@ recorder.start();
 
 Without a permission, macOS refuses it without asking: `getUserMedia({ audio: true })` fails with no
 `microphone`, `navigator.geolocation` with no `location`. Declaring one doesn't prompt anyone; macOS
-asks the first time the app uses it. Each sentence must be a non-empty string. The sentences go into
-the app's Info.plist when the shell is built, so a change applies on the next `farm dev --desktop`
-or `farm build --desktop`. Windows and Linux builds ignore them. The types are exported from
-`@farm.js/core` and `@farm.js/core/desktop` as `FarmDesktopPermissionsConfig` and
-`FarmDesktopPermission`.
+asks the first time the app uses it.
+
+Each sentence must be a non-empty string. The sentences go into the app's Info.plist when the shell
+is built, so a change applies on the next `farm dev --desktop` or `farm build --desktop`. Windows
+and Linux builds ignore them.
+
+The types are exported from `@farm.js/core` and `@farm.js/core/desktop` as
+`FarmDesktopPermissionsConfig` and `FarmDesktopPermission`.
 
 No permission takes options on macOS yet, so the object form takes only `description`: Electrobun
 2.0.5 writes one fixed Info.plist key per entitlement and nothing else. That also rules out the
