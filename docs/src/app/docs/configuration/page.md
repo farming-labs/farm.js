@@ -2080,6 +2080,9 @@ inheritance and deployment behavior.
 
 ### Cached responses
 
+On Vercel, `swr` and `isr` store responses in Vercel's CDN. Give them seconds: `true` keeps the first
+response until the next deployment.
+
 On a production server, a `swr` or `cache` rule stores the pages it covers and serves later
 requests from that copy with `X-Cache: HIT`. This includes a page that renders on each request
 because it sets no `dynamic` or `revalidate`. Nitro renders such a page without the request's

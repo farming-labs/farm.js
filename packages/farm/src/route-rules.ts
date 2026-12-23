@@ -154,6 +154,26 @@ export function routeRulesToNitroRouteRules(routeRules: FarmRouteRules): Record<
 }
 
 /**
+ * Gives each `swr` rule its lifetime on Vercel. Nitro's Vercel preset turns the rule into a
+ * response Vercel's CDN stores (`isr`), but drops the seconds, so the CDN kept the first response
+ * until the next deployment. A rule that sets `isr` itself, or `swr: true`, is left as it is.
+ */
+export function setVercelSwrLifetimes(nitroRules: Record<string, any>): Record<string, any> {
+  return Object.fromEntries(
+    Object.entries(nitroRules).map(([source, rule]) => {
+      if (rule.isr !== undefined || rule.cache === false) return [source, rule];
+      const seconds =
+        typeof rule.swr === "number"
+          ? rule.swr
+          : rule.swr || rule.cache?.swr
+            ? rule.cache?.maxAge
+            : 0;
+      return [source, seconds > 0 ? { ...rule, isr: seconds } : rule];
+    }),
+  );
+}
+
+/**
  * Nitro matches route rules against the full request path, and a Farm app is served below its
  * basePath, so each rule also applies at `basePath + source`: a `swr`, `cache`, `cors` or
  * `redirect` rule written for `/about` must cover the `/console/about` visitors request. The app
