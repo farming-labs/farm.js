@@ -134,17 +134,36 @@ and SSR p95 latency as ties. Recheck HMR behavior on the version you migrate to.
 
 #### Method and cost limits
 
-Measurements used an Apple M1 with 16 GB RAM, Node 24.21.0, and headless Chrome 157. Build
-measurements used seven interleaved rounds; dev measurements used five after a warmup. The
-four-page production test used four rounds, 200 sequential requests, then 32 concurrent connections
-for five seconds. Other processes were active, the docs test had no A/A control, and a fifth
-four-page production round stopped when the disk filled. Read small differences by their ranges.
+Measurements used this setup:
 
-A cost model projects a **64% lower Lambda bill for the SSR fixture**, using a 1 GB function,
-millisecond-rounded median latency, and uncompressed transfer. Its price assumptions are
-$0.0000166667 per GB-second, $0.09 per GB transferred, and $0.20 per million requests.
-This is an estimate, not a measured AWS bill. Compression changes it; API cost tied in the same model.
-Database time, cold starts, regions, provisioned capacity, and real traffic can change the result.
+- **Hardware:** an Apple M1 with 16 GB RAM.
+- **Runtime:** Node 24.21.0 and headless Chrome 157.
+- **Build runs:** seven interleaved rounds.
+- **Dev runs:** five rounds after a warmup.
+- **Four-page production runs:** four rounds, 200 sequential requests, then 32 concurrent
+  connections for five seconds.
+
+The sample has known limits, so read small differences by their ranges:
+
+- Other processes were active.
+- The docs test had no A/A control.
+- A fifth four-page production round stopped when the disk filled.
+
+A cost model projects a **64% lower Lambda bill for the SSR fixture**. This is an estimate, not a
+measured AWS bill. The model assumes:
+
+| Assumption     | Value                              |
+| -------------- | ---------------------------------- |
+| Function       | 1 GB                               |
+| Latency        | median, rounded to the millisecond |
+| Transfer       | uncompressed                       |
+| Compute price  | $0.0000166667 per GB-second        |
+| Transfer price | $0.09 per GB transferred           |
+| Request price  | $0.20 per million requests         |
+
+API cost tied in the same model. Compression changes the estimate, and database time, cold starts,
+regions, provisioned capacity, and real traffic can change the result.
+
 Likewise, dividing peak traffic by one process's throughput is a capacity estimate, not proof that
 a fleet scales linearly.
 
@@ -204,9 +223,10 @@ Next's [App Router](https://nextjs.org/docs/app) uses React Server Components. F
 and hydration path is a different contract. Its experimental server-component modes include
 Farm.js's islands engine and React's RSC engine; use the current
 [rendering guide](/docs/server-rendering#react-server-components) to choose deliberately.
-The results above do not establish performance parity across those modes.
-The RSC pipeline does not yet run every Farm.js integration or plugin; check its documented feature
-limits before choosing it for an application that depends on those capabilities.
+
+The results above do not establish performance parity across those modes. The RSC pipeline does
+not yet run every Farm.js integration or plugin; check its documented feature limits before
+choosing it for an application that depends on those capabilities.
 
 Audit server actions, caching, middleware, and Next-dependent libraries before moving them.
 A root layout can keep rendering its own `<html>` document, as in Next.js; move document metadata
