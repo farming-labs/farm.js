@@ -710,6 +710,32 @@ For built-in Nitro presets, the generated output follows Nitro's provider shape.
 presets, Farm.js passes the preset name through to Nitro, so the preset must be installed or
 otherwise resolvable by Nitro in the project.
 
+### Output folder for hosts that expect their own
+
+Farm.js writes a pass-through build to `.farm/.output`. Some of Nitro's presets are for hosts that
+read the build from a folder of their own. Set `deploy.outputDir` to that folder:
+
+| Preset          | `deploy.outputDir` |
+| --------------- | ------------------ |
+| `aws-amplify`   | `.amplify-hosting` |
+| `edgeone-pages` | `.edgeone`         |
+| `stormkit`      | `.stormkit`        |
+| `zeabur`        | `.zeabur/output`   |
+
+**farm.config.ts**
+
+```ts
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  deploy: { preset: "zeabur", outputDir: ".zeabur/output" },
+});
+```
+
+If your host lets you choose the folder, you can point it at `.farm/.output` instead. For
+`stormkit`, set `outputDir` either way: its public files always go to `.stormkit/public`, so
+otherwise the build is split between two folders.
+
 ### Bun and Deno presets
 
 A `bun` build writes the same gzip and brotli copies of its static files as a `node` build, and the
