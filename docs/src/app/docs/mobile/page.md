@@ -152,11 +152,19 @@ farm build --mobile --os ios       # production Xcode project
 
 `farm dev --mobile --os ios` points the app at `http://localhost:<port>` (the simulator shares the
 Mac's network), writes the Xcode project into `.farm/output/mobile/ios`, and builds, installs and
-opens it on a booted simulator. `farm build --mobile --os ios` also builds the simulator app into
-`.farm/output/mobile/dist` when Xcode has an iOS simulator runtime; without one it writes the project,
-says how to install a runtime, and succeeds. Farm.js builds simulator apps only: for an iPhone, open
-`App.xcodeproj` in Xcode, set a signing team, and run it from there, with or without a simulator
-runtime. The same signing team archives for the App Store.
+opens it on a booted simulator.
+
+`farm build --mobile --os ios` also builds the simulator app into `.farm/output/mobile/dist` when
+Xcode has an iOS simulator runtime. Without one it writes the project, says how to install a
+runtime, and succeeds.
+
+Farm.js builds simulator apps only. To run on an iPhone, with or without a simulator runtime:
+
+1. Open `App.xcodeproj` in Xcode.
+2. Set a signing team.
+3. Run it from there.
+
+The same signing team archives for the App Store.
 
 ## App icon
 
