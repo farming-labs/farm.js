@@ -691,7 +691,7 @@ export function resolveFarmRenderer(renderer?: FarmRenderer | false): FarmRender
 
   for (const field of fields) {
     if (typeof resolved[field] !== "string" || resolved[field].trim().length === 0) {
-      throw new TypeError(`Farm renderer \`${field}\` must be a non-empty string.`);
+      throw new TypeError(`Farm.js renderer \`${field}\` must be a non-empty string.`);
     }
   }
 
@@ -699,7 +699,7 @@ export function resolveFarmRenderer(renderer?: FarmRenderer | false): FarmRender
     resolved.appSetup !== undefined &&
     (typeof resolved.appSetup !== "string" || resolved.appSetup.trim().length === 0)
   ) {
-    throw new TypeError("Farm renderer `appSetup` must be a non-empty module path.");
+    throw new TypeError("Farm.js renderer `appSetup` must be a non-empty module path.");
   }
 
   const issues: string[] = [];
@@ -732,7 +732,7 @@ export function resolveFarmRenderer(renderer?: FarmRenderer | false): FarmRender
   }
   if (issues.length > 0) {
     throw new TypeError(
-      `Farm renderer \`${resolved.name}\` is invalid:\n${issues.map((issue) => `- ${issue}`).join("\n")}`,
+      `Farm.js renderer \`${resolved.name}\` is invalid:\n${issues.map((issue) => `- ${issue}`).join("\n")}`,
     );
   }
 

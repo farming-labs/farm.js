@@ -38,7 +38,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Take a photo for a note.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connects to the Farm dev server on your network.</string>
+	<string>Connects to the Farm.js dev server on your network.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Tags notes with &quot;where&quot; &amp; &lt;when&gt;.</string>
 	<key>NSMicrophoneUsageDescription</key>

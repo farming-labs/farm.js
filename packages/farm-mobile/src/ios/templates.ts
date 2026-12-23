@@ -321,7 +321,7 @@ export function createInfoPlist(context: MobileShellContext): string {
       ? {
           NSAppTransportSecurity: transport,
           // A device reaching the dev server on the LAN asks for local network access.
-          NSLocalNetworkUsageDescription: "Connects to the Farm dev server on your network.",
+          NSLocalNetworkUsageDescription: "Connects to the Farm.js dev server on your network.",
         }
       : {}),
     UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false },

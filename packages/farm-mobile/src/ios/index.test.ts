@@ -657,7 +657,7 @@ describe("@farm.js/mobile/ios", () => {
   it("lets permissions.localNetwork replace the dev build's local network sentence", async () => {
     const dev = context();
     const shell = (await generated(dev))["App/Info.plist"]!;
-    expect(shell).toContain("<string>Connects to the Farm dev server on your network.</string>");
+    expect(shell).toContain("<string>Connects to the Farm.js dev server on your network.</string>");
     const plist = (
       await generated({
         ...dev,
@@ -667,7 +667,7 @@ describe("@farm.js/mobile/ios", () => {
     expect(plist).toContain(
       "\t<key>NSLocalNetworkUsageDescription</key>\n\t<string>Finds printers.</string>",
     );
-    expect(plist).not.toContain("Farm dev server");
+    expect(plist).not.toContain("Farm.js dev server");
   });
 
   it("copies the app's Swift module classes next to the project, outside the built target", async () => {

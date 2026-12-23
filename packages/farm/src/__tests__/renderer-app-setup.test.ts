@@ -24,7 +24,7 @@ describe("renderer appSetup", () => {
       "./src/vue-app.ts",
     );
     expect(() => resolveFarmRenderer({ ...renderer, appSetup: " " })).toThrow(
-      "Farm renderer `appSetup` must be a non-empty module path.",
+      "Farm.js renderer `appSetup` must be a non-empty module path.",
     );
   });
 

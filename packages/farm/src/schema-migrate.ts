@@ -1032,7 +1032,7 @@ export function formatSchemaMigration(
     `-- Dialect: ${plan.dialect}`,
     options.addsColumns || (plan.upgrades?.length ?? 0) > 0
       ? "-- Review before applying. Existing tables only get what is added below; nothing is changed or dropped."
-      : "-- Review before applying. Farm never alters existing tables.",
+      : "-- Review before applying. Farm.js never alters existing tables.",
   ];
   const upgrades = plan.upgrades ?? [];
 

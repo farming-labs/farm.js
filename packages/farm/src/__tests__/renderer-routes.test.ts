@@ -654,7 +654,7 @@ describe("renderer descriptor checks", () => {
       }),
     ).toThrow(
       [
-        "Farm renderer `leaf` is invalid:",
+        "Farm.js renderer `leaf` is invalid:",
         "- `routes` must be a method that returns `{ dir?, resolve(file) }`.",
         "- `hydration.pages` must be true or false.",
         '- `hydration.strategy` must be "load", "idle", "visible", or "interaction"; got "soon".',

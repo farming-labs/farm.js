@@ -140,7 +140,7 @@ and never reach the browser.
 
 - **`name`** (required): the renderer's id in errors and generated manifests.
 - **`vite`**, **`server`**, **`client`** (required): the three module specifiers. Each must be a
-  non-empty string, or the config fails with ``Farm renderer `server` must be a non-empty string.``
+  non-empty string, or the config fails with ``Farm.js renderer `server` must be a non-empty string.``
 - **`jsxImportSource`**: the package your JSX imports its runtime from. In development Farm.js passes it
   to Vite's dependency scan. Without it, the scan compiles JSX as React unless the app's tsconfig
   names a source, and an app with no React installed fails the scan and reloads on its first visit.

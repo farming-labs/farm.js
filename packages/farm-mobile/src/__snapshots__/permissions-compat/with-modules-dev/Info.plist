@@ -38,7 +38,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Scans receipts.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connects to the Farm dev server on your network.</string>
+	<string>Connects to the Farm.js dev server on your network.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Talk.</string>
 	<key>UIApplicationSceneManifest</key>
