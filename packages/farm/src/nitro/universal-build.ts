@@ -177,7 +177,11 @@ import {
   mergeScheduledTasks,
   prepareFarmCronForNitro,
 } from "../cron";
-import { nitroRouteRulesBelowBasePath, routeRulesToNitroRouteRules } from "../route-rules";
+import {
+  nitroRouteRulesBelowBasePath,
+  routeRulesToNitroRouteRules,
+  setVercelSwrLifetimes,
+} from "../route-rules";
 import { findFarmConfigFile, getFarmAppDirectories } from "../layers";
 import { HOISTED_HEAD_ELEMENT } from "../server/full-document";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
@@ -17348,8 +17352,9 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     ssrEntryFile,
     [directRuntimePath],
   );
+  const nitroRouteRules = routeRulesToNitroRouteRules(config.routeRules);
   const configuredNitroRouteRules = nitroRouteRulesBelowBasePath(
-    varyFarmNitroCacheRules(routeRulesToNitroRouteRules(config.routeRules), [
+    varyFarmNitroCacheRules(isVercel ? setVercelSwrLifetimes(nitroRouteRules) : nitroRouteRules, [
       ...(config.md.enabled ? ["accept"] : []),
       ...(shouldBuildFarmMobileClient(config) ? ["x-farm-shell"] : []),
       ...(resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands"
