@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/autumn",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "description": "Autumn billing integration for Farm.js",
   "license": "MIT",
   "repository": {

@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/clerk",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "description": "Clerk integration for Farm.js",
   "license": "MIT",
   "repository": {

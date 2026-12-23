@@ -1,6 +1,6 @@
 {
   "name": "@farm.js/contentful",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "description": "Contentful content source for Farm.js",
   "license": "MIT",
   "repository": {
