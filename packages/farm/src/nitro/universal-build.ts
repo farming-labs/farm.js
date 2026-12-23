@@ -17020,9 +17020,6 @@ async function buildNitroUniversal(
   const nodeAdapterModule =
     preset === "node-server" ? resolveNitroRuntimeDependency(root, "srvx/node") : null;
   const hasNitroCacheRouteRules = hasFarmNitroCacheRouteRule(config.routeRules);
-  // Vercel's CDN stores a swr rule's pages itself and answers before the server runs, so
-  // skipping Nitro's cache there would not make a guarded page any less shared.
-  const guardsNitroCacheRouteRules = hasNitroCacheRouteRules && !isVercel;
   const hasPrerenderedPages = prerenderRoutes.length > 0;
   const usesNitroResponseHook = hasNitroCacheRouteRules || hasPrerenderedPages;
 
@@ -17032,7 +17029,7 @@ async function buildNitroUniversal(
 // Keeps SSR adapter helpers decoupled from Nitro's H3 runtime so direct Node requests
 // do not load Nitro's router or hooks on cold start.
 
-import handler, { farmPrepareNativeRoutes, farmProductionLifecycle, createFarmNodeRequestAbortSignal${guardsNitroCacheRouteRules ? ", farmPathNeedsVisitor" : ""}${imageRuntime === "node" && !needsSharpRuntime ? ", disableFarmImageHandler" : ""}${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
+import handler, { farmPrepareNativeRoutes, farmProductionLifecycle, createFarmNodeRequestAbortSignal${hasNitroCacheRouteRules ? ", farmPathNeedsVisitor" : ""}${imageRuntime === "node" && !needsSharpRuntime ? ", disableFarmImageHandler" : ""}${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
     imageRuntime === "node" && !needsSharpRuntime ? "\ndisableFarmImageHandler()" : ""
   }${
     nodeAdapterModule
@@ -17046,7 +17043,7 @@ useFarmNodePageResponse(FastResponse)`
 export {
   createFarmNodeRequestAbortSignal,
   farmPrepareNativeRoutes,
-  farmProductionLifecycle,${guardsNitroCacheRouteRules ? "\n  farmPathNeedsVisitor," : ""}
+  farmProductionLifecycle,${hasNitroCacheRouteRules ? "\n  farmPathNeedsVisitor," : ""}
   handler,
 }
 
@@ -17188,7 +17185,7 @@ import {
   createFarmNodeRequestAbortSignal,
   createResponseFinishedHook,
   ${nodeAdapterModule ? "farmDirectFetch,\n  " : ""}farmPrepareNativeRoutes,
-  farmProductionLifecycle,${guardsNitroCacheRouteRules ? "\n  farmPathNeedsVisitor," : ""}
+  farmProductionLifecycle,${hasNitroCacheRouteRules ? "\n  farmPathNeedsVisitor," : ""}
   handler,
   resolveTrustedLocalOriginFromSocket,
   ${nodeAdapterModule ? "toFarmNodeResponse," : ""}
@@ -17317,7 +17314,7 @@ function resolveTrustedLocalOrigin(event, request) {
 }
 
 ${
-  guardsNitroCacheRouteRules
+  hasNitroCacheRouteRules
     ? `
 // A swr or cache route rule renders without the request's cookies and headers, and gives
 // visitors who arrive together one answer. A guard has to see each visitor's own request, and
@@ -17366,28 +17363,24 @@ export default async function farmNitroEventHandler(event) {
   const request = !srvxRequest && !webRequest?.runtime?.node?.res && node?.req && node?.res
     ? new Request(webRequest, { signal: createFarmNodeRequestAbortSignal(node.req, node.res) })
     : webRequest
-${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}${guardsNitroCacheRouteRules ? "  let farmGuardMet = false\n" : ""}  const response = await handler.fetch(request, {
+${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardMet = false\n" : ""}  const response = await handler.fetch(request, {
     waitUntil: (promise) => event.waitUntil(promise),
     onResponseFinished: createResponseFinishedHook(event),
     trustedLocalOrigin: ${imageRuntime === "none" ? "undefined" : "resolveTrustedLocalOrigin(event, request)"},
     clientAddress: resolveFarmClientAddress(event),${
       hasNitroCacheRouteRules
         ? `
-    routeRuleCache: Boolean(event.context?.routeRules?.cache)${guardsNitroCacheRouteRules ? " && event.context[farmRuleCacheKey] !== false" : ""},
+    routeRuleCache: Boolean(event.context?.routeRules?.cache) && event.context[farmRuleCacheKey] !== false,
     onGuardedResponse: () => {
       farmGuardedResponse = true
-    },`
-        : ""
-    }${
-      guardsNitroCacheRouteRules
-        ? `
+    },
     onGuardMet: () => {
       farmGuardMet = true
     },`
         : ""
     }
   })${
-    guardsNitroCacheRouteRules
+    hasNitroCacheRouteRules
       ? `
   if (farmGuardMet && event.context?.[farmRuleCacheKey]) {
     response.body?.cancel().catch(() => {})
@@ -17430,7 +17423,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}${guardsN
 
   await fs.writeFile(directRuntimePath, directRuntimeCode);
   await fs.writeFile(nitroEntryPath, nitroEntryCode);
-  const farmCacheRulePath = guardsNitroCacheRouteRules
+  const farmCacheRulePath = hasNitroCacheRouteRules
     ? path.join(ssrOutputDir, "farm-cache-rule.mjs")
     : null;
   if (farmCacheRulePath) {

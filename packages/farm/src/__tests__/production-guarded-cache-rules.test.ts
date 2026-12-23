@@ -115,10 +115,23 @@ export default defineConfig({
 };
 
 const roots: string[] = [];
-let app: ProductionServer;
-let integrationApp: ProductionServer;
 
-async function start(files: Record<string, string>): Promise<ProductionServer> {
+// Serves the function Vercel runs for every request, one at a time or together.
+const VERCEL_SERVER = `
+import http from "node:http";
+import server from "../output/functions/__nitro.func/index.mjs";
+const { PORT } = process.env;
+http.createServer(async (req, res) => {
+  const request = new Request("http://" + req.headers.host + req.url, { headers: req.headers });
+  const response = await (server.fetch ?? server)(request, { waitUntil() {} });
+  res.writeHead(response.status, Object.fromEntries(response.headers));
+  res.end(Buffer.from(await response.arrayBuffer()));
+}).listen(PORT, "127.0.0.1", () => console.log("Listening on http://127.0.0.1:" + PORT));
+`;
+
+type Preset = "node-server" | "vercel";
+
+async function start(files: Record<string, string>, preset: Preset): Promise<ProductionServer> {
   const root = await fs.mkdtemp(path.join(packageRoot, ".tmp-guarded-cache-rules-"));
   roots.push(root);
   await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
@@ -131,11 +144,17 @@ async function start(files: Record<string, string>): Promise<ProductionServer> {
     { ...(await loadConfig(root, undefined, "production")), root },
     "production",
   );
-  await build(config, { root, preset: "node-server" });
-  return startProductionServer(path.join(root, ".farm", ".output", "server"));
+  await build(config, { root, preset });
+  if (preset === "node-server") {
+    return startProductionServer(path.join(root, ".farm", ".output", "server"));
+  }
+  const served = path.join(root, ".vercel", "served");
+  await fs.mkdir(served);
+  await fs.writeFile(path.join(served, "index.mjs"), VERCEL_SERVER);
+  return startProductionServer(served);
 }
 
-async function get(pathname: string, headers: Record<string, string> = {}, server = app) {
+async function request(server: ProductionServer, pathname: string, headers = {}) {
   const response = await fetch(`${server.origin}${pathname}`, {
     headers: { accept: "text/html", ...headers },
     redirect: "manual",
@@ -151,66 +170,73 @@ async function get(pathname: string, headers: Record<string, string> = {}, serve
 
 const ANN = { cookie: "session=ann" };
 
-beforeAll(async () => {
-  app = await start(FILES);
-  integrationApp = await start(INTEGRATION_FILES);
-}, 240_000);
+describe.each<Preset>(["node-server", "vercel"])("built for %s", (preset) => {
+  let app: ProductionServer;
+  let integrationApp: ProductionServer;
+  const get = (pathname: string, headers: Record<string, string> = {}, server = app) =>
+    request(server, pathname, headers);
 
-afterAll(async () => {
-  // Windows refuses to remove an output while its server still holds it as its cwd.
-  await Promise.all([app?.stop(), integrationApp?.stop()]);
-  for (const root of roots) {
-    await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  }
-});
+  beforeAll(async () => {
+    app = await start(FILES, preset);
+    integrationApp = await start(INTEGRATION_FILES, preset);
+  }, 240_000);
 
-describe("a guarded path under a swr route rule", () => {
-  it.each([
-    ["config middleware", "/account", "PAGE-account"],
-    ["config middleware on an API route", "/api/account", "ACCOUNT-DATA"],
-    ["a middleware file", "/files", "PAGE-files"],
-    ["a middleware file above the page", "/files/deep", "PAGE-files/deep"],
-    ["an integration", "/team", "PAGE-team"],
-    ["the target of a ctx.rewrite()", "/shortcut", "PAGE-inner"],
-  ])("lets a signed-in visitor through: %s", async (guard, pathname, marker) => {
-    const server = guard === "an integration" ? integrationApp : app;
-    // Whoever comes first, each visitor gets the guard's answer to their own request.
-    for (const headers of [{}, ANN, {}, ANN]) {
-      const response = await get(pathname, headers, server);
-      if (headers === ANN) {
-        expect(response, server.output()).toMatchObject({
-          status: 200,
-          cache: "private, no-store",
-        });
-        expect(response.body).toContain(marker);
-      } else {
-        expect([307, 308, 403]).toContain(response.status);
-        expect(response.body).not.toContain(marker);
-      }
-      expect(response.stored).not.toBe("HIT");
+  afterAll(async () => {
+    // Windows refuses to remove an output while its server still holds it as its cwd.
+    await Promise.all([app?.stop(), integrationApp?.stop()]);
+    for (const root of roots) {
+      await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
-  it("answers visitors who arrive together one by one", async () => {
-    const first = get("/first-only");
-    while (!JSON.parse((await get("/api/release")).body).waiting) await delay(20);
-    const second = get("/first-only");
-    // A second visitor sharing the first one's answer waits for it.
-    await Promise.race([second, delay(1_000)]);
-    await get("/api/release?now");
+  describe("a guarded path under a swr route rule", () => {
+    it.each([
+      ["config middleware", "/account", "PAGE-account"],
+      ["config middleware on an API route", "/api/account", "ACCOUNT-DATA"],
+      ["a middleware file", "/files", "PAGE-files"],
+      ["a middleware file above the page", "/files/deep", "PAGE-files/deep"],
+      ["an integration", "/team", "PAGE-team"],
+      ["the target of a ctx.rewrite()", "/shortcut", "PAGE-inner"],
+    ])("lets a signed-in visitor through: %s", async (guard, pathname, marker) => {
+      const server = guard === "an integration" ? integrationApp : app;
+      // Whoever comes first, each visitor gets the guard's answer to their own request.
+      for (const headers of [{}, ANN, {}, ANN]) {
+        const response = await get(pathname, headers, server);
+        if (headers === ANN) {
+          expect(response, server.output()).toMatchObject({
+            status: 200,
+            cache: "private, no-store",
+          });
+          expect(response.body).toContain(marker);
+        } else {
+          expect([307, 308, 403]).toContain(response.status);
+          expect(response.body).not.toContain(marker);
+        }
+        expect(response.stored).not.toBe("HIT");
+      }
+    });
 
-    expect((await first).body).toContain("FIRST-VISITOR");
-    expect(await second).toMatchObject({ status: 403, body: "REFUSED" });
+    it("answers visitors who arrive together one by one", async () => {
+      const first = get("/first-only");
+      while (!JSON.parse((await get("/api/release")).body).waiting) await delay(20);
+      const second = get("/first-only");
+      // A second visitor sharing the first one's answer waits for it.
+      await Promise.race([second, delay(1_000)]);
+      await get("/api/release?now");
+
+      expect((await first).body).toContain("FIRST-VISITOR");
+      expect(await second).toMatchObject({ status: 403, body: "REFUSED" });
+    });
   });
-});
 
-describe("a path no guard matches under a swr route rule", () => {
-  it.each(["/open", "/logged"])("keeps its stored copy: %s", async (pathname) => {
-    const first = await get(pathname, ANN);
-    const second = await get(pathname);
-    expect(first.status, app.output()).toBe(200);
-    expect(second.stored).toBe("HIT");
-    expect(second.body).toBe(first.body);
-    expect(second.cache).toBe("public, max-age=60, s-maxage=60");
+  describe("a path no guard matches under a swr route rule", () => {
+    it.each(["/open", "/logged"])("keeps its stored copy: %s", async (pathname) => {
+      const first = await get(pathname, ANN);
+      const second = await get(pathname);
+      expect(first.status, app.output()).toBe(200);
+      expect(second.stored).toBe("HIT");
+      expect(second.body).toBe(first.body);
+      expect(second.cache).toBe("public, max-age=60, s-maxage=60");
+    });
   });
 });
