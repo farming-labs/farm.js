@@ -76,16 +76,18 @@ export function resolveIntegrationMiddlewareParams(
  * @internal Whether an integration's middleware matcher (a `protectedRoutes` guard, say)
  * covers `pathname`, a route path without the base path. With `catchAllProbe`, a path no
  * route uses, only matchers naming particular paths count: middleware without a matcher,
- * or one that also meets the probe, covers every path and is left out.
+ * or one that also meets the probe, covers every path and is left out. With `config`,
+ * `pathname` is the request's own path, as integration dispatch matches it.
  */
 export function integrationMiddlewareMayHandlePath(
   integrations: FarmIntegrationsUserConfig | undefined,
   pathname: string,
   catchAllProbe?: string,
+  config?: FarmPluginContext["config"],
 ): boolean {
   if (!integrations) return false;
   const covers = (entry: { matcher?: string | readonly string[] }) =>
-    resolveIntegrationMiddlewareParams(entry, pathname, undefined) !== null;
+    resolveIntegrationMiddlewareParams(entry, pathname, config) !== null;
   return Object.values(integrations).some(
     (integration) =>
       isFarmIntegration(integration) &&

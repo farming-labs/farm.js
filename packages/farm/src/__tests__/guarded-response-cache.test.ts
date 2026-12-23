@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { build } from "../build";
 import { loadConfig, resolveConfig } from "../config";
+import { resolveFarmI18nConfig } from "../i18n/config";
 import {
   _withFarmGuardedResponseCache,
   createProductionMiddlewareRunner,
@@ -293,13 +294,68 @@ export default defineConfig({
         },
       ],
     });
-    const run = async (pathname: string) =>
-      (await runner(new Request(`https://farm.test${pathname}`))).guarded;
+    const run = async (pathname: string) => {
+      const request = new Request(`https://farm.test${pathname}`);
+      const { guarded } = await runner(request);
+      // What the runner would report, known before it runs anything.
+      expect(
+        runner.meetsGuard(pathname, () => ({ request })),
+        pathname,
+      ).toBe(guarded);
+      return guarded;
+    };
 
     expect(await run("/guarded/a")).toBe(true);
     expect(await run("/logged/a")).toBe(false);
     expect(await run("/files/a")).toBe(false);
     expect(await run("/elsewhere")).toBe(false);
+  });
+
+  it("are known before a guard runs, whatever way its path is written", () => {
+    let calls = 0;
+    const handler = () => void calls++;
+    const runner = createProductionMiddlewareRunner({
+      config: [
+        { matcher: "/account", handler },
+        { matcher: "/api/account", handler },
+        { matcher: (ctx) => ctx.routePathname === "/by-function", handler },
+      ],
+      modules: [{ path: "/files", module: { middleware: handler } }],
+      apiBasePath: "/backend",
+      i18n: resolveFarmI18nConfig(
+        { locales: ["en", "fr"], defaultLocale: "en", routing: "prefix-except-default" },
+        { basePath: "/console" },
+      ),
+    });
+    const meets = (pathname: string) =>
+      runner.meetsGuard(pathname, () => ({ request: new Request(`https://farm.test${pathname}`) }));
+
+    for (const pathname of [
+      "/console/account",
+      "/console/account/",
+      "/console/%61ccount",
+      "/console/fr/account",
+      "/console/files/a/b",
+      "/console/by-function",
+      "/console/backend/account",
+    ]) {
+      expect({ pathname, meets: meets(pathname) }).toEqual({ pathname, meets: true });
+    }
+    expect(meets("/console/accounts")).toBe(false);
+    expect(meets("/console/fr")).toBe(false);
+    expect(calls).toBe(0);
+  });
+
+  it("are not reported outside a matcher-only gate", () => {
+    const runner = createProductionMiddlewareRunner({
+      config: { matcher: "/dashboard/:path*" },
+      modules: [{ path: "/", module: { middleware: () => {} } }],
+    });
+    const unread = () => {
+      throw new Error("Only a function matcher needs the request.");
+    };
+    expect(runner.meetsGuard("/dashboard/a", unread)).toBe(true);
+    expect(runner.meetsGuard("/marketing", unread)).toBe(false);
   });
 
   it("drop a shared policy and keep a private one", () => {

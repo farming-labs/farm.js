@@ -303,6 +303,7 @@ import {
   createFarmAzureEntry,
   resolveNitroAzureUtils,
 } from "./azure-entry";
+import { createFarmCacheRule, NITRO_CACHE_RULE_ID, resolveNitroCacheRule } from "./cache-rule";
 import { createFarmNetlifyEntry, resolveNitroNetlifyEntry } from "./netlify-entry";
 import { farmStripPlatformConfigPlugin } from "../build/strip-platform-config";
 import {
@@ -9591,7 +9592,11 @@ import { fileURLToPath as farmDocsFileURLToPath } from "node:url";`
   const integrationRuntimeExports = Array.from(
     new Set([
       ...(hasServerRuntimeIntegrations
-        ? ["dispatchIntegrationRequests", "matchIntegrationRoute"]
+        ? [
+            "dispatchIntegrationRequests",
+            "integrationMiddlewareMayHandlePath",
+            "matchIntegrationRoute",
+          ]
         : []),
       ...(hasRuntimeIntegrationConfig
         ? ["getRegisteredIntegrationAPIManifest", "resolveIntegrationPlugins"]
@@ -13162,6 +13167,7 @@ async function handleFarmRequestInContext(
   adapterContext,
   requestUrl = new URL(request.url),
 ) {
+  // met: a guard ran, whether it answered or let the request through.
   // deploymentPage: a page route answered, so the response names this deployment.
   const farmCacheGuard = { guarded: farmPluginRuntimeKeepsResponsesPrivate, deploymentPage: false };
   let response = await resolveFarmRequestInContext(
@@ -13178,6 +13184,7 @@ async function handleFarmRequestInContext(
       headers.set(FARM_DEPLOYMENT_ID_HEADER, farmDeploymentId)
     );
   }
+  if (farmCacheGuard.met) adapterContext?.onGuardMet?.();
   if (!farmCacheGuard.guarded) return response;
   // Tells the Nitro entry, which keeps this policy over a swr rule's public one.
   adapterContext?.onGuardedResponse?.();
@@ -13288,6 +13295,7 @@ async function resolveFarmRequestInContext(
     adapterContext?.clientAddress,
     adapterContext?.[farmRuntimeErrorSlot],
   );
+  if (farmIntegrationRanMiddleware.size > 0) farmCacheGuard.met = true;
   if (integrationDispatch.response) {
     return integrationDispatch.response;
   }
@@ -13325,6 +13333,7 @@ async function resolveFarmRequestInContext(
       error,
     };
   }
+  if (middlewareResult.guarded) farmCacheGuard.met = true;
   if (middlewareResult.response) {
     return middlewareResult.response;
   }
@@ -13343,6 +13352,7 @@ async function resolveFarmRequestInContext(
       adapterContext?.[farmRuntimeErrorSlot],
     );
     farmIntegrationSetCookies = [...farmIntegrationSetCookies, ...rewrittenDispatch.setCookies];
+    if (farmIntegrationRanMiddleware.size > 0) farmCacheGuard.met = true;
     if (rewrittenDispatch.response) {
       return applyProductionMiddlewareHeaders(
         rewrittenDispatch.response,
@@ -15698,7 +15708,40 @@ function createFarmRuntimeHookErrorResponse(request, error) {
 `
     : ""
 }
-// Export as Web Standard fetch API
+${
+  hasFarmNitroCacheRouteRule(config.routeRules)
+    ? `
+// Whether something that may be a guard runs for this path. The Nitro entry asks before a swr or
+// cache route rule answers, which must not share a guarded response. getRequest returns the
+// request and its client address, for the function matchers that read them.
+export function farmPathMeetsGuard(pathname, getRequest) {
+  return farmPluginRuntimeKeepsResponsesPrivate${
+    hasMiddlewareRuntime
+      ? `
+    || farmMiddlewareRunner.meetsGuard(pathname, ${
+      config.server.trustProxy
+        ? `() => {
+      const { request, clientAddress } = getRequest();
+      return { request: _withFarmTrustedProxyOrigin(request), clientAddress };
+    }`
+        : "getRequest"
+    })`
+      : ""
+  }${
+    hasServerRuntimeIntegrations
+      ? `
+    || integrationMiddlewareMayHandlePath(
+      serverRuntimeIntegrations,
+      pathname,
+      undefined,
+      integrationRuntimeConfig,
+    )`
+      : ""
+  };
+}
+`
+    : ""
+}// Export as Web Standard fetch API
 export async function fetch(request, context) {${
     imageRuntime === "none"
       ? ""
@@ -16959,6 +17002,9 @@ async function buildNitroUniversal(
   const nodeAdapterModule =
     preset === "node-server" ? resolveNitroRuntimeDependency(root, "srvx/node") : null;
   const hasNitroCacheRouteRules = hasFarmNitroCacheRouteRule(config.routeRules);
+  // Vercel's CDN stores a swr rule's pages itself and answers before the server runs, so
+  // skipping Nitro's cache there would not make a guarded page any less shared.
+  const guardsNitroCacheRouteRules = hasNitroCacheRouteRules && !isVercel;
   const hasPrerenderedPages = prerenderRoutes.length > 0;
   const usesNitroResponseHook = hasNitroCacheRouteRules || hasPrerenderedPages;
 
@@ -16968,7 +17014,7 @@ async function buildNitroUniversal(
 // Keeps SSR adapter helpers decoupled from Nitro's H3 runtime so direct Node requests
 // do not load Nitro's router or hooks on cold start.
 
-import handler, { farmPrepareNativeRoutes, farmProductionLifecycle, createFarmNodeRequestAbortSignal${imageRuntime === "node" && !needsSharpRuntime ? ", disableFarmImageHandler" : ""}${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
+import handler, { farmPrepareNativeRoutes, farmProductionLifecycle, createFarmNodeRequestAbortSignal${guardsNitroCacheRouteRules ? ", farmPathMeetsGuard" : ""}${imageRuntime === "node" && !needsSharpRuntime ? ", disableFarmImageHandler" : ""}${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
     imageRuntime === "node" && !needsSharpRuntime ? "\ndisableFarmImageHandler()" : ""
   }${
     nodeAdapterModule
@@ -16982,7 +17028,7 @@ useFarmNodePageResponse(FastResponse)`
 export {
   createFarmNodeRequestAbortSignal,
   farmPrepareNativeRoutes,
-  farmProductionLifecycle,
+  farmProductionLifecycle,${guardsNitroCacheRouteRules ? "\n  farmPathMeetsGuard," : ""}
   handler,
 }
 
@@ -17124,7 +17170,7 @@ import {
   createFarmNodeRequestAbortSignal,
   createResponseFinishedHook,
   ${nodeAdapterModule ? "farmDirectFetch,\n  " : ""}farmPrepareNativeRoutes,
-  farmProductionLifecycle,
+  farmProductionLifecycle,${guardsNitroCacheRouteRules ? "\n  farmPathMeetsGuard," : ""}
   handler,
   resolveTrustedLocalOriginFromSocket,
   ${nodeAdapterModule ? "toFarmNodeResponse," : ""}
@@ -17252,6 +17298,42 @@ function resolveTrustedLocalOrigin(event, request) {
   return resolveTrustedLocalOriginFromSocket(event.node?.req?.socket, event.node?.req, request)
 }
 
+${
+  guardsNitroCacheRouteRules
+    ? `
+// A swr or cache route rule renders without the request's cookies and headers, and gives
+// visitors who arrive together one answer. A guard has to see each visitor's own request, so
+// a request that meets one skips the rule's cache and is answered as if it had no such rule.
+const farmRuleCacheKey = Symbol.for('farm.routeRuleCache')
+const farmGuardMetInRuleCache = new Error('[Farm.js] Middleware guards this path, so its route rule cannot cache it.')
+export function guardFarmCacheRule(cached) {
+  return async function farmCacheRouteRule(event, next) {
+    const { req, url } = event
+    // Nitro caches no other method and no range request, and leaves them as they came.
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || req.headers.has('range')) {
+      return cached(event, next)
+    }
+    if (!farmPathMeetsGuard(new URL(req.url).pathname, () => ({
+      request: req._request || req,
+      clientAddress: resolveFarmClientAddress(event),
+    }))) {
+      event.context[farmRuleCacheKey] = true
+      try {
+        return await cached(event, next)
+      } catch (error) {
+        // A rewrite led to a guard. Each waiting visitor starts over with their own request.
+        if (error !== farmGuardMetInRuleCache) throw error
+        event.req = req
+        event.url = url
+      }
+    }
+    event.context[farmRuleCacheKey] = false
+    return next()
+  }
+}
+`
+    : ""
+}
 // Export the event handler for Nitro
 export default async function farmNitroEventHandler(event) {
   registerFarmCloseHook()
@@ -17265,20 +17347,35 @@ export default async function farmNitroEventHandler(event) {
   const request = !srvxRequest && !webRequest?.runtime?.node?.res && node?.req && node?.res
     ? new Request(webRequest, { signal: createFarmNodeRequestAbortSignal(node.req, node.res) })
     : webRequest
-${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const response = await handler.fetch(request, {
+${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}${guardsNitroCacheRouteRules ? "  let farmGuardMet = false\n" : ""}  const response = await handler.fetch(request, {
     waitUntil: (promise) => event.waitUntil(promise),
     onResponseFinished: createResponseFinishedHook(event),
     trustedLocalOrigin: ${imageRuntime === "none" ? "undefined" : "resolveTrustedLocalOrigin(event, request)"},
     clientAddress: resolveFarmClientAddress(event),${
       hasNitroCacheRouteRules
         ? `
-    routeRuleCache: Boolean(event.context?.routeRules?.cache),
+    routeRuleCache: Boolean(event.context?.routeRules?.cache)${guardsNitroCacheRouteRules ? " && event.context[farmRuleCacheKey] !== false" : ""},
     onGuardedResponse: () => {
       farmGuardedResponse = true
     },`
         : ""
+    }${
+      guardsNitroCacheRouteRules
+        ? `
+    onGuardMet: () => {
+      farmGuardMet = true
+    },`
+        : ""
     }
-  })
+  })${
+    guardsNitroCacheRouteRules
+      ? `
+  if (farmGuardMet && event.context?.[farmRuleCacheKey]) {
+    response.body?.cancel().catch(() => {})
+    throw farmGuardMetInRuleCache
+  }`
+      : ""
+  }
 
   // Nitro records asset compression negotiation on the event response. Merge
   // Farm's cache signals there so H3 preserves both sets of Vary values. Only
@@ -17314,6 +17411,18 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
 
   await fs.writeFile(directRuntimePath, directRuntimeCode);
   await fs.writeFile(nitroEntryPath, nitroEntryCode);
+  const farmCacheRulePath = guardsNitroCacheRouteRules
+    ? path.join(ssrOutputDir, "farm-cache-rule.mjs")
+    : null;
+  if (farmCacheRulePath) {
+    await fs.writeFile(
+      farmCacheRulePath,
+      createFarmCacheRule({
+        nitroCacheRule: resolveNitroCacheRule(resolveNitroPackageEntry(root)),
+        nitroEntryFile: path.basename(nitroEntryPath),
+      }),
+    );
+  }
   // `farm build --desktop`: the entry exports start() for the shell and guards every request.
   const desktopServerEntry = config.desktop
     ? {
@@ -17528,7 +17637,10 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     serverDir: false,
     serverEntry: false,
     buildDir: path.join(root, distDir, ".nitro"),
-    alias: resolveNitroInternalRuntimeAliases(root),
+    alias: {
+      ...resolveNitroInternalRuntimeAliases(root),
+      ...(farmCacheRulePath ? { [NITRO_CACHE_RULE_ID]: toPosixPath(farmCacheRulePath) } : {}),
+    },
     compatibilityDate: "2024-12-01",
     output: resolveFarmNitroOutputConfig(preset, outputDir),
     // Nitro gives the root directory no Cache-Control on any preset (it falls through to the
