@@ -82,7 +82,11 @@ export {
 // Server-only, unlike `@farm.js/core/i18n`: `../i18n/config` imports `node:path`
 // and the generated client hydration entry imports that public entry.
 export { resolveFarmI18nConfig } from "../i18n/config";
-export { createFarmLocaleCookie, getFarmLocaleVaryHeaders } from "../i18n/resolver";
+export {
+  _farmPathDetectsLocale,
+  createFarmLocaleCookie,
+  getFarmLocaleVaryHeaders,
+} from "../i18n/resolver";
 export {
   localizeFarmHref,
   localizeFarmPathname,
