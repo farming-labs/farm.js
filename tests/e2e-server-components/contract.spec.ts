@@ -720,9 +720,11 @@ test("a large value shared by two client components survives client navigation",
   if (mode === "islands") {
     const documents: string[] = [];
     for (const { url, headers } of await Promise.all(requests)) {
+      // Chrome accepts zstd, which Node can send from 22.15 on and Playwright cannot decode, so
+      // Playwright asks for the encodings it knows.
       const sent = Object.fromEntries(
         Object.entries(headers).filter(
-          ([name]) => !["host", "connection", "content-length"].includes(name),
+          ([name]) => !["host", "connection", "content-length", "accept-encoding"].includes(name),
         ),
       );
       documents.push(await (await page.request.get(url, { headers: sent })).text());
