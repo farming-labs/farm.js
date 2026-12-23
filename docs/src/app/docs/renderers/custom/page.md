@@ -272,9 +272,10 @@ If `hydrateRoot()` throws in development, Farm.js logs
 `[Farm.js] Hydration error; rendering the page on the client instead:` with the error and renders
 the route with `createRoot()`. A production build does the same only when the descriptor sets
 `capabilities.hydrationFallback: true`; otherwise the page keeps the server's markup without event
-listeners. With the fallback the page works, but the server's DOM, focus, and typed input are
-replaced. Set it once your `createRoot()` replaces what's in its container, as farm-leaf's does
-above.
+listeners.
+
+With the fallback the page works, but the server's DOM, focus, and typed input are replaced. Set it
+once your `createRoot()` replaces what's in its container, as farm-leaf's does above.
 
 Both functions return a root:
 
@@ -355,10 +356,15 @@ component into the instances your runtime has mounted. Vite's
 Islands are the exception, because Farm.js mounts their roots. On a renderer that declares
 `reconcilesRerenders`, when your plugin's output for an island's module has no `import.meta.hot`
 code, Farm.js renders each of that module's islands again with the new module. The rest of the page
-keeps its state, and the islands start with fresh state. The page reloads instead when other
-browser code imports the module too, or when one of its islands hasn't started yet, since the
-server rendered that island's HTML with the old code. Island hot updates ship in the release after
-0.1.86.
+keeps its state, and the islands start with fresh state.
+
+The page reloads instead when:
+
+- other browser code imports the module too, or
+- one of its islands hasn't started yet, since the server rendered that island's HTML with the old
+  code.
+
+Island hot updates ship in the release after 0.1.86.
 
 ## Streaming
 
@@ -880,12 +886,15 @@ slot and params through signals. See [Re-render behavior](/docs/renderers#re-ren
 
 ## Islands
 
-With `serverComponents: { mode: "islands" }`, pages render on the server only, and a
-client component rendered from one hydrates on its own, as an island, instead of hydrating the
-whole route. A renderer opts in with `capabilities.islands: true` and one server export,
-`withIsland()`. On a renderer that doesn't, that config fails `farm dev` and `farm build`. It writes no browser code:
-Farm.js's island runtime hydrates each island with the client module's `createElement()` and
-`hydrateRoot()`, and calls `unmount()` on its root when a navigation removes it.
+With `serverComponents: { mode: "islands" }`, pages render on the server only. A client component
+rendered from one hydrates on its own, as an island, instead of hydrating the whole route.
+
+A renderer opts in with `capabilities.islands: true` and one server export, `withIsland()`. On a
+renderer that doesn't, that config fails `farm dev` and `farm build`.
+
+The renderer writes no browser code for islands. Farm.js's island runtime hydrates each island with
+the client module's `createElement()` and `hydrateRoot()`, and calls `unmount()` on its root when a
+navigation removes it.
 
 ```js
 // src/server.js
@@ -927,9 +936,10 @@ export function withIsland(component, reference) {
 - **`resolveFarmIsland(props, reference)`**: the parts to write, for the props the component got
   where it's used. Write `values` first, then `element` with the component inside, rendered with
   `island.props`, then `script`. Attributes are unescaped; escape them as you write any attribute.
-  It returns `undefined` when a prop can't reach the browser, such as a function that isn't a
-  server action. Farm.js logs which prop, once; render the component without an island, and its server
-  HTML stays without client code.
+
+`resolveFarmIsland()` returns `undefined` when a prop can't reach the browser, such as a function
+that isn't a server action. Farm.js logs which prop, once. Render the component without an island,
+as the example does, and its server HTML stays without client code.
 
 An island starts when its strategy says: `load`, `idle`, `visible`, or `interaction`. A module's
 `export const island = "idle"` sets the default for its components, and a `client:*` attribute
