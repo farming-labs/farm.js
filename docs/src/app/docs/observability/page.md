@@ -113,16 +113,36 @@ Use `getFarmTraceContext()` when a log or provider call needs the current trace 
 | `farm.render.stream.shell.duration` | Histogram, `ms` | none, this is shell TTFB                                                                            |
 | `farm.middleware.short_circuits`    | Counter         | `farm.route`, the configured matcher rather than the request path, and `farm.http.status_class`     |
 
-Metric attributes are deliberately bounded. A cache `key` embeds the serialized arguments of the cached call, a tag is authored at runtime, and the `route` on cache, PPR, and streaming events is the request pathname rather than a route pattern, so none of them becomes a metric attribute. That detail is recorded as an event on the active span instead, where per-request cardinality is free and a stale serve stays attributable to the request that caused it. When `observability.tracing` is enabled Farm.js already writes those span events itself, so `@farm.js/otel` does not add a second copy.
+### Metric attributes
 
-Metrics need a metric reader, and Farm.js registers one only when the app points metrics somewhere: an OTLP endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, an exporter named in `OTEL_METRICS_EXPORTER`, or `metricReaders` passed to `registerOTel`. `OTEL_METRICS_EXPORTER=none` turns metrics off even when an endpoint is set:
+Metric attributes are deliberately bounded. None of these becomes a metric attribute:
+
+- A cache `key`, which embeds the serialized arguments of the cached call.
+- A tag, which is authored at runtime.
+- The `route` on cache, PPR, and streaming events, which is the request pathname rather than a route pattern.
+
+That detail is recorded as an event on the active span instead, where per-request cardinality is free and a stale serve stays attributable to the request that caused it. When `observability.tracing` is enabled Farm.js already writes those span events itself, so `@farm.js/otel` does not add a second copy.
+
+### Enable metrics
+
+Metrics need a metric reader, and Farm.js registers one only when the app points metrics somewhere:
+
+- an OTLP endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`;
+- an exporter named in `OTEL_METRICS_EXPORTER`;
+- `metricReaders` passed to `registerOTel`.
+
+`OTEL_METRICS_EXPORTER=none` turns metrics off even when an endpoint is set:
 
 ```bash
 OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.example.com # traces and metrics
 OTEL_METRICS_EXPORTER=otlp # otlp, console, prometheus, or none
 ```
 
-Without any of these there is no meter provider, the instruments are no-ops, and the span events still work. That opt-in is deliberate: left to its own defaults the Node SDK exports metrics to `localhost:4318` whether or not an app configured metrics, and with nothing listening there every recorded metric turns graceful shutdown into the exporter's retry window, around eight seconds. Traces are unaffected and keep using the OTLP trace endpoint.
+Without any of these settings there is no meter provider, the instruments are no-ops, and the span events still work. Traces are unaffected and keep using the OTLP trace endpoint.
+
+That opt-in is deliberate. Left to its own defaults, the Node SDK exports metrics to `localhost:4318` whether or not an app configured metrics. With nothing listening there, every recorded metric turns graceful shutdown into the exporter's retry window, around eight seconds.
+
+### Control the event mapping
 
 Pass `farmEvents` to narrow or disable the mapping:
 
