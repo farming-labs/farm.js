@@ -25,3 +25,4 @@ implementation changes default behavior.
 | [0018: One Web Request for `middleware().use()`](./0018-middleware-web-request.md)                       | Implemented                                |                                                            |
 | [0019: Keep an open page on the release that rendered it](./0019-skew-protection.md)                     | Implemented in part                        |                                                            |
 | [0020: Merge islands' shared client code by the routes that load it](./0020-route-chunk-groups.md)       | Implemented (islands mode)                 |                                                            |
+| [0022: Keep the current page when a resource hint fails](./0022-preload-recovery.md)                     | Implemented                                |                                                            |
