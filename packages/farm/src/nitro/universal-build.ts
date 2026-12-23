@@ -227,6 +227,7 @@ import {
   readFarmClientModulePreloads,
 } from "./client-module-preloads";
 import { createFarmClientEntryStylesheetPlugin } from "./client-entry-stylesheet";
+import { skipImportAttributesParse } from "./import-attributes";
 import {
   createPrerenderGzipQueue,
   filterPrerenderServerRouteRules,
@@ -17888,6 +17889,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     prerenderer.options.entry = workerEntry;
     prerenderer.hooks.hook("rollup:before", (_prerenderNitro, rollupConfig) => {
       nameCodeSplittingGroups(rollupConfig);
+      skipImportAttributesParse(rollupConfig.plugins, ssrOutputDir);
       // Nitro's virtual modules (storage, tasks, ...) emit bare imports of
       // Nitro's own runtime dependencies (unstorage, h3, ...). Their virtual
       // importer is discarded during resolution, so under pnpm's strict
@@ -17967,6 +17969,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
   }
   nitroInstance.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
     nameCodeSplittingGroups(rollupConfig);
+    skipImportAttributesParse(rollupConfig.plugins, ssrOutputDir);
     if (runsOnDeno(preset)) prefixNodeBuiltinImports(rollupConfig);
   });
   // The whole-build cache stamps every module the server bundles read, the prerenderer's included.
