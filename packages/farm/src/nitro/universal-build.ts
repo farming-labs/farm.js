@@ -363,7 +363,11 @@ import {
   collectFarmPartialIslandRoutes,
 } from "./client-route-chunks";
 import { resolveFarmInstrumentationFile } from "../instrumentation";
-import { getFarmPresetRuntime, resolveCloudflareProcessEnvFlags } from "../deployment";
+import {
+  getFarmPresetRuntime,
+  resolveCloudflareNodeModuleFlags,
+  resolveCloudflareProcessEnvFlags,
+} from "../deployment";
 import { isFarmPreviewDeploymentEnvironment } from "../deployment-environment";
 import { resolveFarmInstrumentationRuntime } from "../instrumentation-runtime";
 import { _farmWebMCPReportsEnabled, FARM_PRERENDER_ENV } from "../plugins/infra-analytics";
@@ -18143,7 +18147,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     (await installFarmCompileCacheLauncher(compileCacheServerDir, fs));
 
   if (preset.startsWith("cloudflare")) {
-    await populateCloudflareProcessEnv(nitroInstance.options.output.serverDir, fs);
+    await addCloudflareCompatibilityFlags(nitroInstance.options.output.serverDir, fs);
   }
 
   if (pluginManager) {
@@ -18283,8 +18287,8 @@ export function resolveFarmNitroOutputConfig(
   };
 }
 
-/** Apply {@link resolveCloudflareProcessEnvFlags} to the Wrangler config Nitro wrote. */
-async function populateCloudflareProcessEnv(
+/** Add the compatibility flags the worker needs to the Wrangler config Nitro wrote. */
+async function addCloudflareCompatibilityFlags(
   serverDir: string,
   fs: typeof import("fs/promises"),
 ): Promise<void> {
@@ -18298,7 +18302,10 @@ async function populateCloudflareProcessEnv(
     throw error;
   }
   const wrangler = JSON.parse(source) as Record<string, unknown>;
-  const flags = resolveCloudflareProcessEnvFlags(wrangler);
+  let flags: string[] | undefined;
+  for (const resolve of [resolveCloudflareProcessEnvFlags, resolveCloudflareNodeModuleFlags]) {
+    flags = resolve({ ...wrangler, ...(flags ? { compatibility_flags: flags } : {}) }) ?? flags;
+  }
   if (!flags) return;
   await fs.writeFile(
     wranglerPath,

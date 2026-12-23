@@ -425,7 +425,12 @@ async function createCloudflareEnvFixture(
   );
   await fs.writeFile(
     path.join(root, "src", "lib", "module-env.ts"),
-    `export const moduleScopeSecret = process.env.FARM_RUNTIME_SECRET ?? null;\n`,
+    // Packages import these without using them in a worker (Better Auth's telemetry does), and a
+    // module the worker does not have stops it from starting.
+    `import fs from "node:fs";
+import os from "node:os";
+export const nodeModules = [typeof fs.existsSync, typeof os.platform];
+export const moduleScopeSecret = process.env.FARM_RUNTIME_SECRET ?? null;\n`,
   );
   await fs.writeFile(
     path.join(root, "src", "app", "api", "runtime-env", "route.ts"),
@@ -433,7 +438,7 @@ async function createCloudflareEnvFixture(
 import { authorizeCronRequest } from "@farm.js/core/cron";
 import { getEnv } from "@farm.js/core/env";
 import { getStorage } from "@farm.js/core/storage";
-import { moduleScopeSecret } from "../../../lib/module-env";
+import { moduleScopeSecret, nodeModules } from "../../../lib/module-env";
 
 export async function GET(request: Request) {
   let storage: unknown;
@@ -447,6 +452,7 @@ export async function GET(request: Request) {
     getEnv: getEnv("FARM_RUNTIME_SECRET") ?? null,
     processEnv: process.env.FARM_RUNTIME_SECRET ?? null,
     moduleScope: moduleScopeSecret,
+    nodeModules,
     cronAuthorized: await authorizeCronRequest(request),
     storage,
   });
@@ -1028,6 +1034,7 @@ describe("first-class provider runtime output", () => {
           getEnv: "runtime-value",
           processEnv: "runtime-value",
           moduleScope: "runtime-value",
+          nodeModules: ["function", "function"],
           cronAuthorized: true,
           storage: "stored",
         });

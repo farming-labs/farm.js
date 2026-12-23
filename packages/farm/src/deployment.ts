@@ -277,3 +277,32 @@ export function resolveCloudflareProcessEnvFlags(wrangler: {
   }
   return [...flags, CLOUDFLARE_POPULATE_PROCESS_ENV_FLAG];
 }
+
+/** Node.js modules Workers have only from this compatibility date, or with a flag of their own. */
+const CLOUDFLARE_DATED_NODE_MODULES = ["fs", "os"];
+const CLOUDFLARE_DATED_NODE_MODULES_DATE = "2025-09-15";
+
+/**
+ * The compatibility flags a generated Wrangler config needs so the worker starts when its code
+ * imports `node:fs` or `node:os`, or undefined when it needs no change.
+ *
+ * Farm builds Workers at a compatibility date before Workers had these modules, and a static
+ * import of a missing module stops the whole worker. Packages import them without needing them
+ * there, as Better Auth's telemetry does. A module the app turns off stays off, since workerd
+ * refuses to start with both flags.
+ */
+export function resolveCloudflareNodeModuleFlags(wrangler: {
+  compatibility_date?: unknown;
+  compatibility_flags?: unknown;
+}): string[] | undefined {
+  const date = wrangler.compatibility_date;
+  const flags = wrangler.compatibility_flags;
+  if (typeof date !== "string" || date >= CLOUDFLARE_DATED_NODE_MODULES_DATE) return undefined;
+  if (!Array.isArray(flags) || !flags.includes("nodejs_compat")) return undefined;
+  const added = CLOUDFLARE_DATED_NODE_MODULES.filter(
+    (name) =>
+      !flags.includes(`enable_nodejs_${name}_module`) &&
+      !flags.includes(`disable_nodejs_${name}_module`),
+  ).map((name) => `enable_nodejs_${name}_module`);
+  return added.length > 0 ? [...flags, ...added] : undefined;
+}

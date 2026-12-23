@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { loadOptions } from "nitro/builder";
 import path from "node:path";
-import { resolveCloudflareProcessEnvFlags } from "../deployment";
+import { resolveCloudflareNodeModuleFlags, resolveCloudflareProcessEnvFlags } from "../deployment";
 import { resolveFarmNitroOutputConfig } from "../nitro/universal-build";
 
 describe("Farm Nitro output layout", () => {
@@ -90,5 +90,38 @@ describe("Cloudflare process.env flag", () => {
     expect(
       resolveCloudflareProcessEnvFlags({ compatibility_date: date, compatibility_flags: flags }),
     ).toBeUndefined();
+  });
+});
+
+describe("Cloudflare node:fs and node:os flags", () => {
+  const resolve = (date: string, flags: string[]) =>
+    resolveCloudflareNodeModuleFlags({ compatibility_date: date, compatibility_flags: flags });
+
+  it("enables both modules for a compatibility date before Workers had them", () => {
+    expect(resolve("2024-12-01", ["nodejs_compat"])).toEqual([
+      "nodejs_compat",
+      "enable_nodejs_fs_module",
+      "enable_nodejs_os_module",
+    ]);
+  });
+
+  it("leaves a module the app already turned on or off", () => {
+    expect(resolve("2024-12-01", ["nodejs_compat", "disable_nodejs_fs_module"])).toEqual([
+      "nodejs_compat",
+      "disable_nodejs_fs_module",
+      "enable_nodejs_os_module",
+    ]);
+    expect(
+      resolve("2024-12-01", [
+        "nodejs_compat",
+        "enable_nodejs_fs_module",
+        "disable_nodejs_os_module",
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("changes nothing for a date that has them, or without Node.js compatibility", () => {
+    expect(resolve("2025-09-15", ["nodejs_compat"])).toBeUndefined();
+    expect(resolve("2024-12-01", [])).toBeUndefined();
   });
 });
