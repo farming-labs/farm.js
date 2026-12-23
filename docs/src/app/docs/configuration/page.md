@@ -2111,10 +2111,12 @@ instead.
 
 ### Cached responses
 
-On Vercel, `swr` and `isr` store responses in Vercel's CDN. Give them seconds: `true` keeps the first
-response until the next deployment.
+On Vercel, an `isr` rule lets the CDN keep a page as if the page exported that `revalidate`. `true`
+keeps it until the next deployment. The page's own `revalidate` or `dynamic` wins, and a page that
+reads the visitor's cookies or headers renders on each request. For an API route, use a `swr` rule
+or send `Cache-Control` from the route.
 
-On a production server, a `swr` or `cache` rule stores the pages it covers and serves later
+On a production server, and on Vercel, a `swr` or `cache` rule stores the pages it covers and serves later
 requests from that copy with `X-Cache: HIT`. This includes a page that renders on each request
 because it sets no `dynamic` or `revalidate`. Nitro renders such a page without the request's
 cookies, `Authorization`, query string, or any header the rule does not key on, so one render
