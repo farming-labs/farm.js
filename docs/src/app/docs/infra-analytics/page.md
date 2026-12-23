@@ -111,8 +111,9 @@ Farm.js applies two rules:
 
 - **Secret-looking keys are redacted.** Farm.js replaces the value of every key that looks secret
   with `[redacted]`, at any depth: any key containing `password`, `passwd`, `passphrase`,
-  `secret`, `token`, `api_key` or `apiKey`, `authorization`, `cookie`, `credential`,
-  `private_key` or `session`.
+  `secret`, `token`, `apikey`, `api_key` or `api-key`, `authorization` or `authorisation`,
+  `cookie`, `credential`, `privatekey`, `private_key` or `private-key`, or `session`. The match
+  ignores case, so `apiKey`, `API_KEY` and `Authorization` are redacted too.
 - **Large or deep payloads are left out.** An argument or result larger than 8 KB as JSON, or
   nested more than 32 levels deep, is left out, and the event says so.
 
@@ -342,8 +343,8 @@ view with protected servers' tools and endpoint routes. Apps now ignore that hea
 Analytics never delays or changes a response. Events are queued in memory and sent in the
 background through the runtime's `waitUntil`:
 
-- **Batches.** Events are sent in batches of up to 50, with a two-second timeout per request and
-  bounded retries.
+- **Batches.** Events are sent in batches of up to 50 events and 128 KiB, with a two-second
+  timeout per request and bounded retries. An event too large to send on its own is dropped.
 - **Queue limit.** At most 500 events are held.
 - **Dropped events.** An event is dropped after five minutes or five failed attempts.
 - **Shutdown.** When the server shuts down, Farm.js tries once more to send what's queued.
