@@ -136,7 +136,7 @@ export function routeRulesToNitroRouteRules(routeRules: FarmRouteRules): Record<
     }
 
     if (rule.cors) {
-      nitroRule.cors = true;
+      nitroRule.cors = resolveNitroCorsOptions(rule);
       nitroRule.headers = {
         ...normalizeCorsHeaders(rule.cors),
         ...rule.headers,
@@ -233,6 +233,29 @@ export function resolveRouteRuleCorsPreflightHeaders(
     headers = { ...headers, ...normalizeCorsHeaders(rule.cors), ...rule.headers };
   }
   return cors ? headers : undefined;
+}
+
+/**
+ * A `cors` rule as options for the rule Nitro answers preflights with (h3's `CorsOptions`), so a
+ * preflight allows what the response's headers allow. Nitro merges matching rules option by option:
+ * each one is set here, so a more specific rule replaces all of a broader one.
+ */
+function resolveNitroCorsOptions(rule: FarmRouteRule): Record<string, unknown> {
+  const headers = new Headers(normalizeCorsHeaders(rule.cors));
+  for (const [name, value] of Object.entries(rule.headers ?? {})) headers.set(name, value);
+  const list = (name: string) => {
+    const value = headers.get(name) ?? "*";
+    return value === "*" ? value : value.split(",").map((item) => item.trim());
+  };
+  const origin = headers.get("access-control-allow-origin") ?? "*";
+  return {
+    origin: origin === "*" ? origin : [origin],
+    methods: list("access-control-allow-methods"),
+    allowHeaders: list("access-control-allow-headers"),
+    // Browsers refuse credentials with a wildcard origin, and Nitro fails to start with both.
+    credentials: origin !== "*" && headers.get("access-control-allow-credentials") === "true",
+    maxAge: headers.get("access-control-max-age") ?? false,
+  };
 }
 
 function normalizeCorsHeaders(cors: FarmRouteRuleCors | undefined): Record<string, string> {

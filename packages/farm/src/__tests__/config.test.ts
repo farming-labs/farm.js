@@ -1068,7 +1068,13 @@ describe("resolveConfig", () => {
       "/reports/**": {},
       "/old": { redirect: { to: "/new", status: 308 } },
       "/api/**": {
-        cors: true,
+        cors: {
+          origin: ["https://app.example"],
+          methods: ["GET", "POST"],
+          allowHeaders: "*",
+          credentials: false,
+          maxAge: false,
+        },
         headers: {
           "Access-Control-Allow-Origin": "https://app.example",
           "Access-Control-Allow-Methods": "GET, POST",
