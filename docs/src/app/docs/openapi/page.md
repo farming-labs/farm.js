@@ -37,6 +37,7 @@ Farm.js generates an OpenAPI 3.0.3 spec from the API routes it mounts under `/ap
 `src/app/api/**/route.ts` files, root `routes.ts` endpoints, programmatic API routes, and routes
 that [plugins](/docs/plugins/create-plugin#typed-api-routes) register. Each operation carries the
 route params, query schemas, body schemas, and response metadata its endpoint declares.
+
 Programmatic routes outside `/api`, such as a sitemap, are not served beneath the API server and
 are left out. The development server and `farm build` read the same route table, so
 `/openapi.json` describes the same operations in both.

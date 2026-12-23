@@ -80,6 +80,7 @@ The same API works in layouts, request middleware, server functions, and form ac
 - Calling `after()` outside an active server request throws a clear runtime error.
 
 On serverless adapters, Farm.js registers the queue with the provider's `waitUntil` lifecycle. On a Node server, Farm.js uses the response `finish` and `close` events, and a client disconnect counts as `close`. This keeps supported invocations alive without making the browser wait for the callback.
+
 If the Node response has already ended or been destroyed when Farm.js's middleware starts, Farm.js
 still completes the queue and removes its response listeners without waiting for another event.
 

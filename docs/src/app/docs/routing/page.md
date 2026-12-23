@@ -346,6 +346,7 @@ import { Link } from "@farm.js/vue/bindings";
 
 All three render the same anchor as the React `Link`, and the router does the rest: a click
 navigates in place, and the anchor prefetches as `prefetch` says, in development and production.
+
 The Solid `Link` checks `params` against the route pattern, as the React one does. Vue and Svelte
 components are not generic over their props, so there `href` is typed and `params` is not checked
 against it. A `javascript:` href renders without an `href`, so a click on it does nothing.

@@ -80,10 +80,11 @@ from the app:
 ```
 
 The shell submits as a browser does: the fields, hidden inputs and the pressed button, as
-`application/x-www-form-urlencoded` or `multipart/form-data`, with your cookies. The server answers
-as it would a browser: a redirect back to the page reloads it, a redirect elsewhere navigates, and
-a page with validation errors is drawn in place. Text fields and `<textarea>` are supported;
-checkboxes, selects, and file inputs keep the page on the web for now.
+`application/x-www-form-urlencoded` or `multipart/form-data`, with your cookies.
+
+The server answers as it would a browser: a redirect back to the page reloads it, a redirect
+elsewhere navigates, and a page with validation errors is drawn in place. Text fields and
+`<textarea>` are supported; checkboxes, selects, and file inputs keep the page on the web for now.
 
 ### Server actions
 

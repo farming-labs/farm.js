@@ -40,10 +40,12 @@ export default function RootLayout({ children }) {
 Farm.js emits the font with a content hash, generates its `@font-face`, and adds a preload hint by default. `display` defaults to `"swap"`.
 
 Pages that render outside the layout's React tree, such as built-in Farm.js Docs, use the fonts the
-layout applies. Farm.js reads them from the layout when it compiles it for the server: `body` is the
-font whose `className` the layout applies, and `code` is the first other applied font whose
-fallback stack ends in `monospace`. A layout that applies only variables gets its first font that
-is not monospace as `body`.
+layout applies.
+
+Farm.js reads them from the layout when it compiles it for the server: `body` is the font whose
+`className` the layout applies, and `code` is the first other applied font whose fallback stack
+ends in `monospace`. A layout that applies only variables gets its first font that is not
+monospace as `body`.
 
 To choose the roles yourself, export `fonts` from the layout. It replaces what Farm.js reads:
 
