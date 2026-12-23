@@ -137,10 +137,11 @@ Checkout and portal return paths must be same-origin, root-relative application 
 If your app runs Polar as the `@convex-dev/polar` Convex component, keep billing there and do not
 also register `polar()` from `@farm.js/polar`. The
 [Convex integration](/docs/integrations/convex#choose-where-a-service-lives) stops `farm dev` and
-`farm build` when both are set up, unless you set `home` to say which side owns billing. To receive
-Polar's webhooks on your own domain, use `component("@convex-dev/polar", { webhooks: true })` from
-`@farm.js/convex` in `convex({ use })`; see
-[Billing with Polar running in Convex](/docs/integrations/convex#billing-with-polar-running-in-convex).
+`farm build` when both are set up, unless you set `home` to say which side owns billing.
+
+To receive Polar's webhooks on your own domain, use
+`component("@convex-dev/polar", { webhooks: true })` from `@farm.js/convex` in `convex({ use })`;
+see [Billing with Polar running in Convex](/docs/integrations/convex#billing-with-polar-running-in-convex).
 
 ## When Polar is a good fit
 
@@ -159,9 +160,10 @@ Polar works especially well when the product is developer-facing, open-source, s
   minutes gets the first answer back instead of counting toward the meter's hard cap again.
 - The billing POST routes act for the signed-in caller from its session cookie, so a request a
   browser sends from another origin is refused with `403`: a page on another site cannot report
-  usage, start a checkout or open the portal for your visitor. Calls with no `Origin` (your own
-  server, a script) are unaffected. If your frontend runs on another origin, list it in
-  `allowedOrigins`, using the same syntax as `serverActions.allowedOrigins`.
+  usage, start a checkout or open the portal for your visitor.
+  - Calls with no `Origin` (your own server, a script) are unaffected.
+  - If your frontend runs on another origin, list it in `allowedOrigins`, using the same syntax as
+    `serverActions.allowedOrigins`.
 - When `resolveOwner` returns no owner, the routes that act for the owner, such as `status`,
   `report-usage`, `checkout` and `portal`, answer `401` with `{ error }`. `products` needs no
   owner, and `current-charges` returns an empty `free` summary.

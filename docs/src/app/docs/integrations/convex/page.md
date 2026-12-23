@@ -178,10 +178,12 @@ convex({ detect: false, use: [component("@convex-dev/better-auth")] }); // only 
 
 When `@convex-dev/better-auth` is in `convex.config.ts`, Farm.js forwards `/api/auth/*` to the
 component on your Convex site URL. Sign-in happens on your own domain, so session cookies are
-first-party and server-rendered pages know who is signed in. On the server, Farm.js exchanges the
-visitor's session cookie for a Convex token, so `preloadQuery` and the other server helpers run as
-the signed-in user; visitors without a session cookie cost no network call. In the browser, the
-live Convex connection fetches the same token from `/api/auth/convex/token`.
+first-party and server-rendered pages know who is signed in.
+
+On the server, Farm.js exchanges the visitor's session cookie for a Convex token, so `preloadQuery`
+and the other server helpers run as the signed-in user; visitors without a session cookie cost no
+network call. In the browser, the live Convex connection fetches the same token from
+`/api/auth/convex/token`.
 
 Do not register `@farm.js/better-auth` or set `auth: true` as well: Convex owns auth here.
 

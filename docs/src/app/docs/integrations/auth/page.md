@@ -32,7 +32,9 @@ Farm.js supports two auth integration styles:
 
 That distinction determines whether you call auth through Farm.js's generated `api` clients or through the provider's native SDK.
 
-SDK construction is a separate choice. WorkOS, Supabase, and Clerk can construct their SDK client from integration options or documented environment variables when `instance` is omitted; pass `instance` when the application should construct and own that client instead. An injected instance always wins over constructor options. Auth.js and Better Auth require an application-owned instance because their providers, adapters, callbacks, and plugins are application-specific. Auth0's optional `instance` is a middleware adapter for mounting an existing auth implementation, not an Auth0 SDK client.
+SDK construction is a separate choice. WorkOS, Supabase, and Clerk can construct their SDK client from integration options or documented environment variables when `instance` is omitted; pass `instance` when the application should construct and own that client instead. An injected instance always wins over constructor options.
+
+Auth.js and Better Auth require an application-owned instance because their providers, adapters, callbacks, and plugins are application-specific. Auth0's optional `instance` is a middleware adapter for mounting an existing auth implementation, not an Auth0 SDK client.
 
 ## Choose by ownership
 
@@ -138,9 +140,10 @@ Auth.js and Better Auth only mount their provider handlers. Protect application 
 In a [mobile app](/docs/mobile), native screens sign in with device tokens issued from the web
 session. That needs the integration to read sessions: `@farm.js/better-auth` and Farm.js's built-in
 `auth` do; Auth0, Auth.js, WorkOS, Supabase, and Clerk do not yet, so their native screens stay
-signed out while web screens work as usual. A custom integration opts in with a
-`session(request)` reader that returns `{ id, userId?, expiresAt? }` or `null`. See
-[Authentication on mobile](/docs/auth#mobile-apps).
+signed out while web screens work as usual.
+
+A custom integration opts in with a `session(request)` reader that returns
+`{ id, userId?, expiresAt? }` or `null`. See [Authentication on mobile](/docs/auth#mobile-apps).
 
 ## Production checklist
 

@@ -165,6 +165,7 @@ export const appIntegrations = {
 The sender gets a receipt after Infra commits the event. The receiving app verifies the
 signature before running `onEvent`. In `applyStockUpdateOnce`, validate the payload and
 commit its delivery ID with the inventory update so a retry can safely repeat the call.
+
 For development, start the receiving app and run `farm preview --name stock`. Use the
 HTTPS URL printed by the CLI plus `/api/hooks/stock` for a separate development webhook.
 For production, use the app's stable HTTPS URL.

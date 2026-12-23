@@ -198,9 +198,10 @@ Signed-out requests receive a `303` redirect, which the browser follows with a `
 A sibling subdomain can set a cookie for the parent domain with a longer `Path`, and browsers send
 it first, so it would pick the session the app reads. A `__Host-` name cannot be set from another
 host, so use them in production:
-`workos({ cookieName: "__Host-wos-session", stateCookieName: "__Host-farm_workos_state" })`. Farm.js adds the
-`Secure`, `Path=/`, and no-`Domain` attributes the prefix requires; browsers accept them over https
-and from `http://localhost`. Renaming the cookie signs existing users out once.
+`workos({ cookieName: "__Host-wos-session", stateCookieName: "__Host-farm_workos_state" })`.
+
+Farm.js adds the `Secure`, `Path=/`, and no-`Domain` attributes the prefix requires; browsers accept
+them over https and from `http://localhost`. Renaming the cookie signs existing users out once.
 
 ## Cross-site request protection
 

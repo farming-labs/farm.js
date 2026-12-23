@@ -177,9 +177,10 @@ Autumn customers. To keep the existing ones while you move them, return
   answers `409` for it, and the quantity changes through checkout.
 - The billing POST routes act for the signed-in caller from its session cookie, so a request a
   browser sends from another origin is refused with `403`: a page on another site cannot report
-  usage, start a checkout or open the portal for your visitor. Calls with no `Origin` (your own
-  server, a script) are unaffected. If your frontend runs on another origin, list it in
-  `allowedOrigins`, using the same syntax as `serverActions.allowedOrigins`.
+  usage, start a checkout or open the portal for your visitor.
+  - Calls with no `Origin` (your own server, a script) are unaffected.
+  - If your frontend runs on another origin, list it in `allowedOrigins`, using the same syntax as
+    `serverActions.allowedOrigins`.
 - When `resolveOwner` returns no owner, the POST routes (`usage`, `meter-usage`, `report-usage`,
   `check`, `checkout` and `portal`) answer `401` with `{ error }`. The read routes, such as
   `status` and `limits`, answer with the `free` plan.

@@ -333,9 +333,10 @@ authorize: async (request) => {
 The sender, copy, and attachment fields (`from`, `replyTo`, `cc`, `bcc`, `attachments`, `tags`,
 `topicId`) come from your template and `defaults` configuration: a request that sets any of them
 is rejected with `400`, so a caller allowed to send a template cannot send it as someone else, copy
-it to extra recipients, or attach files. Resend fetches an attachment's `path` URL itself, so a
-caller-chosen attachment can pull any URL into your mail. To let trusted callers choose these
-fields, opt in:
+it to extra recipients, or attach files.
+
+Resend fetches an attachment's `path` URL itself, so a caller-chosen attachment can pull any URL
+into your mail. To let trusted callers choose these fields, opt in:
 
 ```ts
 resend({ templates, authorize, allowCallerHeaders: true });
