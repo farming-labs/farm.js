@@ -618,8 +618,10 @@ A client navigation sends only what the browser does not already have:
   browser already renders that layout, a navigation to such a page carries only that payload: the
   browser rebuilds the page in the layout's React tree, so the server leaves out the page's HTML.
 
-A layout the browser keeps does not render on that navigation, so put access checks in middleware
-or a page `guard`, not in a layout's body.
+A layout the browser keeps still runs on the server on that navigation, and only its markup is left
+out. A `redirect()`, `notFound()` or auth check in it answers the navigation as it would a full
+load. The build skips that run only for kept layouts it proves cannot throw or read the request;
+see [client navigation in islands mode](/docs/server-rendering/islands#client-navigation).
 
 A client navigation streams too, in production. The browser shows the page with its Suspense
 fallbacks as soon as the shell arrives, then each boundary as React completes it, and hydrates the
