@@ -13,13 +13,18 @@ as on the web, because it is the web.
 ## Navigation
 
 The native navigator owns one stack per tab. Each screen is a native bar over one WebView, and
-pushes, modals, replaces, and the back gesture are native transitions, not web history. An in-app
-`Link` (or `navigateTo`, or a router `push`) is handed to the navigator, which opens the next screen,
-web or native, by its route. A link to a tab's path selects that tab and pops it to its root, which
-shows the link's URL, query included: `/talk?id=abc` on a `/talk` tab renders in place in the tab's
-page (a native tab root keeps the URL it opened at). Back and forward inside a page, same-page
-hashes, and `refresh()` stay in the WebView. Links to other origins open in the system browser
-sheet.
+pushes, modals, replaces, and the back gesture are native transitions, not web history.
+
+What each kind of navigation does:
+
+- **An in-app link opens a screen.** An in-app `Link` (or `navigateTo`, or a router `push`) is
+  handed to the navigator, which opens the next screen, web or native, by its route.
+- **A link to a tab's path selects that tab** and pops it to its root, which shows the link's URL,
+  query included: `/talk?id=abc` on a `/talk` tab renders in place in the tab's page. A native tab
+  root keeps the URL it opened at.
+- **In-page navigation stays in the WebView:** back and forward inside a page, same-page hashes,
+  and `refresh()`.
+- **Links to other origins** open in the system browser sheet.
 
 The shell hooks in through [`delegateNavigation`](/docs/routing#navigation-delegates), a public core
 API, so a plain browser runs your router unchanged.
@@ -118,11 +123,15 @@ permission for native code and [modules](/docs/mobile/modules), which ask the us
 | `tracking`          | `NSUserTrackingUsageDescription`                                       | `com.google.android.gms.permission.AD_ID`                                                                      |                                                    |
 
 Android permissions are in `android.permission.` unless they show another prefix. None of these
-needs an iOS entitlement, so the shell writes none. `calendars` and `reminders` write both keys
-because iOS 16, the shell's minimum, reads the older one and iOS 17 the access-level one. iOS has
-no key for `notifications`, so that sentence only records why the app asks. `localNetwork`
-replaces the sentence `farm dev --mobile` writes for reaching the dev server. `biometrics` also
-turns on [device keys](#device-keys).
+needs an iOS entitlement, so the shell writes none.
+
+A few names need a note:
+
+- `calendars` and `reminders` write both keys because iOS 16, the shell's minimum, reads the older
+  one and iOS 17 the access-level one.
+- iOS has no key for `notifications`, so that sentence only records why the app asks.
+- `localNetwork` replaces the sentence `farm dev --mobile` writes for reaching the dev server.
+- `biometrics` also turns on [device keys](#device-keys).
 
 | Option                       | Default     | What it changes                                                                                                                                                                                                                               |
 | ---------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
