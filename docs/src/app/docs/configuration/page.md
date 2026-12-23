@@ -2062,12 +2062,12 @@ export default defineConfig({
 });
 ```
 
-| Rule                | Effect                                                                                                    |
-| ------------------- | --------------------------------------------------------------------------------------------------------- |
-| `render: "static"`  | Maps to prerendering.                                                                                     |
-| `render: "dynamic"` | Forces a dynamic response.                                                                                |
-| `swr`, `isr`        | Accept `true` or a TTL in seconds.                                                                        |
-| `cors: true`        | Applies permissive API CORS headers; pass an object when you need a specific origin, methods, or headers. |
+| Rule                                  | Effect                                                                                                    |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `prerender: true`, `render: "static"` | [Prerenders pages](#prerendered-pages) that read nothing about the request.                               |
+| `render: "dynamic"`                   | Forces a dynamic response.                                                                                |
+| `swr`, `isr`                          | Accept `true` or a TTL in seconds.                                                                        |
+| `cors: true`                          | Applies permissive API CORS headers; pass an object when you need a specific origin, methods, or headers. |
 
 A pattern matches as Nitro's router does: `:name` matches one segment, and `*`, `**`, `:name*` or
 `:name+` match any number of segments. A pattern may have only one of these, so write
@@ -2077,6 +2077,19 @@ suggests the named form.
 Rules can also provide `runtime`, `regions`, and `maxDuration` defaults. File pages, API routes, and
 layouts can override them with named exports. See [Route Runtime](/docs/route-runtime) for
 inheritance and deployment behavior.
+
+### Prerendered pages
+
+`prerender: true` and `render: "static"` write the pages a pattern covers as files at build time,
+like [`experimental.staticPages`](/docs/server-rendering#let-the-build-decide) does for the whole
+app. The build renders each page once. It keeps the page on the server, and logs why, when:
+
+- the render reads headers, cookies or the query string,
+- middleware, a redirect or a rewrite applies to the path, or
+- the page sets its own mode, such as `dynamic = "force-dynamic"` or `revalidate`.
+
+A page with dynamic segments needs `generateStaticParams`. Data the render fetched stays as built
+until the next deployment. Use `isr` or `swr` seconds for a page that should refresh.
 
 ### Cached responses
 

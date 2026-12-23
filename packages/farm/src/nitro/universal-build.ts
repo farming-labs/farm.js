@@ -113,7 +113,11 @@ import os from "os";
 import path from "path";
 import { constants as fsConstants, existsSync, readFileSync, realpathSync, statSync } from "fs";
 import { initSync as initModuleLexer, parse as lexModule } from "es-module-lexer";
-import { readRouteRenderingDirectiveFromFile, resolveRouteRenderingConfig } from "../ssg";
+import {
+  readRouteRenderingDirectiveFromFile,
+  resolveRouteRenderingConfig,
+  type PrerenderRuleSelection,
+} from "../ssg";
 import {
   FARM_LAYOUT_ELEMENT_CLIENT_SOURCE,
   FARM_SERVER_TREE_LAYOUT_CLIENT_SOURCE,
@@ -178,6 +182,7 @@ import {
   prepareFarmCronForNitro,
 } from "../cron";
 import {
+  isPrerenderRouteRule,
   nitroRouteRulesBelowBasePath,
   routeRulesToNitroRouteRules,
   setVercelSwrLifetimes,
@@ -8649,10 +8654,13 @@ function generateVirtualEntryCode(
   // experimental.staticNotFound: the build renders the not-found page once for Vercel to serve.
   const farmStaticNotFoundBuild =
     preset === "vercel" && config.experimental?.staticNotFound === true && !farmRendererDisabled;
-  // experimental.staticPages: the build prerenders pages that set no rendering mode, and the
-  // server tells it which renders read request state. Off, the server carries none of it.
+  // experimental.staticPages, or a route rule that prerenders pages: the build prerenders pages
+  // that set no rendering mode, and the server tells it which renders read request state. With
+  // neither, the server carries none of it.
   const farmStaticPagesBuild =
-    resolveFarmStaticPagesMode(config.experimental?.staticPages) !== "off" && !farmRendererDisabled;
+    !farmRendererDisabled &&
+    (resolveFarmStaticPagesMode(config.experimental?.staticPages) !== "off" ||
+      Object.values(config.routeRules).some(isPrerenderRouteRule));
   // Pages whose search.preserve Farm links honor; none leaves the runtime and documents unchanged.
   const searchPreserveRoutes = pageRoutes.flatMap((route) =>
     route.searchPreserve ? [route.searchPreserve] : [],
@@ -15995,6 +16003,16 @@ function getEffectiveRouteRule(config: ResolvedFarmConfig, pathname: string) {
   return resolved;
 }
 
+/** The pages route rules prerender, or null when no rule does. */
+function selectPrerenderRouteRules(config: ResolvedFarmConfig): PrerenderRuleSelection | null {
+  const rules = Object.entries(config.routeRules).filter(([, rule]) => isPrerenderRouteRule(rule));
+  if (rules.length === 0) return null;
+  return {
+    includes: (pathname) => isPrerenderRouteRule(getEffectiveRouteRule(config, pathname)),
+    paths: rules.map(([source]) => source).filter((source) => !/[*:]/.test(source)),
+  };
+}
+
 interface ManifestPageMatcher {
   entry: FarmRouteRuntimeManifestEntry;
   matches: (pathname: string) => boolean;
@@ -16607,9 +16625,13 @@ async function buildNitroUniversal(
   const staticPagesMode = isFarmRendererDisabled(config.renderer)
     ? "off"
     : resolveFarmStaticPagesMode(config.experimental?.staticPages);
-  const ssgCollectionPromise = routeManager.collectSSGPages(
-    staticPagesMode === "off" ? {} : { staticCandidates: true },
-  );
+  // A route rule that prerenders a page gets it the same check, whatever the mode is.
+  const prerenderRules = isFarmRendererDisabled(config.renderer)
+    ? null
+    : selectPrerenderRouteRules(config);
+  const ssgCollectionPromise = routeManager.collectSSGPages({
+    staticCandidates: staticPagesMode === "off" ? (prerenderRules ?? false) : true,
+  });
   const middlewareRoutesPromise = preloadedMiddlewareRoutes
     ? Promise.resolve(preloadedMiddlewareRoutes)
     : discoverMiddlewareRoutes(getFarmAppDirectories(config));
@@ -16745,6 +16767,9 @@ async function buildNitroUniversal(
   // middleware included: the page asked for nothing, so the build doesn't guess.
   const staticPageCandidatePaths: string[] = [];
   const staticPageBypasses: Array<{ pathname: string; reason: string }> = [];
+  // Whether the verdict on a candidate counts. "analyze" only reports it, but a route rule asked.
+  const appliesStaticPageVerdict = (pathname: string) =>
+    staticPagesMode === "enabled" || prerenderRules?.includes(pathname) === true;
   // A file can't open as an intercepting slot: the server answers X-Farm-Intercept-From.
   const interceptionPatterns = Array.from(routeManager.getRouteSlots().values())
     .filter((slot) => slot.interception)
@@ -16771,10 +16796,24 @@ async function buildNitroUniversal(
     addPrerenderRoute(page.urlPath);
     staticPageCandidatePaths.push(page.urlPath);
   }
-  if (staticPagesMode === "enabled") {
-    for (const bypass of staticPageBypasses) {
-      logger.info(`↪ Keeping ${bypass.pathname} server-handled (${bypass.reason})`);
+  for (const { pathname, reason } of staticPageBypasses) {
+    if (!appliesStaticPageVerdict(pathname)) continue;
+    logger.info(`↪ Keeping ${pathname} server-handled (${reason})`);
+  }
+  const prerenderRulePages = (prerenderRules?.paths ?? []).filter(
+    (pathname) => getManifestPageEntry(routeRuntimeManifest, pathname) !== undefined,
+  );
+  for (const pathname of prerenderRulePages) {
+    if (
+      prerenderRouteSet.has(pathname) ||
+      [...skippedPrerenderRoutes, ...staticPageBypasses].some((page) => page.pathname === pathname)
+    ) {
+      continue;
     }
+    logger.info(
+      `↪ Keeping ${pathname} server-handled (a route rule prerenders it, but the page reads the ` +
+        `request or sets its own rendering mode)`,
+    );
   }
   const staticNotFoundPlan = await resolveFarmStaticNotFoundPlan({
     config,
@@ -17391,6 +17430,21 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       applyFarmBasePath(route, config.basePath),
       config.trailingSlash === true,
     );
+  // Nitro prerenders every path whose rule says so, without Farm's checks and only when another
+  // page starts the prerenderer. The build decided on these pages above, and marks the ones it
+  // writes below.
+  for (const pathname of prerenderRulePages) {
+    for (const source of [
+      pathname,
+      applyFarmBasePath(pathname, config.basePath),
+      toPrerenderPublicPath(pathname),
+    ]) {
+      const rule = configuredNitroRouteRules[source];
+      if (rule?.prerender === true) {
+        configuredNitroRouteRules[source] = { ...rule, prerender: undefined };
+      }
+    }
+  }
   const edgeGuardedPrerenderRouteSet = new Set(edgeGuardedPrerenderRoutes);
   const prerenderNitroRouteRules = Object.fromEntries(
     prerenderRoutes.map((route) => {
@@ -17770,16 +17824,16 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
       staticPageVerdicts.set(pathname, refusal);
       if (route.error) {
         route.error = undefined;
-        if (staticPagesMode === "enabled") {
+        if (appliesStaticPageVerdict(pathname)) {
           logger.warn(
             `↪ Keeping ${pathname} server-handled: ${refusal}. Fix the page, or export ` +
               `\`dynamic = "force-dynamic"\` to render it on each request.`,
           );
         }
-      } else if (refusal && staticPagesMode === "enabled") {
+      } else if (refusal && appliesStaticPageVerdict(pathname)) {
         logger.info(`↪ Keeping ${pathname} server-handled (${refusal})`);
       }
-      if (refusal || staticPagesMode === "analyze") keepPrerenderRouteServerHandled(route);
+      if (refusal || !appliesStaticPageVerdict(pathname)) keepPrerenderRouteServerHandled(route);
     });
   }
   nitroInstance.hooks.hook("prerender:generate", (route) => {
@@ -18053,8 +18107,10 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
     }
     if (staticPageCandidatePaths.length > 0) {
       logger.info(
-        `📄 Rendering ${staticPageCandidatePaths.length} page(s) that set no rendering mode ` +
-          `(experimental.staticPages: "${staticPagesMode}")`,
+        `📄 Rendering ${staticPageCandidatePaths.length} page(s) ` +
+          (staticPagesMode === "off"
+            ? "that a route rule prerenders"
+            : `that set no rendering mode (experimental.staticPages: "${staticPagesMode}")`),
       );
     }
     // Nitro's prerender worker copies this environment, so built-in analytics
@@ -18270,7 +18326,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n" : ""}  const r
         .filter(
           (pathname) =>
             !staticPageVerdicts.has(pathname) ||
-            (staticPagesMode === "enabled" && staticPageVerdicts.get(pathname) === null),
+            (appliesStaticPageVerdict(pathname) && staticPageVerdicts.get(pathname) === null),
         )
         .map(toPrerenderPublicPath),
       staticNotFoundRoutes,
