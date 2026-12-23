@@ -531,7 +531,7 @@ ${layout}({ children }) {
               '<f-island src="/src/app/counter.tsx" export="Counter" props="_R_2_" strategy="load" style="display:contents"><button data-counter="true" data-hydrated="false">',
             );
             expect(html).toContain(
-              '<div id="__farm_page__" data-farm-segment="page" data-farm-client="false" data-farm-island="page" data-farm-island-strategy="load">',
+              '<div id="__farm_page__" data-farm-segment="page" data-farm-client="false" data-farm-island="page" data-farm-island-strategy="load" style="display:contents">',
             );
           },
           async expectWorks(page) {

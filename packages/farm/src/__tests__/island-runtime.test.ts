@@ -83,7 +83,7 @@ describe("scheduleFarmIslandHydration", () => {
       },
     );
     document.body.innerHTML =
-      '<f-island id="boundary" style="display:contents"><button type="button">Reveal</button></farm-client-boundary>';
+      '<f-island id="boundary" style="display:contents"><div style="display:contents"><button type="button">Reveal</button></div><aside>Sibling</aside></f-island>';
     const container = document.getElementById("boundary")!;
     const hydrate = vi.fn(() => "visible");
     const scheduled = scheduleFarmIslandHydration({
@@ -92,10 +92,11 @@ describe("scheduleFarmIslandHydration", () => {
       hydrate,
     });
 
-    expect(observed).toEqual([container.querySelector("button")]);
+    const button = container.querySelector("button")!;
+    expect(observed).toEqual([button, container.querySelector("aside")]);
     expect(hydrate).not.toHaveBeenCalled();
     notifyVisibility?.(
-      [{ isIntersecting: true, target: container.firstElementChild } as IntersectionObserverEntry],
+      [{ isIntersecting: true, target: button } as IntersectionObserverEntry],
       {} as IntersectionObserver,
     );
     await expect(scheduled).resolves.toBe("visible");
@@ -824,10 +825,11 @@ describe("watchFarmIslandTriggers", () => {
         disconnect() {}
       },
     );
-    document.body.innerHTML = '<f-island strategy="visible"><p>Below</p></f-island>';
+    document.body.innerHTML =
+      '<f-island strategy="visible"><div style="display:contents"><p>Below</p></div><aside>Sibling</aside></f-island>';
     const due = vi.fn();
     expect(watchFarmIslandTriggers(document, "f-island", due)).toBeTypeOf("function");
-    expect(observed).toEqual([document.querySelector("p")]);
+    expect(observed).toEqual([document.querySelector("p"), document.querySelector("aside")]);
     notify?.(
       [{ isIntersecting: true, target: observed[0] } as IntersectionObserverEntry],
       {} as IntersectionObserver,
@@ -845,6 +847,9 @@ describe("watchFarmIslandTriggers", () => {
       },
     );
     document.body.innerHTML = '<f-island strategy="visible"></f-island>';
+    expect(watchFarmIslandTriggers(document, "f-island", vi.fn())).toBeNull();
+    document.body.innerHTML =
+      '<f-island strategy="visible"><div style="display:contents">Text</div></f-island>';
     expect(watchFarmIslandTriggers(document, "f-island", vi.fn())).toBeNull();
   });
 

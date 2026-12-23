@@ -8776,6 +8776,7 @@ function createLayoutPageBoundary(
     'data-farm-layout-client': 'true',
     'data-farm-island': 'page',
     'data-farm-island-strategy': islandStrategy || 'load',
+    style: { display: 'contents' },
   };
   if (typeof serverHtml === 'string') {
     props.suppressHydrationWarning = true;

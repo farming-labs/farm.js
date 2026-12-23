@@ -102,6 +102,34 @@ afterEach(async () => {
 });
 
 describe("startFarmIslandsBoot", () => {
+  it("observes the visible page through nested display:contents wrappers", () => {
+    const observed: Element[] = [];
+    let notify!: IntersectionObserverCallback;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          notify = callback;
+        }
+        observe(target: Element) {
+          observed.push(target);
+        }
+        disconnect() {}
+      },
+    );
+    const load = boot(
+      '<script type="module" data-farm-runtime="/r.js" data-farm-root="__farm_page__" data-farm-root-strategy="visible"></script>' +
+        '<div id="__farm_page__" style="display:contents"><div style="display:contents"><section>Below</section></div><aside>Side</aside></div>',
+    );
+    expect(observed).toEqual([document.querySelector("section"), document.querySelector("aside")]);
+    expect(load).not.toHaveBeenCalled();
+    notify(
+      [{ target: observed[0], isIntersecting: true } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    expect(load).toHaveBeenCalledOnce();
+  });
+
   it("holds the same targets and watches with the same margin as the island scheduler", () => {
     expect(FARM_ISLANDS_BOOT_REPLAYABLE_SELECTOR).toBe(FARM_ISLAND_REPLAYABLE_SELECTOR);
     let margin: string | undefined;
