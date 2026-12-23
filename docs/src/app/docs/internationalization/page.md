@@ -150,15 +150,6 @@ The same app route serves every locale. A file such as `src/app/products/page.ts
 
 Farm.js canonicalizes locale paths. With `prefix-except-default`, a request for `/en/products` redirects to `/products`.
 
-Site-level files that crawlers and agents fetch at fixed URLs are not locale content, so they answer
-where they are asked for, with every `routing` value. These files are `robots.txt`, `sitemap.xml`,
-`manifest.webmanifest`, `llms.txt` and `llms-full.txt` (generated, or from a route file such as
-`sitemap.ts` at any depth), `/.well-known/*` URIs, and MCP server cards at `<endpoint>/server-card`.
-They are never redirected to a detected locale, set no locale cookie, and don't vary on
-`Cookie` or `Accept-Language`, so `/robots.txt` answers at the origin root under `prefix-always`.
-They render in `defaultLocale`; a locale URL such as `/fr/llms.txt` still selects its locale. The
-default MCP endpoint at `/mcp` takes `POST`, which is never redirected.
-
 When the application has a `basePath`, the locale prefix stays inside that mount path. For example,
 `basePath: "/store"` produces `/store/products` for the default locale and
 `/store/fr/products` for French. Server redirects, `Link`, locale switching, metadata alternates,
@@ -194,6 +185,27 @@ Farm.js also strips the locale before route and middleware matching, keeps it in
 Configuration `redirects()`, `rewrites()`, and `headers()` use the same internal, unprefixed source
 paths. A request such as `/fr/legacy` can match a `/legacy` rule; an internal redirect or rewrite
 destination keeps the active `fr` prefix. Development and production apply this behavior equally.
+
+### Site-level files
+
+Site-level files that crawlers and agents fetch at fixed URLs are not locale content, so they
+answer where they are asked for, with every `routing` value. These files are:
+
+- `robots.txt`, `sitemap.xml`, `manifest.webmanifest`, `llms.txt` and `llms-full.txt`, generated
+  or from a route file such as `sitemap.ts` at any depth.
+- `/.well-known/*` URIs.
+- MCP server cards at `<endpoint>/server-card`.
+
+For these files:
+
+- **No locale redirect.** They are never redirected to a detected locale, so `/robots.txt` answers
+  at the origin root under `prefix-always`.
+- **No locale signals.** They set no locale cookie and don't vary on `Cookie` or
+  `Accept-Language`.
+- **Default locale.** They render in `defaultLocale`; a locale URL such as `/fr/llms.txt` still
+  selects its locale.
+
+The default MCP endpoint at `/mcp` takes `POST`, which is never redirected.
 
 ## Request signals
 
@@ -337,9 +349,13 @@ Farm.js sets these values during server rendering:
 
 - `<html lang>` from the resolved locale.
 - `<html dir>` from the locale direction.
-- `hreflang` links for every configured locale plus `x-default` when URLs use prefixes. Search engines only accept absolute alternate URLs, so Farm.js resolves them against the route's `metadataBase` when it is set and against the request origin otherwise. Forwarded host and protocol headers count only with `server.trustProxy`. A page that lists its own language versions in `metadata.alternates.languages` owns its `hreflang` links: Farm.js adds none of its own, so a language never has two alternates with different URLs.
+- `hreflang` links for every configured locale plus `x-default` when URLs use prefixes.
 - Locale-aware Open Graph and Twitter image URLs.
 - A serialized locale snapshot for hydration.
+
+Search engines only accept absolute alternate URLs, so Farm.js resolves `hreflang` links against the route's `metadataBase` when it is set and against the request origin otherwise. Forwarded host and protocol headers count only with `server.trustProxy`.
+
+A page that lists its own language versions in `metadata.alternates.languages` owns its `hreflang` links: Farm.js adds none of its own, so a language never has two alternates with different URLs.
 
 Common right-to-left languages such as Arabic, Persian, Hebrew, and Urdu resolve to `rtl` automatically. Override a locale when the application needs a custom direction:
 
