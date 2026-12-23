@@ -13,6 +13,7 @@ import {
 import {
   farmReactServerBuildReachesClientModules,
   findFarmPackageManifest,
+  findFarmPackageStylesheets,
   findFarmReactServerClientModules,
   findFarmReactServerClientNames,
   findFarmServerBundledPackage,
@@ -891,11 +892,13 @@ const STYLESHEET_SOURCE = /\.(?:css|scss|sass|less|styl|stylus|pcss|postcss)$/;
  * The stylesheets these server modules import, directly or through the server modules they
  * import, in import order. The client entry leaves server-only pages and layouts out (in islands
  * mode, every page and layout), so it imports these instead. A `"use client"` module's
- * stylesheets come with the module.
+ * stylesheets come with the module. `reactServer` reads a package's `react-server` build, which
+ * islands mode renders.
  */
 export function collectFarmServerStylesheets(
   modulePaths: readonly string[],
   root?: string,
+  options: { reactServer: boolean } = { reactServer: false },
 ): string[] {
   const stylesheets = new Set<string>();
   const visited = new Set<string>();
@@ -911,6 +914,11 @@ export function collectFarmServerStylesheets(
       if (!imported.path) continue;
       if (STYLESHEET_SOURCE.test(imported.path)) stylesheets.add(imported.path);
       else if (imported.local) visit(imported.path);
+      else {
+        for (const stylesheet of findFarmPackageStylesheets(content, file, specifier, options)) {
+          stylesheets.add(stylesheet);
+        }
+      }
     }
   };
   for (const modulePath of modulePaths) {
