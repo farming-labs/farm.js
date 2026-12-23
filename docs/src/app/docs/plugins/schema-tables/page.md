@@ -573,10 +573,11 @@ before it runs:
 Postgres, SQLite, and MySQL are supported. Prisma and Drizzle output preserves
 database-enforced internal references instead of reducing them to comments. A
 `reference` to a model outside this owner's schema is left as a comment rather
-than a foreign key, since the other table may not exist yet. Omitting `enforced`
-is equivalent to `enforced: "db"`. Application and unenforced references stay
-available in schema metadata, but SQL/ORM generation and the runtime ORM do not
-create a database constraint for them.
+than a foreign key, since the other table may not exist yet.
+
+Omitting `enforced` is equivalent to `enforced: "db"`. Application and
+unenforced references stay available in schema metadata, but SQL/ORM generation
+and the runtime ORM do not create a database constraint for them.
 
 Database-enforced internal references are dependency ordered so parent tables
 are created before their dependents, and a table can reference itself. Farm.js

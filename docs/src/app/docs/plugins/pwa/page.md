@@ -121,9 +121,10 @@ sign-out, so the worker only stores an image it can safely show to anyone:
 An image is never stored when its request has an `Authorization` header, when its response is
 marked `private`, `no-store`, `no-cache`, or `max-age=0`, or when it varies on `Cookie`,
 `Authorization`, or `*`. A response with no caching headers at all is not stored either, which is
-what an API route returning a per-account image usually sends. To have a dynamic image cached, send
-an explicit policy such as `Cache-Control: public, max-age=3600`, and only for images that are the
-same for every visitor.
+what an API route returning a per-account image usually sends.
+
+To have a dynamic image cached, send an explicit policy such as
+`Cache-Control: public, max-age=3600`, and only for images that are the same for every visitor.
 
 Runtime image caching is best-effort. If browser storage is unavailable or full, a successful
 network response still loads normally. If the network fails, an available cached image remains the

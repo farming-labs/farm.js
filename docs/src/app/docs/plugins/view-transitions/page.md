@@ -9,9 +9,10 @@ section: "Plugin Ecosystem"
 `@farm.js/view-transitions` animates client navigations with the browser's View Transitions
 API. It starts a transition on `navigation.loaded` — once the route data is fetched but before
 the router commits — and waits there until the browser calls the transition's update callback,
-so the old snapshot is taken before the new page renders. It completes the transition on
-`navigation.resolved`, once the new page is in place. The browser captures both snapshots and
-animates between them.
+so the old snapshot is taken before the new page renders.
+
+It completes the transition on `navigation.resolved`, once the new page is in place. The browser
+captures both snapshots and animates between them.
 
 Starting in `navigation.loaded` (rather than `navigation.before`) matters: the browser
 suppresses rendering until the update callback settles, so starting before the fetch would

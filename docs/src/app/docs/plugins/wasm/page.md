@@ -42,7 +42,9 @@ Version one uses **native top-level await and module workers**, not a compatibil
 wasm({ target: ["chrome120", "firefox120", "safari17"] });
 ```
 
-An explicit plugin target takes precedence over `vite.build.target`. The plugin does not change the server build target. These defaults describe the required module syntax and worker support, not every feature a third-party Wasm library might use. Targeting an older environment such as `es2020` produces a build error when top-level await is needed. Farm.js validates direct Wasm imports in both browser and worker production builds, including with Vite 8/Rolldown. Explicit `?init` and `?url` imports do not require this top-level-await validation. `worker.format: "iife"` is rejected with an actionable error.
+An explicit plugin target takes precedence over `vite.build.target`. The plugin does not change the server build target. These defaults describe the required module syntax and worker support, not every feature a third-party Wasm library might use. Targeting an older environment such as `es2020` produces a build error when top-level await is needed.
+
+Farm.js validates direct Wasm imports in both browser and worker production builds, including with Vite 8/Rolldown. Explicit `?init` and `?url` imports do not require this top-level-await validation. `worker.format: "iife"` is rejected with an actionable error.
 
 Test your actual library in the browsers you support. For example, older Safari versions have a [known limitation with multiple modules importing the same top-level-await module](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await#browser_compatibility). A compilation target is not a runtime compatibility polyfill.
 

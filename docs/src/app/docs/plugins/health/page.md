@@ -94,9 +94,11 @@ health({
 Readiness requests that arrive together share one run of the checks, and the result is reused for
 `cache` (one second by default) before the checks run again. A check that ignores its signal and is
 still running after a timeout is never started a second time; the next run waits on the same
-invocation instead. A burst of probes, or a public `/health/ready` URL, therefore never multiplies
-the load on the dependency being checked. Set `cache: false` to rerun the checks for each request
-once the shared run settles.
+invocation instead.
+
+A burst of probes, or a public `/health/ready` URL, therefore never multiplies the load on the
+dependency being checked. Set `cache: false` to rerun the checks for each request once the shared
+run settles.
 
 Keep readiness checks cheap and shallow. Check the dependency needed to serve requests, not every
 service reachable from it. Never put a database or provider check in liveness because a shared

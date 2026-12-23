@@ -8,10 +8,11 @@ section: "Plugin Ecosystem"
 
 `@farm.js/scroll-restoration` restores the window scroll position on Back and Forward after the
 page has rendered. Core already restores window scroll for its HTML and SPA routers as soon as the
-new page is in the DOM (see [Scroll restoration](/docs/routing#scroll-restoration)). The plugin
-restores again on `navigation.rendered`, so content that settles after core's restore still lands
-where you left it. It also covers Server Components mode, where core has no scroll restoration of
-its own.
+new page is in the DOM (see [Scroll restoration](/docs/routing#scroll-restoration)).
+
+The plugin restores again on `navigation.rendered`, so content that settles after core's restore
+still lands where you left it. It also covers Server Components mode, where core has no scroll
+restoration of its own.
 
 ## Install
 

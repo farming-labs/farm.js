@@ -185,11 +185,12 @@ window.__FARM_WEBMCP__?.getTools();
 ## Analytics
 
 When the server is linked to [Farm.js Infra analytics](/docs/infra-analytics) with `FARMJS_API_KEY`,
-each tool call shows up in Farm.js Infra next to the app's MCP tools. After a call settles, the page
-posts the tool name, whether it succeeded, its duration, the page's path, and the call's arguments
-and result to its own server. The server matches the page's route, redacts secret-looking keys, and
-sends it on. See [WebMCP tool calls](/docs/infra-analytics#webmcp-tool-calls) for exactly what
-is sent.
+each tool call shows up in Farm.js Infra next to the app's MCP tools.
+
+After a call settles, the page posts the tool name, whether it succeeded, its duration, the page's
+path, and the call's arguments and result to its own server. The server matches the page's route,
+redacts secret-looking keys, and sends it on. See
+[WebMCP tool calls](/docs/infra-analytics#webmcp-tool-calls) for exactly what is sent.
 
 Reporting never delays or changes a tool's result, and it logs nothing. Without `FARMJS_API_KEY`
 the server answers 404 and the page stops reporting until it reloads.

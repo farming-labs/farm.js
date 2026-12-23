@@ -127,8 +127,10 @@ or missing-file errors.
 Relative image destinations are checked as real images with intrinsic dimensions. Relative file
 links are managed when their destination has a file extension; extensionless links and links to
 `.md` or `.mdx` remain content navigation. Remote URLs, root-relative URLs, fragments, data URLs,
-and dynamic MDX expressions are left unchanged. Static `src` or `href` attributes inside JSX and
-HTML are not interpreted in this first API; use Markdown syntax or a normal module import there.
+and dynamic MDX expressions are left unchanged.
+
+Static `src` or `href` attributes inside JSX and HTML are not interpreted in this first API; use
+Markdown syntax or a normal module import there.
 
 For `.mdx` files, JavaScript strings, comments, imports/exports, and JSX attributes are not scanned
 for Markdown assets. For example, `{"![Example](./missing.png)"}` stays literal code and does not
