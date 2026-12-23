@@ -471,6 +471,112 @@ describe("client-only node_modules scan disk cache", () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it("persists where a package's export is defined, and traces it again once a file it read changes", async () => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "farm-export-trace-cache-")),
+    );
+    const write = async (file: string, text: string) => {
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, text, "utf8");
+    };
+    const freshScanner = async () => {
+      vi.resetModules();
+      return await import("../islands-react-server-exports");
+    };
+    try {
+      // An icon package's barrel re-exports each icon from a module of its own.
+      const icons = path.join(root, "node_modules", "icons");
+      await write(path.join(icons, "package.json"), '{"name":"icons","main":"index.js"}');
+      await write(
+        path.join(icons, "index.js"),
+        'export { Info } from "./info.js";\nexport { Copy } from "./copy.js";\n',
+      );
+      await write(path.join(icons, "info.js"), "export const Info = 1;\n");
+      await write(path.join(icons, "copy.js"), '"use client";\nexport const Copy = 1;\n');
+      const page = path.join(root, "src", "page.tsx");
+      await write(page, "export default () => null;\n");
+      const cacheFile = path.join(root, ".farm", "cache", "client-only-scan.json");
+      const barrelReads = (calls: unknown[][]) =>
+        calls.map(([file]) => String(file)).filter((file) => file.startsWith(icons + path.sep));
+
+      let scanner = await freshScanner();
+      scanner.useFarmClientOnlyScanCacheFile(cacheFile, false, root);
+      expect(scanner.isFarmPackageClientExport(page, "icons", "Info")).toBe(false);
+      expect(scanner.isFarmPackageClientExport(page, "icons", "Copy")).toBe(true);
+      scanner.persistFarmClientOnlyScanCacheSync();
+      const saved = JSON.parse(await fs.readFile(cacheFile, "utf8")) as {
+        exports: Record<string, { kind: string }>;
+      };
+      expect(saved.exports[`${path.join(icons, "index.js")}\0Info`]?.kind).toBe("server");
+      expect(saved.exports[`${path.join(icons, "index.js")}\0Copy`]?.kind).toBe("client");
+
+      // The next dev server or build answers without parsing the barrel or the icons again.
+      scanner = await freshScanner();
+      scanner.useFarmClientOnlyScanCacheFile(cacheFile, false, root);
+      const read = vi.spyOn(nodeFs, "readFileSync");
+      try {
+        expect(scanner.isFarmPackageClientExport(page, "icons", "Info")).toBe(false);
+        expect(scanner.isFarmPackageClientExport(page, "icons", "Copy")).toBe(true);
+        expect(barrelReads(read.mock.calls).filter((file) => file.endsWith(".js"))).toEqual([]);
+      } finally {
+        read.mockRestore();
+      }
+
+      // An icon module that becomes a client module is traced again.
+      await write(path.join(icons, "info.js"), '"use client";\nexport const Info = 1;\n');
+      scanner = await freshScanner();
+      scanner.useFarmClientOnlyScanCacheFile(cacheFile, false, root);
+      expect(scanner.isFarmPackageClientExport(page, "icons", "Info")).toBe(true);
+      expect(scanner.isFarmPackageClientExport(page, "icons", "Copy")).toBe(true);
+      scanner.persistFarmClientOnlyScanCacheSync();
+
+      // So is a barrel that now re-exports the name from elsewhere.
+      await write(path.join(icons, "server-info.js"), "export const Info = 2;\n");
+      await write(
+        path.join(icons, "index.js"),
+        'export { Info } from "./server-info.js";\nexport { Copy } from "./copy.js";\n',
+      );
+      scanner = await freshScanner();
+      scanner.useFarmClientOnlyScanCacheFile(cacheFile, false, root);
+      expect(scanner.isFarmPackageClientExport(page, "icons", "Info")).toBe(false);
+    } finally {
+      vi.resetModules();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps no export trace that read a workspace file", async () => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "farm-export-trace-workspace-")),
+    );
+    const write = async (file: string, text: string) => {
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, text, "utf8");
+    };
+    try {
+      const ui = path.join(root, "packages", "ui");
+      await write(path.join(ui, "package.json"), '{"name":"@fixture/ui","main":"index.js"}');
+      await write(path.join(ui, "index.js"), "export const Button = 1;\n");
+      await fs.mkdir(path.join(root, "node_modules", "@fixture"), { recursive: true });
+      await fs.symlink(ui, path.join(root, "node_modules", "@fixture", "ui"), "junction");
+      const page = path.join(root, "src", "page.tsx");
+      await write(page, "export default () => null;\n");
+      const cacheFile = path.join(root, ".farm", "cache", "client-only-scan.json");
+      vi.resetModules();
+      const scanner = await import("../islands-react-server-exports");
+      scanner.useFarmClientOnlyScanCacheFile(cacheFile, false, root);
+      expect(scanner.isFarmPackageClientExport(page, "@fixture/ui", "Button")).toBe(false);
+      scanner.persistFarmClientOnlyScanCacheSync();
+      const saved = nodeFs.existsSync(cacheFile)
+        ? (JSON.parse(await fs.readFile(cacheFile, "utf8")) as { exports?: object })
+        : {};
+      expect(Object.keys(saved.exports ?? {})).toEqual([]);
+    } finally {
+      vi.resetModules();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("client-only scan disk cache across installs", () => {
