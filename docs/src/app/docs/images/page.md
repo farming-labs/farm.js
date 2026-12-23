@@ -169,15 +169,33 @@ Pass a `loader` prop when an application already uses an image CDN. The loader r
 
 ## Security model
 
-The optimizer accepts only configured widths and qualities. It does not forward browser cookies or authorization headers, and it fetches a local source as an anonymous visitor: on a Node server, where it connects to itself, middleware sees a placeholder client address instead of `127.0.0.1`, so an IP allowlist that trusts loopback does not admit it. It also limits response bodies, checks file signatures instead of trusting `Content-Type`, revalidates redirect destinations, and blocks loopback, link-local, and private network targets. On Node, Farm.js validates the DNS addresses used by the actual image connection so a hostname cannot switch to a private target between an earlier check and the fetch.
+The optimizer accepts only configured widths and qualities.
 
-An oversized source returns `413` whether its size is declared in `Content-Length` or discovered
-while reading. Farm.js cancels the source without waiting for cleanup; a failed cleanup cannot
-replace that response with a `500`.
-Formats explicitly rejected with `q=0` are never emitted. Farm.js uses the configured format order to
-break equal-quality ties and keeps the source format when the client only sends wildcard ranges.
+### Fetching sources
 
-SVG optimization and private-network sources are disabled by default. Every optimized response carries `Content-Security-Policy: default-src 'none'; sandbox` and `X-Content-Type-Options: nosniff`, and a transformer's result (including Cloudflare's) is served only when it is a single PNG, JPEG, GIF, WebP, or AVIF type and its bytes match that type. `dangerouslyAllowSVG` lets SVG through under the same policy but should still be enabled only for trusted files. `dangerouslyAllowLocalIP` is intended for controlled private deployments and weakens SSRF protection. Remote sources are fetched with [`safeFetch`](/docs/safe-fetch), which checks each address when it connects and on every redirect; on Bun, where that check can't run, each hop's addresses are checked before the request instead.
+When the optimizer fetches a source:
+
+- **Credentials.** It does not forward browser cookies or authorization headers.
+- **Local sources.** It fetches a local source as an anonymous visitor. On a Node server, where it connects to itself, middleware sees a placeholder client address instead of `127.0.0.1`, so an IP allowlist that trusts loopback does not admit it.
+- **Body size.** It limits response bodies. An oversized source returns `413` whether its size is declared in `Content-Length` or discovered while reading. Farm.js cancels the source without waiting for cleanup; a failed cleanup cannot replace that response with a `500`.
+- **File type.** It checks file signatures instead of trusting `Content-Type`.
+- **Redirects.** It revalidates redirect destinations.
+- **Private networks.** It blocks loopback, link-local, and private network targets.
+
+Remote sources are fetched with [`safeFetch`](/docs/safe-fetch), which checks each address when it connects and on every redirect. On Node, Farm.js validates the DNS addresses used by the actual image connection, so a hostname cannot switch to a private target between an earlier check and the fetch. On Bun, where that check can't run, each hop's addresses are checked before the request instead.
+
+### Serving responses
+
+Every optimized response carries `Content-Security-Policy: default-src 'none'; sandbox` and `X-Content-Type-Options: nosniff`. A transformer's result (including Cloudflare's) is served only when it is a single PNG, JPEG, GIF, WebP, or AVIF type and its bytes match that type.
+
+Formats explicitly rejected with `q=0` are never emitted. Farm.js uses the configured format order to break equal-quality ties and keeps the source format when the client only sends wildcard ranges.
+
+### Allowing SVG and private networks
+
+SVG optimization and private-network sources are disabled by default. Each has an option that turns it on:
+
+- `dangerouslyAllowSVG` lets SVG through under the same response policy but should still be enabled only for trusted files.
+- `dangerouslyAllowLocalIP` is intended for controlled private deployments and weakens SSRF protection.
 
 ## Deployment providers
 
