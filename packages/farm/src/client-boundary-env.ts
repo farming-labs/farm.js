@@ -37,6 +37,11 @@ const BARE_BUILTIN_SPECIFIER_RE = new RegExp(
 // What comes right before a string in specifier position: `from`, `import`, `import(`, `require(`.
 const SPECIFIER_POSITION_RE = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*$/;
 
+// The same for a `node:` string, or the end of a comment, which can sit in between:
+// `import(/* @vite-ignore */ "node:fs")`. A string anywhere else, such as a highlighted code
+// sample's text, is not a specifier.
+const NODE_SPECIFIER_POSITION_RE = /(?:\bfrom|\bimport|\brequire|\*\/|\/\/[^\n]*\n)\s*\(?\s*$/;
+
 export function shouldInspectClientBoundary(id: string, code: string): boolean {
   if (id.startsWith("\0") || id.startsWith("virtual:") || id.includes("node_modules")) return false;
   return mayUseServerOnlyApis(code);
@@ -78,10 +83,9 @@ function isIdentifierCode(code: number): boolean {
 
 /**
  * Whether the module could hold what `analyzeClientBoundary` reports: `process.env` outside
- * strings, comments and regular expressions, a string that starts with `node:` (an import or
- * require specifier), or a bare builtin such as `"fs"` in specifier position. The parse that
- * analysis needs is the expensive part, and a module that only mentions these inside a literal,
- * such as a compiled Markdown page's code samples, needs none.
+ * strings, comments and regular expressions, or a builtin such as `"node:fs"` or `"fs"` in
+ * specifier position. The parse that analysis needs is the expensive part, and a module that only
+ * mentions these inside a literal, such as a compiled Markdown page's code samples, needs none.
  */
 export function mayUseServerOnlyApis(code: string): boolean {
   if (
@@ -100,11 +104,13 @@ export function mayUseServerOnlyApis(code: string): boolean {
   let previous = 0;
   let previousWordStart = -1;
 
-  // A string token, opened by the quote at `quote`, that names a builtin: `node:` anything, or a
-  // bare builtin name, alone or with a subpath, right after `from`, `import` or `require(`.
+  // A string token, opened by the quote at `quote`, right after `from`, `import` or `require(`,
+  // that names a builtin: `node:` anything, or a bare builtin name, alone or with a subpath.
   const startsBuiltinSpecifier = (quote: number) => {
     const start = quote + 1;
-    if (code.startsWith("node:", start)) return true;
+    if (code.startsWith("node:", start)) {
+      return NODE_SPECIFIER_POSITION_RE.test(code.slice(Math.max(0, quote - 200), quote));
+    }
     let end = start;
     while (end < code.length && isBuiltinNameCode(code.charCodeAt(end))) end += 1;
     const after = code.charCodeAt(end);
