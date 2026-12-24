@@ -196,8 +196,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/farm-cli
       '@farming-labs/polyroute':
-        specifier: 0.1.0-beta.7
-        version: 0.1.0-beta.7(vite@8.4.1)
+        specifier: 0.1.0-beta.8
+        version: 0.1.0-beta.8(vite@8.4.1)
       '@types/react':
         specifier: ^18.2.45
         version: 18.3.26
@@ -7907,8 +7907,8 @@ packages:
   /@farming-labs/orm@0.0.66:
     resolution: {integrity: sha512-YC68T6BDN/uDdMmInRD2mi8U70XqG28Uj9O5lLWHETQSsSqNrdY2NngZd2kycdzxDk+UuGfoIno3EgWKCFT6mA==}
 
-  /@farming-labs/polyroute@0.1.0-beta.7(vite@8.4.1):
-    resolution: {integrity: sha512-FYobaOkpKwEWIY24MeTRHg7oSd+k9+4BN3aFBH4kzmYx+CuLf35+wVjpH3pvf/0fZ5LTGE0oPW4Rvt9ch7t/wg==}
+  /@farming-labs/polyroute@0.1.0-beta.8(vite@8.4.1):
+    resolution: {integrity: sha512-t+eozuL1ZOyr/ajaQ3u5oiXoUOI2G8BsaUYMLLpTMTmXForr1BXTtVZwfKYp1qEOB3qg5n1MdwQlUQRLZGF1ag==}
     engines: {node: '>=22'}
     peerDependencies:
       '@farming-labs/polyroute-wasmtime': 0.0.0

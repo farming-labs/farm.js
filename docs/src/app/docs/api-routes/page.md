@@ -102,8 +102,8 @@ API client in `0.2.1`. To use the versions tested together, install Farm.js core
 Polyroute in your app. Add the Rust target on the machine where you build the app.
 
 ```sh
-pnpm add --save-exact @farm.js/core@0.2.7
-pnpm add -D --save-exact @farm.js/cli@0.2.7 @farming-labs/polyroute@0.1.0-beta.7
+pnpm add --save-exact @farm.js/core@0.2.17
+pnpm add -D --save-exact @farm.js/cli@0.2.17 @farming-labs/polyroute@0.1.0-beta.8
 rustup target add wasm32-wasip2
 ```
 
@@ -118,7 +118,7 @@ export default defineConfig({
 
 ### Rust routes
 
-For example, put the [prime-counting handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.7/examples/polyglot/app/api/primes/route.rs)
+For example, put the [prime-counting handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.8/examples/polyglot/app/api/primes/route.rs)
 at `src/app/api/primes/route.rs`. Start `farm dev` and request `/api/primes?limit=10` to get
 `{"limit":10,"primes":4}`. The Rust handler decides which HTTP methods it accepts.
 
@@ -127,7 +127,7 @@ at `src/app/api/primes/route.rs`. Start `farm dev` and request `/api/primes?limi
 A Go route is a `main` package with its own `go.mod` beside `route.go`, built with Go 1.27.1 or
 newer. Other `.go` files in that directory belong to the route, but only `route.go` defines the URL.
 
-Copy Polyroute’s [slug handler](https://github.com/farming-labs/polyroute/tree/v0.1.0-beta.7/examples/polyglot/app/api/slug)
+Copy Polyroute’s [slug handler](https://github.com/farming-labs/polyroute/tree/v0.1.0-beta.8/examples/polyglot/app/api/slug)
 (`route.go`, `go.mod`, and `go.sum`) into `src/app/api/slug/`, then request
 `/api/slug?text=Hello%20Farm.js` to get `{"slug":"hello-farm-js","text":"Hello Farm.js"}`.
 
@@ -144,7 +144,7 @@ Build it with componentize-py 0.26 (`pip install componentize-py==0.26.0`). comp
 the route’s top-level code once, at build time, and snapshots the result.
 
 Copy Polyroute’s
-[stats handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.7/examples/polyglot/app/api/stats/route.py)
+[stats handler](https://github.com/farming-labs/polyroute/blob/v0.1.0-beta.8/examples/polyglot/app/api/stats/route.py)
 to `src/app/api/stats/route.py`, then `POST` `[1, 2, 3, 4]` to `/api/stats` to get
 `{"count":4,"mean":2.5,"median":2.5}`.
 
@@ -154,9 +154,9 @@ to `src/app/api/stats/route.py`, then `POST` `[1, 2, 3, 4]` to `/api/stats` to g
 modules. It's in early pre-alpha, changes between releases, and its authors say not to use it in
 production yet, so treat a Blood route as an experiment.
 
-Blood routes need a Farm.js release newer than `0.2.17` and a Polyroute release newer than
-`0.1.0-beta.7`. The machine that builds the app needs [Blood 0.0.21](https://github.com/anomalyco/blood#get-started),
-Clang 16 or newer, and `wasm-ld`.
+Blood routes need Farm.js `0.2.17` and Polyroute `0.1.0-beta.8` or newer. The machine that
+builds the app needs [Blood 0.0.21](https://github.com/anomalyco/blood#get-started), Clang 16 or
+newer, and `wasm-ld`.
 
 A Blood route defines `handle`, which takes a request and returns a response:
 
