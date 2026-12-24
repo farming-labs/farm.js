@@ -132,6 +132,10 @@ function appendVary(headers: Headers, value: string): void {
 // 11 for Brotli, spending substantially more CPU for a small size gain; zstd
 // level 3 matches its fast default tier.
 const BROTLI_QUALITY = 5;
+// Node counts the buffer behind Brotli's window as memory held outside the heap: 8 MB per stream at
+// the default of 22 bits, which made a busy server collect its whole heap every few pages. A 1 MB
+// window still reaches back over a large page, whose hydration data repeats its text.
+const BROTLI_STREAM_WINDOW_BITS = 20;
 const ZSTD_LEVEL = 3;
 
 // Below this size the encoder costs more than it saves: a health check or a
@@ -337,7 +341,10 @@ function compressResponse(
       : encoding === "br"
         ? createBrotliCompress({
             flush: constants.BROTLI_OPERATION_FLUSH,
-            params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY },
+            params: {
+              [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY,
+              [constants.BROTLI_PARAM_LGWIN]: BROTLI_STREAM_WINDOW_BITS,
+            },
           })
         : createGzip({ flush: constants.Z_SYNC_FLUSH });
   const input = Readable.fromWeb(body as any);
