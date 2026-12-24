@@ -42,3 +42,5 @@ export {
   FARM_CLIENT_ROOT_ID,
   FARM_CLIENT_ROOT_MODULES,
 } from "./client-root-exports";
+/** @internal The source line and stack the development error page shows, for the RSC pipeline. */
+export { createDefaultErrorDiagnostics } from "./server/error-diagnostics";

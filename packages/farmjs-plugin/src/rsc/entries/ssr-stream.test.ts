@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { generateSsrEntry } from "./ssr.js";
 
-const entry = generateSsrEntry({
+const context = {
   srcDir: "src",
   outDir: "dist",
   basePath: "/",
@@ -9,7 +9,8 @@ const entry = generateSsrEntry({
   serverActions: { allowedOrigins: [], bodySizeLimit: 500_000 },
   deploymentId: "test",
   debug: false,
-});
+};
+const entry = generateSsrEntry(context);
 // Execute the emitted implementation, not a second copy of the algorithm.
 const start = entry.indexOf("function injectBeforeStream(");
 const end = entry.indexOf("/** Collect Node stream", start);
@@ -130,4 +131,27 @@ it("emits a chunk before EOF and propagates cancellation", async () => {
 it("uses the same byte-safe injector for streaming and legacy client scripts", () => {
   expect(entry.match(/injectBeforeStream\('<\/body><\/html>', clientScriptTag\)/g)).toHaveLength(2);
   expect(entry).toContain("injectBeforeStream('</head>', tag)");
+});
+
+it("leaves a server component's error to the RSC render's log in development only", () => {
+  const onError = (code: string, error: unknown) => {
+    const helpers = code.slice(
+      code.indexOf("function isFarmNavigationError(error) {"),
+      code.indexOf("const DEV_GLOBAL_CSS_HREF"),
+    );
+    const start = code.indexOf("      onError(error) {");
+    const handler = code.slice(start, code.indexOf("\n      },", start) + 8);
+    const log = vi.fn();
+    new Function("passThrough", "console", "error", `${helpers}; ({${handler}}).onError(error);`)(
+      { destroyed: false },
+      { error: log },
+      error,
+    );
+    return log.mock.calls.length;
+  };
+  const development = generateSsrEntry({ ...context, development: true });
+  const copied = Object.assign(new Error("server component"), { environmentName: "Server" });
+  expect(onError(development, copied)).toBe(0);
+  expect(onError(development, new Error("client component"))).toBe(1);
+  expect(onError(entry, copied)).toBe(1);
 });
