@@ -13382,10 +13382,14 @@ ${
 }
   const middlewareData = middlewareResult.data;
   const middlewareContext = middlewareResult.context;
+  // Middleware that set no header (or did not run) leaves the response as it is without middleware.
+  const ownMiddlewareHeaders = middlewareResult.headers.keys().next().done
+    ? undefined
+    : middlewareResult.headers;
   const middlewareHeaders = ${
     hasServerRuntimeIntegrations
-      ? "withFarmIntegrationSetCookies(middlewareResult.headers, farmIntegrationSetCookies)"
-      : "middlewareResult.headers"
+      ? "withFarmIntegrationSetCookies(ownMiddlewareHeaders, farmIntegrationSetCookies)"
+      : "ownMiddlewareHeaders"
   };
   // A Request's url is already serialized, so an unchanged href means middleware
   // kept the URL and the pre-middleware parse still describes it.
