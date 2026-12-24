@@ -87,6 +87,26 @@ function injectBeforeStream(markerText, tagOrResolve) {
           return -1;
         };
 
+  const concatBytes = (...parts) => {
+    const joined = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
+    let offset = 0;
+    for (const part of parts) {
+      joined.set(part, offset);
+      offset += part.length;
+    }
+    return joined;
+  };
+  // How many bytes at the end begin the marker without completing it.
+  const markerPrefixLength = (bytes) => {
+    for (let length = Math.min(marker.length - 1, bytes.length); length > 0; length--) {
+      const start = bytes.length - length;
+      let i = 0;
+      while (i < length && bytes[start + i] === marker[i]) i++;
+      if (i === length) return length;
+    }
+    return 0;
+  };
+
   return new TransformStream({
     transform(chunk, controller) {
       const bytes = typeof chunk === 'string' ? encoder.encode(chunk) : chunk;
@@ -95,23 +115,26 @@ function injectBeforeStream(markerText, tagOrResolve) {
         return;
       }
 
-      const pending = new Uint8Array(buffer.length + bytes.length);
-      pending.set(buffer);
-      pending.set(bytes, buffer.length);
+      const pending = buffer.length ? concatBytes(buffer, bytes) : bytes;
       const index = findMarker(pending);
       if (index >= 0) {
-        if (index) controller.enqueue(pending.subarray(0, index));
-        if (resolveTag()) controller.enqueue(insertion);
-        controller.enqueue(pending.subarray(index));
+        // One chunk: each one the response enqueues is a write of its own on the socket.
+        controller.enqueue(
+          resolveTag()
+            ? concatBytes(pending.subarray(0, index), insertion, pending.subarray(index))
+            : pending,
+        );
         buffer = new Uint8Array(0);
         injected = true;
         return;
       }
 
-      // Retain only a possible marker prefix, never the whole response.
-      const emitLength = Math.max(0, pending.length - marker.length + 1);
-      if (emitLength) controller.enqueue(pending.subarray(0, emitLength));
-      buffer = pending.slice(emitLength);
+      // Hold back only bytes that may begin the marker, and send the rest as it came.
+      const held = markerPrefixLength(pending);
+      if (held < pending.length) {
+        controller.enqueue(held ? pending.subarray(0, pending.length - held) : pending);
+      }
+      buffer = pending.slice(pending.length - held);
     },
     flush(controller) {
       if (buffer.length) controller.enqueue(buffer);
