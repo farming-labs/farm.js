@@ -1,4 +1,7 @@
-/** The experimental Rust, Go, and Python conventions are active only where Vite loaded Polyroute. */
+/** The extensions of the languages Polyroute compiles routes from. */
+const POLYROUTE_EXTENSIONS = ["rs", "go", "py", "blood"] as const;
+
+/** The experimental Rust, Go, Python, and Blood conventions are active only where Vite loaded Polyroute. */
 export function hasPolyroutePlugin(plugins?: readonly { name: string }[]): boolean {
   return plugins?.some((plugin) => plugin.name === "polyroute") === true;
 }
@@ -63,11 +66,12 @@ export async function hasPolyroutePluginOption(option: unknown): Promise<boolean
 }
 
 /**
- * Route entries Polyroute compiles. A Go route's other files and `go.mod`, and
- * the Python modules a `route.py` imports, are not entries.
+ * Route entries Polyroute compiles. A Go route's other files and `go.mod`, the
+ * Python modules a `route.py` imports, and a Blood route's other files and
+ * `package.blood` are not entries.
  */
 export function isPolyrouteRouteFileName(fileName: string): boolean {
-  return fileName === "route.rs" || fileName === "route.go" || fileName === "route.py";
+  return POLYROUTE_EXTENSIONS.some((extension) => fileName === `route.${extension}`);
 }
 
 /**
@@ -79,9 +83,7 @@ export function getPolyrouteRouteDeclarationFileName(routeFileName: string): str
 }
 
 export function isPolyrouteRouteDeclarationFileName(fileName: string): boolean {
-  return (
-    fileName === "route.d.rs.ts" || fileName === "route.d.go.ts" || fileName === "route.d.py.ts"
-  );
+  return POLYROUTE_EXTENSIONS.some((extension) => fileName === `route.d.${extension}.ts`);
 }
 
 export function isFarmAPIRouteFileName(fileName: string, polyroute = false): boolean {

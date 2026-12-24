@@ -809,7 +809,7 @@ fails and names the file. Load the module in the browser instead, with `@farm.js
 import, or deploy that server code to a Node target.
 
 From Farm.js `0.2.5` with Polyroute `0.1.0-beta.5` or newer,
-[Rust, Go, and Python API routes](/docs/api-routes#experimental-rust-go-and-python-routes) are the
+[Rust, Go, Python, and Blood API routes](/docs/api-routes#experimental-rust-go-python-and-blood-routes) are the
 exception on Cloudflare: their WebAssembly ships as Worker modules instead of files. With an older
 Farm.js or Polyroute, their Cloudflare build fails too.
 

@@ -38,7 +38,7 @@ function transformJSXRoute(content: string, lang: JSXRouteLang, filePath: string
 }
 
 /**
- * The HTTP methods a Rust, Go, or Python route's `route.d.<ext>.ts` declares as
+ * The HTTP methods a Rust, Go, Python, or Blood route's `route.d.<ext>.ts` declares as
  * values. Ambient (`declare`) exports count; type aliases and interfaces do not,
  * since the client reads each method with `typeof`.
  */
@@ -90,14 +90,14 @@ export interface APIRouteInfo {
   filePath: string;
   relativePath: string;
   /**
-   * The `route.d.<ext>.ts` file that types a Rust, Go, or Python route. Without one,
+   * The `route.d.<ext>.ts` file that types a Rust, Go, Python, or Blood route. Without one,
    * every method the route module exports is typed as an untyped endpoint.
    */
   declaration?: { filePath: string; relativePath: string };
 }
 
 export interface APITypeGeneratorOptions {
-  /** Include the Rust, Go, and Python routes Polyroute serves. */
+  /** Include the Rust, Go, Python, and Blood routes Polyroute serves. */
   polyroute?: boolean;
   /** @internal Shared build snapshot to reuse cached directory listings. */
   sourceSnapshot?: FarmSourceSnapshotStore;
@@ -361,7 +361,7 @@ export class APITypeGenerator {
       for (const method of allMethods) {
         const source = methodSources.get(method)!;
         if (!source.declaration && isPolyrouteRouteFileName(basename(source.filePath))) {
-          // Nothing describes the input or response of an undeclared Rust, Go, or Python route.
+          // Nothing describes the input or response of an undeclared Rust, Go, Python, or Blood route.
           if (!coreAPITypes.includes("TypedEndpoint")) coreAPITypes.push("TypedEndpoint");
           methodTypes.set(method, "TypedEndpoint<any, any>");
           continue;

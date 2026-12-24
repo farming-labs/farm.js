@@ -51,7 +51,7 @@ export interface GenerateFarmTypeArtifactsOptions {
   imageTypesOutFile?: string;
   i18nTypesOutFile?: string;
   i18nConfig?: ResolvedFarmI18nConfig;
-  /** The app loads Polyroute, so its Rust, Go, and Python API routes join the typed client. */
+  /** The app loads Polyroute, so its Rust, Go, Python, and Blood API routes join the typed client. */
   polyroute?: boolean;
   routes?: boolean;
   api?: boolean;
