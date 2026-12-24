@@ -2316,5 +2316,22 @@ if (document.readyState === 'loading') {
         return modules;
       },
     },
+    {
+      // Vite tells the browser only about modules it loaded, and `@vitejs/plugin-rsc` only about
+      // server modules. A client component that failed on the server is neither, so the client
+      // entry also hears of every edit to a module the server runs, once it compiled.
+      name: "@farm.js/plugin/rsc:hmr-edits",
+
+      hotUpdate: {
+        order: "post",
+        handler({ file, modules, server }) {
+          if (!rscEnabled || this.environment.name !== "rsc") return;
+          const { client, ssr } = server.environments;
+          if (modules.length > 0 || ssr?.moduleGraph.getModulesByFile(file)?.size) {
+            client.hot.send("farm:rsc-edit");
+          }
+        },
+      },
+    },
   ];
 }

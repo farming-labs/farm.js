@@ -17,8 +17,11 @@ const context: EntryContext = {
 };
 
 // Rebuild the generated boundary with its free variables supplied as params.
-function buildBoundary(deps: { farmNavigateRef: unknown; location: unknown }) {
-  const entry = generateClientEntry(context);
+function buildBoundary(
+  deps: { farmNavigateRef: unknown; location: unknown },
+  development: boolean,
+) {
+  const entry = generateClientEntry({ ...context, development });
   const start = entry.indexOf("class FarmNavigationErrorBoundary extends React.Component {");
   const end = entry.indexOf("async function main() {", start);
   const React = {
@@ -33,20 +36,24 @@ function buildBoundary(deps: { farmNavigateRef: unknown; location: unknown }) {
     "React",
     "farmNavigateRef",
     "location",
-    `${entry.slice(start, end)}\nreturn [FarmNavigationErrorBoundary, farmNotFoundRef];`,
+    `${entry.slice(start, end)}\nreturn [
+  FarmNavigationErrorBoundary,
+  farmNotFoundRef,
+  typeof farmEditedRef === "undefined" ? undefined : farmEditedRef,
+];`,
   )(React, deps.farmNavigateRef, deps.location);
 }
 
-function setup() {
+function setup({ development = false } = {}) {
   const navigate = vi.fn();
   const location = { reload: vi.fn() };
-  const [Boundary, notFoundRef] = buildBoundary({
-    farmNavigateRef: { current: navigate },
-    location,
-  });
+  const [Boundary, notFoundRef, editedRef] = buildBoundary(
+    { farmNavigateRef: { current: navigate }, location },
+    development,
+  );
   const showNotFound = vi.fn();
   notFoundRef.current = showNotFound;
-  return { Boundary, navigate, location, showNotFound };
+  return { Boundary, navigate, location, showNotFound, editedRef };
 }
 
 describe("RSC client navigation to a server component that fails", () => {
@@ -149,6 +156,24 @@ return FarmNavigationErrorBoundary;`,
     const navigated = new Boundary({ payload: {}, navigated: true, children: "page" });
     navigated.state = { ...navigated.state, ...Boundary.getDerivedStateFromError(error) };
     expect(navigated.render()).toBeNull();
+  });
+
+  it("loads a page again when an edit in development makes it fail", () => {
+    const { Boundary, location, editedRef } = setup({ development: true });
+    const error = new Error("edited component failed");
+    const page = new Boundary({ payload: {}, navigated: false, children: "page" });
+    page.state = { ...page.state, ...Boundary.getDerivedStateFromError(error) };
+    expect(() => page.render()).toThrow(error);
+    page.componentDidCatch(error);
+    expect(location.reload).not.toHaveBeenCalled();
+
+    // Left to React, the page would be empty until the developer reloads it.
+    editedRef.current = true;
+    expect(page.render()).toBeNull();
+    page.componentDidCatch(error);
+    expect(location.reload).toHaveBeenCalledTimes(1);
+
+    expect(setup().editedRef).toBeUndefined();
   });
 
   it("shows the not-found page for a notFound() that streamed after the first render's shell", () => {

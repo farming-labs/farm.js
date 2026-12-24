@@ -338,17 +338,27 @@ class FarmNavigationErrorBoundary extends React.Component {
       farmNotFoundRef.current?.(this.props.payload);
       return;
     }
-    if (this.props.navigated) location.reload();
+    if (this.props.navigated${ctx.development ? " || farmEditedRef.current" : ""}) location.reload();
   }
   render() {
-    if (this.state.error && !this.props.navigated && !isFarmLateNavigationError(this.state.error)) {
+    if (
+      this.state.error && !this.props.navigated${ctx.development ? " && !farmEditedRef.current" : ""} &&
+      !isFarmLateNavigationError(this.state.error)
+    ) {
       throw this.state.error;
     }
     return this.state.error ? null : this.props.children;
   }
 }
 const farmNotFoundRef = { current: null };
-function isFarmNotFoundError(error) {
+${
+  ctx.development
+    ? `// Set once Vite applies an edit here. A component that then fails would leave an empty page: the
+// page loads again instead, and the server answers with the error.
+const farmEditedRef = { current: false };
+`
+    : ""
+}function isFarmNotFoundError(error) {
   return Boolean(error) && error.digest === 'FARM_NOT_FOUND';
 }
 function isFarmLateNavigationError(error) {
@@ -395,7 +405,7 @@ ${
     : ""
 }
   let lastHistoryHref = location.href;
-  // Root component that manages RSC state
+${ctx.development ? "  let shownPayload = initial;\n" : ""}  // Root component that manages RSC state
   function BrowserRoot() {
     const [payload, set] = React.useState(initial);
     
@@ -417,7 +427,9 @@ ${
     // robots, Open Graph...), replaced as a page load of the route renders them.
     React.useEffect(() => {
       document.title = typeof payload.metadata?.title === 'string' ? payload.metadata.title : '';
-      applyMetadataHead(payload.metadataHead ?? '');
+      applyMetadataHead(payload.metadataHead ?? '');${
+        ctx.development ? "\n      shownPayload = payload;" : ""
+      }
     }, [payload]);
 ${
   i18n
@@ -726,17 +738,33 @@ ${withPlugins(`  // As in Farm's other entries, client plugins have set up befor
   });`
   }
   
-  // Handle HMR for server components
+${
+  ctx.development
+    ? `  // Handle HMR for server components
   // When server code changes, re-fetch and re-render
   if (import.meta.hot) {
-    import.meta.hot.on('rsc:update', () => {
+    const renderAgain = () => {
       debug('HMR update received, refetching...');
       // The server module compiles again, so an error it was reported with is over.
       document.querySelectorAll('vite-error-overlay').forEach((overlay) => overlay.close());
       refetch(location.href);
+    };
+    // While error.tsx or not-found.tsx stands in for the page, the edit that brings it back can be
+    // to a client component this document never loaded, which Vite doesn't report. So any edit to
+    // a module the server runs renders it again.
+    import.meta.hot.on('rsc:update', () => {
+      if (!shownPayload.standsIn) renderAgain();
+    });
+    import.meta.hot.on('farm:rsc-edit', () => {
+      if (shownPayload.standsIn) renderAgain();
+    });
+    import.meta.hot.on('vite:beforeUpdate', () => {
+      farmEditedRef.current = true;
     });
   }
-}
+`
+    : ""
+}}
 
 // Start the application
 main().catch((e) => {

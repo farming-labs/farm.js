@@ -333,6 +333,8 @@ export function generateRscEntry(ctx: EntryContext): string {
   // A static or revalidating page gets core's shared Cache-Control in production. farm dev keeps
   // pages out of shared caches, as core's dev server never sends an s-maxage.
   const sharedPageCache = ctx.development !== true;
+  // In development, marks the payload of an error.tsx or not-found.tsx shown in place of a page.
+  const standsIn = ctx.development === true ? "\n                standsIn: true," : "";
   const pageCacheArg = sharedPageCache ? ", farmPageCacheControl" : "";
   const localRouteCheck = (ctx.configRoutes?.rewrites.length ?? 0) > 0;
   // Build the glob pattern for discovering routes (Farm convention: src/app when routesDir unset)
@@ -2077,7 +2079,7 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
                 root: h('html', null,
                   h('head', null, h('meta', { charSet: 'utf-8' }), h('title', null, 'Error')),
                   h('body', null, h('div', { id: 'root' }, rootInner))),
-                rootContent: rootInner,
+                rootContent: rootInner,${standsIn}
                 metadata: { title: 'Error' },${
                   i18n ? "\n                i18n: getFarmI18nClientSnapshot() ?? null," : ""
                 }
@@ -2175,7 +2177,7 @@ async function renderFarmNotFoundPage(request, { late = false } = {}) {
         ),
         h('body', null, h('div', { id: 'root' }, rootInner)),
       ),
-      rootContent: rootInner,
+      rootContent: rootInner,${standsIn}
       metadataHead:
         '<title>' + notFoundHead.title + '</title>' + notFoundHead.viewport + notFoundHead.tags +
         (late ? '<meta name="robots" content="noindex">' : ''),

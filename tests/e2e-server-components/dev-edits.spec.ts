@@ -11,27 +11,48 @@ test.skip(
 const source = path.resolve("examples/server-components/src");
 
 /** Edits a file for the duration of `check`. */
-async function withEdit(file: string, from: string, to: string, check: () => Promise<void>) {
+async function withSource(
+  file: string,
+  edit: (source: string) => string,
+  check: () => Promise<void>,
+) {
   const target = path.join(source, file);
   const original = await readFile(target, "utf8");
-  if (!original.includes(from)) throw new Error(`${file} does not contain ${from}`);
-  await writeFile(target, original.replace(from, to));
+  await writeFile(target, edit(original));
+  // Vite's watcher reports a file once in 50 ms and drops a change that comes sooner.
+  const reportsAgain = new Promise((resolve) => setTimeout(resolve, 100));
   try {
     await check();
   } finally {
+    await reportsAgain;
     await writeFile(target, original);
   }
+}
+
+/** Replaces a part of a file for the duration of `check`. */
+function withEdit(file: string, from: string, to: string, check: () => Promise<void>) {
+  const edit = (original: string) => {
+    if (!original.includes(from)) throw new Error(`${file} does not contain ${from}`);
+    return original.replace(from, to);
+  };
+  return withSource(file, edit, check);
+}
+
+/** Clicks the counter once the page is interactive. */
+async function hydrated(page: Page) {
+  const counter = page.getByRole("button");
+  await expect(async () => {
+    if ((await counter.innerText()) === "Count: 5") await counter.click();
+    await expect(counter).toHaveText("Count: 6", { timeout: 250 });
+  }).toPass();
+  return counter;
 }
 
 /** Opens the home page and counts to 7. A reload or a new mount would start at 5 again. */
 async function openCounter(page: Page) {
   const payloads: string[] = [];
   await page.goto("/");
-  const counter = page.getByRole("button");
-  await expect(async () => {
-    if ((await counter.innerText()) === "Count: 5") await counter.click();
-    await expect(counter).toHaveText("Count: 6", { timeout: 250 });
-  }).toPass();
+  const counter = await hydrated(page);
   await counter.click();
   await expect(counter).toHaveText("Count: 7");
   page.on("request", (request) => {
@@ -84,4 +105,39 @@ test("a page that does not compile shows the error over the page until it is fix
   );
   await expect(overlay).toHaveCount(0);
   await expect(counter).toHaveText("Count: 7");
+});
+
+test("a client component that starts to throw shows error.tsx until it is fixed", async ({
+  page,
+}) => {
+  const boundary = page.getByTestId("error-boundary");
+  const withCounter = `import { Counter } from "../../../components/counter";
+export default function Page() {
+  return <Counter start={5} />;
+}
+`;
+  await withSource(
+    "app/next/broken/page.tsx",
+    () => withCounter,
+    async () => {
+      await page.goto("/next/broken");
+      await hydrated(page);
+      // Twice: the document that shows error.tsx never loaded the component it waits for.
+      for (let round = 0; round < 2; round++) {
+        await withEdit(
+          "components/counter.tsx",
+          "  const [",
+          '  throw new Error("failed");\n  const [',
+          async () => {
+            await expect(boundary).toBeVisible();
+            // The document hears of the next edit once its scripts run.
+            await page.waitForFunction(() => "__FARM_RSC_HYDRATED" in globalThis);
+          },
+        );
+        await expect(boundary).toHaveCount(0);
+        await hydrated(page);
+      }
+    },
+  );
+  await expect(boundary).toBeVisible();
 });
