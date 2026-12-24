@@ -1,0 +1,66 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import farmRsc from "./index.js";
+import { linkRscFixtureDependencies } from "./test-fixture-dependencies.js";
+
+const { FARM_CLIENT_ROOT_ID, FARM_CLIENT_ROOT_MODULES } = createRequire(import.meta.url)(
+  "@farm.js/core/server",
+) as typeof import("@farm.js/core/server");
+
+const plugin = (name: string) => farmRsc().find((candidate) => candidate.name === name)! as any;
+
+describe("@farm.js/core imports in an rsc app", () => {
+  it("gives browser code the root entry's browser exports", () => {
+    const { applyToEnvironment, resolveId, load } = plugin("@farm.js/plugin/rsc:client-core-root");
+    expect(["client", "ssr", "rsc"].filter((name) => applyToEnvironment({ name }))).toEqual([
+      "client",
+    ]);
+    expect(resolveId("@farm.js/core")).toBe(FARM_CLIENT_ROOT_ID);
+    // What the dev server's alias makes of it.
+    const entry = createRequire(import.meta.url).resolve("@farm.js/core");
+    expect(resolveId(path.join(path.dirname(entry), "index.mjs"))).toBe(FARM_CLIENT_ROOT_ID);
+    expect(resolveId("@farm.js/core/client")).toBeNull();
+    expect(load(FARM_CLIENT_ROOT_ID)).toContain('from "@farm.js/core/client"');
+  });
+
+  it("pre-bundles those exports, and never the root entry", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "farm-rsc-core-root-"));
+    try {
+      linkRscFixtureDependencies(root);
+      const file = path.join(root, "src/app/link.tsx");
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, '"use client";\nexport { Link } from "@farm.js/core";\n');
+      const resolved = await plugin("@farm.js/plugin/rsc:config").config(
+        { root, experimental: { serverComponents: true } },
+        { command: "serve", mode: "development" },
+      );
+      const { include, rolldownOptions } = resolved.environments.client.optimizeDeps;
+      expect(include).toEqual(expect.arrayContaining([...FARM_CLIENT_ROOT_MODULES]));
+      expect(include).not.toContain("@farm.js/core");
+      // A package that imports the root entry is bundled with its browser exports too.
+      const [bundled] = rolldownOptions.plugins;
+      expect(bundled.resolveId("@farm.js/core")).toBe(FARM_CLIENT_ROOT_ID);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("gives a server component in development a reference to Link, and the rest as it was", async () => {
+    const { applyToEnvironment, transform } = plugin("@farm.js/plugin/rsc:core-runtime-dev");
+    expect(["client", "ssr", "rsc"].filter((name) => applyToEnvironment({ name }))).toEqual([
+      "rsc",
+    ]);
+    const rewrite = async (code: string) => (await transform(code, "/src/app/page.tsx"))?.code;
+    expect(await rewrite('import { Link } from "@farm.js/core";\nLink;\n')).toBe(
+      'import { Link } from "@farm.js/core/client";\nLink;\n',
+    );
+    expect(await rewrite('import { after, Link as A } from "@farm.js/core";\nA;\n')).toBe(
+      'import { after } from "@farm.js/core"; import { Link as A } from "@farm.js/core/client";\nA;\n',
+    );
+    expect(await rewrite('import { after, getTheme } from "@farm.js/core";\n')).toBeUndefined();
+    expect(await rewrite('import * as core from "@farm.js/core";\n')).toBeUndefined();
+  });
+});

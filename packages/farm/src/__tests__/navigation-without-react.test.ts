@@ -115,12 +115,14 @@ export default function Crop({ params }) {
 async function resolveNavigation(server: ViteDevServer, root: string) {
   const page = path.join(root, "src", "app", "crops", "[name]", "page.js");
   const resolve = async (environment: "client" | "ssr") => {
-    const resolved = await server.environments[environment].pluginContainer.resolveId(
-      "@farm.js/core/navigation",
-      page,
+    const { pluginContainer, depsOptimizer } = server.environments[environment];
+    const id = (await pluginContainer.resolveId("@farm.js/core/navigation", page))?.id ?? "";
+    // The browser gets a pre-bundled copy: compare the entry it was made from.
+    const prebundled = depsOptimizer?.metadata.depInfoList.find(
+      ({ file }) => file === id.split("?", 1)[0],
     );
     return path
-      .relative(packageRoot, resolved?.id ?? "")
+      .relative(packageRoot, prebundled?.src ?? id)
       .split(path.sep)
       .join("/");
   };

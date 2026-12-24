@@ -16,6 +16,7 @@ import {
   silenceFarmSsrPreTransformErrors,
 } from "./dev-module";
 import { createBundledEnv } from "./env";
+import { createFarmClientRootModule, FARM_CLIENT_ROOT_ID } from "./client-root-exports";
 import { createRunnableDevEnvironment, parseSync } from "vite";
 import {
   hasPolyroutePlugin,
@@ -508,6 +509,26 @@ export function farmI18nClientBridgePlugin(): Plugin {
     load(id) {
       if (id !== FARM_I18N_CLIENT_BRIDGE_ID) return null;
       return 'export { createTranslator, format, getLocale, getLocaleSource, t } from "@farm.js/core/i18n/client";';
+    },
+  };
+}
+
+/**
+ * In development, browser code that imports `@farm.js/core` gets the exports a client build gives
+ * it. The entry itself loads the server and the build, and failed before the page hydrated.
+ */
+export function farmClientRootPlugin(): Plugin {
+  return {
+    name: "farm:client-root",
+    enforce: "pre",
+    apply: "serve",
+    resolveId(id, _importer, options) {
+      return id === "@farm.js/core" && isClientEnvironment(this, options)
+        ? FARM_CLIENT_ROOT_ID
+        : null;
+    },
+    load(id) {
+      return id === FARM_CLIENT_ROOT_ID ? createFarmClientRootModule() : null;
     },
   };
 }
@@ -10089,6 +10110,7 @@ export async function defineConfig(config: FarmVitePluginOptions = {}): Promise<
       ...reactRefreshPlugins,
       viteBrowserExternalPlugin,
       farmI18nClientBridgePlugin(),
+      farmClientRootPlugin(),
       farmServerOnlyEntriesPlugin({ distDir: config.distDir || ".farm" }),
       farmNavigationPlugin(config.renderer),
       farmIslandContainersPlugin(config),

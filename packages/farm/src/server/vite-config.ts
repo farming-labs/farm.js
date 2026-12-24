@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { UserConfig as ViteUserConfig } from "vite";
 import { isPackageSpecifier } from "../build/node-module-bundle";
+import { FARM_CLIENT_ROOT_MODULES } from "../client-root-exports";
 import {
   getFarmRendererCapabilities,
   isFarmRendererDisabled,
@@ -23,7 +24,9 @@ export const FARM_CLIENT_OPTIMIZE_DEPS_INCLUDE = [
   "react-dom/client",
   "react/jsx-runtime",
   "react/jsx-dev-runtime",
-  "@farm.js/core/client",
+  // `@farm.js/core/client`, and what else the root entry stands for in browser code: Vite's scan
+  // does not follow that import, so it would find these on the first page request.
+  ...FARM_CLIENT_ROOT_MODULES,
   "@farm.js/core/plugin/client",
   "@farm.js/core/deferred",
   "@farm.js/core/deployment",
