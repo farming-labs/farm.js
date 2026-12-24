@@ -1,0 +1,20 @@
+@derive(std.Json)
+struct Answer { limit: u32, primes: u32 }
+
+fn is_prime(candidate: u32) -> bool {
+    let divisor: u32 = 2
+    while divisor * divisor <= candidate {
+        if candidate % divisor == 0 { return false }
+        divisor += 1
+    }
+    true
+}
+
+pub fn handle(request: polyroute.Request) -> polyroute.Response {
+    let limit = (std.num.parse_u64(request.query("limit") ?? "") ?? 0).to_u32()
+    let primes: u32 = 0
+    for candidate in 2..limit {
+        if is_prime(candidate) { primes += 1 }
+    }
+    polyroute.Response.json(Answer { limit, primes })
+}

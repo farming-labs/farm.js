@@ -2646,7 +2646,7 @@ export function farmPlugin(
           isFarmAPIRouteFileName(path.posix.basename(normalized), polyroute)
         );
       };
-      // A Rust, Go, or Python route's `route.d.<ext>.ts` types it in the API client.
+      // A Rust, Go, Python, or Blood route's `route.d.<ext>.ts` types it in the API client.
       const isApiRouteDeclarationFile = (file: string) => {
         const normalized = file.replace(/\\/g, "/");
         return (

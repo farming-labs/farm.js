@@ -394,6 +394,8 @@ describe("APITypeGenerator", () => {
           "",
         ].join("\n"),
       );
+      write("api/greet/route.blood", "pub fn handle() {}\n");
+      write("api/greet/route.d.blood.ts", "export declare function GET(): Promise<Response>;\n");
       write("api/stats/route.py", "def POST(request): ...\n");
       write("api/stats/route.d.py.ts", "export type Stats = { count: number };\n");
       return { root, appDir };
@@ -413,6 +415,16 @@ describe("APITypeGenerator", () => {
       const routes = new APITypeGenerator(appDir, { polyroute: true }).scanAPIRoutes();
 
       expect(routes).toEqual([
+        {
+          path: "/api/greet",
+          methods: ["GET"],
+          filePath: path.join(appDir, "api", "greet", "route.blood"),
+          relativePath: path.join("api", "greet", "route.blood"),
+          declaration: {
+            filePath: path.join(appDir, "api", "greet", "route.d.blood.ts"),
+            relativePath: path.join("api", "greet", "route.d.blood.ts"),
+          },
+        },
         expect.objectContaining({ path: "/api/hello", methods: ["GET"] }),
         {
           path: "/api/primes",
@@ -478,7 +490,11 @@ describe("APITypeGenerator", () => {
       try {
         const routes = new APITypeGenerator(appDir, { polyroute: true }).scanAPIRoutes();
 
-        expect(routes.map((route) => route.path)).toEqual(["/api/hello", "/api/primes"]);
+        expect(routes.map((route) => route.path)).toEqual([
+          "/api/greet",
+          "/api/hello",
+          "/api/primes",
+        ]);
         expect(warn).toHaveBeenCalledTimes(1);
         expect(warn.mock.calls[0]![0]).toBe(`Failed to read route declaration ${declarationPath}:`);
       } finally {
