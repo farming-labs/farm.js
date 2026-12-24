@@ -1444,7 +1444,7 @@ async function resolveFarmRequest(farmCacheGuard, request, context${configRoutes
   let matchedPage = null;
   let errorData = new Map();
   let errorContext = new Map();
-  let errorHeaders = new Headers();
+  let errorHeaders = new Headers();${ctx.development === true ? "\n  const farmRenderErrors = [];" : ""}
   try {
   debug('Handling request:', request.method, url.pathname);
 ${
@@ -1960,7 +1960,11 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
     // Full RSC mode with streaming
     debug('Using RSC streaming mode');
     
-    const rscStream = renderToReadableStream(payload, { onError: farmRscOnError${ctx.actionsEnabled ? ", temporaryReferences" : ""} });
+    const rscStream = renderToReadableStream(payload, { onError: ${
+      ctx.development === true
+        ? "(error) => (farmRenderErrors.push(error), farmRscOnError(error))"
+        : "farmRscOnError"
+    }${ctx.actionsEnabled ? ", temporaryReferences" : ""} });
     
     if (acceptHeader.includes('text/x-component')) {
       debug('Returning RSC stream for client navigation');
@@ -2035,6 +2039,17 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
       );
       if (notFoundPage) return applyProductionMiddlewareHeaders(notFoundPage, errorHeaders);
       return new Response('Not Found', { status: 404, headers: { 'cache-control': 'no-store' } });
+    }${
+      ctx.development === true
+        ? `
+    // A server component's error arrives as React's copy, whose stack Vite's source maps moved to
+    // other lines: use the error that was thrown.
+    err = farmRenderErrors.find((error) => error?.message === err?.message) ?? err;
+    // Without an error.tsx, the dev server logs the error and shows it on its error page.
+    if (request.method !== 'POST' && !getMatchingBoundary(matchedPage?.pattern, errors, 'error')) {
+      throw err;
+    }`
+        : ""
     }
     console.error('[RSC] Handler error:', err);
     if (request.method === 'POST') {
@@ -2113,11 +2128,15 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
         console.error('[RSC] Error boundary render failed:', fallbackError);
       }
     }
-    const message = 'Internal Server Error';
+${
+  ctx.development === true
+    ? "    throw err;"
+    : `    const message = 'Internal Server Error';
     return new Response(JSON.stringify({ error: true, url: request.url, status: 500, message }), {
       status: 500,
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
-    });
+    });`
+}
   }
 }
 

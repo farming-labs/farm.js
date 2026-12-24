@@ -141,3 +141,27 @@ export default function Page() {
   );
   await expect(boundary).toBeVisible();
 });
+
+for (const { name, file, before } of [
+  { name: "a page", file: "app/page.tsx", before: "  return (" },
+  { name: "a client component", file: "components/counter.tsx", before: "  const [" },
+]) {
+  test(`${name} that throws shows the error page with its source until it is fixed`, async ({
+    page,
+  }) => {
+    const { counter } = await openCounter(page);
+    const heading = page.getByRole("heading", { level: 1 });
+    // The error page hears of the next edit once it is connected to the dev server.
+    const connected = page.waitForEvent("console", (message) =>
+      message.text().includes("[vite] connected"),
+    );
+    await withEdit(file, before, `  throw new Error("it failed");\n${before}`, async () => {
+      await expect(heading).toHaveText("Something went wrong");
+      await expect(page.getByText("it failed", { exact: true })).toBeVisible();
+      await expect(page.getByText(`src/${file}:5:9`, { exact: true })).toBeVisible();
+      await connected;
+    });
+    await expect(heading).toHaveText("Home");
+    await expect(counter).toHaveText("Count: 5");
+  });
+}

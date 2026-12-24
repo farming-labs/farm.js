@@ -138,6 +138,7 @@ const { normalizeFarmDeploymentId } = require_(
   "@farm.js/core/deployment",
 ) as typeof import("@farm.js/core/deployment");
 const {
+  createDefaultErrorDiagnostics,
   getFarmLayerAliases,
   getFarmSourceRoots,
   inspectStaticMetadataImage,
@@ -450,6 +451,8 @@ const RSC_CLIENT_ENTRY = "./.farm/rsc-entries/entry.browser.tsx";
 /** The mobile client entry a build of an app with a `mobile` block adds. */
 const RSC_MOBILE_CLIENT_ENTRY = "./.farm/rsc-entries/entry.mobile.tsx";
 const VIRTUAL_HYDRATE_ENTRY = "virtual:@farm.js/rsc/hydrate";
+/** Sent to the browser after an edit to a module the server runs. */
+const RSC_EDIT_EVENT = "farm:rsc-edit";
 const OPTIMIZED_BOUNDARY_ADAPTER = "@farm.js/plugin/rsc/optimized-boundary";
 const STRATA_PACKAGE = "@farming-labs/strata";
 const RSC_MIDDLEWARE_CONFIG_QUERY = "?farm-rsc-middleware";
@@ -542,22 +545,32 @@ function isOptimizedBoundaryModule(id: string): boolean {
   );
 }
 
-/** The development error page for a failed RSC render: core's error page, with the real error. */
-function createRscDevErrorDocument(error: unknown, method: string, pathname: string): string {
-  const failure = error instanceof Error ? error : new Error(String(error));
+/**
+ * The development error page for a failed RSC render: core's error page, with the real error and
+ * the line of the app it comes from. It loads the page again after an edit, which may fix it.
+ */
+function createRscDevErrorDocument(
+  error: unknown,
+  method: string,
+  pathname: string,
+  root: string,
+): string {
+  const diagnostics = createDefaultErrorDiagnostics(error, root);
   const markup = createDefaultErrorMarkup({
     statusCode: 500,
     requestPath: pathname,
     method,
-    message: failure.message,
-    errorName: failure.name,
-    stack: failure.stack,
+    message: diagnostics.message,
+    errorName: diagnostics.name,
+    stack: diagnostics.stack,
+    sourceFrame: diagnostics.sourceFrame,
     development: true,
     mode: "development",
     farmVersion: FARM_VERSION,
     nodeVersion: process.version,
   });
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>500 · Farm.js</title></head><body>${markup}</body></html>`;
+  const reloadAfterEdit = `<script type="module">import { createHotContext } from "/@vite/client";createHotContext("/@farm.js/rsc-error-page").on("${RSC_EDIT_EVENT}", () => location.reload());</script>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>500 · Farm.js</title>${reloadAfterEdit}</head><body>${markup}</body></html>`;
 }
 
 function resolveOptimizedBoundaryRuntimeRoot(): string {
@@ -2252,7 +2265,7 @@ if (document.readyState === 'loading') {
               res.statusCode = 500;
               res.setHeader("Content-Type", "text/html; charset=utf-8");
               res.setHeader("Cache-Control", "no-store");
-              res.end(createRscDevErrorDocument(rscError, method, pathname));
+              res.end(createRscDevErrorDocument(rscError, method, pathname, server.config.root));
             }
           });
         };
@@ -2319,7 +2332,8 @@ if (document.readyState === 'loading') {
     {
       // Vite tells the browser only about modules it loaded, and `@vitejs/plugin-rsc` only about
       // server modules. A client component that failed on the server is neither, so the client
-      // entry also hears of every edit to a module the server runs, once it compiled.
+      // entry and the error page also hear of every edit to a module the server runs, once it
+      // compiled.
       name: "@farm.js/plugin/rsc:hmr-edits",
 
       hotUpdate: {
@@ -2328,7 +2342,7 @@ if (document.readyState === 'loading') {
           if (!rscEnabled || this.environment.name !== "rsc") return;
           const { client, ssr } = server.environments;
           if (modules.length > 0 || ssr?.moduleGraph.getModulesByFile(file)?.size) {
-            client.hot.send("farm:rsc-edit");
+            client.hot.send(RSC_EDIT_EVENT);
           }
         },
       },

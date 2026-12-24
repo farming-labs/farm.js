@@ -36,3 +36,5 @@ export { resolveFarmMCPConfig, resolveFarmMCPPlugin, type FarmMCPUserConfig } fr
 export { inspectStaticMetadataImage, type StaticMetadataImageInfo } from "./static-metadata-image";
 /** @internal */
 export { isOptionalPeerInstalled, VERCEL_OG_INSTALL_HINT } from "./optional-peer";
+/** @internal The source line and stack the development error page shows, for the RSC pipeline. */
+export { createDefaultErrorDiagnostics } from "./server/error-diagnostics";
