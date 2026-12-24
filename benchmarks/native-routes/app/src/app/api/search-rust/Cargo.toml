@@ -1,0 +1,16 @@
+[package]
+name = "search-route"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "search-route"
+path = "route.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wstd = "0.5"
+
+[workspace]
