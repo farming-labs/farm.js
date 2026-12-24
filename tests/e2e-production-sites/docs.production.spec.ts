@@ -955,6 +955,27 @@ test("article sidebar moves straight to a clicked section while the page scrolls
   await expect(viby).toHaveAttribute("aria-current", "location");
 });
 
+test("article figures keep their height when they hydrate", async ({ page }) => {
+  // Growing then would move every section below, away from where a followed link is scrolling to.
+  const figures = page.locator(".blog-figure");
+  const heights = () =>
+    figures.evaluateAll((all) => all.map((figure) => figure.getBoundingClientRect().height));
+  await page.route("**/*.js", (route) => route.abort());
+  await page.goto("/blog/0.1.0");
+  await page.evaluate(() => document.fonts.ready);
+  const served = await heights();
+  expect(served.length).toBeGreaterThan(0);
+  await expect(figures.first()).not.toHaveAttribute("data-ready", "");
+  await expect(figures.first().locator(".bf-controls")).toBeHidden();
+
+  await page.unroute("**/*.js");
+  await page.reload();
+  await page.evaluate(() => document.fonts.ready);
+  for (const figure of await figures.all()) await expect(figure).toHaveAttribute("data-ready", "");
+  await expect(figures.first().locator(".bf-controls")).toBeVisible();
+  expect(await heights()).toEqual(served);
+});
+
 test("agents page connects the blog, planned capabilities, and Markdown", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));

@@ -443,8 +443,11 @@
   clip-path: inset(50%);
   white-space: pre;
 }
+/* Hidden until the figure hydrates, but in place: growing then would move the page below it, and a
+   section link followed meanwhile would land short of its heading. */
 .bf-controls {
-  display: none;
+  display: flex;
+  visibility: hidden;
   position: sticky;
   left: 0;
   justify-content: center;
@@ -452,7 +455,12 @@
   margin-top: 0.8rem;
 }
 .blog-figure[data-ready] .bf-controls {
-  display: flex;
+  visibility: visible;
+}
+@media (scripting: none) {
+  .bf-controls {
+    display: none;
+  }
 }
 .bf-controls button {
   display: inline-flex;
