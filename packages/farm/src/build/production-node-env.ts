@@ -6,6 +6,8 @@ export {
   createFarmAzureEntry,
   resolveNitroAzureUtils,
 } from "../nitro/azure-entry";
+// It serves static files from the server as Farm.js's own build does, too.
+export { createNitroStaticRangePlugin } from "../nitro/static-range";
 
 const productionNodeEnvStateKey = Symbol.for("@farm.js/core/production-node-env-state");
 
