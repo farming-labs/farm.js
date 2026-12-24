@@ -8655,6 +8655,10 @@ function generateVirtualEntryCode(
   // experimental.staticNotFound: the build renders the not-found page once for Vercel to serve.
   const farmStaticNotFoundBuild =
     preset === "vercel" && config.experimental?.staticNotFound === true && !farmRendererDisabled;
+  // Farm answers every request on Vercel, so it is Farm that turns an isr route rule into the
+  // Cache-Control Vercel's CDN stores a page by.
+  const appliesIsrRules =
+    preset === "vercel" && Object.values(config.routeRules || {}).some((rule) => rule?.isr);
   // experimental.staticPages, or a route rule that prerenders pages: the build prerenders pages
   // that set no rendering mode, and the server tells it which renders read request state. With
   // neither, the server carries none of it.
@@ -14055,7 +14059,18 @@ ${
       // render that reads nothing of the request is that shared page, whatever its route config.
       const farmRouteRuleCached =
         Boolean(adapterContext?.routeRuleCache) &&
-        (request.method === "GET" || request.method === "HEAD");
+        (request.method === "GET" || request.method === "HEAD");${
+          appliesIsrRules
+            ? `
+      // An isr route rule is the page's revalidate, in seconds, when it sets no mode of its own.
+      // The rule may cover pages its author did not think of, so a render that read this
+      // visitor's cookies, by any helper, stays theirs.
+      const farmRouteRuleCacheControl =
+        adapterContext?.routeRuleIsr > 0 && resolveRouteRenderingView(route).dynamic !== "force-dynamic"
+          ? "public, s-maxage=" + adapterContext.routeRuleIsr + ", stale-while-revalidate=300"
+          : null;`
+            : ""
+        }
 
       // Get the page component and metadata
       let PageComponent = route.module.default;
@@ -14326,7 +14341,8 @@ ${
         // whole for every request, so a cache hit stays a hit. Other routes leave out what the
         // navigating browser keeps: the layouts it shows and the values it holds.
         const farmSharedCacheableRoute =
-          farmRouteRuleCached || Boolean(getRouteSharedCacheControl(route, pprCanCache));
+          farmRouteRuleCached ||
+          Boolean(getRouteSharedCacheControl(route, pprCanCache)${appliesIsrRules ? " || farmRouteRuleCacheControl" : ""});
         if (farmSharedCacheableRoute) ignoreFarmHeldValues();
         const farmLayoutKeyOf = getFarmLayoutKey;
         // A navigation the browser renders in its layout's React root rebuilds a server-tree page
@@ -14746,6 +14762,20 @@ ${
           delete responseHeaders["Cache-Control"];
         }
         const farmI18nSnapshot = getFarmI18nSnapshot();${
+          appliesIsrRules
+            ? `
+        if (
+          farmRouteRuleCacheControl &&
+          !sharedCacheControl &&
+          !farmRouteRuleCached &&
+          !renderedPage.stream &&
+          !hasRequestScopedRender &&
+          !renderReadCookies()
+        ) {
+          responseHeaders["Cache-Control"] = farmRouteRuleCacheControl;
+        }`
+            : ""
+        }${
           farmIslandsMode
             ? `
         // Islands mode: a navigation that names the values it holds, or the layouts it shows,
@@ -17350,6 +17380,20 @@ export function guardFarmCacheRule(cached) {
 `
     : ""
 }
+${
+  isVercel
+    ? `
+// The seconds an isr route rule lets Vercel's CDN keep a page. Without an end (isr: true) it
+// keeps the page until the next deployment, whose cache starts empty. A swr or cache rule goes
+// through Nitro's cache, which sets its own Cache-Control.
+function resolveFarmIsrSeconds(rules) {
+  if (!rules?.isr || rules.cache) return 0
+  const seconds = typeof rules.isr === 'object' ? rules.isr.expiration : rules.isr
+  return typeof seconds === 'number' ? seconds : 31536000
+}
+`
+    : ""
+}
 // Export the event handler for Nitro
 export default async function farmNitroEventHandler(event) {
   registerFarmCloseHook()
@@ -17368,6 +17412,11 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     onResponseFinished: createResponseFinishedHook(event),
     trustedLocalOrigin: ${imageRuntime === "none" ? "undefined" : "resolveTrustedLocalOrigin(event, request)"},
     clientAddress: resolveFarmClientAddress(event),${
+      isVercel
+        ? `
+    routeRuleIsr: resolveFarmIsrSeconds(event.context?.routeRules),`
+        : ""
+    }${
       hasNitroCacheRouteRules
         ? `
     routeRuleCache: Boolean(event.context?.routeRules?.cache) && event.context[farmRuleCacheKey] !== false,
