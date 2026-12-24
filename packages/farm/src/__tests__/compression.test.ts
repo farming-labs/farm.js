@@ -28,6 +28,10 @@ function createManager() {
 }
 
 describe("compression plugin", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("compresses response bytes and removes the identity content length", async () => {
     const body = "farm-response-".repeat(128);
     const manager = createManager();
@@ -94,6 +98,57 @@ describe("compression plugin", () => {
     // Compare against the same Node version's real streaming encoder, avoiding
     // a timing assertion or a compressed-byte snapshot tied to a zlib release.
     expect(actual).toEqual(Buffer.concat(expected));
+  });
+
+  it("compresses a page in one call when all of it comes a few turns later", async () => {
+    // As a React Server Components page does. Only `setTimeout` is held back, so the wait for the
+    // first chunk cannot run out on a slow machine.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const parts = ["<html>", "server-component-".repeat(128), "</html>"];
+    const response = await createManager().runRuntimeRequest(
+      new Request("https://farm.test/", { headers: { "accept-encoding": "br" } }),
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            async start(controller) {
+              for (let turn = 0; turn < 3; turn++) await new Promise((r) => setImmediate(r));
+              for (const part of parts) controller.enqueue(new TextEncoder().encode(part));
+              controller.close();
+            },
+          }),
+          { headers: { "content-type": "text/html" } },
+        ),
+    );
+
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(
+      brotliCompressSync(parts.join(""), { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }),
+    );
+    // The wait ended with the first chunk.
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("answers before a slow stream sends its first chunk", async () => {
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const response = await createManager().runRuntimeRequest(
+      new Request("https://farm.test/", { headers: { "accept-encoding": "br" } }),
+      () =>
+        new Response(new ReadableStream<Uint8Array>({ start: (c) => void (source = c) }), {
+          headers: { "content-type": "application/x-ndjson" },
+        }),
+    );
+    expect(response.headers.get("content-encoding")).toBe("br");
+
+    // The first chunk reaches the client while the stream is open.
+    const reader = response.body!.getReader();
+    source.enqueue(new TextEncoder().encode('{"row":1}\n'));
+    const first = await reader.read();
+    expect(first.done).toBe(false);
+    source.close();
+    const rest: Uint8Array[] = [first.value!];
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      rest.push(part.value);
+    }
+    expect(brotliDecompressSync(Buffer.concat(rest)).toString()).toBe('{"row":1}\n');
   });
 
   it("streams Brotli with a 1 MB window, enough for text a large page repeats", async () => {
