@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "../build";
 import { loadConfig, resolveConfig } from "../config";
-import { routeRulesToNitroRouteRules, setVercelSwrLifetimes } from "../route-rules";
+import { routeRulesToNitroRouteRules, mapVercelSwrRules } from "../route-rules";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -73,9 +73,10 @@ describe("swr route rules on Vercel", () => {
       "/off": { swr: false },
       "/uncached": { swr: 60, cache: false },
     };
-    expect(setVercelSwrLifetimes(rules)).toEqual({
+    expect(mapVercelSwrRules(rules)).toEqual({
       ...rules,
       "/cached": { cache: { swr: true, maxAge: 45 }, isr: 45 },
+      "/uncached": { swr: 60, cache: false, isr: false },
     });
   });
 });

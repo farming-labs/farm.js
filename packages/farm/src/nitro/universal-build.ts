@@ -164,7 +164,7 @@ import {
 } from "../app-markdown";
 import { resolveFarmMdxComponentsModulePath, resolveMdxConfig } from "../app-markdown-config";
 import type { ProgrammaticRedirectRoute } from "../routes";
-import type { NitroConfig } from "nitro/types";
+import type { Nitro, NitroConfig, RollupConfig } from "nitro/types";
 import { resolveFarmVercelSkewProtection } from "./vercel-skew-protection";
 import { applyFarmCspHashesToHtml, createFarmCspNonce } from "../security";
 import { _runWithFarmCspNonce } from "../server/request";
@@ -185,7 +185,7 @@ import {
   isPrerenderRouteRule,
   nitroRouteRulesBelowBasePath,
   routeRulesToNitroRouteRules,
-  setVercelSwrLifetimes,
+  mapVercelSwrRules,
 } from "../route-rules";
 import { findFarmConfigFile, getFarmAppDirectories } from "../layers";
 import { HOISTED_HEAD_ELEMENT } from "../server/full-document";
@@ -2251,6 +2251,17 @@ function varyFarmNitroCacheRules(
       return [source, { ...rule, cache: { ...cache, varies } }];
     }),
   );
+}
+
+/** Runs `change` on the bundler config of a Nitro build before it starts. */
+function hookBundlerConfig(
+  nitro: Pick<Nitro, "hooks">,
+  change: (config: RollupConfig) => void,
+): void {
+  nitro.hooks.hook("build:config", (_nitro, config) => {
+    const bundlerConfig = config.rollup ?? config.rolldown;
+    if (bundlerConfig) change(bundlerConfig as RollupConfig);
+  });
 }
 
 /**
@@ -17626,7 +17637,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   );
   const nitroRouteRules = routeRulesToNitroRouteRules(config.routeRules);
   const configuredNitroRouteRules = nitroRouteRulesBelowBasePath(
-    varyFarmNitroCacheRules(isVercel ? setVercelSwrLifetimes(nitroRouteRules) : nitroRouteRules, [
+    varyFarmNitroCacheRules(isVercel ? mapVercelSwrRules(nitroRouteRules) : nitroRouteRules, [
       ...(config.md.enabled ? ["accept"] : []),
       ...(shouldBuildFarmMobileClient(config) ? ["x-farm-shell"] : []),
       ...(resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands"
@@ -17743,7 +17754,11 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     ...(farmAzureEntryPath
       ? {
           entry: farmAzureEntryPath,
-          azure: { config: { platform: { apiRuntime: AZURE_API_RUNTIME } } },
+          // Farm's entry exports the handler `function.json` names (the v3 programming model).
+          azure: {
+            functionsVersion: 3,
+            config: { platform: { apiRuntime: AZURE_API_RUNTIME } },
+          },
         }
       : {}),
     // The response hooks that keep Farm's headers under a route rule's (nitro-entry).
@@ -18215,7 +18230,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     const workerEntry = "#farm/prerender-worker";
     prerenderer.options.virtual[workerEntry] = prerenderWorkerEntry(prerenderer.options.entry);
     prerenderer.options.entry = workerEntry;
-    prerenderer.hooks.hook("rollup:before", (_prerenderNitro, rollupConfig) => {
+    hookBundlerConfig(prerenderer, (rollupConfig) => {
       nameCodeSplittingGroups(rollupConfig);
       skipImportAttributesParse(rollupConfig.plugins, ssrOutputDir);
       // Nitro's virtual modules (storage, tasks, ...) emit bare imports of
@@ -18262,7 +18277,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     // import for that temporary server so it can render the static routes.
     nitroInstance.hooks.hook("prerender:init", (prerenderer) => {
       if (useRolldownBuilder) {
-        prerenderer.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
+        hookBundlerConfig(prerenderer, (rollupConfig) => {
           const rolldownConfig = rollupConfig as typeof rollupConfig & {
             inject?: unknown;
             jsx?: unknown;
@@ -18295,7 +18310,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       });
     });
   }
-  nitroInstance.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
+  hookBundlerConfig(nitroInstance, (rollupConfig) => {
     nameCodeSplittingGroups(rollupConfig);
     skipImportAttributesParse(rollupConfig.plugins, ssrOutputDir);
     if (runsOnDeno(preset)) prefixNodeBuiltinImports(rollupConfig);
@@ -18312,18 +18327,18 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       farmBuildRecordPlugin(),
     ];
   };
-  nitroInstance.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
+  hookBundlerConfig(nitroInstance, (rollupConfig) => {
     recordBundleModules(rollupConfig);
   });
   nitroInstance.hooks.hook("prerender:init", (prerenderer) => {
-    prerenderer.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
+    hookBundlerConfig(prerenderer, (rollupConfig) => {
       recordBundleModules(rollupConfig);
     });
   });
   if (serverChunkMinifier || useRolldownBuilder) {
     // Register after Nitro and user hooks are prepared so the minifier is the
     // final renderChunk transform, matching Nitro's Terser ordering.
-    nitroInstance.hooks.hook("rollup:before", (_nitro, rollupConfig) => {
+    hookBundlerConfig(nitroInstance, (rollupConfig) => {
       if (useRolldownBuilder) {
         // Nitro 3 alpha still emits transform options that this Rolldown API
         // rejects. The generated native Node adapter contains neither JSX nor

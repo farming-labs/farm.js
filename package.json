@@ -92,7 +92,7 @@
     "@rollup/plugin-terser": "^0.4.4",
     "bumpp": "^10.4.1",
     "h3": "2.0.8",
-    "nitro": "3.0.260903-beta",
+    "nitro": "3.0.261221-rc",
     "oxfmt": "^0.27.0",
     "oxlint": "^1.42.0"
   },
@@ -124,7 +124,7 @@
     },
     "patchedDependencies": {
       "env-runner@0.2.3": "patches/env-runner@0.2.3.patch",
-      "nitro@3.0.260903-beta": "patches/nitro@3.0.260903-beta.patch"
+      "nitro@3.0.261221-rc": "patches/nitro@3.0.261221-rc.patch"
     }
   }
 }

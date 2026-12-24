@@ -521,7 +521,7 @@ async function requestIsolatedNetlifyEdgeFunction(
 ): Promise<Response[]> {
   const functionDir = await fs.mkdtemp(path.join(os.tmpdir(), "farm-netlify-edge-function-"));
   fixtureRoots.push(functionDir);
-  await fs.cp(path.join(root, ".netlify", "edge-functions", "server"), functionDir, {
+  await fs.cp(path.join(root, ".netlify", "v1", "edge-functions", "server"), functionDir, {
     recursive: true,
   });
   const script = `
@@ -543,7 +543,7 @@ process.stdout.write(JSON.stringify(responses));
       "--input-type=module",
       "--eval",
       script,
-      pathToFileURL(path.join(functionDir, "server.js")).href,
+      pathToFileURL(path.join(functionDir, "server.mjs")).href,
       ...requestPaths,
     ],
     { cwd: functionDir, maxBuffer: 16 * 1024 * 1024 },
@@ -1056,7 +1056,7 @@ describe("first-class provider runtime output", () => {
     it(`renders an image from ${label} in a self-contained netlify-edge function`, async () => {
       const { root } = await createImageFixture("netlify-edge", source);
       const server = await fs.readFile(
-        path.join(root, ".netlify", "edge-functions", "server", "server.js"),
+        path.join(root, ".netlify", "v1", "edge-functions", "server", "main.mjs"),
         "utf8",
       );
       expect(

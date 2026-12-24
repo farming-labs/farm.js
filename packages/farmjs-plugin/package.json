@@ -66,7 +66,7 @@
     "es-module-lexer": "2.0.0",
     "h3": "2.0.8",
     "nf3": "0.3.24",
-    "nitro": "3.0.260903-beta",
+    "nitro": "3.0.261221-rc",
     "picocolors": "^1.0.0",
     "rsc-html-stream": "^0.0.8"
   },

@@ -743,25 +743,22 @@ Bun server picks one from the browser's `Accept-Encoding`.
 
 A `deno-server` build starts with
 `deno run --allow-read --allow-net --allow-env .output/server/index.mjs`. It imports Node's built-in
-modules as `node:zlib` rather than `zlib`, and so do `deno-deploy` and `netlify-edge` builds,
-because Deno before 2.9 refuses a bare `"zlib"`.
+modules as `node:zlib` rather than `zlib`, and so does a `netlify-edge` build, because Deno before
+2.9 refuses a bare `"zlib"`. `deno-deploy` is another name for `deno-server`: the new Deno Deploy
+runs the same output.
 
-Deno versions:
-
-- **`deno-server`:** `examples/deployment-presets` served its pages and API route on Deno 2.4.0,
-  2.8.3, and 2.9.8. On Deno 2.3, the API route answers, but pages fail: they use the
-  Node globals `setImmediate` and `Buffer`, which Deno defines from 2.4.
-- **`deno-deploy`:** the build imports both globals from `node:timers` and `node:buffer` instead,
-  and served the same pages on Deno 2.3.2, 2.4.0, and 2.9.8.
+Deno versions: `examples/deployment-presets` served its pages and API route on Deno 2.4.0,
+2.8.3, and 2.9.8. On Deno 2.3, the API route answers, but pages fail: they use the Node globals
+`setImmediate` and `Buffer`, which Deno defines from 2.4.
 
 ### Nitro version compatibility
 
 Farm.js pins the Nitro and H3 versions used by its production adapters. Do not override either
-package independently: Nitro beta releases can change builder exports, runtime entry points, event
+package independently: Nitro release candidates can change builder exports, runtime entry points, event
 shapes, and provider output layouts together.
 
-The current Farm.js dependency uses a patched Nitro v3 beta newer than `3.0.260429-beta`, the first
-v3 release containing the wildcard-redirect and encoded proxy-traversal fixes.
+The current Farm.js dependency is a patched Nitro v3 release candidate. It has the wildcard-redirect
+and encoded proxy-traversal fixes of `3.0.260429-beta`.
 
 Applications upgrading from a Farm.js release that used the Nitro v3 alpha should:
 

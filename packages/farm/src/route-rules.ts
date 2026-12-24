@@ -159,21 +159,19 @@ export function routeRulesToNitroRouteRules(routeRules: FarmRouteRules): Record<
 }
 
 /**
- * Gives each `swr` rule its lifetime on Vercel. Nitro's Vercel preset turns the rule into a
- * response Vercel's CDN stores (`isr`), but drops the seconds, so the CDN kept the first response
- * until the next deployment. A rule that sets `isr` itself, or `swr: true`, is left as it is.
+ * Keeps the responses of `swr` rules in Vercel's CDN. Nitro's Vercel preset reads only `isr`, so
+ * without it the function would render these routes on every request. `isr: true` has no end, as
+ * `swr: true` has none on Vercel. A rule that sets `isr` itself keeps it.
  */
-export function setVercelSwrLifetimes(nitroRules: Record<string, any>): Record<string, any> {
+export function mapVercelSwrRules(nitroRules: Record<string, any>): Record<string, any> {
   return Object.fromEntries(
     Object.entries(nitroRules).map(([source, rule]) => {
-      if (rule.isr !== undefined || rule.cache === false) return [source, rule];
-      const seconds =
-        typeof rule.swr === "number"
-          ? rule.swr
-          : rule.swr || rule.cache?.swr
-            ? rule.cache?.maxAge
-            : 0;
-      return [source, seconds > 0 ? { ...rule, isr: seconds } : rule];
+      if (rule.isr !== undefined) return [source, rule];
+      if (rule.cache === false) return [source, { ...rule, isr: false }];
+      const swr = rule.swr ?? rule.cache?.swr;
+      if (!swr) return [source, rule];
+      const seconds = typeof swr === "number" ? swr : rule.cache?.maxAge;
+      return [source, { ...rule, isr: seconds > 0 ? seconds : true }];
     }),
   );
 }

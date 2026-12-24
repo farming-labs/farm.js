@@ -218,11 +218,46 @@ export default function(event) {
         }
         // A Nitro that answers ranges itself keeps its own handler.
         const source = readFileSync(file, "utf8");
-        if (source.includes("Accept-Ranges")) return id.endsWith(original) ? source : null;
+        if (source.includes("Accept-Ranges")) return adaptNitroStaticHandler(source);
         return FARM_NITRO_STATIC_HANDLER_SOURCE;
       },
     },
   };
+}
+
+/**
+ * Farm's changes to a handler of Nitro's that answers ranges itself:
+ * - Nitro breaks a tie between encodings by the order of its table, Brotli first. Farm's order
+ *   gives a browser that accepts both the zstd copy the build wrote.
+ * - Nitro answers a range for a file with compressed copies with a whole compressed copy. Farm
+ *   answers it from the original file.
+ * - Nitro streams a range, and Bun drops `Content-Length` from a streamed response. A short range
+ *   is read whole, so the `bytes=0-1` a player probes a video with keeps its length.
+ */
+function adaptNitroStaticHandler(source: string): string {
+  const changes: Array<[string | RegExp, string]> = [
+    [
+      /const Encodings = \{[^}]*\};/,
+      `const Encodings = ${JSON.stringify({ ...ENCODING_SUFFIXES, identity: "" })};`,
+    ],
+    [
+      'getEncodings(event.req.headers.get("accept-encoding") || "")',
+      'event.req.headers.has("range") ? [""] : getEncodings(event.req.headers.get("accept-encoding") || "")',
+    ],
+    [
+      "range ? readAsset(id, range) : readAsset(id)",
+      `!range ? readAsset(id) : range.end - range.start >= ${1024 * 1024} ? readAsset(id, range) : Promise.resolve(readAsset(id, range)).then((data) => data instanceof ReadableStream ? new Response(data).bytes() : data)`,
+    ],
+  ];
+  return changes.reduce((code, [from, to]) => {
+    const next = code.replace(from, () => to);
+    if (next === code) {
+      throw new Error(
+        `[Farm.js] Nitro's static file handler changed (${from}). Report the installed Nitro version.`,
+      );
+    }
+    return next;
+  }, source);
 }
 
 function toPosix(file: string): string {
