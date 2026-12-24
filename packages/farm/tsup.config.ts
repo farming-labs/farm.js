@@ -81,6 +81,7 @@ const entry = {
   "i18n/index": "src/i18n/index.ts",
   "i18n/server": "src/i18n/server.ts",
   "i18n/client": "src/i18n/client.tsx",
+  "internal/client-callers": "src/client-callers.ts",
   "internal/client-runtime": "src/client/production-runtime.ts",
   "internal/spa-router": "src/client/spa-router.ts",
   "internal/viewport-prefetch": "src/client/viewport-prefetch.ts",

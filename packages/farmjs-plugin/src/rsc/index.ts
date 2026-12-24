@@ -752,7 +752,8 @@ function unsupportedStandaloneSubpathError(subpath: string, id: string): Error {
   );
 }
 
-const CORE_ROOT_NAMED_IMPORT_RE = /^import\s*\{([\s\S]*?)\}\s*from\s*(["'])@farm.js\/core\2\s*$/;
+const CORE_NAMED_IMPORT_RE =
+  /^import\s*\{([\s\S]*?)\}\s*from\s*(["'])@farm.js\/core(?:\/client)?\2\s*$/;
 
 /** The subpath a root export is bundled from in a standalone server. */
 function findStandaloneSubpath(
@@ -778,32 +779,59 @@ function findStandaloneSubpath(
  */
 const CORE_ROOT_CLIENT_COMPONENTS = new Set(["Link"]);
 
+const CORE_CLIENT_CALLERS_SUBPATH = "internal/client-callers";
+let coreClientCallersPromise: Promise<Set<string>> | undefined;
+
+/**
+ * The exports of `@farm.js/core/client` that server code calls, such as `createApiClients` in a
+ * module it shares with the browser. The server gets references from that entry, which throw when
+ * called, so these come from an entry without React. Empty for a core that does not have it yet.
+ */
+function getCoreClientCallers(): Promise<Set<string>> {
+  return (coreClientCallersPromise ??= (async () => {
+    const { exports } = require_(path.join(FARM_CORE_PACKAGE_ROOT, "package.json"));
+    const entry = exports[`./${CORE_CLIENT_CALLERS_SUBPATH}`]?.import;
+    if (!entry) return new Set<string>();
+    return collectEsmExportNames(
+      await fs.readFile(path.resolve(FARM_CORE_PACKAGE_ROOT, entry), "utf8"),
+    );
+  })());
+}
+
 /**
  * Rewrites named imports from the root entry to the public subpath each name comes from. The dev
- * server can load the root entry, so in development only client components move.
+ * server can load the root entry, so in development only client components move. With
+ * `clientReferences`, where `@farm.js/core/client` holds references, its callers move too.
  */
 async function rewriteCoreRuntimeImports(
   code: string,
   id: string,
-  development = false,
+  { development = false, clientReferences = false } = {},
 ): Promise<string | null> {
   if (!code.includes("@farm.js/core")) return null;
   await initModuleLexer;
   const [moduleImports] = parseModuleImports(code, id);
-  const rootImports = moduleImports.filter(
-    (moduleImport) => moduleImport.n === "@farm.js/core" && moduleImport.d === -1,
+  const coreImports = moduleImports.filter(
+    (moduleImport) =>
+      moduleImport.d === -1 &&
+      (moduleImport.n === "@farm.js/core" ||
+        (clientReferences && moduleImport.n === "@farm.js/core/client")),
   );
-  if (rootImports.length === 0) return null;
+  if (coreImports.length === 0) return null;
 
+  const callers = clientReferences ? await getCoreClientCallers() : undefined;
   const sources = development ? undefined : await getCoreRuntimeExportSources();
   const replacements: Array<{ start: number; end: number; code: string }> = [];
 
-  for (const rootImport of rootImports) {
-    const statement = code.slice(rootImport.ss, rootImport.se);
+  for (const coreImport of coreImports) {
+    // Only the root entry has to be left out of a standalone server.
+    const fromRoot = coreImport.n === "@farm.js/core";
+    const mayStay = development || !fromRoot;
+    const statement = code.slice(coreImport.ss, coreImport.se);
     if (/^import\s+type\b/.test(statement)) continue;
 
-    const namedImport = CORE_ROOT_NAMED_IMPORT_RE.exec(statement);
-    if (!namedImport && development) continue;
+    const namedImport = CORE_NAMED_IMPORT_RE.exec(statement);
+    if (!namedImport && mayStay) continue;
     if (!namedImport) {
       throw new Error(
         `[Farm.js] Unsupported @farm.js/core import syntax in ${id}. ` +
@@ -827,17 +855,20 @@ async function rewriteCoreRuntimeImports(
         throw new Error(`[Farm.js] Unsupported @farm.js/core import syntax in ${id}: ${specifier}`);
       }
       const [, imported, local = imported] = match;
-      const subpath = sources
-        ? findStandaloneSubpath(sources, imported, id)
-        : CORE_ROOT_CLIENT_COMPONENTS.has(imported)
-          ? "client"
-          : "";
+      let subpath = "";
+      if (!fromRoot || (development && CORE_ROOT_CLIENT_COMPONENTS.has(imported))) {
+        subpath = "client";
+      } else if (sources) {
+        subpath = findStandaloneSubpath(sources, imported, id);
+      }
+      if (subpath === "client" && callers?.has(imported)) subpath = CORE_CLIENT_CALLERS_SUBPATH;
       const imports = grouped.get(subpath) || [];
       imports.push(imported === local ? imported : `${imported} as ${local}`);
       grouped.set(subpath, imports);
     }
 
-    if (development && !grouped.has("client")) continue;
+    const entry = fromRoot ? "" : "client";
+    if (mayStay && Array.from(grouped.keys()).every((subpath) => subpath === entry)) continue;
 
     // On one line: the module's source map still applies.
     const replacement = Array.from(
@@ -845,8 +876,8 @@ async function rewriteCoreRuntimeImports(
       ([subpath, imports]) =>
         `import { ${imports.join(", ")} } from "@farm.js/core${subpath && `/${subpath}`}";`,
     ).join(" ");
-    const end = code[rootImport.se] === ";" ? rootImport.se + 1 : rootImport.se;
-    replacements.push({ start: rootImport.ss, end, code: replacement });
+    const end = code[coreImport.se] === ";" ? coreImport.se + 1 : coreImport.se;
+    replacements.push({ start: coreImport.ss, end, code: replacement });
   }
 
   if (replacements.length === 0) return null;
@@ -1138,7 +1169,10 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
       applyToEnvironment: (environment) => environment.name === "rsc",
 
       async transform(code, id) {
-        const rewritten = await rewriteCoreRuntimeImports(code, id, true);
+        const rewritten = await rewriteCoreRuntimeImports(code, id, {
+          development: true,
+          clientReferences: true,
+        });
         return rewritten ? { code: rewritten, map: null } : null;
       },
     },
@@ -1155,7 +1189,9 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           options?.ssr || environmentName === "rsc" || environmentName === "ssr";
         if (!isServerEnvironment) return null;
 
-        const rewritten = await rewriteCoreRuntimeImports(code, id);
+        const rewritten = await rewriteCoreRuntimeImports(code, id, {
+          clientReferences: environmentName === "rsc",
+        });
         return rewritten ? { code: rewritten, map: null } : null;
       },
 

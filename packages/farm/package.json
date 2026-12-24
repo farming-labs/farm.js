@@ -200,6 +200,9 @@
       "internal/docs-precompiled-runtime": [
         "./dist/internal/docs-precompiled-runtime.d.ts"
       ],
+      "internal/client-callers": [
+        "./dist/internal/client-callers.d.ts"
+      ],
       "internal/client-runtime": [
         "./dist/internal/client-runtime.d.ts"
       ],
@@ -720,6 +723,11 @@
       "types": "./dist/internal/vercel-edge-middleware.d.ts",
       "import": "./dist/internal/vercel-edge-middleware.mjs",
       "require": "./dist/internal/vercel-edge-middleware.cjs"
+    },
+    "./internal/client-callers": {
+      "types": "./dist/internal/client-callers.d.ts",
+      "import": "./dist/internal/client-callers.mjs",
+      "require": "./dist/internal/client-callers.cjs"
     },
     "./internal/client-runtime": {
       "types": "./dist/internal/client-runtime.d.ts",
