@@ -543,13 +543,14 @@ const FARM_PRERENDER_ROUTES_PATH = "/__farm/rsc-prerender-routes";
  * Prerender the app's static pages and their RSC payloads into the public output with Nitro's
  * prerenderer, which serves them before the server on every preset. The RSC entry lists the pages
  * (it has the route modules and their generateStaticParams), through Nitro's x-nitro-prerender
- * header on a seed route that is removed afterwards. Returns the URL paths of the pages it wrote.
+ * header on a seed route that is removed afterwards. Returns the URL paths of the pages it wrote,
+ * each with the URL of its Markdown, or null without one.
  */
 async function prerenderRscPages(
   nitro: Nitro,
   prerender: (nitro: Nitro) => Promise<void>,
   viteDistDir: string,
-): Promise<string[]> {
+): Promise<Map<string, string | null>> {
   nitro.options.prerender = {
     ...nitro.options.prerender,
     routes: [FARM_PRERENDER_ROUTES_PATH],
@@ -567,13 +568,13 @@ async function prerenderRscPages(
   let seedError: { message?: string } | undefined;
   let alternates: Record<string, string | null> = {};
   const failedPages: string[] = [];
-  const pages: string[] = [];
+  const pagePaths: string[] = [];
   nitro.hooks.hook("prerender:route", (route) => {
     if (route.route !== FARM_PRERENDER_ROUTES_PATH) {
       if (route.error) failedPages.push(`${route.route} (${route.error.message})`);
       // Nitro names the route decoded (/café); requests come for the encoded URL.
       else if (route.fileName?.endsWith(".html")) {
-        pages.push(new URL(route.route, "http://localhost").pathname);
+        pagePaths.push(new URL(route.route, "http://localhost").pathname);
       }
       return;
     }
@@ -595,13 +596,14 @@ async function prerenderRscPages(
     console.warn(
       `[FARM] Prerendering skipped: the server could not list its static pages (${seedError.message}). Pages render on each request.`,
     );
-    return pages;
+    return new Map();
   }
   if (failedPages.length > 0) {
     // A page that asks to be static and fails to render fails the build, as in Next.js.
     throw new Error(`[FARM] Prerendering failed for:\n  ${failedPages.join("\n  ")}`);
   }
-  addPrerenderedPageHeaders(nitro, pages, alternates);
+  const pages = new Map(pagePaths.map((page) => [page, alternates[page] ?? null]));
+  addPrerenderedPageHeaders(nitro, pages);
   return pages;
 }
 
@@ -618,15 +620,10 @@ function readMarkdownAlternates(contents: string | undefined): Record<string, st
  * the new one no longer has. The page also links to its Markdown, as it does when the server
  * renders it. Other presets' hosts revalidate pages by default, and limit the rules a site can have.
  */
-function addPrerenderedPageHeaders(
-  nitro: Nitro,
-  pages: string[],
-  alternates: Record<string, string | null>,
-): void {
+function addPrerenderedPageHeaders(nitro: Nitro, pages: Map<string, string | null>): void {
   if (!nitro.options.serveStatic) return;
   const cacheControl = { "cache-control": "public, max-age=0, must-revalidate" };
-  for (const page of pages) {
-    const alternate = alternates[page];
+  for (const [page, alternate] of pages) {
     const link = alternate && { Link: `<${alternate}>; rel="alternate"; type="text/markdown"` };
     addRouteHeaders(nitro, page, { ...cacheControl, ...link });
     addRouteHeaders(nitro, `${page.endsWith("/") ? `${page}index` : page}.rsc`, cacheControl);
@@ -645,15 +642,45 @@ function addRouteHeaders(nitro: Nitro, pathname: string, headers: Record<string,
  * a request that asks for it. Other presets' hosts serve the files. Loaded here, not with this
  * module: versions of @farm.js/core without the handler keep Nitro's.
  */
-async function serveStaticFilesAsCore(nitro: Nitro, pages: string[]): Promise<void> {
+async function serveStaticFilesAsCore(nitro: Nitro, pages: Iterable<string>): Promise<void> {
   if (!nitro.options.serveStatic) return;
   const { createNitroStaticRangePlugin } =
     await import("@farm.js/core/internal/production-node-env");
   if (typeof createNitroStaticRangePlugin !== "function") return;
-  const plugin = createNitroStaticRangePlugin(runtimeRequire.resolve("nitro"), pages);
+  const plugin = createNitroStaticRangePlugin(runtimeRequire.resolve("nitro"), [...pages]);
   nitro.hooks.hook("rollup:before", (_nitro, config) => {
     config.plugins = [config.plugins, plugin];
   });
+}
+
+/**
+ * Vercel answers a prerendered page's URL with its file before the server runs. As in Farm.js's own
+ * build, send the server the two requests a file can't answer: one that asks for the page's
+ * Markdown, and one for the page's other slash spelling, which redirects.
+ */
+async function routeVercelPagesAsCore(
+  nitro: Nitro,
+  pages: Map<string, string | null>,
+): Promise<void> {
+  if (nitro.options.preset !== "vercel" || pages.size === 0) return;
+  const { createFarmVercelCanonicalSlashRoutes, createFarmVercelMarkdownRoutes } =
+    await import("@farm.js/core/internal/production-node-env");
+  const configPath = path.join(nitro.options.output.dir, "config.json");
+  if (typeof createFarmVercelMarkdownRoutes !== "function" || !existsSync(configPath)) return;
+  const config = JSON.parse(readFileSync(configPath, "utf-8")) as {
+    routes: { handle?: string; dest?: string }[];
+  };
+  const files = config.routes.findIndex((route) => route.handle === "filesystem");
+  // The last route sends every request without a file to the server.
+  const dest = config.routes.at(-1)?.dest;
+  if (files < 0 || !dest) return;
+  const markdownPages = [...pages].flatMap(([page, markdown]) => (markdown ? [page] : []));
+  const routes = [
+    ...createFarmVercelMarkdownRoutes(markdownPages),
+    ...createFarmVercelCanonicalSlashRoutes([...pages.keys()]),
+  ];
+  config.routes.splice(files, 0, ...routes.map((route) => ({ ...route, dest })));
+  writeFileSync(configPath, JSON.stringify(config, null, 2), "utf-8");
 }
 
 /** Remove the seed route's file, and the directories it created, from the public output. */
@@ -837,14 +864,15 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   await copyPublicAssets(nitro);
   const viteDistDir = path.dirname(path.dirname(path.resolve(rendererPath)));
   const unlinkRuntimePackages = linkRuntimePackages(viteDistDir, registeredRuntimePackages);
-  let pages: string[];
+  let pages: Map<string, string | null>;
   try {
     pages = await prerenderRscPages(nitro, prerender, viteDistDir);
   } finally {
     unlinkRuntimePackages();
   }
-  await serveStaticFilesAsCore(nitro, pages);
+  await serveStaticFilesAsCore(nitro, pages.keys());
   await build(nitro);
+  await routeVercelPagesAsCore(nitro, pages);
   await nitro.close();
   // A Workers build includes its packages in the bundles, and Workers can't read node_modules.
   if (!workers) copyRuntimePackages(serverDir, registeredRuntimePackages);
