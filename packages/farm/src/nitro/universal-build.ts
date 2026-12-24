@@ -164,7 +164,7 @@ import {
 } from "../app-markdown";
 import { resolveFarmMdxComponentsModulePath, resolveMdxConfig } from "../app-markdown-config";
 import type { ProgrammaticRedirectRoute } from "../routes";
-import type { NitroConfig } from "nitro/types";
+import type { Nitro, NitroConfig } from "nitro/types";
 import { resolveFarmVercelSkewProtection } from "./vercel-skew-protection";
 import { applyFarmCspHashesToHtml, createFarmCspNonce } from "../security";
 import { _runWithFarmCspNonce } from "../server/request";
@@ -18363,7 +18363,10 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     process.env[FARM_PRERENDER_ENV] = "1";
     try {
       recordFarmBuildPrerender();
-      await nitroBuilder.prerender(nitroInstance);
+      await prerenderFarmRoutes(nitroBuilder, nitroInstance, prerenderPublicPathByNitroRoute);
+    } catch (error) {
+      await nitroInstance.close();
+      throw error;
     } finally {
       if (previousPrerender === undefined) delete process.env[FARM_PRERENDER_ENV];
       else process.env[FARM_PRERENDER_ENV] = previousPrerender;
@@ -18578,6 +18581,60 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   }
 
   logger.success(`✅ Nitro build completed with preset: ${preset}`);
+}
+
+// Nitro's queue logs rejected tasks but only counts HTTP errors towards failOnError.
+// A failed fetch, body read or write never reaches prerender:route. A deliberate skip does.
+async function prerenderFarmRoutes(
+  builder: FarmNitroBuilder,
+  nitro: Nitro,
+  publicPathByRoute: ReadonlyMap<string, string>,
+): Promise<void> {
+  const { prerender, publicAssets, output, routeRules } = nitro.options;
+  if (!prerender.failOnError) return builder.prerender(nitro);
+
+  const pending = new Set<string>();
+  const { ignore } = prerender;
+  const assetBases = publicAssets.flatMap(({ baseURL, fallthrough }) =>
+    baseURL && baseURL !== "/" && !fallthrough
+      ? [baseURL.endsWith("/") ? baseURL : baseURL + "/"]
+      : [],
+  );
+  // Observe routes after the app's ignore rules without running its predicates twice.
+  prerender.ignore = [
+    ...(ignore ?? []),
+    (route) => {
+      const publicPath = publicPathByRoute.get(route) ?? route;
+      if (!routeRules[publicPath]?.prerender || assetBases.some((base) => route.startsWith(base))) {
+        return false;
+      }
+      pending.add(route);
+      // Nitro also skips copied files. Check before rendering, since a failed write can
+      // itself leave a file at this path.
+      if (
+        prerender.ignoreUnprefixedPublicAssets &&
+        statSync(path.join(output.publicDir, route), { throwIfNoEntry: false })?.isFile()
+      ) {
+        pending.delete(route);
+      }
+      return false;
+    },
+  ];
+  const unhook = nitro.hooks.hook("prerender:route", ({ route }) => {
+    pending.delete(route);
+  });
+  try {
+    await builder.prerender(nitro);
+  } finally {
+    prerender.ignore = ignore;
+    unhook();
+  }
+
+  if (pending.size > 0) {
+    throw new Error(
+      `Prerendering did not finish for ${[...pending].join(", ")}. Check the preceding error and run the build again.`,
+    );
+  }
 }
 
 /**

@@ -139,6 +139,10 @@ If startup fails, check top-level work in `src/instrumentation.ts` and other ser
 build fails for a page marked `force-static`. Pages that `experimental.staticPages` tries
 automatically stay on the server if the render fails.
 
+If a worker disconnects before it sends a page or the build cannot write the file, `farm build`
+fails and lists the affected URLs. Check the preceding error, fix the cause, and run the build
+again. Pages deliberately kept on the server, such as redirects, still count as handled.
+
 The build prerenders up to eight pages at once, or as many as the machine has CPU cores when that
 is fewer. Each page renders as its own request, as it would on the production server, so the output
 does not depend on this number.
