@@ -105,6 +105,7 @@ import { rscPrivateClientSourcemaps } from "./client-sourcemaps.js";
 import { findDocumentLayouts, findRouteFiles } from "./document-layouts.js";
 import { assertRscPackageCompatibility } from "./compatibility.js";
 import { sendRscDevelopmentResponse } from "./dev-response.js";
+import { getRscDevEnvironmentOptions, warmUpRscDevEntries } from "./dev-warmup.js";
 import {
   loadRscConfigPropertyModule,
   loadRscMiddlewareConfigModule,
@@ -807,6 +808,10 @@ async function rewriteCoreRuntimeImports(code: string, id: string): Promise<stri
  * module cache.
  */
 async function loadRscDevEntry(server: ViteDevServer): Promise<any> {
+  return loadFarmDevModule(server, await resolveRscDevEntry(server), "rsc");
+}
+
+async function resolveRscDevEntry(server: ViteDevServer): Promise<string> {
   const rscEnv = server.environments.rsc;
   if (!rscEnv) {
     throw new FarmDevEnvironmentError(
@@ -823,8 +828,16 @@ async function loadRscDevEntry(server: ViteDevServer): Promise<any> {
     (await rscEnv.pluginContainer.resolveId(rscSource, importer)) ??
     (await rscEnv.pluginContainer.resolveId(rscSource)) ??
     (await rscEnv.pluginContainer.resolveId(absoluteRscEntry));
-  const id = resolved?.id ?? pathToFileURL(absoluteRscEntry).href;
-  return loadFarmDevModule(server, id, "rsc");
+  return resolved?.id ?? pathToFileURL(absoluteRscEntry).href;
+}
+
+/** The SSR environment's entry, or undefined when Vite cannot resolve it. */
+async function resolveSsrDevEntry(server: ViteDevServer): Promise<string | undefined> {
+  const ssrEnv = server.environments.ssr;
+  const ssrSource =
+    (ssrEnv?.config?.build as any)?.rollupOptions?.input?.index ??
+    path.join(server.config.root, ".farm/rsc-entries/entry.ssr.tsx");
+  return (await ssrEnv?.pluginContainer.resolveId(ssrSource))?.id;
 }
 
 export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
@@ -1666,6 +1679,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
             : {}),
           environments: {
             rsc: {
+              ...(env.command === "serve" ? getRscDevEnvironmentOptions(c, "rsc") : {}),
               build: {
                 outDir: `${outDir}/rsc`,
                 copyPublicDir: false,
@@ -1684,6 +1698,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
               },
             },
             ssr: {
+              ...(env.command === "serve" ? getRscDevEnvironmentOptions(c, "ssr") : {}),
               build: {
                 outDir: `${outDir}/ssr`,
                 copyPublicDir: false,
@@ -2094,6 +2109,10 @@ if (document.readyState === 'loading') {
           if (scope.__FARM_RSC_DEV_CLIENT_STYLES__ === devStyles)
             delete scope.__FARM_RSC_DEV_CLIENT_STYLES__;
         });
+        warmUpRscDevEntries(server, {
+          rsc: () => resolveRscDevEntry(server),
+          ssr: () => resolveSsrDevEntry(server),
+        });
         const serverStartTime = Date.now();
         let bannerPrinted = false;
 
@@ -2144,17 +2163,11 @@ if (document.readyState === 'loading') {
 
             try {
               const clientEntryUrl = "/.farm/rsc-entries/entry.browser.tsx";
-              const ssrEnv = server.environments.ssr;
-              (globalThis as any).__VITE_RSC_LOAD_SSR__ = async () => {
-                if (ssrEnv) {
-                  const ssrSource =
-                    (ssrEnv.config?.build as any)?.rollupOptions?.input?.index ??
-                    path.join(server.config.root, ".farm/rsc-entries/entry.ssr.tsx");
-                  const resolved = await ssrEnv.pluginContainer.resolveId(ssrSource);
-                  if (resolved?.id) return loadFarmDevModule(server, resolved.id);
-                }
-                return loadFarmDevModule(server, "./.farm/rsc-entries/entry.ssr.tsx");
-              };
+              (globalThis as any).__VITE_RSC_LOAD_SSR__ = async () =>
+                loadFarmDevModule(
+                  server,
+                  (await resolveSsrDevEntry(server)) ?? "./.farm/rsc-entries/entry.ssr.tsx",
+                );
               // When server actions are enabled, prepend an inline assignment so __viteRscCallServer
               // is always a function before any chunk runs (avoids "globalThis.__viteRscCallServer is not a function").
               const bootstrapPrefix = actionsEnabled
