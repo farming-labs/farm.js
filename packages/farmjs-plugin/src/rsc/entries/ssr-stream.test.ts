@@ -83,7 +83,36 @@ it("injects only once and handles marker-only and string chunks", async () => {
   );
 });
 
-it("emits a bounded prefix before EOF and propagates cancellation", async () => {
+it("sends the tag with the text around it, and holds back only what may begin the marker", async () => {
+  // Every chunk is a write of its own on the socket, and a flush of the compressed page.
+  const chunks = async (input: string[], injector: Inject) => {
+    const source = new ReadableStream({
+      start(controller) {
+        for (const chunk of input) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    });
+    const sent: string[] = [];
+    const reader = source.pipeThrough(injector("</body></html>", "<script></script>")).getReader();
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      sent.push(new TextDecoder().decode(next.value));
+    }
+    return sent;
+  };
+  for (const injector of [inject, injectWithoutBuffer]) {
+    await expect(chunks(["<main>a</main>", "</body></html>"], injector)).resolves.toEqual([
+      "<main>a</main>",
+      "<script></script></body></html>",
+    ]);
+    await expect(chunks(["<p>a</p></bo", "ld></body></ht", "ml>"], injector)).resolves.toEqual([
+      "<p>a</p>",
+      "</bold>",
+      "<script></script></body></html>",
+    ]);
+  }
+});
+
+it("emits a chunk before EOF and propagates cancellation", async () => {
   const cancel = vi.fn();
   const source = new ReadableStream({
     start(controller) {
@@ -93,7 +122,7 @@ it("emits a bounded prefix before EOF and propagates cancellation", async () => 
   });
   const reader = source.pipeThrough(inject("</head>", "x")).getReader();
   const first = await reader.read();
-  expect(first.value?.length).toBe(1018);
+  expect(first.value?.length).toBe(1024);
   await reader.cancel("navigation cancelled");
   await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith("navigation cancelled"));
 });
