@@ -2303,29 +2303,14 @@ if (document.readyState === 'loading') {
           return [];
         }
 
-        // Handle page/layout changes
+        // The browser follows on its own. `@vitejs/plugin-rsc` sends `rsc:update` once a changed
+        // server module compiled, and the client entry then renders the page again in place, state
+        // kept. A client component's module goes through Fast Refresh alone: rendering the page
+        // again would give it a new reference, which React mounts as another component.
         if (file.includes(srcDir) && (file.endsWith(".tsx") || file.endsWith(".jsx"))) {
-          if (fileName.startsWith("page.") || fileName.startsWith("layout.")) {
-            const shortPath = file.split(`/${srcDir}/`)[1] || file;
-            logInfo(`Updated: ${shortPath}`);
-
-            // Invalidate modules
-            for (const mod of modules) {
-              server.moduleGraph.invalidateModule(mod);
-            }
-
-            // Full reload for page/layout changes
-            server.ws.send({ type: "full-reload", path: "*" });
-            return [];
-          }
-
-          // Component changes - send HMR update
-          logInfo(`HMR update: ${fileName}`);
-          server.ws.send({
-            type: "custom",
-            event: "rsc:update",
-            data: { file },
-          });
+          const isRouteFile = fileName.startsWith("page.") || fileName.startsWith("layout.");
+          const shortPath = file.split(`/${srcDir}/`)[1] || file;
+          logInfo(isRouteFile ? `Updated: ${shortPath}` : `HMR update: ${fileName}`);
         }
 
         return modules;

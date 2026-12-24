@@ -731,6 +731,8 @@ ${withPlugins(`  // As in Farm's other entries, client plugins have set up befor
   if (import.meta.hot) {
     import.meta.hot.on('rsc:update', () => {
       debug('HMR update received, refetching...');
+      // The server module compiles again, so an error it was reported with is over.
+      document.querySelectorAll('vite-error-overlay').forEach((overlay) => overlay.close());
       refetch(location.href);
     });
   }
