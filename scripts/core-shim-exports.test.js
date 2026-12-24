@@ -86,11 +86,15 @@ test("core declaration shims augment the resolved module instead of replacing it
 
 test("package root-core imports are represented by their declaration shim", () => {
   const failures = [];
+  const shimPaths = packageDirectoriesWithShims().map((directory) =>
+    path.join(directory, "src", "farm-core-shim.d.ts"),
+  );
+  // RSC declares its own narrow core module, so root imports can only use names it declares.
+  shimPaths.push(path.join(packagesRoot, "farmjs-plugin", "src", "rsc", "farm-core.d.ts"));
 
-  for (const packageDirectory of packageDirectoriesWithShims()) {
-    const shimPath = path.join(packageDirectory, "src", "farm-core-shim.d.ts");
+  for (const shimPath of shimPaths) {
     const exports = shimExports(fs.readFileSync(shimPath, "utf8"));
-    for (const sourcePath of sourceFiles(path.join(packageDirectory, "src"))) {
+    for (const sourcePath of sourceFiles(path.dirname(shimPath))) {
       for (const name of rootImports(fs.readFileSync(sourcePath, "utf8"))) {
         if (!exports.has(name)) {
           failures.push(
