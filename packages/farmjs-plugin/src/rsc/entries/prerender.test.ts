@@ -244,6 +244,36 @@ describe("RSC static pages", () => {
     expect(pages.sort()).toEqual(["/about", "/directive", "/docs", "/docs/guides/start%20here"]);
   });
 
+  it("lists each page by a URL Nitro's prerenderer keeps, and leaves out the others", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const slugs = ["c++", "r&b", "it's", "日本語", "a b"];
+    const long = "あ".repeat(100);
+    const pages = await collectStaticPages({
+      "/tag/[slug]/page.tsx": {
+        dynamic: "force-static",
+        generateStaticParams: async () =>
+          [...slugs, "c#", "what?", "a/b", "100%", "a<b", "a:b", long].map((slug) => ({ slug })),
+      },
+      "/café/page.tsx": { dynamic: "force-static" },
+      "/50%/page.tsx": { dynamic: "force-static" },
+    });
+    // The page the prerenderer requests, as it decodes and encodes the URL.
+    const requested = pages.map((page) => encodeURI(decodeURI(page)));
+    expect(requested).toEqual(pages);
+    expect(requested.map((page) => decodeURIComponent(page))).toEqual([
+      ...slugs.map((slug) => `/tag/${slug}`),
+      "/café",
+    ]);
+    expect(info.mock.calls.map(([message]) => message)).toEqual([
+      ...["c%23", "what%3F", "a%2Fb", "100%25", "a%3Cb", "a%3Ab"].map(
+        (slug) =>
+          `[Farm.js] Rendering /tag/${slug} on each request: an escaped character in its URL.`,
+      ),
+      `[Farm.js] Rendering /tag/${encodeURIComponent(long)} on each request: its URL is too long for a file name.`,
+      "[Farm.js] Rendering /50% on each request: an escaped character in its URL.",
+    ]);
+  });
+
   it("keeps pages any middleware may handle server-rendered", async () => {
     const pages = await collectStaticPages(
       {

@@ -1279,7 +1279,33 @@ async function collectFarmStaticPages() {
       }
     }
   }
-  return [...paths]${configRoutes ? ".filter((path) => !farmConfigRouteMayHandlePath(path))" : ""};
+  return [...paths]${configRoutes ? ".filter((path) => !farmConfigRouteMayHandlePath(path))" : ""}.flatMap(toFarmPrerenderPath);
+}
+/**
+ * The page's URL as Nitro's prerenderer must be given it, or none for a page it can't write. Nitro
+ * decodes a URL with decodeURI and encodes it again, so an escape decodeURI keeps, such as the
+ * '%2B' of 'c++', would be escaped twice and render the page for another param. Without the
+ * escape, which '+' doesn't need in a URL, it is the same page. '#', '?', '/' and '%' do need
+ * theirs, and Windows allows no file named with the others below. Those pages render on each
+ * request, as does one whose name is too long for a file system.
+ */
+function toFarmPrerenderPath(pathname) {
+  let reason;
+  const names = pathname.split('/').map((segment) => {
+    let name = '%';
+    try {
+      name = decodeURIComponent(segment);
+    } catch {
+      // A folder named with a '%'.
+    }
+    if (/[#?%/\\\\<>:"|*\\x00-\\x1f]/.test(name)) reason = 'an escaped character in its URL';
+    // With room for the payload's '.rsc'.
+    else if (new TextEncoder().encode(name).length > 250) reason = 'its URL is too long for a file name';
+    return name;
+  });
+  if (!reason) return [encodeURI(names.join('/'))];
+  console.info('[Farm.js] Rendering ' + pathname + ' on each request: ' + reason + '.');
+  return [];
 }
 ${
   i18n
