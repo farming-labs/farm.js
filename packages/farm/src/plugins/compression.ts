@@ -147,6 +147,9 @@ const MIN_COMPRESSED_BYTES = 1024;
 // larger one, or one that is still open, keeps the streaming path.
 const MAX_SETTLED_BODY_BYTES = 1024 * 1024;
 
+// How long a body without a first chunk may hold back the response headers.
+const FIRST_CHUNK_WAIT_MS = 5;
+
 // A proxied response (`return fetch(upstream)`, an external rewrite) carries the
 // upstream's `Transfer-Encoding`. These answers are re-framed here, and a
 // Content-Length beside it is a response Node's HTTP clients refuse.
@@ -241,25 +244,43 @@ type SettledBody =
       readonly next: Promise<ReadableStreamReadResult<unknown>> | undefined;
     };
 
-// Reads what the body already holds without waiting on its producer. A string,
-// JSON, or byte body is complete within the current turn of the event loop; a
-// streaming render is still open when the turn ends and goes on unchanged.
+const endOfTurn = () =>
+  new Promise<typeof TURN_ENDED>((resolve) => setImmediate(resolve, TURN_ENDED));
+
+// Reads what the body holds without waiting on its producer. A string, JSON, or
+// byte body is complete within the current turn of the event loop. A React Server
+// Components page starts a turn or two later, or after a 1 ms timer when the
+// server is idle, and is then complete in one turn unless it suspends. So an
+// empty body gets a few milliseconds for its first chunk, which delays nothing a
+// client could render, and a body still open one turn after it streams unchanged.
 async function readSettledBody(body: ReadableStream<unknown>): Promise<SettledBody> {
   const reader = body.getReader();
   const head: unknown[] = [];
   let size = 0;
-  const turn = new Promise<typeof TURN_ENDED>((resolve) => setImmediate(resolve, TURN_ENDED));
+  let firstChunkTimer: ReturnType<typeof setTimeout> | undefined;
+  let end = endOfTurn();
+  let next = reader.read();
 
-  while (size <= MAX_SETTLED_BODY_BYTES) {
-    const next = reader.read();
+  while (true) {
     let result: ReadableStreamReadResult<unknown> | typeof TURN_ENDED;
     try {
-      result = await Promise.race([next, turn]);
+      result = await Promise.race([next, end]);
     } catch {
       // The streaming path reports the source failure on the response body.
+      clearTimeout(firstChunkTimer);
       return { complete: false, head, reader, next };
     }
-    if (result === TURN_ENDED) return { complete: false, head, reader, next };
+    if (result === TURN_ENDED) {
+      if (head.length > 0 || firstChunkTimer) return { complete: false, head, reader, next };
+      end = new Promise((resolve) => {
+        firstChunkTimer = setTimeout(resolve, FIRST_CHUNK_WAIT_MS, TURN_ENDED);
+      });
+      continue;
+    }
+    if (firstChunkTimer && head.length === 0) {
+      clearTimeout(firstChunkTimer);
+      end = endOfTurn();
+    }
     if (result.done) {
       const bytes = new Uint8Array(size);
       let offset = 0;
@@ -277,6 +298,8 @@ async function readSettledBody(body: ReadableStream<unknown>): Promise<SettledBo
     }
     head.push(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
     size += chunk.byteLength;
+    if (size > MAX_SETTLED_BODY_BYTES) break;
+    next = reader.read();
   }
   return { complete: false, head, reader, next: undefined };
 }
