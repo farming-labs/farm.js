@@ -43,14 +43,22 @@ it("parses each bundle once and still traces each one with its own conditions", 
     };`,
     "dist/client/asset.txt": "asset",
     "dist/rsc/index.js":
-      'import "imported"; import "locator"; export default { fetch: () => new Response("ok") };',
-    "dist/ssr/index.js": 'import "imported"; import "locator"; export const render = () => "ok";',
+      'import "imported"; import "locator"; import "alias"; import "plain"; export default { fetch: () => new Response("ok") };',
+    "dist/ssr/index.js":
+      'import "imported"; import "locator"; import "alias"; import "plain"; export const render = () => "ok";',
     "node_modules/imported/package.json": `{"name":"imported","version":"1.0.0","type":"module","exports":${conditional}}`,
     "node_modules/imported/nitro.js": "export {};",
     "node_modules/imported/server.js": "export {};",
     "node_modules/imported/client.js": "export {};",
     "node_modules/locator/package.json": '{"name":"locator","version":"1.0.0","main":"index.js"}',
     "node_modules/locator/index.js": 'module.exports = () => require.resolve("resolved");',
+    // `require` under another name.
+    "node_modules/alias/package.json": '{"name":"alias","version":"1.0.0","main":"index.js"}',
+    "node_modules/alias/index.js":
+      'var load = require; module.exports = () => load.resolve("resolved");',
+    "node_modules/plain/package.json": '{"name":"plain","version":"1.0.0","main":"index.js"}',
+    "node_modules/plain/index.js":
+      'require("node:path"); module.exports = () => Promise.resolve();',
     "node_modules/resolved/package.json": `{"name":"resolved","version":"1.0.0","exports":${conditional}}`,
     "node_modules/resolved/nitro.js": "module.exports = 1;",
     "node_modules/resolved/server.js": "module.exports = 1;",
@@ -70,9 +78,11 @@ it("parses each bundle once and still traces each one with its own conditions", 
   const [rsc, ssr] = analyzed.slice(-2);
   expect(rsc).toContain(path.join(root, "dist/rsc/index.js"));
   expect(ssr).toContain(path.join(root, "dist/ssr/index.js"));
-  // CommonJS is analyzed again: `require.resolve()` can depend on the trace's conditions.
+  // CommonJS is analyzed again only for `require.resolve()`, which can depend on the conditions.
   for (const known of [rsc, ssr]) {
     expect(known).not.toContain(path.join(root, "node_modules/locator/index.js"));
+    expect(known).not.toContain(path.join(root, "node_modules/alias/index.js"));
+    expect(known).toContain(path.join(root, "node_modules/plain/index.js"));
   }
 
   const modules = path.join(outputDir, "server/node_modules");

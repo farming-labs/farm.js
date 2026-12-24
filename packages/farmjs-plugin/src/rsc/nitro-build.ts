@@ -426,25 +426,47 @@ async function traceRscBundleDependencies(
   let cache = traceCache;
   for (const [files, conditions] of traces) {
     if (files.length === 0) continue;
-    cache = nextDependencyTraceCache(cache);
+    cache = await nextDependencyTraceCache(cache);
     await traceNodeModules(files, { rootDir: root, outDir: serverDir, conditions, nft: { cache } });
   }
 }
 
 /** What `@vercel/nft` keeps in the `cache` object a trace is given. */
-type DependencyTraceCache = { analysisCache?: Map<string, { isESM: boolean }> };
+interface DependencyTraceCache {
+  analysisCache?: Map<string, { isESM: boolean }>;
+  fileCache?: Map<string, unknown>;
+}
 
 /**
- * The cache for the next trace of the same files. Parsing the bundles is most of a trace, and what
- * they import doesn't depend on the trace's conditions: each trace resolves that again. A CommonJS
- * file is analyzed again, because the analyzer can resolve a `require.resolve()` in it, which does
- * use the conditions of its trace.
+ * Whether a CommonJS file may call `require.resolve()`: directly, or after it passes `require` on
+ * under another name.
  */
-function nextDependencyTraceCache(cache: DependencyTraceCache): DependencyTraceCache {
-  return {
-    ...cache,
-    analysisCache: new Map([...(cache.analysisCache ?? [])].filter(([, { isESM }]) => isESM)),
-  };
+function mayCallRequireResolve(source: string): boolean {
+  return (
+    /\brequire\s*\.\s*resolve\b/.test(source) ||
+    (/\bcreateRequire\b|\brequire\b(?!\s*[(.\w])/.test(source) && /\bresolve\b/.test(source))
+  );
+}
+
+/**
+ * The cache for the next trace of the same files. Parsing them is most of a trace, and what they
+ * import doesn't depend on the trace's conditions: each trace resolves that again. Only a CommonJS
+ * file with a `require.resolve()` is analyzed again, because the analyzer resolves that itself,
+ * with the conditions of its trace.
+ */
+async function nextDependencyTraceCache(
+  cache: DependencyTraceCache,
+): Promise<DependencyTraceCache> {
+  const analysisCache: DependencyTraceCache["analysisCache"] = new Map();
+  for (const [file, analysis] of cache.analysisCache ?? []) {
+    if (!analysis.isESM) {
+      const source = await cache.fileCache?.get(file);
+      if (typeof source !== "string" && !Buffer.isBuffer(source)) continue;
+      if (mayCallRequireResolve(source.toString())) continue;
+    }
+    analysisCache.set(file, analysis);
+  }
+  return { ...cache, analysisCache };
 }
 
 /**
