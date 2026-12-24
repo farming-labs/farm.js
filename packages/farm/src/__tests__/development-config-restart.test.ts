@@ -545,8 +545,8 @@ export default {
     );
     restarts[1]!.watcher.emit("unlink", docsConfigFile);
     restarts[1]!.watcher.emit("add", docsJsonFile);
-    await vi.waitFor(() => expect(restarts).toHaveLength(3), { timeout: 30_000 });
-    expect(await docsTitle()).toBe("Docs four");
+    // The move is two edits, and the server can restart for each: wait for what it serves in the end.
+    await vi.waitFor(async () => expect(await docsTitle()).toBe("Docs four"), { timeout: 30_000 });
   }, 120_000);
   it("tells a server it closes for a restart which config the next server runs", async () => {
     const root = await createProject();
