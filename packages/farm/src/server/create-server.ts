@@ -773,6 +773,9 @@ export interface FarmStartDevServerOptions extends FarmDevServerCreateOptions {
 
 type FarmDevServer = Awaited<ReturnType<typeof createServer>>;
 
+/** How long a restart waits for the text of a .env file that a save has just emptied. */
+const EMPTIED_ENV_FILE_WAIT_MS = 200;
+
 /**
  * Start the development server
  */
@@ -952,17 +955,20 @@ export async function startDevServer(
   };
 
   // With no server watching, waits for the next edit to a config file. An edit saved before the
-  // watch opened ends the wait too, as does a change reported meanwhile.
-  const waitForEdit = (seen: ConfigSnapshot) =>
-    new Promise<void>((resolve) => {
+  // watch opened ends the wait too, as does a change reported meanwhile. Resolves to false when
+  // `timeoutMs` passes without one.
+  const waitForEdit = (seen: ConfigSnapshot, timeoutMs?: number) =>
+    new Promise<boolean>((resolve) => {
       const watchers: fs.FSWatcher[] = [];
+      let timer: ReturnType<typeof setTimeout> | undefined;
       let done = false;
-      const finish = () => {
+      const finish = (edited = true) => {
         if (done) return;
         done = true;
         wake = null;
+        clearTimeout(timer);
         for (const watcher of watchers) watcher.close();
-        resolve();
+        resolve(edited);
       };
       if (dirty || stopped) return finish();
       wake = finish;
@@ -989,8 +995,10 @@ export async function startDevServer(
       void snapshot().then((now) => {
         if (!sameConfigSnapshot(now, seen)) finish();
       });
-    }).then(() => {
-      dirty = true;
+      if (timeoutMs !== undefined) timer = setTimeout(() => finish(false), timeoutMs);
+    }).then((edited) => {
+      if (edited) dirty = true;
+      return edited;
     });
 
   // The file a restart names: the last one reported when its text changed, else the first that
@@ -1018,9 +1026,18 @@ export async function startDevServer(
       if (current && rejected && sameConfigSnapshot(before, rejected)) continue;
       // An editor that saves in place empties the file before it writes it. A watcher can report
       // the emptied file and drop the write as a second change within its throttle, so wait for
-      // the write here instead of starting a server with an empty config. A .env file may be empty.
-      if ([...before].some(([file, text]) => text === "" && !isEnvFile(file))) {
+      // the write here instead of starting a server with an empty config. A .env file may stay
+      // empty, so that wait ends: without it, a config that needs one of the variables would fail
+      // to load, and the dropped write would never apply.
+      const emptied = [...before.keys()].filter((file) => before.get(file) === "");
+      if (emptied.some((file) => !isEnvFile(file))) {
         await waitForEdit(before);
+        continue;
+      }
+      if (
+        emptied.some((file) => loaded.get(file) !== "") &&
+        (await waitForEdit(before, EMPTIED_ENV_FILE_WAIT_MS))
+      ) {
         continue;
       }
       let preloadedConfig: PreloadedFarmConfig;
