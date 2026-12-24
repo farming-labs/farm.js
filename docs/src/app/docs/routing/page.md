@@ -2209,6 +2209,8 @@ nearest `error.tsx` through RSC and SSR with status `500` and `Cache-Control: pr
   one exists.
 - This fallback uses a standalone document shell, outside the failed page/layout tree, so a broken
   layout cannot prevent the error UI from rendering.
+- With no matching boundary, or when the boundary itself fails, a browser gets Farm.js's default error
+  page. In production, a request that does not accept `text/html` gets a JSON body instead.
 - Client boundaries receive a client-owned `reset()` that reloads the current URL.
 - Production responses show a generic error message; the original exception stays in server logs.
   Development responses can show the error message.

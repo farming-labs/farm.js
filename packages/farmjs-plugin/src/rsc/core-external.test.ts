@@ -1269,6 +1269,18 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
               expect(body).toContain("&quot;tag&quot;:[&quot;a&quot;,&quot;b&quot;]");
             } else {
               expect(JSON.parse(body).message).toBe("Internal Server Error");
+              // A browser gets Farm.js's default error page instead, without the original message.
+              const page = await fetch(origin + "/" + route, {
+                headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
+                signal: AbortSignal.timeout(10_000),
+              });
+              const html = await page.text();
+              expect(page.status, logs).toBe(500);
+              expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
+              expect(page.headers.get("cache-control")).toBe("private, no-store");
+              expect(html).toContain("data-farm-default-error");
+              expect(html).toContain("GET /" + route);
+              expect(html).not.toContain("private ");
             }
           }
           expect(logs).not.toContain("glob is not defined");

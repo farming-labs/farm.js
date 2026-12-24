@@ -19,6 +19,32 @@ test("a plain function passed to a client component fails the render, as React S
   expect(await response.text()).not.toContain(">Pick</button>");
 });
 
+test("a page that fails to render shows Farm.js's default error page", async ({ page }) => {
+  const response = await page.goto("/wire/function-prop");
+  expect(response?.status()).toBe(500);
+  expect(response?.headers()["cache-control"]).toContain("no-store");
+  await expect(page.getByRole("heading", { name: "Something went wrong" })).toBeVisible();
+  const reloaded = page.waitForResponse((answer) => answer.url().endsWith("/wire/function-prop"));
+  await page.getByRole("button", { name: "TRY AGAIN" }).click();
+  expect((await reloaded).status()).toBe(500);
+});
+
+test("Back leaves the error page of a page a link opened", async ({ page }) => {
+  await page.goto("/hooks");
+  await page.waitForLoadState("networkidle");
+  const title = await page.getByRole("heading", { level: 1 }).textContent();
+  await page.evaluate(() => {
+    const link = Object.assign(document.createElement("a"), { textContent: "Broken" });
+    link.href = "/wire/function-prop";
+    document.body.append(link);
+  });
+  await page.getByRole("link", { name: "Broken" }).click();
+  await expect(page.getByRole("heading", { name: "Something went wrong" })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL("/hooks");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title!);
+});
+
 test("a stream passed as a prop reaches the client component chunk by chunk", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto("/wire/stream-prop");

@@ -7,6 +7,7 @@ import {
   FARM_RSC_MOBILE_SHELL_CLIENT_PLACEHOLDER,
   FARM_RSC_NATIVE_STYLESHEETS_PLACEHOLDER,
 } from "../mobile-client.js";
+import { ERROR_PAGE_BACK_SCRIPT } from "./error-fallback.js";
 
 const require_ = createRequire(import.meta.url);
 
@@ -419,7 +420,7 @@ ${ctx.compress ? "import { compressFarmResponse } from '@farm.js/core/internal/c
 import { _runWithAfterRequest } from '@farm.js/core/after';
 import { _runWithAPIRequestRuntime, _runWithCurrentRequest, cloneFarmRequestWithContext, searchParamsToObject } from '@farm.js/core/internal/production-runtime';
 import { getFarmRedirectError, isFarmNotFoundError } from '@farm.js/core/internal/production-runtime';
-import {
+${ctx.development === true ? "" : "import { createDefaultErrorMarkup } from '@farm.js/core/internal/production-runtime';\n"}import {
   parseRoutePath,
   matchFarmPageRoute,
   compareRouteSpecificity,
@@ -2131,7 +2132,23 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
 ${
   ctx.development === true
     ? "    throw err;"
-    : `    const message = 'Internal Server Error';
+    : `    // A browser gets the page core's servers answer; any other client keeps the JSON.
+    if ((request.headers.get('accept') || '').includes('text/html')) {
+      const headers = new Headers(errorHeaders);
+      headers.set('cache-control', 'private, no-store');
+      headers.set('content-type', 'text/html; charset=utf-8');
+      headers.set('x-content-type-options', 'nosniff');
+      applyActionResponseHeaders(headers, request);
+      return new Response(
+        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
+          '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+          '<link rel="icon" href="data:,"><title>500 - Internal Server Error</title>${ERROR_PAGE_BACK_SCRIPT}</head><body>' +
+          createDefaultErrorMarkup({ statusCode: 500, method: request.method, requestPath: url.pathname }) +
+          '</body></html>',
+        { status: 500, headers },
+      );
+    }
+    const message = 'Internal Server Error';
     return new Response(JSON.stringify({ error: true, url: request.url, status: 500, message }), {
       status: 500,
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },

@@ -75,6 +75,9 @@ describe("RSC route module loading", () => {
     expect(entry(true)).not.toContain(answer);
     expect(entry(false)).toContain(answer);
     expect(entry(false)).not.toContain(unhandled);
+    // The production error page is not loaded in development, which has its own.
+    expect(entry(false)).toContain("createDefaultErrorMarkup(");
+    expect(entry(true)).not.toContain("createDefaultErrorMarkup");
   });
 
   it("loads modules in order and replaces a failed one with a stub that rethrows", async () => {

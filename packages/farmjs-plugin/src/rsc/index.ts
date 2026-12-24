@@ -80,7 +80,7 @@ import type {
   FarmLlmsTxtUserConfig,
 } from "@farm.js/core/internal/production-runtime";
 import { generateSsrEntry } from "./entries/ssr.js";
-import { generateErrorFallbackEntry } from "./entries/error-fallback.js";
+import { ERROR_PAGE_BACK_SCRIPT, generateErrorFallbackEntry } from "./entries/error-fallback.js";
 import {
   CLIENT_ENTRY_CORE_IMPORTS,
   CLIENT_ENTRY_I18N_IMPORTS,
@@ -570,7 +570,7 @@ function createRscDevErrorDocument(
     nodeVersion: process.version,
   });
   const reloadAfterEdit = `<script type="module">import { createHotContext } from "/@vite/client";createHotContext("/@farm.js/rsc-error-page").on("${RSC_EDIT_EVENT}", () => location.reload());</script>`;
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>500 · Farm.js</title>${reloadAfterEdit}</head><body>${markup}</body></html>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>500 · Farm.js</title>${reloadAfterEdit}${ERROR_PAGE_BACK_SCRIPT}</head><body>${markup}</body></html>`;
 }
 
 function resolveOptimizedBoundaryRuntimeRoot(): string {
