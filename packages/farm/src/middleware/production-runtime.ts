@@ -715,6 +715,26 @@ export function createProductionMiddlewareRunner(options: ProductionMiddlewareRu
     );
   }
 
+  /**
+   * Whether the path alone shows that no middleware runs. Most pages of an app meet none of it (a
+   * guard in app/admin on every other page), and making a context costs more than matching. A
+   * function matcher reads the context, so it always counts as one that may match.
+   */
+  function meetsNone(pathnames: readonly string[]): boolean {
+    const mayMatch = (config: MiddlewareConfig | undefined) =>
+      !config ||
+      hasFunctionMatcher(config) ||
+      matchesMiddlewareConfigAt(pathnames, config, undefined as never).matched;
+    return (
+      !mayMatch(globalConfig) ||
+      !entries.some(
+        (entry) =>
+          (entry.source === "config" || matchesMiddlewareRouteAt(pathnames, entry).matched) &&
+          mayMatch(entry.config),
+      )
+    );
+  }
+
   async function runProductionMiddleware(
     request: Request,
     requestOptions: ProductionMiddlewareRequestOptions = {},
@@ -723,25 +743,29 @@ export function createProductionMiddlewareRunner(options: ProductionMiddlewareRu
       return emptyResult(request);
     }
 
+    const trustProxy = options.server?.trustProxy === true;
+    const initialRequestPathname = new URL(request.url).pathname;
+    const initialPathname = toRoutePathname(initialRequestPathname);
+    const initialPathnames = matchPathnames(initialPathname, initialRequestPathname);
+    if (meetsNone(initialPathnames)) {
+      return emptyResult(
+        withFarmRequestClientAddress(request, trustProxy, requestOptions.clientAddress),
+      );
+    }
+
     let contextState = createWebMiddlewareContext(
       request,
       undefined,
-      options.server?.trustProxy === true,
+      trustProxy,
       requestOptions.clientAddress,
       toRoutePathname,
     );
     let ctx = contextState.ctx;
     let currentRequest = contextState.getRequest();
-    const initialRequestPathname = ctx.pathname;
-    const initialPathname = toRoutePathname(initialRequestPathname);
     let parentData: MiddlewareContext["parent"] | undefined;
 
     if (globalConfig) {
-      const globalMatch = matchesMiddlewareConfigAt(
-        matchPathnames(initialPathname, initialRequestPathname),
-        globalConfig,
-        ctx,
-      );
+      const globalMatch = matchesMiddlewareConfigAt(initialPathnames, globalConfig, ctx);
       if (!globalMatch.matched) {
         return emptyResult(request);
       }
@@ -796,7 +820,7 @@ export function createProductionMiddlewareRunner(options: ProductionMiddlewareRu
         contextState = createWebMiddlewareContext(
           currentRequest,
           parentData,
-          options.server?.trustProxy === true,
+          trustProxy,
           requestOptions.clientAddress,
           toRoutePathname,
         );
