@@ -1,0 +1,135 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildRscNitro } from "./nitro-build";
+
+// A self-hosted RSC app served its static files with Nitro's own handler: a video could not be
+// sought (Safari plays none without byte ranges), a prerendered page answered at two URLs, and a
+// request for its Markdown got the HTML file.
+
+// Lists three static pages to the prerender pass, and otherwise says what the server was asked.
+const RENDERER = `
+export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (process.env.FARM_RSC_PRERENDER === "1") {
+      return url.pathname === "/__farm/rsc-prerender-routes"
+        ? new Response("<!doctype html>", {
+            headers: { "content-type": "text/html", "x-nitro-prerender": "%2F,%2Fabout,%2Fcaf%C3%A9" },
+          })
+        : new Response("<html>static " + url.pathname + "</html>", {
+            headers: { "content-type": "text/html" },
+          });
+    }
+    return new Response("server " + url.pathname + " for " + request.headers.get("accept"));
+  },
+};`;
+
+describe("static files of a self-hosted RSC build", () => {
+  let root = "";
+  let origin = "";
+  let server: ChildProcess | undefined;
+
+  beforeAll(async () => {
+    root = mkdtempSync(path.join(tmpdir(), "farm-rsc-static-"));
+    const vite = path.join(root, ".nitro", "vite", "dist");
+    for (const [file, source] of [
+      ["rsc/index.js", RENDERER],
+      ["ssr/index.js", "export function renderHTML() {}"],
+      ["client/assets/app.js", "console.log('client')"],
+      ["client/clip.mp4", "0123456789"],
+    ]) {
+      mkdirSync(path.dirname(path.join(vite, file)), { recursive: true });
+      writeFileSync(path.join(vite, file), source);
+    }
+    writeFileSync(path.join(root, "package.json"), '{"type":"module","private":true}');
+    const outputDir = path.join(root, ".farm", ".output");
+    await buildRscNitro({
+      root,
+      rendererPath: path.join(vite, "rsc/index.js"),
+      ssrPath: path.join(vite, "ssr/index.js"),
+      publicDir: path.join(vite, "client"),
+      assetsDir: "assets",
+      preset: "node-server",
+      outputDir,
+    });
+    const port = await getFreePort();
+    origin = `http://127.0.0.1:${port}`;
+    server = spawn(process.execPath, [path.join(outputDir, "server", "index.mjs")], {
+      env: { ...process.env, PORT: String(port), HOST: "127.0.0.1" },
+      stdio: "ignore",
+    });
+    await waitForServer(origin, server);
+  }, 60_000);
+
+  afterAll(async () => {
+    if (server && server.exitCode === null) {
+      const exited = new Promise((resolve) => server!.once("exit", resolve));
+      server.kill();
+      await exited;
+    }
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  const get = (pathname: string, headers?: Record<string, string>) =>
+    fetch(origin + pathname, { headers, redirect: "manual" });
+
+  it("answers a byte range with that part of the file", async () => {
+    const whole = await get("/clip.mp4");
+    expect(whole.status).toBe(200);
+    expect(whole.headers.get("accept-ranges")).toBe("bytes");
+    expect(await whole.text()).toBe("0123456789");
+
+    const part = await get("/clip.mp4", { range: "bytes=2-5" });
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-range")).toBe("bytes 2-5/10");
+    expect(await part.text()).toBe("2345");
+  });
+
+  it("serves a prerendered page at one URL", async () => {
+    const page = await get("/about");
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("static /about");
+
+    const other = await get("/about/?a=1");
+    expect(other.status).toBe(308);
+    expect(other.headers.get("location")).toBe("/about?a=1");
+  });
+
+  it("leaves a request for a prerendered page's Markdown to the server", async () => {
+    for (const pathname of ["/", "/about", "/caf%C3%A9"]) {
+      const html = await get(pathname, { accept: "text/html" });
+      expect(html.headers.get("vary")).toMatch(/\baccept\b(?!-)/i);
+      expect(await html.text()).toContain(`static ${pathname}`);
+
+      const markdown = await get(pathname, { accept: "text/markdown" });
+      expect(await markdown.text()).toBe(`server ${pathname} for text/markdown`);
+    }
+  });
+});
+
+function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      probe.close(() => resolve(typeof address === "object" && address ? address.port : 0));
+    });
+  });
+}
+
+async function waitForServer(origin: string, server: ChildProcess): Promise<void> {
+  for (;;) {
+    if (server.exitCode !== null) throw new Error(`The server exited with ${server.exitCode}`);
+    try {
+      await fetch(origin);
+      return;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+}
