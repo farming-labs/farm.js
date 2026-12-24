@@ -565,6 +565,7 @@ async function prerenderRscPages(
     });
   });
   let seedError: { message?: string } | undefined;
+  let alternates: Record<string, string | null> = {};
   const failedPages: string[] = [];
   const pages: string[] = [];
   nitro.hooks.hook("prerender:route", (route) => {
@@ -577,6 +578,7 @@ async function prerenderRscPages(
       return;
     }
     seedError = route.error;
+    alternates = readMarkdownAlternates(route.contents);
     removeSeedOutput(nitro, route.fileName);
   });
   const previous = process.env.FARM_RSC_PRERENDER;
@@ -599,7 +601,42 @@ async function prerenderRscPages(
     // A page that asks to be static and fails to render fails the build, as in Next.js.
     throw new Error(`[FARM] Prerendering failed for:\n  ${failedPages.join("\n  ")}`);
   }
+  addPrerenderedPageHeaders(nitro, pages, alternates);
   return pages;
+}
+
+/** Each static page's Markdown URL, or null without one, from the seed route's answer. */
+function readMarkdownAlternates(contents: string | undefined): Record<string, string | null> {
+  const json = contents?.match(/<!--(\{.*\})-->/s)?.[1];
+  return json ? (JSON.parse(json) as Record<string, string | null>) : {};
+}
+
+/**
+ * Where the server sends the static files itself, the headers Farm.js's own build sends with a
+ * prerendered page and its payload. Both must be revalidated: without `Cache-Control`, a browser
+ * may keep them by their `Last-Modified` date, and a page kept over a deployment names script files
+ * the new one no longer has. The page also links to its Markdown, as it does when the server
+ * renders it. Other presets' hosts revalidate pages by default, and limit the rules a site can have.
+ */
+function addPrerenderedPageHeaders(
+  nitro: Nitro,
+  pages: string[],
+  alternates: Record<string, string | null>,
+): void {
+  if (!nitro.options.serveStatic) return;
+  const cacheControl = { "cache-control": "public, max-age=0, must-revalidate" };
+  for (const page of pages) {
+    const alternate = alternates[page];
+    const link = alternate && { Link: `<${alternate}>; rel="alternate"; type="text/markdown"` };
+    addRouteHeaders(nitro, page, { ...cacheControl, ...link });
+    addRouteHeaders(nitro, `${page.endsWith("/") ? `${page}index` : page}.rsc`, cacheControl);
+  }
+  nitro.routing.sync();
+}
+
+function addRouteHeaders(nitro: Nitro, pathname: string, headers: Record<string, string>): void {
+  const rule = nitro.options.routeRules[pathname];
+  nitro.options.routeRules[pathname] = { ...rule, headers: { ...headers, ...rule?.headers } };
 }
 
 /**

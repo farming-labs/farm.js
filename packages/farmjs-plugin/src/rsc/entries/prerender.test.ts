@@ -13,6 +13,7 @@ import {
   stripFarmBasePath,
   stripFarmLocaleFromPathname,
 } from "@farm.js/core/internal/production-runtime";
+import { getFarmMarkdownAlternatePath, resolveMarkdownConfig } from "@farm.js/core/markdown";
 import { matchRoute as matchFarmPageRoute, parseRoutePath } from "../../../../farm/src/utils";
 import {
   compareRouteSpecificity,
@@ -186,8 +187,12 @@ function payloadHelpers() {
   };
 }
 
-function prerenderHandler(staticPages: string[], render: (request: Request) => Response) {
-  const entry = generateRscEntry(context);
+function prerenderHandler(
+  staticPages: string[],
+  render: (request: Request) => Response,
+  markdown?: EntryContext["markdown"],
+) {
+  const entry = generateRscEntry({ ...context, markdown });
   const { farmPayloadPath, toFarmPayloadRequest } = payloadHelpers();
   return new Function(
     "collectFarmStaticPages",
@@ -195,6 +200,9 @@ function prerenderHandler(staticPages: string[], render: (request: Request) => R
     "toFarmPayloadRequest",
     "handleFarmRequestWithRuntime",
     "withFarmDeploymentCookie",
+    "farmMarkdownConfig",
+    "getFarmMarkdownAlternatePath",
+    "getFarmRoutePathname",
     `${slice(
       entry,
       "const FARM_PRERENDER_ROUTES_PATH",
@@ -211,6 +219,9 @@ function prerenderHandler(staticPages: string[], render: (request: Request) => R
       headers.append("set-cookie", "__farm_deployment=prerender-test");
       return new Response(response.body, { status: response.status, headers });
     },
+    markdown,
+    getFarmMarkdownAlternatePath,
+    (pathname: string) => pathname,
   ) as (request: Request) => Promise<Response>;
 }
 
@@ -478,6 +489,21 @@ describe("RSC prerender pass", () => {
     expect(payload.headers.has("x-nitro-prerender")).toBe(false);
     expect(payload.headers.has("set-cookie")).toBe(false);
     expect(new URL(render.mock.calls.at(-1)![0].url).pathname).toBe("/about");
+  });
+
+  it("tells the build each static page's Markdown URL", async () => {
+    vi.stubEnv("FARM_RSC_PRERENDER", "1");
+    const seedBody = async (md: Parameters<typeof resolveMarkdownConfig>[0]) => {
+      const handler = prerenderHandler(["/", "/about", "/café"], html, resolveMarkdownConfig(md));
+      return (await handler(prerenderRequest("/__farm/rsc-prerender-routes"))).text();
+    };
+    expect(await seedBody(true)).toBe(
+      '<!doctype html><!--{"/":"/index.md","/about":"/about.md","/caf%C3%A9":"/caf%C3%A9.md"}-->',
+    );
+    expect(await seedBody({ expose: ["/about"] })).toBe(
+      '<!doctype html><!--{"/":null,"/about":"/about.md","/caf%C3%A9":null}-->',
+    );
+    expect(await seedBody(false)).toBe("<!doctype html><!--{}-->");
   });
 
   it("never answers the seed or queues payloads for ordinary requests", async () => {

@@ -8,21 +8,27 @@ import { buildRscNitro } from "./nitro-build";
 
 // A self-hosted RSC app served its static files with Nitro's own handler: a video could not be
 // sought (Safari plays none without byte ranges), a prerendered page answered at two URLs, and a
-// request for its Markdown got the HTML file.
+// request for its Markdown got the HTML file. It also had no `Cache-Control`, so a browser could keep
+// it over a deployment.
 
-// Lists three static pages to the prerender pass, and otherwise says what the server was asked.
+// Lists three static pages and a payload to the prerender pass, with the Markdown URLs of the pages,
+// and otherwise says what the server was asked.
 const RENDERER = `
 export default {
   async fetch(request) {
     const url = new URL(request.url);
     if (process.env.FARM_RSC_PRERENDER === "1") {
-      return url.pathname === "/__farm/rsc-prerender-routes"
-        ? new Response("<!doctype html>", {
-            headers: { "content-type": "text/html", "x-nitro-prerender": "%2F,%2Fabout,%2Fcaf%C3%A9" },
-          })
-        : new Response("<html>static " + url.pathname + "</html>", {
-            headers: { "content-type": "text/html" },
-          });
+      if (url.pathname === "/__farm/rsc-prerender-routes") {
+        const alternates = { "/about": "/about.md", "/caf%C3%A9": "/caf%C3%A9.md" };
+        return new Response("<!doctype html><!--" + JSON.stringify(alternates) + "-->", {
+          headers: {
+            "content-type": "text/html",
+            "x-nitro-prerender": "%2F,%2Fabout,%2Fabout.rsc,%2Fcaf%C3%A9",
+          },
+        });
+      }
+      const type = url.pathname.endsWith(".rsc") ? "text/x-component" : "text/html";
+      return new Response("static " + url.pathname, { headers: { "content-type": type } });
     }
     return new Response("server " + url.pathname + " for " + request.headers.get("accept"));
   },
@@ -97,6 +103,27 @@ describe("static files of a self-hosted RSC build", () => {
     const other = await get("/about/?a=1");
     expect(other.status).toBe(308);
     expect(other.headers.get("location")).toBe("/about?a=1");
+  });
+
+  it("has browsers revalidate a prerendered page and its payload", async () => {
+    for (const pathname of ["/", "/about", "/about.rsc", "/caf%C3%A9"]) {
+      const response = await get(pathname);
+      expect(await response.text()).toBe(`static ${pathname}`);
+      expect(response.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+    }
+    // Hashed files keep their year, and other public files Nitro's default.
+    const script = await get("/assets/app.js");
+    expect(script.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect((await get("/clip.mp4")).headers.has("cache-control")).toBe(false);
+  });
+
+  it("links a prerendered page to its Markdown", async () => {
+    const link = async (pathname: string) => (await get(pathname)).headers.get("link");
+    expect(await link("/about")).toBe('</about.md>; rel="alternate"; type="text/markdown"');
+    expect(await link("/caf%C3%A9")).toBe('</caf%C3%A9.md>; rel="alternate"; type="text/markdown"');
+    // A page without a Markdown URL, and a payload.
+    expect(await link("/")).toBeNull();
+    expect(await link("/about.rsc")).toBeNull();
   });
 
   it("leaves a request for a prerendered page's Markdown to the server", async () => {
