@@ -15982,8 +15982,9 @@ function getPrerenderRouteHeaders(
   const headers: Record<string, string> = {
     "cache-control": "public, max-age=0, must-revalidate",
   };
+  const spellings = getPageUrlSpellings(pathname);
   for (const route of configuredHeaderRoutes) {
-    if (!matchesConfiguredRoute(route.source, pathname)) continue;
+    if (!spellings.some((spelling) => matchesConfiguredRoute(route.source, spelling))) continue;
     for (const header of route.headers) headers[header.key.toLowerCase()] = header.value;
   }
   return headers;
@@ -16182,20 +16183,45 @@ function withFarmEdgeGuardedPrerenderHeaders(
   };
 }
 
+// The servers that send prerendered files themselves. Each finds a page's file by its decoded URL.
+const SELF_HOSTED_PRESETS = new Set(["node-server", "bun", "deno-server"]);
+
+/** A page's URL as browsers request it: a folder's name (`app/café`) may hold unescaped letters. */
+function encodePageUrl(pathname: string): string {
+  return pathname.replace(/[^\x21-\x7e]+/g, encodeURI);
+}
+
+/** A prerendered page's URL as requested and decoded: configuration may name it either way. */
+function getPageUrlSpellings(pathname: string): string[] {
+  const url = encodePageUrl(pathname);
+  return [...new Set([pathname, url, decodeURI(url)])];
+}
+
 /**
  * Whether prerendering would render or write the page at a different URL than visitors request,
  * or not at all. A param can hold a character that only survives in a URL escaped: `#` (`%23`),
  * `?` (`%3F`), `/` (`%2F`) and `%` (`%25`). Nitro's prerenderer does not keep those escapes: it
  * renders the page for another URL or writes its file where it answers another URL, and drops
- * some of them. It also decodes a route (a space from `%20`, a non-ASCII letter) before it looks
- * up the route's rules, while h3 keys those rules by the encoded URL, so such a page never matches
- * its `prerender: true` rule and is skipped. Either page is rendered on request instead, where
- * its URL is kept as sent. An escape `decodeURI` keeps (`+` as `%2B`) still prerenders.
+ * some of them. Such a page is rendered on request instead, where its URL is kept as sent. An
+ * escape `decodeURI` keeps (`+` as `%2B`) still prerenders.
+ *
+ * A page whose URL holds a letter outside ASCII or a space prerenders for a self-hosted server.
+ * Hosts and CDNs differ in how they match such a file and its rules: elsewhere the page is
+ * rendered on request, as is one whose name some file system can't hold.
  */
-function prerenderWouldChangePageUrl(pathname: string): boolean {
+function prerenderWouldChangePageUrl(pathname: string, preset: string): boolean {
   if (/%(?:23|25|2F|3F)/i.test(pathname)) return true;
   try {
-    return decodeURI(pathname) !== pathname;
+    const url = encodePageUrl(pathname);
+    const decoded = decodeURI(url);
+    if (decoded === url) return false;
+    return (
+      !SELF_HOSTED_PRESETS.has(preset) ||
+      encodeURI(decoded) !== url ||
+      // Of the escaped ASCII characters, Windows allows only a space, and not at either end.
+      /%(?!20|[89A-F])|%20(?:\/|$)|\/%20/i.test(url) ||
+      decoded.split("/").some((segment) => Buffer.byteLength(segment) > 255)
+    );
   } catch {
     return true;
   }
@@ -16241,7 +16267,19 @@ function reportFarmStaticPages(
   logger.info(lines.join("\n"));
 }
 
-function getPhysicalPrerenderBypassReason(options: {
+function getPhysicalPrerenderBypassReason(
+  options: PhysicalPrerenderPage & { preset: string },
+): string | undefined {
+  if (prerenderWouldChangePageUrl(options.pathname, options.preset)) {
+    return "an escaped character in its URL";
+  }
+  for (const pathname of getPageUrlSpellings(options.pathname)) {
+    const reason = getPhysicalPrerenderPageBypassReason({ ...options, pathname });
+    if (reason) return reason;
+  }
+}
+
+interface PhysicalPrerenderPage {
   config: ResolvedFarmConfig;
   middlewareRoutes: readonly UniversalMiddlewareRoute[];
   routeRuntimeManifest: FarmRouteRuntimeManifest;
@@ -16253,7 +16291,9 @@ function getPhysicalPrerenderBypassReason(options: {
    * as dynamic, and its build-time render decides instead.
    */
   renderingDecidedByBuild?: boolean;
-}): string | undefined {
+}
+
+function getPhysicalPrerenderPageBypassReason(options: PhysicalPrerenderPage): string | undefined {
   const {
     config,
     middlewareRoutes,
@@ -16263,7 +16303,6 @@ function getPhysicalPrerenderBypassReason(options: {
     pathname,
     renderingDecidedByBuild,
   } = options;
-  if (prerenderWouldChangePageUrl(pathname)) return "an escaped character in its URL";
   if (config.i18n.enabled) return "request-sensitive i18n";
   if (getCompiledSourceMatchers(redirectSources).some((matches) => matches(pathname))) {
     return "redirect";
@@ -16790,6 +16829,7 @@ async function buildNitroUniversal(
     if (prerenderRouteSet.has(page.urlPath)) continue;
 
     const reason = getPhysicalPrerenderBypassReason({
+      preset,
       config,
       middlewareRoutes: serverMiddlewareRoutes,
       routeRuntimeManifest,
@@ -16818,6 +16858,7 @@ async function buildNitroUniversal(
   for (const pathname of docsPrerenderPages) {
     if (prerenderRouteSet.has(pathname)) continue;
     const reason = getPhysicalPrerenderBypassReason({
+      preset,
       config,
       middlewareRoutes: serverMiddlewareRoutes,
       routeRuntimeManifest: docsRouteRuntimeManifest,
@@ -16837,6 +16878,7 @@ async function buildNitroUniversal(
       dataPath &&
       !prerenderRouteSet.has(dataPath) &&
       !getPhysicalPrerenderBypassReason({
+        preset,
         config,
         middlewareRoutes: serverMiddlewareRoutes,
         routeRuntimeManifest: docsRouteRuntimeManifest,
@@ -16872,6 +16914,7 @@ async function buildNitroUniversal(
     )
       ? "an intercepting route opens it"
       : getPhysicalPrerenderBypassReason({
+          preset,
           config,
           middlewareRoutes: middlewareRoutesWithConfig,
           routeRuntimeManifest,
@@ -17597,9 +17640,18 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   // with Farm's body-less 308 to it, which Nitro would save as the page, an empty file.
   const toPrerenderPublicPath = (route: string) =>
     normalizeFarmTrailingSlashPathname(
-      applyFarmBasePath(route, config.basePath),
+      applyFarmBasePath(encodePageUrl(route), config.basePath),
       config.trailingSlash === true,
     );
+  // Nitro's prerenderer names a route by its decoded URL.
+  const prerenderPublicPathByNitroRoute = new Map(
+    prerenderRoutes.map((route) => {
+      const publicPath = toPrerenderPublicPath(route);
+      return [decodeURI(publicPath), publicPath];
+    }),
+  );
+  const getPrerenderPublicPath = (route: { route: string }) =>
+    prerenderPublicPathByNitroRoute.get(route.route) ?? route.route;
   // Nitro prerenders every path whose rule says so, without Farm's checks and only when another
   // page starts the prerenderer. The build decided on these pages above, and marks the ones it
   // writes below.
@@ -17618,7 +17670,11 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   const edgeGuardedPrerenderRouteSet = new Set(edgeGuardedPrerenderRoutes);
   const prerenderNitroRouteRules = Object.fromEntries(
     prerenderRoutes.map((route) => {
-      const configuredRule = configuredNitroRouteRules[route] || {};
+      const publicPath = toPrerenderPublicPath(route);
+      const configuredRule: (typeof configuredNitroRouteRules)[string] = Object.assign(
+        {},
+        ...getPageUrlSpellings(route).map((spelling) => configuredNitroRouteRules[spelling]),
+      );
       const { headers: configuredHeaders, ...restConfiguredRule } = configuredRule;
       const headers = withFarmEdgeGuardedPrerenderHeaders(
         {
@@ -17627,14 +17683,12 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
         },
         edgeGuardedPrerenderRouteSet.has(route),
       );
-      return [
-        toPrerenderPublicPath(route),
-        {
-          ...restConfiguredRule,
-          prerender: true,
-          ...(Object.keys(headers).length > 0 ? { headers } : {}),
-        },
-      ];
+      const rule = {
+        ...restConfiguredRule,
+        prerender: true,
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      };
+      return [publicPath, rule];
     }),
   );
   const farmPrerenderRouteRulePaths = new Set<string>([
@@ -17961,6 +18015,20 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       }),
     );
   });
+  // Nitro looks a route's rule up by its decoded URL, while its router keys rules by the encoded
+  // one. A page whose two URLs differ then meets only the catch-all rule that prerenders nothing.
+  // The pages are listed above, so that rule can step aside while Nitro renders them.
+  if (prerenderRoutes.some((route) => encodePageUrl(route) !== decodeURI(encodePageUrl(route)))) {
+    const catchAllRule = nitroInstance.options.routeRules["/**"];
+    nitroInstance.hooks.hook("prerender:routes", (routes) => {
+      nitroInstance.options.routeRules["/**"] = { ...catchAllRule, prerender: undefined };
+      // The rule also kept Nitro from rendering `/x%26y` as `/x%2526y`, after the page's own `/x&y`.
+      for (const route of routes) if (encodeURI(decodeURI(route)) !== route) routes.delete(route);
+    });
+    nitroInstance.hooks.hook("prerender:done", () => {
+      nitroInstance.options.routeRules["/**"] = catchAllRule;
+    });
+  }
   nitroInstance.hooks.hook("prerender:done", ({ prerenderedRoutes }) => {
     const orderOf = (route: string) => prerenderOrder.get(route) ?? Number.MAX_SAFE_INTEGER;
     prerenderedRoutes.sort((a, b) => orderOf(a.route) - orderOf(b.route));
@@ -17978,9 +18046,10 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   const keepPrerenderRouteServerHandled = (route: { route: string; skip?: boolean }) => {
     route.skip = true;
     skippedNonHtmlPrerenderRoute = true;
-    const configuredRule = configuredNitroRouteRules[route.route];
-    if (configuredRule) nitroInstance.options.routeRules[route.route] = configuredRule;
-    else delete nitroInstance.options.routeRules[route.route];
+    const publicPath = getPrerenderPublicPath(route);
+    const configuredRule = configuredNitroRouteRules[publicPath];
+    if (configuredRule) nitroInstance.options.routeRules[publicPath] = configuredRule;
+    else delete nitroInstance.options.routeRules[publicPath];
   };
   // experimental.staticPages: a candidate is written only if its render read no request state.
   // Any other answer, a failed render included, keeps it server-handled without failing the
@@ -17991,7 +18060,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   const staticPageVerdicts = new Map<string, string | null>();
   if (staticPageCandidatePublicPaths.size > 0) {
     nitroInstance.hooks.hook("prerender:generate", (route) => {
-      const pathname = staticPageCandidatePublicPaths.get(route.route);
+      const pathname = staticPageCandidatePublicPaths.get(getPrerenderPublicPath(route));
       if (pathname === undefined) return;
       const refusal = getFarmStaticPageRefusal(route);
       staticPageVerdicts.set(pathname, refusal);
@@ -18010,7 +18079,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     });
   }
   nitroInstance.hooks.hook("prerender:generate", (route) => {
-    if (route.error || route.skip || !prerenderPagePaths.has(route.route)) return;
+    if (route.error || route.skip || !prerenderPagePaths.has(getPrerenderPublicPath(route))) return;
     if (route.contentType?.toLowerCase().includes("html")) return;
     keepPrerenderRouteServerHandled(route);
     logger.info(`↪ Keeping SSG route ${route.route} server-handled (it does not render HTML)`);
@@ -18026,11 +18095,12 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       // A page kept server-handled sends the header itself; a route rule would outlive the file.
       if (route.skip) return;
       if (!route.contentType?.toLowerCase().includes("html") || !hasPrerenderedBody(route)) return;
-      const alternatePath = getFarmMarkdownAlternatePath(config.md, route.route, {
+      const publicPath = getPrerenderPublicPath(route);
+      const alternatePath = getFarmMarkdownAlternatePath(config.md, publicPath, {
         routePathname: (pathname) => routeManager.toRoutePathname(pathname),
       });
       if (!alternatePath) return;
-      const routeRule = nitroInstance.options.routeRules[route.route] || {};
+      const routeRule = nitroInstance.options.routeRules[publicPath] || {};
       const alternate = `<${alternatePath}>; rel="alternate"; type="text/markdown"`;
       // Append to a configured Link header, whatever its case, as dynamic pages
       // do; two differently cased keys would leave only one on the response.
@@ -18042,7 +18112,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
         delete headers[key];
       }
       headers.Link = !link ? alternate : link.includes(alternate) ? link : `${link}, ${alternate}`;
-      nitroInstance.options.routeRules[route.route] = { ...routeRule, headers };
+      nitroInstance.options.routeRules[publicPath] = { ...routeRule, headers };
     });
     nitroInstance.hooks.hook("prerender:done", () => {
       nitroInstance.routing.sync();
@@ -18058,15 +18128,16 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       if (!html) return;
       const staticCsp = await applyFarmCspHashesToHtml(html, config.security);
       if (!staticCsp) return;
+      const publicPath = getPrerenderPublicPath(route);
 
       route.contents = staticCsp.html;
-      const routeRule = nitroInstance.options.routeRules[route.route] || {};
+      const routeRule = nitroInstance.options.routeRules[publicPath] || {};
       const headers = { ...routeRule.headers };
       for (const key of Object.keys(headers)) {
         if (key.toLowerCase() === staticCsp.header.key.toLowerCase()) delete headers[key];
       }
       headers[staticCsp.header.key] = staticCsp.header.value;
-      nitroInstance.options.routeRules[route.route] = { ...routeRule, headers };
+      nitroInstance.options.routeRules[publicPath] = { ...routeRule, headers };
     });
     nitroInstance.hooks.hook("prerender:done", () => {
       // The final adapter build reads both the resolved options and Nitro's

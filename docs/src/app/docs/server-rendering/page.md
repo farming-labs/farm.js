@@ -126,6 +126,9 @@ export const dynamic = "force-static";
 - **Redirects.** A static page that calls `redirect()` or `permanentRedirect()` while it renders has
   no HTML to save. The build keeps it server-handled, so each request gets its 307 or 308 with the
   `Location` header.
+- **URLs with spaces or non-Latin letters.** Such a page, like `/blog/日本語`, is written as a file
+  for a server that sends its own files: Node, Bun or Deno. Other targets render it on request, as
+  every target does when a `generateStaticParams()` value holds `#`, `?`, `/` or `%`.
 - **Request methods.** Farm.js serves generated HTML only for `GET` and `HEAD` requests. Other
   request methods continue through the live route instead of receiving a cached page document.
 
