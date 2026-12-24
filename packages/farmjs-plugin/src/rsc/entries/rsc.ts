@@ -2799,7 +2799,19 @@ const farmNativeTreeRenders = new WeakSet();
   const prerendering = isFarmPrerenderRequest(request);
   if (prerendering && new URL(request.url).pathname === FARM_PRERENDER_ROUTES_PATH) {
     const pages = await collectFarmStaticPages();
-    return new Response('<!doctype html>', {
+    // The build sends each page's file with the Link header of a rendered page, which it reads here.
+    const alternates = {};${
+      ctx.markdown?.enabled
+        ? `
+    for (const page of pages) {
+      const { pathname } = new URL(page, request.url);
+      alternates[pathname] = getFarmMarkdownAlternatePath(farmMarkdownConfig, pathname, {
+        routePathname: getFarmRoutePathname,
+      });
+    }`
+        : ""
+    }
+    return new Response('<!doctype html><!--' + JSON.stringify(alternates) + '-->', {
       headers: {
         'content-type': 'text/html; charset=utf-8',
         'x-nitro-prerender': pages.map(encodeURIComponent).join(','),
