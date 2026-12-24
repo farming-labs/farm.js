@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -370,6 +371,51 @@ describe("development server on a Farm config edit", () => {
     await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
     expect(await theme()).toBe("light");
     expect(process.env.FARM_RESTART_THEME).toBe("light");
+  }, 90_000);
+  it("waits for a save in place to write a .env file the config needs", async () => {
+    const root = await createProject();
+    const file = path.join(root, ".env");
+    await fs.writeFile(file, "FARM_RESTART_THEME=dark\n");
+    await fs.writeFile(
+      path.join(root, "farm.config.ts"),
+      `if (!process.env.FARM_RESTART_THEME) throw new Error("FARM_RESTART_THEME is required");\n${config(
+        "dark",
+      ).replace('"dark"', "process.env.FARM_RESTART_THEME")}`,
+    );
+    cleanups.push(async () => delete process.env.FARM_RESTART_THEME);
+    const errors: string[] = [];
+    vi.spyOn(logger, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+    const { server, restarts, theme } = await start(root);
+
+    // As an editor saves: it empties the file, then writes it. The write is not reported here, as
+    // the watcher drops a second change within its throttle.
+    await fs.writeFile(file, "");
+    server.watcher.emit("change", file);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    writeFileSync(file, "FARM_RESTART_THEME=light\n");
+
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("light");
+    expect(errors).toEqual([]);
+  }, 90_000);
+  it("applies a .env file that was saved empty", async () => {
+    const root = await createProject();
+    const file = path.join(root, ".env");
+    await fs.writeFile(file, "FARM_RESTART_THEME=dark\n");
+    await fs.writeFile(
+      path.join(root, "farm.config.ts"),
+      config("dark").replace('"dark"', 'process.env.FARM_RESTART_THEME ?? "light"'),
+    );
+    cleanups.push(async () => delete process.env.FARM_RESTART_THEME);
+    const { server, restarts, theme } = await start(root);
+    expect(await theme()).toBe("dark");
+
+    await fs.writeFile(file, "");
+    server.watcher.emit("change", file);
+    await vi.waitFor(() => expect(restarts).toHaveLength(1), { timeout: 30_000 });
+    expect(await theme()).toBe("light");
   }, 90_000);
   it("skips Vite's restart for every event a .env edit reports, before or after the server closes", async () => {
     const root = await createProject();
