@@ -2020,3 +2020,18 @@ test("Link and hooks from the root entry work in server and client components", 
   expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test("one module with createApiClients serves server components and the browser", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/api-callers");
+  await expect(page.getByTestId("server-call")).toHaveText("server");
+  const button = page.getByRole("button");
+  await expect(async () => {
+    await button.click();
+    await expect(button).toHaveText("Call: browser", { timeout: 1000 });
+  }).toPass();
+  expect(errors).toEqual([]);
+});

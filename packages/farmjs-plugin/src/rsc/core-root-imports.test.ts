@@ -63,4 +63,30 @@ describe("@farm.js/core imports in an rsc app", () => {
     expect(await rewrite('import { after, getTheme } from "@farm.js/core";\n')).toBeUndefined();
     expect(await rewrite('import * as core from "@farm.js/core";\n')).toBeUndefined();
   });
+
+  it("gives server code API callers it can call, and references to the rest of the client", async () => {
+    const callers = "@farm.js/core/internal/client-callers";
+    const source =
+      'import { createApiClients as clients, Link } from "@farm.js/core/client";\nclients();\n';
+    const rewritten = `import { createApiClients as clients } from "${callers}"; import { Link } from "@farm.js/core/client";\nclients();\n`;
+    const development = plugin("@farm.js/plugin/rsc:core-runtime-dev").transform;
+    expect((await development(source, "/src/lib/api.ts")).code).toBe(rewritten);
+
+    const { transform } = plugin("@farm.js/plugin/rsc:core-runtime");
+    const build = async (name: string, code: string) =>
+      (await transform.call({ environment: { name } }, code, "/src/lib/api.ts"))?.code;
+    expect(await build("rsc", source)).toBe(rewritten);
+    // Rendering client components to HTML runs the client entry itself.
+    expect(await build("ssr", source)).toBeUndefined();
+    expect(await build("client", source)).toBeUndefined();
+    expect(await build("rsc", 'import { Link } from "@farm.js/core/client";\n')).toBeUndefined();
+    expect(await build("rsc", 'import * as c from "@farm.js/core/client";\n')).toBeUndefined();
+    // The root entry has the same names.
+    expect(await build("rsc", 'import { createIntegrations } from "@farm.js/core";\n')).toBe(
+      `import { createIntegrations } from "${callers}";\n`,
+    );
+    expect(await build("ssr", 'import { createIntegrations } from "@farm.js/core";\n')).toBe(
+      'import { createIntegrations } from "@farm.js/core/client";\n',
+    );
+  });
 });
