@@ -1,0 +1,91 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildRscNitro } from "./nitro-build";
+
+// Vercel served a prerendered page's file for every request at its URL: one that asked for its
+// Markdown got HTML, and `/about/` answered with a second copy of `/about`.
+
+// Lists the static pages to the prerender pass, with the Markdown URLs of all but one.
+const RENDERER = `
+export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname !== "/__farm/rsc-prerender-routes") {
+      return new Response("page", { headers: { "content-type": "text/html" } });
+    }
+    const alternates = { "/": "/index.md", "/about": "/about.md", "/private": null };
+    return new Response("<!doctype html><!--" + JSON.stringify(alternates) + "-->", {
+      headers: { "content-type": "text/html", "x-nitro-prerender": "%2F,%2Fabout,%2Fprivate" },
+    });
+  },
+};`;
+
+interface VercelRoute {
+  src?: string;
+  dest?: string;
+  handle?: string;
+  has?: { key: string; value: string }[];
+}
+
+describe("prerendered pages of an RSC build on Vercel", () => {
+  let root = "";
+  let routes: VercelRoute[] = [];
+
+  beforeAll(async () => {
+    root = mkdtempSync(path.join(tmpdir(), "farm-rsc-vercel-routes-"));
+    const vite = path.join(root, ".nitro", "vite", "dist");
+    for (const [file, source] of [
+      ["rsc/index.js", RENDERER],
+      ["ssr/index.js", "export function renderHTML() {}"],
+      ["client/assets/app.js", "console.log('client')"],
+    ]) {
+      mkdirSync(path.dirname(path.join(vite, file)), { recursive: true });
+      writeFileSync(path.join(vite, file), source);
+    }
+    writeFileSync(path.join(root, "package.json"), '{"type":"module","private":true}');
+    const outputDir = path.join(root, ".vercel", "output");
+    await buildRscNitro({
+      root,
+      rendererPath: path.join(vite, "rsc/index.js"),
+      ssrPath: path.join(vite, "ssr/index.js"),
+      publicDir: path.join(vite, "client"),
+      assetsDir: "assets",
+      preset: "vercel",
+      outputDir,
+    });
+    routes = JSON.parse(readFileSync(path.join(outputDir, "config.json"), "utf-8")).routes;
+  }, 60_000);
+
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  /** Where Vercel takes the request: the function a route names, or the static files. */
+  function destination(pathname: string, accept = "text/html"): string | undefined {
+    for (const route of routes) {
+      if (route.handle === "filesystem") return "files";
+      if (!new RegExp(`^(?:${route.src})$`).test(pathname)) continue;
+      if (route.has?.some(({ value }) => !new RegExp(`^(?:${value})$`).test(accept))) continue;
+      return route.dest;
+    }
+  }
+
+  it("serves a page's file", () => {
+    for (const page of ["/", "/about", "/private"]) expect(destination(page)).toBe("files");
+  });
+
+  it("sends a request for a page's Markdown to the server", () => {
+    const server = routes.at(-1)?.dest;
+    expect(server).toMatch(/^\/__/);
+    expect(destination("/", "text/markdown")).toBe(server);
+    expect(destination("/about", "text/markdown, text/html;q=0.5")).toBe(server);
+    // A page without Markdown.
+    expect(destination("/private", "text/markdown")).toBe("files");
+  });
+
+  it("sends a page's other slash spelling to the server, which redirects it", () => {
+    const server = routes.at(-1)?.dest;
+    expect(destination("/about/")).toBe(server);
+    expect(destination("/private/")).toBe(server);
+  });
+});
