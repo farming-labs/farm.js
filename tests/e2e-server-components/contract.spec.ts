@@ -1998,3 +1998,25 @@ test("once the page is idle, the boot fetches what a link runs and runs none of 
   expect(rootModules.filter((file) => !requested.includes(`/${file}`))).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test("Link and hooks from the root entry work in server and client components", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/core-root");
+  const button = page.getByRole("button");
+  await expect(async () => {
+    await button.click();
+    await expect(button).not.toHaveText("/core-root: 0", { timeout: 250 });
+  }).toPass();
+
+  await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+  await page.getByRole("link", { name: "Server link" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nav page A");
+  await page.goBack();
+  await page.getByRole("link", { name: "Client link" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nav page B");
+  expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
+  expect(errors).toEqual([]);
+});

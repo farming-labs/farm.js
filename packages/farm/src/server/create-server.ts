@@ -7,6 +7,7 @@ import { resolveFarmPlatform, validateFarmDesktopConfig } from "../desktop/confi
 import type { FarmConfig } from "../types";
 import { readForProgrammaticRouteCache, type ProgrammaticRouteCache } from "../routes.server";
 import {
+  farmClientRootPlugin,
   farmI18nClientBridgePlugin,
   farmIslandContainersPlugin,
   farmNavigationPlugin,
@@ -554,6 +555,7 @@ export async function createServer(
             createDevDependencyStubsPlugin(),
             farmDevServerStylesheetsPlugin(),
             farmI18nClientBridgePlugin(),
+            farmClientRootPlugin(),
             farmServerOnlyEntriesPlugin({
               prebundleServerPackages: true,
               distDir: resolvedConfig.distDir || ".farm",

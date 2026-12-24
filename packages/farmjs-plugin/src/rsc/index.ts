@@ -138,6 +138,9 @@ const { normalizeFarmDeploymentId } = require_(
   "@farm.js/core/deployment",
 ) as typeof import("@farm.js/core/deployment");
 const {
+  createFarmClientRootModule,
+  FARM_CLIENT_ROOT_ID,
+  FARM_CLIENT_ROOT_MODULES,
   getFarmLayerAliases,
   getFarmSourceRoots,
   inspectStaticMetadataImage,
@@ -636,6 +639,23 @@ const CORE_RUNTIME_EXPORT_OVERRIDES: Record<string, string> = {
   useSearchParams: "navigation",
 };
 
+/**
+ * Resolves `@farm.js/core` to its browser exports, in the browser's modules and in the packages
+ * pre-bundled for it. The root entry itself loads the server and the build.
+ */
+const clientCoreRoot = {
+  name: "@farm.js/plugin/rsc:client-core-root",
+  resolveId(id: string) {
+    // The dev server's alias for the root entry applies first.
+    return id === "@farm.js/core" || id === path.join(FARM_CORE_PACKAGE_ROOT, "dist/index.mjs")
+      ? FARM_CLIENT_ROOT_ID
+      : null;
+  },
+  load(id: string) {
+    return id === FARM_CLIENT_ROOT_ID ? createFarmClientRootModule() : null;
+  },
+};
+
 interface CoreRuntimeExportSources {
   supported: Map<string, string>;
   unsupported: Map<string, string>;
@@ -721,7 +741,39 @@ function unsupportedStandaloneSubpathError(subpath: string, id: string): Error {
 
 const CORE_ROOT_NAMED_IMPORT_RE = /^import\s*\{([\s\S]*?)\}\s*from\s*(["'])@farm.js\/core\2\s*$/;
 
-async function rewriteCoreRuntimeImports(code: string, id: string): Promise<string | null> {
+/** The subpath a root export is bundled from in a standalone server. */
+function findStandaloneSubpath(
+  { supported, unsupported }: CoreRuntimeExportSources,
+  imported: string,
+  id: string,
+): string {
+  const unsupportedSubpath = unsupported.get(imported);
+  if (unsupportedSubpath) throw unsupportedStandaloneSubpathError(unsupportedSubpath, id);
+  const subpath = supported.get(imported);
+  if (!subpath) {
+    throw new Error(
+      `[Farm.js] The @farm.js/core root export "${imported}" is not available in the standalone RSC runtime. ` +
+        "Config, plugin, Vite, build, code-generation, and framework-bootstrap APIs must stay outside application request modules.",
+    );
+  }
+  return subpath;
+}
+
+/**
+ * Root exports a server component renders but only the browser can run: `@farm.js/core/client`
+ * gives the server a reference to them, and the root entry has no such build.
+ */
+const CORE_ROOT_CLIENT_COMPONENTS = new Set(["Link"]);
+
+/**
+ * Rewrites named imports from the root entry to the public subpath each name comes from. The dev
+ * server can load the root entry, so in development only client components move.
+ */
+async function rewriteCoreRuntimeImports(
+  code: string,
+  id: string,
+  development = false,
+): Promise<string | null> {
   if (!code.includes("@farm.js/core")) return null;
   await initModuleLexer;
   const [moduleImports] = parseModuleImports(code, id);
@@ -730,8 +782,7 @@ async function rewriteCoreRuntimeImports(code: string, id: string): Promise<stri
   );
   if (rootImports.length === 0) return null;
 
-  const { supported: exportSources, unsupported: unsupportedSources } =
-    await getCoreRuntimeExportSources();
+  const sources = development ? undefined : await getCoreRuntimeExportSources();
   const replacements: Array<{ start: number; end: number; code: string }> = [];
 
   for (const rootImport of rootImports) {
@@ -739,6 +790,7 @@ async function rewriteCoreRuntimeImports(code: string, id: string): Promise<stri
     if (/^import\s+type\b/.test(statement)) continue;
 
     const namedImport = CORE_ROOT_NAMED_IMPORT_RE.exec(statement);
+    if (!namedImport && development) continue;
     if (!namedImport) {
       throw new Error(
         `[Farm.js] Unsupported @farm.js/core import syntax in ${id}. ` +
@@ -762,26 +814,24 @@ async function rewriteCoreRuntimeImports(code: string, id: string): Promise<stri
         throw new Error(`[Farm.js] Unsupported @farm.js/core import syntax in ${id}: ${specifier}`);
       }
       const [, imported, local = imported] = match;
-      const unsupportedSubpath = unsupportedSources.get(imported);
-      if (unsupportedSubpath) {
-        throw unsupportedStandaloneSubpathError(unsupportedSubpath, id);
-      }
-      const subpath = exportSources.get(imported);
-      if (!subpath) {
-        throw new Error(
-          `[Farm.js] The @farm.js/core root export "${imported}" is not available in the standalone RSC runtime. ` +
-            "Config, plugin, Vite, build, code-generation, and framework-bootstrap APIs must stay outside application request modules.",
-        );
-      }
+      const subpath = sources
+        ? findStandaloneSubpath(sources, imported, id)
+        : CORE_ROOT_CLIENT_COMPONENTS.has(imported)
+          ? "client"
+          : "";
       const imports = grouped.get(subpath) || [];
       imports.push(imported === local ? imported : `${imported} as ${local}`);
       grouped.set(subpath, imports);
     }
 
+    if (development && !grouped.has("client")) continue;
+
+    // On one line: the module's source map still applies.
     const replacement = Array.from(
       grouped,
-      ([subpath, imports]) => `import { ${imports.join(", ")} } from "@farm.js/core/${subpath}";`,
-    ).join("\n");
+      ([subpath, imports]) =>
+        `import { ${imports.join(", ")} } from "@farm.js/core${subpath && `/${subpath}`}";`,
+    ).join(" ");
     const end = code[rootImport.se] === ";" ? rootImport.se + 1 : rootImport.se;
     replacements.push({ start: rootImport.ss, end, code: replacement });
   }
@@ -1060,6 +1110,23 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
         const info = await inspectStaticMetadataImage(file);
         const data = (await fs.readFile(file)).toString("base64");
         return `export default ${JSON.stringify({ info, data })};`;
+      },
+    },
+    {
+      ...clientCoreRoot,
+      enforce: "pre",
+      applyToEnvironment: (environment) => environment.name === "client",
+    },
+    {
+      name: "@farm.js/plugin/rsc:core-runtime-dev",
+      // After Vite compiled TS and JSX, as in a build below.
+      enforce: "post",
+      apply: "serve",
+      applyToEnvironment: (environment) => environment.name === "rsc",
+
+      async transform(code, id) {
+        const rewritten = await rewriteCoreRuntimeImports(code, id, true);
+        return rewritten ? { code: rewritten, map: null } : null;
       },
     },
     {
@@ -1737,8 +1804,11 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
                   ...(i18n.enabled ? CLIENT_ENTRY_I18N_IMPORTS : []),
                   // Client components and the packages they use load only once a page renders
                   // (client references), so they would be found late too.
-                  ...clientOptimizeDeps.include,
+                  ...clientOptimizeDeps.include.flatMap((specifier) =>
+                    specifier === "@farm.js/core" ? FARM_CLIENT_ROOT_MODULES : [specifier],
+                  ),
                 ],
+                rolldownOptions: { plugins: [clientCoreRoot] },
                 // Packages whose react-server build re-exports a "use client" module: the plugin
                 // loads that module from the package, so pre-bundling them would add a copy.
                 exclude: clientOptimizeDeps.exclude,

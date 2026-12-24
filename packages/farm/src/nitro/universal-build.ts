@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { toBakedMarkdownSourcePath } from "../markdown-source-path";
 import type { FarmSearchPreserveRoute } from "../client/search-preserve-routes";
+import { createFarmClientRootModule, FARM_CLIENT_ROOT_ID } from "../client-root-exports";
 import { FARM_NATIVE_TREE_CONTENT_TYPE } from "../mobile/native-tree-type";
 
 /** Replaced with the client CSS by href, for the native tier's tree (apps with a mobile block). */
@@ -3174,7 +3175,7 @@ async function buildClient(
                 // Redirect @farm.js/core to just export client-safe parts
                 // Don't redirect @farm.js/core/client - that's already client-safe
                 if (id === "@farm.js/core") {
-                  return { id: "\0farm-client-exports", external: false };
+                  return { id: FARM_CLIENT_ROOT_ID, external: false };
                 }
                 if (id === "@farm.js/core/i18n/server") {
                   return { id: "\0farm-i18n-client-bridge", external: false };
@@ -3221,7 +3222,7 @@ async function buildClient(
                   "\0empty-module",
                   "\0empty-api-route",
                   "\0farm-i18n-client-bridge",
-                  "\0farm-client-exports",
+                  FARM_CLIENT_ROOT_ID,
                 ]),
               },
               handler(id: string) {
@@ -3235,18 +3236,8 @@ async function buildClient(
                 if (id === "\0farm-i18n-client-bridge") {
                   return 'export { createTranslator, format, getLocale, getLocaleSource, t } from "@farm.js/core/i18n/client";';
                 }
-                if (id === "\0farm-client-exports") {
-                  // Only export client-safe parts (no type exports - they're erased at compile time)
-                  return [
-                    "// Farm.js Client Exports - Safe for browser bundling",
-                    'export { Link } from "@farm.js/core/client";',
-                    'export { useRouter } from "@farm.js/core/client";',
-                    'export { usePathname, useSearchParams } from "@farm.js/core/navigation";',
-                    // A page that hydrates ships to the browser with its notFound()/redirect() calls.
-                    'export { getFarmRedirectError, isFarmNotFoundError, isFarmRedirectError, notFound, permanentRedirect, redirect } from "@farm.js/core/navigation";',
-                    'export { createAPIClient } from "@farm.js/core/client";',
-                    'export { localFont, remoteFont } from "@farm.js/core/font";',
-                  ].join("\n");
+                if (id === FARM_CLIENT_ROOT_ID) {
+                  return createFarmClientRootModule();
                 }
                 return null;
               },
