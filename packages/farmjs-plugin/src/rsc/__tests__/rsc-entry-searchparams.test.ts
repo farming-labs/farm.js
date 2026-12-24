@@ -32,7 +32,7 @@ describe("RSC entry search params", () => {
     // It now answers with the error page, so every page goes through the entry.
     expect(fallbackSource).not.toContain("fall back to legacy SSR");
     expect(fallbackSource).toContain(
-      "res.end(createRscDevErrorDocument(rscError, method, pathname))",
+      "res.end(createRscDevErrorDocument(rscError, method, pathname, server.config.root))",
     );
     expect(fallbackSource).not.toContain(
       'Object.fromEntries(new URLSearchParams(url.split("?")[1] || ""))',

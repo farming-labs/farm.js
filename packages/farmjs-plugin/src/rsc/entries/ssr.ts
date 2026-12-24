@@ -18,6 +18,8 @@ export function generateSsrEntry(ctx: EntryContext): string {
   const deploymentId = JSON.stringify(ctx.deploymentId)?.replace(/</g, "\\u003c");
   const deploymentIdTag = `<script>window.__FARM_DEPLOYMENT_ID__=${deploymentId}</script>`;
 
+  const loggedServerError = ctx.development ? " || isLoggedServerError(error)" : "";
+
   return `
 import React from 'react';
 import { createFromReadableStream } from '@vitejs/plugin-rsc/ssr';
@@ -34,7 +36,17 @@ function isFarmNavigationError(error) {
   const digest = error && typeof error.digest === 'string' ? error.digest : '';
   return digest === 'FARM_NOT_FOUND' || digest.startsWith('FARM_REDIRECT;');
 }
-
+${
+  ctx.development
+    ? `
+// In development, React names the environment a server component's error comes from. The RSC render
+// logged that error already; this copy's stack has the wrong lines.
+function isLoggedServerError(error) {
+  return Boolean(error) && typeof error.environmentName === 'string';
+}
+`
+    : ""
+}
 const DEV_GLOBAL_CSS_HREF = ${JSON.stringify(globalsCssPath)};
 const CLIENT_CSS_HREF = "__FARM_CLIENT_CSS_HREF__";
 const PLACEHOLDER_CSS_HREF = "__FARM_CLIENT_CSS_HREF__";
@@ -206,7 +218,7 @@ ${
     ...(bootstrap && { bootstrapScriptContent: bootstrap }),
     formState: options.formState,
     onError(error) {
-      if (isFarmNavigationError(error)) return;
+      if (isFarmNavigationError(error)${loggedServerError}) return;
       console.error('[RSC] SSR render error:', error);
     },
   });
@@ -225,7 +237,7 @@ ${
       onError(error) {
         // React aborts the render when the client disconnects and the response
         // destroys this stream. That abort is not a render error.
-        if (passThrough.destroyed || isFarmNavigationError(error)) return;
+        if (passThrough.destroyed || isFarmNavigationError(error)${loggedServerError}) return;
         console.error('[RSC] SSR render error:', error);
       },
     });
