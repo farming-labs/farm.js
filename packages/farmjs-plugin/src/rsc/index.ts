@@ -105,6 +105,7 @@ import { rscPrivateClientSourcemaps } from "./client-sourcemaps.js";
 import { findDocumentLayouts, findRouteFiles } from "./document-layouts.js";
 import { assertRscPackageCompatibility } from "./compatibility.js";
 import { sendRscDevelopmentResponse } from "./dev-response.js";
+import { reuseCompiledDependencies } from "./dev-dependency-cache.js";
 import { getRscDevEnvironmentOptions, warmUpRscDevEntries } from "./dev-warmup.js";
 import {
   loadRscConfigPropertyModule,
@@ -2109,6 +2110,10 @@ if (document.readyState === 'loading') {
           if (scope.__FARM_RSC_DEV_CLIENT_STYLES__ === devStyles)
             delete scope.__FARM_RSC_DEV_CLIENT_STYLES__;
         });
+        for (const name of ["rsc", "ssr"]) {
+          const environment = server.environments?.[name];
+          if (environment?.depsOptimizer) reuseCompiledDependencies(environment);
+        }
         warmUpRscDevEntries(server, {
           rsc: () => resolveRscDevEntry(server),
           ssr: () => resolveSsrDevEntry(server),
