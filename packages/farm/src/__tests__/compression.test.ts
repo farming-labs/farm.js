@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import * as zlib from "node:zlib";
 import {
   brotliCompressSync,
@@ -83,7 +84,7 @@ describe("compression plugin", () => {
     const reference = Readable.from([body]).pipe(
       createBrotliCompress({
         flush: constants.BROTLI_OPERATION_FLUSH,
-        params: { [constants.BROTLI_PARAM_QUALITY]: 5 },
+        params: { [constants.BROTLI_PARAM_QUALITY]: 5, [constants.BROTLI_PARAM_LGWIN]: 20 },
       }),
     );
     const expected: Buffer[] = [];
@@ -93,6 +94,25 @@ describe("compression plugin", () => {
     // Compare against the same Node version's real streaming encoder, avoiding
     // a timing assertion or a compressed-byte snapshot tied to a zlib release.
     expect(actual).toEqual(Buffer.concat(expected));
+  });
+
+  it("streams Brotli with a 1 MB window, enough for text a large page repeats", async () => {
+    // Text that shrinks only where the window reaches its first copy, as hydration data does.
+    const text = randomBytes(450_000).toString("base64");
+    const response = await createManager().runRuntimeRequest(
+      new Request("https://farm.test/", { headers: { "accept-encoding": "br" } }),
+      () =>
+        new Response(Readable.toWeb(Readable.from([text, text])) as ReadableStream, {
+          headers: { "content-type": "text/html" },
+        }),
+    );
+    const actual = Buffer.from(await response.arrayBuffer());
+
+    // The stream starts with its window size (RFC 7932, section 9.1): 0111 is 20 bits. Node holds
+    // twice the window for each response, and collects its heap when streams hold too much.
+    expect(actual[0]! & 0b1111).toBe(0b0111);
+    expect(actual.byteLength).toBeLessThan(500_000);
+    expect(brotliDecompressSync(actual).toString() === text + text).toBe(true);
   });
 
   it("honors encoding quality values and never selects a disabled encoding", async () => {
