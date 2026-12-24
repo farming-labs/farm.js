@@ -140,6 +140,19 @@ export default function Page() { return <Link href="/about">About link</Link>; }
     expect(await markdown.text()).toContain("Dev about");
   }, 60_000);
 
+  it("describes the site in each page's head, as other Farm.js apps do", async () => {
+    const siteScripts = async (pathname: string) =>
+      [
+        ...(await (await fetch(origin + pathname)).text()).matchAll(
+          /<script type="application\/ld\+json">([^<]+)<\/script>/g,
+        ),
+      ].map((match) => JSON.parse(match[1]));
+    expect(await siteScripts("/console/")).toEqual([
+      { "@context": "https://schema.org", "@type": "WebSite", name: "Dev Shop" },
+    ]);
+    expect(await siteScripts("/console/about/")).toHaveLength(1);
+  }, 60_000);
+
   it("serves llms.txt and sitemap.xml below the basePath with public URLs", async () => {
     const llms = await fetch(origin + "/console/llms.txt");
     expect(llms.status).toBe(200);
