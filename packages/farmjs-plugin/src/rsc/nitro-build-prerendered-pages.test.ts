@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -86,6 +86,15 @@ describe("the prerendered pages an RSC server reads", () => {
     },
     60_000,
   );
+
+  it("link to their Markdown on Netlify", async () => {
+    const root = path.dirname(await buildFixture("netlify"));
+    const headers = readFileSync(path.join(root, "dist/_headers"), "utf-8");
+    expect(headers).toContain(
+      '/caf%C3%A9\n  link: </caf%C3%A9.md>; rel="alternate"; type="text/markdown"',
+    );
+    expect(headers).not.toContain("/private");
+  }, 60_000);
 
   it("come from the asset server on Cloudflare Workers", async () => {
     const asked: string[] = [];

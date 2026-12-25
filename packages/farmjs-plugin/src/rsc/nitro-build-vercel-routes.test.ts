@@ -26,6 +26,7 @@ interface VercelRoute {
   src?: string;
   dest?: string;
   handle?: string;
+  headers?: Record<string, string>;
   has?: { key: string; value: string }[];
 }
 
@@ -66,7 +67,8 @@ describe("prerendered pages of an RSC build on Vercel", () => {
       if (route.handle === "filesystem") return "files";
       if (!new RegExp(`^(?:${route.src})$`).test(pathname)) continue;
       if (route.has?.some(({ value }) => !new RegExp(`^(?:${value})$`).test(accept))) continue;
-      return route.dest;
+      // A page's header route names no destination: it ends the routing, and the file is served.
+      return route.dest ?? "files";
     }
   }
 
@@ -87,5 +89,19 @@ describe("prerendered pages of an RSC build on Vercel", () => {
     const server = routes.at(-1)?.dest;
     expect(destination("/about/")).toBe(server);
     expect(destination("/private/")).toBe(server);
+  });
+
+  it("sends a page's file with the link to its Markdown", () => {
+    // Vercel stops at the first route that matches the URL, so a page's headers come from there.
+    const link = (page: string) => {
+      const route = routes.find(
+        ({ src, has }) => src && !has && new RegExp(`^(?:${src})$`).test(page),
+      )!;
+      const [, matched] = new RegExp(`^(?:${route.src})$`).exec(page)!;
+      return route.headers?.link?.replace("$1", matched ?? "");
+    };
+    expect(link("/")).toBe('</index.md>; rel="alternate"; type="text/markdown"');
+    expect(link("/about")).toBe('</about.md>; rel="alternate"; type="text/markdown"');
+    expect(link("/private")).toBeUndefined();
   });
 });
