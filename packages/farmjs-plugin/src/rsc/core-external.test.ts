@@ -1288,7 +1288,20 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
           const go = await fetch(origin + "/go", { redirect: "manual" });
           expect(go.status).toBe(307);
           expect(go.headers.get("location")).toBe("/");
-          expect((await fetch(origin + "/missing")).status).toBe(404);
+          // The app has no not-found page: a browser gets Farm.js's, a link renders it in place,
+          // and a request for anything else keeps the plain answer.
+          for (const [accept, contentType] of [
+            ["text/html", "text/html"],
+            ["text/x-component", "text/x-component"],
+            ["image/avif,image/webp,*/*;q=0.8", "text/plain"],
+          ] as const) {
+            const missing = await fetch(origin + "/missing", { headers: { accept } });
+            const body = await missing.text();
+            expect(missing.status, logs).toBe(404);
+            expect(missing.headers.get("content-type")).toContain(contentType);
+            if (contentType === "text/plain") expect(body).toBe("Not Found");
+            else expect(body, logs).toContain("farm-default-not-found__home");
+          }
           const postFailure = await fetch(origin + "/middleware-failure", {
             method: "POST",
             headers: { origin },
@@ -1442,7 +1455,13 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
             expect(response.status, `${pathname} ${logs}`).toBe(200);
             expect(await response.text(), pathname).toContain(marker);
           }
-          expect((await fetch(origin + "/console/missing")).status).toBe(404);
+          const missing = await fetch(origin + "/console/missing", {
+            headers: { accept: "text/html" },
+          });
+          expect(missing.status, logs).toBe(404);
+          expect(await missing.text(), logs).toContain(
+            'class="farm-default-not-found__home" href="/console"',
+          );
           // Without trailingSlash, a page's trailing-slash URL redirects to the one without.
           for (const [pathname, location] of [
             ["/console/about/?tab=1", "/console/about?tab=1"],

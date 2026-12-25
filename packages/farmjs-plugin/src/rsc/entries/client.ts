@@ -644,8 +644,8 @@ ${withPlugins(`      // A navigation (not an HMR or server action refresh) runs 
         return;
       }
       
-      // A 404 with a payload is the app's not-found page, rendered like any page. Without one (an
-      // app with no not-found page), the URL loads as a document and shows the server's 404.
+      // A 404 with a payload is the not-found page, rendered like any page. Without one (it failed
+      // to render), the URL loads as a document and shows the server's 404.
       const notFoundPayload =
         res.status === 404 && (res.headers.get('content-type') || '').includes('text/x-component');
       if (!res.ok && !notFoundPayload) {

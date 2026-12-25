@@ -186,6 +186,7 @@ export {
   getDefaultErrorStatusText,
   resolveDefaultErrorStatus,
 } from "../components/error-page";
+export { DEFAULT_NOT_FOUND_STYLES } from "../components/not-found-styles";
 export {
   hasFarmHtmlPreloadToken,
   manageFarmDocumentPreloads,
