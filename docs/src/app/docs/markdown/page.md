@@ -138,9 +138,9 @@ Vue, `Callout` can be a `.vue` component, and its slot gets the Markdown inside 
 
 Set `mdx.markdownRoutes` to `false` when source-authored pages should render as HTML only.
 
-A server compiles a Markdown page when it first renders. Cloudflare Workers can't compile code
-while they run, so for Cloudflare `farm build` compiles every Markdown page, and a page that
-doesn't compile stops the build.
+`farm build` compiles Markdown pages, so a page's first visit doesn't wait for a compiler. For a page
+that doesn't compile the build prints a warning, and the page answers 500. A build for Cloudflare
+stops instead.
 
 ### Interactive components
 

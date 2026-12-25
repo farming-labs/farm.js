@@ -366,9 +366,10 @@ import {
   type FarmMarkdownPrecompile,
 } from "../build/markdown-precompile";
 import {
-  bundlesFarmMarkdownPages,
   farmMarkdownPageModulesPlugin,
-  getFarmMarkdownPageModuleId,
+  farmOmitMarkdownCompilerPlugin,
+  groupFarmMarkdownPages,
+  needsCompiledFarmMarkdownPages,
 } from "../build/markdown-page-modules";
 import { resolveFarmImageConfig, type ResolvedFarmImageConfig } from "../image-config";
 import { resolveFarmImageServerRuntime, SHARP_INSTALL_HINT } from "../image-runtime";
@@ -1958,9 +1959,7 @@ export async function buildUniversal(
         });
     const routeRuntimeManifestResultPromise = Promise.allSettled([routeRuntimeManifestPromise]);
     markdownPrecompile = precompileFarmMarkdownPages(
-      bundlesFarmMarkdownPages(preset)
-        ? collectFarmMarkdownPageBodies(pageRoutes).map(({ body }) => body)
-        : collectFarmPrerenderedMarkdownBodies(pageRoutes),
+      collectFarmMarkdownPageBodies(pageRoutes).map(({ body }) => body),
       farmCoreRoot,
       {
         cacheFile: path.join(root, distDir, "cache", "mdx-precompile.json"),
@@ -2212,20 +2211,24 @@ export async function buildUniversal(
 }
 
 /**
- * The bodies of the Markdown pages this build will likely prerender: those whose literal route
- * config makes them static without revalidation, as collectSSGPages reads it. A page this misses
- * still prerenders, compiling when it renders.
+ * The Markdown pages whose compiled code goes into the server bundle, so that a page's first visit
+ * neither loads the compiler nor waits for it. Pages the build will likely prerender are left out,
+ * because the server rarely renders them: those whose literal route config makes them static without
+ * revalidation, as collectSSGPages reads it. A server that can't compile a page gets them all.
  */
-function collectFarmPrerenderedMarkdownBodies(pageRoutes: readonly UniversalPageRoute[]): string[] {
-  const bodies: string[] = [];
-  for (const { body, source } of collectFarmMarkdownPageBodies(pageRoutes)) {
+function collectFarmBundledMarkdownPages(
+  pageRoutes: readonly UniversalPageRoute[],
+  preset: string,
+): Array<{ body: string; filePath: string }> {
+  const pages = collectFarmMarkdownPageBodies(pageRoutes);
+  if (needsCompiledFarmMarkdownPages(preset)) return pages;
+  return pages.filter(({ body, source }) => {
     const rendering = resolveRouteRenderingConfig(
       readFarmMarkdownRouteConfig(body) as RouteModule,
       source,
     );
-    if (rendering.ssg && rendering.revalidate === undefined) bodies.push(body);
-  }
-  return bodies;
+    return !rendering.ssg || rendering.revalidate !== undefined;
+  });
 }
 
 /** The Markdown pages of the app: the files that are a route's module, without their frontmatter. */
@@ -7552,6 +7555,7 @@ async function buildSSRInMemory(
   // Reuse the route and layout manifests already collected for the parallel
   // client build instead of rescanning the same project tree.
   const pageRoutes = collectedPageRoutes.map((route) => ({ ...route }));
+  const bundledMarkdownPages = collectFarmBundledMarkdownPages(pageRoutes, preset);
   const layoutRoutes = collectedLayoutRoutes.map((route) => ({ ...route }));
   const routeSlots = collectedRouteSlots.map((slot) => ({ ...slot }));
 
@@ -8004,13 +8008,21 @@ async function buildSSRInMemory(
               ),
             ]
           : []),
-        ...(bundlesFarmMarkdownPages(preset)
+        ...(bundledMarkdownPages.length > 0
           ? [
               farmMarkdownPageModulesPlugin({
-                pages: collectFarmMarkdownPageBodies(pageRoutes),
+                pages: groupFarmMarkdownPages(bundledMarkdownPages),
                 precompiled: markdownPrecompiledPages,
+                ...(needsCompiledFarmMarkdownPages(preset)
+                  ? {}
+                  : { onCompileError: (message: string) => logger.warn(message) }),
               }),
             ]
+          : []),
+        ...(farmCoreRoot &&
+        bundledMarkdownPages.length > 0 &&
+        bundledMarkdownPages.length === collectFarmMarkdownPageBodies(pageRoutes).length
+          ? [farmOmitMarkdownCompilerPlugin(farmCoreRoot)]
           : []),
         {
           name: "farm-virtual-ssr-entry",
@@ -9107,11 +9119,17 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   const pageImports: string[] = [];
   const pageRegistrations: string[] = [];
   const hasMarkdownPages = pageRoutes.some((route) => route.source !== undefined);
+  const bundledMarkdownPages = groupFarmMarkdownPages(
+    collectFarmBundledMarkdownPages(pageRoutes, preset),
+  );
 
   runWithEntrySnapshot(() => {
     orderedPageRoutes.forEach((route, index) => {
       const varName = `pageRoute${index}`;
       if (isFarmMarkdownPageFile(route.modulePath)) {
+        const compiledPage = bundledMarkdownPages.find(
+          parseMarkdownFrontmatter(route.source ?? "").body,
+        );
         // The module reads its literal route config exports; whether its source reads the request
         // is decided here, as for any page.
         const renderingDirective = readRouteRenderingDirectiveFromFile(
@@ -9137,10 +9155,8 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
       filePath: ${JSON.stringify(toBakedMarkdownSourcePath(config.root, route.modulePath))},
       components: farmMdxComponents,
       config: farmMdxConfig,${isReactRenderer(config.renderer) ? "" : "\n      renderer: React,"}${
-        bundlesFarmMarkdownPages(preset)
-          ? `\n      compiled: () => import(${JSON.stringify(
-              getFarmMarkdownPageModuleId(parseMarkdownFrontmatter(route.source ?? "").body),
-            )}),`
+        compiledPage
+          ? `\n      compiled: async () => ({ default: (await import(${JSON.stringify(compiledPage.id)})).${compiledPage.exportName} }),`
           : ""
       }
     }),
