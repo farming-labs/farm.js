@@ -6,6 +6,7 @@ export {
   scheduleFarmIslandHydration,
   watchFarmIslandTriggers,
 } from "./island-runtime";
+export { loadFarmTraversedPage } from "./early-traversal";
 export { createClientPluginManager } from "./plugin";
 export { createPluginlessClientRuntime } from "./pluginless-runtime";
 export { createFarmSearchParams, searchParamsToObject } from "../search-params";

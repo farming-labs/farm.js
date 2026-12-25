@@ -71,3 +71,32 @@ test("Back to another fragment of the same page keeps the document", async ({ pa
   await page.waitForLoadState("networkidle");
   expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
 });
+
+test("Back before the client has loaded shows the previous page", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+  await open(page, "Async", "Async");
+  await open(page, "Static", "Static a");
+
+  // A slow connection: the page is there before its scripts are.
+  let release = () => {};
+  const scripts = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/*", async (route) => {
+    if (route.request().resourceType() === "script") await scripts;
+    await route.continue();
+  });
+  await page.reload({ waitUntil: "commit" });
+  await expect(page.locator("h1")).toHaveText("Static a");
+  await goBack(page);
+  await expect(page).toHaveURL(/\/async$/);
+  release();
+  await expect(page.locator("h1")).toHaveText("Async");
+  await page.waitForLoadState("networkidle");
+
+  // From there, history goes on as usual.
+  await page.evaluate(() => history.forward());
+  await expect(page.locator("h1")).toHaveText("Static a");
+  expect(errors).toEqual([]);
+});

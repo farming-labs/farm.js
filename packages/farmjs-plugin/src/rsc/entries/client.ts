@@ -89,6 +89,7 @@ import {
   createFarmScrollMemory,
   scrollToFarmPageStart,
   isFarmBlockedNavigationURL,
+  loadFarmTraversedPage,
   runFarmNavigationDelegates,
 } from '@farm.js/core/internal/client-runtime';
 `;
@@ -394,6 +395,9 @@ async function main() {
     console.error('[Farm.js] Failed to deserialize RSC payload:', e);
     return;
   }
+
+  // Back or Forward since the page loaded: the address is another page's, which loads instead.
+  if (loadFarmTraversedPage()) return;
 
   // The page the document loaded with is the baseline: it is never announced.
   const announceRoute = createFarmRouteAnnouncer();
