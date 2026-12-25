@@ -305,6 +305,7 @@ import {
   resolveNitroAzureUtils,
 } from "./azure-entry";
 import { installFarmCompileCacheLauncher, prewarmFarmCompileCache } from "./compile-cache";
+import { createFarmCloudflarePagesHandler, fitFarmCloudflareOutput } from "./cloudflare-pages";
 import { createFarmCacheRule, NITRO_CACHE_RULE_ID, resolveNitroCacheRule } from "./cache-rule";
 import { createFarmNetlifyEntry, resolveNitroNetlifyEntry } from "./netlify-entry";
 import { farmStripPlatformConfigPlugin } from "../build/strip-platform-config";
@@ -17610,20 +17611,11 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       }),
     );
   }
-  // Nitro's Workers entry exposes the worker's bindings on `globalThis.__env__`
-  // for each request; its Pages entry does not. Farm's env reader and unstorage's
-  // Cloudflare drivers look for them there, so set it before any route runs.
-  const farmCloudflareEnvPath =
-    preset === "cloudflare-pages" ? path.join(ssrOutputDir, "farm-cloudflare-env.mjs") : null;
-  if (farmCloudflareEnvPath) {
-    await fs.writeFile(
-      farmCloudflareEnvPath,
-      `export default function farmCloudflareEnv(event) {
-  const env = event.req.runtime?.cloudflare?.env
-  if (env) globalThis.__env__ = env
-}
-`,
-    );
+  // Written again once the build knows its prerendered pages, before Nitro bundles the worker.
+  const farmCloudflarePagesPath =
+    preset === "cloudflare-pages" ? path.join(ssrOutputDir, "farm-cloudflare-pages.mjs") : null;
+  if (farmCloudflarePagesPath) {
+    await fs.writeFile(farmCloudflarePagesPath, createFarmCloudflarePagesHandler([]));
   }
   const prebuiltSSRPlugin = createExternalSSRBundlePlugin(
     nitroEntryPath,
@@ -17831,8 +17823,8 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       : {}),
     // Use serverHandlers to define our workflow handler first, then the catch-all handler.
     handlers: [
-      ...(farmCloudflareEnvPath
-        ? [{ route: "/**", middleware: true, handler: toPosixPath(farmCloudflareEnvPath) }]
+      ...(farmCloudflarePagesPath
+        ? [{ route: "/**", middleware: true, handler: toPosixPath(farmCloudflarePagesPath) }]
         : []),
       ...(farmWorkflows.handlerPath
         ? [
@@ -18044,6 +18036,23 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     const orderOf = (route: string) => prerenderOrder.get(route) ?? Number.MAX_SAFE_INTEGER;
     prerenderedRoutes.sort((a, b) => orderOf(a.route) - orderOf(b.route));
   });
+  const cloudflarePages: string[] = [];
+  if (preset.startsWith("cloudflare")) {
+    nitroInstance.hooks.hook("prerender:done", async ({ prerenderedRoutes }) => {
+      for (const route of prerenderedRoutes) {
+        if (!route.fileName?.endsWith(".html") || route.route === staticNotFoundPrerenderPath) {
+          continue;
+        }
+        cloudflarePages.push(getPrerenderPublicPath(route));
+      }
+      if (farmCloudflarePagesPath) {
+        await fs.writeFile(
+          farmCloudflarePagesPath,
+          createFarmCloudflarePagesHandler(cloudflarePages),
+        );
+      }
+    });
+  }
   // A page that answers with something other than its HTML, such as the body-less 307/308 of a
   // `redirect()` it calls, has no page to save: Nitro would write that empty body as the page's
   // file and serve it as a blank 200. Keep such a page server-handled, with the route rules any
@@ -18496,7 +18505,15 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     (await installFarmCompileCacheLauncher(compileCacheServerDir, fs));
 
   if (preset.startsWith("cloudflare")) {
-    await addCloudflareCompatibilityFlags(nitroInstance.options.output.serverDir, fs);
+    const { dir, publicDir, serverDir } = nitroInstance.options.output;
+    await addCloudflareCompatibilityFlags(serverDir, fs);
+    await fitFarmCloudflareOutput({
+      // Pages reads the rules beside its worker, and Workers from the assets directory.
+      outputDir: farmCloudflarePagesPath ? dir : publicDir,
+      pages: cloudflarePages,
+      fs,
+      warn: (message) => logger.warn(message),
+    });
   }
 
   if (pluginManager) {
