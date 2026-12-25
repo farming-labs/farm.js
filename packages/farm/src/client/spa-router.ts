@@ -1092,6 +1092,7 @@ export class SPARouter {
       this.updateDocumentMetadata(pageData.metadata);
 
       _hydrateFarmI18n(pageData.i18n);
+      _hydrateFarmTheme(pageData.theme);
 
       // Call the navigation handler to update React
       if (this.onNavigate) {
