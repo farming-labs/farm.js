@@ -749,7 +749,7 @@ describe("RSC client link interceptor respects modified and non-primary clicks",
     handleClick(e);
     expect(e.preventDefault).toHaveBeenCalledOnce();
     // The router's navigate() offers it to delegates, then writes history.
-    expect(nav).toHaveBeenCalledExactlyOnceWith(`${origin}/page`, "push");
+    expect(nav).toHaveBeenCalledExactlyOnceWith(`${origin}/page`, "push", { scroll: true });
     expect(history.pushState).not.toHaveBeenCalled();
   });
 

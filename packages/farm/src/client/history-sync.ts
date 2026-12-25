@@ -52,14 +52,22 @@ function dispatchHistoryChange(kind: FarmHistoryChangeKind): void {
  * dedicated event is used instead. `url-search` keeps the nuqs-style synthetic
  * `popstate` when no Farm router is installed, so standalone `useQueryState`
  * consumers still resync; `page-state` is Farm-internal and never falls back.
+ *
+ * `navigation` marks a move by `useRouter`, which the RSC router handles on that `popstate`:
+ * unlike a query write, it scrolls to where the page starts, unless asked not to.
  */
-export function notifyHistoryChange(kind: FarmHistoryChangeKind): void {
+export function notifyHistoryChange(
+  kind: FarmHistoryChangeKind,
+  navigation?: { scroll: boolean },
+): void {
   if (typeof window === "undefined") return;
 
   setTimeout(() => {
     if (typeof window === "undefined") return;
     if (kind === "url-search" && !getInstalledFarmSPARouter()) {
-      window.dispatchEvent(new PopStateEvent("popstate"));
+      const event = new PopStateEvent("popstate");
+      if (navigation) Object.assign(event, { farmScroll: navigation.scroll });
+      window.dispatchEvent(event);
       return;
     }
 
