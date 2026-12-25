@@ -456,6 +456,83 @@ export default {
     }
   }, 60_000);
 
+  it("tells the handler once when Node sent a response or its client left", async () => {
+    const fixtureRoot = mkdtempSync(path.join(tmpdir(), "farm-rsc-finished-"));
+    let child: ChildProcess | undefined;
+
+    try {
+      const rscDir = path.join(fixtureRoot, "dist", "rsc");
+      const ssrDir = path.join(fixtureRoot, "dist", "ssr");
+      const clientDir = path.join(fixtureRoot, "dist", "client");
+      for (const dir of [rscDir, ssrDir, clientDir]) mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        path.join(rscDir, "index.js"),
+        `const events = [];
+export default {
+  async fetch(request, context) {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/events") return Response.json(events);
+    // The build asks for the pages to prerender.
+    if (!["/sent", "/late", "/streaming"].includes(pathname)) return new Response(null, { status: 404 });
+    const finished = () => events.push(pathname);
+    if (pathname !== "/late") context.onResponseFinished(finished);
+    if (pathname === "/sent") return new Response("sent");
+    if (pathname === "/late") {
+      // The client leaves while the handler runs: Node has no more events to report.
+      await new Promise((resolve) => request.signal.addEventListener("abort", resolve));
+      setTimeout(() => context.onResponseFinished(finished), 20);
+      return new Response("late");
+    }
+    // A stream that never ends.
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode("first")); },
+    }));
+  },
+};`,
+      );
+      writeFileSync(path.join(ssrDir, "index.js"), "export function renderHTML() {}");
+      const outputDir = path.join(fixtureRoot, ".output");
+      await buildRscNitro({
+        root: fixtureRoot,
+        rendererPath: path.join(rscDir, "index.js"),
+        ssrPath: path.join(ssrDir, "index.js"),
+        publicDir: clientDir,
+        outputDir,
+        preset: "node-server",
+      });
+
+      const port = await availablePort();
+      const origin = `http://127.0.0.1:${port}`;
+      child = spawn(process.execPath, [path.join(outputDir, "server", "index.mjs")], {
+        cwd: fixtureRoot,
+        env: { ...process.env, HOST: "127.0.0.1", PORT: String(port) },
+        stdio: "ignore",
+      });
+      const events = async () => (await fetch(`${origin}/events`)).json();
+      await expect.poll(() => events().catch(() => null), { timeout: 10_000 }).toEqual([]);
+
+      expect(await (await fetch(`${origin}/sent`)).text()).toBe("sent");
+      await expect.poll(events).toEqual(["/sent"]);
+
+      const streaming = new AbortController();
+      const { body } = await fetch(`${origin}/streaming`, { signal: streaming.signal });
+      await body!.getReader().read();
+      expect(await events()).toEqual(["/sent"]);
+      streaming.abort();
+      await expect.poll(events).toEqual(["/sent", "/streaming"]);
+
+      const late = new AbortController();
+      const request = fetch(`${origin}/late`, { signal: late.signal }).catch(() => {});
+      await delay(200);
+      late.abort();
+      await request;
+      await expect.poll(events).toEqual(["/sent", "/streaming", "/late"]);
+    } finally {
+      if (child) await stopProcess(child);
+      rmSync(fixtureRoot, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("runs the bundles in production mode when the deployment leaves NODE_ENV unset", async () => {
     const fixtureRoot = mkdtempSync(path.join(tmpdir(), "farm-rsc-node-env-"));
     const children: ChildProcess[] = [];

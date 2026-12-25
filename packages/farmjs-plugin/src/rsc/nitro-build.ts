@@ -360,9 +360,30 @@ function resolveClientAddress(event) {
   }
 }
 
+// Tells after() when Node sent the response, as core's Node entries do. Without it, the runtime
+// passes every body through one more stream to see it end.
+function createResponseFinishedHook(res) {
+  if (typeof res?.once !== "function") return undefined;
+  return (callback) => {
+    // Node emits neither event again for a response that ended or whose client disconnected.
+    if (res.writableEnded || res.destroyed) {
+      queueMicrotask(callback);
+      return;
+    }
+    const finish = () => {
+      res.off("finish", finish);
+      res.off("close", finish);
+      callback();
+    };
+    res.once("finish", finish);
+    res.once("close", finish);
+  };
+}
+
 export default defineEventHandler(async (event) => {
   const response = await handler(createRscRequest(event), {
     waitUntil: (promise) => event.waitUntil(promise),
+    onResponseFinished: createResponseFinishedHook(event.node?.res),
     clientAddress: resolveClientAddress(event),
   });
   // H3's prepared headers override Response headers. Keep both the runtime's
