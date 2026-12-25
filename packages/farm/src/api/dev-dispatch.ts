@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { ViteDevServer } from "vite";
+import { pauseOnDestroy } from "../pause-on-destroy";
 import type { PluginAPIDispatch } from "./plugin-route-runtime";
 
 /**
@@ -61,7 +62,9 @@ export function createFarmDevServerDispatch(
             resolve(
               new Response(
                 hasBody
-                  ? (Readable.toWeb(incoming) as unknown as ReadableStream<Uint8Array>)
+                  ? (Readable.toWeb(
+                      pauseOnDestroy(incoming),
+                    ) as unknown as ReadableStream<Uint8Array>)
                   : null,
                 { status, statusText: incoming.statusMessage, headers: responseHeaders },
               ),

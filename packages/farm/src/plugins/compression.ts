@@ -1,5 +1,6 @@
 import { ENCODINGS, selectEncoding, type SupportedEncoding } from "../accept-encoding";
 import { _withFarmResponseHeaders } from "../owned-response";
+import { pauseOnDestroy } from "../pause-on-destroy";
 import type { FarmPlugin, FarmPluginContext, FarmPluginRuntimeAfterEvent } from "../plugin";
 import type { FarmRequest, FarmResponse } from "../types";
 import { pipeline, Readable, type Transform } from "node:stream";
@@ -378,7 +379,7 @@ function compressResponse(
   });
   const headers = compressedHeaders(response, encoding);
 
-  return new Response(Readable.toWeb(output) as ReadableStream<Uint8Array>, {
+  return new Response(Readable.toWeb(pauseOnDestroy(output)) as ReadableStream<Uint8Array>, {
     status: response.status,
     statusText: response.statusText,
     headers,

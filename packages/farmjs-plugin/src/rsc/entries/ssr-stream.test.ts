@@ -1,3 +1,4 @@
+import { PassThrough, Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { generateSsrEntry } from "./ssr.js";
 
@@ -154,4 +155,31 @@ it("leaves a server component's error to the RSC render's log in development onl
   expect(onError(development, copied)).toBe(0);
   expect(onError(development, new Error("client component"))).toBe(1);
   expect(onError(entry, copied)).toBe(1);
+});
+
+it("survives a client that leaves right after the response asked for more", async () => {
+  const start = entry.indexOf("const passThrough = new PassThrough(");
+  const create = new Function(
+    "PassThrough",
+    `${entry.slice(start, entry.indexOf("});", start) + 3)} return passThrough;`,
+  ) as (stream: typeof PassThrough) => PassThrough;
+  // Node throws from a timer tick, which only this event hears of.
+  const listeners = process.listeners("uncaughtException");
+  const uncaught = vi.fn();
+  process.removeAllListeners("uncaughtException").on("uncaughtException", uncaught);
+  try {
+    const stream = create(PassThrough);
+    for (let chunk = 0; chunk < 6; chunk++) stream.write(Buffer.alloc(40_000));
+    const reader = Readable.toWeb(stream).getReader();
+    await reader.read();
+    await reader.read();
+    void reader.read();
+    await reader.cancel();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(stream.destroyed).toBe(true);
+    expect(uncaught).not.toHaveBeenCalled();
+  } finally {
+    process.removeAllListeners("uncaughtException");
+    for (const listener of listeners) process.on("uncaughtException", listener);
+  }
 });
