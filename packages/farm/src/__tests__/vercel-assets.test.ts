@@ -249,6 +249,19 @@ describe("Vercel routes for Markdown requests to prerendered pages", () => {
     expect(createFarmVercelMarkdownRoutes([])).toEqual([]);
   });
 
+  it("sends requests for a page's native views to the server in an app with a mobile block", () => {
+    const native = "application/vnd.farm.native+json";
+    const [web] = createFarmVercelMarkdownRoutes(["/about"]);
+    const [mobile] = createFarmVercelMarkdownRoutes(["/about"], { nativeScreens: true });
+    expect(acceptMatches(web!, native)).toBe(false);
+    for (const accept of [native, "text/markdown", "text/plain, */*"]) {
+      expect(acceptMatches(mobile!, accept), accept).toBe(true);
+    }
+    for (const accept of ["text/html,*/*;q=0.8", "application/json", "*/*"]) {
+      expect(acceptMatches(mobile!, accept), accept).toBe(false);
+    }
+  });
+
   it("splits many pages into routes Vercel accepts", () => {
     const pages = Array.from({ length: 400 }, (_, i) => `/docs/a-long-prerendered-page-${i}`);
     const routes = createFarmVercelMarkdownRoutes(pages);

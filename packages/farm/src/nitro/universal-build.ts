@@ -10515,28 +10515,36 @@ function fetchFarmInnerRequest(request, context) {
   headers.delete("accept-encoding");
   return fetch(new Request(request._request || request, { headers }), context);
 }${
-    config.md?.enabled || hasMarkdownPages
+    config.md?.enabled || hasMarkdownPages || config.mobileClient
       ? `
 // Reads the HTML file of a prerendered page; the server entry of a build with such pages sets it.
 let farmReadPrerenderedPage = null;
 export function farmUsePrerenderedPages(read) {
   farmReadPrerenderedPage = read;
 }
-// The page a Markdown answer is made from. Visitors get a prerendered page's file, and rendering
-// the page again can fail here: it may read files that only the build machine has. The file goes
-// to every visitor, so no guard is skipped. A page.md or page.mdx is asked for its Markdown first,
-// which the file does not hold.
-async function fetchFarmMarkdownPage(targetRequest, context) {
-  const request = toFarmMarkdownPageRequest(targetRequest);
-  const { pathname } = new URL(request.url);
-  const html = farmRequestWantsMarkdown(pathname, request.headers.get("accept"))
-    ? null
-    : await farmReadPrerenderedPage?.(pathname);
-  if (html == null) return fetchFarmInnerRequest(request, context);
+// The page Markdown or a native screen is made from. Visitors get a prerendered page's file, and
+// rendering the page again can fail here: it may read files that only the build machine has. The
+// file goes to every visitor, so no guard is skipped.
+async function getFarmPrerenderedPage(pathname) {
+  const html = await farmReadPrerenderedPage?.(pathname);
+  if (html == null) return null;
   const response = new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
   return configuredHeaderRoutes.length > 0
     ? applyConfiguredResponseHeaders(response, getFarmRoutePathname(pathname))
     : response;
+}`
+      : ""
+  }${
+    config.md?.enabled || hasMarkdownPages
+      ? `
+// A page.md or page.mdx is asked for its Markdown first, which the file does not hold.
+async function fetchFarmMarkdownPage(targetRequest, context) {
+  const request = toFarmMarkdownPageRequest(targetRequest);
+  const { pathname } = new URL(request.url);
+  const page = farmRequestWantsMarkdown(pathname, request.headers.get("accept"))
+    ? null
+    : await getFarmPrerenderedPage(pathname);
+  return page ?? fetchFarmInnerRequest(request, context);
 }`
       : ""
   }
@@ -13717,7 +13725,9 @@ ${
   ) {
     const treeResponse = await createFarmNativeTreeResponse({
       request,
-      renderPage: (targetRequest) => fetchFarmInnerRequest(targetRequest, adapterContext),
+      renderPage: async (targetRequest) =>
+        (targetRequest.method === "GET" && (await getFarmPrerenderedPage(pathname))) ||
+        fetchFarmInnerRequest(targetRequest, adapterContext),
       // The client CSS this build emitted, embedded once it settled (FARM_NATIVE_STYLESHEETS).
       loadStylesheet: (href) => getFarmNativeStylesheets()[href],
       // Behind a TLS-terminating proxy, links and form actions use the forwarded origin.
@@ -17200,7 +17210,8 @@ async function buildNitroUniversal(
   const hasNitroCacheRouteRules = hasFarmNitroCacheRouteRule(config.routeRules);
   const hasPrerenderedPages = prerenderRoutes.length > 0;
   const usesNitroResponseHook = hasNitroCacheRouteRules || hasPrerenderedPages;
-  const readsPrerenderedPages = hasPrerenderedPages && config.md?.enabled === true;
+  const readsPrerenderedPages =
+    hasPrerenderedPages && (config.md?.enabled === true || Boolean(config.mobileClient));
 
   const directRuntimePath = path.join(ssrOutputDir, "farm-direct-runtime.mjs");
   const directRuntimeCode = `
@@ -18103,6 +18114,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
         isVercel || preset.startsWith("cloudflare") || preset.startsWith("netlify")
           ? []
           : prerenderRoutes.map(toPrerenderPublicPath),
+        { nativeScreens: Boolean(config.mobileClient) },
       ),
     ],
   };
@@ -18632,7 +18644,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     });
   }
 
-  // The pages a function's Markdown answers read. Middleware guards some of Vercel's prerendered
+  // The pages a function's Markdown answers and native screens read. Middleware guards some of Vercel's prerendered
   // pages in front of the CDN; those have no copy, so the server renders them behind their guard.
   const edgeGuardedPublicPaths = new Set(edgeGuardedPrerenderRoutes.map(toPrerenderPublicPath));
   const copiedPages =
@@ -19097,7 +19109,9 @@ async function postProcessVercelOutput(
         ? createFarmVercelEdgeMiddlewareRoutes(edgeMiddleware.guardedPages, config.basePath)
         : [],
     canonicalSlashRoutes: createFarmVercelCanonicalSlashRoutes(prerenderedPages),
-    markdownRoutes: createFarmVercelMarkdownRoutes(prerenderedPages),
+    markdownRoutes: createFarmVercelMarkdownRoutes(prerenderedPages, {
+      nativeScreens: Boolean(config.mobileClient),
+    }),
     notFoundRoutes,
     brotliRoutes: createFarmVercelBrotliRoutes(brotliPaths),
   });
