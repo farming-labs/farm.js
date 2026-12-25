@@ -7816,6 +7816,11 @@ function rerenderFarmTreeLayouts() {}`
   load: (reference) => import(/* @vite-ignore */ farmModuleUrl(reference)),
   schedule: scheduleFarmIslandHydration,
   wrap: wrapWithIntegrationProviders,
+  report(message, error) {
+    // The island shows its server HTML and does nothing until the page loads again.
+    hasHydrationFailed = true;
+    ${islandValues ? "console.error('[islx] ' + message, error);" : "console.warn('[Farm.js] ' + message, error);"}
+  },
 });
 window.__FARM_ISOLATED_HYDRATION_RUNTIME__ = farmIsolatedHydrationRuntime;
 // A hydrating layout keeps a non-hydrating page as server HTML; this wrapper runs its islands.
@@ -9606,7 +9611,7 @@ function farmIslandsOnlyDocument() {
 
 `
     : ""
-}let hasPageHydrationFailed = false;
+}let hasHydrationFailed = false;
 
 async function hydrate() {
   await window.__FARM_PPR_REFRESH_PROMISE__;
@@ -9802,7 +9807,7 @@ async function hydrate() {
       }
     }
   } catch (error) {
-    hasPageHydrationFailed = true;
+    hasHydrationFailed = true;
     console.error('[Farm.js] Hydration error:', error)
   }
 }
@@ -9877,7 +9882,8 @@ if (import.meta.hot) {
   })
 
   // An error no boundary catches takes the page's root down: React empties its container, and other
-  // renderers fail to hydrate. An update has nothing to render into then, so the page loads again.
+  // renderers and islands fail to hydrate. An update has nothing to render into then, so the page
+  // loads again.
   let hasUncaughtError = false;
   window.addEventListener('error', () => {
     hasUncaughtError = true;
@@ -9885,7 +9891,7 @@ if (import.meta.hot) {
   import.meta.hot.on('vite:afterUpdate', () => {
     const containers = document.querySelectorAll('#root, [data-farm-island="page"]');
     if (
-      hasPageHydrationFailed ||
+      hasHydrationFailed ||
       (hasUncaughtError && Array.from(containers).some((container) => !container.firstElementChild))
     ) {
       window.location.reload();
