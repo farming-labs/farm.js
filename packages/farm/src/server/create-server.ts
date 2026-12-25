@@ -32,6 +32,7 @@ import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import fs from "fs";
 import path from "path";
 import { farmDevServerStylesheetsPlugin, getFarmAppGlobalStylesheetFile } from "./dev-styles";
+import { getFarmClientEntryDependencies } from "./client-entry-dependencies";
 import {
   createFarmClientOptimizeDepsConfig,
   createFarmClientOptimizeDepsEntries,
@@ -526,6 +527,7 @@ export async function createServer(
 
     const programmaticRoutes: ProgrammaticRouteCache = new Map();
     const sourceDir = path.resolve(projectRoot, finalConfig.srcDir || "src") + path.sep;
+    const clientEntryDependencies = await getFarmClientEntryDependencies(finalConfig, projectRoot);
     server = await createViteDevServer(
       mergeFarmViteConfig(
         {
@@ -592,9 +594,16 @@ export async function createServer(
           },
           optimizeDeps: {
             ...createFarmClientOptimizeDepsConfig(
-              createFarmClientOptimizeDepsEntries(projectRoot, getFarmAppDirectories(finalConfig)),
+              [
+                ...createFarmClientOptimizeDepsEntries(
+                  projectRoot,
+                  getFarmAppDirectories(finalConfig),
+                ),
+                ...clientEntryDependencies.entries,
+              ],
               finalConfig.renderer,
               projectRoot,
+              clientEntryDependencies.include,
             ),
             exclude: [
               "@farm.js/core/server",
