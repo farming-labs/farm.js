@@ -29,6 +29,7 @@ import { resolveCloudflareProcessEnvFlags } from "@farm.js/core/deployment";
 import { resolveRscBuildOutputPath } from "./build-paths.js";
 import { isRscWorkersPreset } from "./presets.js";
 import {
+  farmRscMobileClientManifestPath,
   finalizeFarmRscMobileClient,
   patchFarmRscMobileShellClient,
   patchFarmRscNativeStylesheets,
@@ -794,16 +795,22 @@ async function fitCloudflarePageHeaders(nitro: Nitro, pages: readonly string[]):
 
 /**
  * Where the server sends the static files itself, serve them as Farm.js's own build does: byte
- * ranges, which seeking in a video needs, one URL per prerendered page, and a page's Markdown for
- * a request that asks for it. Other presets' hosts serve the files. Loaded here, not with this
+ * ranges, which seeking in a video needs, one URL per prerendered page, and a page's Markdown or
+ * native views for a request that asks for them. Other presets' hosts serve the files. Loaded here, not with this
  * module: versions of @farm.js/core without the handler keep Nitro's.
  */
-async function serveStaticFilesAsCore(nitro: Nitro, pages: Iterable<string>): Promise<void> {
+async function serveStaticFilesAsCore(
+  nitro: Nitro,
+  pages: Iterable<string>,
+  nativeScreens: boolean,
+): Promise<void> {
   if (!nitro.options.serveStatic) return;
   const { createNitroStaticRangePlugin } =
     await import("@farm.js/core/internal/production-node-env");
   if (typeof createNitroStaticRangePlugin !== "function") return;
-  const plugin = createNitroStaticRangePlugin(runtimeRequire.resolve("nitro"), [...pages]);
+  const plugin = createNitroStaticRangePlugin(runtimeRequire.resolve("nitro"), [...pages], {
+    nativeScreens,
+  });
   nitro.hooks.hook("rollup:before", (_nitro, config) => {
     config.plugins = [config.plugins, plugin];
   });
@@ -873,12 +880,13 @@ async function writeCloudflarePagesHandler(buildDir: string): Promise<string> {
 
 /**
  * Vercel answers a prerendered page's URL with its file before the server runs. As in Farm.js's own
- * build, send the server the two requests a file can't answer: one that asks for the page's
- * Markdown, and one for the page's other slash spelling, which redirects.
+ * build, send the server the requests a file can't answer: one that asks for the page's Markdown
+ * or native views, and one for the page's other slash spelling, which redirects.
  */
 async function routeVercelPagesAsCore(
   nitro: Nitro,
   pages: Map<string, PrerenderedPage>,
+  nativeScreens: boolean,
 ): Promise<void> {
   if (nitro.options.preset !== "vercel" || pages.size === 0) return;
   const {
@@ -895,10 +903,15 @@ async function routeVercelPagesAsCore(
   // The last route sends every request without a file to the server.
   const dest = config.routes.at(-1)?.dest;
   if (files < 0 || !dest) return;
-  const markdownPages = [...pages].flatMap(([page, { markdown }]) => (markdown ? [page] : []));
+  // A native screen can be any page's; without them, only pages with Markdown need the server.
+  const negotiatedPages = [...pages].flatMap(([page, { markdown }]) =>
+    markdown || nativeScreens ? [page] : [],
+  );
   const toServer = <T extends object>(route: T) => ({ ...route, dest });
   const sourceRoutes = config.routes.slice(0, files);
-  const markdownRoutes = createFarmVercelMarkdownRoutes(markdownPages).map(toServer);
+  const markdownRoutes = createFarmVercelMarkdownRoutes(negotiatedPages, {
+    nativeScreens,
+  }).map(toServer);
   const canonicalSlashRoutes = createFarmVercelCanonicalSlashRoutes([...pages.keys()]).map(
     toServer,
   );
@@ -1148,11 +1161,13 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     }
     const { pages, files } = prerendered;
     prerenderedFiles?.setFiles(files);
-    await serveStaticFilesAsCore(nitro, pages.keys());
+    // Only an app with a `mobile` block has the manifest.
+    const nativeScreens = existsSync(farmRscMobileClientManifestPath(root));
+    await serveStaticFilesAsCore(nitro, pages.keys(), nativeScreens);
     // The final build indexes the files in Nitro's public output.
     await pendingClientBrotli?.writeTo([nitro.options.output.publicDir]);
     await build(nitro);
-    await routeVercelPagesAsCore(nitro, pages);
+    await routeVercelPagesAsCore(nitro, pages, nativeScreens);
     if (workers) {
       await fitCloudflarePageHeaders(
         nitro,
