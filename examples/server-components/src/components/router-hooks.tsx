@@ -26,6 +26,7 @@ export function Draft() {
   return (
     <form>
       <input aria-label="Draft" value={draft} onChange={(event) => setDraft(event.target.value)} />
+      <output data-testid="draft">{draft}</output>
       <button type="button" onClick={() => router.push("/address/two")}>
         Push
       </button>
