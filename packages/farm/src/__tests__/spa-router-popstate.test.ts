@@ -97,3 +97,33 @@ describe("SPA router popstate blocking", () => {
     expect(seen[1]).toEqual({ from: "/", to: "/edit", action: "pop" });
   });
 });
+
+describe("SPA router popstate page data", () => {
+  it("hands useTheme the theme the page was rendered with, as a link does", async () => {
+    const theme = (name: "light" | "dark") => ({
+      theme: name,
+      resolvedTheme: name,
+      mounted: false,
+    });
+    window.__FARM_THEME__ = {
+      serverSnapshot: theme("light"),
+    } as unknown as NonNullable<Window["__FARM_THEME__"]>;
+    const router = createRouter();
+    (router as unknown as { fetchPageData: () => Promise<unknown> }).fetchPageData = async () => ({
+      props: {},
+      modulePath: "/src/app/page.tsx",
+      theme: "dark",
+    });
+    const hydratesWith: unknown[] = [];
+    router.setNavigationHandler(async () => {
+      hydratesWith.push(window.__FARM_THEME__?.serverSnapshot);
+    });
+    try {
+      router.pushState(null, "/edit");
+      window.history.back();
+      await settle(() => expect(hydratesWith).toEqual([theme("dark")]));
+    } finally {
+      delete window.__FARM_THEME__;
+    }
+  });
+});
