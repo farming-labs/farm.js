@@ -20,7 +20,10 @@ const FILES = [
   ...BLOG_PAGES.flatMap((page) => [page, `${page}.rsc`]),
 ];
 
-const ALTERNATES = Object.fromEntries(BLOG_PAGES.map((page) => [page, `${page}.md`]));
+const HEADERS = [{ key: "X-Frame-Options", value: "DENY" }];
+const LISTED = Object.fromEntries(
+  BLOG_PAGES.map((page) => [page, { markdown: `${page}.md`, headers: HEADERS }]),
+);
 
 // Lists its static pages and their payloads to the prerender pass, and otherwise says what the
 // server was asked.
@@ -32,7 +35,7 @@ export default {
       return new Response("server " + request.method + " " + url.pathname);
     }
     if (url.pathname === "/__farm/rsc-prerender-routes") {
-      return new Response('<!doctype html><!--${JSON.stringify(ALTERNATES)}-->', {
+      return new Response('<!doctype html><!--${JSON.stringify(LISTED)}-->', {
         headers: {
           "content-type": "text/html",
           "x-nitro-prerender": ${JSON.stringify(FILES.map((file) => encodeURIComponent(decodeURI(file))).join(","))},
@@ -130,10 +133,11 @@ describe("prerendered pages of an RSC build for Cloudflare Pages", () => {
       }
     });
 
-    it("link to their Markdown", async () => {
+    it("are sent with their headers", async () => {
       const page = BLOG_PAGES.find((pathname) => !excluded.includes(pathname))!;
       const { headers } = await fetchPage(page);
       expect(headers.get("link")).toBe(`<${page}.md>; rel="alternate"; type="text/markdown"`);
+      expect(headers.get("x-frame-options")).toBe("DENY");
     });
 
     it("are rendered when the request or the file needs it", async () => {

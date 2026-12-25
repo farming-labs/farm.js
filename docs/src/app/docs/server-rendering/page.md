@@ -745,6 +745,9 @@ A dynamic route lists its paths with `generateStaticParams()`.
   page navigates without reaching the server.
 - A page that any middleware may handle stays server-rendered, because middleware never sees a
   static file.
+- `headers()` rules that match the page apply to its file. Vercel, Netlify and Cloudflare send them,
+  and so does a Node.js, Bun or Deno server. On other targets such a page stays server-rendered, as
+  does a page whose rule sets a cookie.
 - With i18n a static page prerenders at each URL that names its locale (`/fr/about`, below the base
   path). A URL without a locale (the default locale's under `"prefix-except-default"`) redirects
   visitors whose cookie or `Accept-Language` picks another locale, so it stays server-rendered

@@ -1092,11 +1092,11 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
         }
 
         if (name === "config-routes") {
-          // A static page config headers apply to stays server-rendered; another prerenders.
+          // A static page prerenders with config headers too: this server sends them with it.
           const publicDir = path.join(outputDir, "public", "console");
           expect(existsSync(path.join(publicDir, "prerendered", "index.html"))).toBe(true);
-          expect(existsSync(path.join(publicDir, "static", "index.html"))).toBe(false);
-          expect(existsSync(path.join(publicDir, "static.rsc"))).toBe(false);
+          expect(existsSync(path.join(publicDir, "static", "index.html"))).toBe(true);
+          expect(existsSync(path.join(publicDir, "static.rsc"))).toBe(true);
         }
 
         const isolatedOutput = path.join(isolatedRoot, ".output");

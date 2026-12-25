@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyConfigResponseHeaders,
   createConfigHeadersMatcher,
@@ -30,7 +30,10 @@ const configRoutes: NonNullable<EntryContext["configRoutes"]> = {
     { source: "/alias", destination: "/about" },
     { source: "/about", destination: "/" },
   ],
-  headers: [{ source: "/static", headers: [{ key: "x-config", value: "on" }] }],
+  headers: [
+    { source: "/static", headers: [{ key: "x-config", value: "on" }] },
+    { source: "/cookie", headers: [{ key: "Set-Cookie", value: "seen=1" }] },
+  ],
 };
 
 /**
@@ -84,6 +87,10 @@ function configRouteRuntime() {
   };
   return { ...runtime, payloadRequests };
 }
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe("RSC config redirects, rewrites and headers", () => {
   it("generate nothing for an app without them", () => {
@@ -164,5 +171,14 @@ describe("RSC config redirects, rewrites and headers", () => {
     expect(farmConfigRouteMayHandlePath("/console/old")).toBe(true);
     expect(farmConfigRouteMayHandlePath("/console/alias")).toBe(true);
     expect(farmConfigRouteMayHandlePath("/console/prerendered")).toBe(false);
+  });
+
+  it("let a page headers() applies to prerender where its file is sent with them", () => {
+    vi.stubEnv("FARM_RSC_PRERENDER_HEADERS", "1");
+    const { farmConfigRouteMayHandlePath } = configRouteRuntime();
+    expect(farmConfigRouteMayHandlePath("/console/static")).toBe(false);
+    // A file can't add a cookie to the ones a response sets, and a redirect still wins.
+    expect(farmConfigRouteMayHandlePath("/console/cookie")).toBe(true);
+    expect(farmConfigRouteMayHandlePath("/console/old")).toBe(true);
   });
 });

@@ -308,11 +308,16 @@ async function resolveFarmConfigRoute(request, payloadRequested) {
 }
 
 // A prerendered page is a file the platform serves without this server, so a page a config
-// redirect or rewrite may answer, or that config headers apply to, stays server-rendered.
+// redirect or rewrite may answer stays server-rendered. So does one that config headers apply to,
+// unless the build says the platform sends them with the file, as it can send all but cookies.
 function farmConfigRouteMayHandlePath(pathname) {
   const url = new URL(pathname, 'http://farm.invalid');
-  return Boolean(matchFarmConfigRedirect(url) || matchFarmConfigRewrite(url)) ||
-    matchFarmConfigHeaders(url).length > 0;
+  if (matchFarmConfigRedirect(url) || matchFarmConfigRewrite(url)) return true;
+  const headers = matchFarmConfigHeaders(url).flat();
+  return headers.length > 0 && (
+    globalThis.process?.env?.FARM_RSC_PRERENDER_HEADERS !== '1' ||
+    headers.some(({ key }) => key.toLowerCase() === 'set-cookie')
+  );
 }
 `;
 }
@@ -2855,8 +2860,8 @@ async function handleFarmPageOrMarkdown(request, context) {
 /**
  * The page a Markdown mirror converts. For a prerendered page that is the file the build wrote,
  * which visitors get: rendering it again can fail here, because it may read files that only the
- * build machine has. No guard is skipped: the build prerenders no page that middleware, a config
- * redirect or a config header may handle.
+ * build machine has. No guard is skipped: the build prerenders no page that middleware or a config
+ * redirect may handle.
  */
 async function renderFarmMarkdownPage(request, context) {
   const html = await context?.readPrerenderedPage?.(new URL(request.url).pathname);
@@ -2929,19 +2934,25 @@ const farmNativeTreeRenders = new WeakSet();
   const prerendering = isFarmPrerenderRequest(request);
   if (prerendering && new URL(request.url).pathname === FARM_PRERENDER_ROUTES_PATH) {
     const pages = await collectFarmStaticPages();
-    // The build sends each page's file with the Link header of a rendered page, which it reads here.
-    const alternates = {};${
-      ctx.markdown?.enabled
-        ? `
+    // The build sends each page's file with the headers of a rendered page, which it reads here:
+    // the URL of its Markdown, for the Link header, and the config headers that apply to it.
+    const listed = {};
     for (const page of pages) {
-      const { pathname } = new URL(page, request.url);
-      alternates[pathname] = getFarmMarkdownAlternatePath(farmMarkdownConfig, pathname, {
-        routePathname: getFarmRoutePathname,
-      });
-    }`
-        : ""
+      const url = new URL(page, request.url);
+      listed[url.pathname] = {
+        markdown: ${
+          ctx.markdown?.enabled
+            ? `getFarmMarkdownAlternatePath(farmMarkdownConfig, url.pathname, {
+          routePathname: getFarmRoutePathname,
+        })`
+            : "null"
+        },
+        headers: ${configHeaders ? "matchFarmConfigHeaders(url).flat()" : "[]"},
+      };
     }
-    return new Response('<!doctype html><!--' + JSON.stringify(alternates) + '-->', {
+    // A header value must not end the comment.
+    const list = JSON.stringify(listed).replaceAll('>', '\\u003e');
+    return new Response('<!doctype html><!--' + list + '-->', {
       headers: {
         'content-type': 'text/html; charset=utf-8',
         'x-nitro-prerender': pages.map(encodeURIComponent).join(','),

@@ -155,7 +155,8 @@ and Vercel builds write prerendered pages the same way.
 Cloudflare Pages reads at most 100 rules from `_headers`, and as many from `_routes.json`, which
 names the files it serves without the worker. In a site with more prerendered pages than that, the
 worker sends the other pages from their files, with the same headers. Requests for them count as
-Functions requests.
+Functions requests. With the `rsc` server components engine, `headers()` rules then apply to the
+pages but not to their payloads (`<page>.rsc`).
 
 ### Guarded static pages on Vercel
 
