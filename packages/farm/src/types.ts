@@ -89,22 +89,27 @@ type ResolvePageRouteParams<TRoute extends FarmRoutePropsTarget> = [TRoute] exte
     ? PageRouteParams<TRoute>
     : Record<string, string>;
 
+/** A Nitro preset. The common ones are listed for editors; any name Nitro can resolve works. */
 export type NitroPreset =
   | "node-server"
   | "vercel"
-  | "cloudflare"
   | "cloudflare-pages"
+  | "cloudflare-module"
   | "netlify"
   | "netlify-edge"
   | "bun"
-  | "deno"
-  | "azure"
+  | "deno-server"
+  | "deno-deploy"
   | "aws-lambda"
-  | "firebase"
-  | "custom"
-  | "self-host"
-  | "farm"
-  | string;
+  | "aws-amplify"
+  | "azure-swa"
+  | "firebase-app-hosting"
+  | "github-pages"
+  | "gitlab-pages"
+  | "zeabur"
+  | "zerops"
+  // Not `string`, which would swallow the names above.
+  | (string & {});
 
 export type FarmMigrationCommand =
   | string

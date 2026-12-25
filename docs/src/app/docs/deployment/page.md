@@ -801,6 +801,9 @@ Common preset names include `node-server`, `bun`, `deno-server`, `deno-deploy`, 
 can add or rename presets over time, so check Nitro's deploy docs when targeting a provider
 directly.
 
+A few names look like presets and are not: `cloudflare` (a `deploy.target`), `azure`, and `firebase`.
+Farm.js stops before the build starts and names the preset to use.
+
 Farm.js's Nitro version has no `vercel-edge` preset: Nitro replaced it with `vercel` on Fluid
 compute. Farm.js rejects `vercel-edge` as a `deploy.target`, `deploy.preset`, or `--preset` value
 when it resolves the config, before the build starts. Use the `vercel` target instead.
