@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { toNativeWebRequest } from "../web-request";
 import { Readable } from "node:stream";
+import { pauseOnDestroy } from "../pause-on-destroy";
 import { streamReadNodeRequestBody } from "../server-http";
 import type { FarmRequest } from "../types";
 import {
@@ -376,7 +377,7 @@ export function createWebRequestFromFarmRequest(
     init.body =
       options.body ??
       streamReadNodeRequestBody(req) ??
-      (Readable.toWeb(req) as ReadableStream<Uint8Array>);
+      (Readable.toWeb(pauseOnDestroy(req)) as ReadableStream<Uint8Array>);
     init.duplex = "half";
   }
 

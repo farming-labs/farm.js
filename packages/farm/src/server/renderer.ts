@@ -221,6 +221,7 @@ import { resolveFarmRouteRootStrategy } from "../island-inference";
 import { canBootFarmIslandsClient } from "../islands-client-boot";
 import { canFarmSkipKeptLayoutRender } from "../islands-kept-layouts";
 import { resolveFarmPlatform } from "../desktop/config";
+import { pauseOnDestroy } from "../pause-on-destroy";
 import {
   readFarmServerComponentsConfig,
   resolveFarmServerComponentsMode,
@@ -682,10 +683,13 @@ function requestOwnHttpsServer(
         const hasBody = ![204, 205, 304].includes(status);
         if (!hasBody) incoming.resume();
         resolve(
-          new Response(hasBody ? (Readable.toWeb(incoming) as ReadableStream) : null, {
-            status,
-            headers,
-          }),
+          new Response(
+            hasBody ? (Readable.toWeb(pauseOnDestroy(incoming)) as ReadableStream) : null,
+            {
+              status,
+              headers,
+            },
+          ),
         );
       },
     );

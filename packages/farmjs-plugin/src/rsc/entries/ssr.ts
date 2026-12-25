@@ -225,7 +225,15 @@ ${
 `
     : `  // Use renderToPipeableStream so Suspense streams: fallback (loading.tsx) first, then resolved content.
   const { PassThrough, Readable } = await import('stream');
-  const passThrough = new PassThrough();
+  // A client that leaves right after the response asked for more destroys this stream with data in
+  // it. Node 22 still emits that data, and Readable.toWeb throws where nothing can catch it, which
+  // ends the process. A paused stream emits nothing more.
+  const passThrough = new PassThrough({
+    destroy(error, callback) {
+      this.pause();
+      callback(error);
+    },
+  });
   // Do not commit an empty response when the shell cannot render. Reject back
   // to the request handler so it can render error.tsx through RSC and SSR.
   await new Promise((resolve, reject) => {
