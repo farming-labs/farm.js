@@ -76,10 +76,11 @@ test("useBlocker keeps the page on a link, router.push() and Back", async ({ pag
   await page.getByRole("link", { name: "Two", exact: true }).click();
   await expect(page.locator("h1")).toHaveText("Address two");
   const draft = page.getByLabel("Draft");
+  // The input keeps text typed before its component started, which then knows nothing of it.
   await expect(async () => {
     await draft.fill("");
     await draft.fill("unsaved");
-    await expect(draft).toHaveValue("unsaved", { timeout: 250 });
+    await expect(page.getByTestId("draft")).toHaveText("unsaved", { timeout: 250 });
   }).toPass();
 
   for (const [index, move] of [
