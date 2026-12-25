@@ -5224,7 +5224,7 @@ function isFarmDocsPath() {
 ${cssImport}
 ${[layoutImports, ...lazyLayoutImportStatements].join("\n")}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, installFarmLinkPrefetch, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
@@ -5236,6 +5236,7 @@ ${generateFarmDocsSearchClientRuntime(docsSearchEnabled, docsSearchModuleId)}
 setFarmBasePath(${JSON.stringify(basePath)});
 setFarmTrailingSlashPreference(${JSON.stringify(trailingSlash)});
 installChunkErrorRecovery();
+loadFarmTraversedPage();
 ${clientCachePersistence.init}
 mountFarmDocsSearch();
 
@@ -5780,7 +5781,7 @@ ${rendererClientImports}
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${lazyMatcher ? "" : `import { createFarmRouter, isFarmRouteActive${hasClientRouteSlots ? ", matchFarmRoute" : ""} } from "@farm.js/core/router";`}
 ${clientPluginEntry.imports}
@@ -5797,6 +5798,7 @@ ${providerClientCode.runtime}
 setFarmBasePath(${JSON.stringify(basePath)});
 setFarmTrailingSlashPreference(${JSON.stringify(trailingSlash)});
 installChunkErrorRecovery();
+const farmLoadsAnotherPage = loadFarmTraversedPage();
 ${clientCachePersistence.init}
 
 // The page modules that hydrate, by their route's \`loader\` index
@@ -7440,7 +7442,7 @@ document.addEventListener("click", function(e) {
 if (isFarmDocsSearchPage()) {
   mountFarmDocsSearch();
 }
-void hydrate().finally(markFarmHydrated);
+if (!farmLoadsAnotherPage) void hydrate().finally(markFarmHydrated);
 `.trim();
 }
 

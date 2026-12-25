@@ -1,8 +1,6 @@
-import { getHashTargetElement } from "./hash-target";
-
 // The names the SPA routers use, so an app that changes modes keeps its positions.
-const FARM_HISTORY_KEY = "__farmHistoryKey";
-const FARM_SCROLL_PREFIX = "farm-scroll-";
+import { FARM_HISTORY_KEY, FARM_SCROLL_PREFIX } from "./early-traversal";
+import { getHashTargetElement } from "./hash-target";
 
 export interface FarmScrollPosition {
   x: number;
