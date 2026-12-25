@@ -10,8 +10,7 @@ import {
 } from "../renderer";
 import { findFarmAppPackageDir } from "../server-components-status";
 
-const FARM_CLIENT_ENTRY_PATTERN =
-  "**/{page,layout,loading,error,not-found,default}.{js,jsx,ts,tsx}";
+const FARM_CLIENT_ENTRY_NAMES = "**/{page,layout,loading,error,not-found,default}";
 
 /**
  * Client runtimes that must be optimized in the same generation as React.
@@ -116,15 +115,27 @@ export function getFarmClientOptimizeDepsInclude(renderer?: FarmRenderer, root?:
 export function createFarmClientOptimizeDepsEntries(
   projectRoot: string,
   appDirectories: readonly string[],
+  /**
+   * The renderer's own file formats, such as `.vue`. Vite's scan reads the imports of `.vue` and
+   * `.svelte` files and skips formats it does not know.
+   */
+  componentExtensions: readonly string[] = [],
 ): string[] {
   const resolvedProjectRoot = path.resolve(projectRoot);
+  const extensions = [
+    "js",
+    "jsx",
+    "ts",
+    "tsx",
+    ...componentExtensions.map((extension) => extension.replace(/^\./, "")),
+  ];
 
   return appDirectories.map((appDirectory) => {
     const relativeAppDirectory = path
       .relative(resolvedProjectRoot, path.resolve(appDirectory))
       .replace(/\\/g, "/");
     const prefix = relativeAppDirectory || ".";
-    return `${prefix}/${FARM_CLIENT_ENTRY_PATTERN}`;
+    return `${prefix}/${FARM_CLIENT_ENTRY_NAMES}.{${extensions.join(",")}}`;
   });
 }
 

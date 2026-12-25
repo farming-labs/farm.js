@@ -598,6 +598,7 @@ export async function createServer(
                 ...createFarmClientOptimizeDepsEntries(
                   projectRoot,
                   getFarmAppDirectories(finalConfig),
+                  finalConfig.renderer.componentExtensions,
                 ),
                 ...clientEntryDependencies.entries,
               ],
