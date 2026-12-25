@@ -405,7 +405,14 @@ ${
     : ""
 }
   let lastHistoryHref = location.href;
-${ctx.development ? "  let shownPayload = initial;\n" : ""}  // Root component that manages RSC state
+${
+  ctx.development
+    ? `  let shownPayload = initial;
+  // False once an error no boundary caught took the page down: React has nothing left to render.
+  let pageMounted = false;
+`
+    : ""
+}  // Root component that manages RSC state
   function BrowserRoot() {
     const [payload, set] = React.useState(initial);
     
@@ -419,6 +426,14 @@ ${ctx.development ? "  let shownPayload = initial;\n" : ""}  // Root component t
       };
       farmRouterReady();`
           : "(p) => React.startTransition(() => set(p));"
+      }${
+        ctx.development
+          ? `
+      pageMounted = true;
+      return () => {
+        pageMounted = false;
+      };`
+          : ""
       }
     }, []);
 
@@ -744,6 +759,7 @@ ${
   // When server code changes, re-fetch and re-render
   if (import.meta.hot) {
     const renderAgain = () => {
+      if (!pageMounted) return location.reload();
       debug('HMR update received, refetching...');
       // The server module compiles again, so an error it was reported with is over.
       document.querySelectorAll('vite-error-overlay').forEach((overlay) => overlay.close());
@@ -756,7 +772,11 @@ ${
       if (!shownPayload.standsIn) renderAgain();
     });
     import.meta.hot.on('farm:rsc-edit', () => {
-      if (shownPayload.standsIn) renderAgain();
+      if (shownPayload.standsIn || !pageMounted) renderAgain();
+    });
+    // The edit that brings a crashed page back can be to a module only the browser runs.
+    import.meta.hot.on('vite:afterUpdate', () => {
+      if (!pageMounted) location.reload();
     });
     import.meta.hot.on('vite:beforeUpdate', () => {
       farmEditedRef.current = true;
