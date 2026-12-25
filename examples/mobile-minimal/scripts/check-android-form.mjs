@@ -37,5 +37,10 @@ await waitFor((node) => node.text === REPORT, "the report after a pull to refres
 const log = adb("logcat", "-d", "-s", "FarmShell:V", "AndroidRuntime:E");
 await writeFile(path.join(evidenceDir, "form-log.txt"), log);
 assert(!log.includes("showing the web screen"), "The trail screen fell back to the web screen.");
-assert(!/FATAL EXCEPTION/.test(log), "The app crashed. Inspect form-log.txt.");
+// The app's own crash names its process ("Process: <id>, PID: …"). uiautomator, killed while
+// dumping, logs a FATAL EXCEPTION of its own in thread "UiAutomation", which is not the app's.
+assert(
+  !log.includes(`Process: ${appId},`),
+  "The app crashed (FATAL EXCEPTION). Inspect form-log.txt.",
+);
 console.log("The native trail screen posted its report form and drew the result.");
