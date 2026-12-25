@@ -110,7 +110,9 @@ describe("RSC sitemap.xml", () => {
     expect(off).not.toContain("getFarmAgentListedPages");
     const on = generateRscEntry({ ...context, sitemap: resolveFarmAgentSitemap(true) });
     const middleware = on.indexOf("await executeMiddleware(request, context)");
-    const api = on.indexOf("await handleAPIRequest(cloneFarmRequestWithContext(request))");
+    const api = on.indexOf(
+      "await handleAPIRequest(cloneFarmRequestWithContext(request), apiMatch)",
+    );
     const sitemap = on.indexOf("createFarmAgentSitemapResponse(request)");
     expect(api).toBeGreaterThan(middleware);
     expect(sitemap).toBeGreaterThan(api);
@@ -241,7 +243,9 @@ describe("RSC sitemap.ts, robots.ts and llms.ts route files", () => {
     expect(entry).toContain(
       'import.meta.glob("/src/app/**/{sitemap,robots,manifest,llms,llms-full}.{ts,js}", { eager: true })',
     );
-    const api = entry.indexOf("await handleAPIRequest(cloneFarmRequestWithContext(request))");
+    const api = entry.indexOf(
+      "await handleAPIRequest(cloneFarmRequestWithContext(request), apiMatch)",
+    );
     const routeFiles = entry.indexOf("await handleFarmAppMetadataRoute(request, context)");
     const generated = entry.indexOf("createFarmAgentSitemapResponse(request), middlewareHeaders");
     expect(routeFiles).toBeGreaterThan(api);

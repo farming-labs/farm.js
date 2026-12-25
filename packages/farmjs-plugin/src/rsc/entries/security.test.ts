@@ -5,6 +5,8 @@ import {
   _runWithAPIRequestRuntime,
   _runWithCurrentRequest,
   _runWithAfterRequest,
+  applyProductionMiddlewareHeaders,
+  cloneFarmRequestWithContext,
   mergeMetadata,
   mergeModuleViewport,
   resolveMetadataTitle,
@@ -50,13 +52,13 @@ describe("generated server action security", () => {
     );
   });
 
-  it("hands API routes a clone that cannot cancel the action's request body", () => {
+  it("hands matched API routes a clone that preserves the request context and body", () => {
     const entry = generateRscEntry(context);
 
-    // A plain clone, once collected, cancels the original's unread body on the undici in
-    // Node 22.13 to 22.20, so the server action that reads the original after a declined API
-    // match would see an empty or already-used body.
-    expect(entry).toContain("await handleAPIRequest(cloneFarmRequestWithContext(request))");
+    // Collecting a plain clone can cancel the original's unread body on Node 22.13 to 22.20.
+    expect(entry).toContain(
+      "await handleAPIRequest(cloneFarmRequestWithContext(request), apiMatch)",
+    );
     expect(entry).toMatch(
       /import \{[^}]*\bcloneFarmRequestWithContext\b[^}]*\} from '@farm\.js\/core\/internal\/production-runtime'/,
     );
@@ -171,6 +173,8 @@ describe("generated server action security", () => {
       "_runWithAPIRequestRuntime",
       "_runWithCurrentRequest",
       "_runWithAfterRequest",
+      "matchAPIRouteAtBasePath",
+      "apiRouteMap",
       "handleAPIRequest",
       "handleFarmRequest",
       "farmApiBasePath",
@@ -181,6 +185,8 @@ describe("generated server action security", () => {
       _runWithAPIRequestRuntime,
       _runWithCurrentRequest,
       _runWithAfterRequest,
+      matchAPIRouteAtBasePath,
+      new Map([["/api/hello", { path: "/api/hello" }]]),
       dispatch,
       async () => Response.json(await api.hello.get()),
       "/backend",
@@ -215,7 +221,7 @@ describe("generated server action security", () => {
     const actionValidation = entry.indexOf("validateServerActionRequest(request");
     const middleware = entry.indexOf("const middlewareResult = await executeMiddleware(request");
     const apiDispatch = entry.indexOf(
-      "const apiResponse = await handleAPIRequest(cloneFarmRequestWithContext(request))",
+      "const apiResponse = await handleAPIRequest(cloneFarmRequestWithContext(request), apiMatch)",
     );
     const actionDecode = entry.indexOf("await prepareServerActionRequest(");
     expect(apiClassification).toBeGreaterThan(-1);
@@ -225,7 +231,7 @@ describe("generated server action security", () => {
     expect(apiDispatch).toBeLessThan(actionDecode);
   });
 
-  it("keeps QUERY and implicit HEAD behavior in the generated API runtime", async () => {
+  it("clones only API hits and keeps QUERY and implicit HEAD behavior in the generated runtime", async () => {
     const entry = generateRscEntry(context);
     const registryStart = entry.indexOf("const apiRouteMethods =");
     const registryEnd = entry.indexOf("\n\nregisterApiRouteSources(apiRouteModules", registryStart);
@@ -274,23 +280,64 @@ describe("generated server action security", () => {
 
     expect(apiRouteMap.get("/api/items")?.handlers.QUERY).toBe(query);
 
-    const handlerStart = entry.indexOf("async function handleAPIRequest(request)");
+    const handlerStart = entry.indexOf("async function handleAPIRequest(");
     const handlerEnd = entry.indexOf("\nconst farmMiddlewareRunner", handlerStart);
+    const initialStart = entry.indexOf("const initialPathname =");
+    const initialEnd = entry.indexOf("const isInitialApiRequest =", initialStart);
+    const dispatchStart = entry.indexOf("if (farmImageHandler && url.pathname");
+    const dispatchEnd = entry.indexOf("if (isFarmAPIPathname(url.pathname", dispatchStart);
+    const clone = vi.fn(cloneFarmRequestWithContext);
+    const match = vi.fn(matchAPIRouteAtBasePath);
     const createHandler = new Function(
       "apiRouteMap",
       "matchAPIRouteAtBasePath",
       "getAllowedAPIRouteMethods",
       "invokeAPIRouteEndpoint",
       "farmApiBasePath",
-      `${entry.slice(handlerStart, handlerEnd)}; return handleAPIRequest;`,
+      "cloneFarmRequestWithContext",
+      "applyProductionMiddlewareHeaders",
+      `${entry.slice(handlerStart, handlerEnd)}
+      return async (request, originalUrl = request.url) => {
+        let url = new URL(originalUrl, request.url);
+        ${entry.slice(initialStart, initialEnd)}
+        url = new URL(request.url);
+        const farmImageHandler = null;
+        const middlewareHeaders = new Headers();
+        ${entry.slice(dispatchStart, dispatchEnd)}
+      };`,
     );
     const handleAPIRequest = createHandler(
       apiRouteMap,
-      matchAPIRouteAtBasePath,
+      match,
       getAllowedAPIRouteMethods,
       invokeAPIRouteEndpoint,
       "/api",
-    ) as (request: Request) => Promise<Response | null>;
+      clone,
+      applyProductionMiddlewareHeaders,
+    ) as (request: Request, originalUrl?: string) => Promise<Response | undefined>;
+
+    const action = new Request("https://farm.test/page", {
+      method: "POST",
+      body: new URLSearchParams({ title: "farm" }),
+    });
+    expect(await handleAPIRequest(new Request(action.url))).toBeUndefined();
+    expect(await handleAPIRequest(action)).toBeUndefined();
+    expect(clone).not.toHaveBeenCalled();
+    expect(match).toHaveBeenCalledTimes(2);
+    expect(await action.text()).toBe("title=farm");
+
+    const items = new Request("https://farm.test/api/items");
+    const hit = await handleAPIRequest(items);
+    expect(await hit?.text()).toBe("get");
+    expect(clone).toHaveBeenCalledOnce();
+    expect(match).toHaveBeenCalledTimes(3);
+
+    // Middleware can rewrite both into and out of an API route.
+    expect(await handleAPIRequest(new Request(action.url), "/api/items")).toBeUndefined();
+    expect(clone).toHaveBeenCalledOnce();
+    const rewritten = await handleAPIRequest(items, "/alias");
+    expect(await rewritten?.text()).toBe("get");
+    expect(clone).toHaveBeenCalledTimes(2);
 
     const headResponse = await handleAPIRequest(
       new Request("https://farm.test/api/items", { method: "HEAD" }),
