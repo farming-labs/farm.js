@@ -89,8 +89,15 @@ export function hydrateRoot() { return createRoot(); }
   return root;
 }
 
-async function discoveredDependencies(root: string): Promise<string[]> {
-  const server = await createServer({ root, renderer, images: { provider: "none" } });
+async function discoveredDependencies(
+  root: string,
+  componentExtensions?: string[],
+): Promise<string[]> {
+  const server = await createServer({
+    root,
+    renderer: { ...renderer, ...(componentExtensions ? { componentExtensions } : {}) },
+    images: { provider: "none" },
+  });
   servers.push(server);
   const optimizer = server.environments.client.depsOptimizer;
   if (!optimizer) throw new Error("The client environment has no dependency optimizer.");
@@ -139,6 +146,32 @@ describe("the development dependency optimizer", () => {
         "@farm.js/core/renderer-client",
       );
     }
+  }, 60_000);
+
+  // Pages in the renderer's own format were not among the files Vite's scan starts from. It found
+  // their packages when the browser asked for the page instead, and reloaded it while it loaded.
+  it("reads the imports of pages in the renderer's own format", async () => {
+    const root = await createApp();
+    const files = {
+      "src/app/about/page.vue": `<script setup lang="ts">
+import Chart from "../../components/chart.vue";
+</script>
+<template><Chart /></template>
+`,
+      "src/components/chart.vue": `<script setup lang="ts">
+import { draw } from "chart-kit";
+</script>
+<template><p>{{ draw() }}</p></template>
+`,
+      "node_modules/chart-kit/package.json":
+        '{"name":"chart-kit","type":"module","main":"index.js"}',
+      "node_modules/chart-kit/index.js": 'export const draw = () => "chart";\n',
+    };
+    for (const [relativePath, source] of Object.entries(files)) {
+      await fs.mkdir(path.dirname(path.join(root, relativePath)), { recursive: true });
+      await fs.writeFile(path.join(root, relativePath), source);
+    }
+    expect(await discoveredDependencies(root, [".vue"])).toContain("chart-kit");
   }, 60_000);
 
   it("leaves out a client module given as a file path", () => {

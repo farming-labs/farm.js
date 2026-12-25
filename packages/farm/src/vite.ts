@@ -10159,6 +10159,7 @@ export async function defineConfig(config: FarmVitePluginOptions = {}): Promise<
         createFarmClientOptimizeDepsEntries(
           appRoot,
           getFarmAppDirectories({ ...config, root: appRoot }),
+          config.renderer.componentExtensions,
         ),
         config.renderer,
         appRoot,
