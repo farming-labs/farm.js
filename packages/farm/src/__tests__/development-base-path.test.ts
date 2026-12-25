@@ -65,6 +65,11 @@ export default function Page() { return <main>home page</main>; }`,
     `import React from "react";
 export default function Page() { return <main>about page</main>; }`,
   );
+  await writeModule(
+    root,
+    "src/app/broken/page.tsx",
+    `export default function Page() { throw new Error("broken page"); }`,
+  );
 
   const server = await createServer({ root });
   servers.add(server);
@@ -75,6 +80,13 @@ export default function Page() { return <main>about page</main>; }`,
 }
 
 describe("development basePath routing", () => {
+  it("returns home from the error page below the configured basePath", async () => {
+    const origin = await startApp();
+    const response = await fetch(`${origin}/app/broken`, { headers: { accept: "text/html" } });
+    expect(response.status).toBe(500);
+    expect(await response.text()).toContain('href="/app" data-farm-error-home');
+  });
+
   it("renders pages and page data under the configured basePath", async () => {
     const origin = await startApp();
 

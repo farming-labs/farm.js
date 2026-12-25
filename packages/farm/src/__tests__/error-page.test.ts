@@ -12,6 +12,7 @@ import {
   resolveDefaultErrorStatus,
   type DefaultErrorSourceFrame,
 } from "../components/error-page";
+import { setFarmBasePath } from "../base-path";
 import { createDefaultErrorDiagnostics } from "../server/error-diagnostics";
 
 const temporaryDirectories: string[] = [];
@@ -128,6 +129,20 @@ describe("default error page", () => {
     expect(html).toContain("data-farm-error-back");
     expect(html).toContain("GO BACK");
     expect(html).not.toContain('type="button" data-farm-error-retry');
+  });
+
+  it("returns home below the app's basePath", () => {
+    expect(createDefaultErrorMarkup()).toContain('href="/" data-farm-error-home');
+    setFarmBasePath("/console");
+    try {
+      expect(createDefaultErrorMarkup()).toContain('href="/console" data-farm-error-home');
+      const notFound = createDefaultErrorMarkup({ statusCode: 404 });
+      expect(notFound).toContain('href="/console" data-farm-error-home');
+      // "Go back" with no history to go back to uses the same link.
+      expect(notFound).not.toContain('location.assign("/")');
+    } finally {
+      setFarmBasePath(undefined);
+    }
   });
 
   it("supports status-bearing failures with matching copy and HTTP labels", () => {
