@@ -362,6 +362,39 @@ test("removes headers nominated by Connection in both proxy directions", async (
   }
 });
 
+test("asks the target for a body fetch can read, whatever the visitor accepts", async () => {
+  // Chrome accepts zstd, which the fetch of Node.js 22 does not decode. Node.js 22.13 cannot
+  // compress it either, so this is "readable page" in zstd.
+  const zstd = Buffer.from("KLUv/SANaQAAcmVhZGFibGUgcGFnZQ==", "base64");
+  const accepted = [];
+  const target = createServer((request, response) => {
+    accepted.push(request.headers["accept-encoding"]);
+    if (!/zstd/.test(request.headers["accept-encoding"])) return response.end("readable page");
+    response.setHeader("content-encoding", "zstd");
+    response.end(zstd);
+  });
+  await listen(target);
+  const relay = createPersistentPreviewRelay({ registrationToken: RELAY_TOKEN });
+  const address = await relay.listen();
+  const agent = await startTypeScriptPreviewAgent({
+    relayUrl: address.websocketUrl,
+    token: RELAY_TOKEN,
+    name: "chrome",
+    targetUrl: `http://127.0.0.1:${target.address().port}`,
+  });
+  try {
+    const response = await fetch(agent.publicUrl, {
+      headers: { "accept-encoding": "gzip, deflate, br, zstd" },
+    });
+    assert.equal(await response.text(), "readable page");
+    assert.deepEqual(accepted, ["identity"]);
+  } finally {
+    await agent.close();
+    await relay.close();
+    await close(target);
+  }
+});
+
 test("preserves repeated cookies host-only and removes encoding after decoding a response", async () => {
   const target = createServer((_request, response) => {
     response.statusCode = 200;

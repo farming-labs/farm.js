@@ -384,6 +384,9 @@ export async function forwardGatewayRequest(
   }
 
   headers.set("x-farm-preview", "1");
+  // The body crosses the tunnel decoded, so what the visitor accepts is not for this request.
+  // fetch would leave an encoding it doesn't know, such as zstd in Node.js 22, as it is.
+  headers.set("accept-encoding", "identity");
 
   const method = request.method.toUpperCase();
   const hasBody = method !== "GET" && method !== "HEAD" && Boolean(request.body);
