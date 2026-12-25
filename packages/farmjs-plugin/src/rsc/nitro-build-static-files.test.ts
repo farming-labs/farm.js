@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { farmRscMobileClientManifestPath } from "./mobile-client";
 import { buildRscNitro } from "./nitro-build";
 
 // A self-hosted RSC app served its static files with Nitro's own handler: a video could not be
@@ -62,6 +63,10 @@ describe("static files of a self-hosted RSC build", () => {
       writeFileSync(path.join(vite, file), source);
     }
     writeFileSync(path.join(root, "package.json"), '{"type":"module","private":true}');
+    // What the client build of an app with a `mobile` block leaves.
+    const mobileClient = farmRscMobileClientManifestPath(root);
+    mkdirSync(path.dirname(mobileClient), { recursive: true });
+    writeFileSync(mobileClient, "null");
     const outputDir = path.join(root, ".farm", ".output");
     await buildRscNitro({
       root,
@@ -160,6 +165,12 @@ describe("static files of a self-hosted RSC build", () => {
       const markdown = await get(pathname, { accept: "text/markdown" });
       expect(await markdown.text()).toBe(`server ${pathname} for text/markdown`);
     }
+  });
+
+  it("leaves a mobile app's request for a prerendered page's native views to the server", async () => {
+    const accept = "application/vnd.farm.native+json";
+    const screen = await get("/about", { accept });
+    expect(await screen.text()).toBe(`server /about for ${accept}`);
   });
 });
 

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { farmRscMobileClientManifestPath } from "./mobile-client";
 import { buildRscNitro } from "./nitro-build";
 
 // Vercel served a prerendered page's file for every request at its URL: one that asked for its
@@ -51,6 +52,11 @@ describe("prerendered pages of an RSC build on Vercel", () => {
       writeFileSync(path.join(vite, file), source);
     }
     writeFileSync(path.join(root, "package.json"), '{"type":"module","private":true}');
+    routes = await buildRoutes();
+  }, 60_000);
+
+  async function buildRoutes(): Promise<VercelRoute[]> {
+    const vite = path.join(root, ".nitro", "vite", "dist");
     const outputDir = path.join(root, ".vercel", "output");
     await buildRscNitro({
       root,
@@ -61,14 +67,14 @@ describe("prerendered pages of an RSC build on Vercel", () => {
       preset: "vercel",
       outputDir,
     });
-    routes = JSON.parse(readFileSync(path.join(outputDir, "config.json"), "utf-8")).routes;
-  }, 60_000);
+    return JSON.parse(readFileSync(path.join(outputDir, "config.json"), "utf-8")).routes;
+  }
 
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
   /** Where Vercel takes the request: the function a route names, or the static files. */
-  function destination(pathname: string, accept = "text/html"): string | undefined {
-    for (const route of routes) {
+  function destination(pathname: string, accept = "text/html", from = routes): string | undefined {
+    for (const route of from) {
       if (route.handle === "filesystem") return "files";
       if (!new RegExp(`^(?:${route.src})$`).test(pathname)) continue;
       if (route.has?.some(({ value }) => !new RegExp(`^(?:${value})$`).test(accept))) continue;
@@ -114,4 +120,19 @@ describe("prerendered pages of an RSC build on Vercel", () => {
     // As from the server, a client navigation gets the page's headers.
     expect(headers("/about.rsc")).toEqual(["x-frame-options: DENY"]);
   });
+
+  it("sends a request for a page's native views to the server in an app with a mobile block", async () => {
+    const native = "application/vnd.farm.native+json";
+    expect(destination("/about", native)).toBe("files");
+
+    // What the client build of an app with a `mobile` block leaves.
+    const mobileClient = farmRscMobileClientManifestPath(root);
+    mkdirSync(path.dirname(mobileClient), { recursive: true });
+    writeFileSync(mobileClient, "null");
+    const mobile = await buildRoutes();
+    for (const page of ["/", "/about", "/private"]) {
+      expect(destination(page, native, mobile), page).toBe(mobile.at(-1)?.dest);
+      expect(destination(page, "text/html,*/*;q=0.8", mobile), page).toBe("files");
+    }
+  }, 60_000);
 });
