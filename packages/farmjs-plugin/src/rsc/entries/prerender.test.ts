@@ -533,18 +533,21 @@ describe("RSC prerender pass", () => {
         }
       })();`,
     );
-    const secondStarted = Promise.withResolvers<void>();
+    const fastAtSsr = Promise.withResolvers<void>();
     const rendered: string[] = [];
     const handler = prerenderHandler(["/slow", "/fast"], async (request, adapter) => {
       const { pathname } = new URL(request.url);
-      if (pathname === "/slow") await secondStarted.promise;
-      else secondStarted.resolve();
-      return renderPage(adapter, {
+      if (pathname === "/slow") await fastAtSsr.promise;
+      const response = renderPage(adapter, {
         renderHTML() {
           rendered.push(pathname);
           return html();
         },
       });
+      // Release /slow only after /fast reaches the SSR wait. Otherwise even awaiting
+      // an already resolved promise gives /slow enough time to render first.
+      if (pathname === "/fast") fastAtSsr.resolve();
+      return response;
     });
     await Promise.all([handler(prerenderRequest("/slow")), handler(prerenderRequest("/fast"))]);
     expect(rendered).toEqual(["/slow", "/fast"]);
