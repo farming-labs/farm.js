@@ -5533,6 +5533,9 @@ installFarmLinkPrefetch();
     }
   });
   const isolatedHydrationEnabled = isolatedBoundaryModules.size > 0;
+  // The lazy renderer holds interactions until it loads (loadFarmRenderer). Without it, the entry
+  // holds them until it has scheduled the islands.
+  const holdsInteractions = islandValues && isolatedHydrationEnabled && !lazyRenderer;
   // A renderer that declares `islands` (RFC 0012) starts its islands with islx's runtime through its
   // own client module, under the same names as React's runtime.
   const rendererIslands =
@@ -5776,7 +5779,11 @@ async function createFarmServerTreePageElement() { return null; }
 // Farm.js Client Runtime - SPA with Hydration
 ${cssImport}
 ${lazyRoot ? "" : layoutImports}
-${rendererClientImports}
+${rendererClientImports}${
+    holdsInteractions
+      ? `\nimport { holdFarmIslandInteractions } from "@farm.js/core/internal/client-runtime";`
+      : ""
+  }
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
@@ -7441,7 +7448,13 @@ document.addEventListener("click", function(e) {
 if (isFarmDocsSearchPage()) {
   mountFarmDocsSearch();
 }
-if (!farmLoadsAnotherPage) void hydrate().finally(markFarmHydrated);
+${
+  holdsInteractions
+    ? `// The boot stops holding interactions once this entry runs, so islands hold them here until their
+// schedulers do.
+if (!farmLoadsAnotherPage) void hydrate().finally(holdFarmIslandInteractions("f-island")).finally(markFarmHydrated);`
+    : "if (!farmLoadsAnotherPage) void hydrate().finally(markFarmHydrated);"
+}
 `.trim();
 }
 

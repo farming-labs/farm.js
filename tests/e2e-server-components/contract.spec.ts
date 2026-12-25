@@ -284,6 +284,33 @@ test("client components before and inside slow Suspense content both hydrate", a
   await clickStreamCounter(page, late, "Late: 1");
 });
 
+test("every click made while the client starts counts once its island hydrates", async ({
+  page,
+}) => {
+  test.skip(mode !== "islands", "The RSC client hydrates the whole document at once.");
+  // The client waits for this promise before it schedules the islands.
+  await page.addInitScript(() => {
+    const scope = window as unknown as Record<string, unknown>;
+    const started = new Promise((resolve) => (scope.startIslands = resolve));
+    Object.defineProperty(window, "__FARM_PPR_REFRESH_PROMISE__", {
+      get() {
+        scope.clientRuns = true;
+        return started;
+      },
+    });
+  });
+  await page.goto("/stream");
+  const early = page.getByRole("button", { name: /^Early: / });
+  // The boot script holds this click and loads the client, then stops holding.
+  await early.click();
+  await page.waitForFunction(() => (window as unknown as Record<string, unknown>).clientRuns);
+  await page.waitForLoadState("networkidle");
+  await early.click();
+  await expect(early).toHaveText("Early: 0");
+  await page.evaluate(() => (window as unknown as { startIslands(): void }).startIslands());
+  await expect(early).toHaveText("Early: 2");
+});
+
 async function heldStreamLink(page: Page) {
   const token = randomUUID();
   const url = `/stream?hold=${token}`;
