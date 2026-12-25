@@ -570,8 +570,11 @@ Node and Bun serve static files compressed at build time:
 
 - Public files of 1 KB or more that compress well (scripts, stylesheets, HTML, JSON, SVG) get a
   gzip copy.
-- Client scripts and stylesheets also get a Brotli copy and, when the build runtime supports
-  Zstandard, a `.zst` copy.
+- Client scripts and stylesheets of 1 KB or more also get a Brotli (`.br`) copy and, when the
+  build runtime supports Zstandard, a `.zst` copy.
+
+With the `rsc` server components engine, Farm.js writes these copies only for the `node` target
+(`node-server` preset). Other RSC builds leave compression to the host.
 
 You can put `.gz`, `.br`, or `.zst` files beside their originals in `public/`. Farm.js keeps those
 copies.
@@ -586,8 +589,7 @@ sends the original. Byte ranges use the original file.
 A Vercel build writes brotli copies of its scripts and stylesheets too, which Vercel serves in
 place of its own compression (see
 [Compressed scripts and stylesheets on Vercel](#compressed-scripts-and-stylesheets-on-vercel)). The
-other targets leave static compression to the platform's CDN. A build with the `rsc` server
-components engine gets the gzip copies but no brotli copies yet.
+other targets leave static compression to the platform's CDN.
 
 ### Docker
 

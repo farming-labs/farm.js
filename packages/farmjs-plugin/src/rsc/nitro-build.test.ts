@@ -11,11 +11,12 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { get } from "node:http";
+import { get, type IncomingMessage } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { gunzipSync } from "node:zlib";
+import { buffer } from "node:stream/consumers";
+import * as zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { buildRscNitro, rewriteRscEntryImports } from "./nitro-build";
 
@@ -37,22 +38,16 @@ async function availablePort(): Promise<number> {
 }
 
 /** The response's own bytes: fetch would decode them and hide what the server sent. */
-function rawGet(url: string, acceptEncoding?: string) {
-  return new Promise<{ encoding: string | undefined; body: Buffer }>((resolve, reject) => {
-    const request = get(
-      url,
-      { headers: acceptEncoding ? { "accept-encoding": acceptEncoding } : {} },
-      (response) => {
-        const chunks: Buffer[] = [];
-        response.on("data", (chunk: Buffer) => chunks.push(chunk));
-        response.on("end", () =>
-          resolve({ encoding: response.headers["content-encoding"], body: Buffer.concat(chunks) }),
-        );
-        response.on("error", reject);
-      },
-    );
-    request.on("error", reject);
+async function rawGet(url: string, headers: Record<string, string> = {}) {
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    get(url, { headers }, resolve).on("error", reject);
   });
+  return {
+    status: response.statusCode,
+    encoding: response.headers["content-encoding"],
+    vary: response.headers.vary,
+    body: await buffer(response),
+  };
 }
 
 async function stopProcess(child: ChildProcess): Promise<void> {
@@ -142,6 +137,35 @@ globalThis.__VITE_RSC_LOAD_SSR__ = () => import("/project/.nitro/vite/dist/ssr/i
       rmSync(outputRoot, { recursive: true, force: true });
     }
   });
+
+  it("precompresses node-server stylesheets and keeps small scripts and supplied copies intact", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "farm-rsc-assets-"));
+    try {
+      const rscDir = path.join(root, "dist", "rsc");
+      const publicDir = path.join(root, "dist", "client");
+      mkdirSync(rscDir, { recursive: true });
+      mkdirSync(publicDir, { recursive: true });
+      const rendererPath = path.join(rscDir, "index.js");
+      writeFileSync(rendererPath, "export default { fetch() { return new Response('ok'); } };");
+      const css = ".card { padding: 1rem; }\n".repeat(80);
+      writeFileSync(path.join(publicDir, "style.css"), css);
+      writeFileSync(path.join(publicDir, "tiny.js"), "export const a = 1;");
+      writeFileSync(path.join(publicDir, "vendor.js"), "export {};\n".repeat(120));
+      writeFileSync(path.join(publicDir, "vendor.js.br"), "app brotli");
+      writeFileSync(path.join(publicDir, "vendor.js.zst"), "app zstd");
+
+      await buildRscNitro({ root, rendererPath, publicDir, preset: "node-server" });
+
+      const output = path.join(root, ".output", "public");
+      const brotli = readFileSync(path.join(output, "style.css.br"));
+      expect(zlib.brotliDecompressSync(brotli).toString()).toBe(css);
+      expect(existsSync(path.join(output, "tiny.js.br"))).toBe(false);
+      expect(readFileSync(path.join(output, "vendor.js.br"), "utf8")).toBe("app brotli");
+      expect(readFileSync(path.join(output, "vendor.js.zst"), "utf8")).toBe("app zstd");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   it("boots node-server output after the project and workspace dependencies are removed", async () => {
     const fixtureRoot = mkdtempSync(path.join(tmpdir(), "farm-rsc-build-"));
@@ -257,14 +281,29 @@ export function render() {
         /^standalone-rsc:<strong>native<\/strong>:(::ffff:)?127\.0\.0\.1$/,
       );
 
-      // A client script goes out gzipped to a browser that accepts it, and plain to one that does not.
       const script = `http://127.0.0.1:${port}/assets/client-h0123abcd.js`;
-      const gzipped = await rawGet(script, "gzip");
-      expect(gzipped.encoding).toBe("gzip");
-      expect(gunzipSync(gzipped.body).toString()).toBe(clientScript);
+      const zstd = zlib.zstdDecompressSync;
+      for (const [accept, encoding, decode] of [
+        ["gzip", "gzip", zlib.gunzipSync],
+        ["gzip;q=0.3, zstd;q=0.5, br", "br", zlib.brotliDecompressSync],
+        ["br;q=0.4, zstd", zstd ? "zstd" : "br", zstd ?? zlib.brotliDecompressSync],
+      ] as const) {
+        const encoded = await rawGet(script, { "accept-encoding": accept });
+        expect(encoded.encoding, accept).toBe(encoding);
+        expect(encoded.vary, accept).toContain("Accept-Encoding");
+        expect(decode(encoded.body).toString(), accept).toBe(clientScript);
+      }
       const plain = await rawGet(script);
       expect(plain.encoding).toBeUndefined();
+      expect(plain.vary).toContain("Accept-Encoding");
       expect(plain.body.toString()).toBe(clientScript);
+      const range = await rawGet(script, {
+        "accept-encoding": "br, zstd, gzip",
+        range: "bytes=3-9",
+      });
+      expect(range.status).toBe(206);
+      expect(range.encoding).toBeUndefined();
+      expect(range.body.toString()).toBe(clientScript.slice(3, 10));
     } finally {
       if (child) await stopProcess(child);
       rmSync(fixtureRoot, { recursive: true, force: true });
