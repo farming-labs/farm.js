@@ -1324,6 +1324,30 @@ describe("resolveDeployConfig platform detection", () => {
     expect(deploy.target).toBe("cloudflare");
   });
 
+  it("reads FARM_DEPLOY_TARGET when nothing else selects a preset", () => {
+    const env = { FARM_DEPLOY_TARGET: "cloudflare", VERCEL: "1" };
+    expect(resolveDeployConfig({}, { env })).toMatchObject({
+      target: "cloudflare",
+      preset: "cloudflare-pages",
+      outputDir: ".farm/.output",
+    });
+    expect(resolveDeployConfig({}, { env: { FARM_DEPLOY_TARGET: "vercel" } })).toMatchObject({
+      target: "vercel",
+      preset: "vercel",
+      outputDir: ".vercel/output",
+    });
+
+    expect(resolveDeployConfig({ deploy: { target: "netlify" } }, { env }).target).toBe("netlify");
+    expect(resolveDeployConfig({ deploy: { preset: "bun" } }, { env }).preset).toBe("bun");
+    expect(resolveDeployConfig({}, { preset: "node-server", env }).target).toBe("node");
+    expect(resolveDeployConfig({}, { target: "netlify", env }).target).toBe("netlify");
+
+    expect(() => resolveDeployConfig({}, { env: { FARM_DEPLOY_TARGET: "vercle" } })).toThrow(
+      'Unknown deploy target "vercle"',
+    );
+    expect(resolveDeployConfig({}, { env: { FARM_DEPLOY_TARGET: "" } }).target).toBe("node");
+  });
+
   it("keeps the node-server default outside platform CI", () => {
     const deploy = resolveDeployConfig({}, { env: {} });
     expect(deploy.target).toBe("node");
