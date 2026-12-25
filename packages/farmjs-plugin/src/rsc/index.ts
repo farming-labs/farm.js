@@ -57,6 +57,7 @@ import type { FarmLayerEntry, ResolvedFarmLayer } from "@farm.js/core/server";
 import { FARM_CONFIG_FILENAMES } from "./config-filenames.js";
 import { farmEnvironmentFunctionsPlugin } from "@farm.js/core/environment/vite";
 import type { FarmCacheUserConfig } from "@farm.js/core/cache";
+import type { FarmThemeConfig } from "@farm.js/core/theme";
 import type { FarmI18nUserConfig } from "@farm.js/core/i18n";
 import {
   collectDevStylesheetUrls,
@@ -121,6 +122,9 @@ import { createRequire } from "node:module";
 // Use API and middleware plugins from @farm.js/core (require so CJS build resolves when ESM .mjs is missing)
 const require_ = createRequire(import.meta.url);
 const { farmApiPlugin } = require_("@farm.js/core") as typeof import("@farm.js/core");
+const { resolveFarmThemeConfig } = require_(
+  "@farm.js/core/theme",
+) as typeof import("@farm.js/core/theme");
 const { FARM_VERSION } = require_(
   "@farm.js/core/version",
 ) as typeof import("@farm.js/core/version");
@@ -161,6 +165,7 @@ const {
   resolveFarmAgentSitemap,
   resolveFarmAgentCrawlers,
   resolveFarmInstrumentationRuntime,
+  _setDefaultFarmThemeConfig,
 } = require_(
   "@farm.js/core/internal/production-runtime",
 ) as typeof import("@farm.js/core/internal/production-runtime");
@@ -1237,6 +1242,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           generateBuildId?: () => string | Promise<string>;
           cache?: FarmCacheUserConfig;
           i18n?: FarmI18nUserConfig | false;
+          theme?: FarmThemeConfig | false;
           middleware?: FarmMiddlewareConfig;
           md?: FarmMarkdownUserConfig | boolean;
           agent?: {
@@ -1584,6 +1590,9 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
               ? "none"
               : "node"
             : resolveFarmImageServerRuntime(imageConfig, nitroPreset);
+        const theme = resolveFarmThemeConfig(c.theme, c.basePath ?? "/");
+        // A dev server that restarts for a config edit keeps the process, and with it the last theme.
+        if (env.command === "serve") _setDefaultFarmThemeConfig(theme);
         // Build context for entry generators
         entryContext = {
           documentLayouts,
@@ -1621,6 +1630,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           ...(appMetadataRoutes ? { appMetadataRoutes } : {}),
           ...(metadataImages.static || metadataImages.generated ? { metadataImages } : {}),
           i18n,
+          theme,
           ...(i18nCatalogs ? { i18nCatalogs } : {}),
           ...(configRoutes ? { configRoutes } : {}),
           server: { trustProxy: resolveFarmServerConfig(c.server).trustProxy },

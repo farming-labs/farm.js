@@ -111,8 +111,8 @@ async function renderRootLayout(
   const source = entry();
   const start = source.indexOf("  // Render layouts inside out");
   const end = source.indexOf("  // A root layout that renders <html>", start);
-  const helpersStart = source.indexOf("function FarmLocaleDocument(");
-  const helpersEnd = source.indexOf("function applyFarmI18nResponse(", helpersStart);
+  const helpersStart = source.indexOf("function FarmDocument(");
+  const helpersEnd = source.indexOf("\n}\n", source.indexOf("function withFarmDocumentProps(")) + 3;
   const rootModule = { default: Layout };
   return new Function(
     "React",
@@ -210,7 +210,7 @@ describe("RSC root layouts that render <html> under i18n", () => {
 
   it("are rendered as written without i18n", () => {
     const source = entry({ i18n: undefined, i18nCatalogs: undefined });
-    expect(source).not.toContain("FarmLocaleDocument");
-    expect(source).not.toContain("withFarmDocumentLocale");
+    expect(source).not.toContain("FarmDocument");
+    expect(source).not.toContain("withFarmDocumentProps");
   });
 });

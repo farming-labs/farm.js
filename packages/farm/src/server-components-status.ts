@@ -45,7 +45,6 @@ const FARM_RSC_IGNORED_KEYS = [
   "cron",
   "workflows",
   "docs",
-  "theme",
   "observability",
 ] as const;
 

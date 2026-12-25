@@ -457,7 +457,18 @@ ${
 `
     : ""
 }
-    // Announce a client navigation to screen readers once its page and title are in place.
+${
+  ctx.theme?.enabled
+    ? `    // When the page doesn't match its HTML, React renders the document again and drops the attributes
+    // the props don't name. Put the theme back before the browser paints.
+    React.useLayoutEffect(() => {
+      const theme = window.__FARM_THEME__?.snapshot.resolvedTheme;
+      const { dataset } = document.documentElement;
+      if (theme && !dataset.theme) dataset.theme = theme;
+    }, []);
+`
+    : ""
+}    // Announce a client navigation to screen readers once its page and title are in place.
     React.useEffect(() => {
       if (payload !== initial) announceRoute();
     }, [payload]);

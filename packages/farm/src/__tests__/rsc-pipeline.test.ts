@@ -10,6 +10,7 @@ import {
   farmAppUsesRscPipeline,
   farmConfigUsesServerComponents,
 } from "../rsc-pipeline";
+import { inspectFarmServerComponents } from "../server-components-status";
 import { logger } from "../utils";
 import { getAvailablePort } from "./dev-server-port";
 
@@ -161,6 +162,26 @@ describe("experimental.serverComponents from farm.config", () => {
       preset: "node-server",
       outputDir: path.join(root, ".farm", ".output"),
     });
+  });
+
+  it("passes the theme on, with Tailwind's dark variant ahead of the app's plugins", async () => {
+    const root = createApp();
+    const theme = { default: "dark" as const };
+    const config = (await createFarmRscViteConfig(
+      { theme, vite: { plugins: [{ name: "@tailwindcss/vite:scan" }] } },
+      { root, command: "build" },
+    )) as Record<string, any>;
+    expect(config.theme).toEqual(theme);
+    const names = (config.plugins.flat(Infinity) as Array<{ name: string }>).map(
+      ({ name }) => name,
+    );
+    expect(names.indexOf("farm:theme-css")).toBeGreaterThanOrEqual(0);
+    expect(names.indexOf("farm:theme-css")).toBeLessThan(names.indexOf("@tailwindcss/vite:scan"));
+    const status = inspectFarmServerComponents(
+      { experimental: { serverComponents: { mode: "rsc" } }, theme },
+      root,
+    );
+    expect(status.ignoredKeys).toEqual([]);
   });
 
   it("passes deploy.vercel.skewProtection to the Nitro build on Vercel", async () => {

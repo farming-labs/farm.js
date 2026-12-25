@@ -390,7 +390,7 @@ export default defineConfig({
 });
 ```
 
-Keep the Phase 2 scripts. Vite plugins and options stay under `vite`, and Tailwind is enabled as in other Farm.js apps. `@vitejs/plugin-react` is optional and adds Fast Refresh. The pipeline does not run `auth`, `integrations`, Farm.js `plugins`, `storage`, `schema`, `cron`, `workflows`, `docs`, `theme`, `routeRules`, `context`, `security.csp`, or `observability` yet (it does run `redirects`, `rewrites`, and `headers`); `farm dev` and `farm build` warn about any the app sets.
+Keep the Phase 2 scripts. Vite plugins and options stay under `vite`, and Tailwind is enabled as in other Farm.js apps. `@vitejs/plugin-react` is optional and adds Fast Refresh. The pipeline does not run `auth`, `integrations`, Farm.js `plugins`, `storage`, `schema`, `cron`, `workflows`, `docs`, `routeRules`, `context`, `security.csp`, or `observability` yet (it does run `redirects`, `rewrites`, and `headers`); `farm dev` and `farm build` warn about any the app sets.
 
 | Next.js                                           | Farm.js (Option B)                                                                                                                                                    | Status                                                                                                                           |
 | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |

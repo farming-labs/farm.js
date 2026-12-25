@@ -8,6 +8,7 @@ import {
   FARM_RSC_NATIVE_STYLESHEETS_PLACEHOLDER,
 } from "../mobile-client.js";
 import { ERROR_PAGE_BACK_SCRIPT } from "./error-fallback.js";
+import { generateThemeRuntime } from "./theme.js";
 
 const require_ = createRequire(import.meta.url);
 
@@ -137,43 +138,6 @@ function renderFarmI18nAlternateLinks(request, pathname, metadata) {
   });
 }
 
-/**
- * A root layout that renders \`<html>\` gets the request's \`lang\` and \`dir\` on it, replacing its
- * own, as core's servers set them on any document. They go on the element the layout returns, so
- * the browser hydrates the attributes the HTML has. FarmLocaleDocument renders a synchronous
- * layout in its place, within the render, as React would.
- */
-function FarmLocaleDocument({ Layout, layoutProps }) {
-  const element = Layout(layoutProps);
-  return element && typeof element.then === 'function'
-    ? element.then(withFarmDocumentLocale)
-    : withFarmDocumentLocale(element);
-}
-
-function withFarmDocumentLocale(element) {
-  const snapshot = getFarmI18nClientSnapshot();
-  if (!snapshot || !React.isValidElement(element)) return element;
-  if (element.type === 'html') {
-    return React.cloneElement(element, { lang: snapshot.locale, dir: snapshot.direction });
-  }
-  // A layout file that imports CSS exports a wrapper around the layout, which returns a fragment of
-  // the stylesheets and the layout.
-  const children = element.type === React.Fragment ? element.props.children : undefined;
-  const layout = Array.isArray(children) ? children[children.length - 1] : undefined;
-  if (!React.isValidElement(layout)) return element;
-  const isServerComponent =
-    typeof layout.type === 'function' &&
-    layout.type.$$typeof !== Symbol.for('react.client.reference');
-  return React.cloneElement(
-    element,
-    null,
-    ...children.slice(0, -1),
-    isServerComponent
-      ? React.createElement(FarmLocaleDocument, { Layout: layout.type, layoutProps: layout.props })
-      : withFarmDocumentLocale(layout),
-  );
-}
-
 function applyFarmI18nResponse(response, resolution) {
   const varyHeaders = getFarmLocaleVaryHeaders(farmRouteI18n, resolution);
   if (!resolution.persist && varyHeaders.length === 0) return response;
@@ -188,6 +152,52 @@ function applyFarmI18nResponse(response, resolution) {
     headers.set('cache-control', 'private, no-store');
   }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+`;
+}
+
+/**
+ * Props Farm.js sets on the `<html>` a root layout renders: the request's `lang` and `dir`,
+ * replacing its own, as core's servers set them on any document, and, in development with a theme,
+ * the prop that lets the theme script change `data-theme` before React hydrates the element. They go
+ * on the element the layout returns, so the browser hydrates the attributes the HTML has.
+ * FarmDocument renders a synchronous layout in its place, within the render, as React would.
+ */
+function generateDocumentPropsRuntime(i18n: boolean, theme: boolean): string {
+  const locale = "lang: snapshot.locale, dir: snapshot.direction";
+  const props = [
+    ...(i18n ? [theme ? `...(snapshot && { ${locale} })` : locale] : []),
+    ...(theme ? ["suppressHydrationWarning: true"] : []),
+  ].join(", ");
+  return `
+function FarmDocument({ Layout, layoutProps }) {
+  const element = Layout(layoutProps);
+  return element && typeof element.then === 'function'
+    ? element.then(withFarmDocumentProps)
+    : withFarmDocumentProps(element);
+}
+
+function withFarmDocumentProps(element) {
+${i18n ? `  const snapshot = getFarmI18nClientSnapshot();\n${theme ? "" : "  if (!snapshot) return element;\n"}` : ""}  if (!React.isValidElement(element)) return element;
+  if (element.type === 'html') {
+    return React.cloneElement(element, { ${props} });
+  }
+  // A layout file that imports CSS exports a wrapper around the layout, which returns a fragment of
+  // the stylesheets and the layout.
+  const children = element.type === React.Fragment ? element.props.children : undefined;
+  const layout = Array.isArray(children) ? children[children.length - 1] : undefined;
+  if (!React.isValidElement(layout)) return element;
+  const isServerComponent =
+    typeof layout.type === 'function' &&
+    layout.type.$$typeof !== Symbol.for('react.client.reference');
+  return React.cloneElement(
+    element,
+    null,
+    ...children.slice(0, -1),
+    isServerComponent
+      ? React.createElement(FarmDocument, { Layout: layout.type, layoutProps: layout.props })
+      : withFarmDocumentProps(layout),
+  );
 }
 `;
 }
@@ -343,6 +353,10 @@ export function generateRscEntry(ctx: EntryContext): string {
   // A root-mounted app without i18n matches pages on the path as received, with no extra work.
   const hasBasePath = !["", "/"].includes(ctx.basePath.trim());
   const i18n = ctx.i18n?.enabled === true ? ctx.i18n : undefined;
+  const theme = ctx.theme?.enabled === true ? ctx.theme : undefined;
+  // Only React's development build compares attributes the props don't name.
+  const setsDocumentProps = Boolean(i18n || (theme && ctx.development));
+  const themeOption = theme ? "theme: getFarmThemeDocument(request)" : "";
   const routesBelowPrefix = hasBasePath || i18n !== undefined;
   // The config redirects(), rewrites() and headers(). This server applies them in production; in
   // development the dev server does, ahead of Vite and the API routes, as core's dev server does.
@@ -546,7 +560,11 @@ function getFarmRoutePathname(pathname) {
     ? stripFarmLocaleFromPathname(pathname, farmRouteI18n)
     : stripFarmBasePath(pathname, farmRouteI18n.basePath);
 }
-${i18n ? generateI18nRuntime(ctx, i18n) : ""}`;
+${i18n ? generateI18nRuntime(ctx, i18n) : ""}${theme ? generateThemeRuntime(theme) : ""}${
+    setsDocumentProps
+      ? generateDocumentPropsRuntime(Boolean(i18n), Boolean(theme && ctx.development))
+      : ""
+  }`;
   // sitemap.ts, robots.ts, llms.ts and llms-full.ts route files, served as core serves them. An
   // llms.ts receives the pages and defaults the generated llms.txt would list.
   const servesAppMetadataRoutes = ctx.appMetadataRoutes === true;
@@ -1893,20 +1911,20 @@ ${
     const layoutProps = { params: pageProps.params, children: layoutContent };
     if (Layout.constructor.name === 'AsyncFunction') {
       layoutContent = await Layout(layoutProps);${
-        i18n
+        setsDocumentProps
           ? `
       if (index === 0 && farmDocumentLayoutModules.has(LayoutModules[0])) {
-        layoutContent = withFarmDocumentLocale(layoutContent);
+        layoutContent = withFarmDocumentProps(layoutContent);
       }`
           : ""
       }
     } else {
       layoutContent = ${
-        i18n
+        setsDocumentProps
           ? `index === 0 &&
         farmDocumentLayoutModules.has(LayoutModules[0]) &&
         Layout.$$typeof !== Symbol.for('react.client.reference')
-        ? h(FarmLocaleDocument, { Layout, layoutProps })
+        ? h(FarmDocument, { Layout, layoutProps })
         : `
           : ""
       }h(Layout, layoutProps);
@@ -2005,7 +2023,11 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
     }
     if (ssr) {
       // Pass payload so SSR can stream the tree (Suspense fallback first, then content)
-      const html = await ssr.renderHTML({ payload, rscStream }${ctx.actionsEnabled ? ", { formState }" : ""});
+      const html = await ssr.renderHTML({ payload, rscStream }${
+        ctx.actionsEnabled || theme
+          ? `, { ${[...(ctx.actionsEnabled ? ["formState"] : []), ...(theme ? [themeOption] : [])].join(", ")} }`
+          : ""
+      });
       // Merge middleware headers with response headers
       const responseHeaders = new Headers(middlewareHeaders);
       responseHeaders.set('content-type', 'text/html');
@@ -2136,7 +2158,7 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
                 void rscStream.cancel().catch(() => {});
                 throw new Error('SSR environment unavailable');
               }
-              const html = await ssr.renderHTML({ payload, rscStream });
+              const html = await ssr.renderHTML({ payload, rscStream }${theme ? `, { ${themeOption} }` : ""});
               headers.set('content-type', 'text/html; charset=utf-8');
               return new Response(html, { status: 500, headers });
             })
@@ -2156,10 +2178,10 @@ ${
       headers.set('content-type', 'text/html; charset=utf-8');
       headers.set('x-content-type-options', 'nosniff');
       applyActionResponseHeaders(headers, request);
-      return new Response(
-        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
+${theme ? "      const themeDocument = getFarmThemeDocument(request);\n" : ""}      return new Response(
+        '<!DOCTYPE html><html lang="en"${theme ? "' + themeDocument.attributes + '" : ""}><head><meta charset="utf-8">' +
           '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-          '<link rel="icon" href="data:,"><title>500 - Internal Server Error</title>${ERROR_PAGE_BACK_SCRIPT}</head><body>' +
+          '<link rel="icon" href="data:,"><title>500 - Internal Server Error</title>${theme ? "' + themeDocument.head + '" : ""}${ERROR_PAGE_BACK_SCRIPT}</head><body>' +
           createDefaultErrorMarkup({ statusCode: 500, method: request.method, requestPath: url.pathname }) +
           '</body></html>',
         { status: 500, headers },
@@ -2225,9 +2247,9 @@ async function renderFarmNotFoundPage(request, { late = false } = {}) {
       const Layout = layoutModule.default;
       const layoutProps = { params: {}, children: content };
       content = ${
-        i18n
+        setsDocumentProps
           ? `ownsDocument && Layout.$$typeof !== Symbol.for('react.client.reference')
-        ? h(FarmLocaleDocument, { Layout, layoutProps })
+        ? h(FarmDocument, { Layout, layoutProps })
         : `
           : ""
       }h(Layout, layoutProps);
@@ -2267,7 +2289,7 @@ async function renderFarmNotFoundPage(request, { late = false } = {}) {
       void rscStream.cancel().catch(() => {});
       return null;
     }
-    const html = await ssr.renderHTML({ payload, rscStream });
+    const html = await ssr.renderHTML({ payload, rscStream }${theme ? `, { ${themeOption} }` : ""});
     return new Response(html, {
       status: 404,
       headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
