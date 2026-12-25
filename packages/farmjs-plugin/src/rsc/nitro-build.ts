@@ -874,6 +874,10 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     publicAssets,
     // Nitro writes gzip copies during prerendering. Other presets leave compression to the CDN.
     ...(preset === "node-server" ? { compressPublicAssets: { gzip: true } } : {}),
+    // Cloudflare's asset server answers a directory index (about/index.html) at the trailing-slash URL
+    // and redirects the other spelling to it, so /about is written as about.html, as in Farm's core
+    // build. A page of an app with `trailingSlash` is listed as /about/, which stays a directory.
+    ...(workers ? { prerender: { autoSubfolderIndex: false } } : {}),
     renderer: { handler: entryPath },
     // The prebuilt RSC/SSR bundles are copied after Nitro finishes, so Nitro's
     // module graph cannot otherwise see their bare package imports. Trace both
