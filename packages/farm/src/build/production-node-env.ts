@@ -9,6 +9,10 @@ export {
 // It serves static files from the server as Farm.js's own build does, too.
 export { createNitroStaticRangePlugin } from "../nitro/static-range";
 export { startFarmClientBrotliAssets } from "../nitro/client-brotli-assets";
+export {
+  createPrerenderCompressionQueue,
+  type PrerenderCompressionQueue,
+} from "../nitro/prerender-optimization";
 // Its Cloudflare Pages worker answers prerendered pages, and its servers read them for their
 // Markdown, as Farm.js's own build's do.
 export {

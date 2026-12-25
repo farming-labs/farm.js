@@ -576,8 +576,8 @@ Node and Bun serve static files compressed at build time:
 
 - Public files of 1 KB or more that compress well (scripts, stylesheets, HTML, JSON, SVG) get a
   gzip copy.
-- Client scripts and stylesheets of 1 KB or more also get a Brotli (`.br`) copy and, when the
-  build runtime supports Zstandard, a `.zst` copy.
+- Client scripts, stylesheets and prerendered pages of 1 KB or more also get a Brotli (`.br`) copy.
+- Client scripts and stylesheets also get a `.zst` copy when the build runtime supports Zstandard.
 
 With the `rsc` server components engine, Farm.js writes these copies only for the `node` target
 (`node-server` preset). Other RSC builds leave compression to the host.
