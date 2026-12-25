@@ -169,8 +169,13 @@ describe("static files of a self-hosted RSC build", () => {
 
   it("leaves a mobile app's request for a prerendered page's native views to the server", async () => {
     const accept = "application/vnd.farm.native+json";
-    const screen = await get("/about", { accept });
-    expect(await screen.text()).toBe(`server /about for ${accept}`);
+    for (const pathname of ["/", "/about", "/caf%C3%A9"]) {
+      const screen = await get(pathname, { accept });
+      expect(await screen.text()).toBe(`server ${pathname} for ${accept}`);
+    }
+
+    const payload = await get("/about.rsc", { accept });
+    expect(await payload.text()).toBe("static /about.rsc");
   });
 });
 
