@@ -90,6 +90,7 @@ import {
   scrollToFarmPageStart,
   isFarmBlockedNavigationURL,
   loadFarmTraversedPage,
+  notifyRouterHistoryChange,
   runFarmNavigationDelegates,
 } from '@farm.js/core/internal/client-runtime';
 `;
@@ -614,6 +615,8 @@ ${
 ${withPlugins("    const fromHref = location.href;\n")}    if (action === 'replace') history.replaceState(null, '', url.href);
     else history.pushState(null, '', url.href);
     lastHistoryHref = location.href;
+    // usePathname() and the other hooks that read the address.
+    notifyRouterHistoryChange();
     scrollMemory.move();
     const scroll = options?.scroll === false ? undefined : scrollToFarmPageStart;
     await refetch(location.href, scroll${withPlugins(", { action, from: fromHref }")});
@@ -725,6 +728,7 @@ ${withPlugins(`        if (session) {
           if (target !== location.pathname + location.search + location.hash) {
             history.replaceState(history.state, '', target);
             lastHistoryHref = location.href;
+            notifyRouterHistoryChange();
           }
         }
       }

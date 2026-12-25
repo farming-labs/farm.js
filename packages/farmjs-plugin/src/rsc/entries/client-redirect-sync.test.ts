@@ -38,6 +38,7 @@ function deps(res: any, location: any, history: any) {
     location,
     history,
     payloadScroll: new WeakMap(),
+    notifyRouterHistoryChange: vi.fn(),
     console,
   };
 }
@@ -62,6 +63,7 @@ describe("RSC client navigation reconciles the address bar after a server redire
     await refetch("https://app.test/dashboard", scroll);
 
     expect(history.replaceState).toHaveBeenCalledWith(state, "", "/login");
+    expect(d.notifyRouterHistoryChange).toHaveBeenCalledOnce();
     // React scrolls once it shows this payload.
     expect(d.payloadScroll.get(d.setPayloadRef.current.mock.calls[0]![0])).toBe(scroll);
     expect(d.setPayloadRef.current).toHaveBeenCalled();

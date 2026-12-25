@@ -31,6 +31,7 @@ export {
 export { getFarmIslandValueHeaders, keepFarmIslandValues } from "./island-value-protocol";
 export { createClientCancellation } from "../client-cancellation";
 export { applyFarmCacheInvalidations } from "../cache-invalidation";
+export { notifyRouterHistoryChange } from "./history-sync";
 export { runFarmNavigationDelegates } from "./navigation-delegate";
 export { createFarmRouteAnnouncer } from "./route-announcer";
 export { createFarmScrollMemory, scrollToFarmPageStart } from "./scroll-memory";
