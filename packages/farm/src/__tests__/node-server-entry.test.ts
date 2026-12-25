@@ -15,7 +15,7 @@ import {
   FARM_NODE_ENV_MODULE_SOURCE,
   FARM_SERVER_MODULE_FILE,
 } from "../nitro/node-server-entry";
-import { installFarmCompileCacheLauncher, prewarmFarmCompileCache } from "../nitro/universal-build";
+import { installFarmCompileCacheLauncher, prewarmFarmCompileCache } from "../nitro/compile-cache";
 import { resolveFarmServerConfig } from "../server-http";
 
 describe("Farm production Node entry", () => {

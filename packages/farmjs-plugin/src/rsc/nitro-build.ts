@@ -5,6 +5,7 @@
  */
 
 import path from "path";
+import * as fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import {
   writeFileSync,
@@ -748,6 +749,24 @@ function removeSeedOutput(nitro: Nitro, fileName: string | undefined): void {
 }
 
 /**
+ * Starts a self-hosted Node server from V8's code cache, as Farm.js's own build does: a launcher at
+ * `index.mjs` enables it, and the build fills it. Loaded here, not with this module: versions of
+ * @farm.js/core without the launcher keep Nitro's entry.
+ */
+async function startFromCodeCacheAsCore(serverDir: string): Promise<void> {
+  const { installFarmCompileCacheLauncher, prewarmFarmCompileCache } =
+    await import("@farm.js/core/internal/production-node-env");
+  if (typeof installFarmCompileCacheLauncher !== "function") return;
+  if (!(await installFarmCompileCacheLauncher(serverDir, fs))) return;
+  const warmed = await prewarmFarmCompileCache(serverDir, fs);
+  if (warmed.status === "failed") {
+    console.warn(
+      `[FARM] Could not write V8's code cache for the server, so it compiles on its first start instead: ${warmed.reason}`,
+    );
+  }
+}
+
+/**
  * Puts the worker's vars and secrets in `process.env`, as core's Cloudflare builds do: Nitro writes
  * a compatibility date from before Workers did that by default.
  */
@@ -948,6 +967,8 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   // relative to the emitted chunk so output survives moving away from the project.
   rewriteRscEntryImports(serverDir, serverDistDir);
   if (workers) populateWorkerProcessEnv(serverDir);
+  // Last, once the server's files are as they will run.
+  if (preset === "node-server") await startFromCodeCacheAsCore(serverDir);
 
   console.log("[FARM] RSC Nitro build completed");
   console.log(`[FARM] Output: ${outputDir}`);

@@ -533,6 +533,70 @@ export default {
     }
   }, 60_000);
 
+  it("starts from V8's code cache, which the build fills without running the app", async () => {
+    const fixtureRoot = mkdtempSync(path.join(tmpdir(), "farm-rsc-code-cache-"));
+    let child: ChildProcess | undefined;
+
+    try {
+      const rscDir = path.join(fixtureRoot, "dist", "rsc");
+      const ssrDir = path.join(fixtureRoot, "dist", "ssr");
+      const clientDir = path.join(fixtureRoot, "dist", "client");
+      const loads = path.join(fixtureRoot, "loads.txt");
+      for (const dir of [rscDir, ssrDir, clientDir]) mkdirSync(dir, { recursive: true });
+      writeFileSync(loads, "");
+      writeFileSync(
+        path.join(rscDir, "index.js"),
+        `import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(loads)}, process.env.FARM_RSC_PRERENDER ? "prerender " : "server ");
+export default {
+  async fetch() {
+    return new Response((await globalThis.__VITE_RSC_LOAD_SSR__()).render());
+  },
+};`,
+      );
+      writeFileSync(path.join(ssrDir, "index.js"), 'export const render = () => "rendered";');
+      const outputDir = path.join(fixtureRoot, ".output");
+      await buildRscNitro({
+        root: fixtureRoot,
+        rendererPath: path.join(rscDir, "index.js"),
+        ssrPath: path.join(ssrDir, "index.js"),
+        publicDir: clientDir,
+        outputDir,
+        preset: "node-server",
+      });
+      // Only the prerender pass runs the app's code during a build.
+      expect(readFileSync(loads, "utf-8")).not.toContain("server");
+
+      const port = await availablePort();
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOST: "127.0.0.1",
+        PORT: String(port),
+        NODE_DEBUG_NATIVE: "COMPILE_CACHE",
+      };
+      delete env.NODE_COMPILE_CACHE;
+      delete env.NODE_DISABLE_COMPILE_CACHE;
+      // V8 flags in it can change the version Node files the cache under.
+      delete env.NODE_OPTIONS;
+      let logs = "";
+      child = spawn(process.execPath, [path.join(outputDir, "server", "index.mjs")], {
+        cwd: fixtureRoot,
+        env,
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      child.stderr?.on("data", (chunk) => (logs += chunk.toString()));
+      const page = () => fetch(`http://127.0.0.1:${port}/`).then((response) => response.text());
+      await expect.poll(() => page().catch(() => null), { timeout: 10_000 }).toBe("rendered");
+
+      expect(logs).toMatch(/server\/farm-server\.mjs was accepted/);
+      expect(logs).toMatch(/dist\/rsc\/index\.js was accepted/);
+      expect(logs).toMatch(/dist\/ssr\/index\.js was accepted/);
+    } finally {
+      if (child) await stopProcess(child);
+      rmSync(fixtureRoot, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("runs the bundles in production mode when the deployment leaves NODE_ENV unset", async () => {
     const fixtureRoot = mkdtempSync(path.join(tmpdir(), "farm-rsc-node-env-"));
     const children: ChildProcess[] = [];
