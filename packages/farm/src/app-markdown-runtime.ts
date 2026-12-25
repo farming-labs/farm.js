@@ -43,8 +43,8 @@ export interface FarmMarkdownPageModuleInput extends FarmMarkdownPageSource {
    */
   renderer?: FarmMarkdownPageRenderer;
   /**
-   * Loads the page's compiled code, which the build bundles for a runtime that can't compile code
-   * from a string. Without it, the page is compiled when it first renders.
+   * Loads the page's compiled code, which the build bundles for a page the server renders. Without
+   * it, the page is compiled when it first renders.
    */
   compiled?: () => Promise<{ default: FarmMarkdownPageCode }>;
 }
@@ -216,7 +216,7 @@ function createFarmMarkdownJsxRuntime(renderer: FarmMarkdownPageRenderer) {
 
 /**
  * Internal: where the build's prerender server puts the code of the pages it prerenders, keyed by
- * page body. Only that temporary server sets it; a deployed server compiles on first render.
+ * page body. Only that temporary server sets it.
  */
 export const FARM_MARKDOWN_PRECOMPILED_PAGES = Symbol.for("farm.markdown.precompiledPages");
 

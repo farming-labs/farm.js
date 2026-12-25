@@ -91,6 +91,12 @@ describe("Markdown pages on Cloudflare", () => {
     const rich = await get("/rich");
     expect(rich.body).toContain("<aside>42</aside>");
     expect(rich.status).toBe(200);
+    // The worker has every page's code, so it has no compiler, which would double its size.
+    for (const file of await fs.readdir(workerDirectory, { recursive: true })) {
+      if (!/\.m?js$/.test(file)) continue;
+      const code = await fs.readFile(path.join(workerDirectory, file), "utf8");
+      expect(code.includes("mdxJsxFlowElement"), file).toBe(false);
+    }
     // The source is served only when the page itself opens.
     const markdown = await get("/plain.md");
     expect(markdown.body).toContain("# Plain page");
