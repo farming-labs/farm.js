@@ -61,6 +61,10 @@ export const FARM_ISLANDS_BOOT_DEPLOYMENT_HEADER = "x-farm-deployment-id";
 export const FARM_ISLANDS_BOOT_PREFETCHING_LINK =
   'a[data-farm-link]:not([data-farm-prefetch="none"])';
 
+/** Where the routers save an entry's scroll position, by its key in history.state; a test compares them. */
+export const FARM_ISLANDS_BOOT_SCROLL_PREFIX = "farm-scroll-";
+export const FARM_ISLANDS_BOOT_HISTORY_KEY = "__farmHistoryKey";
+
 const ISLAND = "f-island";
 const HYDRATED_ISLAND = '[data-farm-island-hydrated="true"]';
 
@@ -146,6 +150,7 @@ function loadFarmClientEntry(): Promise<void> {
 export function startFarmIslandsBoot(
   load: () => Promise<unknown> = loadFarmClientEntry,
   streamNavigations = true,
+  reload = () => location.reload(),
 ): void {
   const queue = ((
     window as Window & { __FARM_PREHYDRATION_CLICK_QUEUE__?: unknown[] }
@@ -186,6 +191,33 @@ export function startFarmIslandsBoot(
   const release = () => {
     for (const cleanup of cleanups.splice(0)) cleanup();
   };
+  // Back or Forward to an entry the router wrote before this document loaded (a reload, a tab the
+  // browser restored) only changes the address, so the page it names loads here. The runtime's
+  // router takes over once it runs; one that failed to load never does.
+  const shown = location.pathname + location.search;
+  const traverse = () => {
+    const path = location.pathname + location.search;
+    // The docs renderer's script swaps its own pages.
+    if (path === shown || document.documentElement.dataset.farmDocsRuntime === "true") return;
+    // A reload keeps the scroll position on screen, or near the element there (scroll anchoring).
+    // The position the router saved for that entry goes there first, on a page that may be shorter.
+    try {
+      const saved = sessionStorage.getItem(
+        FARM_ISLANDS_BOOT_SCROLL_PREFIX + (history.state?.[FARM_ISLANDS_BOOT_HISTORY_KEY] || path),
+      );
+      const { x: left, y: top } = saved ? JSON.parse(saved) : { x: 0, y: 0 };
+      const { style } = document.documentElement;
+      style.minHeight = `${top + innerHeight}px`;
+      style.setProperty("overflow-anchor", "none");
+      scrollTo({ left, top, behavior: "instant" });
+    } catch {}
+    reload();
+  };
+  window.addEventListener("popstate", traverse);
+  const ran = () => {
+    release();
+    window.removeEventListener("popstate", traverse);
+  };
   // `renderer`: whether what starts it renders or hydrates at once. A link does not: its page swaps
   // in before React DOM runs (RFC 0010), inside a root that waits too, which keeps waiting (RFC
   // 0011), and the entry imports React DOM once something hydrates rather than beside the router.
@@ -193,7 +225,7 @@ export function startFarmIslandsBoot(
     preload("farmPreload");
     if (renderer) preload("farmPreloadRenderer");
     if (!loading) {
-      loading = load().then(release, (error: unknown) => {
+      loading = load().then(ran, (error: unknown) => {
         release();
         throw error;
       });

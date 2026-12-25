@@ -4258,8 +4258,12 @@ ${
     return false;
   },
 
-  handlePopState: function(event) {
+  handlePopState: function(event, shown) {
     if (document.documentElement.dataset.farmDocsRuntime === "true") return;
+    if (shown) {
+      this.currentPath = shown.path;
+      this.currentHistoryState = shown.state;
+    }
     return this.navigate(window.location.href, {
       action: "pop",
       scroll: false,
@@ -4631,6 +4635,11 @@ const FARM_LAZY_ROUTER_STUB = `let farmLoadedRouter = null;
 let farmRouterLoading = null;
 const farmRouterReady = [];
 const farmRouterObserved = new Map();
+// The page and history entry this document loaded with, shown until the router first navigates.
+const farmDocumentEntry = {
+  path: window.location.pathname + window.location.search,
+  state: window.history.state,
+};
 
 function loadFarmRouter() {
   // The router's first navigation needs the route table: fetch both at once.
@@ -4712,7 +4721,12 @@ const farmRouterStandIn = {
   }),
   pushState: farmRouterCall("pushState"),
   replaceState: farmRouterCall("replaceState"),
-  handlePopState: farmRouterCall("handlePopState"),
+  // The router loads after Back or Forward changed the address, which it would take for the page on
+  // screen and find nothing to do.
+  handlePopState: farmRouterCall("handlePopState", event => loadFarmRouter().then(
+    router => router.handlePopState(event, farmDocumentEntry),
+    () => window.location.reload(),
+  )),
   getNavigationState: farmRouterCall("getNavigationState", () => IDLE_NAVIGATION_STATE),
   shouldBlockUnload: farmRouterCall("shouldBlockUnload", () => false),
   saveScrollPosition: farmRouterCall("saveScrollPosition", () => {}),
