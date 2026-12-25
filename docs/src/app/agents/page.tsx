@@ -21,6 +21,7 @@ import {
 import { AgentPromptButton } from "../../components/agents/agent-prompt";
 import { DeskComputer } from "../../components/agents/desk-computer";
 import { SelectionWire } from "../../components/home/selection-wire";
+import { HolidayHero } from "../../components/holiday";
 import { BlogFigure } from "../../components/blog/figures";
 import { FlickeringGrid } from "../../components/ui/flickering-grid";
 import {
@@ -147,7 +148,7 @@ export default function AgentsPage() {
           <SiteHeader activePage="agents" />
           <main id="agents-content" tabIndex={-1}>
             <section className="agents-hero farm-full-rule" aria-labelledby="agents-title">
-              <div className="agents-hero-copy">
+              <div className="agents-hero-copy farm-first-screen">
                 <div className="agents-eyebrow">
                   <IndexedLabel index="06" icon={Network} label="Agent infrastructure" />
                 </div>
@@ -203,6 +204,11 @@ export default function AgentsPage() {
                 <DevFigure />
                 <PermissionsFigure />
               </div>
+              <HolidayHero
+                avoid=".agents-hero-copy :is(h1, p, a, button)"
+                floor=".agents-iso-row"
+                ledges=".agents-cta-start, .agents-cta-prompt"
+              />
             </section>
 
             <section aria-labelledby="agents-now-title">
