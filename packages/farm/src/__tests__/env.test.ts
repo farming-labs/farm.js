@@ -2,6 +2,7 @@
 
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
+import { getBundledServerEnvKeys } from "../build/bundled-env";
 import { farmPlugin } from "../vite";
 import {
   type EnvParser,
@@ -357,6 +358,15 @@ describe("env", () => {
       });
     });
 
+    it("excludes defaults, public keys and runtime-readable values from the build warning", () => {
+      expect(
+        getBundledServerEnvKeys(resolved, {
+          ...buildEnvironment,
+          PUBLIC_APP_URL: "https://other.test",
+        }),
+      ).toEqual([]);
+    });
+
     it("reads those values from the server environment with their build-time types", () => {
       setEnv(createBundledEnv(resolved, buildEnvironment));
       process.env.DATABASE_URL = "postgres://rotated";
@@ -424,8 +434,15 @@ describe("env", () => {
         API_ORIGIN: "https://api.farm.test/v1",
         PORT: "3000",
       };
-      const bundled = createBundledEnv(resolveEnv(config, source), source);
+      const parsed = resolveEnv(config, source);
+      const bundled = createBundledEnv(parsed, source);
 
+      expect(getBundledServerEnvKeys(parsed, source)).toEqual([
+        "FEATURE_FLAG",
+        "TIMEOUT_MS",
+        "ALLOWED_HOSTS",
+        "API_ORIGIN",
+      ]);
       expect(bundled.server).toEqual({
         FEATURE_FLAG: false,
         TIMEOUT_MS: 60000,

@@ -932,10 +932,12 @@ export default defineConfig({
 
 ### Validated env values
 
-Server values declared under `env.server` are validated when the app builds, but they are not
-stored in the build output. The production server reads them from its own environment when code
+Server values declared under `env.server` are validated when the app builds and normally stay
+out of the build output. The production server reads them from its own environment when code
 calls `getEnv` or `serverEnv`, so set them wherever the server runs, and a restart picks up a
 rotated secret.
+If Farm.js cannot reproduce a parser's transformation at runtime, it stores the parsed value in
+the build output and warns once per uncached build that the affected keys won't pick up rotations.
 
 Values declared under `env.public` are part of the client bundle, so never put a secret there.
 

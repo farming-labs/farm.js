@@ -2457,8 +2457,9 @@ export function createFarmDocsRuntimeHandler() {
 
   it("reads server env where the server runs instead of storing it in the build output", async () => {
     const root = await createProductionFixture();
-    const previous = process.env.FARM_TEST_DATABASE_URL;
-    process.env.FARM_TEST_DATABASE_URL = "postgres://build-time-secret";
+    const warn = vi.spyOn(logger, "warn");
+    vi.stubEnv("FARM_TEST_DATABASE_URL", "postgres://build-time-secret");
+    vi.stubEnv("FARM_TEST_TRIMMED_TOKEN", "  trimmed-test-value  ");
 
     try {
       await fs.writeFile(
@@ -2477,7 +2478,12 @@ export default function Page() {
           srcDir: "src",
           images: { provider: "none" },
           telemetry: false,
-          env: { server: { FARM_TEST_DATABASE_URL: (value: string | undefined) => value } },
+          env: {
+            server: {
+              FARM_TEST_DATABASE_URL: (value: string | undefined) => value,
+              FARM_TEST_TRIMMED_TOKEN: (value: string | undefined) => value?.trim(),
+            },
+          },
           generateBuildId: () => "production-runtime-env-test",
         },
         "production",
@@ -2485,10 +2491,25 @@ export default function Page() {
 
       await build(config, { root, preset: "node-server" });
       delete process.env.FARM_TEST_DATABASE_URL;
+      delete process.env.FARM_TEST_TRIMMED_TOKEN;
 
-      expect(
-        await readJavaScriptOutput(path.join(root, ".farm"), [".mjs", ".js", ".cjs", ".json"]),
-      ).not.toContain("build-time-secret");
+      const warnings = warn.mock.calls.map(([message]) => message);
+      const envWarnings = warnings.filter((message) => message.includes("FARM_TEST_TRIMMED_TOKEN"));
+      expect(envWarnings).toHaveLength(1);
+      expect(envWarnings[0]).toContain("build output");
+      expect(envWarnings[0]).toContain("rotated");
+      expect(envWarnings[0]).toContain("raw string");
+      expect(envWarnings[0]).not.toContain("FARM_TEST_DATABASE_URL");
+      expect(warnings.join("\n")).not.toMatch(/build-time-secret|trimmed-test-value/);
+
+      const output = await readJavaScriptOutput(path.join(root, ".farm"), [
+        ".mjs",
+        ".js",
+        ".cjs",
+        ".json",
+      ]);
+      expect(output).not.toContain("build-time-secret");
+      expect(output).toContain("trimmed-test-value");
 
       await runProductionRequest(
         path.join(root, ".farm", ".output", "server"),
@@ -2501,8 +2522,8 @@ export default function Page() {
         { FARM_TEST_DATABASE_URL: "postgres://rotated-secret" },
       );
     } finally {
-      if (previous === undefined) delete process.env.FARM_TEST_DATABASE_URL;
-      else process.env.FARM_TEST_DATABASE_URL = previous;
+      vi.unstubAllEnvs();
+      warn.mockRestore();
       await fs.rm(root, { recursive: true, force: true });
     }
   }, 120_000);
