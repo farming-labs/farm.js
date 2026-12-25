@@ -854,9 +854,14 @@ export function GET() { return Response.json({ locale: getLocale(), source: getL
             process.platform === "win32" ? "junction" : "dir",
           );
         }
+        // The build wraps the export of a layout file that imports CSS.
+        if (name === "i18n") {
+          writeFileSync(path.join(srcDir, "layout.css"), "body { margin: 0; }");
+        }
         writeFileSync(
           path.join(srcDir, "layout.tsx"),
           `${name === "nested-layouts" ? 'import { Provider } from "./components/provider";' : ""}
+${name === "i18n" ? 'import "./layout.css";' : ""}
 export default function Layout({ children }) {
   return ${name === "nested-layouts" ? "<section>Root layout marker <Provider>{children}</Provider></section>" : name === "i18n" ? '<html lang="en"><body>{children}</body></html>' : "<html><body>{children}</body></html>"};
 }`,

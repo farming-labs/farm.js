@@ -152,9 +152,26 @@ function FarmLocaleDocument({ Layout, layoutProps }) {
 
 function withFarmDocumentLocale(element) {
   const snapshot = getFarmI18nClientSnapshot();
-  return snapshot && React.isValidElement(element) && element.type === 'html'
-    ? React.cloneElement(element, { lang: snapshot.locale, dir: snapshot.direction })
-    : element;
+  if (!snapshot || !React.isValidElement(element)) return element;
+  if (element.type === 'html') {
+    return React.cloneElement(element, { lang: snapshot.locale, dir: snapshot.direction });
+  }
+  // A layout file that imports CSS exports a wrapper around the layout, which returns a fragment of
+  // the stylesheets and the layout.
+  const children = element.type === React.Fragment ? element.props.children : undefined;
+  const layout = Array.isArray(children) ? children[children.length - 1] : undefined;
+  if (!React.isValidElement(layout)) return element;
+  const isServerComponent =
+    typeof layout.type === 'function' &&
+    layout.type.$$typeof !== Symbol.for('react.client.reference');
+  return React.cloneElement(
+    element,
+    null,
+    ...children.slice(0, -1),
+    isServerComponent
+      ? React.createElement(FarmLocaleDocument, { Layout: layout.type, layoutProps: layout.props })
+      : withFarmDocumentLocale(layout),
+  );
 }
 
 function applyFarmI18nResponse(response, resolution) {
