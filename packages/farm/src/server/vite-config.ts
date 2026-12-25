@@ -55,6 +55,19 @@ export const FARM_CLIENT_OPTIMIZE_DEPS_INCLUDE = [
 ] as const;
 
 /**
+ * React's island runtimes, which only Farm's browser entry imports: the first two once a page
+ * hydrates in parts (an `async` page is enough), the others in islands mode. Vite's scan sees no
+ * import of them, so it found them on the first page request, bundled again, and reloaded the page
+ * while it loaded.
+ */
+const FARM_REACT_ISLAND_RUNTIMES = [
+  "@farm.js/core/internal/isolated-boundary",
+  "@farm.js/core/internal/server-tree",
+  "@farm.js/core/internal/islands-boot",
+  "@farm.js/core/internal/islands-runtime",
+] as const;
+
+/**
  * Whether the package `specifier` names is installed in a `node_modules` directory for the app
  * in `root`. A workspace package linked into `node_modules` resolves outside it, and Vite serves
  * such a package as source, as it does when an app file imports one.
@@ -70,6 +83,7 @@ export function getFarmClientOptimizeDepsInclude(renderer?: FarmRenderer, root?:
   return Array.from(
     new Set([
       ...FARM_CLIENT_OPTIMIZE_DEPS_INCLUDE,
+      ...(isReactRenderer(renderer) ? FARM_REACT_ISLAND_RUNTIMES : []),
       ...(renderer?.optimizeDeps || []),
       // Farm's browser entry imports a renderer's client module, and no app file does, so Vite's
       // scan never sees it and finds it only on the first page request, then bundles again. The
