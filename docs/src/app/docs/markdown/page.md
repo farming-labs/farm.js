@@ -311,6 +311,11 @@ in production. What a request at the page's URL gets when its `Accept` names `te
 Every prerendered page sends the `Link` header and has a working `.md` URL, so agents can follow
 the header or request the `.md` URL directly.
 
+An authored `page.md` or `page.mdx` keeps its source text, even with `md: false`. Farm.js uses the
+public HTML file to check that an anonymous visitor can open the page. For pages without a Markdown
+source, Farm.js converts that HTML into Markdown. Both work when the page reads files available
+only at build time, and both support the same views and conditional requests as server-rendered pages.
+
 ### Cookies and caching
 
 Converted mirrors preserve the page response's `Set-Cookie` headers, including on redirects,

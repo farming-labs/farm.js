@@ -1,4 +1,5 @@
 import path from "node:path";
+import { FARM_PRERENDERED_PAGES_MODULE_FILE } from "./prerendered-pages";
 
 /** Cloudflare applies this many rules of a `_headers` file and skips the rest of the file. */
 export const FARM_CLOUDFLARE_HEADER_RULE_LIMIT = 100;
@@ -10,24 +11,22 @@ export const FARM_CLOUDFLARE_HEADER_RULE_LIMIT = 100;
  * its Pages entry does not. Farm's env reader and unstorage's Cloudflare drivers look for them
  * there, so it is set before any route runs.
  *
- * It also answers `pages`, the prerendered pages, from their files. Cloudflare serves a file
- * without the worker only when `_routes.json` names its URL, and that file holds 100 rules. Any
- * other page would render on each request, which fails when it reads files of the build machine.
- * Nitro adds the headers of the page's route rule to the response.
+ * It also answers prerendered pages from their files. Cloudflare serves a file without the worker
+ * only when `_routes.json` names its URL, and that file holds 100 rules. Any other page would
+ * render on each request, which fails when it reads files of the build machine. Nitro adds the
+ * headers of the page's route rule to the response.
  */
-export function createFarmCloudflarePagesHandler(pages: readonly string[]): string {
-  return `const pages = new Set(${JSON.stringify(pages)})
+export const FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE = `import { farmPrerenderedPages } from "./${FARM_PRERENDERED_PAGES_MODULE_FILE}"
 
 export default async function farmCloudflarePages(event) {
   const env = event.req.runtime?.cloudflare?.env
   if (env) globalThis.__env__ = env
-  if (!env?.ASSETS || !pages.has(event.url.pathname)) return
+  if (!env?.ASSETS || !farmPrerenderedPages.has(event.url.pathname)) return
   if (event.req.method !== "GET" && event.req.method !== "HEAD") return
   const response = await env.ASSETS.fetch(event.req)
   if (response.status !== 404) return response
 }
 `;
-}
 
 interface HeaderRule {
   path: string;
