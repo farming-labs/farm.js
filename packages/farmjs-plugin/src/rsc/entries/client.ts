@@ -165,10 +165,11 @@ import {
 ${serverFnTransportErrorClientRuntime}
 
 // Refs for payload setter and router navigation. refetch() is defined inside
-// main(), so the action callback reaches it through this ref rather than by
+// main(), so the action callback reaches it through these refs rather than by
 // closing over it.
 const setPayloadRef = { current: null };
 const farmNavigateRef = { current: null };
+const farmRefetchRef = { current: null };
 
 // Ensure __viteRscCallServer is a function before any other chunk may call it (avoids "is not a function")
 if (typeof globalThis.__viteRscCallServer !== 'function') {
@@ -186,6 +187,7 @@ setServerCallback(async (id, args) => {
   });
   if (typeof body === 'string') headers.set('Content-Type', 'text/plain; charset=utf-8');
   else if (!(body instanceof FormData)) headers.set('Content-Type', 'application/octet-stream');
+  const sentFrom = location.pathname + location.search;
   const res = await fetch(location.href, {
     method: 'POST',
     headers,
@@ -215,7 +217,13 @@ setServerCallback(async (id, args) => {
     return;
   }
   if (shouldApplyFarmServerQueryActionResult(serverQueryInvocation)) {
-    setPayloadRef.current?.(p);
+    if (sentFrom === location.pathname + location.search) {
+      setPayloadRef.current?.(p);
+    } else if (!p.returnValue?.redirect?.url) {
+      // The payload is the page the action was sent from, and another one is open now. That one may
+      // show what the action changed.
+      void farmRefetchRef.current?.(location.href);
+    }
     applyFarmCacheInvalidations(p.returnValue?.invalidations);
   }
   if (!p.returnValue || !p.returnValue.ok) {
@@ -619,7 +627,7 @@ ${withPlugins("    const fromHref = location.href;\n")}    if (action === 'repla
     await refetch(location.href, scroll${withPlugins(", { action, from: fromHref }")});
   }
   farmNavigateRef.current = navigate;
-${withPlugins("  farmRefreshRef.current = () => refetch(location.href, undefined, { action: 'replace', from: location.href });\n")}
+${ctx.actionsEnabled ? "  farmRefetchRef.current = refetch;\n" : ""}${withPlugins("  farmRefreshRef.current = () => refetch(location.href, undefined, { action: 'replace', from: location.href });\n")}
   // A page that called notFound() as it rendered, in a client navigation or after its shell
   // streamed (the document is then already a 200): the not-found page's payload for this URL takes
   // its place, marked noindex, as core's late not-found recovery does. History stays as it is, so
@@ -661,9 +669,21 @@ ${withPlugins("  farmRefreshRef.current = () => refetch(location.href, undefined
     }
   };
 
+  // The last request, until React has its payload. A newer one ends it, so a page that answers late
+  // never replaces the page opened after it. A page React has goes on streaming until then.
+  let pending;
+
   // Fetch new RSC payload for a URL. scroll, if any, runs once React shows it.
   async function refetch(url, scroll${withPlugins(", navigation")}) {
     debug('Fetching RSC for:', url);
+    if (pending?.url === url) {
+      // A refresh of the page being opened: it is still that navigation.
+      scroll ??= pending.scroll;${withPlugins("\n      navigation ??= pending.navigation;")}
+    }
+    pending?.controller.abort();
+    const controller = new AbortController();
+    const { signal } = controller;
+    pending = { url, scroll,${withPlugins(" navigation,")} controller };
     ${withPlugins("let session;")}
     try {
 ${withPlugins(`      // A navigation (not an HMR or server action refresh) runs the client plugins' hooks.
@@ -673,6 +693,7 @@ ${withPlugins(`      // A navigation (not an HMR or server action refresh) runs 
           to: url,
           action: navigation.action,
         });
+        if (signal.aborted) return;
       }
 `)}      // Request the page's RSC payload, '<page>.rsc', which a prerendered page serves as a
       // static file. The page URL itself may be static HTML.
@@ -684,7 +705,9 @@ ${withPlugins(`      // A navigation (not an HMR or server action refresh) runs 
         headers: createFarmDeploymentRequestHeaders(farmDeploymentId, {
           Accept: 'text/x-component',
         }),
+        signal,
       });
+      if (signal.aborted) return;
       if (isFarmDeploymentMismatchResponse(res, farmDeploymentId)) {
         ${
           clientPlugins
@@ -729,23 +752,29 @@ ${withPlugins(`        if (session) {
         }
       }
       const newPayload = await createFromReadableStream(res.body);
+      if (signal.aborted) return;
       if (scroll) payloadScroll.set(newPayload, scroll);
       ${
         clientPlugins
           ? `if (session) {
         await farmClientRuntime.markNavigationLoaded(session);
+        if (signal.aborted) return;
+        pending = undefined;
         // Not awaited: a server action that redirects awaits this navigation, and React commits
         // the payload only once that action is done.
         void farmCommitPayload(newPayload, session.signal)
           .then(() => farmClientRuntime.resolveNavigation(session))
           .then(() => farmClientRuntime.scheduleNavigationRendered(session));
       } else {
+        pending = undefined;
         setPayloadRef.current?.(newPayload);
       }`
-          : "setPayloadRef.current?.(newPayload);"
+          : `pending = undefined;
+      setPayloadRef.current?.(newPayload);`
       }
       debug('RSC navigation complete');
     } catch (e) {
+      if (signal.aborted) return;
       console.error('[Farm.js] RSC navigation failed:', e);
 ${withPlugins("      if (session) await farmClientRuntime.failNavigation(session, e);\n")}      // Fall back to full page navigation
       location.href = url;

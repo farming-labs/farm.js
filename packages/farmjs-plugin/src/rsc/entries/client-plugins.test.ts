@@ -69,7 +69,7 @@ function recordingRuntime() {
 function buildRefetch(deps: Record<string, unknown>) {
   return extract(
     generateClientEntry(withPlugins),
-    "async function refetch(url, scroll, navigation) {",
+    "let pending;",
     "// A root layout that renders <html>",
     {
       lastHistoryHref: "",
@@ -292,6 +292,70 @@ describe("the RSC browser entry and client plugins", () => {
     await refetch("https://app.test/notes");
     expect(calls).toEqual([]);
     expect(setPayloadRef.current).toHaveBeenCalledWith({ rootContent: "page" });
+  });
+
+  it("drops the answer of a navigation a newer one replaced", async () => {
+    const { calls, runtime } = recordingRuntime();
+    const answers: Record<string, () => void> = {};
+    const requests: Record<string, AbortSignal> = {};
+    const farmCommitPayload = vi.fn(async () => {});
+    const refetch = buildRefetch({
+      farmClientRuntime: runtime,
+      farmCommitPayload,
+      fetch: (url: URL, { signal }: { signal: AbortSignal }) => {
+        requests[url.pathname] = signal;
+        return new Promise((resolve, reject) => {
+          answers[url.pathname] = () => resolve({ ok: true, body: url.pathname });
+          signal.addEventListener("abort", () => reject(signal.reason));
+        });
+      },
+      createFromReadableStream: async (body: string) => ({ rootContent: body }),
+    });
+    const push = { action: "push", from: "https://app.test/notes" };
+
+    const slow = refetch("https://app.test/slow", undefined, push);
+    await vi.waitFor(() => expect(answers["/slow.rsc"]).toBeDefined());
+    const next = refetch("https://app.test/next", undefined, push);
+    await vi.waitFor(() => expect(answers["/next.rsc"]).toBeDefined());
+    expect(requests["/slow.rsc"]!.aborted).toBe(true);
+    answers["/next.rsc"]!();
+    await Promise.all([slow, next]);
+    expect(farmCommitPayload).toHaveBeenCalledOnce();
+    expect(farmCommitPayload).toHaveBeenCalledWith(
+      { rootContent: "/next.rsc" },
+      expect.any(AbortSignal),
+    );
+    // A canceled request is not a failure, which would load the page as a document.
+    expect(calls).not.toContain("failed");
+    // The page has its payload, so its stream goes on when the next navigation starts.
+    void refetch("https://app.test/later", undefined, push);
+    expect(requests["/next.rsc"]!.aborted).toBe(false);
+  });
+
+  it("keeps a navigation that is refreshed before it is shown", async () => {
+    const { calls, runtime } = recordingRuntime();
+    const payloadScroll = new WeakMap();
+    const farmCommitPayload = vi.fn(async (_payload: object) => {});
+    const refetch = buildRefetch({
+      farmClientRuntime: runtime,
+      farmCommitPayload,
+      payloadScroll,
+      fetch: async (_url: URL, { signal }: { signal: AbortSignal }) => {
+        await Promise.resolve();
+        signal.throwIfAborted();
+        return { ok: true, body: {} };
+      },
+      createFromReadableStream: async () => ({ rootContent: "page" }),
+    });
+    const scroll = () => {};
+    const navigation = { action: "push", from: "https://app.test/notes" };
+
+    const opened = refetch("https://app.test/notes/2", scroll, navigation);
+    // An edit in development, or a server action of the page before it.
+    await Promise.all([opened, refetch("https://app.test/notes/2")]);
+    expect(farmCommitPayload).toHaveBeenCalledOnce();
+    expect(payloadScroll.get(farmCommitPayload.mock.calls[0]![0])).toBe(scroll);
+    await vi.waitFor(() => expect(calls.at(-1)).toBe("rendered"));
   });
 
   it("reports a failed navigation before loading the page as a document", async () => {

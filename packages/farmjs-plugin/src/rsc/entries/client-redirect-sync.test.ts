@@ -17,7 +17,7 @@ const context: EntryContext = {
 // Rebuild the generated refetch() with its free variables supplied as params.
 function buildRefetch(deps: Record<string, unknown>) {
   const entry = generateClientEntry(context);
-  const start = entry.indexOf("async function refetch(url, scroll) {");
+  const start = entry.indexOf("let pending;");
   const end = entry.indexOf("const rootElForHydrate", start);
   const source = entry.slice(start, end).trim();
   const names = Object.keys(deps);
