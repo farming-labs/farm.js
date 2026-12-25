@@ -7887,7 +7887,7 @@ import {
   createFarmDeploymentRequestHeaders,
   isFarmDeploymentMismatchResponse,
 } from '@farm.js/core/deployment'
-${islandValues ? "import { getFarmIslandValueHeaders, keepFarmIslandValues, readFarmDocumentTheme } from '@farm.js/core/internal/client-runtime'" : ""}
+${islandValues ? "import { getFarmIslandValueHeaders, holdFarmIslandInteractions, keepFarmIslandValues, readFarmDocumentTheme } from '@farm.js/core/internal/client-runtime'" : ""}
 ${providerClientCode.imports}
 ${clientPluginEntry.imports}
 
@@ -9821,8 +9821,9 @@ async function hydrate() {
 
 ${
   islandValues
-    ? `// hydrate() waits for the document itself unless the page is islands only.
-if (!farmLoadsAnotherPage) hydrate()`
+    ? `// hydrate() waits for the document itself unless the page is islands only. The boot stops holding
+// interactions once this entry runs, so islands hold them here until their schedulers do.
+if (!farmLoadsAnotherPage) hydrate().finally(holdFarmIslandInteractions('f-island'))`
     : `if (farmLoadsAnotherPage) {
   // Leave the page on screen as it is until then.
 } else if (document.readyState === 'loading') {
