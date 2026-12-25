@@ -672,7 +672,7 @@ function ButtonLink({
 
 function Hero() {
   return (
-    <section className="farm-full-rule farm-hero-rule relative w-full overflow-hidden">
+    <section className="farm-full-rule farm-hero-rule farm-first-screen relative w-full overflow-hidden">
       <span
         aria-hidden
         className="pointer-events-none absolute -left-px -top-px z-30 size-[9px] border-l border-t border-white/28"

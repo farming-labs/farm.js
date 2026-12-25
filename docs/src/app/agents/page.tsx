@@ -148,7 +148,7 @@ export default function AgentsPage() {
           <SiteHeader activePage="agents" />
           <main id="agents-content" tabIndex={-1}>
             <section className="agents-hero farm-full-rule" aria-labelledby="agents-title">
-              <div className="agents-hero-copy">
+              <div className="agents-hero-copy farm-first-screen">
                 <div className="agents-eyebrow">
                   <IndexedLabel index="06" icon={Network} label="Agent infrastructure" />
                 </div>
