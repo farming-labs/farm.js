@@ -8,6 +8,7 @@ export {
 } from "../nitro/azure-entry";
 // It serves static files from the server as Farm.js's own build does, too.
 export { createNitroStaticRangePlugin } from "../nitro/static-range";
+export { startFarmClientBrotliAssets } from "../nitro/client-brotli-assets";
 // Its Node server starts from V8's code cache, as Farm.js's own build's does.
 export { installFarmCompileCacheLauncher, prewarmFarmCompileCache } from "../nitro/compile-cache";
 export {

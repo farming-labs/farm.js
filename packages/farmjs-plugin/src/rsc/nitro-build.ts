@@ -872,9 +872,7 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
           publicDir: path.join(outputDir, "public"),
         },
     publicAssets,
-    // A self-hosted Node server sends static files itself, so Nitro precompresses them with gzip,
-    // as Farm's core build does; its prerender pass (prerenderRscPages) writes the copies. The
-    // other presets sit behind a CDN that compresses.
+    // Nitro writes gzip copies during prerendering. Other presets leave compression to the CDN.
     ...(preset === "node-server" ? { compressPublicAssets: { gzip: true } } : {}),
     renderer: { handler: entryPath },
     // The prebuilt RSC/SSR bundles are copied after Nitro finishes, so Nitro's
@@ -914,28 +912,50 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     );
   }
 
-  const nitro = await createNitro(config);
-  if (azure) {
-    // The prerender server takes requests from the build, not from Azure.
-    nitro.hooks.hook("prerender:config", (prerendererConfig) => {
-      delete prerendererConfig.entry;
-    });
+  const viteDistDir = path.dirname(path.dirname(path.resolve(rendererPath)));
+  // Overlap compression with Nitro setup and prerendering. Older cores keep gzip alone.
+  let pendingClientBrotli;
+  if (preset === "node-server") {
+    const { startFarmClientBrotliAssets } =
+      await import("@farm.js/core/internal/production-node-env");
+    if (typeof startFarmClientBrotliAssets === "function") {
+      pendingClientBrotli = await startFarmClientBrotliAssets(publicDir, undefined, {
+        cacheDir: path.join(viteDistDir, "cache", "brotli"),
+        concurrency: 2,
+        zstd: true,
+      });
+    }
+  }
+
+  let nitro: Nitro;
+  try {
+    nitro = await createNitro(config);
+    if (azure) {
+      // The prerender server takes requests from the build, not from Azure.
+      nitro.hooks.hook("prerender:config", (prerendererConfig) => {
+        delete prerendererConfig.entry;
+      });
+    }
+    await prepare(nitro);
+    await copyPublicAssets(nitro);
+    const unlinkRuntimePackages = linkRuntimePackages(viteDistDir, registeredRuntimePackages);
+    let pages: Map<string, string | null>;
+    try {
+      pages = await prerenderRscPages(nitro, prerender, viteDistDir);
+    } finally {
+      unlinkRuntimePackages();
+    }
+    await serveStaticFilesAsCore(nitro, pages.keys());
+    // The final build indexes the files in Nitro's public output.
+    await pendingClientBrotli?.writeTo([nitro.options.output.publicDir]);
+    await build(nitro);
+    await routeVercelPagesAsCore(nitro, pages);
+    await nitro.close();
+  } catch (error) {
+    pendingClientBrotli?.discard();
+    throw error;
   }
   const serverDir = nitro.options.output.serverDir;
-  await prepare(nitro);
-  await copyPublicAssets(nitro);
-  const viteDistDir = path.dirname(path.dirname(path.resolve(rendererPath)));
-  const unlinkRuntimePackages = linkRuntimePackages(viteDistDir, registeredRuntimePackages);
-  let pages: Map<string, string | null>;
-  try {
-    pages = await prerenderRscPages(nitro, prerender, viteDistDir);
-  } finally {
-    unlinkRuntimePackages();
-  }
-  await serveStaticFilesAsCore(nitro, pages.keys());
-  await build(nitro);
-  await routeVercelPagesAsCore(nitro, pages);
-  await nitro.close();
   // A Workers build includes its packages in the bundles, and Workers can't read node_modules.
   if (!workers) copyRuntimePackages(serverDir, registeredRuntimePackages);
 
