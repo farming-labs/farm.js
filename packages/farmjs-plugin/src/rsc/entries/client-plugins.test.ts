@@ -98,6 +98,38 @@ describe("the RSC browser entry and client plugins", () => {
     expect(entry).not.toContain("farmClientRuntime");
   });
 
+  it("shows errors in farm dev without client plugins too", async () => {
+    const entry = generateClientEntry({ ...context, development: true });
+    expect(entry).toContain(
+      "import { createClientPluginManager } from '@farm.js/core/internal/client-runtime';",
+    );
+    const manager = { start: vi.fn(async () => {}), close: vi.fn() };
+    const createClientPluginManager = vi.fn(() => manager);
+    const hot = { dispose: vi.fn() };
+    extract(
+      entry.replaceAll("import.meta", "importMeta"),
+      "const farmErrorOverlay",
+      "// A server component that fails",
+      { createClientPluginManager, importMeta: { hot } },
+    )("");
+    expect(createClientPluginManager).toHaveBeenCalledWith([], {
+      isDev: true,
+      announceRoutes: false,
+    });
+    expect(manager.start).toHaveBeenCalledOnce();
+    hot.dispose.mock.calls[0]![0]();
+    expect(manager.close).toHaveBeenCalledWith("hmr");
+    // A component can fail as soon as the page hydrates.
+    const started = entry.indexOf("await farmErrorOverlay.start();");
+    expect(started).toBeGreaterThan(0);
+    expect(started).toBeLessThan(entry.indexOf("hydrateRoot(rootElForHydrate"));
+
+    // The app's own manager shows them where it has client plugins.
+    expect(generateClientEntry({ ...withPlugins, development: true })).not.toContain(
+      "farmErrorOverlay",
+    );
+  });
+
   it("starts the client plugin manager with the app's registrations", () => {
     const entry = generateClientEntry(withPlugins);
     expect(entry).toContain(

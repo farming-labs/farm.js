@@ -143,9 +143,11 @@ function farmLocalizeRedirect(url) {
 
   // The app's client plugins and src/client.ts. Without any, the entry has no plugin runtime.
   const clientPlugins = ctx.clientPlugins?.empty === false ? ctx.clientPlugins : undefined;
-  if (clientPlugins) {
+  // Their manager also shows farm dev's error overlay, so an app without any has one there for that.
+  const errorOverlay = ctx.development && !clientPlugins;
+  if (clientPlugins || errorOverlay) {
     imports += `import { createClientPluginManager } from '@farm.js/core/internal/client-runtime';
-${clientPlugins.imports}
+${clientPlugins?.imports ?? ""}
 `;
   }
 
@@ -306,7 +308,15 @@ function farmCommitPayload(payload, signal) {
   });
 }
 `
-    : "";
+    : errorOverlay
+      ? `
+const farmErrorOverlay = createClientPluginManager([], { isDev: true, announceRoutes: false });
+void farmErrorOverlay.start();
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => farmErrorOverlay.close('hmr'));
+}
+`
+      : "";
 
   return `${imports}
 ${ctx.clientCachePersistence?.imports ?? ""}
@@ -823,7 +833,13 @@ ${withPlugins(`  // As in Farm's other entries, client plugins have set up befor
     container: initial.ownsDocument ? document.documentElement : rootElForHydrate,
     mode: 'hydrate',
   });
-`)}  if (!initial.ownsDocument) {
+`)}${
+    errorOverlay
+      ? `  // The overlay has loaded before a component can fail.
+  await farmErrorOverlay.start();
+`
+      : ""
+  }  if (!initial.ownsDocument) {
     // Final cleanup pass before hydrate (in case DOM changed during async)
     while (rootElForHydrate.children.length > 1) rootElForHydrate.lastElementChild.remove();
     while (rootElForHydrate.nextElementSibling) rootElForHydrate.nextElementSibling.remove();
