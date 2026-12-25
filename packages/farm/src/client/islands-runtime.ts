@@ -27,6 +27,7 @@ import {
   type createServerTreeLayout,
 } from "@farm.js/islx/react/client";
 import type { FarmIslandStrategy } from "../island";
+import { reportFarmIslandError } from "./island-errors";
 import { FARM_ISLAND_ELEMENT, getFarmIslandValuesServer } from "./island-value-protocol";
 
 export interface FarmIslandsRuntimeOptions {
@@ -87,9 +88,9 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIslandsRuntimeOp
     );
   });
   document.addEventListener(hookEventName("islandError"), (event) => {
-    (event as CustomEvent<{ element?: Element }>).detail?.element?.removeAttribute(
-      HYDRATED_ATTRIBUTE,
-    );
+    const { element, error } = (event as CustomEvent<{ element: Element; error: unknown }>).detail;
+    element.removeAttribute(HYDRATED_ATTRIBUTE);
+    reportFarmIslandError(error);
   });
   return {
     hydrate: runtime.hydrate,

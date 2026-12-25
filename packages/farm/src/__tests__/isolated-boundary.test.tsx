@@ -885,17 +885,23 @@ describe("isolated client boundary", () => {
       report,
     });
 
+    const reportError = vi.fn();
+    vi.stubGlobal("__FARM_CLIENT_RUNTIME__", { reportError });
     await act(async () => runtime.hydrate(document));
     await act(async () => Promise.resolve());
+    vi.unstubAllGlobals();
 
     expect(container.innerHTML).toBe(serverHTML);
     expect(container.hasAttribute("data-farm-hydrated")).toBe(false);
     expect(container.hasAttribute("data-farm-island-hydrated")).toBe(false);
     expect(runtime.rootCount()).toBe(0);
+    const failure = expect.objectContaining({ message: "client render failed" });
     expect(report).toHaveBeenCalledWith(
       expect.stringContaining("/src/broken.tsx#default"),
-      expect.objectContaining({ message: "client render failed" }),
+      failure,
     );
+    // The client plugins' error hook and the dev error overlay hear of it too.
+    expect(reportError.mock.calls).toEqual([[failure, "hydration"]]);
   });
 });
 
