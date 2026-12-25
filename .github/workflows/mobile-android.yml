@@ -303,8 +303,17 @@ jobs:
           done
           "$ADB" shell dumpsys activity activities | grep -iF "$APP_ID" | head -5 \
             | tee "$EVIDENCE/activity.txt" || true
-          "$ADB" logcat -d > "$EVIDENCE/logcat-full.txt"
-          "$ADB" logcat -d -s FarmShell:V AndroidRuntime:E > "$EVIDENCE/app-log.txt"
+          # adb sometimes stops while it prints the log, with exit code 255 and no message. The
+          # emulator still has the log, so wait until adb answers and read it again.
+          read_log() {
+            for _ in 1 2 3; do
+              "$ADB" logcat -d "${@:2}" > "$1" && return
+              timeout 60 "$ADB" wait-for-device || return
+            done
+            return 1
+          }
+          read_log "$EVIDENCE/logcat-full.txt"
+          read_log "$EVIDENCE/app-log.txt" -s FarmShell:V AndroidRuntime:E
           grep -iE "FATAL|crash" "$EVIDENCE/app-log.txt" | head -20 || true
 
       - name: Check the home route drew native content
