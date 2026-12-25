@@ -457,6 +457,7 @@ describe("the RSC browser entry and client plugins", () => {
         URL,
         scrollMemory,
         scrollToFarmPageStart,
+        notifyRouterHistoryChange: () => {},
       },
     )("return navigate;") as (href: string, action: "push" | "replace") => Promise<void>;
 

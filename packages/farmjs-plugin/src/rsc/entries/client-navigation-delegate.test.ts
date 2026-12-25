@@ -67,6 +67,7 @@ function createNavigate(options: { delegate: (context: any) => boolean | Promise
   const { location, history } = browser();
   const refetch = vi.fn(async () => {});
   const scrollMemory = { move: vi.fn() };
+  const notifyRouterHistoryChange = vi.fn();
   const runFarmNavigationDelegates = vi.fn(async (ctx: unknown) => options.delegate(ctx));
   const navigate = extract(
     generateClientEntry(context),
@@ -82,13 +83,22 @@ function createNavigate(options: { delegate: (context: any) => boolean | Promise
       URL,
       scrollMemory,
       scrollToFarmPageStart,
+      notifyRouterHistoryChange,
     },
   )("return navigate;") as (
     href: string,
     action: "push" | "replace",
     options?: { scroll?: boolean },
   ) => Promise<void>;
-  return { navigate, location, history, refetch, runFarmNavigationDelegates, scrollMemory };
+  return {
+    navigate,
+    location,
+    history,
+    refetch,
+    runFarmNavigationDelegates,
+    scrollMemory,
+    notifyRouterHistoryChange,
+  };
 }
 
 describe("the RSC router offers in-app navigations to navigation delegates", () => {
@@ -104,6 +114,7 @@ describe("the RSC router offers in-app navigations to navigation delegates", () 
     expect(run.history.pushState).not.toHaveBeenCalled();
     expect(run.history.replaceState).not.toHaveBeenCalled();
     expect(run.refetch).not.toHaveBeenCalled();
+    expect(run.notifyRouterHistoryChange).not.toHaveBeenCalled();
     expect(run.location.href).toBe("https://app.test/notes?tab=1");
   });
 
@@ -111,6 +122,8 @@ describe("the RSC router offers in-app navigations to navigation delegates", () 
     const push = createNavigate({ delegate: () => false });
     await push.navigate("/about#team", "push");
     expect(push.history.pushState).toHaveBeenCalledWith(null, "", "https://app.test/about#team");
+    // usePathname() and the other hooks in a layout both pages share read the new address.
+    expect(push.notifyRouterHistoryChange).toHaveBeenCalledOnce();
     // The page on screen keeps its position for Back, and the next one starts at its hash or top.
     expect(push.scrollMemory.move).toHaveBeenCalledExactlyOnceWith();
     expect(push.refetch).toHaveBeenCalledWith("https://app.test/about#team", scrollToFarmPageStart);
