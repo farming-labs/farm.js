@@ -1,4 +1,5 @@
 import { createBundledEnv } from "../env";
+import { getBundledServerEnvKeys } from "./bundled-env";
 import type { ResolvedFarmConfig } from "../config";
 import {
   getDefaultDeployOutputDir,
@@ -297,6 +298,15 @@ async function buildWithProductionNodeEnv(inputConfig: ResolvedFarmConfig, optio
     await apiRouteManager.discoverRoutes();
     await emitPageRouteDiscovery(pluginManager, routeManager);
     await emitAPIRouteDiscovery(pluginManager, apiRouteManager);
+
+    const bundledKeys = getBundledServerEnvKeys(config.env, process.env);
+    if (bundledKeys.length > 0) {
+      logger.warn(
+        `Farm.js stores the parsed server env values for ${bundledKeys.join(", ")} in the build output. ` +
+          "The server won't pick up rotated values for these keys. " +
+          "Return the raw string from the parser and transform it where you use it.",
+      );
+    }
 
     // Use universal build pattern if enabled
     if (options.universal !== false) {
