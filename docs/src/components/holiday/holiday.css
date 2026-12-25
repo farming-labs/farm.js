@@ -1,0 +1,32 @@
+/* The holiday look (components/holiday). Both canvases overlay boxes that already exist, so
+   nothing in the page moves when they arrive or leave. */
+.farm-holiday-layer,
+.farm-holiday-mark {
+  position: absolute;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.farm-holiday-layer {
+  top: 0;
+  left: 0;
+}
+
+/* Over the flickering grid, under the copy. */
+.farm-holiday-back {
+  z-index: 0;
+}
+
+/* Over the copy: the snow on the buttons, and what falls off them. */
+.farm-holiday-front {
+  z-index: 11;
+}
+
+.farm-holiday-mark {
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  max-width: none;
+  height: 44px;
+  transform: translate(-50%, -50%);
+}
