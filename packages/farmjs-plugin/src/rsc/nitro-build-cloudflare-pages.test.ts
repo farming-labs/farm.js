@@ -1,24 +1,39 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildRscNitro } from "./nitro-build";
 
 // Cloudflare serves about/index.html at /about/ and redirects /about there, so every link to a
-// prerendered page cost a redirect.
+// prerendered page cost a redirect. It serves 100 files at most without the worker, which rendered
+// the pages and payloads past them on each request, or failed when a page read files of the build.
 
-// Lists its static pages and a payload to the prerender pass. With `trailingSlash` an app lists a
-// page with the slash.
+const BLOG_PAGES = Array.from({ length: 60 }, (_, index) => `/blog/p${index}`);
+// With `trailingSlash` an app lists a page with the slash.
+const FILES = [
+  "/",
+  "/about",
+  "/about.rsc",
+  "/caf%C3%A9",
+  "/with-slash/",
+  ...BLOG_PAGES.flatMap((page) => [page, `${page}.rsc`]),
+];
+
+// Lists its static pages and their payloads to the prerender pass, and otherwise says what the
+// server was asked.
 const RENDERER = `
 export default {
   fetch(request) {
     const url = new URL(request.url);
+    if (process.env.FARM_RSC_PRERENDER !== "1") {
+      return new Response("server " + request.method + " " + url.pathname);
+    }
     if (url.pathname === "/__farm/rsc-prerender-routes") {
-      const pages = ["/", "/about", "/about.rsc", "/blog/first", "/with-slash/"];
       return new Response("<!doctype html><!--{}-->", {
         headers: {
           "content-type": "text/html",
-          "x-nitro-prerender": pages.map(encodeURIComponent).join(","),
+          "x-nitro-prerender": ${JSON.stringify(FILES.map((file) => encodeURIComponent(decodeURI(file))).join(","))},
         },
       });
     }
@@ -29,6 +44,7 @@ export default {
 
 describe("prerendered pages of an RSC build for Cloudflare Pages", () => {
   let root = "";
+  let excluded: string[] = [];
   const output = (file: string) => path.join(root, ".farm", ".output", file);
 
   beforeAll(async () => {
@@ -52,6 +68,7 @@ describe("prerendered pages of an RSC build for Cloudflare Pages", () => {
       preset: "cloudflare-pages",
       outputDir: path.join(root, ".farm", ".output"),
     });
+    excluded = JSON.parse(readFileSync(output("_routes.json"), "utf-8")).exclude;
   }, 60_000);
 
   afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
@@ -59,7 +76,7 @@ describe("prerendered pages of an RSC build for Cloudflare Pages", () => {
   it.each([
     ["/", "index.html"],
     ["/about", "about.html"],
-    ["/blog/first", "blog/first.html"],
+    ["/blog/p0", "blog/p0.html"],
     ["/with-slash/", "with-slash/index.html"],
   ])("writes %s as the file Cloudflare serves without a redirect", (pathname, file) => {
     expect(readFileSync(output(file), "utf-8")).toBe(`static ${pathname}`);
@@ -71,7 +88,40 @@ describe("prerendered pages of an RSC build for Cloudflare Pages", () => {
   });
 
   it("keeps the pages off the worker", () => {
-    const { exclude } = JSON.parse(readFileSync(output("_routes.json"), "utf-8"));
-    expect(exclude).toEqual(expect.arrayContaining(["/", "/about", "/blog/first"]));
+    expect(excluded).toEqual(expect.arrayContaining(["/", "/about", "/blog/p0"]));
+  });
+
+  describe("that reach the worker", () => {
+    /** Asks the built worker, with an asset server that has every file but `missing`. */
+    async function ask(pathname: string, init?: RequestInit, missing?: string) {
+      const { default: worker } = await import(pathToFileURL(output("_worker.js/index.js")).href);
+      const ASSETS = {
+        async fetch(request: Request) {
+          const url = new URL(request.url);
+          return url.pathname === missing
+            ? new Response(null, { status: 404 })
+            : new Response(`file ${url.pathname}`);
+        },
+      };
+      const context = { waitUntil() {}, passThroughOnException() {} };
+      const request = new Request(`https://example.com${pathname}`, init);
+      const response: Response = await worker.fetch(request, { ASSETS }, context);
+      return response.text();
+    }
+
+    it("are answered from their files", async () => {
+      const past = FILES.filter((file) => !excluded.includes(file));
+      expect(past.some((file) => file.endsWith(".rsc"))).toBe(true);
+      expect(past.some((file) => !file.endsWith(".rsc"))).toBe(true);
+      for (const file of [...past, "/caf%C3%A9", "/with-slash/"]) {
+        expect(await ask(`${file}?a=1`)).toBe(`file ${file}`);
+      }
+    });
+
+    it("are rendered when the request or the file needs it", async () => {
+      expect(await ask("/blog/p1", { method: "POST" })).toBe("server POST /blog/p1");
+      expect(await ask("/blog/p1", {}, "/blog/p1")).toBe("server GET /blog/p1");
+      expect(await ask("/blog/unlisted")).toBe("server GET /blog/unlisted");
+    });
   });
 });
