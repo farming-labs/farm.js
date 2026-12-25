@@ -35,7 +35,7 @@ test("production sites build the WebMCP runtime before the docs client", () => {
 
   assert.ok(webmcpBuild >= 0, "the clean-checkout path must build WebMCP's dist/client.js");
   assert.ok(docsBuild > webmcpBuild, "build WebMCP before bundling the docs client");
-  for (const entry of ["test:e2e:production:sites", "test:e2e:framework"]) {
+  for (const entry of ["test:e2e:production:sites", "test:e2e:apps"]) {
     assert.ok(
       scripts[entry]
         .split("&&")
