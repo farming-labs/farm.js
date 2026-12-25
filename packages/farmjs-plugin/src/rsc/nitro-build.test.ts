@@ -13,10 +13,11 @@ import {
 } from "node:fs";
 import { get } from "node:http";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import type { NitroConfig, PrerenderRoute } from "nitro/types";
+import { describe, expect, it, vi } from "vitest";
 import { buildRscNitro, rewriteRscEntryImports } from "./nitro-build";
 
 const delay = (milliseconds: number) =>
@@ -355,6 +356,87 @@ export function render() {
     } finally {
       if (child) await stopProcess(child);
       rmSync(fixtureRoot, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("overlaps RSC prerenders but writes Vercel routes in serial order", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "farm-rsc-order-"));
+    const parallelism = vi.spyOn(os, "availableParallelism").mockReturnValue(16);
+    try {
+      const dist = path.join(root, ".nitro", "vite", "dist");
+      const rendererPath = path.join(dist, "rsc/index.js");
+      const publicDir = path.join(dist, "client");
+      const outputDir = path.join(root, ".vercel/output");
+      mkdirSync(path.dirname(rendererPath), { recursive: true });
+      mkdirSync(publicDir, { recursive: true });
+      writeFileSync(
+        rendererPath,
+        `export default {
+  fetch(request) {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/__farm/rsc-prerender-routes") {
+      const pages = { "/slow": "/slow.md", "/caf%C3%A9": "/caf%C3%A9.md", "/docs/": null };
+      return new Response("<!doctype html><!--" + JSON.stringify(pages) + "-->", {
+        headers: { "content-type": "text/html", "x-nitro-prerender": Object.keys(pages).map(encodeURIComponent).join(",") },
+      });
+    }
+    if (pathname.endsWith(".rsc")) {
+      return new Response(pathname, { headers: { "content-type": "text/x-component" } });
+    }
+    const payload = pathname.endsWith("/") ? pathname + "index.rsc" : pathname + ".rsc";
+    return new Response(pathname, {
+      headers: { "content-type": "text/html", "x-nitro-prerender": encodeURIComponent(payload) },
+    });
+  },
+};`,
+      );
+
+      async function build(concurrency?: number) {
+        const finished: string[] = [];
+        const docs = Promise.withResolvers<void>();
+        let limit: number | undefined;
+        let routes: PrerenderRoute[] = [];
+        const nitro: NitroConfig = {
+          prerender: { concurrency },
+          hooks: {
+            "prerender:generate"(route, instance) {
+              limit = instance.options.prerender.concurrency;
+              // Hold the first page until a later page and its payload have both been written.
+              if (route.route === "/slow" && (limit ?? 1) > 1) return docs.promise;
+            },
+            "prerender:done"({ prerenderedRoutes }) {
+              routes = prerenderedRoutes;
+            },
+            "prerender:route"(route) {
+              finished.push(route.route);
+              if (route.route === "/docs/index.rsc") docs.resolve();
+            },
+          },
+        };
+        await buildRscNitro({ root, rendererPath, publicDir, outputDir, preset: "vercel", nitro });
+        expect(limit).toBe(concurrency ?? 8);
+        expect(finished.indexOf("/slow") < finished.indexOf("/docs/index.rsc")).toBe(
+          concurrency === 1,
+        );
+        const config = readFileSync(path.join(outputDir, "config.json"), "utf8");
+        const pages = ["/slow", "/café", "/docs/"];
+        const payloads = ["/slow.rsc", "/café.rsc", "/docs/index.rsc"];
+        expect(routes.map(({ route }) => route)).toEqual([...pages, ...payloads]);
+        expect(Object.keys(JSON.parse(config).overrides)).toEqual(
+          payloads.map((url) => url.slice(1)),
+        );
+        for (const url of [...pages, ...payloads]) {
+          const file = url.endsWith(".rsc") ? url : path.join(url, "index.html");
+          expect(readFileSync(path.join(outputDir, "static", file), "utf8")).toBe(encodeURI(url));
+        }
+        return config;
+      }
+
+      const serial = await build(1);
+      expect(await build()).toBe(serial);
+    } finally {
+      parallelism.mockRestore();
+      rmSync(root, { recursive: true, force: true });
     }
   }, 60_000);
 

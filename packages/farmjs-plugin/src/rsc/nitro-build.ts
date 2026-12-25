@@ -7,6 +7,7 @@
 import path from "path";
 import * as fs from "node:fs/promises";
 import { createRequire } from "node:module";
+import os from "node:os";
 import {
   writeFileSync,
   readFileSync,
@@ -20,7 +21,7 @@ import {
   statSync,
   symlinkSync,
 } from "fs";
-import type { Nitro, NitroConfig } from "nitro/types";
+import type { Nitro, NitroConfig, PrerenderRoute } from "nitro/types";
 import {
   FARM_NODE_ENV_MODULE_FILE,
   FARM_NODE_ENV_MODULE_SOURCE,
@@ -406,7 +407,9 @@ export default defineEventHandler(async (event) => {
 
 export type BuildRscNitroOptions = {
   /** Options Farm.js resolves from the app's config, such as Vercel Skew Protection's. */
-  nitro?: Pick<NitroConfig, "manifest" | "vercel">;
+  nitro?: Pick<NitroConfig, "manifest" | "vercel"> & {
+    prerender?: Pick<NonNullable<NitroConfig["prerender"]>, "concurrency">;
+  };
   rendererPath: string;
   publicDir: string;
   ssrPath?: string;
@@ -594,9 +597,11 @@ async function prerenderRscPages(
   nitro: Nitro,
   prerender: (nitro: Nitro) => Promise<void>,
   viteDistDir: string,
+  concurrency = Math.min(os.availableParallelism(), 8),
 ): Promise<Map<string, string | null>> {
   nitro.options.prerender = {
     ...nitro.options.prerender,
+    concurrency,
     routes: [FARM_PRERENDER_ROUTES_PATH],
     crawlLinks: false,
     // Failures are judged below: a seed that cannot run only skips prerendering.
@@ -612,19 +617,31 @@ async function prerenderRscPages(
   let seedError: { message?: string } | undefined;
   let alternates: Record<string, string | null> = {};
   const failedPages: string[] = [];
-  const pagePaths: string[] = [];
+  const pages = new Map<string, string | null>();
   nitro.hooks.hook("prerender:route", (route) => {
-    if (route.route !== FARM_PRERENDER_ROUTES_PATH) {
-      if (route.error) failedPages.push(`${route.route} (${route.error.message})`);
-      // Nitro names the route decoded (/café); requests come for the encoded URL.
-      else if (route.fileName?.endsWith(".html")) {
-        pagePaths.push(new URL(route.route, "http://localhost").pathname);
-      }
-      return;
-    }
+    if (route.route !== FARM_PRERENDER_ROUTES_PATH) return;
     seedError = route.error;
     alternates = readMarkdownAlternates(route.contents);
     removeSeedOutput(nitro, route.fileName);
+  });
+  nitro.hooks.hook("prerender:done", ({ prerenderedRoutes, failedRoutes }) => {
+    // Nitro records writes as they finish. Its serial queue visits the seed's pages first,
+    // then the payloads those pages enqueue. Presets serialize this same array.
+    const paths = Object.keys(alternates).map(decodeURI);
+    const order = new Map(
+      [...paths, ...paths.map(prerenderPayloadPath)].map((path, i) => [path, i]),
+    );
+    const rank = (route: PrerenderRoute) => order.get(route.route) ?? Number.MAX_SAFE_INTEGER;
+    const bySeed = (a: PrerenderRoute, b: PrerenderRoute) => rank(a) - rank(b);
+    for (const route of failedRoutes.sort(bySeed)) {
+      failedPages.push(`${route.route} (${route.error?.message})`);
+    }
+    for (const route of prerenderedRoutes.sort(bySeed)) {
+      if (!route.fileName?.endsWith(".html")) continue;
+      // Nitro names the route decoded (/café); requests come for the encoded URL.
+      const page = new URL(route.route, "http://localhost").pathname;
+      pages.set(page, alternates[page] ?? null);
+    }
   });
   const previous = process.env.FARM_RSC_PRERENDER;
   process.env.FARM_RSC_PRERENDER = "1";
@@ -646,9 +663,12 @@ async function prerenderRscPages(
     // A page that asks to be static and fails to render fails the build, as in Next.js.
     throw new Error(`[FARM] Prerendering failed for:\n  ${failedPages.join("\n  ")}`);
   }
-  const pages = new Map(pagePaths.map((page) => [page, alternates[page] ?? null]));
   addPrerenderedPageHeaders(nitro, pages);
   return pages;
+}
+
+function prerenderPayloadPath(page: string): string {
+  return page.endsWith("/") ? `${page}index.rsc` : `${page}.rsc`;
 }
 
 /** Each static page's Markdown URL, or null without one, from the seed route's answer. */
@@ -670,7 +690,7 @@ function addPrerenderedPageHeaders(nitro: Nitro, pages: Map<string, string | nul
   for (const [page, alternate] of pages) {
     const link = alternate && { Link: `<${alternate}>; rel="alternate"; type="text/markdown"` };
     addRouteHeaders(nitro, page, { ...cacheControl, ...link });
-    addRouteHeaders(nitro, `${page.endsWith("/") ? `${page}index` : page}.rsc`, cacheControl);
+    addRouteHeaders(nitro, prerenderPayloadPath(page), cacheControl);
   }
   nitro.routing.sync();
 }
@@ -928,7 +948,12 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   const unlinkRuntimePackages = linkRuntimePackages(viteDistDir, registeredRuntimePackages);
   let pages: Map<string, string | null>;
   try {
-    pages = await prerenderRscPages(nitro, prerender, viteDistDir);
+    pages = await prerenderRscPages(
+      nitro,
+      prerender,
+      viteDistDir,
+      options.nitro?.prerender?.concurrency,
+    );
   } finally {
     unlinkRuntimePackages();
   }

@@ -2022,6 +2022,9 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
       ssr = await globalThis.__VITE_RSC_LOAD_SSR__();
     }
     if (ssr) {
+      // Vite emits different modulepreload hints on first use of a client reference. Keep
+      // HTML rendering in request order after the pages have fetched their data concurrently.
+      if (context?.previousPrerender) await context.previousPrerender;
       // Pass payload so SSR can stream the tree (Suspense fallback first, then content)
       const html = await ssr.renderHTML({ payload, rscStream }${
         ctx.actionsEnabled || theme
@@ -2893,6 +2896,7 @@ ${generateConfigRoutesRuntime(ctx, configRoutes, localRouteCheck)}
 // route that lists the static pages, and each prerendered page queues its payload, both through
 // Nitro's x-nitro-prerender response header. Production servers never answer either.
 const FARM_PRERENDER_ROUTES_PATH = '/__farm/rsc-prerender-routes';
+let lastPrerender;
 function isFarmPrerenderRequest(request) {
   return globalThis.process?.env?.FARM_RSC_PRERENDER === '1' && request.headers.has('x-nitro-prerender');
 }
@@ -2916,17 +2920,17 @@ const farmNativeTreeRenders = new WeakSet();
   const prerendering = isFarmPrerenderRequest(request);
   if (prerendering && new URL(request.url).pathname === FARM_PRERENDER_ROUTES_PATH) {
     const pages = await collectFarmStaticPages();
-    // The build sends each page's file with the Link header of a rendered page, which it reads here.
-    const alternates = {};${
-      ctx.markdown?.enabled
-        ? `
+    // The build needs the seed order even when no page links to Markdown.
+    const alternates = {};
     for (const page of pages) {
       const { pathname } = new URL(page, request.url);
-      alternates[pathname] = getFarmMarkdownAlternatePath(farmMarkdownConfig, pathname, {
+      alternates[pathname] = ${
+        ctx.markdown?.enabled
+          ? `getFarmMarkdownAlternatePath(farmMarkdownConfig, pathname, {
         routePathname: getFarmRoutePathname,
-      });
-    }`
-        : ""
+      })`
+          : "null"
+      };
     }
     return new Response('<!doctype html><!--' + JSON.stringify(alternates) + '-->', {
       headers: {
@@ -2991,7 +2995,13 @@ ${
   }`
       : ""
   }
-  ${configHeaders ? "let" : "const"} response = await handleFarmRequestWithRuntime(pageRequest, context${i18n ? ", pageRequest !== request" : ""});${
+  const prerenderPage = prerendering && pageRequest === request;
+  if (prerenderPage) context = { ...context, previousPrerender: lastPrerender };
+  const pending = handleFarmRequestWithRuntime(pageRequest, context${i18n ? ", pageRequest !== request" : ""});
+  // A redirect or failure can finish before earlier pages. Preserve their place in the queue
+  // without retaining responses or forwarding a failure to the next request.
+  if (prerenderPage) lastPrerender = Promise.allSettled([lastPrerender, pending]).then(() => undefined);
+  ${configHeaders ? "let" : "const"} response = await pending;${
     configHeaders
       ? `
   if (farmConfigHeaders.length > 0) {
@@ -3001,8 +3011,7 @@ ${
       : ""
   }
   if (
-    prerendering &&
-    pageRequest === request &&
+    prerenderPage &&
     response.status === 200 &&
     (response.headers.get('content-type') || '').includes('text/html')
   ) {
