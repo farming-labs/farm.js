@@ -94,7 +94,7 @@ import {
 } from "../routing/route-groups";
 import type { APIRouteManager } from "../api/route-manager";
 import { resolveFarmAPIServerBasePath } from "../api/server-path";
-import { applyFarmBasePath } from "../base-path";
+import { applyFarmBasePath, normalizeFarmBasePath } from "../base-path";
 import { normalizeFarmTrailingSlashPathname } from "../trailing-slash";
 import type { ServerRenderer } from "../server/renderer";
 import type { FarmPlugin, PluginManager } from "../plugin";
@@ -16978,8 +16978,10 @@ async function buildNitroUniversal(
   };
   // Docs page data is JSON, so the check that keeps a non-HTML page on the server skips it.
   const docsPageDataRoutes = new Set<string>();
+  // An adapter answers at the origin root alone: below a basePath the app's page routes render the
+  // docs pages, which have no such data.
   const docsPageDataPath =
-    docsPrerenderPages.length > 0 && config.docs
+    docsPrerenderPages.length > 0 && config.docs && !normalizeFarmBasePath(config.basePath)
       ? await loadFarmDocsAdapterPageDataPath(config.docs, { root })
       : null;
   for (const pathname of docsPrerenderPages) {
