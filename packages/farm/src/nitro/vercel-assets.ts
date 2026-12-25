@@ -1,3 +1,4 @@
+import { FARM_NATIVE_TREE_CONTENT_TYPE } from "../mobile/native-tree-type";
 import {
   FARM_IMMUTABLE_ASSET_CACHE_CONTROL,
   FARM_IMMUTABLE_ASSET_PATH_SOURCE,
@@ -282,19 +283,27 @@ export function createFarmVercelCanonicalSlashRoutes(
  * (`q=0`, HTML preferred), and the server weighs the header and answers those with HTML.
  */
 export const FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN = ".*text/(?:markdown|plain).*";
+const NATIVE_SCREEN_ACCEPT_PATTERN = `.*${escapeRegExp(FARM_NATIVE_TREE_CONTENT_TYPE)}.*`;
 
 /**
  * The routes that send a request asking for Markdown at a prerendered page's URL to Farm's
  * server. A static file cannot read `Accept`, so without them an agent asking for
  * `text/markdown` gets the HTML file, where the same page rendered on request answers with its
- * Markdown. The server runs every middleware, `runtime: "edge"` included, so a page that routing
+ * Markdown. With `nativeScreens`, a mobile app that asks for the page's native views reaches the
+ * server too. The server runs every middleware, `runtime: "edge"` included, so a page that routing
  * middleware guards stays guarded. Many pages take several routes: Vercel limits the length of
  * each.
  */
-export function createFarmVercelMarkdownRoutes(publicPaths: readonly string[]): FarmVercelRoute[] {
+export function createFarmVercelMarkdownRoutes(
+  publicPaths: readonly string[],
+  { nativeScreens = false }: { nativeScreens?: boolean } = {},
+): FarmVercelRoute[] {
+  const accept = nativeScreens
+    ? `(?:${FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN}|${NATIVE_SCREEN_ACCEPT_PATTERN})`
+    : FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN;
   return groupFarmVercelRouteAlternatives([...new Set(publicPaths)], escapeRegExp).map((group) => ({
     src: group.src,
-    has: [{ type: "header", key: "accept", value: FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN }],
+    has: [{ type: "header", key: "accept", value: accept }],
     dest: "/__nitro",
   }));
 }
