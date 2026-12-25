@@ -45,6 +45,9 @@ test("an island that throws while hydrating keeps its server HTML and the others
   const errors = collectErrors(page);
   await page.goto("/battle/crash");
   await page.waitForLoadState("networkidle");
+  if (process.env.FARM_SERVER_COMPONENTS_SERVER === "dev") {
+    await page.getByRole("alertdialog").getByRole("button", { name: "Dismiss" }).click();
+  }
   await page.getByTestId("clicker-before").click();
   await expect(page.getByTestId("clicker-before")).toHaveText("before: 1");
   await page.getByTestId("clicker-after").click();

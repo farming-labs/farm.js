@@ -220,6 +220,13 @@ test("client plugins set up before hydration and see each client navigation", as
   expect(errors).toEqual([]);
 });
 
+test("a component that crashes reaches the plugin's error hook", async ({ page }) => {
+  await page.goto("/battle/crash");
+  const failures = async () => (await events(page)).filter((event) => event.startsWith("error:"));
+  await expect.poll(failures).toEqual(["error:battle: island crashed on hydration"]);
+  if (dev) await expect(page.getByRole("alertdialog")).toContainText("battle: island crashed");
+});
+
 test("a plugin navigates with the router its hooks get", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto("/nav/a");

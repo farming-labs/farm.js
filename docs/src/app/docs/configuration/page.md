@@ -1380,7 +1380,8 @@ circular objects, and routes that still require shared React context.
   rendering, Farm.js preserves the SSR output and leaves that boundary inert with a development
   diagnostic.
 - **Load and render failures.** Module-load and root-render failures likewise restore the original
-  server HTML and report the boundary reference plus the original error.
+  server HTML and report the boundary reference plus the original error in the console. The error
+  also reaches [`client.error` hooks](/docs/plugins/client#lifecycle-reference), such as Sentry's.
 - **Integration providers.** An integration provider is route-wide by default because an island's
   root cannot inherit its context. A provider that is safe to create again around every island can
   declare `islands: true`; otherwise Farm.js retains route-wide hydration for the app. The older

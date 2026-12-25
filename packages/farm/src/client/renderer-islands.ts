@@ -7,6 +7,7 @@
  */
 import { createIslandRuntime, defineIslandRenderer } from "@farm.js/islx/islands/client";
 import type { FarmRendererClientRoot } from "../renderer";
+import { reportFarmIslandError } from "./island-errors";
 import type { scheduleFarmIslandHydration } from "./island-runtime";
 
 export interface FarmRendererIslandRuntimeOptions {
@@ -72,7 +73,10 @@ export function createFarmRendererIslandRuntime(
       return module ? Promise.resolve(module) : options.load(reference);
     },
     schedule: options.schedule,
-    report,
+    report(message, error) {
+      report(message, error);
+      if (error !== undefined) reportFarmIslandError(error);
+    },
   });
 
   return {

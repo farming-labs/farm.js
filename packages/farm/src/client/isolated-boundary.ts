@@ -2,6 +2,7 @@ import type React from "react";
 import type { FarmIslandStrategy } from "../island";
 import { getFarmActionId } from "./action-reference";
 import { markFarmClientReference, updateFarmServerTreeModule } from "./client-reference";
+import { reportFarmIslandError } from "./island-errors";
 import {
   FARM_ACTION_TAG,
   FARM_ISLAND_ELEMENT,
@@ -462,6 +463,7 @@ export function createFarmIsolatedHydrationRuntime(options: FarmIsolatedHydratio
         "The server-rendered HTML was restored.",
       error,
     );
+    reportFarmIslandError(error);
     queueMicrotask(() => {
       try {
         roots.get(container)?.root.unmount();
