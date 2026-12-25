@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { init, parse } from "es-module-lexer";
 import { describe, expect, it } from "vitest";
 import farmRsc from "./index.js";
 import { linkRscFixtureDependencies } from "./test-fixture-dependencies.js";
@@ -43,6 +44,38 @@ describe("@farm.js/core imports in an rsc app", () => {
       // A package that imports the root entry is bundled with its browser exports too.
       const [bundled] = rolldownOptions.plugins;
       expect(bundled.resolveId("@farm.js/core")).toBe(FARM_CLIENT_ROOT_ID);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("pre-bundles the packages a linked @farm.js/core loads as source", async () => {
+    // A linked package is served as source where a server component refers to its client module.
+    const dist = path.dirname(createRequire(import.meta.url).resolve("@farm.js/core"));
+    const packages = new Set<string>();
+    const files = new Set([path.join(dist, "client.react-server.mjs")]);
+    await init;
+    for (const file of files) {
+      const [imports] = parse(readFileSync(file, "utf8"));
+      for (const { n: specifier } of imports) {
+        if (!specifier) continue;
+        if (specifier.startsWith(".")) files.add(path.resolve(path.dirname(file), specifier));
+        else if (!specifier.startsWith("@farm.js/core/")) packages.add(specifier);
+      }
+    }
+    expect(packages).toContain("@farm.js/islx/react");
+
+    const root = mkdtempSync(path.join(tmpdir(), "farm-rsc-linked-core-"));
+    try {
+      linkRscFixtureDependencies(root);
+      const resolved = await plugin("@farm.js/plugin/rsc:config").config(
+        { root, experimental: { serverComponents: true } },
+        { command: "serve", mode: "development" },
+      );
+      const included = resolved.environments.client.optimizeDeps.include.map((entry: string) =>
+        entry.replace("@farm.js/core > ", ""),
+      );
+      expect([...packages].filter((name) => !included.includes(name))).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

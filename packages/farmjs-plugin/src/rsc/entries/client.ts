@@ -7,6 +7,9 @@ export const CLIENT_ENTRY_CORE_IMPORTS = [
   "@farm.js/core/deployment",
   "@farm.js/core/internal/client-runtime",
   "@farm.js/core/server-query/client",
+  // `Link` is built on islx. A linked `@farm.js/core` is served as source when a server component
+  // renders `Link`, so Vite found this import on the first page and reloaded it.
+  "@farm.js/core > @farm.js/islx/react",
 ] as const;
 
 /** What the browser entry of an app with i18n imports as well. */
