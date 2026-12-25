@@ -248,6 +248,9 @@ async function forwardRequest(
     // The relay sets this too; setting it here keeps the dev server's preview checks on with an
     // older relay.
     headers.set(PREVIEW_REQUEST_HEADER, "1");
+    // The body crosses the tunnel decoded, so what the visitor accepts is not for this request.
+    // fetch would leave an encoding it doesn't know, such as zstd in Node.js 22, as it is.
+    headers.set("accept-encoding", "identity");
     const method = request.method.toUpperCase();
     const result = await fetch(resolveTargetUrl(options.targetUrl, request.path), {
       method,

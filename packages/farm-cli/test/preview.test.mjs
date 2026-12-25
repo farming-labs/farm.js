@@ -1066,6 +1066,40 @@ test("forwards local redirects without following them", async () => {
   }
 });
 
+test("asks the local target for a body fetch can read, whatever the visitor accepts", async () => {
+  // Chrome accepts zstd, which the fetch of Node.js 22 does not decode. Node.js 22.13 cannot
+  // compress it either, so this is "readable page" in zstd.
+  const zstd = Buffer.from("KLUv/SANaQAAcmVhZGFibGUgcGFnZQ==", "base64");
+  const accepted = [];
+  const server = await createTestServer((req, res) => {
+    accepted.push(req.headers["accept-encoding"]);
+    if (!/zstd/.test(req.headers["accept-encoding"])) return res.end("readable page");
+    res.setHeader("content-encoding", "zstd");
+    res.end(zstd);
+  });
+
+  try {
+    const response = await forwardGatewayRequest(
+      {
+        localUrl: `http://localhost:${server.port}`,
+        host: "localhost",
+        port: server.port,
+        source: "port",
+      },
+      {
+        id: "req_zstd",
+        method: "GET",
+        path: "/",
+        headers: { "accept-encoding": "gzip, deflate, br, zstd" },
+      },
+    );
+    assert.equal(Buffer.from(response.body, "base64").toString(), "readable page");
+    assert.deepEqual(accepted, ["identity"]);
+  } finally {
+    await server.close();
+  }
+});
+
 test("removes content encoding after fetch decodes a local response", async () => {
   const body = gzipSync("compressed response");
   const server = await createTestServer((_req, res) => {
