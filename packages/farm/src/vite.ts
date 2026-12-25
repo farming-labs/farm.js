@@ -6146,6 +6146,8 @@ export const getManifest = () => ({
       // client references, so they render as islands, as RSC renders them as client references.
       // Farm's own runtime modules are a dependency's, as an installed copy's are: a linked copy
       // would otherwise have each of its chunks parsed by these analyses on the first render.
+      // Nor is Farm's browser entry a server module: a reference for its router was written when
+      // the browser asked for the entry, and Vite reloaded the page for the new file.
       let rewrotePackageImports = false;
       if (
         resolveFarmServerComponentsMode(readFarmServerComponentsConfig(actionConfig)) ===
@@ -6153,6 +6155,7 @@ export const getManifest = () => ({
         ((!id.includes("/node_modules/") && !isFarmCoreModule(id)) ||
           (transformOptions?.ssr === true && farmReactServerFiles.has(id.split("?", 1)[0]!))) &&
         !id.startsWith("\0") &&
+        !isFarmClientVirtualId(id) &&
         /\.[cm]?[jt]sx?(?:$|\?)/.test(id) &&
         !hasUseClientDirective(code)
       ) {
