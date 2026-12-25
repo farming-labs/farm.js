@@ -397,7 +397,8 @@ Links keep the browser's own anchor behavior where it applies:
 
 `Link` prefetches automatically according to its `prefetch` mode. With `useRouter()` from
 `@farm.js/core/navigation`, you can call `router.prefetch(href)` explicitly or `router.refresh()`
-to reload the current page data.
+to reload the current page data. Apps on the RSC pipeline (`serverComponents: { mode: "rsc" }`)
+have no router prefetch, so `router.prefetch()` does nothing there.
 
 **Links that skip prefetch.** Farm.js skips automatic prefetch for downloads and links that open in
 another tab, window, or frame. This applies to every `Link` prefetch mode, including when the

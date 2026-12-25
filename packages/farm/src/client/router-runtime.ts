@@ -61,21 +61,27 @@ export function getInstalledFarmSPARouter(): SPARouter | undefined {
   return (window as Window & { __FARM_SPA_ROUTER__?: SPARouter }).__FARM_SPA_ROUTER__;
 }
 
+/** The RSC client's router (`window.__FARM_RSC_ROUTER__`, rsc-router.ts), in an RSC app. */
+export function getInstalledFarmRscRouter(): FarmInstalledSPARouter | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as Window & { __FARM_RSC_ROUTER__?: FarmInstalledSPARouter }).__FARM_RSC_ROUTER__;
+}
+
 /**
- * Returns the browser-installed SPA router (`window.__FARM_SPA_ROUTER__`), or the
- * fallback `SPARouter` singleton once `./spa-router` has been loaded.
+ * Returns the browser-installed SPA router (`window.__FARM_SPA_ROUTER__`), the RSC client's in an
+ * RSC app, or the fallback `SPARouter` singleton once `./spa-router` has been loaded.
  * Production builds install `window.__FARM_SPA_ROUTER__` and never load `./spa-router`,
  * keeping the dev router out of production client bundles.
  */
 export function getActiveFarmSPARouter(): FarmInstalledSPARouter | undefined {
   if (typeof window === "undefined") return undefined;
-  return getInstalledFarmSPARouter() ?? fallbackSPARouter;
+  return getInstalledFarmSPARouter() ?? getInstalledFarmRscRouter() ?? fallbackSPARouter;
 }
 
 /**
- * The active router, loading `./spa-router` when the page installed none (RSC apps, embedded
- * use). Every router hook imported it statically before; it is now a chunk that only those
- * pages fetch. Registrations made while it loads are handed to it.
+ * The active router, loading `./spa-router` when the page installed none (embedded use). Every
+ * router hook imported it statically before; it is now a chunk that only those pages fetch.
+ * Registrations made while it loads are handed to it.
  */
 export function loadFarmSPARouter(): Promise<FarmInstalledSPARouter> {
   const active = getActiveFarmSPARouter();

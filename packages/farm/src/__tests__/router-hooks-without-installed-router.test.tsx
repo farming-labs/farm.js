@@ -8,8 +8,9 @@ import { useBlocker, useScrollRestoration } from "../client/router";
 import { getActiveFarmSPARouter, loadFarmSPARouter } from "../client/router-runtime";
 import { useRouter } from "../navigation";
 
-// RSC apps, and anything that embeds these hooks without a Farm.js client entry, install no
-// `window.__FARM_SPA_ROUTER__`. The hooks that need a router load the SPA router on first use.
+// Anything that embeds these hooks without a Farm.js client installs no router: neither
+// `window.__FARM_SPA_ROUTER__` nor the RSC client's. The hooks that need a router load the SPA
+// router on first use.
 describe("router hooks on a page without an installed router", () => {
   let container: HTMLDivElement;
   let root: ReturnType<typeof createRoot> | undefined;

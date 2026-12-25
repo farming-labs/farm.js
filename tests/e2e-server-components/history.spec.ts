@@ -42,7 +42,6 @@ for (const [page_, link, heading] of [
 }
 
 test("Back after a reload returns to where the previous page was scrolled", async ({ page }) => {
-  test.skip(process.env.FARM_SERVER_COMPONENTS_MODE !== "islands", "rsc mode restores no scroll");
   await page.goto("/timing");
   await page.waitForLoadState("networkidle");
   await page.evaluate(() => {

@@ -14,6 +14,13 @@ export interface FarmScrollMemory {
    * false`, a move within the page), and returns the position saved for the new entry.
    */
   move(options?: { save?: boolean }): FarmScrollPosition | undefined;
+  /**
+   * Keeps where `element` is scrolled too, under `key`, and puts it where it was on this entry.
+   * Returns a function that forgets the element.
+   */
+  register(key: string, element: HTMLElement): () => void;
+  /** Puts the elements that stayed on the page where they were on this entry. */
+  restoreElements(): void;
 }
 
 /** The current entry's key in `history.state`, written there when it has none. */
@@ -36,25 +43,54 @@ function readEntryKey(): string {
 /** @internal Where each history entry's page is scrolled, for a router that renders the pages itself. */
 export function createFarmScrollMemory(): FarmScrollMemory {
   let shown = readEntryKey();
+  const elements = new Map<string, HTMLElement>();
+  // Without storage the page keeps the positions the browser gives it.
+  const write = (name: string, x: number, y: number) => {
+    try {
+      sessionStorage.setItem(FARM_SCROLL_PREFIX + name, JSON.stringify({ x, y }));
+    } catch {}
+  };
+  const read = (name: string): FarmScrollPosition | undefined => {
+    try {
+      const saved = sessionStorage.getItem(FARM_SCROLL_PREFIX + name);
+      return saved ? (JSON.parse(saved) as FarmScrollPosition) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const saveElements = () => {
+    for (const [key, { scrollLeft, scrollTop }] of elements) {
+      write(`${shown}:${key}`, scrollLeft, scrollTop);
+    }
+  };
+  const restore = (element: HTMLElement, key: string) => {
+    const saved = read(`${shown}:${key}`);
+    if (!saved) return;
+    element.scrollLeft = saved.x;
+    element.scrollTop = saved.y;
+  };
   return {
     move({ save = true } = {}) {
-      try {
-        if (save) {
-          sessionStorage.setItem(
-            FARM_SCROLL_PREFIX + shown,
-            JSON.stringify({ x: window.scrollX, y: window.scrollY }),
-          );
-        }
-      } catch {
-        // Without storage the page keeps the position the browser gives it.
+      if (save) {
+        write(shown, window.scrollX, window.scrollY);
+        saveElements();
       }
       shown = readEntryKey();
-      try {
-        const saved = sessionStorage.getItem(FARM_SCROLL_PREFIX + shown);
-        return saved ? (JSON.parse(saved) as FarmScrollPosition) : undefined;
-      } catch {
-        return undefined;
-      }
+      return read(shown);
+    },
+    register(key, element) {
+      // The browser brings back the window's position after a reload, but no element's.
+      if (elements.size === 0) window.addEventListener("pagehide", saveElements);
+      elements.set(key, element);
+      restore(element, key);
+      return () => {
+        if (elements.get(key) !== element) return;
+        elements.delete(key);
+        if (elements.size === 0) window.removeEventListener("pagehide", saveElements);
+      };
+    },
+    restoreElements() {
+      elements.forEach(restore);
     },
   };
 }

@@ -87,6 +87,8 @@ import {
   createFarmMetadataHeadReconciler,
   createFarmRouteAnnouncer,
   createFarmScrollMemory,
+  hasFarmNavigationDelegates,
+  installFarmRscRouter,
   scrollToFarmPageStart,
   isFarmBlockedNavigationURL,
   loadFarmTraversedPage,
@@ -421,6 +423,8 @@ ${
 }
   let lastHistoryHref = location.href;
   const scrollMemory = createFarmScrollMemory();
+  // What useNavigation(), useBlocker(), useRouter() and the other router hooks work with.
+  const farmRouter = installFarmRscRouter({ navigate, refresh }, scrollMemory);
   // What scrolls the window once React shows a navigation's payload.
   const payloadScroll = new WeakMap();
 ${
@@ -489,6 +493,8 @@ ${
 }    React.useLayoutEffect(() => {
       payloadScroll.get(payload)?.();
       payloadScroll.delete(payload);
+      // The navigation is over, unless a newer one still waits for its page.
+      if (!pending) farmRouter.finish();
     }, [payload]);
 
     // Announce a client navigation to screen readers once its page and title are in place.
@@ -506,19 +512,27 @@ ${withPlugins(`
 `)}    
     // Set up client-side navigation
     React.useEffect(() => {
-      const nav = (event) => {
+      const nav = async (event) => {
+        if (event.isTrusted && farmRouter.reverted()) return;
         const previous = lastHistoryHref;
-        lastHistoryHref = location.href;
         // Native fragment clicks and traversal emit popstate. Synthetic events can request a refresh.
-        const withinPage = event.isTrusted && previous !== lastHistoryHref &&
-          previous.split('#', 1)[0] === lastHistoryHref.split('#', 1)[0];
+        const withinPage = event.isTrusted && previous !== location.href &&
+          previous.split('#', 1)[0] === location.href.split('#', 1)[0];
+        const traversed = event.isTrusted && !withinPage;
+        const { pathname, search } = new URL(previous);
+        if (traversed) {
+          const kept = farmRouter.blocksTraversal(pathname + search);
+          if (kept && (await kept)) return;
+        }
+        lastHistoryHref = location.href;
         const saved = scrollMemory.move({ save: !withinPage });
         if (withinPage) return;
-        // useRouter() moves with a synthetic event that says whether to scroll. Any other one, such
-        // as a query state's, leaves the page where it is.
-        const scroll = !event.isTrusted
-          ? event.farmScroll && scrollToFarmPageStart
-          : saved && (() => window.scrollTo(saved.x, saved.y));
+        // A synthetic event, such as a query state's, leaves the page where it is.
+        const scroll = traversed && (() => {
+          if (saved) window.scrollTo(saved.x, saved.y);
+          scrollMemory.restoreElements();
+        });
+        if (traversed) farmRouter.begin(pathname + search, 'pop');
         return refetch(location.href, scroll${withPlugins(", { action: 'pop', from: null }")});
       };
       
@@ -601,10 +615,12 @@ ${
     );
   }
   
-  // An in-app navigation (a link click, a redirect after a server action). Navigation delegates
-  // get it first, after the router's own checks, as Farm's other routers offer it: one that takes
-  // it (a native shell showing the URL on its own screen) leaves the page and URL as they are.
-  // Back/forward, refreshes and same-page moves are not offered; other origins load as documents.
+  // An in-app navigation (a link click, useRouter(), a redirect after a server action). Blockers
+  // and then navigation delegates get it first, after the router's own checks, as Farm's other
+  // routers offer it: a delegate that takes it (a native shell showing the URL on its own screen)
+  // leaves the page and URL as they are. Refreshes and same-page moves are not offered, nor is
+  // back/forward to delegates; other origins load as documents. Without anyone to ask, history is
+  // written before this returns.
   async function navigate(href, action, options) {
     const url = new URL(href, location.href);
     // A javascript: URL would run as script: redirect(searchParams.get('next')) must not do that.
@@ -617,8 +633,15 @@ ${
     }
     const from = location.pathname + location.search;
     const to = url.pathname + url.search;
-    if (to !== from && (await runFarmNavigationDelegates({ url: url.href, from, to, action }))) {
-      return;
+    if (to !== from) {
+      const blocked = farmRouter.blocks({ from, to, action });
+      if (blocked && (await blocked)) return;
+      if (
+        hasFarmNavigationDelegates() &&
+        (await runFarmNavigationDelegates({ url: url.href, from, to, action }))
+      ) {
+        return;
+      }
     }
 ${withPlugins("    const fromHref = location.href;\n")}    if (action === 'replace') history.replaceState(null, '', url.href);
     else history.pushState(null, '', url.href);
@@ -626,11 +649,16 @@ ${withPlugins("    const fromHref = location.href;\n")}    if (action === 'repla
     // usePathname() and the other hooks that read the address.
     notifyRouterHistoryChange();
     scrollMemory.move();
+    farmRouter.begin(from, action);
     const scroll = options?.scroll === false ? undefined : scrollToFarmPageStart;
     await refetch(location.href, scroll${withPlugins(", { action, from: fromHref }")});
   }
+  function refresh() {
+    farmRouter.begin(location.pathname + location.search, 'replace');
+    return refetch(location.href${withPlugins(", undefined, { action: 'replace', from: location.href }")});
+  }
   farmNavigateRef.current = navigate;
-${ctx.actionsEnabled ? "  farmRefetchRef.current = refetch;\n" : ""}${withPlugins("  farmRefreshRef.current = () => refetch(location.href, undefined, { action: 'replace', from: location.href });\n")}
+${ctx.actionsEnabled ? "  farmRefetchRef.current = refetch;\n" : ""}${withPlugins("  farmRefreshRef.current = refresh;\n")}
   // A page that called notFound() as it rendered, in a client navigation or after its shell
   // streamed (the document is then already a 200): the not-found page's payload for this URL takes
   // its place, marked noindex, as core's late not-found recovery does. History stays as it is, so
