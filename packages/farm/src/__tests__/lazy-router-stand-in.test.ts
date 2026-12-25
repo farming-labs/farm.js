@@ -38,6 +38,7 @@ function createStandIn() {
     fetchPage: vi.fn(async () => "html"),
     prefetch: vi.fn(async () => {}),
     observeForPrefetch: vi.fn(),
+    handlePopState: vi.fn(),
   };
   // The router module installs itself as the global when it runs.
   const load = vi.fn(async () => {
@@ -268,6 +269,24 @@ describe("the lazy router stand-in", () => {
     stop();
     expect(cleanup).toHaveBeenCalledOnce();
     expect(standIn.subscribeNavigation(listen)).toBe(cleanup);
+  });
+
+  it("tells a router that Back or Forward loads which page is still on screen", async () => {
+    const entry = { __farmHistoryKey: "shown" };
+    history.replaceState(entry, "", "/shown?tab=1");
+    onTestFinished(() => history.replaceState(null, "", "/"));
+    const { standIn, realRouter } = createStandIn();
+    // The browser has changed the address by the time the event fires.
+    history.replaceState(null, "", "/previous");
+    const event = new PopStateEvent("popstate");
+    await standIn.handlePopState(event);
+    expect(realRouter.handlePopState.mock.calls).toEqual([
+      [event, { path: "/shown?tab=1", state: entry }],
+    ]);
+
+    // The loaded router tracks the page itself.
+    await standIn.handlePopState(event);
+    expect(realRouter.handlePopState).toHaveBeenLastCalledWith(event);
   });
 
   it("reads and writes the router's own members through the stand-in once it loads", async () => {
