@@ -9606,7 +9606,9 @@ function farmIslandsOnlyDocument() {
 
 `
     : ""
-}async function hydrate() {
+}let hasPageHydrationFailed = false;
+
+async function hydrate() {
   await window.__FARM_PPR_REFRESH_PROMISE__;
   ${islandValues ? "if (!farmIslandsOnlyDocument()) await farmDocumentParsed();" : ""}
   // A PPR refresh that is still retrying must not replace DOM once hydration starts.
@@ -9800,6 +9802,7 @@ function farmIslandsOnlyDocument() {
       }
     }
   } catch (error) {
+    hasPageHydrationFailed = true;
     console.error('[Farm.js] Hydration error:', error)
   }
 }
@@ -9872,6 +9875,22 @@ if (import.meta.hot) {
     // Clear module cache on HMR to pick up changes
     pageModuleCache.clear();
   })
+
+  // An error no boundary catches takes the page's root down: React empties its container, and other
+  // renderers fail to hydrate. An update has nothing to render into then, so the page loads again.
+  let hasUncaughtError = false;
+  window.addEventListener('error', () => {
+    hasUncaughtError = true;
+  });
+  import.meta.hot.on('vite:afterUpdate', () => {
+    const containers = document.querySelectorAll('#root, [data-farm-island="page"]');
+    if (
+      hasPageHydrationFailed ||
+      (hasUncaughtError && Array.from(containers).some((container) => !container.firstElementChild))
+    ) {
+      window.location.reload();
+    }
+  });
 }
 `;
 }
