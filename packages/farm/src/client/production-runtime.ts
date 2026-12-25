@@ -32,4 +32,5 @@ export { createClientCancellation } from "../client-cancellation";
 export { applyFarmCacheInvalidations } from "../cache-invalidation";
 export { runFarmNavigationDelegates } from "./navigation-delegate";
 export { createFarmRouteAnnouncer } from "./route-announcer";
+export { createFarmScrollMemory, scrollToFarmPageStart } from "./scroll-memory";
 export { farmMobileShellClient } from "../mobile/client";

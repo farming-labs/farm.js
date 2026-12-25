@@ -61,13 +61,16 @@ function browser(href = "https://app.test/notes?tab=1") {
   return { location, history };
 }
 
+function scrollToFarmPageStart() {}
+
 function createNavigate(options: { delegate: (context: any) => boolean | Promise<boolean> }) {
   const { location, history } = browser();
   const refetch = vi.fn(async () => {});
+  const scrollMemory = { move: vi.fn() };
   const runFarmNavigationDelegates = vi.fn(async (ctx: unknown) => options.delegate(ctx));
   const navigate = extract(
     generateClientEntry(context),
-    "async function navigate(href, action) {",
+    "async function navigate(href, action, options) {",
     "farmNavigateRef.current = navigate;",
     {
       lastHistoryHref: location.href,
@@ -77,9 +80,15 @@ function createNavigate(options: { delegate: (context: any) => boolean | Promise
       runFarmNavigationDelegates,
       isFarmBlockedNavigationURL,
       URL,
+      scrollMemory,
+      scrollToFarmPageStart,
     },
-  )("return navigate;") as (href: string, action: "push" | "replace") => Promise<void>;
-  return { navigate, location, history, refetch, runFarmNavigationDelegates };
+  )("return navigate;") as (
+    href: string,
+    action: "push" | "replace",
+    options?: { scroll?: boolean },
+  ) => Promise<void>;
+  return { navigate, location, history, refetch, runFarmNavigationDelegates, scrollMemory };
 }
 
 describe("the RSC router offers in-app navigations to navigation delegates", () => {
@@ -102,7 +111,11 @@ describe("the RSC router offers in-app navigations to navigation delegates", () 
     const push = createNavigate({ delegate: () => false });
     await push.navigate("/about#team", "push");
     expect(push.history.pushState).toHaveBeenCalledWith(null, "", "https://app.test/about#team");
-    expect(push.refetch).toHaveBeenCalledWith("https://app.test/about#team");
+    // The page on screen keeps its position for Back, and the next one starts at its hash or top.
+    expect(push.scrollMemory.move).toHaveBeenCalledExactlyOnceWith();
+    expect(push.refetch).toHaveBeenCalledWith("https://app.test/about#team", scrollToFarmPageStart);
+    await push.navigate("/about?tab=2", "push", { scroll: false });
+    expect(push.refetch).toHaveBeenLastCalledWith("https://app.test/about?tab=2", undefined);
 
     const replace = createNavigate({ delegate: () => false });
     await replace.navigate("/about", "replace");
@@ -159,16 +172,24 @@ describe("the RSC router offers in-app navigations to navigation delegates", () 
       return event;
     };
     expect(click([]).preventDefault).toHaveBeenCalled();
-    expect(navigate).toHaveBeenLastCalledWith("https://app.test/notes/3", "push");
+    expect(navigate).toHaveBeenLastCalledWith("https://app.test/notes/3", "push", { scroll: true });
     click(["data-farm-link", "data-replace"]);
-    expect(navigate).toHaveBeenLastCalledWith("https://app.test/notes/3", "replace");
+    expect(navigate).toHaveBeenLastCalledWith("https://app.test/notes/3", "replace", {
+      scroll: true,
+    });
+    click(["data-farm-link", "data-no-scroll"]);
+    expect(navigate).toHaveBeenLastCalledWith("https://app.test/notes/3", "push", {
+      scroll: false,
+    });
     for (const [target, baseTarget] of [["_self"], ["_SELF"], ["_self", "_blank"], ["", "_SELF"]]) {
       navigate.mockClear();
       expect(click([], target, baseTarget).preventDefault).toHaveBeenCalled();
-      expect(navigate).toHaveBeenCalledWith("https://app.test/notes/3", "push");
+      expect(navigate).toHaveBeenCalledWith("https://app.test/notes/3", "push", { scroll: true });
     }
     click(["data-farm-link", "data-replace"], "_self");
-    expect(navigate).toHaveBeenLastCalledWith("https://app.test/notes/3", "replace");
+    expect(navigate).toHaveBeenLastCalledWith("https://app.test/notes/3", "replace", {
+      scroll: true,
+    });
     navigate.mockClear();
     expect(click([], "_blank", "_self").preventDefault).not.toHaveBeenCalled();
     expect(click([], "", "_blank").preventDefault).not.toHaveBeenCalled();

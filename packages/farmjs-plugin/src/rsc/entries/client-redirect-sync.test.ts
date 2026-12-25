@@ -17,7 +17,7 @@ const context: EntryContext = {
 // Rebuild the generated refetch() with its free variables supplied as params.
 function buildRefetch(deps: Record<string, unknown>) {
   const entry = generateClientEntry(context);
-  const start = entry.indexOf("async function refetch(url) {");
+  const start = entry.indexOf("async function refetch(url, scroll) {");
   const end = entry.indexOf("const rootElForHydrate", start);
   const source = entry.slice(start, end).trim();
   const names = Object.keys(deps);
@@ -37,13 +37,16 @@ function deps(res: any, location: any, history: any) {
     setPayloadRef: { current: vi.fn() },
     location,
     history,
+    payloadScroll: new WeakMap(),
     console,
   };
 }
 
 describe("RSC client navigation reconciles the address bar after a server redirect", () => {
   it("replaces history with the followed redirect target", async () => {
-    const history = { replaceState: vi.fn() };
+    // The entry keeps its state: the router's key for its scroll position.
+    const state = { __farmHistoryKey: "entry" };
+    const history = { state, replaceState: vi.fn() };
     const location = {
       origin: "https://app.test",
       pathname: "/dashboard",
@@ -55,9 +58,12 @@ describe("RSC client navigation reconciles the address bar after a server redire
     const d = deps(res, location, history);
     const refetch = buildRefetch(d);
 
-    await refetch("https://app.test/dashboard");
+    const scroll = () => {};
+    await refetch("https://app.test/dashboard", scroll);
 
-    expect(history.replaceState).toHaveBeenCalledWith(null, "", "/login");
+    expect(history.replaceState).toHaveBeenCalledWith(state, "", "/login");
+    // React scrolls once it shows this payload.
+    expect(d.payloadScroll.get(d.setPayloadRef.current.mock.calls[0]![0])).toBe(scroll);
     expect(d.setPayloadRef.current).toHaveBeenCalled();
   });
 
