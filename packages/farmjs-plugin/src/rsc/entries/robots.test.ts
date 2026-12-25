@@ -57,7 +57,9 @@ describe("RSC robots.txt from agent.crawlers", () => {
 
     const on = generateRscEntry({ ...context, crawlers: resolveFarmAgentCrawlers(true) });
     const middleware = on.indexOf("await executeMiddleware(request, context)");
-    const api = on.indexOf("await handleAPIRequest(cloneFarmRequestWithContext(request))");
+    const api = on.indexOf(
+      "await handleAPIRequest(cloneFarmRequestWithContext(request), apiMatch)",
+    );
     const robots = on.indexOf("createFarmAgentRobotsResponse(request)");
     // Answered after middleware and API routes, at the path routes see: /console/robots.txt.
     expect(api).toBeGreaterThan(middleware);

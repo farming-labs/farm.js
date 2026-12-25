@@ -960,11 +960,7 @@ if (farmNativeMCPPlugin) {
 `
     : ""
 }
-async function handleAPIRequest(request) {
-  const url = new URL(request.url);
-  const match = matchAPIRouteAtBasePath(apiRouteMap, url.pathname, farmApiBasePath);
-  if (!match) return null;
-
+async function handleAPIRequest(request, match) {
   const method = request.method.toUpperCase();
   const endpoint = match.route.handlers[method] ??
     (method === 'HEAD' ? match.route.handlers.GET : undefined);
@@ -981,7 +977,7 @@ async function handleAPIRequest(request) {
   try {
     return await invokeAPIRouteEndpoint(endpoint, request, match.params);
   } catch (error) {
-    console.error('[API Error] ' + url.pathname + ':', error);
+    console.error('[API Error] ' + new URL(request.url).pathname + ':', error);
     return new Response(JSON.stringify({
       error: 'Internal Server Error',
     }), {
@@ -1506,9 +1502,10 @@ ${
     return createFarmDeploymentMismatchResponse(deploymentMismatch);
   }
 
-  const initialApiMatch = matchAPIRouteAtBasePath(apiRouteMap, url.pathname, farmApiBasePath);
+  const initialPathname = url.pathname;
+  const initialApiMatch = matchAPIRouteAtBasePath(apiRouteMap, initialPathname, farmApiBasePath);
   const isInitialApiRequest = Boolean(initialApiMatch) ||
-    isFarmAPIPathname(url.pathname, farmApiBasePath) || isFarmAPIPathname(url.pathname);
+    isFarmAPIPathname(initialPathname, farmApiBasePath) || isFarmAPIPathname(initialPathname);
 
   ${
     ctx.actionsEnabled
@@ -1562,10 +1559,12 @@ ${
     if (imageResponse) return imageResponse;
   }
 
-  // A plain clone of the request would let some undici versions cancel the original's body when the
-  // declined clone is collected, before a server action reads it.
-  const apiResponse = await handleAPIRequest(cloneFarmRequestWithContext(request));
-  if (apiResponse) {
+  // Reuse hits and misses unless middleware rewrote the path. Cloning a miss would tee an action's body.
+  const apiMatch = url.pathname === initialPathname
+    ? initialApiMatch
+    : matchAPIRouteAtBasePath(apiRouteMap, url.pathname, farmApiBasePath);
+  if (apiMatch) {
+    const apiResponse = await handleAPIRequest(cloneFarmRequestWithContext(request), apiMatch);
     return applyProductionMiddlewareHeaders(apiResponse, middlewareHeaders);
   }
   ${
@@ -3049,8 +3048,11 @@ ${
   return _runWithAPIRequestRuntime({`
 }
     basePath: farmApiBasePath,
-    dispatch: async (localRequest) =>
-      (await handleAPIRequest(localRequest)) ?? Response.json({ error: 'Not Found' }, { status: 404 }),
+    dispatch: async (localRequest) => {
+      const match = matchAPIRouteAtBasePath(apiRouteMap, new URL(localRequest.url).pathname, farmApiBasePath);
+      if (!match) return Response.json({ error: 'Not Found' }, { status: 404 });
+      return handleAPIRequest(localRequest, match);
+    },
   }, () => _runWithCurrentRequest(request, () =>
     _runWithAfterRequest(request, () => handleFarmPageOrMarkdown(request, context), context)
   ))${i18n ? ")" : ""};

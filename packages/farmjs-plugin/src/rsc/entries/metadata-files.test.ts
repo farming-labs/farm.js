@@ -193,7 +193,9 @@ describe("RSC metadata files: generated code", () => {
       'import.meta.glob("/src/app/**/{sitemap,robots,manifest,llms,llms-full}.{ts,js}", { eager: true })',
     );
     const middleware = entry.indexOf("await executeMiddleware(request, context)");
-    const api = entry.indexOf("await handleAPIRequest(cloneFarmRequestWithContext(request))");
+    const api = entry.indexOf(
+      "await handleAPIRequest(cloneFarmRequestWithContext(request), apiMatch)",
+    );
     const images = entry.indexOf("await handleFarmMetadataImageRequest(request)");
     const routeFiles = entry.indexOf("await handleFarmAppMetadataRoute(request, context)");
     expect(api).toBeGreaterThan(middleware);
