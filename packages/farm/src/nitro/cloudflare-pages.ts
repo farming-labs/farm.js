@@ -1,0 +1,143 @@
+import path from "node:path";
+
+/** Cloudflare applies this many rules of a `_headers` file and skips the rest of the file. */
+export const FARM_CLOUDFLARE_HEADER_RULE_LIMIT = 100;
+
+/**
+ * The first handler of a Cloudflare Pages worker.
+ *
+ * Nitro's Workers entry exposes the worker's bindings on `globalThis.__env__` for each request;
+ * its Pages entry does not. Farm's env reader and unstorage's Cloudflare drivers look for them
+ * there, so it is set before any route runs.
+ *
+ * It also answers `pages`, the prerendered pages, from their files. Cloudflare serves a file
+ * without the worker only when `_routes.json` names its URL, and that file holds 100 rules. Any
+ * other page would render on each request, which fails when it reads files of the build machine.
+ * Nitro adds the headers of the page's route rule to the response.
+ */
+export function createFarmCloudflarePagesHandler(pages: readonly string[]): string {
+  return `const pages = new Set(${JSON.stringify(pages)})
+
+export default async function farmCloudflarePages(event) {
+  const env = event.req.runtime?.cloudflare?.env
+  if (env) globalThis.__env__ = env
+  if (!env?.ASSETS || !pages.has(event.url.pathname)) return
+  if (event.req.method !== "GET" && event.req.method !== "HEAD") return
+  const response = await env.ASSETS.fetch(event.req)
+  if (response.status !== 404) return response
+}
+`;
+}
+
+interface HeaderRule {
+  path: string;
+  lines: string[];
+}
+
+/** The rules of a `_headers` file, each with its own lines, and the lines before the first. */
+function parseHeaderRules(source: string): { preamble: string[]; rules: HeaderRule[] } {
+  const preamble: string[] = [];
+  const rules: HeaderRule[] = [];
+  for (const line of source.split("\n")) {
+    const text = line.trim();
+    if (/^(?:\/|[^\s:]+:\/\/)/.test(text)) rules.push({ path: text, lines: [line] });
+    else (rules.at(-1)?.lines ?? preamble).push(line);
+  }
+  return { preamble, rules };
+}
+
+/**
+ * Fits a `_headers` file into Cloudflare's limit. Every prerendered page has a rule and Nitro
+ * writes deeper paths first, so past 100 pages the rules that were skipped were those of `/` and
+ * of the hashed scripts.
+ *
+ * Every rule that is not a page's stays. The pages Cloudflare serves without the worker
+ * (`isStatic`) take what is left first: the worker sends the others with their headers. Returns
+ * null for a file within the limit, and in `unlisted` the static pages that found no room.
+ */
+export function fitFarmCloudflareHeaderRules(
+  source: string,
+  pages: ReadonlySet<string>,
+  isStatic: (page: string) => boolean,
+): { source: string; unlisted: string[]; otherRules: number } | null {
+  const { preamble, rules } = parseHeaderRules(source);
+  if (rules.length <= FARM_CLOUDFLARE_HEADER_RULE_LIMIT) return null;
+  // Nitro's rules follow those of the app's own `public/_headers`, which can name a page too.
+  const pageRules = new Map<string, HeaderRule>();
+  for (const rule of rules) if (pages.has(rule.path)) pageRules.set(rule.path, rule);
+  const otherRules = rules.length - pageRules.size;
+  const staticPages = [...pageRules.keys()].filter(isStatic);
+  const listed = new Set(
+    [...new Set([...staticPages, ...pageRules.keys()])].slice(
+      0,
+      Math.max(0, FARM_CLOUDFLARE_HEADER_RULE_LIMIT - otherRules),
+    ),
+  );
+  const kept = rules.filter((rule) => pageRules.get(rule.path) !== rule || listed.has(rule.path));
+  return {
+    source: [...preamble, ...kept.flatMap((rule) => rule.lines)].join("\n"),
+    unlisted: staticPages.filter((page) => !listed.has(page)),
+    otherRules,
+  };
+}
+
+/** Whether a rule of `_routes.json` covers a page, as Cloudflare matches them. */
+function isExcludedFromWorker(page: string, rule: string): boolean {
+  const trim = (pathname: string) => pathname.replace(/(.)\/$/, "$1");
+  if (!rule.endsWith("*")) return trim(rule) === trim(page);
+  const prefix = rule.slice(0, -1);
+  return page.startsWith(prefix) || page === trim(prefix);
+}
+
+/**
+ * Applies `fitFarmCloudflareHeaderRules` to the output of a Cloudflare preset. On Pages, a page
+ * whose rule found no room also leaves `_routes.json`, so the worker serves it with its headers.
+ */
+export async function fitFarmCloudflareOutput(options: {
+  /** Where the preset wrote `_headers`, and `_routes.json` on Pages. */
+  outputDir: string;
+  pages: readonly string[];
+  fs: typeof import("fs/promises");
+  warn: (message: string) => void;
+}): Promise<void> {
+  const { outputDir, fs, warn } = options;
+  const read = (name: string) =>
+    fs.readFile(path.join(outputDir, name), "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+  const headers = await read("_headers");
+  if (headers === null) return;
+  const routesSource = await read("_routes.json");
+  const routes = routesSource && (JSON.parse(routesSource) as { exclude?: string[] });
+  // Workers has no such file: it looks for an asset before it runs the worker.
+  let excluded = routes ? (routes.exclude ?? []) : ["/*"];
+  const isStatic = (page: string) => excluded.some((rule) => isExcludedFromWorker(page, rule));
+
+  const fitted = fitFarmCloudflareHeaderRules(headers, new Set(options.pages), isStatic);
+  if (!fitted) return;
+  await fs.writeFile(path.join(outputDir, "_headers"), fitted.source);
+  if (fitted.otherRules > FARM_CLOUDFLARE_HEADER_RULE_LIMIT) {
+    warn(
+      `⚠️  This build has ${fitted.otherRules} header rules that belong to no prerendered page. ` +
+        `Cloudflare applies the first ${FARM_CLOUDFLARE_HEADER_RULE_LIMIT} of _headers and skips the rest.`,
+    );
+  }
+  if (routes && fitted.unlisted.length > 0) {
+    excluded = excluded.filter(
+      (rule) =>
+        rule.endsWith("*") || !fitted.unlisted.some((page) => isExcludedFromWorker(page, rule)),
+    );
+    await fs.writeFile(
+      path.join(outputDir, "_routes.json"),
+      JSON.stringify({ ...routes, exclude: excluded }, null, 2),
+    );
+  }
+  const withoutHeaders = fitted.unlisted.filter(isStatic).length;
+  if (withoutHeaders > 0) {
+    warn(
+      `⚠️  Cloudflare serves ${withoutHeaders} prerendered page(s) without the headers Farm.js ` +
+        `sets for them: it applies at most ${FARM_CLOUDFLARE_HEADER_RULE_LIMIT} header rules.`,
+    );
+  }
+}

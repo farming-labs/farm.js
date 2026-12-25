@@ -152,6 +152,11 @@ page as `about.html`, served at `/about` together with its `headers()` rules fro
 When `trailingSlash: true` asks for `/about/`, Farm.js writes `about/index.html` instead. Netlify
 and Vercel builds write prerendered pages the same way.
 
+Cloudflare Pages reads at most 100 rules from `_headers`, and as many from `_routes.json`, which
+names the files it serves without the worker. In a site with more prerendered pages than that, the
+worker sends the other pages from their files, with the same headers. Requests for them count as
+Functions requests.
+
 ### Guarded static pages on Vercel
 
 A page that middleware guards renders on request on every target. On Vercel, a middleware file with
