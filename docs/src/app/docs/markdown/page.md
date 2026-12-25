@@ -307,6 +307,9 @@ in production. What a request at the page's URL gets when its `Accept` names `te
 Every prerendered page sends the `Link` header and has a working `.md` URL, so agents can follow
 the header or request the `.md` URL directly.
 
+The Markdown is converted from the HTML file the build wrote, so it matches what visitors see. It
+also works for a page that reads files only the build machine has, such as a blog post's source.
+
 ### Cookies and caching
 
 Converted mirrors preserve the page response's `Set-Cookie` headers, including on redirects,
