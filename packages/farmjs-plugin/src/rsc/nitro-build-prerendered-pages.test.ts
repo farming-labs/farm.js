@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -26,8 +26,17 @@ export default {
     if (pathname !== "/__farm/rsc-prerender-routes") {
       return new Response("static " + pathname, { headers: { "content-type": "text/html" } });
     }
-    const alternates = { "/caf%C3%A9": "/caf%C3%A9.md", "/private": null };
-    return new Response("<!doctype html><!--" + JSON.stringify(alternates) + "-->", {
+    const listed = {
+      "/caf%C3%A9": {
+        markdown: "/caf%C3%A9.md",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Link", value: "</a.css>; rel=preload" },
+        ],
+      },
+      "/private": { markdown: null, headers: [] },
+    };
+    return new Response("<!doctype html><!--" + JSON.stringify(listed) + "-->", {
       headers: { "content-type": "text/html", "x-nitro-prerender": "%2Fcaf%C3%A9,%2Fprivate" },
     });
   },
@@ -86,6 +95,16 @@ describe("the prerendered pages an RSC server reads", () => {
     },
     60_000,
   );
+
+  it("are sent with their headers on Netlify", async () => {
+    const root = path.dirname(await buildFixture("netlify"));
+    const headers = readFileSync(path.join(root, "dist/_headers"), "utf-8");
+    expect(headers).toContain(
+      '/caf%C3%A9\n  link: </caf%C3%A9.md>; rel="alternate"; type="text/markdown", ' +
+        "</a.css>; rel=preload\n  x-frame-options: DENY\n",
+    );
+    expect(headers).not.toContain("/private");
+  }, 60_000);
 
   it("come from the asset server on Cloudflare Workers", async () => {
     const asked: string[] = [];

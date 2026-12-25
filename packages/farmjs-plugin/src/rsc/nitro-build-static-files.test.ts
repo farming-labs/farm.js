@@ -19,8 +19,15 @@ export default {
     const url = new URL(request.url);
     if (process.env.FARM_RSC_PRERENDER === "1") {
       if (url.pathname === "/__farm/rsc-prerender-routes") {
-        const alternates = { "/about": "/about.md", "/caf%C3%A9": "/caf%C3%A9.md" };
-        return new Response("<!doctype html><!--" + JSON.stringify(alternates) + "-->", {
+        const headers = [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Cache-Control", value: "public, max-age=60" },
+        ];
+        const listed = {
+          "/about": { markdown: "/about.md", headers: [] },
+          "/caf%C3%A9": { markdown: "/caf%C3%A9.md", headers },
+        };
+        return new Response("<!doctype html><!--" + JSON.stringify(listed) + "-->", {
           headers: {
             "content-type": "text/html",
             "x-nitro-prerender": "%2F,%2Fabout,%2Fabout.rsc,%2Fcaf%C3%A9",
@@ -109,7 +116,7 @@ describe("static files of a self-hosted RSC build", () => {
   });
 
   it("has browsers revalidate a prerendered page and its payload", async () => {
-    for (const pathname of ["/", "/about", "/about.rsc", "/caf%C3%A9"]) {
+    for (const pathname of ["/", "/about", "/about.rsc"]) {
       const response = await get(pathname);
       expect(await response.text()).toBe(`static ${pathname}`);
       expect(response.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
@@ -118,6 +125,14 @@ describe("static files of a self-hosted RSC build", () => {
     const script = await get("/assets/app.js");
     expect(script.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     expect((await get("/clip.mp4")).headers.has("cache-control")).toBe(false);
+  });
+
+  it("sends a prerendered page with the headers() that apply to it", async () => {
+    const page = await get("/caf%C3%A9");
+    expect(await page.text()).toBe("static /caf%C3%A9");
+    expect(page.headers.get("x-frame-options")).toBe("DENY");
+    expect(page.headers.get("cache-control")).toBe("public, max-age=60");
+    expect((await get("/about")).headers.has("x-frame-options")).toBe(false);
   });
 
   it("links a prerendered page to its Markdown", async () => {

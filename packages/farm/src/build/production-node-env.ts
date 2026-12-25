@@ -11,7 +11,11 @@ export { createNitroStaticRangePlugin } from "../nitro/static-range";
 export { startFarmClientBrotliAssets } from "../nitro/client-brotli-assets";
 // Its Cloudflare Pages worker answers prerendered pages, and its servers read them for their
 // Markdown, as Farm.js's own build's do.
-export { FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE } from "../nitro/cloudflare-pages";
+export {
+  FARM_CLOUDFLARE_HEADER_RULE_LIMIT,
+  FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE,
+  fitFarmCloudflareOutput,
+} from "../nitro/cloudflare-pages";
 export {
   createFarmPrerenderedPagesModule,
   FARM_PRERENDERED_PAGES_MODULE_FILE,
@@ -23,6 +27,7 @@ export { installFarmCompileCacheLauncher, prewarmFarmCompileCache } from "../nit
 export {
   createFarmVercelCanonicalSlashRoutes,
   createFarmVercelMarkdownRoutes,
+  orderFarmVercelSourceRoutes,
 } from "../nitro/vercel-assets";
 
 const productionNodeEnvStateKey = Symbol.for("@farm.js/core/production-node-env-state");

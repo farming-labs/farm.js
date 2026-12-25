@@ -15,8 +15,13 @@ export default {
     if (url.pathname !== "/__farm/rsc-prerender-routes") {
       return new Response("page", { headers: { "content-type": "text/html" } });
     }
-    const alternates = { "/": "/index.md", "/about": "/about.md", "/private": null };
-    return new Response("<!doctype html><!--" + JSON.stringify(alternates) + "-->", {
+    const headers = [{ key: "X-Frame-Options", value: "DENY" }];
+    const listed = {
+      "/": { markdown: "/index.md", headers: [] },
+      "/about": { markdown: "/about.md", headers },
+      "/private": { markdown: null, headers },
+    };
+    return new Response("<!doctype html><!--" + JSON.stringify(listed) + "-->", {
       headers: { "content-type": "text/html", "x-nitro-prerender": "%2F,%2Fabout,%2Fprivate" },
     });
   },
@@ -26,6 +31,7 @@ interface VercelRoute {
   src?: string;
   dest?: string;
   handle?: string;
+  headers?: Record<string, string>;
   has?: { key: string; value: string }[];
 }
 
@@ -66,7 +72,8 @@ describe("prerendered pages of an RSC build on Vercel", () => {
       if (route.handle === "filesystem") return "files";
       if (!new RegExp(`^(?:${route.src})$`).test(pathname)) continue;
       if (route.has?.some(({ value }) => !new RegExp(`^(?:${value})$`).test(accept))) continue;
-      return route.dest;
+      // A page's header route names no destination: it ends the routing, and the file is served.
+      return route.dest ?? "files";
     }
   }
 
@@ -87,5 +94,24 @@ describe("prerendered pages of an RSC build on Vercel", () => {
     const server = routes.at(-1)?.dest;
     expect(destination("/about/")).toBe(server);
     expect(destination("/private/")).toBe(server);
+  });
+
+  it("sends a page's file with its headers and the link to its Markdown", () => {
+    // Vercel stops at the first route that matches the URL, so a page's headers come from there.
+    const headers = (page: string) => {
+      const route = routes.find(
+        ({ src, has }) => src && !has && new RegExp(`^(?:${src})$`).test(page),
+      )!;
+      const [, matched] = new RegExp(`^(?:${route.src})$`).exec(page)!;
+      return Object.entries(route.headers ?? {}).map(
+        ([key, value]) => `${key}: ${value.replace("$1", matched ?? "")}`,
+      );
+    };
+    const link = (markdown: string) => `link: <${markdown}>; rel="alternate"; type="text/markdown"`;
+    expect(headers("/")).toEqual([link("/index.md")]);
+    expect(headers("/about")).toEqual([link("/about.md"), "x-frame-options: DENY"]);
+    expect(headers("/private")).toEqual(["x-frame-options: DENY"]);
+    // As from the server, a client navigation gets the page's headers.
+    expect(headers("/about.rsc")).toEqual(["x-frame-options: DENY"]);
   });
 });

@@ -110,24 +110,15 @@ export function buildFarmVercelRoutes(options: {
   } = options;
   const filesystemIndex = presetRoutes.findIndex((route) => route.handle === "filesystem");
   const sourceRoutes = filesystemIndex >= 0 ? presetRoutes.slice(0, filesystemIndex) : [];
-  // Nitro emits the document cookie after route rules that can end routing. Move only that
-  // cookie ahead of them, leaving other rules in their original order.
-  const cookieRoutes: FarmVercelRoute[] = [];
-  const preservedSourceRoutes: FarmVercelRoute[] = [];
-  for (const route of sourceRoutes) {
-    if (route.continue && route.headers?.["Set-Cookie"]?.startsWith("__vdpl=")) {
-      cookieRoutes.push(route);
-    } else if (!isNitroPublicAssetCacheRoute(route)) {
-      preservedSourceRoutes.push(route);
-    }
-  }
 
   return [
-    ...cookieRoutes,
-    ...markdownRoutes,
-    ...middlewareRoutes,
-    ...groupFarmVercelPageHeaderRoutes(preservedSourceRoutes, prerenderedPages),
-    ...canonicalSlashRoutes,
+    ...orderFarmVercelSourceRoutes({
+      sourceRoutes: sourceRoutes.filter((route) => !isNitroPublicAssetCacheRoute(route)),
+      prerenderedPages,
+      markdownRoutes,
+      middlewareRoutes,
+      canonicalSlashRoutes,
+    }),
     createFarmVercelImmutableAssetRoute(),
     // After the immutable route, whose `continue` gives a copy the file's Cache-Control.
     ...brotliRoutes,
@@ -139,6 +130,35 @@ export function buildFarmVercelRoutes(options: {
         dest: "/__nitro",
       },
     ]),
+  ];
+}
+
+/**
+ * The routes ahead of the static files, in the order `buildFarmVercelRoutes` describes. The RSC
+ * build, which keeps the preset's other routes, orders its own the same way.
+ */
+export function orderFarmVercelSourceRoutes(options: {
+  /** The preset's routes before its `filesystem` handler. */
+  sourceRoutes: readonly FarmVercelRoute[];
+  prerenderedPages: readonly string[];
+  markdownRoutes: readonly FarmVercelRoute[];
+  middlewareRoutes?: readonly FarmVercelRoute[];
+  canonicalSlashRoutes: readonly FarmVercelRoute[];
+}): FarmVercelRoute[] {
+  // Nitro emits the document cookie after route rules that can end routing. Move only that
+  // cookie ahead of them, leaving other rules in their original order.
+  const cookieRoutes: FarmVercelRoute[] = [];
+  const otherRoutes: FarmVercelRoute[] = [];
+  for (const route of options.sourceRoutes) {
+    const isCookieRoute = route.continue && route.headers?.["Set-Cookie"]?.startsWith("__vdpl=");
+    (isCookieRoute ? cookieRoutes : otherRoutes).push(route);
+  }
+  return [
+    ...cookieRoutes,
+    ...options.markdownRoutes,
+    ...(options.middlewareRoutes ?? []),
+    ...groupFarmVercelPageHeaderRoutes(otherRoutes, options.prerenderedPages),
+    ...options.canonicalSlashRoutes,
   ];
 }
 

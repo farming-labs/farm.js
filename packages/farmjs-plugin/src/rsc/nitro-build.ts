@@ -599,6 +599,14 @@ interface PrerenderedFile {
   fileName: string;
 }
 
+/** What the RSC entry tells the build about a static page. */
+interface PrerenderedPage {
+  /** The URL of its Markdown, or null without one. */
+  markdown: string | null;
+  /** The config `headers()` that apply to it. */
+  headers: { key: string; value: string }[];
+}
+
 /** The route the RSC entry answers, during the prerender pass only, with its static pages. */
 const FARM_PRERENDER_ROUTES_PATH = "/__farm/rsc-prerender-routes";
 
@@ -606,14 +614,14 @@ const FARM_PRERENDER_ROUTES_PATH = "/__farm/rsc-prerender-routes";
  * Prerender the app's static pages and their RSC payloads into the public output with Nitro's
  * prerenderer, which serves them before the server on every preset. The RSC entry lists the pages
  * (it has the route modules and their generateStaticParams), through Nitro's x-nitro-prerender
- * header on a seed route that is removed afterwards. Returns the URL paths of the pages it wrote,
- * each with the URL of its Markdown, or null without one, and every file, payloads included.
+ * header on a seed route that is removed afterwards. Returns the pages it wrote by URL path, and
+ * every file, payloads included.
  */
 async function prerenderRscPages(
   nitro: Nitro,
   prerender: (nitro: Nitro) => Promise<void>,
   viteDistDir: string,
-): Promise<{ pages: Map<string, string | null>; files: PrerenderedFile[] }> {
+): Promise<{ pages: Map<string, PrerenderedPage>; files: PrerenderedFile[] }> {
   nitro.options.prerender = {
     ...nitro.options.prerender,
     routes: [FARM_PRERENDER_ROUTES_PATH],
@@ -629,7 +637,7 @@ async function prerenderRscPages(
     });
   });
   let seedError: { message?: string } | undefined;
-  let alternates: Record<string, string | null> = {};
+  let listed: Record<string, PrerenderedPage> = {};
   const failedPages: string[] = [];
   const pagePaths: string[] = [];
   const files: PrerenderedFile[] = [];
@@ -645,16 +653,18 @@ async function prerenderRscPages(
       return;
     }
     seedError = route.error;
-    alternates = readMarkdownAlternates(route.contents);
+    listed = readListedPages(route.contents);
     removeSeedOutput(nitro, route.fileName);
   });
-  const previous = process.env.FARM_RSC_PRERENDER;
-  process.env.FARM_RSC_PRERENDER = "1";
+  const restoreEnv = setEnv({
+    FARM_RSC_PRERENDER: "1",
+    // Without it the entry lists no page that config headers apply to.
+    FARM_RSC_PRERENDER_HEADERS: sendsStaticFileHeaders(nitro) ? "1" : undefined,
+  });
   try {
     await prerender(nitro);
   } finally {
-    if (previous === undefined) delete process.env.FARM_RSC_PRERENDER;
-    else process.env.FARM_RSC_PRERENDER = previous;
+    restoreEnv();
   }
   if (seedError) {
     // The server could not start in place (for example, a runtime package only the server output
@@ -668,38 +678,118 @@ async function prerenderRscPages(
     // A page that asks to be static and fails to render fails the build, as in Next.js.
     throw new Error(`[FARM] Prerendering failed for:\n  ${failedPages.join("\n  ")}`);
   }
-  const pages = new Map(pagePaths.map((page) => [page, alternates[page] ?? null]));
-  addPrerenderedPageHeaders(nitro, pages);
+  const pages = new Map(
+    pagePaths.map((page) => [page, listed[page] ?? { markdown: null, headers: [] }]),
+  );
+  await addPrerenderedPageHeaders(nitro, pages);
   return { pages, files };
 }
 
-/** Each static page's Markdown URL, or null without one, from the seed route's answer. */
-function readMarkdownAlternates(contents: string | undefined): Record<string, string | null> {
+/** Sets these environment variables, or removes the undefined ones, until the returned call. */
+function setEnv(values: Record<string, string | undefined>): () => void {
+  const previous = Object.keys(values).map((name) => [name, process.env[name]] as const);
+  const apply = (entries: Iterable<readonly [string, string | undefined]>) => {
+    for (const [name, value] of entries) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  };
+  apply(Object.entries(values));
+  return () => apply(previous);
+}
+
+/** The static pages by URL path, from the seed route's answer. */
+function readListedPages(contents: string | undefined): Record<string, PrerenderedPage> {
   const json = contents?.match(/<!--(\{.*\})-->/s)?.[1];
-  return json ? (JSON.parse(json) as Record<string, string | null>) : {};
+  return json ? (JSON.parse(json) as Record<string, PrerenderedPage>) : {};
 }
 
 /**
- * Where the server sends the static files itself, the headers Farm.js's own build sends with a
- * prerendered page and its payload. Both must be revalidated: without `Cache-Control`, a browser
- * may keep them by their `Last-Modified` date, and a page kept over a deployment names script files
- * the new one no longer has. The page also links to its Markdown, as it does when the server
- * renders it. Other presets' hosts revalidate pages by default, and limit the rules a site can have.
+ * Whether static files are sent with the headers of Nitro's route rules: by the server itself, or by
+ * a host whose preset writes them to its configuration.
  */
-function addPrerenderedPageHeaders(nitro: Nitro, pages: Map<string, string | null>): void {
-  if (!nitro.options.serveStatic) return;
-  const cacheControl = { "cache-control": "public, max-age=0, must-revalidate" };
-  for (const [page, alternate] of pages) {
-    const link = alternate && { Link: `<${alternate}>; rel="alternate"; type="text/markdown"` };
-    addRouteHeaders(nitro, page, { ...cacheControl, ...link });
-    addRouteHeaders(nitro, `${page.endsWith("/") ? `${page}index` : page}.rsc`, cacheControl);
+function sendsStaticFileHeaders({ options }: Nitro): boolean {
+  return (
+    Boolean(options.serveStatic) ||
+    options.preset === "vercel" ||
+    options.preset === "netlify" ||
+    isRscWorkersPreset(options.preset)
+  );
+}
+
+/**
+ * The headers Farm.js's own build sends with a prerendered page and its payload: the page's link to
+ * its Markdown, as when the server renders it, and the config `headers()` for both.
+ *
+ * Where the server sends the files, both must be revalidated too: without `Cache-Control`, a browser
+ * may keep them by their `Last-Modified` date, and a page kept over a deployment names script files
+ * the new one no longer has. The hosts do that by default, and limit the rules a site can have.
+ */
+async function addPrerenderedPageHeaders(
+  nitro: Nitro,
+  pages: Map<string, PrerenderedPage>,
+): Promise<void> {
+  if (!sendsStaticFileHeaders(nitro)) return;
+  // Past Cloudflare's limit the worker sends a page with its headers, but a payload without them:
+  // Nitro's worker sends a file under its own name before any rule. Leave the room to the pages.
+  const { FARM_CLOUDFLARE_HEADER_RULE_LIMIT: limit = 0 } =
+    await import("@farm.js/core/internal/production-node-env");
+  const payloadHeaders =
+    !isRscWorkersPreset(nitro.options.preset) ||
+    Object.keys(nitro.options.routeRules).length + pages.size * 2 < limit;
+  const defaults: Record<string, string> = nitro.options.serveStatic
+    ? { "cache-control": "public, max-age=0, must-revalidate" }
+    : {};
+  for (const [page, { markdown, headers }] of pages) {
+    const link = markdown
+      ? { link: `<${markdown}>; rel="alternate"; type="text/markdown"` }
+      : undefined;
+    addRouteHeaders(nitro, page, { ...defaults, ...link }, headers);
+    if (payloadHeaders) addRouteHeaders(nitro, payloadPathname(page), defaults, headers);
   }
   nitro.routing.sync();
 }
 
-function addRouteHeaders(nitro: Nitro, pathname: string, headers: Record<string, string>): void {
+/** The URL a client navigation to a page asks for. */
+function payloadPathname(page: string): string {
+  return `${page.endsWith("/") ? `${page}index` : page}.rsc`;
+}
+
+/** Adds a route rule, with config headers applied as the server applies them to a response. */
+function addRouteHeaders(
+  nitro: Nitro,
+  pathname: string,
+  defaults: Record<string, string>,
+  configured: PrerenderedPage["headers"],
+): void {
+  const headers = new Headers(defaults);
+  for (const { key, value } of configured) {
+    if (key.toLowerCase() === "link") headers.append(key, value);
+    else headers.set(key, value);
+  }
+  const added: Record<string, string> = {};
+  headers.forEach((value, key) => (added[key] = value));
+  if (Object.keys(added).length === 0) return;
   const rule = nitro.options.routeRules[pathname];
-  nitro.options.routeRules[pathname] = { ...rule, headers: { ...headers, ...rule?.headers } };
+  nitro.options.routeRules[pathname] = { ...rule, headers: { ...added, ...rule?.headers } };
+}
+
+/**
+ * Fits the header rules of the prerendered pages into Cloudflare's limits, as Farm.js's own build
+ * does: the worker sends a page whose rule found no room, with its headers. Loaded here, not with
+ * this module, because it came to @farm.js/core with the worker's handler for those pages.
+ */
+async function fitCloudflarePageHeaders(nitro: Nitro, pages: readonly string[]): Promise<void> {
+  const { fitFarmCloudflareOutput } = await import("@farm.js/core/internal/production-node-env");
+  if (typeof fitFarmCloudflareOutput !== "function") return;
+  const { dir, publicDir } = nitro.options.output;
+  await fitFarmCloudflareOutput({
+    // Pages reads the rules beside its worker, and Workers from the assets directory.
+    outputDir: nitro.options.preset === "cloudflare-pages" ? dir : publicDir,
+    pages,
+    fs,
+    warn: (message) => console.warn(message),
+  });
 }
 
 /**
@@ -788,11 +878,14 @@ async function writeCloudflarePagesHandler(buildDir: string): Promise<string> {
  */
 async function routeVercelPagesAsCore(
   nitro: Nitro,
-  pages: Map<string, string | null>,
+  pages: Map<string, PrerenderedPage>,
 ): Promise<void> {
   if (nitro.options.preset !== "vercel" || pages.size === 0) return;
-  const { createFarmVercelCanonicalSlashRoutes, createFarmVercelMarkdownRoutes } =
-    await import("@farm.js/core/internal/production-node-env");
+  const {
+    createFarmVercelCanonicalSlashRoutes,
+    createFarmVercelMarkdownRoutes,
+    orderFarmVercelSourceRoutes,
+  } = await import("@farm.js/core/internal/production-node-env");
   const configPath = path.join(nitro.options.output.dir, "config.json");
   if (typeof createFarmVercelMarkdownRoutes !== "function" || !existsSync(configPath)) return;
   const config = JSON.parse(readFileSync(configPath, "utf-8")) as {
@@ -802,12 +895,24 @@ async function routeVercelPagesAsCore(
   // The last route sends every request without a file to the server.
   const dest = config.routes.at(-1)?.dest;
   if (files < 0 || !dest) return;
-  const markdownPages = [...pages].flatMap(([page, markdown]) => (markdown ? [page] : []));
-  const routes = [
-    ...createFarmVercelMarkdownRoutes(markdownPages),
-    ...createFarmVercelCanonicalSlashRoutes([...pages.keys()]),
+  const markdownPages = [...pages].flatMap(([page, { markdown }]) => (markdown ? [page] : []));
+  const toServer = <T extends object>(route: T) => ({ ...route, dest });
+  const sourceRoutes = config.routes.slice(0, files);
+  const markdownRoutes = createFarmVercelMarkdownRoutes(markdownPages).map(toServer);
+  const canonicalSlashRoutes = createFarmVercelCanonicalSlashRoutes([...pages.keys()]).map(
+    toServer,
+  );
+  config.routes = [
+    ...(typeof orderFarmVercelSourceRoutes === "function"
+      ? orderFarmVercelSourceRoutes({
+          sourceRoutes,
+          prerenderedPages: [...pages.keys(), ...[...pages.keys()].map(payloadPathname)],
+          markdownRoutes,
+          canonicalSlashRoutes,
+        })
+      : [...markdownRoutes, ...sourceRoutes, ...canonicalSlashRoutes]),
+    ...config.routes.slice(files),
   ];
-  config.routes.splice(files, 0, ...routes.map((route) => ({ ...route, dest })));
   writeFileSync(configPath, JSON.stringify(config, null, 2), "utf-8");
 }
 
@@ -1048,10 +1153,16 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     await pendingClientBrotli?.writeTo([nitro.options.output.publicDir]);
     await build(nitro);
     await routeVercelPagesAsCore(nitro, pages);
+    if (workers) {
+      await fitCloudflarePageHeaders(
+        nitro,
+        files.map(({ pathname }) => pathname),
+      );
+    }
     // Only pages with a Markdown URL are read there.
     await prerenderedFiles?.copyPages(
       nitro,
-      files.filter(({ pathname }) => pages.get(pathname)),
+      files.filter(({ pathname }) => pages.get(pathname)?.markdown),
     );
     await nitro.close();
   } catch (error) {
