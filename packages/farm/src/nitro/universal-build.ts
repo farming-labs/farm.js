@@ -358,6 +358,11 @@ import {
   precompileFarmMarkdownPages,
   type FarmMarkdownPrecompile,
 } from "../build/markdown-precompile";
+import {
+  bundlesFarmMarkdownPages,
+  farmMarkdownPageModulesPlugin,
+  getFarmMarkdownPageModuleId,
+} from "../build/markdown-page-modules";
 import { resolveFarmImageConfig, type ResolvedFarmImageConfig } from "../image-config";
 import { resolveFarmImageServerRuntime, SHARP_INSTALL_HINT } from "../image-runtime";
 import { VERCEL_OG_INSTALL_HINT } from "../optional-peer";
@@ -1946,7 +1951,9 @@ export async function buildUniversal(
         });
     const routeRuntimeManifestResultPromise = Promise.allSettled([routeRuntimeManifestPromise]);
     markdownPrecompile = precompileFarmMarkdownPages(
-      collectFarmPrerenderedMarkdownBodies(pageRoutes),
+      bundlesFarmMarkdownPages(preset)
+        ? collectFarmMarkdownPageBodies(pageRoutes).map(({ body }) => body)
+        : collectFarmPrerenderedMarkdownBodies(pageRoutes),
       farmCoreRoot,
       {
         cacheFile: path.join(root, distDir, "cache", "mdx-precompile.json"),
@@ -2044,6 +2051,7 @@ export async function buildUniversal(
         hydrationPlanCache,
         rendererBuildLifetime,
         sourceSnapshot,
+        markdownPrecompile?.pages,
       );
 
     // Route metadata and the client/SSR graphs read independent inputs. Drain
@@ -2201,18 +2209,27 @@ export async function buildUniversal(
  * config makes them static without revalidation, as collectSSGPages reads it. A page this misses
  * still prerenders, compiling when it renders.
  */
-function collectFarmPrerenderedMarkdownBodies(pageRoutes: UniversalPageRoute[]): string[] {
+function collectFarmPrerenderedMarkdownBodies(pageRoutes: readonly UniversalPageRoute[]): string[] {
   const bodies: string[] = [];
-  for (const route of pageRoutes) {
-    if (route.source === undefined || !isFarmMarkdownPageFile(route.modulePath)) continue;
-    const { body } = parseMarkdownFrontmatter(route.source);
+  for (const { body, source } of collectFarmMarkdownPageBodies(pageRoutes)) {
     const rendering = resolveRouteRenderingConfig(
       readFarmMarkdownRouteConfig(body) as RouteModule,
-      route.source,
+      source,
     );
     if (rendering.ssg && rendering.revalidate === undefined) bodies.push(body);
   }
   return bodies;
+}
+
+/** The Markdown pages of the app: the files that are a route's module, without their frontmatter. */
+function collectFarmMarkdownPageBodies(
+  pageRoutes: readonly UniversalPageRoute[],
+): Array<{ body: string; source: string; filePath: string }> {
+  return pageRoutes.flatMap(({ source, modulePath }) =>
+    source === undefined || !isFarmMarkdownPageFile(modulePath)
+      ? []
+      : [{ body: parseMarkdownFrontmatter(source).body, source, filePath: modulePath }],
+  );
 }
 
 /**
@@ -7465,6 +7482,7 @@ async function buildSSRInMemory(
   hydrationPlanCache: Map<string, ClientModuleHydrationPlan>,
   rendererBuildLifetime: AbortSignal,
   sourceSnapshot?: FarmSourceSnapshotStore,
+  markdownPrecompiledPages?: Promise<Map<string, string>>,
 ): Promise<{
   bundle: OutputBundle;
   entryFile: string;
@@ -7964,6 +7982,14 @@ async function buildSSRInMemory(
                   ...(config.layers || []).map((layer) => layer.configFile),
                 ].filter((file): file is string => Boolean(file)),
               ),
+            ]
+          : []),
+        ...(bundlesFarmMarkdownPages(preset)
+          ? [
+              farmMarkdownPageModulesPlugin({
+                pages: collectFarmMarkdownPageBodies(pageRoutes),
+                precompiled: markdownPrecompiledPages,
+              }),
             ]
           : []),
         {
@@ -9090,7 +9116,13 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
       source: ${JSON.stringify(route.source ?? "")},
       filePath: ${JSON.stringify(toBakedMarkdownSourcePath(config.root, route.modulePath))},
       components: farmMdxComponents,
-      config: farmMdxConfig,${isReactRenderer(config.renderer) ? "" : "\n      renderer: React,"}
+      config: farmMdxConfig,${isReactRenderer(config.renderer) ? "" : "\n      renderer: React,"}${
+        bundlesFarmMarkdownPages(preset)
+          ? `\n      compiled: () => import(${JSON.stringify(
+              getFarmMarkdownPageModuleId(parseMarkdownFrontmatter(route.source ?? "").body),
+            )}),`
+          : ""
+      }
     }),
     markdownSource: {
       filePath: ${JSON.stringify(

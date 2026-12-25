@@ -42,7 +42,17 @@ export interface FarmMarkdownPageModuleInput extends FarmMarkdownPageSource {
    * primitives, so the renderer only gets elements it created.
    */
   renderer?: FarmMarkdownPageRenderer;
+  /**
+   * Loads the page's compiled code, which the build bundles for a runtime that can't compile code
+   * from a string. Without it, the page is compiled when it first renders.
+   */
+  compiled?: () => Promise<{ default: FarmMarkdownPageCode }>;
 }
+
+/** A page's compiled code: a function that returns the page's exports. */
+type FarmMarkdownPageCode = (
+  options: Record<string, unknown>,
+) => Promise<{ default: ComponentType<any> }>;
 
 export type FarmMarkdownPageRenderer = Pick<
   FarmRendererServerModule,
@@ -148,7 +158,7 @@ export async function compileFarmMarkdownPage(body: string): Promise<string> {
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
   code: string,
-) => (options: Record<string, unknown>) => Promise<{ default: ComponentType<any> }>;
+) => FarmMarkdownPageCode;
 
 let reactJsxRuntimePromise: Promise<typeof import("react/jsx-runtime")> | undefined;
 let reactModulePromise: Promise<Pick<FarmMarkdownPageRenderer, "createElement">> | undefined;
@@ -167,14 +177,14 @@ function getReactModule() {
 
 /** Runs compiled page code as `run` from @mdx-js/mdx does, without loading the compiler. */
 async function runFarmMarkdownPage(
-  code: string,
+  run: FarmMarkdownPageCode,
   filePath: string,
   renderer: FarmMarkdownPageRenderer | undefined,
 ) {
   const { Fragment, jsx, jsxs } = renderer
     ? createFarmMarkdownJsxRuntime(renderer)
     : await getReactJsxRuntime();
-  const evaluated = await new AsyncFunction(code)({
+  const evaluated = await run({
     Fragment,
     jsx,
     jsxs,
@@ -221,9 +231,12 @@ async function evaluateMdxSource(
   body: string,
   filePath: string,
   renderer: FarmMarkdownPageRenderer | undefined,
+  compiled: FarmMarkdownPageModuleInput["compiled"],
 ) {
-  const code = precompiledFarmMarkdownPage(body) ?? (await compileFarmMarkdownPage(body));
-  return runFarmMarkdownPage(code, filePath, renderer);
+  const run = compiled
+    ? (await compiled()).default
+    : new AsyncFunction(precompiledFarmMarkdownPage(body) ?? (await compileFarmMarkdownPage(body)));
+  return runFarmMarkdownPage(run, filePath, renderer);
 }
 
 type FarmMarkdownRouteConfig = Pick<RouteModule, "dynamic" | "revalidate" | "ssg">;
@@ -298,7 +311,12 @@ export function createFarmMarkdownRouteModule(
   let componentsPromise: Promise<FarmMdxComponents> | undefined;
 
   const loadContent = async () => {
-    evaluatedPromise ??= evaluateMdxSource(body, input.filePath, input.renderer) as Promise<{
+    evaluatedPromise ??= evaluateMdxSource(
+      body,
+      input.filePath,
+      input.renderer,
+      input.compiled,
+    ) as Promise<{
       default: ComponentType<any>;
     }>;
     return evaluatedPromise;
