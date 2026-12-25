@@ -738,7 +738,10 @@ follow the same route contract.
 
 **Static pages.** A page that opts in to static rendering, as in
 [Static rendering](#static-rendering), is prerendered at build time together with its RSC payload.
-A dynamic route lists its paths with `generateStaticParams()`.
+A dynamic route lists its paths with `generateStaticParams()`. One worker handles up to eight
+prerender requests at a time, limited by the available CPU parallelism. If you configure the
+Nitro plugin directly in Vite, `nitro({ config: { nitro: { prerender: { concurrency: 1 } } } })`
+renders one request at a time.
 
 - Client navigation fetches the payload at `<page>.rsc` (`/index.rsc` for `/`), so a prerendered
   page navigates without reaching the server.

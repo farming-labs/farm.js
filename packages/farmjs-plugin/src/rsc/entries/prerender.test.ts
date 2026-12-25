@@ -189,7 +189,7 @@ function payloadHelpers() {
 
 function prerenderHandler(
   staticPages: string[],
-  render: (request: Request) => Response,
+  render: (request: Request, context?: unknown) => Response | Promise<Response>,
   markdown?: EntryContext["markdown"],
 ) {
   const entry = generateRscEntry({ ...context, markdown });
@@ -521,6 +521,35 @@ describe("RSC prerender pass", () => {
     expect(new URL(render.mock.calls.at(-1)![0].url).pathname).toBe("/about");
   });
 
+  it("starts page data together but gives the first page the cold SSR module cache", async () => {
+    vi.stubEnv("FARM_RSC_PRERENDER", "1");
+    const renderPage = new Function(
+      "context",
+      "ssr",
+      `return (async () => {
+        const payload = {}, rscStream = {};
+        ${slice(generateRscEntry(context), "if (ssr) {", "// Merge middleware headers")}
+          return html;
+        }
+      })();`,
+    );
+    const secondStarted = Promise.withResolvers<void>();
+    const rendered: string[] = [];
+    const handler = prerenderHandler(["/slow", "/fast"], async (request, adapter) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/slow") await secondStarted.promise;
+      else secondStarted.resolve();
+      return renderPage(adapter, {
+        renderHTML() {
+          rendered.push(pathname);
+          return html();
+        },
+      });
+    });
+    await Promise.all([handler(prerenderRequest("/slow")), handler(prerenderRequest("/fast"))]);
+    expect(rendered).toEqual(["/slow", "/fast"]);
+  });
+
   it("tells the build each static page's Markdown URL", async () => {
     vi.stubEnv("FARM_RSC_PRERENDER", "1");
     const seedBody = async (md: Parameters<typeof resolveMarkdownConfig>[0]) => {
@@ -533,7 +562,9 @@ describe("RSC prerender pass", () => {
     expect(await seedBody({ expose: ["/about"] })).toBe(
       '<!doctype html><!--{"/":null,"/about":"/about.md","/caf%C3%A9":null}-->',
     );
-    expect(await seedBody(false)).toBe("<!doctype html><!--{}-->");
+    expect(await seedBody(false)).toBe(
+      '<!doctype html><!--{"/":null,"/about":null,"/caf%C3%A9":null}-->',
+    );
   });
 
   it("never answers the seed or queues payloads for ordinary requests", async () => {
