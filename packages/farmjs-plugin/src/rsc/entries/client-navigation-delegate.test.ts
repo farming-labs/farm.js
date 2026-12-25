@@ -68,6 +68,10 @@ function createNavigate(options: { delegate: (context: any) => boolean | Promise
   const refetch = vi.fn(async () => {});
   const scrollMemory = { move: vi.fn() };
   const notifyRouterHistoryChange = vi.fn();
+  const farmRouter = {
+    blocks: vi.fn((_context: object): false | Promise<boolean> => false),
+    begin: vi.fn(),
+  };
   const runFarmNavigationDelegates = vi.fn(async (ctx: unknown) => options.delegate(ctx));
   const navigate = extract(
     generateClientEntry(context),
@@ -84,6 +88,8 @@ function createNavigate(options: { delegate: (context: any) => boolean | Promise
       scrollMemory,
       scrollToFarmPageStart,
       notifyRouterHistoryChange,
+      hasFarmNavigationDelegates: () => true,
+      farmRouter,
     },
   )("return navigate;") as (
     href: string,
@@ -98,6 +104,7 @@ function createNavigate(options: { delegate: (context: any) => boolean | Promise
     runFarmNavigationDelegates,
     scrollMemory,
     notifyRouterHistoryChange,
+    farmRouter,
   };
 }
 
@@ -137,6 +144,20 @@ describe("the RSC router offers in-app navigations to navigation delegates", () 
     });
     expect(replace.history.replaceState).toHaveBeenCalledWith(null, "", "https://app.test/about");
     expect(replace.history.pushState).not.toHaveBeenCalled();
+  });
+
+  it("asks blockers first, and offers delegates nothing they keep", async () => {
+    const run = createNavigate({ delegate: () => true });
+    run.farmRouter.blocks.mockReturnValueOnce(Promise.resolve(true));
+    await run.navigate("/notes/2", "push");
+    expect(run.farmRouter.blocks).toHaveBeenCalledWith({
+      from: "/notes?tab=1",
+      to: "/notes/2",
+      action: "push",
+    });
+    expect(run.runFarmNavigationDelegates).not.toHaveBeenCalled();
+    expect(run.location.href).toBe("https://app.test/notes?tab=1");
+    expect(run.farmRouter.begin).not.toHaveBeenCalled();
   });
 
   it("does not offer same-page moves, and loads other origins as documents", async () => {

@@ -32,7 +32,8 @@ export { getFarmIslandValueHeaders, keepFarmIslandValues } from "./island-value-
 export { createClientCancellation } from "../client-cancellation";
 export { applyFarmCacheInvalidations } from "../cache-invalidation";
 export { notifyRouterHistoryChange } from "./history-sync";
-export { runFarmNavigationDelegates } from "./navigation-delegate";
+export { hasFarmNavigationDelegates, runFarmNavigationDelegates } from "./navigation-delegate";
 export { createFarmRouteAnnouncer } from "./route-announcer";
+export { installFarmRscRouter } from "./rsc-router";
 export { createFarmScrollMemory, scrollToFarmPageStart } from "./scroll-memory";
 export { farmMobileShellClient } from "../mobile/client";

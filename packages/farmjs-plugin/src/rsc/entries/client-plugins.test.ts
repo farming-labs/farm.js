@@ -441,6 +441,13 @@ describe("the RSC browser entry and client plugins", () => {
     })();
     const scrollMemory = {
       move: vi.fn((_options?: object): { x: number; y: number } | undefined => undefined),
+      restoreElements: vi.fn(),
+    };
+    const farmRouter = {
+      blocks: () => false,
+      blocksTraversal: vi.fn((_from: string): false | Promise<boolean> => false),
+      reverted: vi.fn(() => false),
+      begin: vi.fn(),
     };
     const scrollToFarmPageStart = () => {};
     const navigate = extract(
@@ -458,6 +465,8 @@ describe("the RSC browser entry and client plugins", () => {
         scrollMemory,
         scrollToFarmPageStart,
         notifyRouterHistoryChange: () => {},
+        hasFarmNavigationDelegates: () => false,
+        farmRouter,
       },
     )("return navigate;") as (href: string, action: "push" | "replace") => Promise<void>;
 
@@ -472,7 +481,7 @@ describe("the RSC browser entry and client plugins", () => {
     const scrollTo = vi.fn();
     const pop = extract(
       generateClientEntry(withPlugins),
-      "const nav = (event) => {",
+      "const nav = async (event) => {",
       "// Handle browser back/forward",
       {
         location,
@@ -481,6 +490,7 @@ describe("the RSC browser entry and client plugins", () => {
         scrollMemory,
         scrollToFarmPageStart,
         window: { scrollTo },
+        farmRouter,
       },
     )("return nav;");
     refetch.mockClear();
@@ -493,22 +503,36 @@ describe("the RSC browser entry and client plugins", () => {
     history.replaceState(null, "", "/notes/2#refresh");
     await pop({ isTrusted: false });
     const navigation = { action: "pop", from: null };
-    expect(refetch).toHaveBeenLastCalledWith(location.href, undefined, navigation);
-    expect(scrollMemory.move).toHaveBeenLastCalledWith({ save: true });
-    // useRouter() says whether to scroll.
-    await pop({ isTrusted: false, farmScroll: true });
-    expect(refetch).toHaveBeenLastCalledWith(location.href, scrollToFarmPageStart, navigation);
-    await pop({ isTrusted: false, farmScroll: false });
     expect(refetch).toHaveBeenLastCalledWith(location.href, false, navigation);
+    expect(scrollMemory.move).toHaveBeenLastCalledWith({ save: true });
+    expect(farmRouter.blocksTraversal).not.toHaveBeenCalled();
     // Back returns to the position saved for the entry, and else leaves it to the browser.
+    const scrollNow = () =>
+      (refetch.mock.calls as unknown as Array<[string, () => void]>).at(-1)![1]();
     history.pushState(null, "", "/notes/2?tab=1");
     await pop({ isTrusted: true });
-    expect(refetch).toHaveBeenLastCalledWith(location.href, undefined, navigation);
+    scrollNow();
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(farmRouter.begin).toHaveBeenLastCalledWith("/notes/2", "pop");
     scrollMemory.move.mockReturnValueOnce({ x: 0, y: 900 });
     history.pushState(null, "", "/notes/2?tab=2");
     await pop({ isTrusted: true });
-    (refetch.mock.calls as unknown as Array<[string, () => void]>).at(-1)![1]();
+    scrollNow();
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 900);
+    expect(scrollMemory.restoreElements).toHaveBeenCalledTimes(2);
+
+    // A blocker keeps the page, and the move that gives it its address back is not one of its own.
+    refetch.mockClear();
+    scrollMemory.move.mockClear();
+    farmRouter.blocksTraversal.mockReturnValueOnce(Promise.resolve(true));
+    history.pushState(null, "", "/notes/1");
+    await pop({ isTrusted: true });
+    expect(farmRouter.blocksTraversal).toHaveBeenLastCalledWith("/notes/2?tab=2");
+    farmRouter.reverted.mockReturnValueOnce(true);
+    history.pushState(null, "", "/notes/2?tab=2");
+    await pop({ isTrusted: true });
+    expect(refetch).not.toHaveBeenCalled();
+    expect(scrollMemory.move).not.toHaveBeenCalled();
   });
 
   it("starts hydration hooks around hydrateRoot and reports a failed hydration", () => {
