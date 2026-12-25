@@ -1766,6 +1766,52 @@ test("basic starters ship what agents read: server-rendered copy and an Open Gra
   }
 });
 
+test("every starter links a site icon and ships its file", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-farm-app-icon-"));
+  const layouts = {
+    react: "layout.tsx",
+    preact: "layout.tsx",
+    solid: "layout.tsx",
+    vue: "layout.vue",
+    svelte: "layout.svelte",
+  };
+  const starters = [
+    ...Object.keys(layouts).flatMap((renderer) => [
+      ["basic", renderer],
+      ["better-auth", renderer],
+    ]),
+    ["auth", "react"],
+    ["react-compiler", "react"],
+  ];
+
+  try {
+    for (const [template, renderer] of starters) {
+      const projectName = `icon-${template}-${renderer}-app`;
+      execFileSync(
+        process.execPath,
+        [
+          path.join(packageDir, "bin/create-farm-app.js"),
+          projectName,
+          "--template",
+          template,
+          ...(renderer === "react" ? [] : ["--renderer", renderer]),
+          "--skip-install",
+        ],
+        { cwd: tempDir, stdio: "pipe" },
+      );
+      const generatedDir = path.join(tempDir, projectName);
+      const layout = await readFile(path.join(generatedDir, "src/app", layouts[renderer]), "utf8");
+      // Without a linked icon, browsers ask for /favicon.ico, which no starter has.
+      const icon = layout.match(/icon: \[\{ url: "([^"]+)"/)?.[1];
+      assert.ok(icon, `${projectName} links no icon`);
+      const file = await readFile(path.join(generatedDir, "public", icon), "utf8");
+      assert.match(file, /^<svg /, projectName);
+    }
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("React starters leave the /docs pages to the docs theme", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-farm-app-docs-styles-"));
 
