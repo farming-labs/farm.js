@@ -1812,6 +1812,22 @@ test("every starter links a site icon and ships its file", async () => {
   }
 });
 
+test("auth starters keep server error messages off the production error page", async () => {
+  for (const template of ["auth", "better-auth"]) {
+    const source = await readFile(
+      path.join(packageDir, "templates", template, "src/app/error.tsx"),
+      "utf8",
+    );
+    const messages = source.match(/error\.message/g) ?? [];
+    assert.equal(messages.length, 1, template);
+    assert.match(
+      source,
+      /process\.env\.NODE_ENV !== "production" && error instanceof Error\s*\? error\.message/,
+      template,
+    );
+  }
+});
+
 test("React starters leave the /docs pages to the docs theme", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-farm-app-docs-styles-"));
 

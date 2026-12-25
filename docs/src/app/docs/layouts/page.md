@@ -136,7 +136,7 @@ export default function DashboardError({ error, reset }: { error: Error; reset: 
   return (
     <section>
       <h2>Dashboard failed to load</h2>
-      <p>{error.message}</p>
+      {process.env.NODE_ENV !== "production" && <p>{error.message}</p>}
       <button onClick={reset}>Try again</button>
     </section>
   );
