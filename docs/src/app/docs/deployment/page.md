@@ -52,10 +52,14 @@ resolves the config, before the build starts.
 To deploy with a Nitro preset that has no first-class target, such as `bun` or `aws-lambda`, set
 `deploy.preset` instead. See [Nitro preset pass-through](#nitro-preset-pass-through).
 
-When no target or preset is configured, Farm.js recognizes platform CI through `VERCEL`, `NETLIFY`,
-and `CF_PAGES`. Detection is enabled only by the values `1` or `true` (case-insensitive); unset,
-empty, `0`, `false`, and other values do not select a platform. An explicit target, preset, or CLI
-override remains authoritative.
+When no target or preset is configured, `FARM_DEPLOY_TARGET=vercel farm build` picks one of the four
+targets for that build. A config with its own target or preset wins; read the variable there, as in
+the [preset showcase](#preset-showcase), to switch such an app.
+
+Without the variable, Farm.js recognizes platform CI through `VERCEL`, `NETLIFY`, and `CF_PAGES`.
+Detection is enabled only by the values `1` or `true` (case-insensitive); unset, empty, `0`,
+`false`, and other values do not select a platform. An explicit target, preset, or CLI override
+remains authoritative.
 
 ### Client asset caching
 

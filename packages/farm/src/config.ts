@@ -772,6 +772,13 @@ export function resolveDeployConfig(
       ? getDeployTargetForPreset(overrides.preset)
       : normalizeDeployTarget(deploy.target);
 
+  // `FARM_DEPLOY_TARGET=vercel farm build` names the target for a config that names none.
+  if (!target && !overrides.preset && !deploy.preset && !config.preset) {
+    const named = (overrides.env ?? process.env).FARM_DEPLOY_TARGET?.trim();
+    assertFarmDeployTargetSupported(named);
+    target = normalizeDeployTarget(named);
+  }
+
   // A platform build environment (Vercel, Netlify, Cloudflare Pages) can only
   // deploy its own output shape. When nothing selects a preset, the
   // node-server fallback would build an artifact the platform cannot serve,
