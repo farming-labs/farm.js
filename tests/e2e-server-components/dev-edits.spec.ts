@@ -142,6 +142,28 @@ export default function Page() {
   await expect(boundary).toBeVisible();
 });
 
+for (const { when, crash } of [
+  { when: "in its first render", crash: 'if (typeof window !== "undefined")' },
+  { when: "after a click", crash: "if (count > start)" },
+]) {
+  test(`a page that crashes in the browser ${when} comes back once it is fixed`, async ({
+    page,
+  }) => {
+    const line = "  return (";
+    const throws = `  ${crash} throw new Error("browser only");\n${line}`;
+    await withEdit("components/counter.tsx", line, throws, async () => {
+      const failed = page.waitForEvent("pageerror");
+      await page.goto("/");
+      await expect(async () => {
+        if (when === "after a click") await page.getByRole("button", { name: "Count: 5" }).click();
+        await expect(page.getByRole("alertdialog")).toBeVisible({ timeout: 250 });
+      }).toPass();
+      expect((await failed).message).toBe("browser only");
+    });
+    await hydrated(page);
+  });
+}
+
 for (const { name, file, before } of [
   { name: "a page", file: "app/page.tsx", before: "  return (" },
   { name: "a client component", file: "components/counter.tsx", before: "  const [" },
