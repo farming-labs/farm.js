@@ -334,6 +334,7 @@ import {
   resolveFarmServerConfig,
 } from "./server-http";
 import { createCliColors } from "./cli-colors";
+import { getTheme as getFarmTheme } from "./theme/server";
 import { createFarmThemeCssPlugin } from "./theme/vite";
 import {
   createFarmSearchParams,
@@ -5576,6 +5577,7 @@ export function farmPlugin(
                       }
                     : undefined,
                   i18n: getFarmI18nClientSnapshot(),
+                  theme: farmConfig.theme.enabled ? getFarmTheme() : undefined,
                 };
 
                 await sendWebResponse(
@@ -7882,7 +7884,7 @@ import {
   createFarmDeploymentRequestHeaders,
   isFarmDeploymentMismatchResponse,
 } from '@farm.js/core/deployment'
-${islandValues ? "import { getFarmIslandValueHeaders, keepFarmIslandValues } from '@farm.js/core/internal/client-runtime'" : ""}
+${islandValues ? "import { getFarmIslandValueHeaders, keepFarmIslandValues, readFarmDocumentTheme } from '@farm.js/core/internal/client-runtime'" : ""}
 ${providerClientCode.imports}
 ${clientPluginEntry.imports}
 
@@ -9283,6 +9285,7 @@ async function fetchFarmNavigationDocument(path, context) {
         .filter(Boolean),
     },
     metadata: { title: doc.title, ...(description ? { description } : {}) },
+    theme: readFarmDocumentTheme(doc),
     layoutModules: match.layouts.map((layout) => layout.modulePath),
     farmDocument: { stream: stream.next ? stream : null },
   };

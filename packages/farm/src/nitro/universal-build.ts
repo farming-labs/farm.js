@@ -2951,6 +2951,7 @@ async function buildClient(
       resolveFarmServerComponentsMode(readFarmServerComponentsConfig(config)) === "islands",
       platform,
       serverStylesheets,
+      config.theme.enabled,
     );
     const entryName = platform === "mobile" ? FARM_MOBILE_CLIENT_ENTRY_NAME : "farm-client";
 
@@ -4981,6 +4982,8 @@ export function generateClientHydrationEntry(
   platform?: FarmPlatform,
   /** Stylesheets the server-only pages and layouts import (collectFarmServerStylesheets). */
   serverStylesheets: readonly string[] = [],
+  /** Whether the app has the `theme` config. */
+  theme = false,
 ): string {
   const toImportPath = (targetPath: string) => targetPath.replace(/\\/g, "/");
   const clientPluginEntry: FarmClientPluginEntryCode = generateFarmClientPluginEntryCode(
@@ -5763,7 +5766,7 @@ ${rendererClientImports}
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${lazyMatcher ? "" : `import { createFarmRouter, isFarmRouteActive${hasClientRouteSlots ? ", matchFarmRoute" : ""} } from "@farm.js/core/router";`}
 ${clientPluginEntry.imports}
@@ -7237,7 +7240,7 @@ ${
       activateNavigationScripts(currentRoot);
       isolatedHydrationScope = currentRoot;
     }
-    ${islandValues ? "keepValues();" : ""}
+    ${islandValues ? "keepValues();" : ""}${theme ? "\n    _hydrateFarmTheme(readFarmDocumentTheme(doc));" : ""}
     window.__FARM_ROUTE_SLOTS__ = nextRouteSlots;
     ${hasClientRouteSlots ? "hydrateInitialRouteSlots();" : ""}
 

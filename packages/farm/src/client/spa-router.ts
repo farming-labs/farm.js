@@ -20,6 +20,7 @@ import {
 import { applyFarmMetadataToDocument, type NavigationMetadata } from "./metadata-reconciler";
 import type { FarmClientNavigationSession, FarmClientPluginManager } from "./plugin";
 import { _hydrateFarmI18n, isFarmLocaleChangeHref } from "../i18n/client-state";
+import { _hydrateFarmTheme } from "../theme/navigation";
 import type { FarmI18nClientSnapshot } from "../i18n/types";
 import type { FarmIslandStrategy } from "../island";
 import type { FarmRouteRenderPlan } from "../navigation/render-plan";
@@ -74,6 +75,8 @@ interface PageData {
     slots: string[];
   };
   i18n?: FarmI18nClientSnapshot;
+  /** The theme the fragment was rendered with, in an app with the `theme` config. */
+  theme?: string;
 }
 
 interface RouteSlotPageData {
@@ -739,6 +742,7 @@ export class SPARouter {
     this.updateDocumentMetadata(options.pageData.metadata);
 
     _hydrateFarmI18n(options.pageData.i18n);
+    _hydrateFarmTheme(options.pageData.theme);
 
     if (this.onNavigate) {
       await this.onNavigate(options.pageData, { refresh: options.refresh === true });

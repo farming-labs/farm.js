@@ -1,13 +1,13 @@
 import { resolveFarmThemeConfig } from "./config";
 import { stampFarmCspNonce } from "../security";
-import type {
-  FarmThemeConfig,
-  FarmThemePreference,
-  FarmThemeRuntime,
-  ResolvedFarmThemeConfig,
+import {
+  FARM_THEME_SCRIPT_ID,
+  type FarmThemeConfig,
+  type FarmThemePreference,
+  type FarmThemeRuntime,
+  type ResolvedFarmThemeConfig,
 } from "./types";
 
-const THEME_SCRIPT_ID = "farm-theme-script";
 const THEME_STYLE_ID = "farm-theme-style";
 
 declare global {
@@ -41,7 +41,7 @@ export function createFarmThemeDocumentParts(
   return {
     attributes: ` data-theme="${initialTheme}"`,
     head: stampFarmCspNonce(
-      `<style id="${THEME_STYLE_ID}">:root[data-theme="light"]{color-scheme:light}:root[data-theme="dark"]{color-scheme:dark}</style><script id="${THEME_SCRIPT_ID}">${script}</script>`,
+      `<style id="${THEME_STYLE_ID}">:root[data-theme="light"]{color-scheme:light}:root[data-theme="dark"]{color-scheme:dark}</style><script id="${FARM_THEME_SCRIPT_ID}" data-server-theme="${hydrationTheme}">${script}</script>`,
     ),
   };
 }
@@ -86,7 +86,7 @@ export function applyFarmThemeDocument(
     return `<html${nextAttributes}${parts.attributes}>`;
   });
 
-  if (!output.includes(`id="${THEME_SCRIPT_ID}"`)) {
+  if (!output.includes(`id="${FARM_THEME_SCRIPT_ID}"`)) {
     output = output.replace(/<head([^>]*)>/i, `<head$1>${parts.head}`);
   }
 
