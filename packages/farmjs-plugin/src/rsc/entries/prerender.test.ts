@@ -189,7 +189,10 @@ function payloadHelpers() {
 
 function prerenderHandler(
   staticPages: string[],
-  render: (request: Request, context?: unknown) => Response | Promise<Response>,
+  render: (
+    request: Request,
+    context?: { previousPrerender?: Promise<void> },
+  ) => Response | Promise<Response>,
   markdown?: EntryContext["markdown"],
 ) {
   const entry = generateRscEntry({ ...context, markdown });
@@ -212,7 +215,7 @@ function prerenderHandler(
     async () => staticPages,
     farmPayloadPath,
     toFarmPayloadRequest,
-    render,
+    async (...args: Parameters<typeof render>) => render(...args),
     // Marks where the server would set the deployment cookie (entries/deployment-cookie.test.ts).
     (_request: Request, response: Response) => {
       const headers = new Headers(response.headers);
@@ -549,8 +552,36 @@ describe("RSC prerender pass", () => {
       if (pathname === "/fast") fastAtSsr.resolve();
       return response;
     });
-    await Promise.all([handler(prerenderRequest("/slow")), handler(prerenderRequest("/fast"))]);
+    await Promise.all(
+      ["/slow", "/fast"].map(async (path) => (await handler(prerenderRequest(path))).text()),
+    );
     expect(rendered).toEqual(["/slow", "/fast"]);
+  });
+
+  it("releases later prerenders after a failed or cancelled stream", async () => {
+    vi.stubEnv("FARM_RSC_PRERENDER", "1");
+    const failure = new Error("late render failure");
+    const cancel = vi.fn();
+    const handler = prerenderHandler([], async (request, context) => {
+      await context?.previousPrerender;
+      switch (new URL(request.url).pathname) {
+        case "/error":
+          return new Response(
+            new ReadableStream({ start: (controller) => controller.error(failure) }),
+          );
+        case "/cancel":
+          return new Response(new ReadableStream({ cancel }));
+        default:
+          return html();
+      }
+    });
+    const failed = handler(prerenderRequest("/error"));
+    const cancelled = handler(prerenderRequest("/cancel"));
+    const next = handler(prerenderRequest("/next"));
+    await expect((await failed).text()).rejects.toBe(failure);
+    await (await cancelled).body!.cancel("stop");
+    expect(await (await next).text()).toBe("<html></html>");
+    expect(cancel).toHaveBeenCalledWith("stop");
   });
 
   it("tells the build each static page's Markdown URL", async () => {

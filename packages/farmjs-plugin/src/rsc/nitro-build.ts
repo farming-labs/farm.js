@@ -632,7 +632,9 @@ async function prerenderRscPages(
       [...paths, ...paths.map(prerenderPayloadPath)].map((path, i) => [path, i]),
     );
     const rank = (route: PrerenderRoute) => order.get(route.route) ?? Number.MAX_SAFE_INTEGER;
-    const bySeed = (a: PrerenderRoute, b: PrerenderRoute) => rank(a) - rank(b);
+    // Routes outside the seed must not inherit completion order or the build host's locale.
+    const bySeed = (a: PrerenderRoute, b: PrerenderRoute) =>
+      rank(a) - rank(b) || (a.route < b.route ? -1 : a.route > b.route ? 1 : 0);
     for (const route of failedRoutes.sort(bySeed)) {
       failedPages.push(`${route.route} (${route.error?.message})`);
     }

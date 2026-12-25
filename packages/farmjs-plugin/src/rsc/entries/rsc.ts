@@ -2997,10 +2997,19 @@ ${
   }
   const prerenderPage = prerendering && pageRequest === request;
   if (prerenderPage) context = { ...context, previousPrerender: lastPrerender };
-  const pending = handleFarmRequestWithRuntime(pageRequest, context${i18n ? ", pageRequest !== request" : ""});
-  // A redirect or failure can finish before earlier pages. Preserve their place in the queue
-  // without retaining responses or forwarding a failure to the next request.
-  if (prerenderPage) lastPrerender = Promise.allSettled([lastPrerender, pending]).then(() => undefined);
+  let pending = handleFarmRequestWithRuntime(pageRequest, context${i18n ? ", pageRequest !== request" : ""});
+  if (prerenderPage) {
+    // Suspense can use a client reference after the shell. Let Nitro consume the stream
+    // with backpressure, but hold the next page's SSR until the body finishes.
+    const page = pending.then((response) => {
+      if (!response.body) return { response };
+      const { readable, writable } = new TransformStream();
+      return { response: new Response(readable, response), done: response.body.pipeTo(writable) };
+    });
+    // A redirect or failure must not bypass earlier pages or fail the next request.
+    lastPrerender = Promise.allSettled([lastPrerender, page.then(({ done }) => done)]).then(() => undefined);
+    pending = page.then(({ response }) => response);
+  }
   ${configHeaders ? "let" : "const"} response = await pending;${
     configHeaders
       ? `

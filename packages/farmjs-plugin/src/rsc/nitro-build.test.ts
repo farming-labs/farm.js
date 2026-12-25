@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
   cpSync,
@@ -16,8 +16,11 @@ import { createServer } from "node:net";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
+import viteRsc from "@vitejs/plugin-rsc";
 import type { NitroConfig, PrerenderRoute } from "nitro/types";
+import { createBuilder } from "vite";
 import { describe, expect, it, vi } from "vitest";
+import farmRsc from "./index.js";
 import { buildRscNitro, rewriteRscEntryImports } from "./nitro-build";
 
 const delay = (milliseconds: number) =>
@@ -359,6 +362,93 @@ export function render() {
     }
   }, 60_000);
 
+  it("waits for suspended HTML before starting the next page's SSR in the built entry", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "farm-rsc-suspense-"));
+    try {
+      symlinkSync(
+        path.resolve(import.meta.dirname, "../../node_modules"),
+        path.join(root, "node_modules"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      writeFileSync(path.join(root, "package.json"), '{"type":"module"}');
+      mkdirSync(path.join(root, "src/[slug]"), { recursive: true });
+      writeFileSync(
+        path.join(root, "src/client.tsx"),
+        `"use client";
+export default function Client({ name }) { return <b>{name}</b>; }`,
+      );
+      writeFileSync(
+        path.join(root, "src/[slug]/page.tsx"),
+        `import { Suspense } from "react";
+import Client from "../client";
+export const dynamic = "force-static";
+export function generateStaticParams() { return [{ slug: "slow" }, { slug: "fast" }]; }
+async function Late() {
+  await globalThis.suspendedPage;
+  return <Client name="slow" />;
+}
+export default function Page({ params }) {
+  return params.slug === "slow"
+    ? <Suspense fallback={<p>waiting</p>}><Late /></Suspense>
+    : <Client name="fast" />;
+}`,
+      );
+      const builder = await createBuilder({
+        root,
+        configFile: false,
+        logLevel: "silent",
+        esbuild: { jsxDev: false },
+        experimental: { serverComponents: true },
+        plugins: [
+          farmRsc({ routesDir: "" }),
+          viteRsc({
+            serverHandler: false,
+            entries: {
+              rsc: "./.farm/rsc-entries/entry.rsc.tsx",
+              ssr: "./.farm/rsc-entries/entry.ssr.tsx",
+              client: "./.farm/rsc-entries/entry.browser.tsx",
+            },
+          }),
+        ],
+      } as never);
+      await builder.buildApp();
+
+      // Load both production bundles together, isolated from Vitest's development React.
+      const run = `import server from "./dist/rsc/index.js";
+import { renderHTML } from "./dist/ssr/index.js";
+const gate = Promise.withResolvers();
+globalThis.suspendedPage = gate.promise;
+let loads = 0, renders = 0;
+globalThis.__VITE_RSC_LOAD_SSR__ = () => {
+  loads++;
+  return { renderHTML(...args) { renders++; return renderHTML(...args); } };
+};
+const render = (url) => server.fetch(new Request("https://farm.test" + url, {
+  headers: { "x-nitro-prerender": url },
+}));
+const slow = (await render("/slow")).text();
+const fast = render("/fast");
+// A payload bypasses the HTML queue while the first page is suspended.
+const payload = await (await render("/fast.rsc")).text();
+const suspended = { loads, renders };
+gate.resolve();
+console.log(JSON.stringify({ suspended, payload, slow: await slow, fast: await (await fast).text() }));`;
+      const output = execFileSync(process.execPath, ["--input-type=module", "-e", run], {
+        cwd: root,
+        env: { ...process.env, NODE_ENV: "production", FARM_RSC_PRERENDER: "1" },
+        encoding: "utf8",
+      });
+      const { suspended, payload, slow, fast } = JSON.parse(output);
+      expect(slow).toContain("<p>waiting</p>");
+      expect(slow).toContain("<b>slow</b>");
+      expect(fast).toContain("<b>fast</b>");
+      expect(payload).toContain("fast");
+      expect(suspended).toEqual({ loads: 2, renders: 1 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("overlaps RSC prerenders but writes Vercel routes in serial order", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "farm-rsc-order-"));
     const parallelism = vi.spyOn(os, "availableParallelism").mockReturnValue(16);
@@ -394,15 +484,22 @@ export function render() {
       async function build(concurrency?: number) {
         const finished: string[] = [];
         const docs = Promise.withResolvers<void>();
+        const extra = Promise.withResolvers<void>();
         let limit: number | undefined;
         let routes: PrerenderRoute[] = [];
         const nitro: NitroConfig = {
           prerender: { concurrency },
           hooks: {
+            // Routes supplied by Nitro hooks have no position in the Farm.js seed.
+            "prerender:routes"(routes) {
+              routes.add("/extra%23.rsc");
+              routes.add("/extra%2F.rsc");
+            },
             "prerender:generate"(route, instance) {
               limit = instance.options.prerender.concurrency;
               // Hold the first page until a later page and its payload have both been written.
               if (route.route === "/slow" && (limit ?? 1) > 1) return docs.promise;
+              if (route.route === "/extra%23.rsc" && (limit ?? 1) > 1) return extra.promise;
             },
             "prerender:done"({ prerenderedRoutes }) {
               routes = prerenderedRoutes;
@@ -410,6 +507,7 @@ export function render() {
             "prerender:route"(route) {
               finished.push(route.route);
               if (route.route === "/docs/index.rsc") docs.resolve();
+              if (route.route === "/extra%2F.rsc") extra.resolve();
             },
           },
         };
@@ -418,9 +516,18 @@ export function render() {
         expect(finished.indexOf("/slow") < finished.indexOf("/docs/index.rsc")).toBe(
           concurrency === 1,
         );
+        expect(finished.indexOf("/extra%23.rsc") < finished.indexOf("/extra%2F.rsc")).toBe(
+          concurrency === 1,
+        );
         const config = readFileSync(path.join(outputDir, "config.json"), "utf8");
         const pages = ["/slow", "/café", "/docs/"];
-        const payloads = ["/slow.rsc", "/café.rsc", "/docs/index.rsc"];
+        const payloads = [
+          "/slow.rsc",
+          "/café.rsc",
+          "/docs/index.rsc",
+          "/extra%23.rsc",
+          "/extra%2F.rsc",
+        ];
         expect(routes.map(({ route }) => route)).toEqual([...pages, ...payloads]);
         expect(Object.keys(JSON.parse(config).overrides)).toEqual(
           payloads.map((url) => url.slice(1)),
