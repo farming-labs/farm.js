@@ -184,5 +184,11 @@ export default async function Post({ params }) {
     expect(response.status).toBe(200);
     expect(response.headers.get("x-frame-options")).toBe("DENY");
     expect(response.headers.get("link")).toContain(`<${page}.md>`);
+    // The page's Markdown comes from the same file, for a page served without the worker too.
+    for (const pathname of [page, staticPages.at(-1)!]) {
+      const markdown = await worker.dispatchFetch(`http://localhost${pathname}.md`);
+      expect(await markdown.text()).toContain(`${pathname.slice("/blog/".length)} from its file`);
+      expect(markdown.status).toBe(200);
+    }
   }, 240_000);
 });

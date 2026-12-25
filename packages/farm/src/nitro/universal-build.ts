@@ -306,7 +306,14 @@ import {
   resolveNitroAzureUtils,
 } from "./azure-entry";
 import { installFarmCompileCacheLauncher, prewarmFarmCompileCache } from "./compile-cache";
-import { createFarmCloudflarePagesHandler, fitFarmCloudflareOutput } from "./cloudflare-pages";
+import { FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE, fitFarmCloudflareOutput } from "./cloudflare-pages";
+import {
+  createFarmPrerenderedPagesModule,
+  FARM_PRERENDERED_PAGES_MODULE_FILE,
+  type FarmPrerenderedPage,
+  needsFarmPrerenderedPageCopies,
+  writeFarmPrerenderedPageCopies,
+} from "./prerendered-pages";
 import { createFarmCacheRule, NITRO_CACHE_RULE_ID, resolveNitroCacheRule } from "./cache-rule";
 import { createFarmNetlifyEntry, resolveNitroNetlifyEntry } from "./netlify-entry";
 import { farmStripPlatformConfigPlugin } from "../build/strip-platform-config";
@@ -10478,7 +10485,32 @@ function fetchFarmInnerRequest(request, context) {
   const headers = new Headers(request.headers);
   headers.delete("accept-encoding");
   return fetch(new Request(request._request || request, { headers }), context);
+}${
+    config.md?.enabled || hasMarkdownPages
+      ? `
+// Reads the HTML file of a prerendered page; the server entry of a build with such pages sets it.
+let farmReadPrerenderedPage = null;
+export function farmUsePrerenderedPages(read) {
+  farmReadPrerenderedPage = read;
 }
+// The page a Markdown answer is made from. Visitors get a prerendered page's file, and rendering
+// the page again can fail here: it may read files that only the build machine has. The file goes
+// to every visitor, so no guard is skipped. A page.md or page.mdx is asked for its Markdown first,
+// which the file does not hold.
+async function fetchFarmMarkdownPage(targetRequest, context) {
+  const request = toFarmMarkdownPageRequest(targetRequest);
+  const { pathname } = new URL(request.url);
+  const html = farmRequestWantsMarkdown(pathname, request.headers.get("accept"))
+    ? null
+    : await farmReadPrerenderedPage?.(pathname);
+  if (html == null) return fetchFarmInnerRequest(request, context);
+  const response = new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  return configuredHeaderRoutes.length > 0
+    ? applyConfiguredResponseHeaders(response, getFarmRoutePathname(pathname))
+    : response;
+}`
+      : ""
+  }
 const farmLocalAPIBasePath = ${JSON.stringify(resolveFarmAPIServerBasePath(config.api))};
 // Deployment skew protection (see the deployment docs): documents embed this ID, page responses
 // name it, and a page request from a browser holding another deployment's page is refused.
@@ -13629,7 +13661,7 @@ ${
       clientAddress: adapterContext?.clientAddress,
       // An anonymous visitor's request: guards never see the caller's address.
       renderPage: (targetRequest) =>
-        fetchFarmInnerRequest(toFarmMarkdownPageRequest(targetRequest), {
+        fetchFarmMarkdownPage(targetRequest, {
           ...adapterContext,
           clientAddress: FARM_MARKDOWN_ANONYMOUS_CLIENT_ADDRESS,
         }),
@@ -13684,8 +13716,7 @@ ${
       routePathname: getFarmRoutePathname,
       routeExists: (targetPathname) =>
         Boolean(matchPageRoute(getFarmRoutePathname(targetPathname))),
-      renderPage: (targetRequest) =>
-        fetchFarmInnerRequest(toFarmMarkdownPageRequest(targetRequest), adapterContext),
+      renderPage: (targetRequest) => fetchFarmMarkdownPage(targetRequest, adapterContext),
       apiServerBasePath: farmLocalAPIBasePath,
     });
     if (markdownResponse) {
@@ -17140,6 +17171,7 @@ async function buildNitroUniversal(
   const hasNitroCacheRouteRules = hasFarmNitroCacheRouteRule(config.routeRules);
   const hasPrerenderedPages = prerenderRoutes.length > 0;
   const usesNitroResponseHook = hasNitroCacheRouteRules || hasPrerenderedPages;
+  const readsPrerenderedPages = hasPrerenderedPages && config.md?.enabled === true;
 
   const directRuntimePath = path.join(ssrOutputDir, "farm-direct-runtime.mjs");
   const directRuntimeCode = `
@@ -17147,7 +17179,7 @@ async function buildNitroUniversal(
 // Keeps SSR adapter helpers decoupled from Nitro's H3 runtime so direct Node requests
 // do not load Nitro's router or hooks on cold start.
 
-import handler, { farmPrepareNativeRoutes, farmProductionLifecycle, createFarmNodeRequestAbortSignal${hasNitroCacheRouteRules ? ", farmPathNeedsVisitor" : ""}${imageRuntime === "node" && !needsSharpRuntime ? ", disableFarmImageHandler" : ""}${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
+import handler, { farmPrepareNativeRoutes, farmProductionLifecycle, createFarmNodeRequestAbortSignal${hasNitroCacheRouteRules ? ", farmPathNeedsVisitor" : ""}${readsPrerenderedPages ? ", farmUsePrerenderedPages" : ""}${imageRuntime === "node" && !needsSharpRuntime ? ", disableFarmImageHandler" : ""}${nodeAdapterModule ? ", getFarmOwnedBufferedHtml, useFarmNodePageResponse" : ""} } from './${ssrEntryFile}'${
     imageRuntime === "node" && !needsSharpRuntime ? "\ndisableFarmImageHandler()" : ""
   }${
     nodeAdapterModule
@@ -17161,7 +17193,7 @@ useFarmNodePageResponse(FastResponse)`
 export {
   createFarmNodeRequestAbortSignal,
   farmPrepareNativeRoutes,
-  farmProductionLifecycle,${hasNitroCacheRouteRules ? "\n  farmPathNeedsVisitor," : ""}
+  farmProductionLifecycle,${hasNitroCacheRouteRules ? "\n  farmPathNeedsVisitor," : ""}${readsPrerenderedPages ? "\n  farmUsePrerenderedPages," : ""}
   handler,
 }
 
@@ -17303,11 +17335,18 @@ import {
   createFarmNodeRequestAbortSignal,
   createResponseFinishedHook,
   ${nodeAdapterModule ? "farmDirectFetch,\n  " : ""}farmPrepareNativeRoutes,
-  farmProductionLifecycle,${hasNitroCacheRouteRules ? "\n  farmPathNeedsVisitor," : ""}
+  farmProductionLifecycle,${hasNitroCacheRouteRules ? "\n  farmPathNeedsVisitor," : ""}${readsPrerenderedPages ? "\n  farmUsePrerenderedPages," : ""}
   handler,
   resolveTrustedLocalOriginFromSocket,
   ${nodeAdapterModule ? "toFarmNodeResponse," : ""}
-} from './${path.basename(directRuntimePath)}'
+} from './${path.basename(directRuntimePath)}'${
+    readsPrerenderedPages
+      ? `
+import { readFarmPrerenderedPage } from './${FARM_PRERENDERED_PAGES_MODULE_FILE}'
+
+farmUsePrerenderedPages(readFarmPrerenderedPage)`
+      : ""
+  }
 
 export { ${nodeAdapterModule ? "farmDirectFetch, " : ""}farmPrepareNativeRoutes, farmProductionLifecycle }
 
@@ -17644,11 +17683,18 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       }),
     );
   }
-  // Written again once the build knows its prerendered pages, before Nitro bundles the worker.
   const farmCloudflarePagesPath =
     preset === "cloudflare-pages" ? path.join(ssrOutputDir, "farm-cloudflare-pages.mjs") : null;
   if (farmCloudflarePagesPath) {
-    await fs.writeFile(farmCloudflarePagesPath, createFarmCloudflarePagesHandler([]));
+    await fs.writeFile(farmCloudflarePagesPath, FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE);
+  }
+  // Written again once the build knows its prerendered pages, before Nitro bundles the server.
+  const prerenderedPagesModulePath =
+    readsPrerenderedPages || farmCloudflarePagesPath
+      ? path.join(ssrOutputDir, FARM_PRERENDERED_PAGES_MODULE_FILE)
+      : null;
+  if (prerenderedPagesModulePath) {
+    await fs.writeFile(prerenderedPagesModulePath, createFarmPrerenderedPagesModule(preset, []));
   }
   const prebuiltSSRPlugin = createExternalSSRBundlePlugin(
     nitroEntryPath,
@@ -18069,23 +18115,21 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     const orderOf = (route: string) => prerenderOrder.get(route) ?? Number.MAX_SAFE_INTEGER;
     prerenderedRoutes.sort((a, b) => orderOf(a.route) - orderOf(b.route));
   });
-  const cloudflarePages: string[] = [];
-  if (preset.startsWith("cloudflare")) {
-    nitroInstance.hooks.hook("prerender:done", async ({ prerenderedRoutes }) => {
-      for (const route of prerenderedRoutes) {
-        if (!route.fileName?.endsWith(".html") || route.route === staticNotFoundPrerenderPath) {
-          continue;
-        }
-        cloudflarePages.push(getPrerenderPublicPath(route));
+  const prerenderedPages: FarmPrerenderedPage[] = [];
+  nitroInstance.hooks.hook("prerender:done", async ({ prerenderedRoutes }) => {
+    for (const route of prerenderedRoutes) {
+      if (!route.fileName?.endsWith(".html") || route.route === staticNotFoundPrerenderPath) {
+        continue;
       }
-      if (farmCloudflarePagesPath) {
-        await fs.writeFile(
-          farmCloudflarePagesPath,
-          createFarmCloudflarePagesHandler(cloudflarePages),
-        );
-      }
-    });
-  }
+      prerenderedPages.push({ pathname: getPrerenderPublicPath(route), fileName: route.fileName });
+    }
+    if (prerenderedPagesModulePath) {
+      await fs.writeFile(
+        prerenderedPagesModulePath,
+        createFarmPrerenderedPagesModule(preset, prerenderedPages),
+      );
+    }
+  });
   // A page that answers with something other than its HTML, such as the body-less 307/308 of a
   // `redirect()` it calls, has no page to save: Nitro would write that empty body as the page's
   // file and serve it as a blank 200. Keep such a page server-handled, with the route rules any
@@ -18543,7 +18587,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     await fitFarmCloudflareOutput({
       // Pages reads the rules beside its worker, and Workers from the assets directory.
       outputDir: farmCloudflarePagesPath ? dir : publicDir,
-      pages: cloudflarePages,
+      pages: prerenderedPages.map(({ pathname }) => pathname),
       fs,
       warn: (message) => logger.warn(message),
     });
@@ -18557,6 +18601,25 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       outputDir,
       serverDir: path.resolve(nitroInstance.options.output.serverDir),
     });
+  }
+
+  // The pages a function's Markdown answers read. Middleware guards some of Vercel's prerendered
+  // pages in front of the CDN; those have no copy, so the server renders them behind their guard.
+  const edgeGuardedPublicPaths = new Set(edgeGuardedPrerenderRoutes.map(toPrerenderPublicPath));
+  const copiedPages =
+    readsPrerenderedPages && needsFarmPrerenderedPageCopies(preset)
+      ? prerenderedPages.filter(({ pathname }) => !edgeGuardedPublicPaths.has(pathname))
+      : [];
+  if (!isVercel) {
+    const { publicDir, serverDir } = nitroInstance.options.output;
+    logUncopiedPages(
+      await writeFarmPrerenderedPageCopies({
+        pages: copiedPages,
+        publicDir,
+        functionDir: serverDir,
+        fs,
+      }),
+    );
   }
 
   // After the plugins, which may still change the server's code.
@@ -18637,6 +18700,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
             (appliesStaticPageVerdict(pathname) && staticPageVerdicts.get(pathname) === null),
         )
         .map(toPrerenderPublicPath),
+      copiedPages,
       staticNotFoundRoutes,
     );
   }
@@ -18877,6 +18941,15 @@ export async function moveVercelOutputPath(
   await fs.rm(src, { recursive: true, force: true });
 }
 
+/** A site whose prerendered pages are too large to copy into the function that serves Markdown. */
+function logUncopiedPages(count: number): void {
+  if (count === 0) return;
+  logger.info(
+    `↪ Rendering the Markdown of ${count} prerendered page(s) on request: copies of their HTML ` +
+      "would make the server function too large",
+  );
+}
+
 /**
  * Post-process Vercel output to match Build Output API v3
  * Moves server/ to functions/__nitro.func/ and updates routes
@@ -18898,6 +18971,8 @@ async function postProcessVercelOutput(
   },
   /** The URLs pages were prerendered at, in the configured trailing-slash spelling. */
   prerenderedPages: readonly string[],
+  /** The prerendered pages whose files the server function reads. */
+  copiedPages: readonly FarmPrerenderedPage[],
   /** experimental.staticNotFound: replaces the route that sends every other URL to the server. */
   notFoundRoutes?: FarmVercelRoute[],
 ) {
@@ -18953,6 +19028,15 @@ async function postProcessVercelOutput(
     routeRuntimeManifest,
     fs,
     config.basePath,
+  );
+  // After the route functions, which are copies of this one and render no prerendered page.
+  logUncopiedPages(
+    await writeFarmPrerenderedPageCopies({
+      pages: copiedPages,
+      publicDir: staticDir,
+      functionDir: nitroFuncDir,
+      fs,
+    }),
   );
 
   // `runtime: "edge"` middleware guards the pages it covers before Vercel serves their static
