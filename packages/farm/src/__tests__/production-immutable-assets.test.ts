@@ -80,7 +80,11 @@ export default function Counter() {
   );
   await fs.writeFile(
     path.join(root, "src", "app", "page.tsx"),
-    `import Counter from "./counter";\nexport default function Page() { return <main>immutable-assets<Counter /></main>; }\n`,
+    // The server renders the image's URL, and the stylesheet names the file from the client build.
+    `import Counter from "./counter";
+import pixel from "./pixel.png";
+export default function Page() { return <main>immutable-assets<img src={pixel.src} alt="" /><Counter /></main>; }
+`,
   );
   await fs.writeFile(path.join(root, "public", "favicon.ico"), PNG);
   await fs.writeFile(path.join(root, "public", "robots.txt"), "User-agent: *\n");
@@ -175,6 +179,10 @@ describe("production caching of content-hashed client assets (node-server)", () 
         const html = await (await fetch(`${production.origin}/`)).text();
         const entry = pick(files, /^farm-client-h[0-9a-f]+\.js$/);
         expect(html).toContain(`/${entry}`);
+        // Both builds name the image alike, so it is published and downloaded once.
+        const images = files.filter((file) => /^assets\/pixel.*\.png$/.test(file));
+        expect(images).toHaveLength(1);
+        expect(html).toContain(`<img src="/${images[0]}"`);
         // The chunk holding the entry's code: the entry itself is a stub under the compression
         // threshold, as copying small chunks turns on strict execution order.
         const entryCode = pick(files, /^chunks\/farm-client-entry-h[0-9a-f]+\.js$/);

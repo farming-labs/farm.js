@@ -1694,8 +1694,14 @@ export default function Page() {
       // The page's CSS module is in the page's own stylesheet, which its document links.
       const pageStylesheets: string[] = [];
       for (const file of await fs.readdir(path.join(root, ".farm", "client", "assets"))) {
-        // The client's split stylesheets are content-hashed; farm-client-h* is the entry's.
-        if (!/-h[0-9a-f]+\.css$/.test(file) || file.startsWith("farm-client-h")) continue;
+        // The client's split stylesheets. farm-client-h* is the entry's, and the server build adds
+        // one with all of its CSS, which no page links.
+        if (
+          !/-h[0-9a-f]+\.css$/.test(file) ||
+          /^(?:farm-client|_virtual_farm-ssr-entry)-h/.test(file)
+        ) {
+          continue;
+        }
         const css = await fs.readFile(path.join(root, ".farm", "client", "assets", file), "utf8");
         if (css.includes(".user-vite-title")) pageStylesheets.push(`/assets/${file}`);
       }

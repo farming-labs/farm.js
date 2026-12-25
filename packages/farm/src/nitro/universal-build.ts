@@ -2243,6 +2243,14 @@ function collectFarmMarkdownPageBodies(
 }
 
 /**
+ * How the client and the server build name an imported file, such as an image or a font. The
+ * server's HTML and the browser's code then use one URL for it, so it downloads once, and the name
+ * marks it as immutable (`FARM_IMMUTABLE_ASSET_PATH_SOURCE`).
+ */
+const FARM_ASSET_FILE_NAMES = "assets/[name]-h[hash][extname]";
+const FARM_HASH_CHARACTERS = "hex";
+
+/**
  * Whether this build adds the mobile client (RFC 0004, 7.2): the app has a `mobile` block. Islands
  * mode builds here with Farm's own client router; the RSC pipeline (`@farm.js/plugin/rsc`) adds
  * its own mobile entry. A desktop build is never loaded by a mobile shell.
@@ -3074,7 +3082,7 @@ async function buildClient(
             output: {
               entryFileNames: "[name]-h[hash].js",
               chunkFileNames: "chunks/[name]-h[hash].js",
-              hashCharacters: "hex",
+              hashCharacters: FARM_HASH_CHARACTERS,
               // The mobile client's one stylesheet has a predictable name. The web client's are
               // content-hashed, and createFarmClientEntryStylesheetPlugin merges the entry's into
               // farm-client.css, which the server links.
@@ -3083,9 +3091,9 @@ async function buildClient(
                   // farm-client.css keeps its name when a plugin re-emits it with more CSS (StyleX).
                   return platform === "mobile" || assetInfo.name === `${entryName}.css`
                     ? `${entryName}.css`
-                    : "assets/[name]-h[hash][extname]";
+                    : FARM_ASSET_FILE_NAMES;
                 }
-                return "assets/[name]-h[hash][extname]";
+                return FARM_ASSET_FILE_NAMES;
               },
             },
             // A browser cannot load a Node builtin: farmServerOnlyEntriesPlugin
@@ -7878,6 +7886,10 @@ async function buildSSRInMemory(
           ],
           treeshake: {
             moduleSideEffects: ssrSideEffects.moduleSideEffects,
+          },
+          output: {
+            assetFileNames: FARM_ASSET_FILE_NAMES,
+            hashCharacters: FARM_HASH_CHARACTERS,
           },
         },
       },
