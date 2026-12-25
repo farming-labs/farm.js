@@ -1,11 +1,12 @@
 import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pluginHook } from "./plugin-hook";
 import { resolveConfig } from "../config";
 import { _getRequestCookieReadCount, _runWithCurrentRequest } from "../server/request";
 import { getTheme as getClientTheme, setTheme, useTheme } from "../theme/client";
 import { resolveFarmThemeConfig } from "../theme/config";
+import { _hydrateFarmTheme, readFarmDocumentTheme } from "../theme/navigation";
 import { _setDefaultFarmThemeConfig, getTheme } from "../theme/server";
 import {
   applyFarmThemeDocument,
@@ -222,6 +223,55 @@ describe("FARMJS client theme API", () => {
       resolvedTheme: "light",
       mounted: true,
     });
+  });
+
+  it("hydrates a page navigation fetched with the theme its HTML was rendered with", async () => {
+    window.eval(createFarmThemeBootstrapScript(resolveFarmThemeConfig({ default: "light" })));
+    const seen: string[] = [];
+    const errors: unknown[] = [];
+    function ThemeStatus() {
+      const { theme } = useTheme();
+      seen.push(theme);
+      return createElement("output", null, theme);
+    }
+    const navigate = async (cookie: string) => {
+      const next = new DOMParser().parseFromString(
+        applyFarmThemeDocument(
+          `<html><head></head><body><output>${cookie}</output></body></html>`,
+          { default: "light" },
+          "/",
+          cookie as "dark",
+        ),
+        "text/html",
+      );
+      act(() => root?.unmount());
+      container.replaceChildren(...next.body.childNodes);
+      _hydrateFarmTheme(readFarmDocumentTheme(next));
+      await act(async () => {
+        root = hydrateRoot(container, createElement(ThemeStatus), {
+          onRecoverableError: (error) => errors.push(error),
+        });
+      });
+    };
+
+    setTheme("dark");
+    await navigate("dark");
+    expect(container.textContent).toBe("dark");
+    // A page prerendered or fetched before the change shows the older theme until it hydrates.
+    await navigate("light");
+    expect(container.textContent).toBe("dark");
+    await navigate("system");
+    expect(container.textContent).toBe("dark");
+    // Each hydrates with its own HTML's theme, then renders the visitor's.
+    expect(seen).toEqual(["dark", "dark", "light", "dark", "system", "dark"]);
+    expect(errors).toEqual([]);
+
+    // A document without a theme changes nothing.
+    const snapshot = window.__FARM_THEME__?.serverSnapshot;
+    _hydrateFarmTheme(readFarmDocumentTheme(document.implementation.createHTMLDocument()));
+    expect(window.__FARM_THEME__?.serverSnapshot).toBe(snapshot);
+    delete window.__FARM_THEME__;
+    expect(() => _hydrateFarmTheme("dark")).not.toThrow();
   });
 
   it("notifies useTheme subscribers without changing control width or markup", () => {

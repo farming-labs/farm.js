@@ -205,6 +205,54 @@ describe("Link prefetch without hydration", () => {
   );
 });
 
+describe("the theme a navigation's HTML was rendered with", () => {
+  const generateThemed = (islandValues: boolean, theme: boolean) =>
+    generateClientHydrationEntry(
+      [clientPage],
+      [],
+      [],
+      "/app",
+      "src",
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      false,
+      [],
+      "/",
+      undefined,
+      undefined,
+      islandValues,
+      undefined,
+      [],
+      theme,
+    );
+
+  it.each([false, true])(
+    "reaches useTheme before the page hydrates, in an app with the theme config (islands: %s)",
+    (islandValues) => {
+      const code = generateThemed(islandValues, true);
+      const handover = code.indexOf("_hydrateFarmTheme(readFarmDocumentTheme(doc));");
+      expect(handover).toBeGreaterThan(
+        code.indexOf("currentRoot.replaceChildren(...newRoot.childNodes);"),
+      );
+      expect(generateThemed(islandValues, false)).not.toContain("FarmTheme");
+      if (!islandValues) return;
+      // Islands mode loads the router when a navigation first needs it, and this with it.
+      const { entry, router } = splitFarmClientEntry(code);
+      expect(router).toContain("_hydrateFarmTheme(readFarmDocumentTheme(doc));");
+      expect(router).toMatch(
+        /import \{ _hydrateFarmTheme \} from "@farm.js\/core\/internal\/client-runtime";/,
+      );
+      expect(entry).not.toContain("_hydrateFarmTheme(");
+    },
+  );
+});
+
 describe("Link navigation options without hydration", () => {
   const navigate = "spaRouter.navigate(href, readFarmLinkNavigateOptions(anchor));";
   const imported =
