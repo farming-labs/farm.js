@@ -716,8 +716,7 @@ The RSC pipeline (`serverComponents: { mode: "rsc" }`) does not run every Farm.j
 - **Plugins run only some hooks.** Farm.js `plugins` run only their `configure` hook, in `farm dev`
   and `farm build`, and their [`client` hooks](/docs/plugins/client), in the browser, next to the
   app's `src/client.ts`. The rest of a plugin, from its `runtime` hooks to its routes, is ignored,
-  and so are `storage`, `schema`, `cron`, `workflows`, `docs`, `theme`, and `observability`, with a
-  warning.
+  and so are `storage`, `schema`, `cron`, `workflows`, `docs`, and `observability`, with a warning.
 - **Plugins with server hooks still load in production.** The production server still loads the
   plugins that have server hooks, as `farm dev` does, so what such a plugin does when it's created
   runs there: `bot()` keeps its settings for `verifyBot()`, for example. The build takes those

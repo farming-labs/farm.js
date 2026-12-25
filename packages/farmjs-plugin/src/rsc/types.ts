@@ -5,6 +5,7 @@ import type {
   ResolvedFarmAgentSitemap,
   ResolvedFarmLlmsTxtConfig,
 } from "@farm.js/core/internal/production-runtime";
+import type { ResolvedFarmThemeConfig } from "@farm.js/core/theme";
 import type { FarmI18nCatalogs, ResolvedFarmI18nConfig } from "@farm.js/core/i18n";
 import type { createConfigRedirectMatcher } from "@farm.js/core/internal/production-runtime";
 import type { createConfigHeadersMatcher } from "@farm.js/core/internal/production-runtime";
@@ -199,6 +200,9 @@ export interface EntryContext {
    * server needs no catalog files. Development reads them from disk instead.
    */
   i18nCatalogs?: FarmI18nCatalogs;
+
+  /** Core's resolved `theme` config: light, dark and system modes. Off when it is not enabled. */
+  theme?: ResolvedFarmThemeConfig;
 
   /**
    * The config `redirects()`, `rewrites()` and `headers()`, resolved once as core resolves them.

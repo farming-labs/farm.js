@@ -136,6 +136,8 @@ export default function SettingsPage() {
 }
 ```
 
+It works in server components on both [engines](/docs/server-rendering) too.
+
 `getTheme()` returns the preference, not an invented server-side resolution for `"system"`; only
 the browser knows the visitor's operating-system color mode. Prefer CSS and `useTheme` for visual
 styling. When server-rendered content depends on the cookie, treat that route as request-specific

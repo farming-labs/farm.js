@@ -22,6 +22,7 @@ import { resolveFarmPlatform } from "./desktop/config";
 import { farmDesktopDevGuardPlugin } from "./desktop/dev-guard-plugin";
 import { loadFarmReactPlugin } from "./react-refresh";
 import { resolveConfig, resolveDeployOutputPath, resolveFarmViteOption } from "./config";
+import { createFarmThemeCssPlugin } from "./theme/vite";
 import { logger } from "./utils";
 import {
   describeFarmRscIgnoredRouteFile,
@@ -124,6 +125,7 @@ const FARM_RSC_CONFIG_KEYS = [
 const FARM_RSC_PASSTHROUGH_KEYS = [
   "distDir",
   "i18n",
+  "theme",
   "cache",
   "redirects",
   "rewrites",
@@ -305,6 +307,15 @@ export async function createFarmRscViteConfig(
       ...(options.command === "serve" && platform === "desktop"
         ? [
             farmDesktopDevGuardPlugin(
+              typeof config.basePath === "string" ? config.basePath : undefined,
+            ),
+          ]
+        : []),
+      // The `dark:` variant that follows the theme, before Tailwind compiles the stylesheet.
+      ...(config.theme
+        ? [
+            createFarmThemeCssPlugin(
+              config.theme,
               typeof config.basePath === "string" ? config.basePath : undefined,
             ),
           ]

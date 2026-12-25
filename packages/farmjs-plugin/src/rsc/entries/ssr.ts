@@ -1,4 +1,5 @@
 import type { EntryContext } from "../types.js";
+import { generateThemeDocumentStream } from "./theme.js";
 
 /**
  * Generates the SSR environment entry file.
@@ -18,6 +19,7 @@ export function generateSsrEntry(ctx: EntryContext): string {
   const deploymentId = JSON.stringify(ctx.deploymentId)?.replace(/</g, "\\u003c");
   const deploymentIdTag = `<script>window.__FARM_DEPLOYMENT_ID__=${deploymentId}</script>`;
 
+  const theme = ctx.theme?.enabled === true;
   const loggedServerError = ctx.development ? " || isLoggedServerError(error)" : "";
 
   return `
@@ -158,7 +160,7 @@ function injectIntoHeadStream(tag) {
   return injectBeforeStream('</head>', tag);
 }
 
-/** Collect Node stream (from renderToPipeableStream) into a single string. Supports Suspense. */
+${theme ? `${generateThemeDocumentStream()}\n` : ""}/** Collect Node stream (from renderToPipeableStream) into a single string. Supports Suspense. */
 function pipeableStreamToString(stream) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -187,7 +189,7 @@ export async function renderHTML(firstArg, options = {}) {
   // The route's resolved metadata as head tags (core's renderMetadataHead), then the stylesheet and
   // the deployment ID, which is set there before any script that loads the client.
   const headTags =
-    (typeof payload.metadataHead === 'string' ? payload.metadataHead : '') + cssLinkTag + deploymentIdTag;
+    ${theme ? "(options.theme?.head ?? '') +\n    " : ""}(typeof payload.metadataHead === 'string' ? payload.metadataHead : '') + cssLinkTag + deploymentIdTag;
   
   function Root() {
     return rootElement;
@@ -280,7 +282,7 @@ ${
     let out = webStream.pipeThrough(
       injectIntoHeadStream(typeof devStyles === 'function' ? () => headTags + devStyles() : headTags),
     );
-    out = out.pipeThrough(injectRSCPayload(s2));
+${theme ? "    if (options.theme) out = out.pipeThrough(setHtmlAttributesStream(options.theme.attributes));\n" : ""}    out = out.pipeThrough(injectRSCPayload(s2));
     out = out.pipeThrough(streamingClientScriptInjector);
     return out;
   }
