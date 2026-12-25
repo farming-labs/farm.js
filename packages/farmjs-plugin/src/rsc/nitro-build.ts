@@ -292,7 +292,12 @@ export function waitForRscOutputs(
 }
 
 /** Write a physical entry file. Use relative imports so we can externalize and copy dist into output. */
-function writeRscEntryFile(buildDir: string, rendererPath: string, ssrPath?: string): string {
+function writeRscEntryFile(
+  buildDir: string,
+  rendererPath: string,
+  ssrPath?: string,
+  prerenderedPagesModule?: string,
+): string {
   const resolvedRenderer = path.resolve(rendererPath);
   const resolvedSsr = ssrPath ? path.resolve(ssrPath) : null;
   // Relative to buildDir (.nitro) -> e.g. ../dist/rsc/index.js
@@ -310,7 +315,12 @@ function writeRscEntryFile(buildDir: string, rendererPath: string, ssrPath?: str
 import "./${relNodeEnv}";
 ${setSsLoader}
 import * as entryExports from "./${relRenderer}";
-import { defineEventHandler } from "h3";
+import { defineEventHandler } from "h3";${
+    prerenderedPagesModule
+      ? `
+import { readFarmPrerenderedPage } from ${JSON.stringify(prerenderedPagesModule)};`
+      : ""
+  }
 
 function getFetchHandler(exports) {
   const def = exports?.default;
@@ -385,7 +395,9 @@ export default defineEventHandler(async (event) => {
   const response = await handler(createRscRequest(event), {
     waitUntil: (promise) => event.waitUntil(promise),
     onResponseFinished: createResponseFinishedHook(event.node?.res),
-    clientAddress: resolveClientAddress(event),
+    clientAddress: resolveClientAddress(event),${
+      prerenderedPagesModule ? "\n    readPrerenderedPage: readFarmPrerenderedPage," : ""
+    }
   });
   // H3's prepared headers override Response headers. Keep both the runtime's
   // fields (e.g. Accept-Encoding from static middleware) and the app's fields.
@@ -707,33 +719,66 @@ async function serveStaticFilesAsCore(nitro: Nitro, pages: Iterable<string>): Pr
   });
 }
 
+interface PrerenderedFilesModule {
+  /** The import the server's entry reads a prerendered page through. */
+  id: string;
+  /** Lists the files, which the build knows only after its prerender pass. */
+  setFiles(files: PrerenderedFile[]): void;
+  /** Gives a function that can't reach its static files a copy of the pages it reads. */
+  copyPages(nitro: Nitro, pages: PrerenderedFile[]): Promise<void>;
+}
+
+/**
+ * The module Farm.js's own build reads prerendered pages with, for their Markdown. Loaded here, not
+ * with this file: with versions of @farm.js/core that have no such module, pages render again.
+ */
+async function writePrerenderedFilesModule(
+  buildDir: string,
+  preset: string,
+): Promise<PrerenderedFilesModule | undefined> {
+  const core = await import("@farm.js/core/internal/production-node-env");
+  if (typeof core.createFarmPrerenderedPagesModule !== "function") return undefined;
+  const setFiles = (files: PrerenderedFile[]) =>
+    writeFileSync(
+      path.join(buildDir, core.FARM_PRERENDERED_PAGES_MODULE_FILE),
+      core.createFarmPrerenderedPagesModule(preset, files),
+      "utf-8",
+    );
+  mkdirSync(buildDir, { recursive: true });
+  setFiles([]);
+  return {
+    id: `./${core.FARM_PRERENDERED_PAGES_MODULE_FILE}`,
+    setFiles,
+    async copyPages(nitro, pages) {
+      if (!core.needsFarmPrerenderedPageCopies(preset)) return;
+      const { publicDir, serverDir } = nitro.options.output;
+      const left = await core.writeFarmPrerenderedPageCopies({
+        pages,
+        publicDir,
+        functionDir: serverDir,
+        fs,
+      });
+      if (left === 0) return;
+      console.log(
+        `[FARM] Rendering the Markdown of ${left} prerendered page(s) on request: copies of their HTML would make the server function too large`,
+      );
+    },
+  };
+}
+
 /**
  * Cloudflare Pages serves a file without the worker only when `_routes.json` names its URL, and
  * that file holds 100 rules, which an app with 50 prerendered pages and their payloads fills. As in
  * Farm.js's own build, the worker answers the others from their files too, instead of rendering
- * them. Returns null with versions of @farm.js/core that have no such handler.
+ * them. The handler reads their list from the module above.
  */
-async function writeCloudflarePagesHandler(
-  buildDir: string,
-): Promise<{ handler: string; setFiles: (files: PrerenderedFile[]) => void } | null> {
-  const {
-    createFarmPrerenderedPagesModule,
-    FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE,
-    FARM_PRERENDERED_PAGES_MODULE_FILE,
-  } = await import("@farm.js/core/internal/production-node-env");
-  if (typeof createFarmPrerenderedPagesModule !== "function") return null;
+async function writeCloudflarePagesHandler(buildDir: string): Promise<string> {
+  const { FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE } =
+    await import("@farm.js/core/internal/production-node-env");
   const handler = path.join(buildDir, "farm-cloudflare-pages.mjs");
   writeFileSync(handler, FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE, "utf-8");
-  // The handler imports the list, which the build knows only after its prerender pass.
-  const setFiles = (files: PrerenderedFile[]) =>
-    writeFileSync(
-      path.join(buildDir, FARM_PRERENDERED_PAGES_MODULE_FILE),
-      createFarmPrerenderedPagesModule("cloudflare-pages", files),
-      "utf-8",
-    );
-  setFiles([]);
   // Nitro takes handler paths with forward slashes, on Windows too.
-  return { handler: handler.replace(/\\/g, "/"), setFiles };
+  return handler.replace(/\\/g, "/");
 }
 
 /**
@@ -868,10 +913,13 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     FARM_NODE_ENV_MODULE_SOURCE,
     "utf-8",
   );
-  const entryPath = writeRscEntryFile(buildDir, rendererPath, ssrPath);
+  const prerenderedFiles = await writePrerenderedFilesModule(buildDir, preset);
+  const entryPath = writeRscEntryFile(buildDir, rendererPath, ssrPath, prerenderedFiles?.id);
   const azure = preset === "azure-swa" ? await writeAzureEntry(buildDir) : undefined;
-  const cloudflarePages =
-    preset === "cloudflare-pages" ? await writeCloudflarePagesHandler(buildDir) : null;
+  const cloudflarePagesHandler =
+    prerenderedFiles && preset === "cloudflare-pages"
+      ? await writeCloudflarePagesHandler(buildDir)
+      : undefined;
   const registeredRuntimePackages = new Map(runtimePackagesByRoot.get(path.resolve(root)) ?? []);
   for (const [packageName, packageRoot] of detectBundledRscRuntimes(rendererPath)) {
     registeredRuntimePackages.set(packageName, packageRoot);
@@ -920,8 +968,8 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     // build. A page of an app with `trailingSlash` is listed as /about/, which stays a directory.
     ...(workers ? { prerender: { autoSubfolderIndex: false } } : {}),
     renderer: { handler: entryPath },
-    ...(cloudflarePages
-      ? { handlers: [{ route: "/**", middleware: true, handler: cloudflarePages.handler }] }
+    ...(cloudflarePagesHandler
+      ? { handlers: [{ route: "/**", middleware: true, handler: cloudflarePagesHandler }] }
       : {}),
     // The prebuilt RSC/SSR bundles are copied after Nitro finishes, so Nitro's
     // module graph cannot otherwise see their bare package imports. Trace both
@@ -994,12 +1042,17 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
       unlinkRuntimePackages();
     }
     const { pages, files } = prerendered;
-    cloudflarePages?.setFiles(files);
+    prerenderedFiles?.setFiles(files);
     await serveStaticFilesAsCore(nitro, pages.keys());
     // The final build indexes the files in Nitro's public output.
     await pendingClientBrotli?.writeTo([nitro.options.output.publicDir]);
     await build(nitro);
     await routeVercelPagesAsCore(nitro, pages);
+    // Only pages with a Markdown URL are read there.
+    await prerenderedFiles?.copyPages(
+      nitro,
+      files.filter(({ pathname }) => pages.get(pathname)),
+    );
     await nitro.close();
   } catch (error) {
     pendingClientBrotli?.discard();

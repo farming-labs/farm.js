@@ -12,10 +12,10 @@ import { buildRscNitro } from "./nitro-build";
 // it over a deployment.
 
 // Lists three static pages and a payload to the prerender pass, with the Markdown URLs of the pages,
-// and otherwise says what the server was asked.
+// answers a Markdown URL with the page it reads for it, and otherwise says what the server was asked.
 const RENDERER = `
 export default {
-  async fetch(request) {
+  async fetch(request, context) {
     const url = new URL(request.url);
     if (process.env.FARM_RSC_PRERENDER === "1") {
       if (url.pathname === "/__farm/rsc-prerender-routes") {
@@ -29,6 +29,9 @@ export default {
       }
       const type = url.pathname.endsWith(".rsc") ? "text/x-component" : "text/html";
       return new Response("static " + url.pathname, { headers: { "content-type": type } });
+    }
+    if (url.pathname.endsWith(".md")) {
+      return new Response("read " + (await context.readPrerenderedPage(url.pathname.slice(0, -3))));
     }
     return new Response("server " + url.pathname + " for " + request.headers.get("accept"));
   },
@@ -124,6 +127,13 @@ describe("static files of a self-hosted RSC build", () => {
     // A page without a Markdown URL, and a payload.
     expect(await link("/")).toBeNull();
     expect(await link("/about.rsc")).toBeNull();
+  });
+
+  it("lets the server read a prerendered page for its Markdown", async () => {
+    const read = async (pathname: string) => (await get(pathname)).text();
+    expect(await read("/about.md")).toBe("read static /about");
+    expect(await read("/caf%C3%A9.md")).toBe("read static /caf%C3%A9");
+    expect(await read("/other.md")).toBe("read null");
   });
 
   it("leaves a request for a prerendered page's Markdown to the server", async () => {
