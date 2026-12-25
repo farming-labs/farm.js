@@ -11,6 +11,41 @@
 import { applyFarmBasePath } from "./base-path";
 import type { MetadataRoute } from "./metadata-route";
 
+export type FarmTrafficCategory = "training-crawler" | "search-crawler" | "agent" | "human";
+
+export interface FarmTrafficClassification {
+  category: FarmTrafficCategory;
+  agent?: string;
+}
+
+const SEARCH_GROUP_ENTRIES = [
+  ["OAI-SearchBot", "search-crawler"],
+  ["ChatGPT-User", "agent"],
+  ["Claude-SearchBot", "search-crawler"],
+  ["Claude-User", "agent"],
+  ["PerplexityBot", "search-crawler"],
+  ["Perplexity-User", "agent"],
+] as const satisfies readonly (readonly [string, "search-crawler" | "agent"])[];
+
+const TRAINING_TOKENS = [
+  "GPTBot",
+  "ClaudeBot",
+  "Google-Extended",
+  "CCBot",
+  "Applebot-Extended",
+  "Meta-ExternalAgent",
+  "Bytespider",
+] as const;
+
+/**
+ * User-triggered AI agents (a subset of `FARM_AI_CRAWLERS.search`).
+ * Kept separate so tracing can tag them as `agent` while `robots.txt` keeps
+ * treating the whole `search` group identically.
+ */
+export const FARM_AI_USER_AGENTS: readonly string[] = SEARCH_GROUP_ENTRIES.filter(
+  ([, category]) => category === "agent",
+).map(([token]) => token);
+
 /**
  * robots.txt user-agent tokens for AI crawlers, as each vendor documents them.
  *
@@ -23,24 +58,53 @@ import type { MetadataRoute } from "./metadata-route";
  * on a person's request, and some vendors say robots.txt may not apply to them.
  */
 export const FARM_AI_CRAWLERS = {
-  search: [
-    "OAI-SearchBot",
-    "ChatGPT-User",
-    "Claude-SearchBot",
-    "Claude-User",
-    "PerplexityBot",
-    "Perplexity-User",
-  ],
-  training: [
-    "GPTBot",
-    "ClaudeBot",
-    "Google-Extended",
-    "CCBot",
-    "Applebot-Extended",
-    "Meta-ExternalAgent",
-    "Bytespider",
-  ],
+  search: SEARCH_GROUP_ENTRIES.map(([token]) => token),
+  training: [...TRAINING_TOKENS],
 } as const satisfies Record<"search" | "training", readonly string[]>;
+
+const TRAFFIC_ENTRIES: readonly (readonly [string, Exclude<FarmTrafficCategory, "human">])[] = [
+  ...SEARCH_GROUP_ENTRIES,
+  ...TRAINING_TOKENS.map((token) => [token, "training-crawler"] as const),
+];
+
+const TRAFFIC_PRECEDENCE: Record<Exclude<FarmTrafficCategory, "human">, number> = {
+  agent: 0,
+  "search-crawler": 1,
+  "training-crawler": 2,
+};
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const TRAFFIC_PATTERN = new RegExp(
+  `(?:^|[\\s;(])(?:${TRAFFIC_ENTRIES.map(([token]) => `(${escapeRegExp(token)})`).join("|")})(?=[/\\s;)]|$)`,
+  "gi",
+);
+
+/**
+ * Classifies a `User-Agent` header into `training-crawler`, `search-crawler`,
+ * `agent`, or `human` using the shared `FARM_AI_CRAWLERS` token list.
+ */
+export function classifyFarmTraffic(
+  userAgent: string | null | undefined,
+): FarmTrafficClassification {
+  const input = (userAgent ?? "").slice(0, 2048);
+  if (!input) return { category: "human" };
+
+  let best: { category: Exclude<FarmTrafficCategory, "human">; agent: string } | undefined;
+  for (const match of input.matchAll(TRAFFIC_PATTERN)) {
+    const index = match.findIndex((group, i) => i > 0 && group !== undefined) - 1;
+    const entry = TRAFFIC_ENTRIES[index];
+    if (!entry) continue;
+    const [agent, category] = entry;
+    if (!best || TRAFFIC_PRECEDENCE[category] < TRAFFIC_PRECEDENCE[best.category]) {
+      best = { category, agent };
+      if (TRAFFIC_PRECEDENCE[category] === 0) break;
+    }
+  }
+  return best ?? { category: "human" };
+}
 
 export type FarmCrawlerPolicy = "allow" | "block";
 

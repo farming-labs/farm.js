@@ -1,5 +1,12 @@
 import type { Attributes, Context, Span, SpanKind } from "@opentelemetry/api";
+import {
+  classifyFarmTraffic,
+  type FarmTrafficCategory,
+  type FarmTrafficClassification,
+} from "./agent-crawlers";
+import { FARM_DEVTOOLS_PATH } from "./devtools-config";
 import type { FarmEvent } from "./observability";
+import { isFarmDeployedRuntime } from "./utils/runtime-env";
 
 type OtelApiModule = typeof import("@opentelemetry/api");
 
@@ -61,6 +68,13 @@ export interface FarmTracingConfig {
   attributes?: Attributes;
   /** Path prefixes that should not create request spans. */
   ignorePaths?: readonly string[];
+  /**
+   * Classify request `User-Agent` headers using `FARM_AI_CRAWLERS` into
+   * `training-crawler`, `search-crawler`, `agent`, or `human`, attach
+   * `farm.traffic.category` (and `farm.traffic.agent`) to request spans, and
+   * buffer recent requests for DevTools outside production.
+   */
+  classifyTraffic?: boolean;
 }
 
 export type FarmTracingUserConfig = boolean | FarmTracingConfig;
@@ -71,6 +85,24 @@ export interface FarmResolvedTracingConfig {
   recordEvents: boolean;
   attributes: Attributes;
   ignorePaths: readonly string[];
+  classifyTraffic: boolean;
+}
+
+export interface FarmTracedRequestRecord {
+  timestamp: string;
+  method: string;
+  pathname: string;
+  route?: string;
+  status: number;
+  durationMs: number;
+  traffic: FarmTrafficClassification;
+  traceId?: string;
+}
+
+export interface FarmTrafficSummary {
+  enabled: boolean;
+  counts: Record<FarmTrafficCategory, number>;
+  recent: FarmTracedRequestRecord[];
 }
 
 export interface FarmTraceContext {
@@ -122,6 +154,53 @@ const runtime = globalThis as typeof globalThis & {
 // external plugin's events would reach listeners but silently lose trace context.
 const tracingState = (runtime[TRACING_RUNTIME] ??= normalizeFarmTracingConfig(false));
 
+const MAX_RECENT_TRAFFIC_REQUESTS = 100;
+
+interface SharedTrafficState {
+  counts: Record<FarmTrafficCategory, number>;
+  recent: FarmTracedRequestRecord[];
+  spanRoutes: WeakMap<Span, string>;
+}
+
+const TRAFFIC_RUNTIME = Symbol.for("@farm.js/core/traffic-runtime/v1");
+const trafficRuntime = globalThis as typeof globalThis & {
+  [TRAFFIC_RUNTIME]?: SharedTrafficState;
+};
+
+function emptyTrafficCounts(): Record<FarmTrafficCategory, number> {
+  return {
+    "training-crawler": 0,
+    "search-crawler": 0,
+    agent: 0,
+    human: 0,
+  };
+}
+
+const trafficState = (trafficRuntime[TRAFFIC_RUNTIME] ??= {
+  counts: emptyTrafficCounts(),
+  recent: [],
+  spanRoutes: new WeakMap<Span, string>(),
+});
+
+function recordTrafficRequest(record: FarmTracedRequestRecord): void {
+  trafficState.counts[record.traffic.category] += 1;
+  trafficState.recent.unshift(record);
+  if (trafficState.recent.length > MAX_RECENT_TRAFFIC_REQUESTS) {
+    trafficState.recent.length = MAX_RECENT_TRAFFIC_REQUESTS;
+  }
+}
+
+export function getFarmTrafficSummary(): FarmTrafficSummary {
+  return {
+    enabled: tracingState.enabled && tracingState.classifyTraffic,
+    counts: { ...trafficState.counts },
+    recent: trafficState.recent.map((entry) => ({
+      ...entry,
+      traffic: { ...entry.traffic },
+    })),
+  };
+}
+
 export function normalizeFarmTracingConfig(
   config: FarmTracingUserConfig | undefined,
 ): FarmResolvedTracingConfig {
@@ -132,6 +211,7 @@ export function normalizeFarmTracingConfig(
       recordEvents: true,
       attributes: {},
       ignorePaths: DEFAULT_IGNORED_PATHS,
+      classifyTraffic: false,
     };
   }
 
@@ -142,6 +222,7 @@ export function normalizeFarmTracingConfig(
       recordEvents: true,
       attributes: {},
       ignorePaths: DEFAULT_IGNORED_PATHS,
+      classifyTraffic: false,
     };
   }
 
@@ -151,6 +232,7 @@ export function normalizeFarmTracingConfig(
     recordEvents: config.recordEvents ?? true,
     attributes: { ...config.attributes },
     ignorePaths: [...DEFAULT_IGNORED_PATHS, ...(config.ignorePaths ?? [])],
+    classifyTraffic: config.classifyTraffic ?? false,
   };
 }
 
@@ -183,7 +265,8 @@ function isResolvedFarmTracingConfig(
     typeof config.enabled === "boolean" &&
     config.spans instanceof Set &&
     typeof config.recordEvents === "boolean" &&
-    Array.isArray(config.ignorePaths)
+    Array.isArray(config.ignorePaths) &&
+    typeof config.classifyTraffic === "boolean"
   );
 }
 
@@ -197,6 +280,8 @@ export function hasActiveFarmTracing(): boolean {
 
 export function resetFarmTracing(): void {
   Object.assign(tracingState, normalizeFarmTracingConfig(false));
+  trafficState.counts = emptyTrafficCounts();
+  trafficState.recent.length = 0;
 }
 
 // Where @opentelemetry/api 1.x registers its globals, and the context key of the active span. Both
@@ -300,6 +385,17 @@ export async function _runWithFarmRequestSpan<T>(
     "server.address": url.hostname,
   };
   if (url.port) attributes["server.port"] = Number(url.port);
+  const traffic = tracingState.classifyTraffic
+    ? classifyFarmTraffic(request.headers.get("user-agent"))
+    : undefined;
+  if (traffic) {
+    attributes["farm.traffic.category"] = traffic.category;
+    if (traffic.agent) attributes["farm.traffic.agent"] = traffic.agent;
+  }
+  const shouldRecordTraffic =
+    traffic !== undefined &&
+    !isFarmDeployedRuntime() &&
+    !url.pathname.startsWith(FARM_DEVTOOLS_PATH);
 
   return await tracer.startActiveSpan(
     `${request.method} ${url.pathname}`,
@@ -310,12 +406,42 @@ export async function _runWithFarmRequestSpan<T>(
       try {
         const result = await handler();
         const status = resolveResultStatus(result, options);
+        const durationMs = Date.now() - startedAt;
         setResponseStatus(span, status);
-        options.onComplete?.(status, Date.now() - startedAt);
+        if (shouldRecordTraffic) {
+          const route = trafficState.spanRoutes.get(span);
+          const traceId = getSpanTraceContext(otel, span)?.traceId;
+          recordTrafficRequest({
+            timestamp: new Date(startedAt).toISOString(),
+            method: request.method,
+            pathname: url.pathname,
+            ...(route ? { route } : {}),
+            status,
+            durationMs,
+            traffic,
+            ...(traceId ? { traceId } : {}),
+          });
+        }
+        options.onComplete?.(status, durationMs);
         return result;
       } catch (error) {
+        const durationMs = Date.now() - startedAt;
         recordSpanError(span, error);
-        options.onError?.(error, Date.now() - startedAt);
+        if (shouldRecordTraffic) {
+          const route = trafficState.spanRoutes.get(span);
+          const traceId = getSpanTraceContext(otel, span)?.traceId;
+          recordTrafficRequest({
+            timestamp: new Date(startedAt).toISOString(),
+            method: request.method,
+            pathname: url.pathname,
+            ...(route ? { route } : {}),
+            status: 500,
+            durationMs,
+            traffic,
+            ...(traceId ? { traceId } : {}),
+          });
+        }
+        options.onError?.(error, durationMs);
         throw error;
       } finally {
         span.end();
@@ -340,6 +466,7 @@ export function recordFarmEventTrace(event: FarmEvent): FarmTraceContext | undef
       activeSpan.updateName(`${method} ${event.route}`);
       activeSpan.setAttribute("http.route", event.route);
       activeSpan.setAttribute("farm.route", event.route);
+      trafficState.spanRoutes.set(activeSpan, event.route);
     }
 
     if (tracingState.recordEvents) {

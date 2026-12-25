@@ -161,9 +161,9 @@ test("real routes, API metadata, highlighted transforms, and snapshot copying", 
   const navIcons = await panel
     .locator(".fd-nav-button svg")
     .evaluateAll((elements) => elements.map((element) => element.innerHTML));
-  expect(navIcons).toHaveLength(9);
+  expect(navIcons).toHaveLength(10);
   expect(navIcons.every((markup) => markup.length > 0)).toBe(true);
-  expect(new Set(navIcons).size).toBe(9);
+  expect(new Set(navIcons).size).toBe(10);
   await expect(panel.getByAltText("Farm.js logo")).toBeVisible();
   expect(
     await panel.getByAltText("Farm.js logo").evaluate((img: HTMLImageElement) => img.naturalWidth),
@@ -432,6 +432,77 @@ test("Plugins shows active registration order and separate lifecycle hooks", asy
   await panel.locator("summary").filter({ hasText: "farm:devtools" }).click();
   await expect(panel.getByRole("main")).toContainText("client.setup");
   await expect(panel.getByRole("main")).toContainText("Server hooks");
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(
+      await panel.locator("body").evaluate((body) => body.scrollWidth <= body.clientWidth),
+    ).toBe(true);
+  }
+});
+
+test("Traffic explains opt-in config and filters classified requests without overflow", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== "development");
+  const panel = await openPanel(page);
+  await panel.getByRole("button", { name: /^Traffic/ }).click();
+  await expect(panel.getByRole("heading", { name: "Traffic", exact: true })).toBeVisible();
+  await expect(panel.getByRole("main")).toContainText("observability.tracing.classifyTraffic");
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(
+      await panel.locator("body").evaluate((body) => body.scrollWidth <= body.clientWidth),
+    ).toBe(true);
+  }
+
+  await page.route("**/__farm/devtools.json", async (route) => {
+    const response = await route.fetch();
+    const snapshot = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...snapshot,
+        features: { ...snapshot.features, trafficClassification: true },
+        traffic: {
+          enabled: true,
+          counts: { "training-crawler": 1, "search-crawler": 1, agent: 2, human: 5 },
+          recent: [
+            {
+              timestamp: "2026-12-20T10:00:02.000Z",
+              method: "GET",
+              pathname: "/pricing",
+              status: 200,
+              durationMs: 9,
+              traffic: { category: "agent", agent: "ChatGPT-User" },
+            },
+            {
+              timestamp: "2026-12-20T10:00:01.000Z",
+              method: "GET",
+              pathname: "/docs/observability",
+              route: "/docs/:slug",
+              status: 200,
+              durationMs: 14,
+              traffic: { category: "training-crawler", agent: "GPTBot" },
+            },
+            {
+              timestamp: "2026-12-20T10:00:00.000Z",
+              method: "GET",
+              pathname: "/",
+              status: 200,
+              durationMs: 6,
+              traffic: { category: "human" },
+            },
+          ],
+        },
+      },
+    });
+  });
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await panel.getByRole("button", { name: "Refresh DevTools" }).click();
+  await expect(panel.locator(".fd-traffic-row")).toHaveCount(3);
+  await panel.getByRole("button", { name: "Agent", exact: true }).click();
+  await expect(panel.locator(".fd-traffic-row")).toHaveCount(1);
+  await expect(panel.locator(".fd-traffic-row")).toContainText("ChatGPT-User");
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     expect(

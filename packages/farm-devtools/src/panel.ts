@@ -22,6 +22,7 @@ export function startPanel(root: HTMLElement) {
     ["systems", "Systems", "layers"],
     ["plugins", "Plugins", "blocks"],
     ["runtime", "Runtime", "runtime"],
+    ["traffic", "Traffic", "radar"],
     ...(root.dataset.inspect === "true" ? [["inspect", "Inspect", "search"]] : []),
     ["diagnostics", "Diagnostics", "activity"],
     ["raw", "Snapshot", "terminal"],
@@ -32,6 +33,9 @@ export function startPanel(root: HTMLElement) {
   let snapshot: FarmDevtoolsSnapshot | undefined;
   let selectedRoute = 0;
   let selectedApi = 0;
+  let selectedTrafficCategory: "all" | "training-crawler" | "search-crawler" | "agent" | "human" =
+    "all";
+  let trafficQuery = "";
   let selectedModule = "";
   let modules: InspectedModule[] = [];
   let refreshSequence = 0;
@@ -278,6 +282,127 @@ export function startPanel(root: HTMLElement) {
       ) +
       `<section class="fd-section fd-flush-top"><p class="fd-subtitle">Hook names describe registration, not a trace of calls. Parallel lifecycle hooks may finish in a different order. Config, public data, and private state are not included.</p>${plugins.map((plugin) => `<details class="fd-plugin"><summary><span class="fd-mono">${plugin.order}.</span> ${esc(plugin.name)} <span class="fd-tag">${esc(plugin.enforce)}</span></summary><dl class="fd-properties">${property("Version", plugin.version || "Not declared")}${property("API routes", plugin.routes ? "Declared" : "None")}</dl><div class="fd-runtime-grid"><section><h3>Server hooks</h3>${hookList(plugin.serverHooks)}</section><section><h3>Client hooks</h3>${hookList(plugin.clientHooks)}</section></div></details>`).join("") || empty("No active Farm plugins. Register a plugin in farm.config.ts to see its lifecycle here.")}</section>`;
   }
+  function renderTraffic() {
+    const traffic = snapshot!.traffic;
+    if (!traffic?.enabled) {
+      const snippet = `observability: {\n  tracing: {\n    classifyTraffic: true,\n  },\n}`;
+      copyValues.set("traffic-config", snippet);
+      main.innerHTML =
+        heading(
+          "Traffic",
+          "Classified AI crawler, user-triggered agent, and human requests.",
+          "Disabled",
+        ) +
+        `<section class="fd-section fd-flush-top">${empty(
+          "Traffic classification is off. Enable observability.tracing.classifyTraffic in farm.config.ts to tag request spans and inspect recent requests here.",
+        )}${codeBlock(snippet, "farm.config.ts", "traffic-config")}</section>`;
+      return;
+    }
+    const categories = [
+      ["all", "All"],
+      ["training-crawler", "Training crawler"],
+      ["search-crawler", "Search crawler"],
+      ["agent", "Agent"],
+      ["human", "Human"],
+    ] as const;
+    const labelFor = (category: string) =>
+      category === "training-crawler"
+        ? "Training crawler"
+        : category === "search-crawler"
+          ? "Search crawler"
+          : category === "agent"
+            ? "Agent"
+            : "Human";
+    const toneFor = (category: string) =>
+      category === "training-crawler"
+        ? ' data-tone="warn"'
+        : category === "search-crawler" || category === "agent"
+          ? ' data-tone="info"'
+          : "";
+    const counts = traffic.counts;
+    const recent = traffic.recent;
+    main.innerHTML =
+      heading(
+        "Traffic",
+        "Classified AI crawler, user-triggered agent, and human requests.",
+        "Tracing active",
+      ) +
+      `<div class="fd-stats fd-stats-4">${(
+        [
+          ["Training crawlers", counts["training-crawler"]],
+          ["Search crawlers", counts["search-crawler"]],
+          ["Agents", counts.agent],
+          ["Human", counts.human],
+        ] as const
+      )
+        .map(
+          ([label, value]) =>
+            `<div class="fd-stat"><span class="fd-label">${esc(label)}</span><span class="fd-stat-value">${value}</span></div>`,
+        )
+        .join(
+          "",
+        )}</div><div class="fd-filter-row fd-traffic-controls"><div class="fd-traffic-filters" role="group" aria-label="Filter traffic by category">${categories
+        .map(
+          ([value, label]) =>
+            `<button type="button" class="fd-filter-chip" data-traffic-category="${value}" aria-pressed="${selectedTrafficCategory === value}">${label}</button>`,
+        )
+        .join(
+          "",
+        )}</div><label class="fd-search">${icon("search")}<input type="search" aria-label="Filter traffic requests" placeholder="Filter by path, route, agent, or method…" value="${esc(trafficQuery)}" data-filter><kbd>/</kbd></label></div><section class="fd-section fd-flush-top" data-traffic-list></section>`;
+
+    const filter = main.querySelector<HTMLInputElement>("[data-filter]")!;
+    const list = main.querySelector<HTMLElement>("[data-traffic-list]")!;
+    const buttons = main.querySelectorAll<HTMLButtonElement>("[data-traffic-category]");
+
+    function renderRows() {
+      const query = trafficQuery.trim().toLowerCase();
+      const filtered = recent.filter((entry) => {
+        if (selectedTrafficCategory !== "all" && entry.traffic.category !== selectedTrafficCategory)
+          return false;
+        if (!query) return true;
+        return [
+          entry.method,
+          entry.pathname,
+          entry.route ?? "",
+          entry.traffic.category,
+          entry.traffic.agent ?? "",
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(query);
+      });
+      list.innerHTML =
+        filtered
+          .map(
+            (entry) =>
+              `<div class="fd-traffic-row"><span class="fd-mono">${esc(entry.method)}</span><div class="fd-traffic-path">${inlineCode(entry.route || entry.pathname)}${entry.route && entry.route !== entry.pathname ? `<p class="fd-subtitle">${esc(entry.pathname)}</p>` : ""}</div><span class="fd-tag"${toneFor(entry.traffic.category)}>${esc(labelFor(entry.traffic.category))}</span><span class="fd-preview-meta">${esc(entry.traffic.agent || "—")}</span><span class="fd-mono fd-preview-meta">${entry.status} · ${entry.durationMs}ms</span></div>`,
+          )
+          .join("") ||
+        empty(
+          recent.length === 0
+            ? "No traced requests recorded yet. Refresh after sending requests to the app."
+            : "No requests match the current filter.",
+        );
+      buttons.forEach((button) =>
+        button.setAttribute(
+          "aria-pressed",
+          String(button.dataset.trafficCategory === selectedTrafficCategory),
+        ),
+      );
+    }
+
+    buttons.forEach((button) => {
+      button.onclick = () => {
+        selectedTrafficCategory = button.dataset.trafficCategory as typeof selectedTrafficCategory;
+        renderRows();
+      };
+    });
+    filter.oninput = () => {
+      trafficQuery = filter.value;
+      renderRows();
+    };
+    renderRows();
+  }
   async function inspect() {
     if (hmrPending) {
       main.innerHTML =
@@ -362,11 +487,12 @@ export function startPanel(root: HTMLElement) {
       if (button.dataset.view === view) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
-    const counts: Record<string, number> = {
+    const counts: Record<string, number | undefined> = {
       routes: snapshot.routes.length,
       api: snapshot.apiRoutes.length,
       diagnostics: snapshot.diagnostics.length,
       plugins: snapshot.plugins?.length ?? 0,
+      traffic: snapshot.traffic?.enabled ? snapshot.traffic.recent.length : undefined,
     };
     root
       .querySelectorAll<HTMLElement>("[data-count]")
@@ -393,6 +519,9 @@ export function startPanel(root: HTMLElement) {
         break;
       case "runtime":
         renderRuntime();
+        break;
+      case "traffic":
+        renderTraffic();
         break;
       case "diagnostics":
         main.innerHTML =

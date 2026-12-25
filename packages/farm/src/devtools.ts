@@ -13,6 +13,11 @@ import type { FarmConfig } from "./types";
 import type { IgnoredRouteFile } from "./routing/route-manager";
 import { describeIgnoredAppRouteFile } from "./routing/scan-app-dir";
 import type { FarmPlugin } from "./plugin";
+import {
+  getFarmTrafficSummary,
+  normalizeFarmObservabilityConfig,
+  type FarmTrafficSummary,
+} from "./observability";
 import type { FarmDiscoveredWorkflow } from "./workflows";
 
 type RouteMapEntry = {
@@ -185,7 +190,9 @@ export type FarmDevtoolsSnapshot = {
     serverActions: boolean;
     optimizedBoundary: boolean;
     observability: boolean;
+    trafficClassification: boolean;
   };
+  traffic?: FarmTrafficSummary;
   diagnostics: FarmDevtoolsDiagnostic[];
 };
 
@@ -199,6 +206,7 @@ export interface CreateFarmDevtoolsSnapshotInput {
   workflows?: readonly FarmDiscoveredWorkflow[];
   /** Active plugins in the plugin manager's execution order, not raw config. */
   plugins?: readonly FarmPlugin[];
+  traffic?: FarmTrafficSummary;
   now?: () => Date;
   env?: Record<string, string | undefined>;
 }
@@ -616,6 +624,19 @@ export async function createFarmDevtoolsSnapshot(
   const docsEnabled = featureEnabled(docs);
   const allRoutes = sortByPath([...pageRoutes, ...layoutRoutes, ...loadingRoutes, ...errorRoutes]);
   const plugins = collectPlugins(input.plugins ?? []);
+  const resolvedTracing = normalizeFarmObservabilityConfig(config.observability).tracing;
+  const trafficClassification = resolvedTracing.enabled && resolvedTracing.classifyTraffic;
+  const trafficSummary = input.traffic ?? getFarmTrafficSummary();
+  const traffic: FarmTrafficSummary = {
+    enabled: input.traffic
+      ? input.traffic.enabled
+      : trafficSummary.enabled || trafficClassification,
+    counts: { ...trafficSummary.counts },
+    recent: trafficSummary.recent.map((entry) => ({
+      ...entry,
+      traffic: { ...entry.traffic },
+    })),
+  };
 
   return {
     generatedAt: (input.now?.() || new Date()).toISOString(),
@@ -671,7 +692,9 @@ export async function createFarmDevtoolsSnapshot(
       serverActions: Boolean(config.experimental?.serverActions),
       optimizedBoundary: Boolean(config.experimental?.optimizedBoundary),
       observability: featureEnabled(config.observability),
+      trafficClassification,
     },
+    traffic,
     diagnostics,
   };
 }

@@ -1,8 +1,16 @@
+import {
+  FARM_AI_CRAWLERS,
+  FARM_AI_USER_AGENTS,
+  classifyFarmTraffic,
+  type FarmTrafficCategory,
+  type FarmTrafficClassification,
+} from "./agent-crawlers";
 import type { FarmAgentIdentity } from "./agent-identity";
 import {
   _runWithFarmRequestSpan,
   configureFarmTracing,
   getFarmTraceContext,
+  getFarmTrafficSummary,
   hasActiveFarmTracing,
   hashFarmCacheKey,
   normalizeFarmTracingConfig,
@@ -13,9 +21,11 @@ import {
   type FarmResolvedTracingConfig,
   type FarmSpanOptions,
   type FarmTraceContext,
+  type FarmTracedRequestRecord,
   type FarmTraceSpanKind,
   type FarmTracingConfig,
   type FarmTracingUserConfig,
+  type FarmTrafficSummary,
 } from "./tracing";
 
 export type FarmEventLevel = "debug" | "info" | "warn" | "error";
@@ -547,15 +557,28 @@ export async function runWithFarmRequestSpan<T>(
   });
 }
 
-export { configureFarmTracing, getFarmTraceContext, normalizeFarmTracingConfig, runWithFarmSpan };
+export {
+  FARM_AI_CRAWLERS,
+  FARM_AI_USER_AGENTS,
+  classifyFarmTraffic,
+  configureFarmTracing,
+  getFarmTraceContext,
+  getFarmTrafficSummary,
+  normalizeFarmTracingConfig,
+  runWithFarmSpan,
+};
 export type {
   FarmRequestSpanOptions,
   FarmResolvedTracingConfig,
   FarmSpanOptions,
   FarmTraceContext,
+  FarmTracedRequestRecord,
   FarmTraceSpanKind,
   FarmTracingConfig,
   FarmTracingUserConfig,
+  FarmTrafficCategory,
+  FarmTrafficClassification,
+  FarmTrafficSummary,
 };
 
 function shouldEmitFarmEvent(event: FarmEvent): boolean {
