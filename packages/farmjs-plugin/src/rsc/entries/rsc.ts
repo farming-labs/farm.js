@@ -419,7 +419,7 @@ ${ctx.compress ? "import { compressFarmResponse } from '@farm.js/core/internal/c
 } from '@farm.js/core/api/runtime';
 import { _runWithAfterRequest } from '@farm.js/core/after';
 import { _runWithAPIRequestRuntime, _runWithCurrentRequest, cloneFarmRequestWithContext, searchParamsToObject } from '@farm.js/core/internal/production-runtime';
-import { getFarmRedirectError, isFarmNotFoundError } from '@farm.js/core/internal/production-runtime';
+import { DEFAULT_NOT_FOUND_STYLES, getFarmRedirectError, isFarmNotFoundError } from '@farm.js/core/internal/production-runtime';
 ${ctx.development === true ? "" : "import { createDefaultErrorMarkup } from '@farm.js/core/internal/production-runtime';\n"}import {
   parseRoutePath,
   matchFarmPageRoute,
@@ -2157,31 +2157,45 @@ ${
   }
 }
 
-// Farm.js's not-found page, for a page that calls notFound() after its shell streamed in an app
-// without not-found.tsx: that document is already a 200, so it has to show something.
+// Farm.js's not-found page, for an app without not-found.tsx, as core's servers render it.
 const farmBuiltInNotFoundModule = {
-  default: () =>
-    React.createElement('main', null,
-      React.createElement('h1', null, '404'),
-      React.createElement('p', null, 'Not found'),
-    ),
+  default: () => {
+    const h = React.createElement;
+    return h(React.Fragment, null,
+      h('style', null, DEFAULT_NOT_FOUND_STYLES),
+      h('main', {
+        className: 'farm-default-not-found',
+        'aria-labelledby': 'farm-default-not-found-title',
+        'aria-describedby': 'farm-default-not-found-description',
+      },
+        h('div', { className: 'farm-default-not-found__content' },
+          h('h1', { id: 'farm-default-not-found-title', className: 'farm-default-not-found__code' }, '404'),
+          h('p', { id: 'farm-default-not-found-description', className: 'farm-default-not-found__description' }, 'Not found'),
+          h('a', { className: 'farm-default-not-found__home', href: ${hasBasePath ? `applyFarmBasePath('/', ${JSON.stringify(ctx.basePath)})` : "'/'"} }, 'GO HOME'),
+        ),
+      ),
+    );
+  },
 };
 
 /**
- * The app's not-found page for a URL no route answers and for notFound(): the root not-found file
- * inside the root layout, titled as core's servers title it, with status 404. Null when the app has
- * none, so the caller answers its plain 404. A client navigation gets it as a payload, which the
- * browser renders in place, as it renders any page.
+ * The not-found page for a URL no route answers and for notFound(): the app's root not-found file,
+ * or Farm.js's page, inside the root layout, titled as core's servers title it, with status 404. A
+ * client navigation gets it as a payload, which the browser renders in place, as it renders any
+ * page. Null for a client that shows no page (an image, a script, a plain fetch()) when the app has
+ * no not-found file, so the caller answers its plain 404.
  *
  * { late: true } answers the browser's request for the not-found page after the page it shows
  * called notFound() once its shell streamed, when the status was already 200. That payload marks the
  * document noindex, as core's late not-found recovery does.
  */
 async function renderFarmNotFoundPage(request, { late = false } = {}) {
+  const accept = request.headers.get('accept') || '';
+  const asPayload = late || accept.includes('text/x-component');
   const notFoundModule =
-    getRouteModules('/page.tsx', notFounds, 'not-found')[0] ?? (late ? farmBuiltInNotFoundModule : undefined);
+    getRouteModules('/page.tsx', notFounds, 'not-found')[0] ??
+    (asPayload || accept.includes('text/html') ? farmBuiltInNotFoundModule : undefined);
   if (!notFoundModule) return null;
-  const asPayload = late || (request.headers.get('accept') || '').includes('text/x-component');
   try {
     const h = React.createElement;
     const pathname = new URL(request.url).pathname;

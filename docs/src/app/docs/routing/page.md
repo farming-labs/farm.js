@@ -2217,14 +2217,14 @@ nearest `error.tsx` through RSC and SSR with status `500` and `Cache-Control: pr
 
 **Not found.** `{ mode: "rsc" }` answers unmatched URLs and `notFound()` (in a page, in middleware,
 or in the action of a form posted without JavaScript) with a `404` and the app's not-found page
-inside the root layout, or a plain `404` when the app has none.
+inside the root layout, or Farm.js's built-in one when the app has none.
 
 - A client navigation to such a URL renders the not-found page in place without loading a
-  document, so Back returns to the previous page; with no not-found page, it loads the URL as a
-  document.
+  document, so Back returns to the previous page.
 - When `notFound()` runs after the shell streamed, the browser loads the not-found page for the URL
-  in the page's place, inside the root layout, and marks the document `noindex`; an app without
-  one gets Farm.js's built-in not-found page.
+  in the page's place, inside the root layout, and marks the document `noindex`.
+- In an app without a not-found page, a request for neither a page nor a navigation, such as a
+  missing image or a plain `fetch()`, gets a plain-text `404`.
 
 **Redirects.** A `redirect()` after the shell streamed replaces the page with its target. A form
 posted without JavaScript whose action calls `redirect()` gets a `303`, so the browser loads the
