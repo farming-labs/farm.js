@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildRscNitro } from "./nitro-build";
 
 // The Markdown of a prerendered page comes from its HTML file. Rendering the page again failed when
@@ -86,6 +86,20 @@ describe("the prerendered pages an RSC server reads", () => {
     },
     60_000,
   );
+
+  it("leaves pages to render when core has the reader but no copy helpers", async () => {
+    const core = await import("@farm.js/core/internal/production-node-env");
+    vi.doMock("@farm.js/core/internal/production-node-env", () => ({
+      ...core,
+      needsFarmPrerenderedPageCopies: undefined,
+      writeFarmPrerenderedPageCopies: undefined,
+    }));
+    cleanups.push(() => vi.doUnmock("@farm.js/core/internal/production-node-env"));
+
+    const entry = path.join(await buildFixture("vercel"), "functions/__server.func/index.mjs");
+    const read = await readThrough(entry, { waitUntil() {} });
+    expect(await read("/caf%C3%A9")).toBe("read null");
+  }, 60_000);
 
   it("come from the asset server on Cloudflare Workers", async () => {
     const asked: string[] = [];

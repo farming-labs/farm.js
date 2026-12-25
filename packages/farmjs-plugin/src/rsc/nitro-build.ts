@@ -750,7 +750,8 @@ async function writePrerenderedFilesModule(
     id: `./${core.FARM_PRERENDERED_PAGES_MODULE_FILE}`,
     setFiles,
     async copyPages(nitro, pages) {
-      if (!core.needsFarmPrerenderedPageCopies(preset)) return;
+      // Core exposed the reader for Cloudflare Pages before it exposed the copy helpers.
+      if (!core.needsFarmPrerenderedPageCopies?.(preset)) return;
       const { publicDir, serverDir } = nitro.options.output;
       const left = await core.writeFarmPrerenderedPageCopies({
         pages,
