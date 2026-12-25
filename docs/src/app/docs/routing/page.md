@@ -2122,7 +2122,10 @@ rendering.
 import type { ErrorProps } from "@farm.js/core";
 
 export default function DashboardError({ error, reset }: ErrorProps) {
-  const message = error instanceof Error ? error.message : "Something went wrong";
+  const message =
+    process.env.NODE_ENV !== "production" && error instanceof Error
+      ? error.message
+      : "Something went wrong";
 
   return (
     <section>
@@ -2137,6 +2140,11 @@ export default function DashboardError({ error, reset }: ErrorProps) {
 `error.tsx` receives `error`, `reset`, `params`, `path`, `search`, `searchParams`, middleware data,
 and plugin context. The closest route error boundary handles normal render/data failures.
 Redirects and `notFound()` still escape to Farm.js's redirect and not-found handling.
+
+During server rendering `error` is the original error, in production too, so everything the
+component prints reaches the visitor. A failed database call can name hosts, tables, or users. Show
+the message only in development, as above, or for errors your app writes for visitors. In `rsc` mode,
+production passes a generic error instead.
 
 ### redirect() and notFound()
 
