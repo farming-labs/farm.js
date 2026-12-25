@@ -69,7 +69,7 @@ export interface FarmVercelRoute {
  * creates. Routes after the `filesystem` handler (ISR invocations, observability,
  * the preset's own `/__fallback` catch-all) are intentionally not carried over:
  * Farm keeps ISR routes server-handled, and the preset's catch-all targets a
- * function name Farm does not emit.
+ * function name Farm does not emit. The preset's header routes of prerendered pages are grouped.
  *
  * A matching route without `continue` ends Vercel's routing, and the preset
  * gives each prerendered page a header route without it, so a later route for
@@ -83,6 +83,8 @@ export interface FarmVercelRoute {
  */
 export function buildFarmVercelRoutes(options: {
   presetRoutes: FarmVercelRoute[];
+  /** The URLs of the prerendered pages, whose header routes are grouped. */
+  prerenderedPages?: readonly string[];
   runtimeRoutes: FarmVercelRoute[];
   middlewareRoutes?: FarmVercelRoute[];
   canonicalSlashRoutes?: FarmVercelRoute[];
@@ -97,6 +99,7 @@ export function buildFarmVercelRoutes(options: {
 }): FarmVercelRoute[] {
   const {
     presetRoutes,
+    prerenderedPages = [],
     runtimeRoutes,
     middlewareRoutes = [],
     canonicalSlashRoutes = [],
@@ -122,7 +125,7 @@ export function buildFarmVercelRoutes(options: {
     ...cookieRoutes,
     ...markdownRoutes,
     ...middlewareRoutes,
-    ...preservedSourceRoutes,
+    ...groupFarmVercelPageHeaderRoutes(preservedSourceRoutes, prerenderedPages),
     ...canonicalSlashRoutes,
     createFarmVercelImmutableAssetRoute(),
     // After the immutable route, whose `continue` gives a copy the file's Cache-Control.
@@ -176,6 +179,76 @@ export function groupFarmVercelRouteAlternatives<T>(
   }
   if (current) groups.push({ src: `^(?:${current.parts.join("|")})$`, items: current.items });
   return groups;
+}
+
+/** The most routes Vercel accepts in a deployment. */
+export const FARM_VERCEL_ROUTE_LIMIT = 2048;
+
+/**
+ * Nitro gives each prerendered page a header route of its own, and Vercel refuses a deployment
+ * with more than 2,048 routes. This puts neighbors that send the same headers in one route. A page's
+ * `Link` names its own Markdown URL, which the grouped route builds from the URL it matched.
+ *
+ * Only neighbors: a matching route ends Vercel's routing, so a page's route never passes one that
+ * another rule put before it.
+ */
+export function groupFarmVercelPageHeaderRoutes(
+  routes: readonly FarmVercelRoute[],
+  pages: readonly string[],
+): FarmVercelRoute[] {
+  const pageSet = new Set(pages);
+  const grouped: FarmVercelRoute[] = [];
+  let neighbors = new Map<string, FarmVercelRoute[]>();
+  const flush = () => {
+    for (const [key, members] of neighbors) {
+      if (members.length === 1) {
+        grouped.push(members[0]!);
+        continue;
+      }
+      const { slash, headers } = JSON.parse(key) as {
+        slash: string;
+        headers: Record<string, string>;
+      };
+      const paths = members.map(({ src }) => (slash ? src!.slice(0, -1) : src!));
+      for (const { src } of groupFarmVercelRouteAlternatives(paths, escapeRegExp)) {
+        // The path becomes `$1`: `^(?:a|b)$` turns into `^(a|b)$`.
+        grouped.push({ src: src.replace(/^\^\(\?:/, "^(").replace(/\$$/, `${slash}$`), headers });
+      }
+    }
+    neighbors = new Map();
+  };
+  for (const route of routes) {
+    const { src, headers, ...rest } = route;
+    const values = Object.values(headers ?? {});
+    if (
+      !src ||
+      !headers ||
+      !pageSet.has(src) ||
+      Object.keys(rest).length > 0 ||
+      // Vercel would read it as a reference to what the route matched.
+      values.some((value) => value.includes("$"))
+    ) {
+      flush();
+      grouped.push(route);
+      continue;
+    }
+    const slash = src.length > 1 && src.endsWith("/") ? "/" : "";
+    const markdown = `<${slash ? src.slice(0, -1) : src}.md>`;
+    const key = JSON.stringify({
+      slash,
+      headers: Object.fromEntries(
+        Object.entries(headers).map(([name, value]) => [
+          name,
+          value.split(markdown).join("<$1.md>"),
+        ]),
+      ),
+    });
+    const members = neighbors.get(key);
+    if (members) members.push(route);
+    else neighbors.set(key, [route]);
+  }
+  flush();
+  return grouped;
 }
 
 /**

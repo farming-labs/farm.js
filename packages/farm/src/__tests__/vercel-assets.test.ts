@@ -6,6 +6,7 @@ import {
   createFarmVercelBrotliRoutes,
   createFarmVercelMarkdownRoutes,
   FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN,
+  FARM_VERCEL_ROUTE_LIMIT,
   createFarmVercelImmutableAssetRoute,
   FARM_IMMUTABLE_ASSET_CACHE_CONTROL,
   type FarmVercelImmutableAssetRoute,
@@ -272,6 +273,72 @@ describe("Vercel routes for Markdown requests to prerendered pages", () => {
     expect(routes.indexOf(markdown!)).toBeLessThan(
       routes.findIndex((route) => route.src === "/secure/(.*)"),
     );
+  });
+});
+
+describe("Vercel header routes of prerendered pages", () => {
+  const pageRoute = (src: string, headers: Record<string, string> = {}): FarmVercelRoute => ({
+    src,
+    headers: {
+      "cache-control": "public, max-age=0, must-revalidate",
+      Link: `<${src === "/" ? "/index" : src.replace(/\/$/, "")}.md>; rel="alternate"`,
+      ...headers,
+    },
+  });
+  const build = (routes: FarmVercelRoute[], prerenderedPages: string[]) =>
+    buildFarmVercelRoutes({
+      presetRoutes: [...routes, { handle: "filesystem" }],
+      prerenderedPages,
+      runtimeRoutes: [],
+    });
+  /** The headers Vercel sends for a page: those of the first route that matches and ends routing. */
+  const headersOf = (routes: FarmVercelRoute[], pathname: string) => {
+    for (const { src, headers = {}, continue: goesOn } of routes) {
+      const match = src && new RegExp(src.replace(/^\^?/, "^").replace(/\$?$/, "$")).exec(pathname);
+      if (!match || goesOn) continue;
+      return Object.fromEntries(
+        Object.entries(headers).map(([name, value]) => [
+          name,
+          value.replace(/\$([1-9a-zA-Z]+)/g, (_, index) => match[index] ?? ""),
+        ]),
+      );
+    }
+  };
+
+  it("fit Vercel's limit on routes, with the headers each page had", () => {
+    const pages = ["/", ...Array.from({ length: 3000 }, (_, i) => `/docs/v1.${i % 7}/page-${i}`)];
+    const routes = build(
+      pages.map((page) => pageRoute(page)),
+      pages,
+    );
+    expect(routes.length).toBeLessThan(FARM_VERCEL_ROUTE_LIMIT / 10);
+    for (const { src } of routes) expect(src?.length ?? 0).toBeLessThanOrEqual(4096);
+    for (const page of pages) expect(headersOf(routes, page)).toEqual(pageRoute(page).headers);
+    expect(headersOf(routes, "/docs/v1x0/page-0")).not.toHaveProperty("Link");
+  });
+
+  it("keep the trailing slash out of a page's Markdown URL", () => {
+    const pages = ["/about/", "/blog/", "/docs/a/"];
+    const routes = build(
+      pages.map((page) => pageRoute(page)),
+      pages,
+    );
+    for (const page of pages) expect(headersOf(routes, page)).toEqual(pageRoute(page).headers);
+  });
+
+  it("stay apart when they differ, or when another rule stands between them", () => {
+    const between = { src: "/blog/(.*)", headers: { "x-section": "blog" } };
+    const source = [
+      pageRoute("/blog/a"),
+      pageRoute("/blog/b", { "content-security-policy": "script-src 'sha256-b'" }),
+      between,
+      pageRoute("/blog/c"),
+      pageRoute("/price", { "x-price": "$1" }),
+      pageRoute("/about"),
+      { ...pageRoute("/kept"), continue: true },
+    ];
+    const pages = ["/blog/a", "/blog/b", "/blog/c", "/price", "/about", "/kept"];
+    expect(build(source, pages).slice(0, source.length)).toEqual(source);
   });
 });
 
