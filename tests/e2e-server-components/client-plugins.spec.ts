@@ -27,6 +27,19 @@ function events(page: Page): Promise<string[]> {
   );
 }
 
+/**
+ * Waits until the `/nav` layout answers clicks. `hydration:after` follows React's `hydrateRoot`
+ * call, and in rsc mode the page commits once its client components have loaded: a link clicked
+ * before that loads a document.
+ */
+async function interactive(page: Page) {
+  const counter = page.getByRole("button", { name: /^Layout clicks/ });
+  await expect(async () => {
+    await counter.click();
+    await expect(counter).not.toHaveText("Layout clicks: 0", { timeout: 250 });
+  }).toPass();
+}
+
 const started = [
   `setup:contract:${dev ? "dev" : "prod"}`,
   "hydration:before:hydrate",
@@ -197,6 +210,7 @@ test("client plugins set up before hydration and see each client navigation", as
   const errors = collectErrors(page);
   await page.goto("/nav/a");
   await expect.poll(() => events(page)).toEqual(started);
+  await interactive(page);
   await page.evaluate(() => Object.assign(window, { __contractDocument: true }));
 
   await page.getByRole("link", { name: "Page B" }).click();
@@ -273,6 +287,7 @@ test("a navigation that fails reaches the plugin's error hook before the page lo
         : route.fulfill({ status: 500, body: "down" }),
   );
 
+  await interactive(page);
   await page.getByRole("link", { name: "Page B" }).click();
   await expect(page.getByRole("heading", { name: "Nav page B" })).toBeVisible();
   const recorded = await page.evaluate(() => sessionStorage.getItem("contract-events"));
