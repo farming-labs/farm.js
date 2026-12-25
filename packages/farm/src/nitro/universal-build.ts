@@ -290,6 +290,7 @@ import {
   createFarmVercelCanonicalSlashRoutes,
   createFarmVercelBrotliRoutes,
   createFarmVercelMarkdownRoutes,
+  FARM_VERCEL_ROUTE_LIMIT,
   type FarmVercelRoute,
 } from "./vercel-assets";
 import { listFarmClientOutputFiles, planFarmImmutableAssets } from "./immutable-assets";
@@ -18927,6 +18928,7 @@ async function postProcessVercelOutput(
   // buildFarmVercelRoutes for the full merge contract.
   vercelConfig.routes = buildFarmVercelRoutes({
     presetRoutes: Array.isArray(vercelConfig.routes) ? vercelConfig.routes : [],
+    prerenderedPages,
     runtimeRoutes,
     middlewareRoutes:
       edgeMiddlewareRoutes.length > 0
@@ -18937,6 +18939,12 @@ async function postProcessVercelOutput(
     notFoundRoutes,
     brotliRoutes: createFarmVercelBrotliRoutes(brotliPaths),
   });
+  if (vercelConfig.routes.length > FARM_VERCEL_ROUTE_LIMIT) {
+    logger.warn(
+      `⚠️  This build has ${vercelConfig.routes.length} Vercel routes, and Vercel refuses a ` +
+        `deployment with more than ${FARM_VERCEL_ROUTE_LIMIT}. Pages that send the same headers share a route.`,
+    );
+  }
 
   const vercelConfigWithWorkflowCrons = applyFarmWorkflowVercelCrons(
     vercelConfig,
