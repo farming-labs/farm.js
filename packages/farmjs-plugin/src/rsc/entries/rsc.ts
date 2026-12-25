@@ -2345,6 +2345,7 @@ function createFarmLlmsTxtContext(request, context, full) {
           handler(page, {
             waitUntil: context && context.waitUntil,
             clientAddress: FARM_MARKDOWN_ANONYMOUS_CLIENT_ADDRESS,
+            readPrerenderedPage: context && context.readPrerenderedPage,
           }),
         )
       : async () => null,
@@ -2839,7 +2840,7 @@ async function handleFarmPageOrMarkdown(request, context) {
     routePathname: getFarmRoutePathname,
     // The page the render below selects for the mirrored URL, below the basePath and locale.
     routeExists: (pathname) => Boolean(matchRoute(pathname)),
-    renderPage: (pageRequest) => handleFarmRequest(${ctx.trailingSlash ? "toFarmTrailingSlashPageRequest(pageRequest)" : "pageRequest"}, context),
+    renderPage: (pageRequest) => renderFarmMarkdownPage(${ctx.trailingSlash ? "toFarmTrailingSlashPageRequest(pageRequest)" : "pageRequest"}, context),
     apiServerBasePath: farmApiBasePath,
   });
   if (markdown) return markdown;
@@ -2849,6 +2850,18 @@ async function handleFarmPageOrMarkdown(request, context) {
     pathname: new URL(request.url).pathname,
     routePathname: getFarmRoutePathname,
   });
+}
+
+/**
+ * The page a Markdown mirror converts. For a prerendered page that is the file the build wrote,
+ * which visitors get: rendering it again can fail here, because it may read files that only the
+ * build machine has. No guard is skipped: the build prerenders no page that middleware, a config
+ * redirect or a config header may handle.
+ */
+async function renderFarmMarkdownPage(request, context) {
+  const html = await context?.readPrerenderedPage?.(new URL(request.url).pathname);
+  if (html == null) return handleFarmRequest(request, context);
+  return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
 }
 ${
   ctx.trailingSlash

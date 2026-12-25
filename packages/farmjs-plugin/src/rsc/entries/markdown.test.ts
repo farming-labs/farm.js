@@ -136,6 +136,33 @@ function createHandler(
 }
 
 describe("RSC Markdown mirrors", () => {
+  it("converts the file of a prerendered page instead of rendering the page again", async () => {
+    const files: Record<string, string> = {
+      "/about/": "<main><h1>About</h1><p>Written by the build.</p></main>",
+    };
+    const context = { readPrerenderedPage: vi.fn(async (path: string) => files[path] ?? null) };
+    const { run, handleFarmRequest } = createHandler(undefined, {
+      pages: ["/about", "/pricing", "/pricing/"],
+      trailingSlash: true,
+    });
+
+    const mirror = await run(new Request("https://farm.test/about.md?utm=1"), context);
+    expect(await mirror.text()).toContain("Written by the build.");
+    const negotiated = new Request("https://farm.test/about/", {
+      headers: { accept: "text/markdown" },
+    });
+    expect(await (await run(negotiated, context)).text()).toContain("Written by the build.");
+    expect(handleFarmRequest).not.toHaveBeenCalled();
+
+    // A page the build did not write renders, and so does the page itself.
+    const rendered = await run(new Request("https://farm.test/pricing.md"), context);
+    expect(rendered.status).toBe(200);
+    expect(handleFarmRequest).toHaveBeenCalledTimes(1);
+    await run(new Request("https://farm.test/about/"), context);
+    expect(handleFarmRequest).toHaveBeenCalledTimes(2);
+    expect(context.readPrerenderedPage).toHaveBeenCalledTimes(3);
+  });
+
   it.each(["GET", "HEAD"])("serves the actions JSON through the RSC %s wrapper", async (method) => {
     const { run, handleFarmRequest } = createHandler();
     handleFarmRequest.mockImplementation(

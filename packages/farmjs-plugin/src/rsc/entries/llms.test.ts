@@ -213,9 +213,11 @@ describe("RSC llms.txt", () => {
   it("reads pages as an anonymous visitor, never with the caller's client address", async () => {
     const { run, pageReadContexts } = createLlmsHandler(true);
     const waitUntil = vi.fn();
+    const readPrerenderedPage = vi.fn();
     const response = await run(new Request("https://shop.test/llms-full.txt"), {
       clientAddress: "127.0.0.1",
       waitUntil,
+      readPrerenderedPage,
       secret: "caller-only",
     });
     expect(response!.status).toBe(200);
@@ -224,6 +226,7 @@ describe("RSC llms.txt", () => {
       expect(readContext).toEqual({
         clientAddress: FARM_MARKDOWN_ANONYMOUS_CLIENT_ADDRESS,
         waitUntil,
+        readPrerenderedPage,
       });
     }
   });
