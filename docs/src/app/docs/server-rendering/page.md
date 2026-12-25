@@ -698,8 +698,9 @@ gets its own copy instead of Farm.js's.
 
 The app's `vite` options and plugins apply as in other Farm.js apps, and so does built-in Tailwind.
 The build goes to the deploy target's output directory, so `farm start` and platform deploys work
-unchanged. On the `node` target, the build keeps gzip and also writes Brotli copies of client scripts
-and stylesheets of 1 KB or more. It adds Zstandard copies when the build runtime supports them.
+unchanged. On the `node` target, the build keeps gzip and also writes Brotli copies of client
+scripts, stylesheets, and prerendered pages with their payloads, of 1 KB or more. Scripts and
+stylesheets also get Zstandard copies when the build runtime supports them.
 The server [selects a copy by `Accept-Encoding`](/docs/deployment#static-file-compression).
 
 A `vite.config.ts` built with `defineConfig` from `@farm.js/plugin/rsc` and the `vite` CLI keeps

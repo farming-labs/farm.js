@@ -48,6 +48,11 @@ export default function Counter() {
     path.join(root, "src", "app", "page.tsx"),
     `import Counter from "./counter";\nexport default function Page() { return <main>client-brotli<Counter /></main>; }\n`,
   );
+  await fs.mkdir(path.join(root, "src", "app", "about"));
+  await fs.writeFile(
+    path.join(root, "src", "app", "about", "page.tsx"),
+    `export const dynamic = "force-static";\nexport default function About() { return <main>${"prerendered page. ".repeat(80)}</main>; }\n`,
+  );
   return root;
 }
 
@@ -82,9 +87,9 @@ function get(origin: string, pathname: string, acceptEncoding?: string) {
   });
 }
 
-describe("client scripts and stylesheets on a node-server build", () => {
+describe("compressed copies on a node-server build", () => {
   // production-owned-response covers how a script is sent for each Accept-Encoding.
-  it("serve their final bytes as Brotli and, when supported, zstd, including the linked stylesheet", async () => {
+  it("hold the final bytes of scripts, stylesheets and prerendered pages", async () => {
     const root = await createFixture();
     try {
       const userConfig = await loadConfig(root, undefined, "production");
@@ -103,16 +108,19 @@ describe("client scripts and stylesheets on a node-server build", () => {
 
       const zstd = zlib.zstdDecompressSync;
       const copies = files.filter((file) => file.endsWith(".br"));
-      expect(copies.every((file) => /\.(?:m?js|css)\.br$/.test(file))).toBe(true);
+      const scriptsAndStylesheets = copies.filter((file) => /\.(?:m?js|css)\.br$/.test(file));
+      expect(copies.filter((file) => !scriptsAndStylesheets.includes(file))).toEqual([
+        "about/index.html.br",
+      ]);
       expect(files.filter((file) => file.endsWith(".zst")).sort()).toEqual(
-        zstd ? copies.map((file) => file.slice(0, -3) + ".zst").sort() : [],
+        zstd ? scriptsAndStylesheets.map((file) => file.slice(0, -3) + ".zst").sort() : [],
       );
       for (const copy of copies) {
         const source = path.join(publicDir, copy.slice(0, -3));
         const original = await fs.readFile(source);
         const compressed = await fs.readFile(path.join(publicDir, copy));
         expect(zlib.brotliDecompressSync(compressed).equals(original), copy).toBe(true);
-        if (zstd) {
+        if (zstd && scriptsAndStylesheets.includes(copy)) {
           const bytes = await fs.readFile(`${source}.zst`);
           expect(zstd(bytes).equals(original), `${source}.zst`).toBe(true);
         }
@@ -129,6 +137,14 @@ describe("client scripts and stylesheets on a node-server build", () => {
         const sent = await get(production.origin, `/${stylesheet}`, "gzip, deflate, br, zstd");
         expect(sent.encoding).toBe(zstd ? "zstd" : "br");
         expect((zstd ?? zlib.brotliDecompressSync)(sent.body).equals(original)).toBe(true);
+
+        const page = await fs.readFile(path.join(publicDir, "about", "index.html"));
+        const pageBrotli = await get(production.origin, "/about", "gzip, deflate, br, zstd");
+        expect(pageBrotli.encoding).toBe("br");
+        expect(zlib.brotliDecompressSync(pageBrotli.body).equals(page)).toBe(true);
+        const pageGzip = await get(production.origin, "/about", "gzip");
+        expect(pageGzip.encoding).toBe("gzip");
+        expect(zlib.gunzipSync(pageGzip.body).equals(page)).toBe(true);
       } finally {
         await production.stop();
       }

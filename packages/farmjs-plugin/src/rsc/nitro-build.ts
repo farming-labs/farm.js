@@ -24,6 +24,7 @@ import type { Nitro, NitroConfig } from "nitro/types";
 import {
   FARM_NODE_ENV_MODULE_FILE,
   FARM_NODE_ENV_MODULE_SOURCE,
+  type PrerenderCompressionQueue,
 } from "@farm.js/core/internal/production-node-env";
 import { resolveCloudflareProcessEnvFlags } from "@farm.js/core/deployment";
 import { resolveRscBuildOutputPath } from "./build-paths.js";
@@ -622,6 +623,7 @@ async function prerenderRscPages(
   nitro: Nitro,
   prerender: (nitro: Nitro) => Promise<void>,
   viteDistDir: string,
+  compression: PrerenderCompressionQueue | undefined,
 ): Promise<{ pages: Map<string, PrerenderedPage>; files: PrerenderedFile[] }> {
   nitro.options.prerender = {
     ...nitro.options.prerender,
@@ -650,6 +652,7 @@ async function prerenderRscPages(
         const { pathname } = new URL(route.route, "http://localhost");
         files.push({ pathname, fileName: route.fileName });
         if (route.fileName.endsWith(".html")) pagePaths.push(pathname);
+        compression?.enqueue(route);
       }
       return;
     }
@@ -657,6 +660,7 @@ async function prerenderRscPages(
     listed = readListedPages(route.contents);
     removeSeedOutput(nitro, route.fileName);
   });
+  nitro.hooks.hook("prerender:done", () => compression?.flush());
   const restoreEnv = setEnv({
     FARM_RSC_PRERENDER: "1",
     // Without it the entry lists no page that config headers apply to.
@@ -1079,7 +1083,8 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
           publicDir: path.join(outputDir, "public"),
         },
     publicAssets,
-    // Nitro writes gzip copies during prerendering. Other presets leave compression to the CDN.
+    // Nitro writes gzip copies during prerendering. Brotli copies of scripts, stylesheets and
+    // prerendered pages are written below. Other presets leave compression to the CDN.
     ...(preset === "node-server" ? { compressPublicAssets: { gzip: true } } : {}),
     // Cloudflare's asset server answers a directory index (about/index.html) at the trailing-slash URL
     // and redirects the other spelling to it, so /about is written as about.html, as in Farm's core
@@ -1129,9 +1134,11 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   const viteDistDir = path.dirname(path.dirname(path.resolve(rendererPath)));
   // Overlap compression with Nitro setup and prerendering. Older cores keep gzip alone.
   let pendingClientBrotli;
+  let createPrerenderCompression: ((publicDir: string) => PrerenderCompressionQueue) | undefined;
   if (preset === "node-server") {
-    const { startFarmClientBrotliAssets } =
+    const { createPrerenderCompressionQueue, startFarmClientBrotliAssets } =
       await import("@farm.js/core/internal/production-node-env");
+    createPrerenderCompression = createPrerenderCompressionQueue;
     if (typeof startFarmClientBrotliAssets === "function") {
       pendingClientBrotli = await startFarmClientBrotliAssets(publicDir, undefined, {
         cacheDir: path.join(viteDistDir, "cache", "brotli"),
@@ -1155,7 +1162,12 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     const unlinkRuntimePackages = linkRuntimePackages(viteDistDir, registeredRuntimePackages);
     let prerendered: Awaited<ReturnType<typeof prerenderRscPages>>;
     try {
-      prerendered = await prerenderRscPages(nitro, prerender, viteDistDir);
+      prerendered = await prerenderRscPages(
+        nitro,
+        prerender,
+        viteDistDir,
+        createPrerenderCompression?.(nitro.options.output.publicDir),
+      );
     } finally {
       unlinkRuntimePackages();
     }

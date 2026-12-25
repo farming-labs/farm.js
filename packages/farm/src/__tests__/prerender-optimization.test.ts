@@ -6,7 +6,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  createPrerenderGzipQueue,
+  createPrerenderCompressionQueue,
   filterPrerenderServerRouteRules,
   isGzipOnlyCompressPublicAssets,
   hasPrerenderedBody,
@@ -116,7 +116,7 @@ describe("prerender route-rule pruning", () => {
   });
 });
 
-describe("overlapped prerender gzip queue", () => {
+describe("overlapped prerender compression queue", () => {
   it("only enables overlapped gzip when compressPublicAssets is gzip-only", () => {
     expect(isGzipOnlyCompressPublicAssets({ gzip: true })).toBe(true);
     expect(isGzipOnlyCompressPublicAssets({ gzip: true, brotli: false, zstd: false })).toBe(true);
@@ -127,7 +127,7 @@ describe("overlapped prerender gzip queue", () => {
     expect(isGzipOnlyCompressPublicAssets(undefined)).toBe(false);
   });
 
-  it("writes byte-identical .gz sidecars for compressible text files >= 1024 bytes", async () => {
+  it("writes .gz and .br copies of compressible text files >= 1024 bytes", async () => {
     const publicDir = createTempDir();
     const docsDir = path.join(publicDir, "docs");
     fs.mkdirSync(docsDir, { recursive: true });
@@ -140,7 +140,7 @@ describe("overlapped prerender gzip queue", () => {
     fs.writeFileSync(path.join(docsDir, "small.html"), smallHtml, "utf8");
     fs.writeFileSync(path.join(docsDir, "guide.md"), markdown, "utf8");
 
-    const queue = createPrerenderGzipQueue(publicDir, { concurrency: 2 });
+    const queue = createPrerenderCompressionQueue(publicDir, { concurrency: 2 });
     queue.enqueue({ fileName: "/docs/index.html", contents: html });
     queue.enqueue({ fileName: "/docs/small.html", contents: smallHtml });
     queue.enqueue({ fileName: "/docs/guide.md", contents: markdown });
@@ -156,12 +156,19 @@ describe("overlapped prerender gzip queue", () => {
     const expected = zlib.gzipSync(Buffer.from(html, "utf8"));
     expect(written.equals(expected)).toBe(true);
     expect(zlib.gunzipSync(written).toString("utf8")).toBe(html);
+    const brotli = fs.readFileSync(path.join(docsDir, "index.html.br"));
+    expect(zlib.brotliDecompressSync(brotli).toString("utf8")).toBe(html);
 
-    expect(fs.existsSync(path.join(docsDir, "small.html.gz"))).toBe(false);
-    expect(fs.existsSync(path.join(docsDir, "guide.md.gz"))).toBe(false);
-    expect(fs.existsSync(path.join(docsDir, "skipped.html.gz"))).toBe(false);
-    expect(fs.existsSync(path.join(docsDir, "errored.html.gz"))).toBe(false);
-    expect(fs.existsSync(path.join(publicDir, "..", "escape.html.gz"))).toBe(false);
+    expect(fs.readdirSync(docsDir).sort()).toEqual([
+      "guide.md",
+      "index.html",
+      "index.html.br",
+      "index.html.gz",
+      "small.html",
+    ]);
+    for (const extension of ["gz", "br"]) {
+      expect(fs.existsSync(path.join(publicDir, "..", `escape.html.${extension}`))).toBe(false);
+    }
   });
 
   /** A route as Nitro hands it to `prerender:generate`: each read of `contents` decodes the page. */
@@ -188,7 +195,7 @@ describe("overlapped prerender gzip queue", () => {
     const publicDir = createTempDir();
     fs.mkdirSync(path.join(publicDir, "page"));
     const html = `<!doctype html>${"é prerendered ".repeat(200)}`;
-    const queue = createPrerenderGzipQueue(publicDir);
+    const queue = createPrerenderCompressionQueue(publicDir);
 
     const page = nitroRoute(html);
     queue.enqueue(page);

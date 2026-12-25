@@ -325,20 +325,25 @@ export function render() {
       // static pages, and pages that queue their payloads, both only during the build.
       writeFileSync(
         path.join(rscDir, "index.js"),
-        `export default {
+        `const long = "prerendered text. ".repeat(100);
+export default {
   async fetch(request) {
     const url = new URL(request.url);
     const prerendering = process.env.FARM_RSC_PRERENDER === "1" && request.headers.has("x-nitro-prerender");
     if (prerendering && url.pathname === "/__farm/rsc-prerender-routes") {
-      return new Response("<!doctype html>", {
-        headers: { "content-type": "text/html; charset=utf-8", "x-nitro-prerender": "%2Fabout" },
+      return new Response("<!doctype html>" + long, {
+        headers: { "content-type": "text/html; charset=utf-8", "x-nitro-prerender": "%2Fabout,%2Fguide" },
       });
     }
     if (url.pathname === "/about.rsc") {
       return new Response("0:payload", { headers: { "content-type": "text/x-component" } });
     }
+    if (url.pathname === "/guide.rsc") {
+      return new Response("0:" + long, { headers: { "content-type": "text/x-component" } });
+    }
     const headers = { "content-type": "text/html; charset=utf-8" };
-    if (prerendering) headers["x-nitro-prerender"] = "%2Fabout.rsc";
+    if (prerendering) headers["x-nitro-prerender"] = "%2F" + url.pathname.slice(1) + ".rsc";
+    if (url.pathname === "/guide") return new Response("<html>" + long + "</html>", { headers });
     return new Response("<html>" + url.pathname + (prerendering ? " static" : " dynamic") + "</html>", { headers });
   },
 };`,
@@ -362,6 +367,15 @@ export function render() {
       expect(readFileSync(path.join(publicDir, "about.rsc"), "utf-8")).toBe("0:payload");
       // The seed route leaves nothing behind.
       expect(existsSync(path.join(publicDir, "__farm"))).toBe(false);
+      // Pages and payloads of 1 KB or more get compressed copies, which the server picks from.
+      expect(existsSync(path.join(publicDir, "about.rsc.br"))).toBe(false);
+      for (const file of [path.join("guide", "index.html"), "guide.rsc"]) {
+        const source = readFileSync(path.join(publicDir, file));
+        const gzip = readFileSync(path.join(publicDir, `${file}.gz`));
+        const brotli = readFileSync(path.join(publicDir, `${file}.br`));
+        expect(zlib.gunzipSync(gzip).equals(source), file).toBe(true);
+        expect(zlib.brotliDecompressSync(brotli).equals(source), file).toBe(true);
+      }
 
       const port = await availablePort();
       child = spawn(process.execPath, [path.join(outputDir, "server", "index.mjs")], {
@@ -383,6 +397,13 @@ export function render() {
       const payload = await fetch(`http://127.0.0.1:${port}/about.rsc`);
       expect(payload.headers.get("content-type")).toContain("text/x-component");
       expect(await payload.text()).toBe("0:payload");
+      for (const pathname of ["/guide", "/guide.rsc"]) {
+        const guide = await fetch(`http://127.0.0.1:${port}${pathname}`, {
+          headers: { "accept-encoding": "gzip, deflate, br" },
+        });
+        expect(guide.headers.get("content-encoding"), pathname).toBe("br");
+        expect(await guide.text()).toContain("prerendered text.");
+      }
       expect(await (await fetch(`http://127.0.0.1:${port}/other`)).text()).toBe(
         "<html>/other dynamic</html>",
       );

@@ -240,7 +240,7 @@ import {
 import { createFarmClientEntryStylesheetPlugin } from "./client-entry-stylesheet";
 import { skipImportAttributesParse } from "./import-attributes";
 import {
-  createPrerenderGzipQueue,
+  createPrerenderCompressionQueue,
   filterPrerenderServerRouteRules,
   isGzipOnlyCompressPublicAssets,
   hasPrerenderedBody,
@@ -17898,7 +17898,8 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     // A self-hosted Node or Bun server sends static files itself, so precompress
     // them with gzip and let Nitro serve that by Accept-Encoding. Brotli at Nitro's
     // fixed top quality on every file cost a docs app ~20 s of build CPU, so only
-    // client scripts and stylesheets get a brotli copy (writeFarmClientBrotliAssets).
+    // client scripts and stylesheets (writeFarmClientBrotliAssets) and prerendered pages
+    // (createPrerenderCompressionQueue) get a brotli copy, at a lower quality.
     // Serverless and edge targets sit behind a CDN that compresses.
     ...(preset === "node-server" || preset === "bun"
       ? { compressPublicAssets: { gzip: true } }
@@ -18349,12 +18350,14 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     (prerenderRoutes.length > 0 || staticNotFoundPrerenderPath) &&
     isGzipOnlyCompressPublicAssets(nitroInstance.options.compressPublicAssets)
   ) {
-    const prerenderGzipQueue = createPrerenderGzipQueue(nitroInstance.options.output.publicDir);
+    const prerenderCompressionQueue = createPrerenderCompressionQueue(
+      nitroInstance.options.output.publicDir,
+    );
     nitroInstance.hooks.hook("prerender:route", (route) => {
-      prerenderGzipQueue.enqueue(route);
+      prerenderCompressionQueue.enqueue(route);
     });
     nitroInstance.hooks.hook("prerender:done", async () => {
-      await prerenderGzipQueue.flush();
+      await prerenderCompressionQueue.flush();
     });
   }
   nitroInstance.hooks.hook("prerender:init", (prerenderer) => {
