@@ -74,6 +74,11 @@ export const FARM_COMPILE_CACHE_DIR = ".compile-cache";
  *
  * Nothing here can fail the server: Node validates each entry against the source and its
  * own version, and a stale, corrupt, unwritable or missing cache just compiles as before.
+ *
+ * An error while the server loads, such as an integration's missing key, stays fatal. Node prints
+ * the source line of an uncaught error before the error itself, and a line of the minified bundle
+ * can be over 100 KB: a pipe, which is how hosts collect logs, takes the first 64 KB, so the error
+ * was missing. The launcher prints the error alone, unless the app handles uncaught errors.
  */
 export function createFarmCompileCacheLauncher(serverModuleFile: string): string {
   return `import { dirname, join } from "node:path";
@@ -95,7 +100,18 @@ if (!process.env.NODE_COMPILE_CACHE) {
   }
 }
 
-const farmServer = await import(${JSON.stringify(`./${serverModuleFile}`)});
+let farmServer;
+try {
+  farmServer = await import(${JSON.stringify(`./${serverModuleFile}`)});
+} catch (error) {
+  if (process.listenerCount("uncaughtException") === 0) {
+    process.once("uncaughtException", (uncaught) => {
+      console.error(uncaught);
+      process.exit(1);
+    });
+  }
+  throw error;
+}
 
 // The built server starts on import and exports a placeholder default. Pass it through so
 // the entry's module shape is the one Nitro emitted.
