@@ -2021,6 +2021,19 @@ test("Link and hooks from the root entry work in server and client components", 
   expect(errors).toEqual([]);
 });
 
+test("one module with createStore serves server components and the browser", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/shared-store");
+  await expect(page.getByTestId("server-read")).toHaveText("1 of 7");
+  const button = page.getByRole("button");
+  await expect(async () => {
+    await button.click();
+    await expect(button).not.toHaveText("Items: 1", { timeout: 1000 });
+  }).toPass();
+  expect(errors).toEqual([]);
+});
+
 test("one module with createApiClients serves server components and the browser", async ({
   page,
 }) => {

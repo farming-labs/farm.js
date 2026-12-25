@@ -101,6 +101,7 @@ export type RoutePath =
   | "/search"
   | "/server-fn-middleware"
   | "/server-query"
+  | "/shared-store"
   | "/slots"
   | `/static/${string}`
   | "/stream"
@@ -210,6 +211,7 @@ export type RoutePattern =
   | "/search"
   | "/server-fn-middleware"
   | "/server-query"
+  | "/shared-store"
   | "/slots"
   | "/static/[slug]"
   | "/stream"
@@ -322,6 +324,7 @@ export type RouteModulePattern =
   | "/search"
   | "/server-fn-middleware"
   | "/server-query"
+  | "/shared-store"
   | "/slots"
   | "/static/[slug]"
   | "/stream"
