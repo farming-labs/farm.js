@@ -12,8 +12,10 @@ import { pathToFileURL } from "node:url";
 import type { InlineConfig, Plugin, PluginOption, ViteDevServer } from "vite";
 import { createFarmDevLoopbackPlugin } from "./server/dev-loopback";
 import { farmDevDeletedEntriesPlugin } from "./dev-module";
+import { warnFarmBundledServerEnv } from "./build/bundled-env";
 import { farmConfigDirnamePlugin } from "./build/source-location";
 import { loadTailwindVitePlugin } from "./build/tailwind";
+import { createBundledEnv, resolveEnv, setEnv } from "./env";
 import { getFarmConfigSourceFiles } from "./layers";
 import { resolveFarmVercelSkewProtection } from "./nitro/vercel-skew-protection";
 import { generateFarmClientPluginEntryCode } from "./client-plugin-build";
@@ -237,6 +239,7 @@ export async function createFarmRscViteConfig(
       // plugin in `plugins`. Invalid entries still throw here.
       plugins: normalizeFarmUserPlugins(layered?.plugins, { warn() {} }),
       publicRuntimeConfig: layered?.publicRuntimeConfig ?? {},
+      env: layered?.env,
     },
     options.command,
   );
@@ -245,6 +248,10 @@ export async function createFarmRscViteConfig(
     throw new Error(`[Farm.js] ${formatFarmRscBlockingMessage(blockingKeys)}`);
   }
   warnFarmRscIgnoredRouteFiles(root, config);
+  // An invalid value stops `farm dev` and `farm build` here, as in Farm's other pipelines.
+  const env = resolveEnv(config.env);
+  setEnv(env);
+  if (options.command === "build") warnFarmBundledServerEnv(env);
 
   const { plugins: vitePlugins = [], ...viteOptions } = (config.vite ?? {}) as Record<string, any>;
   const rscConfig: Record<string, unknown> = {};
@@ -351,9 +358,17 @@ export async function createFarmRscViteConfig(
     if (config[key] !== undefined) farmConfig[key] = config[key];
   }
 
+  // What getEnv() and publicEnv read. Only the server's bundles get the server values. In
+  // development those run in this process, where setEnv() above has set them.
+  const serverEnv = { define: { __FARM_ENV__: JSON.stringify(createBundledEnv(env)) } };
+  const envConfig: InlineConfig = {
+    define: { __FARM_PUBLIC_ENV__: JSON.stringify(env.public) },
+    ...(options.command === "build" ? { environments: { rsc: serverEnv, ssr: serverEnv } } : {}),
+  };
+
   const { mergeConfig } = await import("vite");
   return {
-    ...mergeConfig(farmConfig, viteOptions),
+    ...mergeConfig(mergeConfig(farmConfig, viteOptions), envConfig),
     root,
     // The Farm config is the app's config; a stray vite.config must not add a second pipeline.
     configFile: false,
