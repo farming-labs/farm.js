@@ -34,18 +34,26 @@ test("a server action that ends after its page was left keeps the page on screen
   page,
 }) => {
   const errors = collectErrors(page);
-  const action = await hold(page, (request) => request.method() === "POST");
+  const posts: string[] = [];
+  const action = await hold(page, (request) => {
+    if (request.method() !== "POST") return false;
+    posts.push(new URL(request.url()).pathname);
+    return true;
+  });
   await page.goto("/action-element");
-  // Until the page has hydrated, the button does nothing.
-  await expect(async () => {
-    await page.getByRole("button", { name: "Summarize" }).click();
-    await action.held({ timeout: 250 });
-  }).toPass();
+  // Islands replay every click. A retry queues a second action that posts to /static/a
+  // when the first one finishes. RSC needs its event handlers attached before the click.
+  if (process.env.FARM_SERVER_COMPONENTS_MODE !== "islands") {
+    await page.waitForFunction(() => "__FARM_RSC_HYDRATED" in globalThis);
+  }
+  await page.getByRole("button", { name: "Summarize" }).click();
+  await action.held();
 
   await page.getByRole("link", { name: "Static", exact: true }).click();
   await expect(page.locator("h1")).toHaveText("Static a");
   await action.release();
   await expect(page).toHaveURL(/\/static\/a$/);
   await expect(page.locator("h1")).toHaveText("Static a");
+  expect(posts).toEqual(["/action-element"]);
   expect(errors).toEqual([]);
 });
