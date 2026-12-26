@@ -164,6 +164,9 @@ call a server action out of `_routes.json`. The worker sends that page from its 
 actions, and requests for the page count as Functions requests. Prerendered pages without actions
 are still served without the worker.
 
+On Cloudflare Workers (the `cloudflare-module` preset), the generated Wrangler config names those
+pages in `assets.run_worker_first` for the same reason, after the rules your own config has there.
+
 ### Guarded static pages on Vercel
 
 A page that middleware guards renders on request on every target. On Vercel, a middleware file with
