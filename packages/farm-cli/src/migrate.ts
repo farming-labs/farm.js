@@ -271,6 +271,7 @@ async function planNextMigration(
 
   const allFiles = await collectFiles(sourceAppDir);
   const files = allFiles.filter(isMigratableTextFile);
+  const moved = { from: sourceAppDir, to: srcAppDir };
   for (const file of allFiles) {
     if (!isMigratableTextFile(file)) {
       plan.manual.push(`Move or review non-code app asset ${toPosix(path.relative(root, file))}.`);
@@ -281,7 +282,7 @@ async function planNextMigration(
     const relative = path.relative(sourceAppDir, file);
     const target = path.join(srcAppDir, relative);
     const content = await readFile(file, "utf8");
-    const transformed = transformNextContent(content);
+    const transformed = relocateRelativePaths(transformNextContent(content), file, target, moved);
 
     collectNextManualNotes(relative, transformed, plan);
     await addWriteFileOperation(plan, {
@@ -303,7 +304,7 @@ async function planNextMigration(
   // through the modules they import.
   for (const file of await collectSharedSourceFiles(root, sourceAppDir)) {
     const content = await readFile(file, "utf8");
-    const transformed = transformNextContent(content);
+    const transformed = relocateRelativePaths(transformNextContent(content), file, file, moved);
     const relative = path.relative(root, file);
     // next.config.* has a review note of its own.
     if (!/^next\.config\.[cm]?[jt]s$/.test(relative)) {
@@ -401,11 +402,15 @@ async function planNextMiddleware(
       `${relative(source)} has no ${isProxy ? "proxy" : "middleware"} or default export Farm can call; add \`export function middleware(request)\` to ${targetRelative} or it will not run.`,
     );
   }
+  const target = path.join(srcAppDir, `middleware${extension}`);
   await addWriteFileOperation(plan, {
     root,
     source,
-    target: path.join(srcAppDir, `middleware${extension}`),
-    content: content ?? original,
+    target,
+    content: relocateRelativePaths(content ?? original, source, target, {
+      from: sourceAppDir,
+      to: srcAppDir,
+    }),
     description: `Copy ${relative(source)} to ${targetRelative}`,
     force: options.force,
   });
@@ -603,7 +608,12 @@ async function planTanStackMigration(
     }
     claimed.set(target, relative);
 
-    const transformed = transformTanStackContent(original, path.relative(root, file), plan);
+    collectTanStackImportNotes(relative, original, plan);
+    const transformed = relocateRelativePaths(
+      transformTanStackContent(original, relative, plan),
+      file,
+      target,
+    );
     await addWriteFileOperation(plan, {
       root,
       source: file,
@@ -615,6 +625,16 @@ async function planTanStackMigration(
   }
 
   await warnTanStackPathlessGuards(root, routesDir, files, appDir, plan);
+
+  // Pages load components from outside the route files, and those use TanStack's router too.
+  const colocated = (await collectFiles(routesDir)).filter((file) => !files.includes(file));
+  for (const file of [...(await collectSharedSourceFiles(root, routesDir)), ...colocated]) {
+    collectTanStackImportNotes(
+      toPosix(path.relative(root, file)),
+      await readFile(file, "utf8"),
+      plan,
+    );
+  }
 
   plan.manual.push(
     "Review loaders, beforeLoad hooks, search params, and Route.use* calls; Farm page modules should move that logic into props, API routes, or server helpers.",
@@ -768,6 +788,64 @@ export default function Layout({ children }: LayoutProps) {
   if (!packageJson) {
     plan.warnings.push("No package.json found; add @farm.js/core and @farm.js/cli manually.");
   }
+}
+
+/**
+ * Point the relative paths of a file that moves from `source` to `target` at the files they meant.
+ * Files under `moved.from` are copied to `moved.to`, so paths to them follow the copy.
+ */
+function relocateRelativePaths(
+  content: string,
+  source: string,
+  target: string,
+  moved?: { from: string; to: string },
+): string {
+  const relocate = (specifier: string) => {
+    const [, file, suffix] = specifier.match(/^([^?#]*)(.*)$/)!;
+    let destination = path.resolve(path.dirname(source), file);
+    if (moved) {
+      const inside = path.relative(moved.from, destination);
+      if (!inside.startsWith("..") && !path.isAbsolute(inside)) {
+        destination = path.join(moved.to, inside);
+      }
+    }
+    if (path.resolve(path.dirname(target), file) === destination) return specifier;
+    const relative = toPosix(path.relative(path.dirname(target), destination)) || ".";
+    return `${/^\.\.?(\/|$)/.test(relative) ? "" : "./"}${relative}${
+      file.endsWith("/") ? "/" : ""
+    }${suffix}`;
+  };
+  const replace = (text: string, pattern: RegExp) =>
+    text.replace(
+      pattern,
+      (_match, before, quote, specifier) => `${before}${quote}${relocate(specifier)}${quote}`,
+    );
+
+  if (source.endsWith(".css")) {
+    return replace(
+      replace(
+        content,
+        /(@(?:import|config|plugin|reference|source)\s+(?:not\s+)?)(["'])(\.\.?\/[^"'\n]*)\2/g,
+      ),
+      /(\burl\(\s*)(["']?)(\.\.?\/[^"')\s]+)\2(?=\s*\))/g,
+    );
+  }
+  if (!/\.([cm]?[jt]sx?|mdx)$/.test(source)) return content;
+  // The code that an MDX page shows stays as written.
+  return content
+    .split(source.endsWith(".mdx") ? /(^```[\s\S]*?^```)/m : /(?!)/)
+    .map((text) =>
+      text.startsWith("```")
+        ? text
+        : replace(
+            replace(
+              text,
+              /(\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)(["'])(\.\.?(?:\/[^"'\n]*)?)\2/g,
+            ),
+            /(\bnew\s+URL\(\s*)(["'])(\.\.?\/[^"'\n]*)\2(?=\s*,\s*import\.meta\.url)/g,
+          ),
+    )
+    .join("");
 }
 
 async function addWriteFileOperation(
@@ -1217,6 +1295,41 @@ function convertTanStackSegment(segment: string) {
   const name = segment.replace(/_$/, "").replace(/\[([^\]]+)\]/g, "$1");
   if (name.startsWith("$")) return `[${name.slice(1)}]`;
   return name;
+}
+
+// These only describe a route, so a page that keeps them still renders.
+const TANSTACK_ROUTE_FACTORIES = new Set([
+  "createFileRoute",
+  "createLazyFileRoute",
+  "createRootRoute",
+  "createRootRouteWithContext",
+  "createRoute",
+  "createRouter",
+]);
+
+/** Name what a file takes from TanStack Router or Start that does not work in a Farm.js page. */
+function collectTanStackImportNotes(file: string, content: string, plan: FrameworkMigrationPlan) {
+  const names = { router: new Set<string>(), start: new Set<string>() };
+  for (const [, clause, packageName] of content.matchAll(
+    /\bimport\s+(?!type\b)([\w$\s,{}*]+?)\s*from\s*["']@tanstack\/react-(router|start)(?:\/[^"']*)?["']/g,
+  )) {
+    const named = clause.match(/\{([^}]*)\}/)?.[1].split(",") ?? [clause];
+    for (const specifier of named) {
+      const name = specifier.trim().split(/\s+as\s+/)[0];
+      if (!name || name.startsWith("type ") || TANSTACK_ROUTE_FACTORIES.has(name)) continue;
+      names[packageName as keyof typeof names].add(name === "*" ? "every name (*)" : name);
+    }
+  }
+  if (names.router.size) {
+    plan.manual.push(
+      `Review ${file}; it uses ${[...names.router].join(", ")} from @tanstack/react-router, which works only inside TanStack's router. Farm.js has Link in @farm.js/core/client, and useRouter, redirect, and notFound in @farm.js/core/navigation.`,
+    );
+  }
+  if (names.start.size) {
+    plan.manual.push(
+      `Review ${file}; it uses ${[...names.start].join(", ")} from @tanstack/react-start, which needs TanStack Start's build. Move server functions to API routes or server actions.`,
+    );
+  }
 }
 
 function transformTanStackContent(
