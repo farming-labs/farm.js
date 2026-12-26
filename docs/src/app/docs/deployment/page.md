@@ -171,6 +171,12 @@ A page that middleware guards renders on request on every target. On Vercel, a m
 guards, so those pages prerender and the CDN serves them after the middleware lets a request
 through. See [Edge middleware on Vercel](/docs/middleware#edge-middleware-on-vercel).
 
+### Server actions on static pages on Vercel
+
+The browser posts a server action to the URL of the page it is on, and Vercel refuses a POST to a
+static file. In an app that uses server actions, Farm.js sends the POST requests for its prerendered
+pages to the server function. The CDN still serves the pages themselves.
+
 ### Compressed scripts and stylesheets on Vercel
 
 Vercel compresses a static file itself when it serves it, at a lower brotli quality than a build can

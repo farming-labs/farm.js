@@ -293,6 +293,7 @@ import {
 } from "./static-pages";
 import {
   buildFarmVercelRoutes,
+  createFarmVercelActionRoutes,
   createFarmVercelCanonicalSlashRoutes,
   createFarmVercelBrotliRoutes,
   createFarmVercelMarkdownRoutes,
@@ -19278,9 +19279,14 @@ async function postProcessVercelOutput(
         ? createFarmVercelEdgeMiddlewareRoutes(edgeMiddleware.guardedPages, config.basePath)
         : [],
     canonicalSlashRoutes: createFarmVercelCanonicalSlashRoutes(prerenderedPages),
-    markdownRoutes: createFarmVercelMarkdownRoutes(prerenderedPages, {
-      nativeScreens: Boolean(config.mobileClient),
-    }),
+    markdownRoutes: [
+      ...createFarmVercelMarkdownRoutes(prerenderedPages, {
+        nativeScreens: Boolean(config.mobileClient),
+      }),
+      ...(resolveFarmIslxActionsMode(config) === null
+        ? []
+        : createFarmVercelActionRoutes(prerenderedPages)),
+    ],
     notFoundRoutes,
     brotliRoutes: createFarmVercelBrotliRoutes(brotliPaths),
   });

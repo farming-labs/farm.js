@@ -23,6 +23,12 @@ export async function readFarmRscActionCallers(root: string): Promise<FarmAction
   return (await loadCore()).readFarmActionCallers(actionCallersDir(root));
 }
 
+/** Whether the app has a server action. */
+export async function hasFarmRscActions(root: string): Promise<boolean> {
+  const callers = await readFarmRscActionCallers(root);
+  return callers !== null && (callers.everyPage || callers.markers.length > 0);
+}
+
 /** Client build plugin: records the text that a page's payload has when it can call an action. */
 export function createFarmRscActionCallersPlugin(getRoot: () => string | undefined) {
   let references: RscReferences | undefined;

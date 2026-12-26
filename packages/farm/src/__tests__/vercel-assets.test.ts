@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildFarmVercelRoutes,
+  createFarmVercelActionRoutes,
   createFarmVercelBrotliRoutes,
   createFarmVercelMarkdownRoutes,
   FARM_VERCEL_MARKDOWN_ACCEPT_PATTERN,
@@ -286,6 +287,26 @@ describe("Vercel routes for Markdown requests to prerendered pages", () => {
     expect(routes.indexOf(markdown!)).toBeLessThan(
       routes.findIndex((route) => route.src === "/secure/(.*)"),
     );
+  });
+});
+
+describe("Vercel routes for the server actions of prerendered pages", () => {
+  it("send a POST to a page's URL to the server, ahead of the routes that end at its file", () => {
+    const [action] = createFarmVercelActionRoutes(["/", "/secure/page", "/secure/page"]);
+    expect(action).toEqual({
+      src: "^(?:/|/secure/page)$",
+      methods: ["POST"],
+      dest: "/__nitro",
+    });
+    const routes = buildFarmVercelRoutes({
+      presetRoutes: nitroPresetRoutes(),
+      runtimeRoutes: [],
+      markdownRoutes: [action!],
+    });
+    expect(routes.indexOf(action!)).toBeLessThan(
+      routes.findIndex((route) => route.src === "/secure/(.*)"),
+    );
+    expect(createFarmVercelActionRoutes([])).toEqual([]);
   });
 });
 
