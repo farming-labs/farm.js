@@ -960,7 +960,6 @@ function collectEntrypointChecks(
     });
   }
 
-  const packageRequire = createRequire(path.join(root, "package.json"));
   const dependencies = getProjectDependencies(readProjectManifestSafe(root) || {});
   const missingFarmPackages = Object.entries(dependencies)
     .filter(
@@ -974,14 +973,7 @@ function collectEntrypointChecks(
         !specifier.startsWith("portal:"),
     )
     .map(([name]) => name)
-    .filter((name) => {
-      try {
-        packageRequire.resolve(name);
-        return false;
-      } catch {
-        return true;
-      }
-    });
+    .filter((name) => !isPackageInstalled(root, name));
   if (missingFarmPackages.length > 0) {
     checks.push({
       status: "warn",
