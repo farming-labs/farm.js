@@ -144,6 +144,7 @@ import { createFarmNodeRequestAbortSignal, matchesFarmIfNoneMatch } from "../ser
 import { renderFarmFontDevHead } from "../font-vite";
 import { createFarmMetadataImageResponse, resolveFarmMetadataImageValue } from "../metadata-image";
 import { createFarmMetadataRouteResponse } from "../metadata-route";
+import { renderFarmFallbackIconLink } from "../public-favicon";
 import {
   collectFarmLlmsTxtPages,
   createFarmDefaultLlmsTxt,
@@ -1861,7 +1862,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           const titleTag =
             !hasExplicitTitle && /<title[\s>]/i.test(rendererHead) ? "" : `<title>${title}</title>`;
           const metadataHead = `${
-            hasFavicon ? "" : '<link rel="icon" href="data:,">\n  '
+            hasFavicon ? "" : `${renderFarmFallbackIconLink(this.config)}\n  `
           }${titleTag}${tags}${rendererHead}`;
           // No request drives a background regeneration, so the cached document's
           // hreflang alternates resolve against metadataBase only.
@@ -4033,6 +4034,7 @@ window.__FARM_I18N__ = ${serializedI18n};
         pathname: getFarmMetadataPathname(req),
         jsonLd: this.config.agent?.jsonLd,
       });
+      const fallbackIcon = hasFavicon ? "" : renderFarmFallbackIconLink(this.config);
       // A renderer-emitted <title> (e.g. <svelte:head>) must take effect: the
       // first <title> in a document wins, so the fallback framework title is
       // suppressed when the renderer supplies one. Explicit metadata titles
@@ -4070,7 +4072,7 @@ window.__FARM_I18N__ = ${serializedI18n};
           ? removeFarmDocumentTitles(rendererHead)
           : rendererHead;
         html = composeFarmFullDocument(documentHtml, {
-          fallbackIcon: !hasFavicon,
+          fallbackIcon,
           viewport: viewportTags,
           htmlAttributes: `${
             i18nSnapshot
@@ -4110,7 +4112,7 @@ window.__FARM_I18N__ = ${serializedI18n};
   <meta charset="utf-8">
   ${viewportTags}
   <meta name="farm-deployment-id" content="${escapeHtmlAttribute(deploymentId)}">
-  ${hasFavicon ? "" : '<link rel="icon" href="data:,">'}
+  ${fallbackIcon}
   ${documentTitleTag}${metaTags}${alternateTags}${rendererHead ? `\n  ${rendererHead}` : ""}
   ${renderFarmFontDevHead(this.config.root || process.cwd())}
   ${globalStylesheetLink}${
@@ -4389,6 +4391,7 @@ window.__FARM_I18N__ = ${serializedI18n};
         pathname: getFarmMetadataPathname(req),
         jsonLd: this.config.agent?.jsonLd,
       });
+      const fallbackIcon = hasFavicon ? "" : renderFarmFallbackIconLink(this.config);
       const i18nAlternateTags = i18nSnapshot
         ? renderI18nAlternateLinks(
             (req as any).__FARM_ROUTE__ || req.url || "/",
@@ -4458,7 +4461,7 @@ window.__FARM_I18N__ = ${serializedI18n};
   <meta charset="utf-8">
   ${viewportTags}
   <meta name="farm-deployment-id" content="${escapeHtmlAttribute(deploymentId)}">
-  ${hasFavicon ? "" : '<link rel="icon" href="data:,">'}
+  ${fallbackIcon}
   <title>${title}</title>${metaTags}${i18nAlternateTags}
   ${fontHead}
   ${globalStylesheetLink}${
@@ -4515,7 +4518,7 @@ window.__FARM_I18N__ = ${serializedI18n};
                         hasExplicitTitle ? removeFarmDocumentTitles(opening) : opening,
                       ),
                       {
-                        fallbackIcon: !hasFavicon,
+                        fallbackIcon,
                         viewport: viewportTags,
                         htmlAttributes: `${
                           i18nSnapshot
@@ -4860,7 +4863,7 @@ window.__FARM_I18N__ = ${serializedI18n};
     const metadata = await resolveFarmNotFoundMetadata([layoutModule], notFoundModule);
     const { title, tags, hasFavicon } = renderMetadataHead(metadata);
     return {
-      head: `${hasFavicon ? "" : '<link rel="icon" href="data:,">\n  '}<title>${title}</title>${tags}`,
+      head: `${hasFavicon ? "" : `${renderFarmFallbackIconLink(this.config)}\n  `}<title>${title}</title>${tags}`,
       metadata,
     };
   }
@@ -5064,7 +5067,7 @@ window.__FARM_I18N__ = ${serializedI18n};
       content,
       false,
       requestUrl.pathname,
-      `<link rel="icon" href="data:,">\n  <title>${statusCode} - ${statusText}</title>`,
+      `${renderFarmFallbackIconLink(this.config)}\n  <title>${statusCode} - ${statusText}</title>`,
       { req },
     );
 
@@ -5144,7 +5147,7 @@ ${i18nSnapshot ? `window.__FARM_I18N__ = ${serializeInlineValue(i18nSnapshot)};`
       return composeFarmFullDocument(
         metadataHead ? removeFarmDocumentTitles(fullDocument) : fullDocument,
         {
-          fallbackIcon: !metadataHead,
+          fallbackIcon: metadataHead ? undefined : renderFarmFallbackIconLink(this.config),
           viewport: viewportTags,
           htmlAttributes: `${
             i18nSnapshot
@@ -5183,7 +5186,7 @@ ${i18nSnapshot ? `window.__FARM_I18N__ = ${serializeInlineValue(i18nSnapshot)};`
   <meta charset="utf-8">
   ${viewportTags}
   <meta name="farm-deployment-id" content="${escapeHtmlAttribute(this.getDeploymentId())}">
-  ${metadataHead ?? '<link rel="icon" href="data:,">\n  <title>Farm.js App</title>'}${alternateLinks}
+  ${metadataHead ?? `${renderFarmFallbackIconLink(this.config)}\n  <title>Farm.js App</title>`}${alternateLinks}
   ${fontHead}
   ${globalStylesheetLink}${
     devStyleLinks.length > 0 ? devStyleLinks.map((l) => `\n  ${l}`).join("") : ""

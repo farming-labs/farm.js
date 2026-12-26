@@ -137,6 +137,9 @@ export interface EntryContext {
   /** Resolved same-origin mount for canonical /api routes. */
   apiBasePath?: string;
 
+  /** The app's favicon in its public folder, for pages whose metadata names no icon. */
+  publicFavicon?: string;
+
   /** Route files subdirectory within srcDir */
   routesDir?: string;
 

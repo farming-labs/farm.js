@@ -250,10 +250,10 @@ export interface FarmFullDocumentAssets {
   /** Existing attributes Farm owns and must replace before merging. */
   replaceHtmlAttributes?: readonly string[];
   /**
-   * Add `<link rel="icon" href="data:,">` unless the document already links an icon, so
-   * the browser doesn't request a missing /favicon.ico. Matches the generated shell.
+   * The icon link to add unless the document already links an icon (renderFarmFallbackIconLink).
+   * Matches the generated shell.
    */
-  fallbackIcon?: boolean;
+  fallbackIcon?: string;
   /**
    * The route's viewport tags (renderMetadataHead's `viewport`), added at the start of the head
    * unless the document writes its own viewport tag.
@@ -354,7 +354,7 @@ export function composeFarmFullDocument(
   html = ensureFarmDocumentRoot(html);
 
   const headAssets = [
-    assets.fallbackIcon && !hasFarmDocumentIcon(html) ? '<link rel="icon" href="data:,">' : "",
+    assets.fallbackIcon && !hasFarmDocumentIcon(html) ? assets.fallbackIcon : "",
     assets.headAssets,
   ]
     .filter(Boolean)
