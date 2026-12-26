@@ -173,4 +173,23 @@ describe("production request signal on node-server", () => {
     expect((await state()).half?.received).toBeUndefined();
     expect((await fetch(`${base}/api/watch/after`)).status).toBe(200);
   });
+
+  it.each([
+    ["a TRACE request", { method: "TRACE" }, 501],
+    ["a Host with an impossible port", { headers: { host: "example.com:99999" } }, 400],
+    ["a Host with an impossible address", { headers: { host: "999.1.1.1" } }, 400],
+  ])("answers %s, which no Web Request can hold", async (_name, options, status) => {
+    const answered = await new Promise<number | undefined>((resolve, reject) => {
+      const req = httpRequest(`${base}/api/watch/odd`, options, (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      // Without an answer, the server would keep the connection open.
+      req.setTimeout(5_000, () => req.destroy(new Error("The server did not answer")));
+      req.on("error", reject);
+      req.end();
+    });
+    expect(answered).toBe(status);
+    expect((await fetch(`${base}/api/watch/next`)).status).toBe(200);
+  });
 });
