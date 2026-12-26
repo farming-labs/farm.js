@@ -5279,7 +5279,7 @@ function isFarmDocsPath() {
 ${cssImport}
 ${[layoutImports, ...lazyLayoutImportStatements].join("\n")}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
@@ -5306,7 +5306,9 @@ ${generateUniversalRouterStateProperties()}
   prefetchCache: new Map(),
   
   navigate: async function(href, options = {}) {
-    const url = new URL(href, window.location.href);
+    // Back and Forward ask for the URL their history entry already shows.
+    const requested = new URL(href, window.location.href);
+    const url = options.action === "pop" ? requested : toFarmPageNavigationURL(requested);
     if (isFarmBlockedNavigationURL(url)) return;
     if (isFarmExternalNavigationURL(url, window.location.origin)) {
       this.cancelActiveNavigation();
@@ -5416,8 +5418,8 @@ ${generateUniversalRouterStateProperties()}
       if (error?.name === "FarmNavigationRedirect") {
         this.cancelActiveNavigation();
         if (action === "pop") window.location.reload();
-        else if (action === "replace") window.location.replace(url.href);
-        else window.location.assign(url.href);
+        else if (action === "replace") window.location.replace(requested.href);
+        else window.location.assign(requested.href);
         return;
       }
       if (clientNavigation) {
@@ -5489,7 +5491,8 @@ ${generateUniversalRouterStateProperties()}
     return true;
   },
   prefetch: function(href) {
-    const url = new URL(href, window.location.href);
+    const requested = new URL(href, window.location.href);
+    const url = toFarmPageNavigationURL(requested);
     if (isFarmExternalNavigationURL(url, window.location.origin)) return;
     if (isFarmDocsPath(url.pathname)) return;
     if (this.activeNavigation) {
@@ -5844,7 +5847,7 @@ ${rendererClientImports}${
 ${isolatedHydrationImport}
 ${providerClientCode.imports}
 import { createFarmViewportPrefetch } from "@farm.js/core/internal/viewport-prefetch";
-import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath } from "@farm.js/core/internal/client-runtime";${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
+import { createClientCancellation, createClientPluginManager, createPluginlessClientRuntime, getFarmIslandValueHeaders, getHashTargetElement, keepFarmIslandValues, installChunkErrorRecovery, installFarmLinkPrefetch, loadFarmTraversedPage, getFarmPrefetchHref, prefetchFarmLink, isFarmBlockedNavigationURL, isFarmCurrentPage, isFarmExternalNavigationURL, getFarmRoutedHref, readFarmLinkNavigateOptions, rememberFarmLinkLocale, reconcileFarmDocumentHead, runFarmNavigationDelegates, scheduleFarmIslandHydration, createFarmSearchParams, searchParamsToObject, setFarmBasePath, setFarmTrailingSlashPreference, stripFarmBasePath, toFarmPageNavigationURL } from "@farm.js/core/internal/client-runtime";${hasClientRouteSlots ? '\nimport { replayFarmQueuedInteraction } from "@farm.js/core/internal/client-runtime";' : ""}${theme ? '\nimport { _hydrateFarmTheme, readFarmDocumentTheme } from "@farm.js/core/internal/client-runtime";' : ""}
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${lazyMatcher ? "" : `import { createFarmRouter, isFarmRouteActive${hasClientRouteSlots ? ", matchFarmRoute" : ""} } from "@farm.js/core/router";`}
 ${clientPluginEntry.imports}
@@ -6872,7 +6875,9 @@ ${
     : ""
 }
   navigate: async function(href, options = {}) {
-    const url = new URL(href, window.location.href);
+    // Back and Forward ask for the URL their history entry already shows.
+    const requested = new URL(href, window.location.href);
+    const url = options.action === "pop" ? requested : toFarmPageNavigationURL(requested);
     if (isFarmBlockedNavigationURL(url)) return;
     if (isFarmExternalNavigationURL(url, window.location.origin)) {
       this.cancelActiveNavigation();
@@ -6919,8 +6924,8 @@ ${
         await routeTable;
       } catch (error) {
         console.warn("[Farm.js] Could not load the client route table; navigating to " + href + " in full.", error);
-        if (action === "push") window.location.assign(url.href);
-        else window.location.replace(url.href);
+        if (action === "push") window.location.assign(requested.href);
+        else window.location.replace(requested.href);
         return;
       }
     }
@@ -7188,8 +7193,8 @@ ${
       if (error?.name === "FarmNavigationRedirect") {
         this.cancelActiveNavigation();
         if (action === "pop") window.location.reload();
-        else if (action === "replace") window.location.replace(url.href);
-        else window.location.assign(url.href);
+        else if (action === "replace") window.location.replace(requested.href);
+        else window.location.assign(requested.href);
         return;
       }
       if (clientNavigation) {
@@ -7418,7 +7423,8 @@ ${
     return true;
   },
   prefetch: function(href) {
-    const url = new URL(href, window.location.href);
+    const requested = new URL(href, window.location.href);
+    const url = toFarmPageNavigationURL(requested);
     if (isFarmExternalNavigationURL(url, window.location.origin)) return;
     if (isFarmDocsPath(url.pathname)) return;
     if (this.activeNavigation) {

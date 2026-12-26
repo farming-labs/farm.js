@@ -9,6 +9,7 @@ import {
   createFarmDeploymentRequestHeaders,
   isFarmDeploymentMismatchResponse,
 } from "../deployment";
+import { setFarmTrailingSlashPreference, toFarmPageNavigationURL } from "../trailing-slash";
 import {
   generateUniversalRouterStateProperties,
   generateUniversalRouterStateRuntime,
@@ -22,7 +23,10 @@ const methods = (name: string) =>
 const navigations = methods("navigate");
 const loaders = methods("fetchPage");
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  setFarmTrailingSlashPreference(false);
+});
 
 function redirectedResponse(opaque = true) {
   const response = new Response("redirected HTML must not be swapped");
@@ -63,6 +67,7 @@ for (const [index, renderer] of ["html", "react"].entries()) {
         "createFarmDeploymentMismatchError",
         "getFarmIslandValueHeaders",
         "runFarmNavigationDelegates",
+        "toFarmPageNavigationURL",
         `
           const isFarmExternalNavigationURL = () => false;
           const isFarmBlockedNavigationURL = () => false;
@@ -90,6 +95,7 @@ for (const [index, renderer] of ["html", "react"].entries()) {
         createFarmDeploymentMismatchError,
         getFarmIslandValueHeaders,
         runFarmNavigationDelegates,
+        toFarmPageNavigationURL,
       );
       const fetch = vi.fn().mockResolvedValue(redirectedResponse());
       vi.stubGlobal("fetch", fetch);
@@ -155,6 +161,28 @@ for (const [index, renderer] of ["html", "react"].entries()) {
         expect(router.activeNavigation).toBeNull();
         expect(router.currentPath).toBe("/base/home");
         expect(router.prefetchCache.size).toBe(0);
+      },
+    );
+
+    it.each([
+      [false, "/base/about/?x=1", "/base/about?x=1"],
+      [true, "/base/about?x=1", "/base/about/?x=1"],
+      // Only a page has a canonical spelling, and Back and Forward keep their entry's URL.
+      [true, "/base/feed.xml", "/base/feed.xml"],
+      [true, "/base/old", "/base/old", "pop"],
+    ])(
+      "with trailingSlash %s, asks for %s at %s",
+      async (trailingSlash, href, requested, action = "push") => {
+        const { router, window, fetch } = setup();
+        setFarmTrailingSlashPreference(trailingSlash);
+        await router.navigate(`${href}#details`, { action });
+        expect(fetch.mock.calls.map(([url]) => url)).toEqual([requested]);
+        // What the router can't swap loads as a document, at the URL the app named.
+        if (action === "push") {
+          expect(window.location.assign).toHaveBeenCalledWith(
+            `https://example.test${href}#details`,
+          );
+        }
       },
     );
 

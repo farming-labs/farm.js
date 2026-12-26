@@ -728,6 +728,10 @@ integration, image, and metadata routes keep their own URL contracts.
 A `<Link trailingSlash={false}>` or `<Link trailingSlash>` prop overrides the app default for that
 link.
 
+Client navigation goes straight to the canonical URL too. `router.push("/about")` and a plain
+`<a href="/about">` open `/about/` with `trailingSlash: true`, and `/about/` opens `/about` without
+it, in place and without the redirect.
+
 The generated [`sitemap.xml`](#sitemap) and `llms.txt` list each page at its canonical URL, so none
 of their links redirect: `/console/about/` under `basePath: "/console"` with `trailingSlash: true`,
 and the home page at `/console` without it. A [Markdown mirror](/docs/markdown) such as `/about.md`

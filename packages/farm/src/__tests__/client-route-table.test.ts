@@ -256,6 +256,7 @@ describe("the client route table", () => {
           const isFarmExternalNavigationURL = (url, origin) => url.origin !== origin;
           const isFarmBlockedNavigationURL = () => false;
           const isFarmDocsPath = () => false;
+          const toFarmPageNavigationURL = (url) => url;
           const runFarmNavigationDelegates = async () => false;
           const matchRoute = (pathname) => { order.push("match " + pathname); return null; };
           const cancelPendingPageHydration = () => {};
