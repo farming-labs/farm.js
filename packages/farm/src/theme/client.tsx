@@ -1,18 +1,16 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { getFarmThemeServerSnapshot } from "./bridge";
-import { getTheme, setTheme, subscribeTheme, toggleTheme } from "./runtime";
+import {
+  getThemeHydrationSnapshot,
+  getTheme,
+  setTheme,
+  subscribeTheme,
+  toggleTheme,
+} from "./runtime";
 import type { FarmThemePreference, FarmThemeSnapshot, FarmResolvedTheme } from "./types";
 
 export { getTheme, setTheme, toggleTheme } from "./runtime";
-
-function getHydrationSnapshot(): FarmThemeSnapshot {
-  if (typeof window !== "undefined" && window.__FARM_THEME__?.serverSnapshot) {
-    return window.__FARM_THEME__.serverSnapshot;
-  }
-  return getFarmThemeServerSnapshot();
-}
 
 export interface UseThemeResult extends FarmThemeSnapshot {
   setTheme(theme: FarmThemePreference): void;
@@ -20,7 +18,7 @@ export interface UseThemeResult extends FarmThemeSnapshot {
 }
 
 export function useTheme(): UseThemeResult {
-  const snapshot = useSyncExternalStore(subscribeTheme, getTheme, getHydrationSnapshot);
+  const snapshot = useSyncExternalStore(subscribeTheme, getTheme, getThemeHydrationSnapshot);
   return {
     ...snapshot,
     setTheme,

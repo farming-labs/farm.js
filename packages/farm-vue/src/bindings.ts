@@ -3,8 +3,10 @@
 import {
   computed,
   defineComponent,
+  getCurrentInstance,
   h,
   mergeProps,
+  onMounted,
   onScopeDispose,
   readonly,
   shallowRef,
@@ -40,12 +42,26 @@ function bindFarmStore<T>(
   store: FarmClientStore<T>,
   dispose?: () => void,
 ): Readonly<ShallowRef<T>> {
-  const state = shallowRef(store.getSnapshot()) as ShallowRef<T>;
-  const unsubscribe = store.subscribe(() => {
+  // A component that has server HTML to hydrate gets its element before setup runs. It must render
+  // what the server did, so it starts from that snapshot and binds the store once it has mounted.
+  const hydrating = Boolean(getCurrentInstance()?.vnode.el);
+  const state = shallowRef(
+    hydrating && store.getServerSnapshot ? store.getServerSnapshot() : store.getSnapshot(),
+  ) as ShallowRef<T>;
+  const update = () => {
     state.value = store.getSnapshot();
-  });
+  };
+  let unsubscribe: (() => void) | undefined;
+  if (hydrating) {
+    onMounted(() => {
+      unsubscribe = store.subscribe(update);
+      update();
+    });
+  } else {
+    unsubscribe = store.subscribe(update);
+  }
   onScopeDispose(() => {
-    unsubscribe();
+    unsubscribe?.();
     dispose?.();
   });
   return readonly(state) as Readonly<ShallowRef<T>>;

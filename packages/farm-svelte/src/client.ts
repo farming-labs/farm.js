@@ -1,6 +1,7 @@
 import { hydrate as hydrateSvelte, mount, unmount } from "svelte";
 import type { Component } from "svelte";
 import CompatRoot from "./generated/compat-root.client";
+import { whileFarmSvelteHydrates } from "./hydration";
 import SvelteCompat, {
   Fragment,
   Suspense,
@@ -36,7 +37,9 @@ function createManagedRoot(
     }
     if (!hydrate) container.replaceChildren();
     instance = hydrate
-      ? hydrateSvelte(Root, { target: container, props: { element } })
+      ? whileFarmSvelteHydrates(() =>
+          hydrateSvelte(Root, { target: container, props: { element } }),
+        )
       : mount(Root, { target: container, props: { element } });
   };
 

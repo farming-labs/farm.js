@@ -23,7 +23,13 @@ import {
   isFarmServerQueryBrowserRuntime,
   type ServerQueryFetchOptions,
 } from "./server-query-runtime";
-import { getTheme, setTheme, subscribeTheme, toggleTheme } from "./theme/runtime";
+import {
+  getThemeHydrationSnapshot,
+  getTheme,
+  setTheme,
+  subscribeTheme,
+  toggleTheme,
+} from "./theme/runtime";
 import type { FarmThemePreference, FarmThemeSnapshot } from "./theme/types";
 import { createFarmLocaleCookie } from "./i18n/resolver";
 import { localizeFarmHref, stripFarmLocaleFromPathname } from "./i18n/routing";
@@ -71,6 +77,12 @@ import {
 export interface FarmClientStore<TSnapshot> {
   /** Returns the current snapshot. It must return the same value until the state changes. */
   getSnapshot(): TSnapshot;
+  /**
+   * Returns what the server rendered, when that can differ from `getSnapshot()` in the browser. A
+   * binding renders it while it hydrates the server's HTML. Once hydrated, it subscribes and moves
+   * on to `getSnapshot()`, as React's `useSyncExternalStore` does.
+   */
+  getServerSnapshot?(): TSnapshot;
   /** Calls `listener` after the snapshot changes. Returns a function that unsubscribes. */
   subscribe(listener: () => void): () => void;
 }
@@ -404,17 +416,17 @@ export function createRendererQuery<TInput, TData>(
   // Vue, Solid, and Svelte run setup (and subscribe) during server rendering.
   // Like React's server snapshot, a server render never reads or fills the
   // process-wide browser cache: it renders idle and the browser fetches.
+  const serverSnapshot: FarmRendererQuerySnapshot<TData> = {
+    data: undefined,
+    error: null,
+    status: "idle",
+    pending: false,
+    fetching: false,
+    stale: true,
+  };
   if (!isFarmServerQueryBrowserRuntime()) {
-    const snapshot: FarmRendererQuerySnapshot<TData> = {
-      data: undefined,
-      error: null,
-      status: "idle",
-      pending: false,
-      fetching: false,
-      stale: true,
-    };
     return {
-      getSnapshot: () => snapshot,
+      getSnapshot: () => serverSnapshot,
       subscribe: () => () => {},
       refetch: () => fetchServerQuery(query, input),
       dispose() {},
@@ -469,6 +481,7 @@ export function createRendererQuery<TInput, TData>(
         stale: cache.isStale(key),
       };
     },
+    getServerSnapshot: () => serverSnapshot,
     subscribe(listener) {
       listeners.add(listener);
       ensureStarted();
@@ -492,7 +505,9 @@ export interface FarmRendererTheme extends FarmClientStore<FarmThemeSnapshot> {
 
 export function createRendererTheme(): FarmRendererTheme {
   return {
-    getSnapshot: getTheme,
+    // On the server this is the request's theme, which the page's `<html>` has too.
+    getSnapshot: typeof window === "undefined" ? getThemeHydrationSnapshot : getTheme,
+    getServerSnapshot: getThemeHydrationSnapshot,
     subscribe: subscribeTheme,
     setTheme,
     toggleTheme,

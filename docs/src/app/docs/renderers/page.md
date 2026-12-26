@@ -342,6 +342,7 @@ Farm.js keeps its client state in plain stores that any renderer can read. Each 
 ```ts
 interface FarmClientStore<TSnapshot> {
   getSnapshot(): TSnapshot;
+  getServerSnapshot?(): TSnapshot;
   subscribe(listener: () => void): () => void;
 }
 ```
@@ -382,6 +383,9 @@ export function useRouter() {
 - Create a store once per component, not on every render, and unsubscribe when it unmounts.
 - `getSnapshot()` returns the same value until the state changes, so an identity check is enough to
   skip an update.
+- `getServerSnapshot()` returns what the server rendered, where that can differ from
+  `getSnapshot()` in the browser: a query that hasn't loaded, or a prerendered page's theme. Render
+  it while a component hydrates, and subscribe after that, so the first render matches the HTML.
 - Call `dispose()` on a query store when its component unmounts.
 - For an action form, call `submitRendererActionForm(action, event)` from the form's `submit`
   listener. It does what the [action forms](#action-forms) above do: it cancels the browser's
