@@ -29,8 +29,7 @@ afterEach(async () => {
 
 const FILES: Record<string, string> = {
   "package.json": '{"name":"signup","version":"1.0.0","type":"module","private":true}',
-  // `definePlugin` can't run in the standalone RSC server, so only the plugin with server hooks
-  // may reach it.
+  // Only the plugins with server hooks may reach the server.
   "farm.config.ts": `import { definePlugin } from "@farm.js/core";
 import { recorder } from "./recorder";
 const browserOnly = definePlugin({ name: "browser-only", client: { setup() {} } });
@@ -60,7 +59,7 @@ async function link(root: string, name: string, target: string) {
   await fs.symlink(await fs.realpath(target), destination, "junction");
 }
 
-async function createApp(): Promise<string> {
+async function createApp(files: Record<string, string> = {}): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-rsc-plugins-"));
   roots.add(root);
   await link(root, "@farm.js/core", packageRoot);
@@ -74,7 +73,7 @@ async function createApp(): Promise<string> {
   ]) {
     await link(root, name, path.join(exampleModules, ...name.split("/")));
   }
-  for (const [file, source] of Object.entries(FILES)) {
+  for (const [file, source] of Object.entries({ ...FILES, ...files })) {
     await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
     await fs.writeFile(path.join(root, file), source);
   }
@@ -118,5 +117,29 @@ describe("a production server on the RSC pipeline", () => {
     const response = await fetchFromServer(root, "/api/recorder");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ label: "from farm.config.ts" });
+    const server = await fs.readFile(path.join(root, OUTPUT, "server/dist/rsc/index.js"), "utf8");
+    expect(server).toContain("farm-test/recorder");
+    expect(server).not.toContain("browser-only");
   }, 300_000);
+
+  // A plugin in the config, and one in a package, which imports the entry for plugins.
+  it.each(["@farm.js/core", "@farm.js/core/plugin"])(
+    "runs a plugin made with definePlugin() from %s, without Vite",
+    async (entry) => {
+      const root = await createApp({
+        "recorder.ts": `import { definePlugin } from "${entry}";
+export const recorder = (label: string) => {
+  (globalThis as Record<symbol, unknown>)[Symbol.for("farm-test/recorder")] = label;
+  return definePlugin({ name: "recorder", setup() {}, runtime: { before() {} } });
+};`,
+      });
+      await buildApp(root);
+
+      const response = await fetchFromServer(root, "/api/recorder");
+      expect(await response.json()).toEqual({ label: "from farm.config.ts" });
+      const files = await fs.readdir(path.join(root, OUTPUT, "server"), { recursive: true });
+      expect(files.filter((file) => /[\\/](?:vite|rolldown)[\\/]/.test(file))).toEqual([]);
+    },
+    300_000,
+  );
 });

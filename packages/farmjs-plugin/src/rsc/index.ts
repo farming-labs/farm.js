@@ -598,6 +598,8 @@ function resolveOptimizedBoundaryRuntimeRoot(): string {
 // Keeping this list to published runtime entries prevents Vite, Nitro builders,
 // Rolldown, and native build integrations from entering the production graph.
 const CORE_RUNTIME_SUBPATHS = [
+  // For `definePlugin`: the server loads the app's plugins that have server hooks.
+  "plugin",
   "integrations",
   "api",
   "query/parsers",
