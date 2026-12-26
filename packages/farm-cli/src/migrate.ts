@@ -961,6 +961,12 @@ function relocateRelativePaths(
     );
   }
   if (!/\.([cm]?[jt]sx?|mdx)$/.test(source)) return content;
+  if (/["']@farm\.js\/core\/font["']/.test(content)) {
+    content = replace(
+      content,
+      /(\b(?:src|path)\s*:\s*)(["'`])(\.\.?\/[^"'`\n]+\.(?:woff2?|ttf|otf))\2/g,
+    );
+  }
   // The code that an MDX page shows stays as written.
   return content
     .split(source.endsWith(".mdx") ? /(^```[\s\S]*?^```)/m : /(?!)/)
@@ -1395,7 +1401,7 @@ function unsupportedNextNames(moduleId: string, clause: string): string[] {
 }
 
 function transformNextContent(content: string) {
-  return content
+  return transformNextLocalFonts(content)
     .replace(/import\s+([A-Za-z_$][\w$]*)\s+from\s+["']next\/link["'];?/g, (_match, localName) =>
       localName === "Link"
         ? `import { Link } from "@farm.js/core/client";`
@@ -1406,6 +1412,47 @@ function transformNextContent(content: string) {
         ? statement
         : `${keyword}${typeOnly ?? ""}${clause} from "${FARM_NEXT_MODULE_EXPORTS[moduleId].target}"`,
     );
+}
+
+/**
+ * Rewrite next/font/local to the localFont() of Farm.js. Both take the same options, but Farm.js
+ * needs a `family`, which Next.js names after the variable, and reads a `src` without a leading
+ * dot as a package. A file with an option that Farm.js lacks stays as it is.
+ */
+function transformNextLocalFonts(content: string) {
+  const statement = content.match(
+    /\bimport\s+([A-Za-z_$][\w$]*)\s+from\s*["']next\/font\/local["']/,
+  );
+  if (!statement) return content;
+
+  const loader = statement[1].replace(/\$/g, "\\$");
+  const calls = [...content.matchAll(new RegExp(`(?<![\\w$.])${loader}\\s*\\(`, "g"))];
+  const declaration = new RegExp(
+    `(\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)[^=;]*=\\s*${loader}\\s*\\(\\s*\\{)(\\s*)([^(]*?)(\\}\\s*\\))`,
+    "g",
+  );
+  let supported = 0;
+  const rewritten = content.replace(
+    declaration,
+    (call, open, name, space, options: string, close) => {
+      const kept = options.replace(
+        /,\s*adjustFontFallback\s*:\s*false(?=\s*,?\s*$)|\badjustFontFallback\s*:\s*false\s*,\s*/,
+        "",
+      );
+      if (
+        /\b(?:adjustFontFallback|declarations)\s*:|\bweight\s*:\s*["'`][a-z]|\.eot["'`]/.test(kept)
+      ) {
+        return call;
+      }
+      supported += 1;
+      const sources = kept.replace(/(\b(?:src|path)\s*:\s*["'`])(?=[^."'`])/g, "$1./");
+      return `${open}${space}family: ${JSON.stringify(name)},${space || " "}${sources}${close}`;
+    },
+  );
+  if (supported !== calls.length) return content;
+
+  const imported = statement[1] === "localFont" ? "localFont" : `localFont as ${statement[1]}`;
+  return rewritten.replace(statement[0], () => `import { ${imported} } from "@farm.js/core/font"`);
 }
 
 function collectNextManualNotes(relative: string, content: string, plan: FrameworkMigrationPlan) {
