@@ -254,11 +254,19 @@ if (srvxRequestListener && tracingSrvxPlugins.length === 0) {
     ) {
       return srvxRequestListener(req, res);
     }
-    activeResponses.add(res);
     // App code (middleware, server functions, plugin runtime hooks) gets this request and may
     // copy or forward it, which new Request() and fetch() refuse for srvx's lazy wrapper.
-    const srvxReq = new NodeRequest({ req, res });
-    const request = srvxReq._request || srvxReq;
+    let request;
+    try {
+      const srvxReq = new NodeRequest({ req, res });
+      request = srvxReq._request || srvxReq;
+    } catch {
+      // A Web Request can't be a TRACE, nor have a Host such as "example.com:99999" in its URL.
+      res.statusCode = req.method === "TRACE" ? 501 : 400;
+      res.end();
+      return;
+    }
+    activeResponses.add(res);
     let pending;
     try {
       pending = farmDirectFetch(request, req, res, server.waitUntil);
