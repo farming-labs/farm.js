@@ -278,10 +278,15 @@ async function planNextMigration(
     }
   }
 
+  const jsxFiles: string[] = [];
   for (const file of files) {
     const relative = path.relative(sourceAppDir, file);
-    const target = path.join(srcAppDir, relative);
+    let target = path.join(srcAppDir, relative);
     const content = await readFile(file, "utf8");
+    if (hasJsxInJsFile(file, content)) {
+      if (sourceAppDir === srcAppDir) jsxFiles.push(file);
+      else target = `${target}x`;
+    }
     const transformed = relocateRelativePaths(transformNextContent(content), file, target, moved);
 
     collectNextManualNotes(relative, transformed, plan);
@@ -293,7 +298,7 @@ async function planNextMigration(
       description:
         sourceAppDir === srcAppDir
           ? `Update Next-compatible app file ${toPosix(path.join("src/app", relative))}`
-          : `Copy Next App Router file to ${toPosix(path.join("src/app", relative))}`,
+          : `Copy Next App Router file to ${toPosix(path.relative(root, target))}`,
       force: options.force,
       allowExisting: sourceAppDir === srcAppDir,
     });
@@ -304,6 +309,7 @@ async function planNextMigration(
   // through the modules they import.
   for (const file of await collectSharedSourceFiles(root, sourceAppDir)) {
     const content = await readFile(file, "utf8");
+    if (hasJsxInJsFile(file, content)) jsxFiles.push(file);
     const transformed = relocateRelativePaths(transformNextContent(content), file, file, moved);
     const relative = path.relative(root, file);
     // next.config.* has a review note of its own.
@@ -319,6 +325,15 @@ async function planNextMigration(
       description: `Update Next imports in ${toPosix(relative)}`,
       force: options.force,
     });
+  }
+
+  if (jsxFiles.length > 0) {
+    const renames = jsxFiles
+      .map((file) => toPosix(path.relative(root, file)))
+      .map((file) => `git mv "${file}" "${file}x"`);
+    plan.manual.push(
+      `Rename the .js files that contain JSX to .jsx, which Farm.js needs to compile it: ${renames.join(" && ")}`,
+    );
   }
 
   await planNextMiddleware(root, sourceAppDir, srcAppDir, plan, options);
@@ -778,13 +793,19 @@ ${viteResolve.map((line) => `      ${line}`).join("\n")}
     );
   }
 
-  const layoutPath = path.join(root, "src", "app", "layout.tsx");
+  const appDir = path.join(root, "src", "app");
+  const layoutPath = path.join(appDir, "layout.tsx");
+  const layoutPaths = [".tsx", ".ts", ".jsx", ".js"].map((extension) =>
+    path.join(appDir, `layout${extension}`),
+  );
   // Only scaffold a stub layout when nothing produces one. A Next app with a
   // root app/layout.tsx already queued a copy to this exact path; the file does
   // not exist at plan time, so an existsSync check alone adds the stub too, and
   // since operations run in order the stub overwrites the user's copied layout.
-  const layoutAlreadyPlanned = plan.operations.some((operation) => operation.path === layoutPath);
-  if (!existsSync(layoutPath) && !layoutAlreadyPlanned) {
+  const hasLayout = layoutPaths.some(
+    (file) => existsSync(file) || plan.operations.some((operation) => operation.path === file),
+  );
+  if (!hasLayout) {
     plan.operations.push({
       kind: "write-file",
       path: layoutPath,
@@ -1355,6 +1376,11 @@ function usesJsxProp(content: string, tag: string, prop: string): boolean {
 
 function isMigratableTextFile(file: string) {
   return /\.(ts|tsx|js|jsx|mjs|cjs|md|mdx|css|json|txt)$/.test(file);
+}
+
+/** Next.js compiles JSX in .js files. Vite, and so Farm.js, does it only in .jsx and .tsx files. */
+function hasJsxInJsFile(file: string, content: string) {
+  return file.endsWith(".js") && /<(?:>|[A-Za-z][^<]*?>)/.test(content) && /<\/|\/>/.test(content);
 }
 
 /** The page a route file becomes. Null for the root route and the generated route tree. */
