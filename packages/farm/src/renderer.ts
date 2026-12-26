@@ -863,6 +863,9 @@ function resolveFarmRendererImport(root: string, specifier: string): string {
  * `React.createElement`, so a page that does not import React throws in production. esbuild,
  * in Vite before 8, also falls back to that without a tsconfig. JSX settings in the app's own
  * Vite config still win, and a tsconfig's `jsxImportSource` still applies.
+ *
+ * Vite 8 turns `esbuild` options into oxc ones only while `oxc` is unset, and otherwise drops them
+ * with a warning. Farm.js's builds and some apps set `esbuild`, so the runtime joins those options.
  */
 function createFarmReactJsxPlugin() {
   return {
@@ -871,7 +874,7 @@ function createFarmReactJsxPlugin() {
       this: { meta?: { rolldownVersion?: string } } | void,
       config: { esbuild?: false | { jsx?: unknown }; oxc?: false | { jsx?: unknown } },
     ) {
-      if (this && this.meta?.rolldownVersion) {
+      if (this && this.meta?.rolldownVersion && (config.oxc !== undefined || !config.esbuild)) {
         if (config.oxc === false || config.oxc?.jsx !== undefined) return;
         return { oxc: { jsx: { runtime: "automatic" as const } } };
       }
