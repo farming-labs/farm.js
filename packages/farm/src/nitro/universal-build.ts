@@ -320,6 +320,11 @@ import {
   startFarmCompileCacheWarmer,
   type FarmCompileCacheWarmer,
 } from "./compile-cache";
+import {
+  createFarmActionCallersPlugin,
+  createFarmActionPageTest,
+  readFarmActionCallers,
+} from "./action-pages";
 import { FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE, fitFarmCloudflareOutput } from "./cloudflare-pages";
 import {
   createFarmPrerenderedPagesModule,
@@ -3180,6 +3185,20 @@ async function buildClient(
                     }
                   : {}),
               }),
+          ...(platform === "web" && resolveFarmIslxActionsMode(config) !== null
+            ? [
+                createFarmActionCallersPlugin({
+                  root,
+                  buildDir: path.dirname(outputDir),
+                  entryDir: path.resolve(clientEntryDir),
+                  // An intercepting slot shows its page at a URL whose HTML has the full page, and
+                  // a page with a nonce policy lists no chunks.
+                  unnamedModules:
+                    routeSlots.some((slot) => slot.interception) ||
+                    Boolean(config.security.csp && config.security.csp.nonce),
+                }),
+              ]
+            : []),
           ...(adapterOwnsDocsRuntime && platform === "web"
             ? [
                 createFarmDocsModulePreloadPlugin({
@@ -18747,10 +18766,21 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   if (preset.startsWith("cloudflare")) {
     const { dir, publicDir, serverDir } = nitroInstance.options.output;
     await addCloudflareCompatibilityFlags(serverDir, fs);
+    const pageFiles = new Map(
+      prerenderedPages.map(({ pathname, fileName }) => [pathname, fileName]),
+    );
     await fitFarmCloudflareOutput({
       // Pages reads the rules beside its worker, and Workers from the assets directory.
       outputDir: farmCloudflarePagesPath ? dir : publicDir,
-      pages: prerenderedPages.map(({ pathname }) => pathname),
+      pages: [...pageFiles.keys()],
+      postsActions: createFarmActionPageTest({
+        callers:
+          resolveFarmIslxActionsMode(config) === null
+            ? null
+            : await readFarmActionCallers(path.join(root, distDir)),
+        publicDir,
+        filesOf: (page) => [pageFiles.get(page)!],
+      }),
       fs,
       warn: (message) => logger.warn(message),
     });

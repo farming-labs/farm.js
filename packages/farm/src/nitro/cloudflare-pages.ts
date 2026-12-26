@@ -90,30 +90,52 @@ function isExcludedFromWorker(page: string, rule: string): boolean {
 
 /**
  * Applies `fitFarmCloudflareHeaderRules` to the output of a Cloudflare preset. On Pages, a page
- * whose rule found no room also leaves `_routes.json`, so the worker serves it with its headers.
+ * whose rule found no room also leaves `_routes.json`, so the worker serves it with its headers. So
+ * does a page that posts server actions to its own URL: Cloudflare refuses a POST to a file (405).
  */
 export async function fitFarmCloudflareOutput(options: {
   /** Where the preset wrote `_headers`, and `_routes.json` on Pages. */
   outputDir: string;
   pages: readonly string[];
+  /** Whether a prerendered page can post a server action (`createFarmActionPageTest`). */
+  postsActions?: (page: string) => Promise<boolean>;
   fs: typeof import("fs/promises");
   warn: (message: string) => void;
 }): Promise<void> {
-  const { outputDir, fs, warn } = options;
+  const { outputDir, pages, postsActions, fs, warn } = options;
   const read = (name: string) =>
     fs.readFile(path.join(outputDir, name), "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return null;
       throw error;
     });
-  const headers = await read("_headers");
-  if (headers === null) return;
   const routesSource = await read("_routes.json");
   const routes = routesSource && (JSON.parse(routesSource) as { exclude?: string[] });
   // Workers has no such file: it looks for an asset before it runs the worker.
   let excluded = routes ? (routes.exclude ?? []) : ["/*"];
   const isStatic = (page: string) => excluded.some((rule) => isExcludedFromWorker(page, rule));
+  const sendToWorker = async (workerPages: readonly string[]) => {
+    if (!routes || workerPages.length === 0) return;
+    // A wildcard is the app's own, or a directory of assets.
+    excluded = excluded.filter(
+      (rule) => rule.endsWith("*") || !workerPages.some((page) => isExcludedFromWorker(page, rule)),
+    );
+    await fs.writeFile(
+      path.join(outputDir, "_routes.json"),
+      JSON.stringify({ ...routes, exclude: excluded }, null, 2),
+    );
+  };
 
-  const fitted = fitFarmCloudflareHeaderRules(headers, new Set(options.pages), isStatic);
+  if (routes && postsActions) {
+    const actionPages: string[] = [];
+    for (const page of pages) {
+      if (isStatic(page) && (await postsActions(page))) actionPages.push(page);
+    }
+    await sendToWorker(actionPages);
+  }
+
+  const headers = await read("_headers");
+  if (headers === null) return;
+  const fitted = fitFarmCloudflareHeaderRules(headers, new Set(pages), isStatic);
   if (!fitted) return;
   await fs.writeFile(path.join(outputDir, "_headers"), fitted.source);
   if (fitted.otherRules > FARM_CLOUDFLARE_HEADER_RULE_LIMIT) {
@@ -122,16 +144,7 @@ export async function fitFarmCloudflareOutput(options: {
         `Cloudflare applies the first ${FARM_CLOUDFLARE_HEADER_RULE_LIMIT} of _headers and skips the rest.`,
     );
   }
-  if (routes && fitted.unlisted.length > 0) {
-    excluded = excluded.filter(
-      (rule) =>
-        rule.endsWith("*") || !fitted.unlisted.some((page) => isExcludedFromWorker(page, rule)),
-    );
-    await fs.writeFile(
-      path.join(outputDir, "_routes.json"),
-      JSON.stringify({ ...routes, exclude: excluded }, null, 2),
-    );
-  }
+  await sendToWorker(fitted.unlisted);
   const withoutHeaders = fitted.unlisted.filter(isStatic).length;
   if (withoutHeaders > 0) {
     warn(

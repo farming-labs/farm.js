@@ -3,7 +3,8 @@
 //
 //   node tests/e2e-server-components/serve-target.mjs <cloudflare|vercel> <outputDir> <port>
 //
-// cloudflare: the Pages output in workerd (Miniflare), with the static files as assets.
+// cloudflare: the Pages output in workerd (Miniflare), with the static files as assets. As on
+// Pages, a URL that _routes.json excludes gets its file, and any other URL the worker.
 // vercel: the Build Output API directory: config.json routes, static files, then the function.
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -78,6 +79,7 @@ process.on("SIGTERM", stop);
 async function cloudflare() {
   const { Miniflare } = await import("miniflare");
   const workerDirectory = path.join(outputDir, "_worker.js");
+  const routes = JSON.parse(await readFile(path.join(outputDir, "_routes.json"), "utf8"));
   const runtime = new Miniflare({
     compatibilityDate: "2026-07-01",
     compatibilityFlags: ["nodejs_compat"],
@@ -86,7 +88,14 @@ async function cloudflare() {
     // Pages loads every .js and .mjs file in `_worker.js/` as an ES module, as wrangler does.
     modulesRules: [{ type: "ESModule", include: ["**/*.js", "**/*.mjs"] }],
     scriptPath: path.join(workerDirectory, "index.js"),
-    assets: { directory: outputDir, routerConfig: { has_user_worker: true } },
+    assets: {
+      directory: outputDir,
+      binding: "ASSETS",
+      routerConfig: {
+        has_user_worker: true,
+        static_routing: { asset_worker: routes.exclude, user_worker: routes.include },
+      },
+    },
   });
   await runtime.ready;
   process.on("exit", () => void runtime.dispose());

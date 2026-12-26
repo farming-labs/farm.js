@@ -158,6 +158,12 @@ worker sends the other pages from their files, with the same headers. Requests f
 Functions requests. With the `rsc` server components engine, `headers()` rules then apply to the
 pages but not to their payloads (`<page>.rsc`).
 
+The browser posts a server action to the URL of the page it is on, and Cloudflare Pages refuses a
+POST to a page it serves without the worker. Farm.js therefore leaves a prerendered page that can
+call a server action out of `_routes.json`. The worker sends that page from its file and runs its
+actions, and requests for the page count as Functions requests. Prerendered pages without actions
+are still served without the worker.
+
 ### Guarded static pages on Vercel
 
 A page that middleware guards renders on request on every target. On Vercel, a middleware file with
