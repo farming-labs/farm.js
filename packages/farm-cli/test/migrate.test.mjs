@@ -757,6 +757,92 @@ function PostPage() {
   }
 });
 
+test("puts each TanStack route file where its URL is", async () => {
+  const root = await createTempProject({ dependencies: { "@tanstack/react-router": "latest" } });
+  const page = (name = "Page") =>
+    `import { createFileRoute } from "@tanstack/react-router";
+export const Route = createFileRoute("/")({ component: ${name} });
+function ${name}() { return null; }
+`;
+  const layout = page("Layout").replace("return null", "return <Outlet />");
+  const server = `export const Route = createFileRoute("/")({
+  server: { handlers: { GET: async () => Response.json([]) } },
+});
+`;
+  // The file names of TanStack Start's own starter, and the other names its docs define.
+  const routes = {
+    "index.tsx": page(),
+    "posts.tsx": layout,
+    "posts.index.tsx": page("Posts"),
+    "posts.$postId.tsx": page(),
+    "posts_.$postId.deep.tsx": page(),
+    "posts/-components/table.tsx": "export function Table() { return null; }",
+    "_shell.tsx": layout,
+    "_shell/_nested.tsx": layout,
+    "_shell/_nested/route-a.tsx": page(),
+    "_guard.tsx": "export const Route = createFileRoute('/_guard')({ loader: () => 1 });",
+    "_guard/account.tsx": page(),
+    "dashboard/route.tsx": page(),
+    "settings.lazy.tsx": page("Settings"),
+    "settings.tsx": "export const Route = createFileRoute('/settings')({ loader: () => 1 });",
+    "files.$.tsx": page(),
+    "api/users.ts": server,
+    "api/users.$userId.ts": "createServerFileRoute().methods({ GET: () => new Response() });",
+    "script[.]js.ts": server,
+    // It answers requests and renders a page, so the page is kept.
+    "search.tsx": server.replace("server:", "component: Search,\n  server:"),
+  };
+  try {
+    for (const [name, content] of Object.entries(routes)) {
+      const file = path.join(root, "src", "routes", name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, content, "utf8");
+    }
+
+    const plan = await createFrameworkMigrationPlan(root, "tanstack");
+    const converted = plan.operations
+      .map((operation) => operation.description.match(/^Convert TanStack route to (.+)$/)?.[1])
+      .filter(Boolean);
+    assert.deepEqual(converted.sort(), [
+      "src/app/account/page.tsx",
+      "src/app/dashboard/page.tsx",
+      "src/app/files/[...splat]/page.tsx",
+      "src/app/page.tsx",
+      "src/app/posts/[postId]/deep/page.tsx",
+      "src/app/posts/[postId]/page.tsx",
+      "src/app/posts/page.tsx",
+      "src/app/route-a/page.tsx",
+      "src/app/search/page.tsx",
+      "src/app/settings/page.tsx",
+    ]);
+
+    const notes = plan.manual.filter((note) => note.startsWith("Review src/routes/"));
+    for (const expected of [
+      "posts.tsx; it is the layout of the routes under it. Move its component to src/app/posts/layout.tsx",
+      "_shell.tsx; it is the layout of the routes under it. Move its component to src/app/(shell)/layout.tsx",
+      "_shell/_nested.tsx; it is the layout of the routes under it. Move its component to src/app/(shell)/(nested)/layout.tsx",
+      "_guard.tsx; it has no URL and no layout of its own.",
+      "settings.tsx; src/routes/settings.lazy.tsx already became src/app/settings/page.tsx.",
+      "api/users.ts; it is a server route. Export its handlers from src/app/api/users/route.ts.",
+      "api/users.$userId.ts; it is a server route. Export its handlers from src/app/api/users/[userId]/route.ts.",
+      "script[.]js.ts; it is a server route. Register its handlers with defineRoutes",
+    ]) {
+      assert.equal(
+        notes.filter((note) => note.startsWith(`Review src/routes/${expected}`)).length,
+        1,
+        `${expected}\n${notes.join("\n")}`,
+      );
+    }
+
+    // posts.tsx and posts.index.tsx used to land in the same file, and one was lost.
+    await migrateFarm({ root, source: "tanstack", write: true });
+    const posts = await readFile(path.join(root, "src", "app", "posts", "page.tsx"), "utf8");
+    assert.match(posts, /export default Posts;/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("replaces a TanStack start script and keeps a custom one", async () => {
   for (const [start, expected] of [
     ["vinxi start", "node .farm/.output/server/index.mjs"],

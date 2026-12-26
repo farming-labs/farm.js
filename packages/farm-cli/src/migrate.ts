@@ -546,6 +546,8 @@ async function planTanStackMigration(
   const appDir = path.join(root, "src", "app");
   const files = (await collectFiles(routesDir)).filter((file) => {
     const basename = path.basename(file);
+    // TanStack ignores files and folders that start with "-".
+    if (/(^|\/)-/.test(toPosix(path.relative(routesDir, file)))) return false;
     return (
       /\.(tsx|ts|jsx|js)$/.test(file) &&
       basename !== "routeTree.gen.ts" &&
@@ -553,16 +555,54 @@ async function planTanStackMigration(
     );
   });
 
+  const claimed = new Map<string, string>();
   for (const file of files) {
+    const relative = toPosix(path.relative(root, file));
     const target = getTanStackTargetPath(routesDir, file, appDir);
     if (!target) {
       plan.manual.push(
-        `Review ${toPosix(path.relative(root, file))}; root routes and route trees are not copied automatically.`,
+        `Review ${relative}; root routes and route trees are not copied automatically.`,
       );
       continue;
     }
 
     const original = await readFile(file, "utf8");
+    const targetRelative = toPosix(path.relative(root, target));
+    if (isTanStackServerRoute(original)) {
+      const inApi = targetRelative.startsWith("src/app/api/");
+      plan.manual.push(
+        `Review ${relative}; it is a server route. ${
+          inApi
+            ? `Export its handlers from ${targetRelative.replace(/page\.tsx$/, "route.ts")}.`
+            : "Register its handlers with defineRoutes in src/farm.routes.ts, because route.ts files work only under src/app/api."
+        }`,
+      );
+      continue;
+    }
+    const layout = getTanStackLayoutPath(routesDir, file, files, original);
+    if (layout) {
+      plan.manual.push(
+        `Review ${relative}; it is the layout of the routes under it. Move its component to src/app/${layout.path} and render {children} where it has <Outlet />.${
+          layout.pathless
+            ? " Move the pages it wraps into that folder too; its name is not part of their URLs."
+            : ""
+        }`,
+      );
+      continue;
+    }
+    if (isTanStackPathlessRoute(routesDir, file)) {
+      plan.manual.push(
+        `Review ${relative}; it has no URL and no layout of its own. Move its beforeLoad or loader to middleware or to the pages under it.`,
+      );
+      continue;
+    }
+    const other = claimed.get(target);
+    if (other) {
+      plan.manual.push(`Review ${relative}; ${other} already became ${targetRelative}.`);
+      continue;
+    }
+    claimed.set(target, relative);
+
     const transformed = transformTanStackContent(original, path.relative(root, file), plan);
     await addWriteFileOperation(plan, {
       root,
@@ -586,12 +626,56 @@ async function planTanStackMigration(
   }
 }
 
+/** A route file's name as TanStack splits it: on "/" and ".", but not on an escaped "[.]". */
 function getTanStackRouteSegments(routesDir: string, file: string): string[] {
   return toPosix(path.relative(routesDir, file))
     .replace(/\.(tsx|ts|jsx|js)$/, "")
-    .split("/")
-    .flatMap((segment) => segment.split("."))
+    .split(/\/|(?<!\[)\.(?!\])/)
     .filter(Boolean);
+}
+
+/** The same without the words that add nothing to the route: posts.lazy and posts/route are posts. */
+function getTanStackRoutePath(routesDir: string, file: string): string[] {
+  const segments = getTanStackRouteSegments(routesDir, file);
+  if (segments.length > 1 && segments[segments.length - 1] === "lazy") segments.pop();
+  if (segments.length > 1 && segments[segments.length - 1] === "route") segments.pop();
+  return segments;
+}
+
+function isTanStackPathlessRoute(routesDir: string, file: string): boolean {
+  return getTanStackRoutePath(routesDir, file).pop()?.startsWith("_") === true;
+}
+
+/** Where the component of a layout route goes, relative to src/app. Null for a page. */
+function getTanStackLayoutPath(
+  routesDir: string,
+  file: string,
+  files: string[],
+  content: string,
+): { path: string; pathless: boolean } | null {
+  if (!/<Outlet\b/.test(content)) return null;
+  const segments = getTanStackRoutePath(routesDir, file);
+  const pathless = isTanStackPathlessRoute(routesDir, file);
+  const wrapsRoutes = files.some((other) => {
+    const child = getTanStackRoutePath(routesDir, other);
+    return child.length > segments.length && segments.every((name, index) => child[index] === name);
+  });
+  if (!pathless && !wrapsRoutes) return null;
+  // A pathless layout becomes a route group, which is not part of the URL either.
+  const folders = segments.map((segment) =>
+    segment.startsWith("_") ? `(${segment.slice(1)})` : convertTanStackSegment(segment),
+  );
+  return { path: [...folders, "layout.tsx"].join("/"), pathless };
+}
+
+/** A route that answers requests itself and renders nothing. */
+function isTanStackServerRoute(content: string): boolean {
+  if (/\bcreate(?:Server|API)FileRoute\s*\(/.test(content)) return true;
+  return (
+    /\bserver\s*:\s*\{/.test(content) &&
+    /\bhandlers\b/.test(content) &&
+    !/\bcomponent\s*[:,]/.test(content)
+  );
 }
 
 /**
@@ -1114,26 +1198,25 @@ function isMigratableTextFile(file: string) {
   return /\.(ts|tsx|js|jsx|mjs|cjs|md|mdx|css|json|txt)$/.test(file);
 }
 
+/** The page a route file becomes. Null for the root route and the generated route tree. */
 function getTanStackTargetPath(routesDir: string, file: string, appDir: string) {
-  const relative = toPosix(path.relative(routesDir, file));
-  const withoutExt = relative.replace(/\.(tsx|ts|jsx|js)$/, "");
-  if (withoutExt === "__root" || withoutExt === "routeTree.gen") return null;
+  const name = toPosix(path.relative(routesDir, file)).replace(/\.(tsx|ts|jsx|js)$/, "");
+  if (name === "__root" || name === "routeTree.gen") return null;
 
-  const rawParts = withoutExt
-    .split("/")
-    .flatMap((segment) => segment.split("."))
-    .filter((segment) => segment && !segment.startsWith("_"));
-
-  if (!rawParts.length) return null;
-  const isIndex = rawParts[rawParts.length - 1] === "index";
-  const routeParts = (isIndex ? rawParts.slice(0, -1) : rawParts).map(convertTanStackSegment);
-  return path.join(appDir, ...routeParts, "page.tsx");
+  const segments = getTanStackRoutePath(routesDir, file);
+  if (segments[segments.length - 1] === "index") segments.pop();
+  const folders = segments
+    .filter((segment) => !segment.startsWith("_"))
+    .map((segment) => convertTanStackSegment(segment));
+  return path.join(appDir, ...folders, "page.tsx");
 }
 
 function convertTanStackSegment(segment: string) {
   if (segment === "$") return "[...splat]";
-  if (segment.startsWith("$")) return `[${segment.slice(1)}]`;
-  return segment;
+  // posts_ opts its children out of the posts layout, and [.] is a plain dot.
+  const name = segment.replace(/_$/, "").replace(/\[([^\]]+)\]/g, "$1");
+  if (name.startsWith("$")) return `[${name.slice(1)}]`;
+  return name;
 }
 
 function transformTanStackContent(
