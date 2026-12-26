@@ -16,7 +16,11 @@ import {
   silenceFarmSsrPreTransformErrors,
 } from "./dev-module";
 import { createBundledEnv } from "./env";
-import { createFarmClientRootModule, FARM_CLIENT_ROOT_ID } from "./client-root-exports";
+import {
+  FARM_ROOT_NEUTRAL_ENTRY,
+  loadFarmClientRoot,
+  resolveFarmClientRoot,
+} from "./client-root-exports";
 import { createRunnableDevEnvironment, parseSync } from "vite";
 import {
   hasPolyroutePlugin,
@@ -524,49 +528,55 @@ export function farmClientRootPlugin(): Plugin {
     enforce: "pre",
     apply: "serve",
     resolveId(id, _importer, options) {
-      return id === "@farm.js/core" && isClientEnvironment(this, options)
-        ? FARM_CLIENT_ROOT_ID
-        : null;
+      const clientRoot = resolveFarmClientRoot(id);
+      return clientRoot && isClientEnvironment(this, options) ? clientRoot : null;
     },
     load(id) {
-      return id === FARM_CLIENT_ROOT_ID ? createFarmClientRootModule() : null;
+      return loadFarmClientRoot(id);
     },
   };
 }
 
 /**
- * `@farm.js/core/navigation` exports React's router hooks next to `notFound()` and `redirect()`, so
- * loading it loads React. `@farm.js/core/i18n/client` has hooks next to `t()` and `format` in the
- * same way, and Farm's own browser code imports it too. An app on another renderer doesn't install
- * React, so both entries are aliases there for the same functions without the hooks, on the server
- * and in the browser, in development and in builds. They are aliases, not a resolveId hook, because
- * the development server leaves a package import it externalizes for Node to resolve, unless the
- * import matches an alias.
- * `renderer: false` has no pages for these to act on and is left alone, and so is Preact, whose
- * plugin maps React's API to `preact/compat`, so the hooks run on Preact.
+ * `@farm.js/core`, `@farm.js/core/navigation` and `@farm.js/core/i18n/client` export React
+ * components or hooks next to functions any app calls, such as `defineRoutes()`, `notFound()` and
+ * `t()`, so loading them loads React. An app on another renderer doesn't install React, so they are
+ * aliases there for the same functions without it, on the server and in the browser, in development
+ * and in builds. Farm's own browser code imports the i18n one too. They are aliases, not a resolveId
+ * hook, because the development server leaves a package import it externalizes for Node to resolve,
+ * unless the import matches an alias.
+ * `renderer: false` has no pages for the last two to act on and gets the first one alone. Preact is
+ * left alone: its plugin maps React's API to `preact/compat`, so the components and hooks run on
+ * Preact.
  */
 export function farmRendererNeutralEntriesPlugin(
   renderer: FarmRenderer | false | undefined,
 ): Plugin {
+  const backendOnly = isFarmRendererDisabled(renderer);
   const otherRenderer =
-    !isFarmRendererDisabled(renderer) &&
+    !backendOnly &&
     !isReactRenderer(renderer || undefined) &&
     (renderer || undefined)?.name !== "preact";
   return {
     name: "farm:renderer-neutral-entries",
     config() {
-      if (!otherRenderer) return;
+      if (!backendOnly && !otherRenderer) return;
       return {
         resolve: {
           alias: [
-            {
-              find: /^@farm\.js\/core\/navigation$/,
-              replacement: "@farm.js/core/internal/navigation-neutral",
-            },
-            {
-              find: /^@farm\.js\/core\/i18n\/client$/,
-              replacement: "@farm.js/core/internal/i18n-client-neutral",
-            },
+            { find: /^@farm\.js\/core$/, replacement: FARM_ROOT_NEUTRAL_ENTRY },
+            ...(otherRenderer
+              ? [
+                  {
+                    find: /^@farm\.js\/core\/navigation$/,
+                    replacement: "@farm.js/core/internal/navigation-neutral",
+                  },
+                  {
+                    find: /^@farm\.js\/core\/i18n\/client$/,
+                    replacement: "@farm.js/core/internal/i18n-client-neutral",
+                  },
+                ]
+              : []),
           ],
         },
       };

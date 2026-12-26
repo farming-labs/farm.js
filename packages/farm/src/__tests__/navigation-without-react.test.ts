@@ -148,6 +148,31 @@ async function listFiles(directory: string): Promise<string[]> {
   return nested.flat();
 }
 
+/** Builds the app in `root` and returns the modules that import React in a Vite build. */
+async function buildAndCollectReactImports(root: string): Promise<string[]> {
+  const config = await resolveConfig(
+    { ...(await loadConfig(root, undefined, "production")), root, srcDir: "src" },
+    "production",
+  );
+  const reactImports: string[] = [];
+  config.vite = {
+    ...config.vite,
+    plugins: [
+      ...(config.vite?.plugins ?? []),
+      {
+        name: "test:react-imports",
+        enforce: "pre",
+        resolveId(id: string, importer?: string) {
+          if (/^react(?:-dom)?(?:\/|$)/.test(id)) reactImports.push(`${importer} -> ${id}`);
+          return null;
+        },
+      },
+    ],
+  };
+  await build(config, { root, preset: "node-server" });
+  return reactImports;
+}
+
 describe("@farm.js/core/navigation in an app on another renderer", () => {
   it("resolves to the entry without React, and notFound() answers 404 in development", async () => {
     const root = await createApp({ renderer });
@@ -236,27 +261,7 @@ export default function Market() {
 
   it("builds a localized app without importing React", async () => {
     const root = await createApp({ renderer, i18n }, appFiles);
-    const config = await resolveConfig(
-      { ...(await loadConfig(root, undefined, "production")), root, srcDir: "src" },
-      "production",
-    );
-    const reactImports: string[] = [];
-    config.vite = {
-      ...config.vite,
-      plugins: [
-        ...(config.vite?.plugins ?? []),
-        {
-          name: "test:react-imports",
-          enforce: "pre",
-          resolveId(id: string, importer?: string) {
-            if (/^react(?:-dom)?(?:\/|$)/.test(id)) reactImports.push(`${importer} -> ${id}`);
-            return null;
-          },
-        },
-      ],
-    };
-    await build(config, { root, preset: "node-server" });
-    expect(reactImports).toEqual([]);
+    expect(await buildAndCollectReactImports(root)).toEqual([]);
 
     const server = await startProductionServer(path.join(root, ".farm", ".output", "server"));
     try {
@@ -268,6 +273,78 @@ export default function Market() {
       await server.stop();
     }
   }, 240_000);
+});
+
+/**
+ * The package root exports React's components and hooks next to `defineRoutes()`, `notFound()` and
+ * the rest of the server API, so a routes file, a page or an API route that imported any of it
+ * failed `farm dev` and `farm build` in an app without React.
+ */
+describe("@farm.js/core in an app without React", () => {
+  const appFiles = {
+    "src/routes.js": `import { createEndpoint, defineRoutes } from "@farm.js/core";
+export default defineRoutes(({ api }) => [
+  api("/harvest.json", {
+    GET: createEndpoint({ method: "GET" }, async () => Response.json({ tons: 7 })),
+  }),
+]);
+`,
+    "src/app/fields/[name]/page.js": `"use client";
+import { createElement as h } from "plain-renderer";
+import { notFound } from "@farm.js/core";
+export default function Field({ params }) {
+  if (params.name !== "north") notFound();
+  return h("p", null, "Field: " + params.name);
+}
+`,
+  };
+
+  async function expectAnswers(origin: string) {
+    const api = await fetch(`${origin}/harvest.json`);
+    expect(await api.json()).toEqual({ tons: 7 });
+    const found = await fetch(`${origin}/fields/north`);
+    expect(await found.text()).toContain("<p>Field: north</p>");
+    const missing = await fetch(`${origin}/fields/south`);
+    expect(missing.status).toBe(404);
+    await missing.body?.cancel();
+  }
+
+  it("resolves to the entry without React in development", async () => {
+    const root = await createApp({ renderer }, appFiles);
+    const server = await createServer({ root, renderer, images: { provider: "none" } });
+    servers.push(server);
+    await server.listen(await getAvailablePort());
+
+    expect((await resolveEntry(server, root, "@farm.js/core")).ssr).toBe(
+      "dist/internal/root-neutral.mjs",
+    );
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("Missing dev server address");
+    await expectAnswers(`http://localhost:${address.port}`);
+  }, 60_000);
+
+  it("builds an app without importing React", async () => {
+    const root = await createApp({ renderer }, appFiles);
+    expect(await buildAndCollectReactImports(root)).toEqual([]);
+
+    const server = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+    try {
+      await expectAnswers(server.origin);
+    } finally {
+      await server.stop();
+    }
+  }, 240_000);
+
+  it("resolves to the entry without React in a backend-only app", async () => {
+    const root = await createApp({ renderer: false }, appFiles);
+    await fs.rm(path.join(root, "src", "app"), { recursive: true });
+    const server = await createServer({ root, renderer: false });
+    servers.push(server);
+
+    expect((await resolveEntry(server, root, "@farm.js/core")).ssr).toBe(
+      "dist/internal/root-neutral.mjs",
+    );
+  }, 60_000);
 });
 
 describe("@farm.js/core/navigation with React's API", () => {

@@ -612,8 +612,11 @@ React, Preact, Solid, Vue, and Svelte components can call this endpoint through 
 client. Database access, secrets, validation, cache invalidation, middleware, and the
 server-function handler remain on the server.
 
-Import from a subpath such as `@farm.js/core/api` rather than `@farm.js/core`: the root entry
-imports React, which an app on another renderer doesn't install.
+App code can import from `@farm.js/core` or from a subpath such as `@farm.js/core/api`. With Solid,
+Vue, Svelte, or a custom renderer, the root entry loads without React, and its React components and
+hooks, such as `Link` and `useAction()`, throw and point to the renderer's bindings. A package that
+apps install should import from a subpath: Node.js can load it directly, and then the root entry
+imports React.
 
 From `@farm.js/core/navigation`:
 
