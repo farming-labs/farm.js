@@ -1,8 +1,9 @@
 import React from "react";
 import { expect, it } from "vitest";
+import type { EntryContext } from "../types.js";
 import { generateRscEntry } from "./rsc.js";
 
-const entry = generateRscEntry({
+const context: EntryContext = {
   srcDir: "src",
   outDir: "dist",
   basePath: "/",
@@ -10,7 +11,8 @@ const entry = generateRscEntry({
   serverActions: { allowedOrigins: [], bodySizeLimit: 1000 },
   deploymentId: "layouts",
   debug: false,
-});
+};
+const entry = generateRscEntry(context);
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
 it("retains a layout module reused at more than one ancestor", () => {
@@ -75,4 +77,13 @@ it("composes native async parent layouts around synchronous children", async () 
   expect(result.type).toBe("section");
   expect(result.props["data-id"]).toBe("1");
   expect(result.props.children.type).toBe(Nested);
+});
+
+it("links the app's public favicon in the document it adds around a page", () => {
+  const icon = (source: string) =>
+    /renderedHead\.hasFavicon \? null : (h\(.*\)),/.exec(source)?.[1];
+  expect(icon(entry)).toBe(`h('link', { rel: 'icon', href: "data:," })`);
+  expect(icon(generateRscEntry({ ...context, publicFavicon: "/favicon.ico" }))).toBe(
+    `h('link', { rel: 'icon', href: "/favicon.ico" })`,
+  );
 });

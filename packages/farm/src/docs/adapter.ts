@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import type { DocsConfig } from "@farming-labs/docs";
 import type { FarmLayoutFonts } from "../font";
 import type { FarmMCPServerRegistration } from "../mcp-catalog";
+import { findFarmPublicFavicon } from "../public-favicon";
 import type { FarmRendererServerModule } from "../renderer";
 import { getFarmDocsAdapterConfigModule } from "./adapter-client";
 import {
@@ -13,7 +14,6 @@ import {
 } from "./adapter-descriptor";
 import {
   discoverFarmDocsPages,
-  findFarmDocsPublicFavicon,
   getFarmDocsMarkdownPath,
   getFarmDocsRoots,
   resolveFarmDocsContentDir,
@@ -272,7 +272,7 @@ function createFarmDocsAdapterRuntimeConfig(
   options: { root: string; srcDir?: string; publicDir?: string },
   moduleConfig?: Partial<DocsConfig>,
 ): Record<string | symbol, unknown> {
-  const favicon = findFarmDocsPublicFavicon(options.root, options);
+  const favicon = findFarmPublicFavicon(options.root, options);
   return {
     // The adapter draws the whole page, outside the app's layouts and their icons. A `favicon`
     // the docs config sets replaces the app's.

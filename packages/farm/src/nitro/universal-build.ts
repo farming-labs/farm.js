@@ -216,11 +216,11 @@ import { getFarmDocsAdapterRenderer, getFarmDocsAdapterUIModule } from "../docs/
 import { farmDocsClientConfigPlugin } from "../docs/client-config";
 import { resolveFarmDocsFontAssets, toFarmDocsPublicFontAssets } from "../docs/fonts";
 import { FARM_VIDEO_PLAYER_PATH } from "../metadata";
+import { findFarmPublicFavicon, renderFarmFallbackIconLink } from "../public-favicon";
 import { FARM_VIDEO_PLAYER_HTML } from "../video-player";
 import { compileFarmDocsManifest } from "../docs/compiler";
 import {
   discoverFarmDocsPages,
-  findFarmDocsPublicFavicon,
   getFarmDocsMarkdownPath,
   getFarmDocsRoots,
   listFarmDocsBuiltInPrerenderPages,
@@ -8908,7 +8908,7 @@ function generateVirtualEntryCode(
     docsConfigModulePath,
     // Found at build time: a deployed server may not have the app's public directory.
     adapterOwnsDocsRuntime
-      ? findFarmDocsPublicFavicon(config.root || process.cwd(), { publicDir: config.publicDir })
+      ? findFarmPublicFavicon(config.root || process.cwd(), { publicDir: config.publicDir })
       : undefined,
   );
   const hasIsolatedClientGraphRuntime =
@@ -9953,6 +9953,7 @@ ${routeClientGraphServerRuntime}
 
 const farmRendererStreamingCapabilities = ${JSON.stringify(rendererStreamingCapabilities)};
 const farmRendererName = ${JSON.stringify(config.renderer.name)};
+const farmFallbackIconLink = ${JSON.stringify(renderFarmFallbackIconLink(config))};
 const farmReactSyncRender = ${JSON.stringify(hasReactSyncRender)};
 const farmRendererRuntime = ${JSON.stringify(getFarmPresetRuntime(preset))};
 const farmRendererRuntimeStreamingCapabilities = ReactDOMServer.capabilities &&
@@ -11762,9 +11763,9 @@ function addFarmFallbackIcon(markup, hasFavicon) {
   if (hasFavicon || hasFarmDocumentIcon(markup)) return markup;
   const headEnd = markup.indexOf("</head>");
   if (headEnd !== -1) {
-    return markup.slice(0, headEnd) + '  <link rel="icon" href="data:,">\\n' + markup.slice(headEnd);
+    return markup.slice(0, headEnd) + '  ' + farmFallbackIconLink + '\\n' + markup.slice(headEnd);
   }
-  return markup.replace(/<\\/head>/i, function() { return '  <link rel="icon" href="data:,">\\n</head>'; });
+  return markup.replace(/<\\/head>/i, function() { return '  ' + farmFallbackIconLink + '\\n</head>'; });
 }
 
 function createFarmErrorDocument(html, title, routePathname) {
@@ -11776,7 +11777,7 @@ function createFarmErrorDocument(html, title, routePathname) {
     return '<!DOCTYPE html>\\n<html lang="en">\\n<head>\\n' +
       '  <meta charset="utf-8">\\n' +
       '  <meta name="viewport" content="width=device-width, initial-scale=1">\\n' +
-      '  <link rel="icon" href="data:,">\\n' +
+      '  ' + farmFallbackIconLink + '\\n' +
       '  <title>' + escapedTitle + '</title>\\n' +
       '  ' + renderFarmClientStylesheet(html) + renderFarmClientModulePreloads(html) + '\\n' +
       renderFarmRendererHydrationScript() + '\\n' +
@@ -15155,7 +15156,7 @@ ${
             farmThemeDocument.head + '\\n' +
             '  <meta charset="utf-8">\\n' +
             '  ' + viewportTags + '\\n' +
-            (hasFavicon ? '' : '  <link rel="icon" href="data:,">\\n') +
+            (hasFavicon ? '' : '  ' + farmFallbackIconLink + '\\n') +
             (suppressDefaultTitle ? '' : '  <title>' + title + '</title>') + metaTags +
             (rendererHead ? '\\n  ' + rendererHead : '') + '\\n' +
             '  ' + renderFarmClientStylesheet(null, farmRouteClientModules) + '\\n' +
@@ -15328,7 +15329,7 @@ ${
 <head>
   <meta charset="utf-8">
   \${viewportTags}
-  \${hasFavicon ? "" : '<link rel="icon" href="data:,">'}
+  \${hasFavicon ? "" : farmFallbackIconLink}
   \${suppressDefaultTitle ? "" : "<title>" + title + "</title>"}\${metaTags}\${rendererHead ? "\\n  " + rendererHead : ""}
   \${renderFarmClientStylesheet(html, farmRouteClientModules)}\${farmBootsClient ? "" : renderFarmClientModulePreloads(html, farmRouteClientModules, farmNavigationRequest, farmHydratesRoot, farmDeferRenderer)}
   \${renderFarmRendererHydrationScript()}
@@ -15775,7 +15776,7 @@ ${
 <head>
   <meta charset="UTF-8">
   \${notFoundMetadata.viewport}
-  \${notFoundMetadata.hasFavicon ? "" : '<link rel="icon" href="data:,">'}
+  \${notFoundMetadata.hasFavicon ? "" : farmFallbackIconLink}
   \${renderFarmClientStylesheet(html)}\${renderFarmClientModulePreloads(html)}
   <title>\${notFoundMetadata.title}</title>\${notFoundMetadata.tags}
   \${renderFarmRendererHydrationScript()}

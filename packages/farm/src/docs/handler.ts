@@ -15,6 +15,7 @@ import { highlight } from "sugar-high";
 import { applyFarmBasePath, normalizeFarmBasePath, stripFarmBasePath } from "../base-path";
 import { FARM_NAVIGATION_HEAD_SELECTOR } from "../client/document-head";
 import { farmAcceptQuality } from "../markdown";
+import { findFarmPublicFavicon } from "../public-favicon";
 import type { FarmLayoutFonts } from "../font";
 import { matchesFarmIfNoneMatch } from "../server-http";
 import { stampFarmCspNonce } from "../security";
@@ -85,7 +86,6 @@ const DOCS_FILE_NAMES = ["page.mdx", "page.md", "index.mdx", "index.md"];
 const DOCS_FILE_EXTENSIONS = [".mdx", ".md"];
 const FARM_DOCS_FALLBACK_FAVICON =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='black'/%3E%3Cpath d='M7 8h18v3H10v5h12v3H10v5H7z' fill='white'/%3E%3C/svg%3E";
-const FARM_DOCS_FAVICON_FILES = ["favicon.svg", "favicon.ico", "favicon.png"];
 
 function trimSlashes(value: string): string {
   return value.replace(/^\/+|\/+$/g, "");
@@ -119,28 +119,7 @@ function resolveFarmDocsFavicon(
     return configuredFavicon.trim();
   }
 
-  return findFarmDocsPublicFavicon(options.root) ?? FARM_DOCS_FALLBACK_FAVICON;
-}
-
-/**
- * The URL of the app's own favicon, the first of `favicon.svg`, `favicon.ico` and `favicon.png`
- * in its public directory, or `undefined` when it has none. Public files answer at the origin
- * root, with or without a `basePath`.
- */
-export function findFarmDocsPublicFavicon(
-  root: string,
-  options: { publicDir?: string } = {},
-): string | undefined {
-  const publicDir = path.resolve(root, options.publicDir || "public");
-
-  for (const fileName of FARM_DOCS_FAVICON_FILES) {
-    const faviconPath = path.join(publicDir, fileName);
-    if (existsSync(faviconPath) && statSync(faviconPath).isFile()) {
-      return `/${fileName}`;
-    }
-  }
-
-  return undefined;
+  return findFarmPublicFavicon(options.root) ?? FARM_DOCS_FALLBACK_FAVICON;
 }
 
 function renderFarmDocsFaviconLink(faviconHref: string): string {

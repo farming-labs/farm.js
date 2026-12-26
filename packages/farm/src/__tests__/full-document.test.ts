@@ -543,24 +543,25 @@ describe("full-document composition", () => {
   });
 
   it("adds a fallback icon only when the document links none", () => {
+    const fallbackIcon = '<link rel="icon" href="/favicon.ico">';
     const bare = composeFarmFullDocument("<html><head></head><body></body></html>", {
       headAssets: "",
       bodyFooter: "",
-      fallbackIcon: true,
+      fallbackIcon,
     });
-    expect(bare).toContain('<link rel="icon" href="data:,">');
+    expect(bare).toContain(fallbackIcon);
 
     const withIcon = composeFarmFullDocument(
       '<html><head><link rel="icon" href="/favicon.svg"></head><body></body></html>',
-      { headAssets: "", bodyFooter: "", fallbackIcon: true },
+      { headAssets: "", bodyFooter: "", fallbackIcon },
     );
-    expect(withIcon).not.toContain("data:,");
+    expect(withIcon).not.toContain(fallbackIcon);
 
     const notRequested = composeFarmFullDocument("<html><head></head><body></body></html>", {
       headAssets: "",
       bodyFooter: "",
     });
-    expect(notRequested).not.toContain("data:,");
+    expect(notRequested).not.toContain('rel="icon"');
   });
 
   it("inserts injected markup literally even with $-replacement sequences", () => {
@@ -594,7 +595,7 @@ describe("full-document composition", () => {
 
 describe("streamed full documents", () => {
   const assets = {
-    fallbackIcon: true,
+    fallbackIcon: '<link rel="icon" href="data:,">',
     viewport: "",
     headAssets: '<script type="module" src="/@vite/client"></script>',
     bodyFooter: "",

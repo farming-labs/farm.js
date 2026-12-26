@@ -967,6 +967,7 @@ export { farmImageImportsPlugin } from "./image-vite";
 export { getPublicFarmImageConfig, resolveFarmImageConfig } from "./image-config";
 export { readRouteRenderingDirectiveFromFile } from "./ssg";
 export { resolveFarmImageProviderForRuntime, resolveFarmImageServerRuntime } from "./image-runtime";
+export { findFarmPublicFavicon } from "./public-favicon";
 // Config headers() on those pipelines' dev responses, and the requests Vite keeps from config
 // routes (#2685).
 export { installConfigResponseHeaders } from "./plugins/headers";

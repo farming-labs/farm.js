@@ -364,6 +364,7 @@ export function generateRscEntry(ctx: EntryContext): string {
   const setsDocumentProps = Boolean(i18n || (theme && ctx.development));
   const themeOption = theme ? "theme: getFarmThemeDocument(request)" : "";
   const routesBelowPrefix = hasBasePath || i18n !== undefined;
+  const fallbackIcon = JSON.stringify(ctx.publicFavicon ?? "data:,");
   // The config redirects(), rewrites() and headers(). This server applies them in production; in
   // development the dev server does, ahead of Vite and the API routes, as core's dev server does.
   const configRoutes = ctx.development === true ? undefined : ctx.configRoutes;
@@ -1972,7 +1973,7 @@ ${
     root: ownsDocument ? rootInner : h('html', ${i18n ? "farmI18nSnapshot && { lang: farmI18nSnapshot.locale, dir: farmI18nSnapshot.direction }" : "null"},
         h('head', null,
           h('meta', { charSet: 'utf-8' }),
-          renderedHead.hasFavicon ? null : h('link', { rel: 'icon', href: 'data:,' }),
+          renderedHead.hasFavicon ? null : h('link', { rel: 'icon', href: ${fallbackIcon} }),
         ),
       h('body', null,
         h('div', { id: 'root' }, rootInner)
@@ -2057,7 +2058,7 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
     h('head', null,
       h('meta', { charSet: 'utf-8' }),
       h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
-      h('link', { rel: 'icon', href: 'data:,' }),
+      h('link', { rel: 'icon', href: ${fallbackIcon} }),
       metadataTitle ? h('title', null, metadataTitle) : null,
       typeof metadata.description === 'string' ? h('meta', { name: 'description', content: metadata.description }) : null,
       h('link', { rel: 'stylesheet', href: globalsCssPath, as: 'style', precedence: 'default' }),
@@ -2197,7 +2198,7 @@ ${
 ${theme ? "      const themeDocument = getFarmThemeDocument(request);\n" : ""}      return new Response(
         '<!DOCTYPE html><html lang="en"${theme ? "' + themeDocument.attributes + '" : ""}><head><meta charset="utf-8">' +
           '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-          '<link rel="icon" href="data:,"><title>500 - Internal Server Error</title>${theme ? "' + themeDocument.head + '" : ""}${ERROR_PAGE_BACK_SCRIPT}</head><body>' +
+          '<link rel="icon" href=${fallbackIcon}><title>500 - Internal Server Error</title>${theme ? "' + themeDocument.head + '" : ""}${ERROR_PAGE_BACK_SCRIPT}</head><body>' +
           createDefaultErrorMarkup({ statusCode: 500, method: request.method, requestPath: url.pathname }) +
           '</body></html>',
         { status: 500, headers },
@@ -2278,7 +2279,7 @@ async function renderFarmNotFoundPage(request, { late = false } = {}) {
       root: ownsDocument ? rootInner : h('html', ${i18n ? "farmI18nSnapshot && { lang: farmI18nSnapshot.locale, dir: farmI18nSnapshot.direction }" : "null"},
         h('head', null,
           h('meta', { charSet: 'utf-8' }),
-          notFoundHead.hasFavicon ? null : h('link', { rel: 'icon', href: 'data:,' }),
+          notFoundHead.hasFavicon ? null : h('link', { rel: 'icon', href: ${fallbackIcon} }),
         ),
         h('body', null, h('div', { id: 'root' }, rootInner)),
       ),

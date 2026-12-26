@@ -1544,9 +1544,11 @@ The page must load over HTTPS inside X's iframe, so serve it without `X-Frame-Op
 
 ### Favicons
 
-Place favicon files in `public/`, then declare them through the root layout metadata. Files in
-`public/` are served from the application root, so `public/favicon.svg` is available at
-`/favicon.svg`.
+Place the favicon in `public/`. Farm.js links the first of `favicon.svg`, `favicon.ico`, and
+`favicon.png` it finds there on every page whose metadata names no icon.
+
+For another file, declare it through the root layout metadata. Files in `public/` are served from
+the application root, so `public/logo.svg` is available at `/logo.svg`.
 
 **src/app/layout.tsx**
 
@@ -1554,7 +1556,7 @@ Place favicon files in `public/`, then declare them through the root layout meta
 import type { Metadata } from "@farm.js/core";
 
 export const metadata: Metadata = {
-  icons: "/favicon.svg",
+  icons: "/logo.svg",
 };
 ```
 
