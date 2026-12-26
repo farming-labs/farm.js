@@ -46,7 +46,7 @@ function buildBoundary(
 
 function setup({ development = false } = {}) {
   const navigate = vi.fn();
-  const location = { reload: vi.fn() };
+  const location = { reload: vi.fn(), hash: "" };
   const [Boundary, notFoundRef, editedRef] = buildBoundary(
     { farmNavigateRef: { current: navigate }, location },
     development,
@@ -65,6 +65,21 @@ describe("RSC client navigation to a server component that fails", () => {
     );
     expect(navigate).toHaveBeenCalledWith("/next/target?a=1;b", "replace");
     expect(location.reload).not.toHaveBeenCalled();
+  });
+
+  it("keeps the requested hash on the target of a redirect(), unless the target names one", () => {
+    const { Boundary, navigate, location } = setup();
+    location.hash = "#details";
+    const boundary = new Boundary({ payload: {}, navigated: true });
+    for (const target of ["/next/target?a=1", "/next/target#top"]) {
+      boundary.componentDidCatch(
+        Object.assign(new Error("redirect"), { digest: `FARM_REDIRECT;307;${target}` }),
+      );
+    }
+    expect(navigate.mock.calls).toEqual([
+      ["/next/target?a=1#details", "replace"],
+      ["/next/target#top", "replace"],
+    ]);
   });
 
   it("follows a redirect() to its target in the page's locale with i18n", () => {
@@ -98,7 +113,7 @@ return FarmNavigationErrorBoundary;`,
         },
       },
       { current: navigate },
-      { reload: vi.fn() },
+      { reload: vi.fn(), hash: "" },
       // The snapshot a French page under basePath "/console" hydrated with.
       {
         __FARM_I18N__: {
