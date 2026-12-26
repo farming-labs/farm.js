@@ -1852,8 +1852,11 @@ ${
   const farmReadsBeforeRender = _getRequestReadCount(request);
   `
       : ""
-  }// Page props passed to components (includes middleware shared data)
-  const pageProps = { params, searchParams, middlewareData };
+  }// The props core's servers pass a page and its generateMetadata(), plus middlewareData, the
+  // middleware's data as a plain object.
+  const routeMiddleware = middlewareResult.data.size > 0 ? { data: middlewareResult.data } : undefined;
+  const routeProps = { params, search: searchParams, searchParams, path: url.pathname };
+  const pageProps = { ...routeProps, middleware: routeMiddleware, middlewareData };
   ${
     ctx.markdown?.enabled
       ? `// The head advertises the page's Markdown mirror as the Link header does, as in core's servers.
@@ -1890,7 +1893,13 @@ ${
   // Route-level loading boundary: wrap in Suspense so async content shows fallback
   const LoadingComponent = getMatchingBoundary(pattern, loadings, 'loading');
   if (LoadingComponent) {
-    const loadingFallback = h(LoadingComponent, { params, path: url.pathname });
+    // Middleware data can hold values the browser can't receive, so only a server component gets it.
+    const loadingFallback = h(
+      LoadingComponent,
+      LoadingComponent.$$typeof === Symbol.for('react.client.reference')
+        ? routeProps
+        : { ...routeProps, middleware: routeMiddleware },
+    );
     pageContent = h(React.Suspense, { fallback: loadingFallback }, pageContent);
   }
   
@@ -1899,7 +1908,7 @@ ${
   if (ErrorComponent) {
     pageContent = h(RouteErrorBoundary, {
       Fallback: ErrorComponent,
-      fallbackProps: { params, path: url.pathname, searchParams },
+      fallbackProps: routeProps,
       children: pageContent,
     });
   }
@@ -2124,8 +2133,9 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
               const fallbackProps = {
                 params: matchedPage?.params || {},
                 path: pathname,
-                search: url.search,
+                search: errSearchParams,
                 searchParams: errSearchParams,
+                middleware: errorData.size > 0 ? { data: errorData } : undefined,
                 middlewareData: Object.fromEntries(errorData),
               };
               // Preserve the original failure in logs, not production payloads.
