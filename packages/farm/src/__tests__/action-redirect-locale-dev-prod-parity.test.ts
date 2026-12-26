@@ -134,8 +134,11 @@ describe.each([
       expect(await submit("/shop/form", "/done")).toBe("/shop/done");
       expect(await submit("/shop/fr/form", "https://pay.example/")).toBe("https://pay.example/");
 
-      // A target that names a locale keeps it.
+      // A named locale wins, even when the default locale has no URL prefix.
       expect(await submit("/shop/fr/form", "/de/done")).toBe("/shop/de/done");
+      expect(await submit("/shop/fr/form", "/en/done?id=1#receipt")).toBe(
+        "/shop/done?id=1#receipt",
+      );
     });
   }, 180_000);
 
