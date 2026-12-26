@@ -515,6 +515,172 @@ test("rewrites the next, next/cache, and next/image names that core shares", asy
   }
 });
 
+async function writeProject(root, files) {
+  for (const [name, content] of Object.entries(files)) {
+    const file = path.join(root, name);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, content, "utf8");
+  }
+}
+
+test("keeps relative paths working in the files a Next migration moves", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  try {
+    await writeProject(root, {
+      "app/layout.tsx": `import "./globals.css";
+import { Nav } from "../components/nav";
+export { metadata } from '../lib/metadata';
+const chart = () => import("../components/chart");
+const data = require("../data.json");
+const font = new URL("../fonts/inter.woff2?url", import.meta.url);
+const api = new URL("../v1", base);
+`,
+      "app/(shop)/cart/page.tsx": `import { Provider } from "../../provider";
+import { Button } from "../../../components";
+import * as root from "../../..";
+`,
+      "app/globals.css": `@import "tailwindcss";
+@import "../styles/base.css";
+@source not "../legacy/**/*.tsx";
+body { background: url(../public/bg.png); mask: url("./mask.svg"); }
+`,
+      "app/guide/page.mdx": `import { Note } from "../../components/note"
+
+\`\`\`tsx
+import { Nav } from "../components/nav";
+\`\`\`
+`,
+      "components/nav.tsx": `import { useCart } from "../app/provider";
+import { cn } from "./cn";
+`,
+      "middleware.ts": `import { auth } from "./lib/auth";
+import { rules } from "./app/rules";
+export function middleware() { return auth(rules); }
+`,
+    });
+    await migrateFarm({ root, source: "next", write: true });
+
+    const read = (name) => readFile(path.join(root, name), "utf8");
+    assert.equal(
+      await read("src/app/layout.tsx"),
+      `import "./globals.css";
+import { Nav } from "../../components/nav";
+export { metadata } from '../../lib/metadata';
+const chart = () => import("../../components/chart");
+const data = require("../../data.json");
+const font = new URL("../../fonts/inter.woff2?url", import.meta.url);
+const api = new URL("../v1", base);
+`,
+    );
+    assert.equal(
+      await read("src/app/(shop)/cart/page.tsx"),
+      `import { Provider } from "../../provider";
+import { Button } from "../../../../components";
+import * as root from "../../../..";
+`,
+    );
+    assert.equal(
+      await read("src/app/globals.css"),
+      `@import "tailwindcss";
+@import "../../styles/base.css";
+@source not "../../legacy/**/*.tsx";
+body { background: url(../../public/bg.png); mask: url("./mask.svg"); }
+`,
+    );
+    assert.equal(
+      await read("src/app/guide/page.mdx"),
+      `import { Note } from "../../../components/note"
+
+\`\`\`tsx
+import { Nav } from "../components/nav";
+\`\`\`
+`,
+    );
+    // A shared file and the pages have to load the same copy of a module, or its state splits.
+    assert.equal(
+      await read("components/nav.tsx"),
+      `import { useCart } from "../src/app/provider";
+import { cn } from "./cn";
+`,
+    );
+    assert.match(
+      await read("src/app/middleware.ts"),
+      /from "\.\.\/\.\.\/lib\/auth";\nimport \{ rules \} from "\.\/rules";/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("leaves relative paths alone in a Next app that already uses src/app", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  const page = `import Link from "next/link";\nimport { Nav } from "../components/nav";\n`;
+  try {
+    await writeProject(root, {
+      "src/app/page.tsx": page,
+      "src/components/nav.tsx": `import { useCart } from "../app/provider";\n`,
+    });
+    await migrateFarm({ root, source: "next", write: true });
+    assert.match(
+      await readFile(path.join(root, "src/app/page.tsx"), "utf8"),
+      /from "\.\.\/components\/nav";/,
+    );
+    assert.equal(
+      await readFile(path.join(root, "src/components/nav.tsx"), "utf8"),
+      `import { useCart } from "../app/provider";\n`,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("keeps relative imports working in TanStack pages and names what needs its router", async () => {
+  const root = await createTempProject({ dependencies: { "@tanstack/react-router": "latest" } });
+  try {
+    await writeProject(root, {
+      "src/routes/index.tsx": `import { createFileRoute } from "@tanstack/react-router";
+import type { LinkProps } from "@tanstack/react-router";
+import { Card } from "../components/card";
+export const Route = createFileRoute("/")({ component: Home });
+function Home() { return <Card />; }
+`,
+      "src/routes/posts.$postId.tsx": `import { createFileRoute, Link as A, useNavigate, type LinkProps } from "@tanstack/react-router";
+import { getPost } from "../lib/posts";
+import { Table } from "./posts/-components/table";
+export const Route = createFileRoute("/posts/$postId")({ component: Post });
+function Post() { return <Table />; }
+`,
+      "src/routes/posts/-components/table.tsx": `import { Link } from "@tanstack/react-router";\n`,
+      "src/components/card.tsx": `import * as Router from "@tanstack/react-router";\n`,
+      "src/lib/posts.ts": `import { createServerFn } from "@tanstack/react-start";\n`,
+      "src/router.tsx": `import { createRouter } from "@tanstack/react-router";\n`,
+    });
+    const plan = await createFrameworkMigrationPlan(root, "tanstack");
+    assert.deepEqual(
+      plan.manual
+        .map((note) => note.match(/^Review (\S+); it uses (.+ from @tanstack\/[\w-]+)/))
+        .filter(Boolean)
+        .map(([, file, names]) => `${file}: ${names}`)
+        .sort(),
+      [
+        "src/components/card.tsx: every name (*) from @tanstack/react-router",
+        "src/lib/posts.ts: createServerFn from @tanstack/react-start",
+        "src/routes/posts.$postId.tsx: Link, useNavigate from @tanstack/react-router",
+        "src/routes/posts/-components/table.tsx: Link from @tanstack/react-router",
+      ],
+    );
+
+    await migrateFarm({ root, source: "tanstack", write: true });
+    const read = (name) => readFile(path.join(root, "src/app", name), "utf8");
+    assert.match(await read("page.tsx"), /from "\.\.\/components\/card";/);
+    const post = await read("posts/[postId]/page.tsx");
+    assert.match(post, /from "\.\.\/\.\.\/\.\.\/lib\/posts";/);
+    assert.match(post, /from "\.\.\/\.\.\/\.\.\/routes\/posts\/-components\/table";/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("notes what Farm.js ignores behind a rewritten next/image or next/cache import", async () => {
   const root = await createTempProject({ dependencies: { next: "latest" } });
   try {

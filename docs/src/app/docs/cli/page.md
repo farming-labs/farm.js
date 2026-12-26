@@ -242,7 +242,8 @@ default, and only write when `--write` is passed. Existing target files are skip
 `--force` is passed.
 
 Both migrators, Next.js and TanStack, leave source files in place and print manual review notes for
-framework-specific APIs.
+framework-specific APIs. A file that moves to another folder keeps its relative imports working:
+their paths are rewritten to reach the same files.
 
 ### Next.js App Router
 
