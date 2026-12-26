@@ -143,6 +143,7 @@ describe("experimental.serverComponents from farm.config", () => {
     // The app's own Tailwind plugin is not added twice; the package-import rewrite runs first.
     expect(names).toEqual([
       "farm:package-imports",
+      "farm:config-dirname",
       "app-plugin",
       "@tailwindcss/vite:scan",
       "rsc",

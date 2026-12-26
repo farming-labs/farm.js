@@ -12,7 +12,9 @@ import { pathToFileURL } from "node:url";
 import type { InlineConfig, Plugin, PluginOption, ViteDevServer } from "vite";
 import { createFarmDevLoopbackPlugin } from "./server/dev-loopback";
 import { farmDevDeletedEntriesPlugin } from "./dev-module";
+import { farmConfigDirnamePlugin } from "./build/source-location";
 import { loadTailwindVitePlugin } from "./build/tailwind";
+import { getFarmConfigSourceFiles } from "./layers";
 import { resolveFarmVercelSkewProtection } from "./nitro/vercel-skew-protection";
 import { generateFarmClientPluginEntryCode } from "./client-plugin-build";
 import { hasFarmServerRuntimePlugins } from "./plugin-server-runtime";
@@ -329,6 +331,7 @@ export async function createFarmRscViteConfig(
         root,
         packages: resolveFarmOptimizedPackageImports(config.experimental?.optimizePackageImports),
       }),
+      farmConfigDirnamePlugin(getFarmConfigSourceFiles(root, layered?.layers)),
       ...vitePlugins,
       viteRsc.default({ serverHandler: false, entries: FARM_RSC_ENTRIES }),
       ...(typeof createReactPlugin === "function" ? [createReactPlugin()] : []),

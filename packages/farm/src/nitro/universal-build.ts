@@ -193,7 +193,7 @@ import {
   routeRulesToNitroRouteRules,
   setVercelSwrLifetimes,
 } from "../route-rules";
-import { findFarmConfigFile, getFarmAppDirectories } from "../layers";
+import { findFarmConfigFile, getFarmAppDirectories, getFarmConfigSourceFiles } from "../layers";
 import { HOISTED_HEAD_ELEMENT } from "../server/full-document";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import type { ProgrammaticClientRoutes } from "../programmatic-routes-client";
@@ -330,6 +330,7 @@ import {
 } from "./prerendered-pages";
 import { createFarmCacheRule, NITRO_CACHE_RULE_ID, resolveNitroCacheRule } from "./cache-rule";
 import { createFarmNetlifyEntry, resolveNitroNetlifyEntry } from "./netlify-entry";
+import { farmConfigDirnamePlugin } from "../build/source-location";
 import { farmStripPlatformConfigPlugin } from "../build/strip-platform-config";
 import {
   farmBuildRecordPlugin,
@@ -8069,6 +8070,7 @@ async function buildSSRInMemory(
                   ...(config.layers || []).map((layer) => layer.configFile),
                 ].filter((file): file is string => Boolean(file)),
               ),
+              farmConfigDirnamePlugin(getFarmConfigSourceFiles(root, config.layers)),
             ]
           : []),
         ...(bundledMarkdownPages.length > 0
