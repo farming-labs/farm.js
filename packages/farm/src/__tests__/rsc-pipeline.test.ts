@@ -729,6 +729,18 @@ describe("experimental.serverComponents from farm.config", () => {
     );
   });
 
+  it("names the openapi reference and a configured 404 page among what RSC ignores", () => {
+    const ignoredKeys = (config: Record<string, unknown>) =>
+      inspectFarmServerComponents(
+        { ...config, experimental: { serverComponents: { mode: "rsc" as const } } },
+        createApp(),
+      ).ignoredKeys;
+    expect(
+      ignoredKeys({ openapi: { enabled: true }, notFound: { component: "src/missing.tsx" } }),
+    ).toEqual(["openapi", "notFound.component"]);
+    expect(ignoredKeys({ openapi: { enabled: false }, notFound: {} })).toEqual([]);
+  });
+
   it("refuses a Content Security Policy it would not send", () => {
     const root = createApp();
     expect(() =>
