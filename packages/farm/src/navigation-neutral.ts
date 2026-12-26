@@ -1,7 +1,7 @@
 /**
  * `@farm.js/core/navigation` for an app whose renderer isn't React. That entry also exports
  * React's router hooks, so it imports React, which such an app doesn't install. Farm resolves the
- * app's imports of it here instead (`farmNavigationPlugin`): the same `notFound()` and `redirect()`,
+ * app's imports of it here instead (`farmRendererNeutralEntriesPlugin`): the same `notFound()` and `redirect()`,
  * and hooks that say where to read the route from.
  */
 export {

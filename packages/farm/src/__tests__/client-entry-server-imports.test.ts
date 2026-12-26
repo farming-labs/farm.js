@@ -146,6 +146,7 @@ const RENDERER_NEUTRAL_ENTRIES = [
   "renderer-client.ts",
   "store-core.ts",
   "navigation-neutral.ts",
+  "i18n/client-neutral.ts",
   "islx/actions-client.ts",
   "islx/actions-server.ts",
 ];

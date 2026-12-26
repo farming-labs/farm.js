@@ -86,6 +86,7 @@ const entry = {
   "internal/spa-router": "src/client/spa-router.ts",
   "internal/viewport-prefetch": "src/client/viewport-prefetch.ts",
   "internal/navigation-neutral": "src/navigation-neutral.ts",
+  "internal/i18n-client-neutral": "src/i18n/client-neutral.ts",
   "internal/client-error-overlay": "src/client/runtime-error-overlay.ts",
   "internal/isolated-boundary": "src/client/isolated-boundary.ts",
   "internal/island-value-store": "src/client/island-value-store.ts",

@@ -138,6 +138,11 @@ const total = format.currency(49, "USD");
 const title = t("home.title");
 ```
 
+These work in every renderer. `useLocale()` and `useTranslations()` are React hooks, which also run
+on Preact. In other renderers, read the locale and the translator from the renderer's bindings:
+`useI18n()` in [Solid](/docs/renderers/solid) and [Vue](/docs/renderers/vue), and `createI18n()` in
+[Svelte](/docs/renderers/svelte).
+
 ## Locale routes
 
 The same app route serves every locale. A file such as `src/app/products/page.tsx` remains `/products` internally; Farm.js resolves the public locale URL before matching it.
