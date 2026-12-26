@@ -60,6 +60,11 @@ export function GET() { return Response.json({ locale: getLocale() }); }`,
       `import { redirect } from "@farm.js/core/navigation";
 export default async function Page() { redirect("/about"); }`,
     );
+    write(
+      "src/english/page.tsx",
+      `import { redirect } from "@farm.js/core/navigation";
+export default async function Page() { redirect("/en/about?from=fr"); }`,
+    );
     for (const packageName of [
       "@farm.js/core",
       "@vitejs/plugin-rsc",
@@ -176,5 +181,8 @@ export default async function Page() { redirect("/about"); }`,
     const redirected = await get("/console/fr/go");
     expect(redirected.status).toBe(307);
     expect(redirected.headers.get("location")).toBe("/console/fr/about");
+    // A target that names a locale keeps it.
+    const english = await get("/console/fr/english");
+    expect(english.headers.get("location")).toBe("/console/about?from=fr");
   }, 60_000);
 });

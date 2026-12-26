@@ -128,13 +128,13 @@ function farmIsLocaleChange(url) {
   return (target.locale || snapshot.defaultLocale) !== snapshot.locale;
 }
 
-// A redirect() thrown while a navigation renders goes to its target in the page's locale, as the
-// server localizes the redirects it answers.
+// A redirect() thrown while a navigation renders goes to its target in the locale the
+// target names, else in the page's, as the server localizes the redirects it answers.
 function farmLocalizeRedirect(url) {
   const snapshot = window.__FARM_I18N__;
-  return snapshot && url.startsWith('/') && !url.startsWith('//')
-    ? localizeFarmHref(url, snapshot.locale, snapshot)
-    : url;
+  if (!snapshot || !url.startsWith('/') || url.startsWith('//')) return url;
+  const named = resolveFarmLocalePath(new URL(url, 'http://farm.local').pathname, snapshot).locale;
+  return localizeFarmHref(url, named ?? snapshot.locale, snapshot);
 }
 `;
   }

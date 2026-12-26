@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { localizeFarmHref } from "@farm.js/core/i18n";
+import { localizeFarmHref, resolveFarmLocalePath } from "@farm.js/core/i18n";
 import { resolveFarmI18nConfig } from "@farm.js/core/internal/production-runtime";
 import { generateClientEntry } from "./client.js";
 import type { EntryContext } from "../types.js";
@@ -85,6 +85,7 @@ describe("RSC client navigation to a server component that fails", () => {
       "location",
       "window",
       "localizeFarmHref",
+      "resolveFarmLocalePath",
       `${helper}${entry.slice(start, entry.indexOf("async function main() {", start))}
 return FarmNavigationErrorBoundary;`,
     )(
@@ -109,6 +110,7 @@ return FarmNavigationErrorBoundary;`,
         },
       },
       localizeFarmHref,
+      resolveFarmLocalePath,
     );
     const boundary = new Boundary({ payload: {}, navigated: true });
     boundary.componentDidCatch(
@@ -117,9 +119,13 @@ return FarmNavigationErrorBoundary;`,
     boundary.componentDidCatch(
       Object.assign(new Error("redirect"), { digest: "FARM_REDIRECT;307;https://other.test/" }),
     );
+    boundary.componentDidCatch(
+      Object.assign(new Error("redirect"), { digest: "FARM_REDIRECT;307;/en/about" }),
+    );
     expect(navigate.mock.calls).toEqual([
       ["/console/fr/about?a=1", "replace"],
       ["https://other.test/", "replace"],
+      ["/console/about", "replace"],
     ]);
   });
 

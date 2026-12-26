@@ -60,6 +60,7 @@ const farmI18nRuntime = createFarmI18nRuntime(farmRouteI18n, ${JSON.stringify(ct
   createFarmI18nRuntime,
   getFarmI18nClientSnapshot,
 } from '@farm.js/core/i18n/server';
+import { resolveFarmLocalePath } from '@farm.js/core/i18n';
 import {
   createFarmLocaleCookie,
   getFarmLocaleVaryHeaders,
@@ -112,13 +113,13 @@ async function runFarmLocalizedRequest(request, payloadRequested, render) {
 /**
  * redirect('/about') from a French page sends /fr/about, below the basePath, as core's servers
  * localize a redirect: pages, server actions and form submissions alike. A URL that is not
- * app-relative stays as written.
+ * app-relative stays as written, and one that names a locale ('/de/about') keeps it.
  */
 function localizeFarmRedirectUrl(url) {
   const snapshot = getFarmI18nClientSnapshot();
-  return snapshot && url.startsWith('/') && !url.startsWith('//')
-    ? localizeFarmHref(url, snapshot.locale, snapshot)
-    : url;
+  if (!snapshot || !url.startsWith('/') || url.startsWith('//')) return url;
+  const named = resolveFarmLocalePath(new URL(url, 'http://farm.local').pathname, snapshot).locale;
+  return localizeFarmHref(url, named ?? snapshot.locale, snapshot);
 }
 
 /**

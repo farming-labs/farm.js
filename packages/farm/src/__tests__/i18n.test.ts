@@ -23,7 +23,12 @@ import {
   _setDefaultFarmI18nRuntime,
 } from "../i18n/server";
 import { renderFarmI18nTypes } from "../i18n/type-generator";
-import { localizeFarmHref, localizeFarmPathname, resolveFarmLocalePath } from "../i18n/routing";
+import {
+  localizeFarmHref,
+  localizeFarmPathname,
+  localizeFarmRedirectUrl,
+  resolveFarmLocalePath,
+} from "../i18n/routing";
 import { getFarmDataCache, unstable_cache } from "../cache";
 import { t as clientT, _hydrateFarmI18n } from "../i18n/client-runtime";
 
@@ -142,6 +147,20 @@ describe("Farm locale routing", () => {
     const always = { ...config, routing: "prefix-always" as const };
     expect(localizeFarmPathname("/", "en", always)).toBe("/en");
     expect(localizeFarmPathname("/am/account", "en", always)).toBe("/en/account");
+  });
+
+  it("sends a redirect() to the locale it names, or else to the request's", () => {
+    const based = { ...config, basePath: "/app" };
+    expect(localizeFarmRedirectUrl("/account?tab=1#name", "fr", based)).toBe(
+      "/app/fr/account?tab=1#name",
+    );
+    expect(localizeFarmRedirectUrl("/am/account", "fr", based)).toBe("/app/am/account");
+    expect(localizeFarmRedirectUrl("/app/am/account", "fr", based)).toBe("/app/am/account");
+    expect(localizeFarmRedirectUrl("/en/account", "fr", based)).toBe("/app/account");
+    for (const url of ["https://pay.example/", "//pay.example/", "account"]) {
+      expect(localizeFarmRedirectUrl(url, "fr", based)).toBe(url);
+    }
+    expect(localizeFarmRedirectUrl("/account", undefined, based)).toBe("/account");
   });
 
   it("preserves the application base path around locale prefixes", () => {
