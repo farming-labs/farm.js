@@ -1,5 +1,6 @@
 import { createEndpoint as betterCallEndpoint } from "better-call";
 import { applyFarmCacheInvalidationTargets, type FarmCacheInvalidationTarget } from "../cache";
+import { EndpointFailure } from "./endpoint-failure";
 import { isMultipartSchema, type MultipartSchema, type TypedFormData } from "./transport";
 import type { RouteSchema, RouteSchemaInput, RouteSchemaOutput } from "./route-schema";
 import type { EndpointOpenAPIMetadata, RouteOpenAPIConfig } from "../openapi/types";
@@ -9,6 +10,7 @@ import type { EndpointOpenAPIMetadata, RouteOpenAPIConfig } from "../openapi/typ
 // nameable from the entry a consumer imports. `export *` in api/index.ts exposes
 // it as @farm.js/core/api; plugin.ts re-exports it for plugin authors.
 export type { EndpointOpenAPIMetadata, RouteOpenAPIConfig };
+export { EndpointFailure, isEndpointFailure } from "./endpoint-failure";
 
 // Share the route factory's Zod and Standard Schema contract.
 type AnySchema = RouteSchema;
@@ -97,47 +99,6 @@ export type EndpointErrorHandler<TErrors extends EndpointErrorDefinitions> = <
 
 /** @deprecated Use `EndpointErrorHandler`. */
 export type EndpointFail<TErrors extends EndpointErrorDefinitions> = EndpointErrorHandler<TErrors>;
-
-// A linked app's routes run their own copy of this module under Vite's SSR runner, while the
-// API runtime that catches the failure is core's Node copy, so `instanceof` misses across them.
-const ENDPOINT_FAILURE_SYMBOL = Symbol.for("farm.endpoint.failure");
-
-export class EndpointFailure<TCode extends string = string, TData = unknown> extends Error {
-  readonly code: TCode;
-  readonly data: TData;
-  readonly status: number;
-
-  constructor(
-    code: TCode,
-    data: TData,
-    options: {
-      status: number;
-      message: string;
-    },
-  ) {
-    super(options.message);
-    this.name = "EndpointFailure";
-    this.code = code;
-    this.data = data;
-    this.status = options.status;
-
-    Object.defineProperty(this, ENDPOINT_FAILURE_SYMBOL, { value: true, enumerable: false });
-  }
-}
-
-export function isEndpointFailure(value: unknown): value is EndpointFailure<string, unknown> {
-  if (value instanceof EndpointFailure) return true;
-  if (!value || typeof value !== "object") return false;
-
-  const candidate = value as Partial<EndpointFailure> & { [ENDPOINT_FAILURE_SYMBOL]?: unknown };
-  return (
-    candidate[ENDPOINT_FAILURE_SYMBOL] === true &&
-    typeof candidate.code === "string" &&
-    Number.isInteger(candidate.status) &&
-    candidate.status! >= 400 &&
-    candidate.status! <= 599
-  );
-}
 
 export type EndpointParamValue = string | string[];
 export type EndpointParams = Record<string, EndpointParamValue>;

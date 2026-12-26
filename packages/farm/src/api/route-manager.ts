@@ -1,5 +1,5 @@
 import { compileFarmDevModule, loadFarmDevModule } from "../dev-module";
-import { mergePluginAPIRoutes, type PluginAPIDispatch } from "./plugin-route-runtime";
+import { loadMergePluginAPIRoutes, type PluginAPIDispatch } from "./merge-routes";
 import type { FarmPlugin } from "../plugin";
 import * as fs from "fs";
 import * as path from "path";
@@ -209,6 +209,7 @@ export class APIRouteManager {
       await this.loadRootRoutes(appDir);
       await this.loadProgrammaticApiRoutes(appDir);
     }
+    const mergePluginAPIRoutes = await loadMergePluginAPIRoutes(this.plugins);
     this.routes = new VersionedAPIRouteMap(
       mergePluginAPIRoutes([...this.routes.values()], this.plugins, undefined, {
         bodySizeLimit: this.bodySizeLimit,

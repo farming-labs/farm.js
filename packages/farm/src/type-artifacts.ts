@@ -23,7 +23,6 @@ import {
 } from "./layers";
 import { isGeneratedFileCurrent, writeFileIfChanged } from "./write-file-if-changed";
 import type { FarmPlugin } from "./plugin";
-import { resolvePluginRoutes } from "./api/route";
 import { createSyncModelTypeDeclarations } from "./schema-model-types";
 import { FARM_NATIVE_SERVER_FN_PLUGIN } from "./mobile/native-server-fn-names";
 import type { FarmSourceSnapshotStore } from "./utils/source-snapshot";
@@ -150,9 +149,13 @@ export async function generateFarmTypeArtifacts(
       : join(root, srcDir, "lib", "api.generated.ts");
     // The native server function endpoint is Farm's transport for native screens, not part of the
     // app's API: it stays out of the typed client.
-    const pluginRoutes = resolvePluginRoutes(
-      options.plugins?.filter((plugin) => plugin.name !== FARM_NATIVE_SERVER_FN_PLUGIN),
+    const routePlugins = options.plugins?.filter(
+      (plugin) => plugin.routes && plugin.name !== FARM_NATIVE_SERVER_FN_PLUGIN,
     );
+    // The route factory loads better-call and all of zod: only for plugins that declare routes.
+    const pluginRoutes = routePlugins?.length
+      ? (await import("./api/route")).resolvePluginRoutes(routePlugins)
+      : [];
     const configFiles = [
       ...(options.layers ?? [])
         .map((layer) => layer.configFile)
