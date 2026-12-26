@@ -877,6 +877,40 @@ test("a server action reads what route middleware put in its context", async ({ 
   await expect(page.getByTestId("action-user")).toHaveText("Ada");
 });
 
+test("a page reads its path, query and middleware data from its props", async ({ page }) => {
+  const errors = collectErrors(page);
+  const props = async (path: string, query: string) => {
+    await expect(page.getByTestId("path")).toHaveText(path);
+    await expect(page.getByTestId("query")).toHaveText(query);
+    await expect(page.getByTestId("reader")).toHaveText("Ada");
+  };
+  await page.goto("/route-props?q=one");
+  await hydrated(page);
+  await props("/route-props", "one");
+  await expect(page).toHaveTitle(/\/route-props for Ada/);
+
+  // The browser renders a client page from the props the server sent it.
+  await page.getByRole("link", { name: "Client page" }).click();
+  await props("/route-props/client", "two");
+  await page.getByRole("button", { name: "Count 0" }).click();
+  await expect(page.getByRole("button", { name: "Count 1" })).toBeVisible();
+  await page.reload();
+  await hydrated(page);
+  await page.getByRole("button", { name: "Count 0" }).click();
+  await expect(page.getByRole("button", { name: "Count 1" })).toBeVisible();
+  await props("/route-props/client", "two");
+  expect(errors).toEqual([]);
+});
+
+test("an error boundary reads the same props as the page that failed", async ({ request }) => {
+  const response = await request.get("/route-props/broken?q=one");
+  expect(response.status()).toBe(500);
+  const html = await response.text();
+  expect(html).toContain('<dd data-testid="path">/route-props/broken</dd>');
+  expect(html).toContain('<dd data-testid="query">one</dd>');
+  expect(html).toContain('<dd data-testid="reader">Ada</dd>');
+});
+
 test("a server action updates the server layout around its page and keeps the layout's client state", async ({
   page,
 }) => {
