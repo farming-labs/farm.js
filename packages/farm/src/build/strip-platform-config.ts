@@ -3,9 +3,14 @@ import path from "node:path";
 import type { Plugin } from "vite";
 import { fileNamePattern } from "../utils/hook-filters";
 
-/** Config keys that only the CLI reads. Their values never belong in a server bundle. */
-const PLATFORM_CONFIG_KEYS = new Set(["desktop", "mobile"]);
+/** Config keys that only the CLI and the build read. Their values never belong in a server bundle. */
+const BUILD_CONFIG_KEYS = new Set(["desktop", "mobile", "vite"]);
 const CONFIG_FACTORIES = new Set(["defineConfig", "defineFarmConfig"]);
+const TYPE_WRAPPERS = new Set([
+  "ParenthesizedExpression",
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+]);
 
 interface Node {
   type: string;
@@ -14,8 +19,18 @@ interface Node {
   [key: string]: unknown;
 }
 
-function isConfigObject(node: Node | undefined): node is Node & { properties: Node[] } {
-  return node?.type === "ObjectExpression";
+type ConfigObject = Node & { properties: Node[] };
+
+function childNodes(node: Node): Node[] {
+  return Object.values(node)
+    .flat()
+    .filter((value): value is Node => typeof (value as Node | null)?.type === "string");
+}
+
+function withoutTypes(node: Node | undefined): Node | undefined {
+  let current = node;
+  while (current && TYPE_WRAPPERS.has(current.type)) current = current.expression as Node;
+  return current;
 }
 
 function propertyName(property: Node): string | undefined {
@@ -25,58 +40,83 @@ function propertyName(property: Node): string | undefined {
   return typeof key.value === "string" ? key.value : undefined;
 }
 
-/** Object literals that are the config: `export default {…}` and `defineConfig({…})`. */
-function collectConfigObjects(node: unknown, found: Node[]): void {
-  if (!node || typeof node !== "object") return;
-  if (Array.isArray(node)) {
-    for (const child of node) collectConfigObjects(child, found);
-    return;
-  }
-  const current = node as Node;
-  if (current.type === "ExportDefaultDeclaration") {
-    const declaration = current.declaration as Node;
-    if (isConfigObject(declaration)) found.push(declaration);
-  }
-  if (current.type === "CallExpression") {
-    const callee = current.callee as Node & { name?: string; property?: Node & { name?: string } };
+/** The expressions that are the config: `export default …` and `defineConfig(…)`. */
+function configExpressions(node: Node): Node[] {
+  const found = childNodes(node).flatMap(configExpressions);
+  let config: Node | undefined;
+  if (node.type === "ExportDefaultDeclaration") config = node.declaration as Node;
+  if (node.type === "CallExpression") {
+    const callee = node.callee as Node & { name?: string; property?: Node & { name?: string } };
     const name = callee.type === "Identifier" ? callee.name : callee.property?.name;
-    const argument = (current.arguments as Node[])[0];
-    if (name && CONFIG_FACTORIES.has(name) && isConfigObject(argument)) found.push(argument);
+    if (name && CONFIG_FACTORIES.has(name)) config = (node.arguments as Node[])[0];
   }
-  for (const key of Object.keys(current)) {
-    if (key !== "start" && key !== "end" && key !== "type") {
-      collectConfigObjects(current[key], found);
+  config = withoutTypes(config);
+  if (config) found.push(config);
+  return found;
+}
+
+/** Every name `node` reads or declares, apart from `removed` parts. A property key is neither. */
+function namesIn(node: Node, removed?: ReadonlySet<Node>): string[] {
+  if (removed?.has(node)) return [];
+  if (node.type === "Identifier" || node.type === "JSXIdentifier") return [node.name as string];
+  const key = node.computed || node.shorthand ? undefined : (node.key ?? node.property);
+  return childNodes(node).flatMap((child) => (child === key ? [] : namesIn(child, removed)));
+}
+
+/** The object literals behind the config expressions, `const config = {…}` included. */
+function configObjects(program: Node & { body: Node[] }): ConfigObject[] {
+  const constants = new Map<string, Node | undefined>();
+  for (const statement of program.body) {
+    if (statement.type !== "VariableDeclaration" || statement.kind !== "const") continue;
+    for (const { id, init } of statement.declarations as Array<{ id: Node; init: Node }>) {
+      if (id.type === "Identifier") constants.set(id.name as string, withoutTypes(init));
     }
   }
+  return configExpressions(program).flatMap((config) => {
+    let object: Node | undefined = config;
+    if (config.type === "Identifier") {
+      // Once where it is declared and once here: nothing else can read or change it.
+      const uses = namesIn(program).filter((name) => name === config.name).length;
+      object = uses === 2 ? constants.get(config.name as string) : undefined;
+    }
+    return object?.type === "ObjectExpression" ? [object as ConfigObject] : [];
+  });
+}
+
+function declaredNames(statement: Node): string[] {
+  if (statement.type === "ImportDeclaration") {
+    return (statement.specifiers as Array<{ local: Node }>).flatMap(({ local }) => namesIn(local));
+  }
+  if (statement.type === "VariableDeclaration") {
+    return (statement.declarations as Array<{ id: Node }>).flatMap(({ id }) => namesIn(id));
+  }
+  return statement.type === "FunctionDeclaration" ? namesIn(statement.id as Node) : [];
 }
 
 /**
- * Remove the `desktop` and `mobile` entries from the farm.config modules a server build imports.
- * A server needs the config's plugins, middleware, and integrations at runtime, but a platform
- * block (or the function that returns one, with whatever it imports) is CLI input. Without the
- * entries, a web build is byte-identical whether or not the app has them. Configs built some
- * other way keep them.
+ * Remove the `desktop`, `mobile` and `vite` entries from the farm.config modules a server build
+ * imports, with the imports and declarations that nothing else in the file reads. A server needs
+ * the config's plugins, middleware, and integrations at runtime, but these entries are input for
+ * the CLI and the build. A Vite plugin left in would load its build tools, and Vite, when the
+ * server starts. Configs built some other way keep them.
  */
 export function stripPlatformConfigSource(
   code: string,
   parse: (code: string) => unknown,
 ): string | null {
-  if (!code.includes("desktop") && !code.includes("mobile")) return null;
-  const objects: Node[] = [];
-  collectConfigObjects(parse(code), objects);
+  if (![...BUILD_CONFIG_KEYS].some((key) => code.includes(key))) return null;
+  const program = parse(code) as Node & { body: Node[] };
   const removals: Array<[number, number]> = [];
-  for (const object of objects) {
-    const properties = (object as Node & { properties: Node[] }).properties;
-    const removed = properties.map((property) => {
-      const name = propertyName(property);
-      return !!name && PLATFORM_CONFIG_KEYS.has(name);
-    });
+  const removed = new Set<Node>();
+  for (const { properties } of configObjects(program)) {
+    const strip = properties.map((property) => BUILD_CONFIG_KEYS.has(propertyName(property) ?? ""));
     // One removal per run of adjacent entries (`desktop` next to `mobile`), taking the
     // separating comma with it, so ranges never overlap and the literal stays valid.
     for (let first = 0; first < properties.length; first++) {
-      if (!removed[first]) continue;
+      if (!strip[first]) continue;
       let last = first;
-      while (last + 1 < properties.length && removed[last + 1]) last++;
+      while (last + 1 < properties.length && strip[last + 1]) last++;
+      for (const property of properties.slice(first, last + 1)) removed.add(property);
       if (last < properties.length - 1) {
         removals.push([properties[first].start, properties[last + 1].start]);
       } else if (first > 0) {
@@ -92,6 +132,25 @@ export function stripPlatformConfigSource(
     }
   }
   if (removals.length === 0) return null;
+
+  // A removed statement can leave another unread, such as the import a removed `const` called.
+  const orphans = new Set([...removed].flatMap((property) => namesIn(property)));
+  for (let found = true; found; ) {
+    found = false;
+    for (const statement of program.body) {
+      const names = removed.has(statement) ? [] : declaredNames(statement);
+      if (names.length === 0 || !names.every((name) => orphans.has(name))) continue;
+      const read = new Set(
+        program.body.flatMap((other) => (other === statement ? [] : namesIn(other, removed))),
+      );
+      if (names.some((name) => read.has(name))) continue;
+      for (const name of namesIn(statement)) orphans.add(name);
+      removed.add(statement);
+      removals.push([statement.start, statement.end]);
+      found = true;
+    }
+  }
+
   removals.sort((left, right) => right[0] - left[0]);
   let output = code;
   for (const [start, end] of removals) output = output.slice(0, start) + output.slice(end);
@@ -111,8 +170,6 @@ export function farmStripPlatformConfigPlugin(configFiles: readonly string[]): P
   const files = new Set(configFiles.flatMap((file) => [path.resolve(file), realPath(file)]));
   return {
     name: "farm:strip-platform-config",
-    // Before the TypeScript transform, so its import elision also drops imports only the
-    // removed block used (`readFileSync` for a version, say).
     enforce: "pre",
     transform: {
       filter: { id: fileNamePattern(configFiles) },

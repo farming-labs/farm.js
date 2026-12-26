@@ -364,7 +364,7 @@ describe("desktop config", () => {
 export default defineConfig({ plugins: [a], desktop: async ({ root }) => ({ name: readFileSync(root) }), images: {} });`,
         parse,
       ),
-    ).toBe(`import { readFileSync } from "node:fs";
+    ).toBe(`
 export default defineConfig({ plugins: [a], images: {} });`);
     expect(
       stripPlatformConfigSource(`export default { a: 1, desktop: { name: "x" } };`, parse),
