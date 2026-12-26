@@ -879,6 +879,43 @@ test("lists every path of a jsconfig.json, which Vite does not read", async () =
   }
 });
 
+test("migrates a JavaScript Next app, whose .js files contain JSX", async () => {
+  const layout = "export default ({ children }) => <html><body>{children}</body></html>;\n";
+  const root = await createNextProject({
+    "app/layout.js": layout,
+    "app/page.js": "export default () => <main>hi</main>;\n",
+    "app/api/size/route.js": "export const GET = (request) => Response.json(1 < 2);\n",
+    "components/nav.js": "export const Nav = () => <nav />;\n",
+    "lib/math.js": "export const less = (a, b) => a < b && b > a;\n",
+  });
+  try {
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    const written = plan.operations.map(({ path: file }) =>
+      path.relative(root, file).replaceAll("\\", "/"),
+    );
+    assert.deepEqual(written.filter((file) => file.startsWith("src/app/")).sort(), [
+      "src/app/api/size/route.js",
+      "src/app/layout.jsx",
+      "src/app/page.jsx",
+    ]);
+    assert.deepEqual(plan.manual, [
+      'Rename the .js files that contain JSX to .jsx, which Farm.js needs to compile it: git mv "components/nav.js" "components/nav.jsx"',
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+
+  // Next also reads src/app. A rename there would leave two files for one route.
+  const inPlace = await createNextProject({ "src/app/layout.js": layout });
+  try {
+    const plan = await createFrameworkMigrationPlan(inPlace, "next");
+    assert.ok(!plan.operations.some(({ path: file }) => /layout\.[jt]sx$/.test(file)));
+    assert.match(plan.manual[0], /git mv "src\/app\/layout\.js" "src\/app\/layout\.jsx"/);
+  } finally {
+    await rm(inPlace, { recursive: true, force: true });
+  }
+});
+
 test("points aliases into Next's app folder at the copy in src/app", async () => {
   const root = await createNextProject({
     "tsconfig.json": JSON.stringify({
