@@ -17788,10 +17788,11 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   // headers() and routeRules are written for the app path, so they are matched on it.
   // The public URL carries the app's trailingSlash preference: any other spelling is answered
   // with Farm's body-less 308 to it, which Nitro would save as the page, an empty file.
+  // A docs file (page data, a stylesheet) is no page: it answers without the slash alone.
   const toPrerenderPublicPath = (route: string) =>
     normalizeFarmTrailingSlashPathname(
       applyFarmBasePath(encodePageUrl(route), config.basePath),
-      config.trailingSlash === true,
+      config.trailingSlash === true && !docsFileRoutes.has(route),
     );
   // Nitro's prerenderer names a route by its decoded URL.
   const prerenderPublicPathByNitroRoute = new Map(
