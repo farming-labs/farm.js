@@ -9482,7 +9482,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
       : ""
   }${
     hasI18nRuntime
-      ? "\n  createFarmLocaleCookie,\n  _farmPathDetectsLocale,\n  getFarmLocaleVaryHeaders,\n  localizeFarmHref,\n  renderFarmLocaleAlternateLinks,\n  stripFarmLocaleFromPathname,"
+      ? "\n  createFarmLocaleCookie,\n  _farmPathDetectsLocale,\n  getFarmLocaleVaryHeaders,\n  localizeFarmHref,\n  localizeFarmRedirectUrl,\n  renderFarmLocaleAlternateLinks,\n  stripFarmLocaleFromPathname,"
       : ""
   }${
     hasInstrumentation
@@ -14039,7 +14039,11 @@ ${
     const actionResponse = await _runWithMiddlewareData(middlewareData || {}, () =>
       _runWithMiddlewareContext(middlewareContext || {}, () =>
         handleFarmFormActionRequest(request, farmFormActionsConfig, farmRequestedUrl, {
-          trustProxy: farmServerConfig.trustProxy === true,
+          trustProxy: farmServerConfig.trustProxy === true,${
+            hasI18nRuntime
+              ? "\n          localizeRedirect: (url) => localizeFarmRedirectUrl(url, farmLocaleResolution?.locale, farmI18nConfig),"
+              : ""
+          }
         })
       )
     );
@@ -15402,15 +15406,7 @@ ${
         const redirectUrl =
           ${
             hasI18nRuntime
-              ? `farmLocaleResolution?.locale &&
-          redirect.url.startsWith("/") &&
-          !redirect.url.startsWith("//")
-            ? localizeFarmHref(
-                redirect.url,
-                farmLocaleResolution.locale,
-                farmI18nConfig
-              )
-            : redirect.url`
+              ? "localizeFarmRedirectUrl(redirect.url, farmLocaleResolution?.locale, farmI18nConfig)"
               : "redirect.url"
           };
         emitFarmEvent({

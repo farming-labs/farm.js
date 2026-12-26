@@ -90,6 +90,7 @@ export {
 export {
   localizeFarmHref,
   localizeFarmPathname,
+  localizeFarmRedirectUrl,
   stripFarmLocaleFromPathname,
 } from "../i18n/routing";
 export { renderFarmLocaleAlternateLinks } from "../i18n/alternates";

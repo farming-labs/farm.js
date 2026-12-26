@@ -124,7 +124,7 @@ import {
   type FarmI18nRuntime,
 } from "../i18n/server";
 import { createFarmLocaleCookie, getFarmLocaleVaryHeaders } from "../i18n/resolver";
-import { localizeFarmHref } from "../i18n/routing";
+import { localizeFarmHref, localizeFarmRedirectUrl } from "../i18n/routing";
 import {
   renderFarmLocaleAlternateLinks,
   type FarmLocaleAlternateLinkOptions,
@@ -2195,6 +2195,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
                     (req as { originalUrl?: string }).originalUrl ?? req.url ?? "/",
                     formActionRequest.url,
                   ).href,
+                  { localizeRedirect: (url) => this.localizeRedirectUrl(url) },
                 ),
             ),
         );
@@ -2930,11 +2931,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
 
       if (isFarmRedirectError(error)) {
         const redirect = getFarmRedirectError(error)!;
-        const snapshot = getFarmI18nClientSnapshot();
-        const redirectUrl =
-          snapshot && redirect.url.startsWith("/") && !redirect.url.startsWith("//")
-            ? localizeFarmHref(redirect.url, snapshot.locale, snapshot)
-            : redirect.url;
+        const redirectUrl = this.localizeRedirectUrl(redirect.url);
         if (hasActiveFarmEvents()) {
           emitFarmEvent({
             type: "route.redirect",
@@ -4829,9 +4826,7 @@ window.__FARM_I18N__ = ${serializedI18n};
 
   private localizeRedirectUrl(url: string): string {
     const snapshot = getFarmI18nClientSnapshot();
-    return snapshot && url.startsWith("/") && !url.startsWith("//")
-      ? localizeFarmHref(url, snapshot.locale, snapshot)
-      : url;
+    return snapshot ? localizeFarmRedirectUrl(url, snapshot.locale, snapshot) : url;
   }
 
   /**

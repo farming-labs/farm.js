@@ -185,7 +185,7 @@ Relative links and query-only links resolve against the current document URL. Fo
 prefetching or navigating. Links that actually change locale use document navigation and are
 not prefetched by the SPA router.
 
-Farm.js also strips the locale before route and middleware matching, keeps it in SPA page-data snapshots, and localizes internal `redirect()` destinations. Existing page, layout, loading, error, metadata image, and middleware files do not need locale wrappers.
+Farm.js also strips the locale before route and middleware matching, keeps it in SPA page-data snapshots, and localizes internal `redirect()` destinations from pages, server actions, and forms: `redirect("/about")` on a French page goes to `/fr/about`. A destination that names a locale, such as `redirect("/de/about")`, keeps it. Existing page, layout, loading, error, metadata image, and middleware files do not need locale wrappers.
 
 Configuration `redirects()`, `rewrites()`, and `headers()` use the same internal, unprefixed source
 paths. A request such as `/fr/legacy` can match a `/legacy` rule; an internal redirect or rewrite

@@ -98,6 +98,21 @@ export function localizeFarmHref(
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
+/**
+ * @internal The URL an internal `redirect()` target goes to: in the locale it names ("/de/about"),
+ * otherwise in `locale`, the request's. Replacing a named locale would send a French page's
+ * redirect to its own German version back to the French page.
+ */
+export function localizeFarmRedirectUrl(
+  url: string,
+  locale: string | undefined,
+  config: FarmLocalePathConfig,
+): string {
+  if (!locale || !url.startsWith("/") || url.startsWith("//")) return url;
+  const { pathname } = new URL(url, "http://farm.local");
+  return localizeFarmHref(url, resolveFarmLocalePath(pathname, config).locale ?? locale, config);
+}
+
 export function getFarmLocaleDirection(
   locale: string,
   direction: ResolvedFarmI18nConfig["direction"] | undefined,

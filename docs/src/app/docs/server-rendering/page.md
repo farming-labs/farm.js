@@ -821,7 +821,8 @@ locale as in other Farm.js apps.
   `useTranslations()`, and `<Link href="/about">`, which renders `/console/fr/about` on a French
   page. A link to another locale loads a new document.
 - **`redirect()`.** `redirect("/about")` from a French page, server action or form sends
-  `/console/fr/about`, as other Farm.js apps localize it.
+  `/console/fr/about`, as other Farm.js apps localize it. A target that names a locale, such as
+  `redirect("/de/about")`, keeps it.
 - **`lang` and `dir`.** Farm.js sets `lang` and `dir` on the document's `<html>`, also on the one a
   root layout returns, in place of the layout's own, as other Farm.js apps do. A root layout that is
   a client component or returns `<html>` inside another component sets them itself, for example
