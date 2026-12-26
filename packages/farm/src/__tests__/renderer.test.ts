@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { testDescriptor, testServer } from "@farm.js/renderer-tests";
+import { build, type InlineConfig, type Plugin } from "vite";
 import { describe, expect, it } from "vitest";
 import {
   assertFarmRendererStreamingRuntime,
@@ -314,6 +315,78 @@ describe("renderer configuration", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  describe("React JSX in a production build", () => {
+    // `react()` from @farm.js/react names its own Vite module, which leaves the JSX to Vite.
+    const reactPackage = resolveFarmRenderer({
+      name: "react",
+      vite: "react-package/vite",
+      server: "react-package/server",
+      client: "react-package/client",
+    });
+    const compile = async (
+      renderer: typeof reactPackage,
+      compilerOptions: Record<string, string>,
+      viteConfig: InlineConfig = {},
+    ) => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "farm-react-jsx-"));
+      try {
+        const packageRoot = path.join(root, "node_modules/react-package");
+        await mkdir(packageRoot, { recursive: true });
+        await Promise.all([
+          writeFile(
+            path.join(packageRoot, "package.json"),
+            JSON.stringify({ name: "react-package", exports: { "./vite": "./vite.mjs" } }),
+          ),
+          writeFile(
+            path.join(packageRoot, "vite.mjs"),
+            "export const createFarmRendererPlugin = () => [];\n",
+          ),
+          writeFile(path.join(root, "tsconfig.json"), JSON.stringify({ compilerOptions })),
+          writeFile(path.join(root, "page.tsx"), "export const page = <p>hi</p>;\n"),
+        ]);
+        const output = await build({
+          ...viteConfig,
+          root,
+          configFile: false,
+          logLevel: "silent",
+          plugins: (await loadFarmRendererVitePlugins(renderer, root)) as Plugin[],
+          build: {
+            write: false,
+            minify: false,
+            lib: { entry: path.join(root, "page.tsx"), formats: ["es"] },
+            rolldownOptions: { external: /jsx-(?:dev-)?runtime$/ },
+          },
+        });
+        const [bundle] = [output].flat() as Array<{ output: Array<{ code?: string }> }>;
+        return bundle!.output[0]!.code!;
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    };
+
+    for (const [name, renderer] of [
+      ["the default renderer", resolveFarmRenderer()],
+      ["the @farm.js/react renderer", reactPackage],
+    ] as const) {
+      it(`uses the automatic runtime for every tsconfig jsx mode with ${name}`, async () => {
+        for (const jsx of ["preserve", "react", "react-jsx"]) {
+          const code = await compile(renderer, { jsx });
+          expect(code, jsx).toMatch(/from "react\/jsx-(?:dev-)?runtime"/);
+          expect(code, jsx).not.toContain("React.createElement");
+        }
+      });
+    }
+
+    it("keeps the tsconfig's jsxImportSource and the app's own Vite settings", async () => {
+      expect(
+        await compile(resolveFarmRenderer(), { jsx: "preserve", jsxImportSource: "@acme/jsx" }),
+      ).toMatch(/from "@acme\/jsx\/jsx-(?:dev-)?runtime"/);
+      expect(
+        await compile(resolveFarmRenderer(), {}, { oxc: { jsx: { runtime: "classic" } } }),
+      ).toContain("React.createElement");
+    });
   });
 
   it("preserves an explicit serial production-build policy", () => {
