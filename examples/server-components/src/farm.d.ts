@@ -108,6 +108,7 @@ export type RoutePath =
   | "/server-query"
   | "/shared-store"
   | "/slots"
+  | `/static-action/${string}`
   | `/static/${string}`
   | "/stream"
   | "/timing"
@@ -223,6 +224,7 @@ export type RoutePattern =
   | "/server-query"
   | "/shared-store"
   | "/slots"
+  | "/static-action/[kind]"
   | "/static/[slug]"
   | "/stream"
   | "/timing"
@@ -342,6 +344,7 @@ export type RouteModulePattern =
   | "/server-query"
   | "/shared-store"
   | "/slots"
+  | "/static-action/[kind]"
   | "/static/[slug]"
   | "/stream"
   | "/timing"

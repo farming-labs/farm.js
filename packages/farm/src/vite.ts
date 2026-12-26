@@ -3,6 +3,7 @@ import {
   resolveFarmServerComponentsMode,
 } from "./server-components-mode";
 import { transformFarmFormActionModule } from "./form-actions-transform";
+import { FARM_SERVER_ACTION_MODULE_META } from "./nitro/action-pages";
 import {
   createFarmServerFnBoundaryModule,
   isFarmServerFnBoundaryId,
@@ -6310,7 +6311,9 @@ export const getManifest = () => ({
           runtimeModule,
           runtime: actionsMode,
         });
-        if (actionModule) return { code: actionModule, map: null };
+        if (actionModule) {
+          return { code: actionModule, map: null, meta: FARM_SERVER_ACTION_MODULE_META };
+        }
       }
       if (!transformOptions?.ssr) {
         // The docs config module reaches the browser for adapter hydration: without credentials.

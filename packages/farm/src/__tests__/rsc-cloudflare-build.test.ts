@@ -64,7 +64,7 @@ async function link(root: string, name: string, target: string) {
   await fs.symlink(await fs.realpath(target), destination, "junction");
 }
 
-async function createApp(): Promise<string> {
+async function createApp(files: Record<string, string> = FILES): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "farm-rsc-cloudflare-"));
   roots.add(root);
   await link(root, "@farm.js/core", packageRoot);
@@ -78,7 +78,7 @@ async function createApp(): Promise<string> {
   ]) {
     await link(root, name, path.join(exampleModules, ...name.split("/")));
   }
-  for (const [file, source] of Object.entries(FILES)) {
+  for (const [file, source] of Object.entries(files)) {
     await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
     await fs.writeFile(path.join(root, file), source);
   }
@@ -155,5 +155,46 @@ describe("an RSC build for Cloudflare Pages", () => {
     const secret = await fetchWorker("/api/secret");
     expect(secret.status).toBe(200);
     expect(await secret.json()).toEqual({ secret: "from the worker env" });
+  }, 300_000);
+
+  // The browser posts an action to its page's URL, and Cloudflare refuses a POST to a page it
+  // answers from its file.
+  it("sends a prerendered page to the worker when the page can post a server action", async () => {
+    const page = (body: string, imports = "") =>
+      `${imports}\nexport const dynamic = "force-static";
+export default function Page() { return <main>${body}</main>; }`;
+    const root = await createApp({
+      ...FILES,
+      "farm.config.ts": FILES["farm.config.ts"]!.replace(
+        "experimental: {",
+        "experimental: { serverActions: true,",
+      ),
+      "src/actions.ts": '"use server";\nexport async function save() { return "saved"; }',
+      "src/save.tsx": `"use client";
+import { save } from "./actions";
+export function Save() { return <button onClick={() => save()}>Save</button>; }`,
+      "src/run.tsx": `"use client";
+export function Run({ action }) { return <button onClick={() => action()}>Run</button>; }`,
+      "src/app/counter/page.tsx": page("<Counter />", 'import { Counter } from "../counter";'),
+      "src/app/call/page.tsx": page("<Save />", 'import { Save } from "../../save";'),
+      "src/app/prop/page.tsx": page(
+        "<Run action={save} />",
+        'import { Run } from "../../run";\nimport { save } from "../../actions";',
+      ),
+      "src/app/form/page.tsx": page(
+        "<form action={save}><button>Save</button></form>",
+        'import { save } from "../../actions";',
+      ),
+    });
+    await buildApp(root);
+
+    const pages = ["/counter", "/call", "/prop", "/form"];
+    const { exclude } = JSON.parse(
+      await fs.readFile(path.join(root, OUTPUT, "_routes.json"), "utf8"),
+    );
+    for (const pathname of pages) await fs.access(path.join(root, OUTPUT, `${pathname}.html`));
+    expect(pages.filter((pathname) => exclude.includes(pathname))).toEqual(["/counter"]);
+    // A payload is only read, so Cloudflare still sends it.
+    expect(exclude).toEqual(expect.arrayContaining(pages.map((pathname) => `${pathname}.rsc`)));
   }, 300_000);
 });

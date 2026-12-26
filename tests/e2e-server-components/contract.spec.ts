@@ -1103,6 +1103,27 @@ test("a server action returns elements, with a server component's output and a l
   expect(errors).toEqual([]);
 });
 
+test("a prerendered page posts server actions, from a client component and from a form", async ({
+  browser,
+  page,
+}) => {
+  const errors = collectErrors(page);
+  await page.goto("/static-action/call");
+  await hydrated(page);
+  await page.getByRole("button", { name: "Summarize" }).click();
+  await expect(page.getByTestId("action-element")).toContainText("Saved 3 items");
+  expect(errors).toEqual([]);
+
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const noScript = await context.newPage();
+  await noScript.goto("/static-action/form");
+  const response = noScript.waitForResponse((sent) => sent.request().method() === "POST");
+  await noScript.getByRole("button", { name: "Reserve" }).click();
+  // The status that the action sets, not the 405 of a static file.
+  expect((await response).status()).toBe(409);
+  await context.close();
+});
+
 test("a server action passed as a prop works before JavaScript loads", async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
