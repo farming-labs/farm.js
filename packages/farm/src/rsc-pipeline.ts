@@ -370,6 +370,7 @@ export async function createFarmRscViteConfig(
   return {
     ...mergeConfig(mergeConfig(farmConfig, viteOptions), envConfig),
     root,
+    ...(config.publicDir ? { publicDir: config.publicDir } : {}),
     // The Farm config is the app's config; a stray vite.config must not add a second pipeline.
     configFile: false,
     mode: options.command === "build" ? "production" : "development",

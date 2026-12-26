@@ -506,6 +506,20 @@ describe("experimental.serverComponents from farm.config", () => {
     }
   });
 
+  it("serves the static files of the app's publicDir", async () => {
+    const root = createApp();
+    const config = await createFarmRscViteConfig(
+      {
+        experimental: { serverComponents: { mode: "rsc" as const } },
+        publicDir: "static",
+        // Farm.js's own option wins, as in its other pipelines.
+        vite: { publicDir: "elsewhere" },
+      },
+      { root, command: "build", preset: "node-server" },
+    );
+    expect(config.publicDir).toBe("static");
+  });
+
   it("hands config redirects(), rewrites() and headers() to the RSC pipeline", async () => {
     const redirects = () => [{ source: "/old", destination: "/new" }];
     const rewrites = () => [{ source: "/alias", destination: "/about" }];
