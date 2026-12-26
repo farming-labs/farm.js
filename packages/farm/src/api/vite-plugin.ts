@@ -37,7 +37,7 @@ import {
   isFarmAPIPathname,
   type APIRouteMatch,
 } from "./runtime";
-import { mergePluginAPIRoutes } from "./plugin-route-runtime";
+import { loadMergePluginAPIRoutes } from "./merge-routes";
 import type { PluginRoutesFactory } from "./route";
 import { sendWebResponse } from "../server/response";
 import { resolveFarmRequestURL } from "../server/request";
@@ -295,6 +295,7 @@ export function farmApiPlugin(options: FarmApiPluginOptions = {}): Plugin {
     const plugins = options.plugins
       ? await (routePlugins ??= Promise.resolve(options.plugins({ root: projectRoot })))
       : [];
+    const mergePluginAPIRoutes = await loadMergePluginAPIRoutes(plugins);
     pluginMergedRoutes = plugins.length
       ? new Map(
           mergePluginAPIRoutes([...apiRoutesCache.values()], plugins, undefined, {

@@ -27,7 +27,7 @@ const entry = {
   api: "src/api/index.ts",
   "api/client": "src/api-client.ts",
   "api/client.native": "src/api-client.native.ts",
-  "api/runtime": "src/api/runtime.ts",
+  "api/runtime": "src/api/runtime-entry.ts",
   "api/node": "src/api/node.ts",
   "api/route-manager": "src/api/route-manager.ts",
   router: "src/router.ts",
