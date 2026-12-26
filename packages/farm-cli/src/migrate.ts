@@ -305,7 +305,10 @@ async function planNextMigration(
     const content = await readFile(file, "utf8");
     const transformed = transformNextContent(content);
     const relative = path.relative(root, file);
-    collectNextManualNotes(relative, transformed, plan);
+    // next.config.* has a review note of its own.
+    if (!/^next\.config\.[cm]?[jt]s$/.test(relative)) {
+      collectNextManualNotes(relative, transformed, plan);
+    }
     if (transformed === content) continue;
     await addWriteFileOperation(plan, {
       root,
@@ -959,10 +962,22 @@ function stripJsonComments(source: string): string {
   return output;
 }
 
-// What @farm.js/core/navigation and @farm.js/core/headers export (values and types). An import
-// from next/navigation or next/headers is rewritten only when every name it takes is here; the
-// CLI tests keep these lists equal to core's entry points.
+// The names (values and types) that a Next module and its Farm.js counterpart share. An import is
+// rewritten only when every name it takes is here. The CLI tests check them against core: the
+// next/navigation and next/headers lists hold everything the counterpart exports.
 const FARM_NEXT_MODULE_EXPORTS: Record<string, { target: string; names: ReadonlySet<string> }> = {
+  next: {
+    target: "@farm.js/core",
+    names: new Set(["Metadata", "MetadataRoute", "Viewport"]),
+  },
+  "next/cache": {
+    target: "@farm.js/core/cache",
+    names: new Set(["revalidatePath", "revalidateTag", "unstable_cache", "updateTag"]),
+  },
+  "next/image": {
+    target: "@farm.js/core/image",
+    names: new Set(["ImageProps", "StaticImageData", "default", "getImageProps"]),
+  },
   "next/navigation": {
     target: "@farm.js/core/navigation",
     names: new Set([
@@ -993,7 +1008,7 @@ const FARM_NEXT_MODULE_EXPORTS: Record<string, { target: string; names: Readonly
 };
 
 const NEXT_COMPAT_STATEMENT =
-  /\b(import|export)(\s+type)?(\s+[\w$\s,{}*]*?)\s*from\s*["'](next\/(?:navigation|headers))["']/g;
+  /\b(import|export)(\s+type)?(\s+[\w$\s,{}*]*?)\s*from\s*["'](next(?:\/(?:cache|headers|image|navigation))?)["']/g;
 
 /** Names an import/export clause takes from `moduleId` that Farm's counterpart lacks. */
 function unsupportedNextNames(moduleId: string, clause: string): string[] {
@@ -1001,9 +1016,11 @@ function unsupportedNextNames(moduleId: string, clause: string): string[] {
   const named = clause.match(/\{([^}]*)\}/);
   const outside = clause.replace(/\{[^}]*\}/, "").trim();
   const unsupported: string[] = [];
-  // `* as nav`, `export *`, or a default import can reach any name, so none is verifiable.
+  // `* as nav` or `export *` can reach any name, so none is verifiable.
   if (outside.includes("*")) unsupported.push("*");
-  else if (outside.replace(/,/g, "").trim()) unsupported.push("default");
+  else if (outside.replace(/,/g, "").trim() && !supported.has("default")) {
+    unsupported.push("default");
+  }
   for (const specifier of named?.[1].split(",") ?? []) {
     const name = specifier
       .trim()
@@ -1038,7 +1055,7 @@ function collectNextManualNotes(relative: string, content: string, plan: Framewo
       unsupportedNextNames(match[4], match[3]),
     );
   }
-  for (const match of content.matchAll(/from\s*["'](next\/[^"']+)["']/g)) {
+  for (const match of content.matchAll(/from\s*["'](next(?:\/[^"']+)?)["']/g)) {
     const importId = match[1];
     const unsupported = unsupportedByStatement.get(match.index! + match[0].length);
     if (!unsupported?.length) {
@@ -1052,9 +1069,29 @@ function collectNextManualNotes(relative: string, content: string, plan: Framewo
       `Review ${file}; it still imports ${importId} because ${FARM_NEXT_MODULE_EXPORTS[importId].target} does not export ${names.join(", ")}.`,
     );
   }
-  for (const match of content.matchAll(/\b(import|require)\s*\(\s*["'](next\/[^"']+)["']\s*\)/g)) {
+  for (const match of content.matchAll(
+    /\b(import|require)\s*\(\s*["'](next(?:\/[^"']+)?)["']\s*\)/g,
+  )) {
     plan.manual.push(
       `Review ${file}; it loads ${match[2]} with ${match[1]}(), which the migration does not rewrite.`,
+    );
+  }
+
+  // Props and arguments that a rewritten import keeps, and Farm.js ignores.
+  const imageName = content.match(
+    /\bimport\s+([A-Za-z_$][\w$]*)[^;"']*\bfrom\s*["']@farm\.js\/core\/image["']/,
+  )?.[1];
+  if (imageName && usesJsxProp(content, imageName, "priority")) {
+    plan.manual.push(
+      `Review ${file}; rename the priority prop of <${imageName}> to preload, its name in Farm.js.`,
+    );
+  }
+  if (
+    content.includes("@farm.js/core/cache") &&
+    /\brevalidatePath\(\s*(?:(["'`])[^"'`]*\[|[^()]+,\s*["'](?:layout|page)["'])/.test(content)
+  ) {
+    plan.manual.push(
+      `Review ${file}; revalidatePath() in Farm.js takes one exact path, so a pattern such as /blog/[slug] or a "layout" type does not reach the pages under it. Tag their data and call revalidateTag() instead.`,
     );
   }
 
@@ -1063,6 +1100,14 @@ function collectNextManualNotes(relative: string, content: string, plan: Framewo
       `Review ${toPosix(relative)}; Pages Router data functions need manual App Router/Farm conversion.`,
     );
   }
+}
+
+/** Whether a `<tag ...>` in `content` sets `prop`, not counting text in quotes. */
+function usesJsxProp(content: string, tag: string, prop: string): boolean {
+  const escapedTag = tag.replace(/\$/g, "\\$");
+  return new RegExp(
+    `<${escapedTag}(?=\\s)(?:"[^"]*"|'[^']*'|(?!/>)[^"'<])*?\\s${prop}(?=[\\s/>=])`,
+  ).test(content);
 }
 
 function isMigratableTextFile(file: string) {
