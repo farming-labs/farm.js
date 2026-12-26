@@ -1572,6 +1572,26 @@ export const metadata: Metadata = {
 };
 ```
 
+Give an icon a `media` query to follow the visitor's color scheme, and use `other` for a `rel` that
+has no key of its own:
+
+```tsx
+import type { Metadata } from "@farm.js/core";
+
+export const metadata: Metadata = {
+  icons: {
+    icon: [
+      { url: "/favicon-light.svg", media: "(prefers-color-scheme: light)" },
+      { url: "/favicon-dark.svg", media: "(prefers-color-scheme: dark)" },
+    ],
+    other: { rel: "mask-icon", url: "/mask-icon.svg", color: "#16a34a" },
+  },
+};
+```
+
+`icons` can also be a plain list. Each entry is a URL, or an object with an optional `rel` that
+defaults to `icon`.
+
 Root layout metadata applies the favicon to every route. Nested layouts and pages can override
 individual icon entries through their own metadata.
 

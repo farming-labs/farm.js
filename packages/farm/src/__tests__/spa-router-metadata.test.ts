@@ -141,4 +141,23 @@ describe("SPA navigation metadata", () => {
     expect(document.head.querySelectorAll('link[rel="icon"]')).toHaveLength(1);
     router.destroy();
   });
+
+  it("replaces every icon link, whatever its rel", async () => {
+    window.history.replaceState(null, "", "/a");
+    document.head.innerHTML =
+      '<link rel="icon" href="/a.svg"><link rel="mask-icon" href="/a-mask.svg">';
+    stubPageDataFetch({
+      "/b": { icons: { icon: "/b.svg", other: { rel: "mask-icon", url: "/b-mask.svg" } } },
+    });
+
+    const router = createRouter();
+    await router.navigate("/b", { scroll: false });
+
+    expect(
+      Array.from(document.head.querySelectorAll('link[rel*="icon"]'), (link) =>
+        link.getAttribute("href"),
+      ),
+    ).toEqual(["/b.svg", "/b-mask.svg"]);
+    router.destroy();
+  });
 });
