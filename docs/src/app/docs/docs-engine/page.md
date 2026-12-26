@@ -485,6 +485,9 @@ Farm.js's built-in renderer (`docs.adapter: false`) prerenders every page in the
 directory. A docs adapter such as `@farming-labs/farmjs` prerenders the pages it lists; an adapter
 that does not list its pages keeps rendering them on request, with a build warning.
 
+The adapter's stylesheet becomes a static file too, so a CDN can serve a docs page and its styles
+without calling the server.
+
 A built-in page's social metadata (`og:url`, `og:image`) is an absolute URL. Without
 `socialImage.baseUrl` its origin is the request's, which a static file would freeze at the build's,
 so those pages keep rendering on request and the build says how many. Set `socialImage.baseUrl`, or

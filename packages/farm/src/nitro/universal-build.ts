@@ -293,7 +293,11 @@ import {
   FARM_VERCEL_ROUTE_LIMIT,
   type FarmVercelRoute,
 } from "./vercel-assets";
-import { listFarmClientOutputFiles, planFarmImmutableAssets } from "./immutable-assets";
+import {
+  FARM_IMMUTABLE_ASSET_CACHE_CONTROL,
+  listFarmClientOutputFiles,
+  planFarmImmutableAssets,
+} from "./immutable-assets";
 import {
   assertServerReadSSRAssetsSupported,
   collectServerOnlySSRAssets,
@@ -16102,13 +16106,14 @@ function matchesConfiguredRoute(source: string, pathname: string): boolean {
   return pathnameIndex === pathnameSegments.length;
 }
 
+const PRERENDERED_FILE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
+
 function getPrerenderRouteHeaders(
   pathname: string,
   configuredHeaderRoutes: UniversalConfiguredHeaderRoute[],
+  cacheControl: string = PRERENDERED_FILE_CACHE_CONTROL,
 ): Record<string, string> {
-  const headers: Record<string, string> = {
-    "cache-control": "public, max-age=0, must-revalidate",
-  };
+  const headers: Record<string, string> = { "cache-control": cacheControl };
   const spellings = getPageUrlSpellings(pathname);
   for (const route of configuredHeaderRoutes) {
     if (!spellings.some((spelling) => matchesConfiguredRoute(route.source, spelling))) continue;
@@ -16976,17 +16981,8 @@ async function buildNitroUniversal(
     ...routeRuntimeManifest,
     routes: routeRuntimeManifest.routes.filter((entry) => entry.kind !== "page"),
   };
-  // Docs page data is JSON, so the check that keeps a non-HTML page on the server skips it.
-  const docsPageDataRoutes = new Set<string>();
-  // An adapter answers at the origin root alone: below a basePath the app's page routes render the
-  // docs pages, which have no such data.
-  const docsPageDataPath =
-    docsPrerenderPages.length > 0 && config.docs && !normalizeFarmBasePath(config.basePath)
-      ? await loadFarmDocsAdapterPageDataPath(config.docs, { root })
-      : null;
-  for (const pathname of docsPrerenderPages) {
-    if (prerenderRouteSet.has(pathname)) continue;
-    const reason = getPhysicalPrerenderBypassReason({
+  const getDocsPrerenderBypassReason = (pathname: string) =>
+    getPhysicalPrerenderBypassReason({
       preset,
       config,
       middlewareRoutes: serverMiddlewareRoutes,
@@ -16995,29 +16991,47 @@ async function buildNitroUniversal(
       rewriteSources,
       pathname,
     });
+  // Files that aren't pages, so the check that keeps a non-HTML page on the server skips them.
+  const docsFileRoutes = new Set<string>();
+  // Something that runs on request (middleware, a redirect or rewrite) may answer the file's own
+  // URL; then the server does.
+  const addDocsFileRoute = (pathname: string) => {
+    if (prerenderRouteSet.has(pathname) || getDocsPrerenderBypassReason(pathname)) return;
+    addPrerenderRoute(pathname);
+    docsFileRoutes.add(pathname);
+  };
+  // An adapter answers at the origin root alone: below a basePath the app's page routes render the
+  // docs pages, which have no such files.
+  const servesDocsFiles = !normalizeFarmBasePath(config.basePath);
+  const docsPageDataPath =
+    docsPrerenderPages.length > 0 && config.docs && servesDocsFiles
+      ? await loadFarmDocsAdapterPageDataPath(config.docs, { root })
+      : null;
+  const prerenderedDocsPages: string[] = [];
+  for (const pathname of docsPrerenderPages) {
+    if (prerenderRouteSet.has(pathname)) continue;
+    const reason = getDocsPrerenderBypassReason(pathname);
     if (reason) {
       skippedPrerenderRoutes.push({ pathname, reason });
       continue;
     }
     addPrerenderRoute(pathname);
-    // The page's HTML already carries this data. It is a file too, unless something that runs
-    // on request (middleware, a redirect or rewrite) answers its own URL; then the server does.
+    prerenderedDocsPages.push(pathname);
+    // The page's HTML already carries this data.
     const dataPath = docsPageDataPath?.(pathname);
-    if (
-      dataPath &&
-      !prerenderRouteSet.has(dataPath) &&
-      !getPhysicalPrerenderBypassReason({
-        preset,
-        config,
-        middlewareRoutes: serverMiddlewareRoutes,
-        routeRuntimeManifest: docsRouteRuntimeManifest,
-        redirectSources,
-        rewriteSources,
-        pathname: dataPath,
-      })
-    ) {
-      addPrerenderRoute(dataPath);
-      docsPageDataRoutes.add(dataPath);
+    if (dataPath) addDocsFileRoute(dataPath);
+  }
+  // A page paints only once its stylesheet is there, so a CDN that has the page needs this too.
+  const docsStylesheets = new Set<string>();
+  if (prerenderedDocsPages.length > 0 && config.docs && servesDocsFiles) {
+    const adapterRoutes = await listFarmDocsAdapterRoutes(config.docs, {
+      root,
+      srcDir: config.srcDir,
+    });
+    for (const pathname of adapterRoutes?.paths ?? []) {
+      if (!pathname.endsWith(".css")) continue;
+      addDocsFileRoute(pathname);
+      if (docsFileRoutes.has(pathname)) docsStylesheets.add(pathname);
     }
   }
   for (const skipped of skippedPrerenderRoutes) {
@@ -17814,7 +17828,11 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       const { headers: configuredHeaders, ...restConfiguredRule } = configuredRule;
       const headers = withFarmEdgeGuardedPrerenderHeaders(
         {
-          ...getPrerenderRouteHeaders(route, configuredHeaderRoutes),
+          ...getPrerenderRouteHeaders(
+            route,
+            configuredHeaderRoutes,
+            docsStylesheets.has(route) ? FARM_IMMUTABLE_ASSET_CACHE_CONTROL : undefined,
+          ),
           ...configuredHeaders,
         },
         edgeGuardedPrerenderRouteSet.has(route),
@@ -18191,9 +18209,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   // file and serve it as a blank 200. Keep such a page server-handled, with the route rules any
   // other server-handled page has, so each request gets the page's own response.
   const prerenderPagePaths = new Set(
-    prerenderRoutes
-      .filter((pathname) => !docsPageDataRoutes.has(pathname))
-      .map(toPrerenderPublicPath),
+    prerenderRoutes.filter((pathname) => !docsFileRoutes.has(pathname)).map(toPrerenderPublicPath),
   );
   let skippedNonHtmlPrerenderRoute = false;
   const keepPrerenderRouteServerHandled = (route: { route: string; skip?: boolean }) => {
@@ -18295,6 +18311,28 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     nitroInstance.hooks.hook("prerender:done", () => {
       // The final adapter build reads both the resolved options and Nitro's
       // routing index. Refresh the latter after per-page policies are known.
+      nitroInstance.routing.sync();
+    });
+  }
+  if (docsStylesheets.size > 0) {
+    const docsPagePaths = new Set(prerenderedDocsPages.map(toPrerenderPublicPath));
+    nitroInstance.hooks.hook("prerender:done", async ({ prerenderedRoutes }) => {
+      const page = prerenderedRoutes.find(
+        (route) => route.fileName && docsPagePaths.has(getPrerenderPublicPath(route)),
+      );
+      const { publicDir } = nitroInstance.options.output;
+      const html = page?.fileName
+        ? await fs.readFile(path.join(publicDir, page.fileName), "utf8")
+        : "";
+      for (const publicPath of [...docsStylesheets].map(toPrerenderPublicPath)) {
+        // An older adapter's pages link the stylesheet without a version, so a browser that keeps
+        // it would miss the next deployment's.
+        if (html.includes(`${publicPath}?`)) continue;
+        const headers = nitroInstance.options.routeRules[publicPath]?.headers;
+        if (headers && headers["cache-control"] === FARM_IMMUTABLE_ASSET_CACHE_CONTROL) {
+          headers["cache-control"] = PRERENDERED_FILE_CACHE_CONTROL;
+        }
+      }
       nitroInstance.routing.sync();
     });
   }
