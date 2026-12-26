@@ -322,7 +322,20 @@ test("reports loaded integrations and declared Farm packages that are not instal
     const packagePath = path.join(root, "package.json");
     const packageJson = JSON.parse(await readFile(packagePath, "utf8"));
     packageJson.dependencies["@farm.js/missing-provider"] = "0.1.0-beta.1";
+    packageJson.dependencies["@farm.js/devtools"] = "0.1.0-beta.1";
     await writeFile(packagePath, `${JSON.stringify(packageJson, null, 2)}\n`);
+    // Installed, with the import-only exports that Farm.js plugins and integrations publish.
+    const devtoolsDir = path.join(root, "node_modules/@farm.js/devtools");
+    await mkdir(devtoolsDir, { recursive: true });
+    await writeFile(
+      path.join(devtoolsDir, "package.json"),
+      JSON.stringify({
+        name: "@farm.js/devtools",
+        version: "0.1.0-beta.1",
+        type: "module",
+        exports: { ".": { types: "./dist/index.d.ts", import: "./dist/index.js" } },
+      }),
+    );
     await writeFile(
       path.join(root, "farm.config.mjs"),
       `export default {
@@ -350,7 +363,7 @@ test("reports loaded integrations and declared Farm packages that are not instal
     assert.equal(integrationCheck?.status, "pass");
     assert.match(integrationCheck?.message || "", /billing \(stripe\)/);
     assert.equal(packageCheck?.status, "warn");
-    assert.match(packageCheck?.message || "", /@farm\.js\/missing-provider/);
+    assert.equal(packageCheck?.message, "@farm.js/missing-provider");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
