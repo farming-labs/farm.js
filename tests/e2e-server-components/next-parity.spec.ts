@@ -155,6 +155,15 @@ test("a client navigation to a page that redirects lands on its target", async (
   await expect(page.getByRole("heading", { name: "Redirect target" })).toBeVisible();
 });
 
+// As a document load does: the redirect's target keeps the fragment of the URL that was opened.
+test("a client navigation that redirects keeps its hash", async ({ page }) => {
+  await page.goto("/next");
+  await hydrated(page);
+  await page.getByRole("link", { name: "To hash through redirect" }).click();
+  await expect(page).toHaveURL(/\/next\/target#details$/);
+  await expect(page.getByRole("heading", { name: "Redirect target" })).toBeVisible();
+});
+
 // error-boundary-navigation: the error boundary renders, and "should allow navigation to other
 // routes after error".
 test("an error in a server component renders the nearest error.tsx, and a link leaves it", async ({

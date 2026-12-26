@@ -13,6 +13,9 @@ export default function NextBehaviors() {
           <Link href="/next/redirect">To redirect</Link>
         </li>
         <li>
+          <Link href="/next/redirect#details">To hash through redirect</Link>
+        </li>
+        <li>
           <Link href="/next/broken">To broken</Link>
         </li>
         <li>

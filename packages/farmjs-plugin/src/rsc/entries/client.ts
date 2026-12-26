@@ -358,7 +358,9 @@ class FarmNavigationErrorBoundary extends React.Component {
   componentDidCatch(error) {
     const digest = error && typeof error.digest === 'string' ? error.digest : '';
     if (digest.startsWith('FARM_REDIRECT;')) {
-      farmNavigateRef.current?.(${i18n ? "farmLocalizeRedirect(digest.split(';').slice(2).join(';'))" : "digest.split(';').slice(2).join(';')"}, 'replace');
+      const target = ${i18n ? "farmLocalizeRedirect(digest.split(';').slice(2).join(';'))" : "digest.split(';').slice(2).join(';')"};
+      // As in a document load, the target keeps the requested fragment unless it names one.
+      farmNavigateRef.current?.(target.includes('#') ? target : target + location.hash, 'replace');
       return;
     }
     if (isFarmNotFoundError(error)) {
@@ -787,6 +789,8 @@ ${withPlugins(`        if (session) {
           const page = dest.pathname.slice(0, -'.rsc'.length);
           dest.pathname = page.endsWith('/index') ? page.slice(0, -'index'.length) : page;
         }
+        // As in a document load, the target keeps the requested fragment. res.url never has one.
+        dest.hash = new URL(url, location.href).hash;
         if (dest.origin === location.origin) {
           const target = dest.pathname + dest.search + dest.hash;
           if (target !== location.pathname + location.search + location.hash) {
