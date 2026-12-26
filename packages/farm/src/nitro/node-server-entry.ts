@@ -120,9 +120,12 @@ export default farmServer.default;
 }
 
 /**
- * Run at build time as `node --input-type=module --eval <source> <server dir>`: writes V8's code
- * cache for every module of the built server, enabled as the launcher enables it, without running
- * any of the server.
+ * Run at build time as `node --input-type=module --eval <source>`: writes V8's code cache for every
+ * module of the built server, enabled as the launcher enables it, without running any of the server.
+ *
+ * The server's folder arrives on stdin, so the build can start this process while it still bundles.
+ * Until then it loads `node:http`, which every server imports and which takes longest to load. If
+ * stdin ends without a folder, the build ended before it had a server.
  *
  * Each module is imported behind a module that throws. Node compiles a module and everything it
  * imports statically while linking it, before any of it runs, and evaluation stops at the module
@@ -135,10 +138,16 @@ import { constants, enableCompileCache, flushCompileCache } from "node:module";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
+const http = import("node:http");
+let input = "";
+for await (const chunk of process.stdin.setEncoding("utf8")) input += chunk;
+if (!input) process.exit(0);
+await http;
+
 // Node loads modules by their real path, as it loads the launcher. A portable entry is keyed by
 // its path from the cache folder, so a folder reached through a symlink would key every entry
 // differently from the server that reads it.
-const serverDir = realpathSync(process.argv[1]);
+const serverDir = realpathSync(input);
 const directory = join(serverDir, ${JSON.stringify(FARM_COMPILE_CACHE_DIR)});
 let portable = true;
 let enabled;

@@ -310,7 +310,11 @@ import {
   createFarmAzureEntry,
   resolveNitroAzureUtils,
 } from "./azure-entry";
-import { installFarmCompileCacheLauncher, prewarmFarmCompileCache } from "./compile-cache";
+import {
+  installFarmCompileCacheLauncher,
+  startFarmCompileCacheWarmer,
+  type FarmCompileCacheWarmer,
+} from "./compile-cache";
 import { FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE, fitFarmCloudflareOutput } from "./cloudflare-pages";
 import {
   createFarmPrerenderedPagesModule,
@@ -2168,25 +2172,34 @@ export async function buildUniversal(
 
     // Step 3: Build with Nitro using virtual bundle
     logger.info(`🚀 Building server with Nitro (preset: ${preset})...`);
-    await buildNitroUniversal(
-      config,
-      routeManager,
-      apiRouteManager,
-      serverRenderer,
-      preset,
-      root,
-      distDir,
-      ssrBundle,
-      ssrEntryFile,
-      clientOutputDir,
-      routeRuntimeManifest,
-      configuredHeaderRoutes,
-      nitroBuilderResultPromise,
-      lifecyclePluginManager,
-      markdownPrecompile?.pages,
-      usesFarmImage,
-      ssrResult.middlewareRoutes,
-    );
+    // Started beside Nitro's build, so compiling the finished server does not wait for Node to start.
+    const compileCacheWarmer = shipsFarmCompileCache(preset, config)
+      ? startFarmCompileCacheWarmer()
+      : undefined;
+    try {
+      await buildNitroUniversal(
+        config,
+        routeManager,
+        apiRouteManager,
+        serverRenderer,
+        preset,
+        root,
+        distDir,
+        ssrBundle,
+        ssrEntryFile,
+        clientOutputDir,
+        routeRuntimeManifest,
+        configuredHeaderRoutes,
+        nitroBuilderResultPromise,
+        lifecyclePluginManager,
+        markdownPrecompile?.pages,
+        usesFarmImage,
+        ssrResult.middlewareRoutes,
+        compileCacheWarmer,
+      );
+    } finally {
+      compileCacheWarmer?.stop();
+    }
 
     const runtimeManifestPath = await writeFarmRouteRuntimeManifest(
       path.join(root, distDir),
@@ -16818,6 +16831,15 @@ function getFarmRouteRuleHeaderNames(routeRules: ResolvedFarmConfig["routeRules"
   return [...names].sort();
 }
 
+/**
+ * Whether the server starts from V8's code cache. Only for a plain Node server: a desktop entry
+ * exports `start()` rather than listening on import, and a serverless or edge runtime gets a fresh
+ * filesystem per cold start, so a cache written at runtime would never be read back.
+ */
+function shipsFarmCompileCache(preset: string, config: ResolvedFarmConfig): boolean {
+  return preset === "node-server" && !config.desktop;
+}
+
 async function buildNitroUniversal(
   config: ResolvedFarmConfig,
   routeManager: RouteManager,
@@ -16836,6 +16858,7 @@ async function buildNitroUniversal(
   markdownPrecompiledPages?: Promise<Map<string, string>>,
   usesFarmImage = false,
   preloadedMiddlewareRoutes?: readonly UniversalMiddlewareRoute[],
+  compileCacheWarmer?: FarmCompileCacheWarmer,
 ) {
   // Nitro is only needed while producing the deployment artifact. Keeping the
   // import lazy prevents this build-only dependency from leaking into an
@@ -18671,14 +18694,10 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   }
 
   // `index.mjs` becomes the launcher that primes V8's code cache, with Nitro's
-  // built server moved beside it. Only for a plain Node server: a desktop entry
-  // exports `start()` rather than listening on import, and a serverless or edge
-  // runtime gets a fresh filesystem per cold start, so a cache written at runtime
-  // would never be read back.
+  // built server moved beside it.
   const compileCacheServerDir = path.join(outputDir, "server");
   const prewarmCompileCache =
-    preset === "node-server" &&
-    !desktopServerEntry &&
+    compileCacheWarmer !== undefined &&
     (await installFarmCompileCacheLauncher(compileCacheServerDir, fs));
 
   if (preset.startsWith("cloudflare")) {
@@ -18723,8 +18742,8 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
   }
 
   // After the plugins, which may still change the server's code.
-  if (prewarmCompileCache) {
-    const warmed = await prewarmFarmCompileCache(compileCacheServerDir, fs);
+  if (compileCacheWarmer && prewarmCompileCache) {
+    const warmed = await compileCacheWarmer.warm(compileCacheServerDir, fs);
     if (warmed.status === "compiled") {
       logger.info(`⚡ Compiled ${warmed.modules} server modules into V8's code cache`);
     } else if (warmed.status === "failed") {

@@ -1,3 +1,4 @@
+import { execFile, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import {
   createFarmCompileCacheLauncher,
@@ -44,20 +45,28 @@ export type FarmCompileCacheWarmResult =
   | { status: "off"; reason: string }
   | { status: "failed"; reason: string };
 
+export interface FarmCompileCacheWarmer {
+  /** Fill the code cache of a finished server, which has the launcher. Call it once. */
+  warm(serverDir: string, fs: typeof import("fs/promises")): Promise<FarmCompileCacheWarmResult>;
+  /** End the process. A build that fails before `warm` would leave it waiting. */
+  stop(): void;
+}
+
 /**
  * Fill the launcher's code cache at build time, so the server's first start reads it too: for a
  * container started from an image, every start is a first start.
  *
  * A separate Node process does it, because a process enables one compile cache and loads each
- * module once. Nothing depends on the result. When it fails, the folder is left empty and the
- * server writes the cache when it first starts, as it did before.
+ * module once. It starts now and waits for `warm`, so a build that calls this while it still
+ * bundles does not wait for Node to start. Nothing depends on the result. When it fails, the folder
+ * is left empty and the server writes the cache when it first starts, as it did before.
  */
-export async function prewarmFarmCompileCache(
-  serverDir: string,
-  fs: typeof import("fs/promises"),
-): Promise<FarmCompileCacheWarmResult> {
+export function startFarmCompileCacheWarmer(): FarmCompileCacheWarmer {
   if (process.versions.bun || process.versions.deno) {
-    return { status: "off", reason: "The build does not run on Node." };
+    return {
+      warm: async () => ({ status: "off", reason: "The build does not run on Node." }),
+      stop() {},
+    };
   }
   const env = { ...process.env };
   // The launcher ignores the output's folder when NODE_COMPILE_CACHE is set, but the deployment
@@ -65,28 +74,52 @@ export async function prewarmFarmCompileCache(
   delete env.NODE_COMPILE_CACHE;
   // Preloads belong to the app's runtime, and none of its code runs here.
   delete env.NODE_OPTIONS;
-  const { execFile } = await import("node:child_process");
-  let result: FarmCompileCacheWarmResult;
-  try {
-    const stdout = await new Promise<string>((resolve, reject) => {
-      execFile(
-        process.execPath,
-        ["--input-type=module", "--eval", FARM_COMPILE_CACHE_WARM_SOURCE, serverDir],
-        { env, maxBuffer: 16 * 1024 * 1024 },
-        (error, stdout, stderr) =>
-          error ? reject(new Error(stderr.trim() || error.message)) : resolve(stdout),
-      );
-    });
-    result = JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
-  } catch (error) {
-    result = { status: "failed", reason: error instanceof Error ? error.message : String(error) };
-  }
-  if (result.status === "failed") {
-    // Node checks every entry before it uses one, but a run that failed part way leaves bytes
-    // the output has no use for.
-    const cacheDir = path.join(serverDir, FARM_COMPILE_CACHE_DIR);
-    await fs.rm(cacheDir, { recursive: true, force: true });
-    await fs.mkdir(cacheDir);
-  }
-  return result;
+  let child!: ChildProcess;
+  const output = new Promise<string>((resolve, reject) => {
+    child = execFile(
+      process.execPath,
+      ["--input-type=module", "--eval", FARM_COMPILE_CACHE_WARM_SOURCE],
+      { env, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout, stderr) =>
+        error ? reject(new Error(stderr.trim() || error.message)) : resolve(stdout),
+    );
+  });
+  // `warm` reports a process that failed. Until it is called, nothing waits for the output.
+  output.catch(() => {});
+  // Writing to a process that already ended fails here too, and `output` has the reason.
+  child.stdin!.on("error", () => {});
+
+  return {
+    async warm(serverDir, fs) {
+      let result: FarmCompileCacheWarmResult;
+      try {
+        child.stdin!.end(serverDir);
+        result = JSON.parse((await output).trim().split("\n").at(-1) ?? "");
+      } catch (error) {
+        result = {
+          status: "failed",
+          reason: error instanceof Error ? error.message : String(error),
+        };
+      }
+      if (result.status === "failed") {
+        // Node checks every entry before it uses one, but a run that failed part way leaves bytes
+        // the output has no use for.
+        const cacheDir = path.join(serverDir, FARM_COMPILE_CACHE_DIR);
+        await fs.rm(cacheDir, { recursive: true, force: true });
+        await fs.mkdir(cacheDir);
+      }
+      return result;
+    },
+    stop() {
+      child.kill();
+    },
+  };
+}
+
+/** Fill the code cache of a server that is already built. */
+export function prewarmFarmCompileCache(
+  serverDir: string,
+  fs: typeof import("fs/promises"),
+): Promise<FarmCompileCacheWarmResult> {
+  return startFarmCompileCacheWarmer().warm(serverDir, fs);
 }

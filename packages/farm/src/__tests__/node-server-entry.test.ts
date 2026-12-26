@@ -15,7 +15,11 @@ import {
   FARM_NODE_ENV_MODULE_SOURCE,
   FARM_SERVER_MODULE_FILE,
 } from "../nitro/node-server-entry";
-import { installFarmCompileCacheLauncher, prewarmFarmCompileCache } from "../nitro/compile-cache";
+import {
+  installFarmCompileCacheLauncher,
+  prewarmFarmCompileCache,
+  startFarmCompileCacheWarmer,
+} from "../nitro/compile-cache";
 import { resolveFarmServerConfig } from "../server-http";
 
 describe("Farm production Node entry", () => {
@@ -470,6 +474,30 @@ describe("Farm production compile-cache prewarm", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
       await rm(copy, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("starts before there is a server and compiles the one it is given", async () => {
+    const warmer = startFarmCompileCacheWarmer();
+    const dir = await makeBuiltServer();
+    try {
+      expect(await warmer.warm(dir, fs)).toMatchObject({ status: "compiled", modules: 3 });
+      expect(await readdir(path.join(dir, ".compile-cache"))).not.toEqual([]);
+    } finally {
+      warmer.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("leaves the folder empty when its process ended early", async () => {
+    const warmer = startFarmCompileCacheWarmer();
+    const dir = await makeBuiltServer();
+    try {
+      warmer.stop();
+      expect(await warmer.warm(dir, fs)).toMatchObject({ status: "failed" });
+      expect(await readdir(path.join(dir, ".compile-cache"))).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   }, 30_000);
 
