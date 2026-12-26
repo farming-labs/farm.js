@@ -232,6 +232,77 @@ describe("config evaluation errors", () => {
   });
 });
 
+describe("Farm config file location", () => {
+  it("keeps import.meta and __dirname on the file they are written in", async () => {
+    const root = realpathSync(await createProject());
+    await mkdir(path.join(root, "config"));
+    await writeFile(path.join(root, "package.json"), JSON.stringify({ version: "1.2.3" }));
+    await writeFile(
+      path.join(root, "config", "paths.ts"),
+      [
+        'import { fileURLToPath } from "node:url";',
+        'const __dirname = fileURLToPath(new URL(".", import.meta.url));',
+        "export const own = __dirname;",
+        "export const file: string = import.meta.filename;",
+      ].join("\n"),
+    );
+    await writeFile(
+      path.join(root, "farm.config.ts"),
+      [
+        'import { readFileSync } from "node:fs";',
+        'import { fileURLToPath } from "node:url";',
+        'import { file, own } from "./config/paths";',
+        'const manifest = readFileSync(new URL("./package.json", import.meta.url), "utf8");',
+        "export default {",
+        "  version: JSON.parse(manifest).version,",
+        '  alias: fileURLToPath(new URL("./src", import.meta.url)),',
+        "  meta: [import.meta.dirname, import.meta.filename],",
+        "  common: [__dirname, __filename],",
+        "  imported: [own, file],",
+        "};",
+      ].join("\n"),
+    );
+
+    const configFile = path.join(root, "farm.config.ts");
+    await expect(loadConfig(root)).resolves.toMatchObject({
+      version: "1.2.3",
+      alias: path.join(root, "src"),
+      meta: [root, configFile],
+      common: [root, configFile],
+      imported: [path.join(root, "config") + path.sep, path.join(root, "config", "paths.ts")],
+    });
+  });
+
+  it("keeps __dirname in a CommonJS config", async () => {
+    for (const fileName of ["farm.config.cts", "farm.config.cjs", "farm.config.js"]) {
+      const root = realpathSync(await createProject());
+      await writeFile(
+        path.join(root, fileName),
+        'const path = require("node:path");\nmodule.exports = { content: path.join(__dirname, "content") };\n',
+      );
+
+      await expect(loadConfig(root)).resolves.toMatchObject({
+        content: path.join(root, "content"),
+      });
+    }
+  });
+
+  it("still points a load error at the line that throws", async () => {
+    const root = realpathSync(await createProject());
+    await writeFile(
+      path.join(root, "farm.config.ts"),
+      [
+        "interface Label { text: string }",
+        "const here: string = import.meta.url; function fail(): Label { throw new Error('bad'); }",
+        "export default { here, label: fail() };",
+      ].join("\n"),
+    );
+
+    const error = await loadConfig(root).catch((error) => error);
+    expect(error.message).toContain("bad (farm.config.ts:2:70)");
+  });
+});
+
 describe("Farm config file names", () => {
   it("loads farm.config.cts with an ES default export", async () => {
     const root = await createProject();

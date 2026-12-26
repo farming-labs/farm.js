@@ -476,6 +476,16 @@ export function getFarmConfigFileDependencies(configFile: string): readonly stri
   return farmConfigFileDependencies.get(path.resolve(configFile)) ?? [];
 }
 
+/** The config files of an app and its layers, with the project files that loading each one read. */
+export function getFarmConfigSourceFiles(
+  root: string,
+  layers: readonly ResolvedFarmLayer[] = [],
+): string[] {
+  return [findFarmConfigFile(root), ...layers.map((layer) => layer.configFile)].flatMap((file) =>
+    file ? [file, ...getFarmConfigFileDependencies(file)] : [],
+  );
+}
+
 /** @internal Records the project files a load of another config file, such as the docs config, read. */
 export function setFarmConfigFileDependencies(configFile: string, files: readonly string[]): void {
   farmConfigFileDependencies.set(path.resolve(configFile), files);

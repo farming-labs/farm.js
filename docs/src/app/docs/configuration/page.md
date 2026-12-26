@@ -67,6 +67,25 @@ When the config or a local module it imports throws during loading, `farm dev` a
 include the first source location they can map in the error message, such as `src/site.ts:3:11`.
 The same location appears when a config edit fails to load.
 
+### Paths next to the config
+
+`import.meta.dirname`, `import.meta.filename`, `import.meta.url`, `__dirname`, and `__filename` name
+the file they are written in, in the config and in a local module it imports:
+
+```ts title="farm.config.ts"
+import path from "node:path";
+import { defineConfig } from "@farm.js/core";
+
+export default defineConfig({
+  vite: { resolve: { alias: { "~": path.resolve(import.meta.dirname, "src") } } },
+});
+```
+
+The production server runs the config again when it needs its middleware, plugins, integrations, or
+storage. The build output holds the config's imports, but not a file the config reads, and there
+`import.meta` names the built server file. Import such a file instead, as in
+`import pkg from "./package.json"`.
+
 ### Programmatic development servers
 
 Without a config file, `createServer` and `startDevServer` from `@farm.js/core/server`
