@@ -3,6 +3,7 @@ import { createRoot, hydrateRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pluginHook } from "./plugin-hook";
 import { resolveConfig } from "../config";
+import { createRendererTheme } from "../renderer-client";
 import { _getRequestCookieReadCount, _runWithCurrentRequest } from "../server/request";
 import { getTheme as getClientTheme, setTheme, useTheme } from "../theme/client";
 import { resolveFarmThemeConfig } from "../theme/config";
@@ -116,6 +117,23 @@ describe("FARMJS theme configuration", () => {
     );
 
     expect(snapshot).toEqual({ theme: "light", resolvedTheme: "light", mounted: false });
+  });
+
+  // The Solid, Vue and Svelte bindings read this store. On the server it always said "light".
+  it("gives other renderers the request's theme on the server", async () => {
+    _setDefaultFarmThemeConfig({ default: "light", storageKey: "site-theme" });
+    const request = new Request("https://farmjs.dev/dashboard", {
+      headers: { cookie: "site-theme=dark" },
+    });
+    vi.stubGlobal("window", undefined);
+    try {
+      const snapshot = await _runWithCurrentRequest(request, () =>
+        createRendererTheme().getSnapshot(),
+      );
+      expect(snapshot).toEqual({ theme: "dark", resolvedTheme: "dark", mounted: false });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

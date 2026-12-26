@@ -23,14 +23,29 @@ import type { ServerFn } from "@farm.js/core/server-fn";
 import type { ServerQuery } from "@farm.js/core/server-query";
 import type { FarmI18nClientSnapshot, FarmI18nLocale, FarmTranslator } from "@farm.js/core/i18n";
 import type { FarmThemePreference, FarmThemeSnapshot } from "@farm.js/core/theme";
+import { isFarmSvelteHydrating } from "./hydration";
 
 function readableFarmStore<T>(store: FarmClientStore<T>, dispose?: () => void): Readable<T> {
   return readable(store.getSnapshot(), (set) => {
     const update = () => set(store.getSnapshot());
-    const unsubscribe = store.subscribe(update);
-    update();
+    let unsubscribe: (() => void) | undefined;
+    let stopped = false;
+    const start = () => {
+      if (stopped) return;
+      unsubscribe = store.subscribe(update);
+      update();
+    };
+    // A component that hydrates must render what the server did, so it starts from that snapshot
+    // and binds the store once Svelte has hydrated the page.
+    if (isFarmSvelteHydrating()) {
+      if (store.getServerSnapshot) set(store.getServerSnapshot());
+      queueMicrotask(start);
+    } else {
+      start();
+    }
     return () => {
-      unsubscribe();
+      stopped = true;
+      unsubscribe?.();
       dispose?.();
     };
   });

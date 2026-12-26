@@ -198,6 +198,21 @@ describe("renderer-neutral client primitives", () => {
     observer.dispose();
   });
 
+  // What the server rendered, which a binding renders while it hydrates.
+  it("keeps the server's idle snapshot of a query that is already cached", async () => {
+    const query = (async () => "wheat") as ServerQuery<void, string>;
+    const observer = createRendererQuery(query, undefined, { staleTime: 10_000 });
+    await observer.refetch();
+
+    expect(observer.getSnapshot()).toMatchObject({ status: "success", data: "wheat" });
+    expect(observer.getServerSnapshot!()).toMatchObject({
+      status: "idle",
+      pending: false,
+      data: undefined,
+    });
+    observer.dispose();
+  });
+
   // An action's response names the keys it invalidated. Marked stale but not read again, an
   // observed query kept showing what the action had just changed.
   it("reads an observed query again when an action invalidates it", async () => {
@@ -229,6 +244,7 @@ describe("renderer-neutral client primitives", () => {
 
   it("adapts theme and i18n runtimes as external stores", () => {
     const themeSnapshot = { theme: "dark", resolvedTheme: "dark", mounted: true } as const;
+    const serverSnapshot = { theme: "light", resolvedTheme: "light", mounted: false } as const;
     window.__FARM_THEME__ = {
       config: {
         enabled: true,
@@ -236,12 +252,13 @@ describe("renderer-neutral client primitives", () => {
         storageKey: "farm-theme",
         cookiePath: "/",
       },
-      serverSnapshot: themeSnapshot,
+      serverSnapshot,
       snapshot: themeSnapshot,
       setTheme: vi.fn(),
     };
     const theme = createRendererTheme();
     expect(theme.getSnapshot()).toEqual(themeSnapshot);
+    expect(theme.getServerSnapshot!()).toEqual(serverSnapshot);
     theme.setTheme("light");
     expect(window.__FARM_THEME__.setTheme).toHaveBeenCalledWith("light");
 
