@@ -33,9 +33,10 @@ export function createFarmDocsRuntimeHandler() {
         headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "no-cache" },
       });
     }
-    const page = pathname.replace(DATA_FILE, "");
+    const isData = pathname.endsWith(DATA_FILE);
+    const page = isData ? pathname.slice(0, -DATA_FILE.length) : pathname.replace(/\\/$/, "");
     if (!PAGES.includes(page)) return null;
-    if (page !== pathname) return Response.json({ data: { url: page } });
+    if (isData) return Response.json({ data: { url: page } });
     const head = '<link rel="stylesheet" href="/__docs/versioned.css?v=1"><link rel="stylesheet" href="/__docs/plain.css">';
     return new Response("<!doctype html><html><head>" + head + "</head><body><main>" + pathname + "</main></body></html>", {
       headers: { "Content-Type": "text/html; charset=utf-8" },
@@ -94,7 +95,10 @@ export default function middleware() {}
   return root;
 }
 
-function resolveDocsConfig(root: string, options: { basePath?: string } = {}) {
+function resolveDocsConfig(
+  root: string,
+  options: { basePath?: string; trailingSlash?: boolean } = {},
+) {
   return resolveConfig(
     {
       ...options,
@@ -179,6 +183,33 @@ describe("docs.prerender with a docs adapter that names its page data and styles
       expect(await fs.readFile(path.join(guideDir, "index.html"), "utf8")).toContain("Guide</h1>");
       await expect(fs.access(path.join(guideDir, "__farm_docs_data.json"))).rejects.toThrow();
       await expect(fs.access(path.join(publicDir, "app", "__docs"))).rejects.toThrow();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  it("keeps those files at their own URLs in an app with trailingSlash", async () => {
+    const root = await createDocsApp();
+    try {
+      const config = await resolveDocsConfig(root, { trailingSlash: true });
+      await build(config, { root, preset: config.deploy.preset });
+
+      const production = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+      try {
+        const page = await fetch(`${production.origin}/docs/guide/`);
+        expect(await page.text()).toContain("<main>/docs/guide/</main>");
+        const data = await fetch(`${production.origin}/docs/guide/__farm_docs_data.json`);
+        expect(data.headers.get("content-type")).toContain("application/json");
+        expect(await data.json()).toEqual({ data: { url: "/docs/guide" } });
+        const stylesheet = await fetch(`${production.origin}/__docs/versioned.css?v=1`);
+        expect(stylesheet.headers.get("content-type")).toContain("text/css");
+        expect(stylesheet.headers.get("cache-control")).toContain("immutable");
+      } finally {
+        await production.stop();
+      }
+      const publicDir = path.join(root, ".farm", ".output", "public");
+      await fs.access(path.join(publicDir, "docs", "guide", "__farm_docs_data.json"));
+      await fs.access(path.join(publicDir, "__docs", "versioned.css"));
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
