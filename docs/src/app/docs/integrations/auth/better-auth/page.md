@@ -36,6 +36,15 @@ The command adds `better-auth` and its SQLite driver, creates a local SQLite-bac
 `.env.example`, and, with `--ui`, adds a working sign-up, sign-in, session, and sign-out screen at
 `/integrations/better-auth`.
 
+pnpm runs a dependency's install script only when it's allowed, and the SQLite driver needs its own.
+New starters allow it. In other pnpm apps, add it and run `pnpm install` again; without it, the
+app stops with "Could not locate the bindings file".
+
+```yaml title="pnpm-workspace.yaml"
+allowBuilds:
+  better-sqlite3: true
+```
+
 ## Create the server instance
 
 **src/lib/auth.ts**

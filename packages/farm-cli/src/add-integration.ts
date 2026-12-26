@@ -443,6 +443,7 @@ export const autumnIntegration = autumn({
       "@types/better-sqlite3": "^7.6.13",
     },
     notes: [
+      'With pnpm, better-sqlite3 needs permission to run its install script. If the install lists it under "Ignored build scripts", add "better-sqlite3: true" under allowBuilds in pnpm-workspace.yaml and run pnpm install again.',
       "The generated SQLite database is intended for local development. Configure a persistent production database before deploying.",
       "Set BETTER_AUTH_SECRET to a high-entropy value of at least 32 characters.",
     ],

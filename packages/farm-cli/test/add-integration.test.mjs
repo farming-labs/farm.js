@@ -420,6 +420,8 @@ test("scaffolds a working Better Auth starter with its UI dependencies", async (
     assert.equal(packageJson.dependencies["better-auth"], "^1.6.22");
     assert.equal(packageJson.dependencies["better-sqlite3"], "^12.6.2");
     assert.equal(packageJson.devDependencies["@types/better-sqlite3"], "^7.6.13");
+    // pnpm skips the driver's install script until the app allows it, and the app then stops.
+    assert.ok(result.notes.some((note) => /"better-sqlite3: true" under allowBuilds/.test(note)));
     assert.match(auth, /emailAndPassword:/);
     assert.match(auth, /BETTER_AUTH_SECRET/);
     assert.match(auth, /getMigrations/);
