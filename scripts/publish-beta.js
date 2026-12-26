@@ -292,11 +292,20 @@ function tryPublishPackage(pkg) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function verifyAndRetryPublishes(packages) {
+/**
+ * Waits for every version to be visible, and publishes the ones that are missing. A package that
+ * npm rejects does not hold back the others: the rest of the release would stay unpublished while
+ * packages that are already out depend on it. Returns the rejected packages with their errors.
+ */
+async function verifyAndRetryPublishes(
+  packages,
+  { isVisible = isVersionVisible, publish = tryPublishPackage, wait = sleep } = {},
+) {
+  const rejected = [];
   let missing = packages;
   for (let attempt = 1; attempt <= VERIFY_ATTEMPTS; attempt += 1) {
-    missing = missing.filter((pkg) => !isVersionVisible(pkg.name, pkg.version));
-    if (missing.length === 0) return;
+    missing = missing.filter((pkg) => !isVisible(pkg.name, pkg.version));
+    if (missing.length === 0) return rejected;
 
     console.log(
       `${missing.length} package(s) not yet visible on the registry (attempt ${attempt}/${VERIFY_ATTEMPTS}): ${missing
@@ -304,21 +313,45 @@ async function verifyAndRetryPublishes(packages) {
         .join(", ")}`,
     );
     for (const pkg of missing) {
-      tryPublishPackage(pkg);
+      try {
+        publish(pkg);
+      } catch (error) {
+        console.error(error.message);
+        rejected.push({ pkg, error });
+      }
     }
-    if (attempt < VERIFY_ATTEMPTS) await sleep(VERIFY_DELAY_MS);
+    missing = missing.filter((pkg) => !rejected.some((entry) => entry.pkg === pkg));
+    if (missing.length > 0 && attempt < VERIFY_ATTEMPTS) await wait(VERIFY_DELAY_MS);
   }
 
-  missing = missing.filter((pkg) => !isVersionVisible(pkg.name, pkg.version));
+  missing = missing.filter((pkg) => !isVisible(pkg.name, pkg.version));
   if (missing.length > 0) {
     throw new Error(
       [
+        ...(rejected.length > 0 ? [describeRejectedPackages(rejected), ""] : []),
         `Timed out waiting for ${missing.length} package(s) to become visible on the registry:`,
         ...missing.map((pkg) => `- ${pkg.name}@${pkg.version}`),
         "Once the registry finalizes them, resume with: node scripts/publish-beta.js --verify-only",
       ].join("\n"),
     );
   }
+  return rejected;
+}
+
+function describeRejectedPackages(rejected) {
+  const needsTrustedPublisher = rejected.some(({ error }) => /\bENEEDAUTH\b/.test(error.message));
+  return [
+    `npm rejected ${rejected.length} package(s):`,
+    ...rejected.map(({ pkg, error }) => {
+      const code = /\bnpm (?:error|ERR!) code (\S+)/i.exec(error.message)?.[1];
+      return `- ${pkg.name}@${pkg.version}${code ? ` (${code})` : ""}`;
+    }),
+    ...(needsTrustedPublisher
+      ? [
+          "ENEEDAUTH in the workflow means that the package has no trusted publisher on npm. Add it as RELEASING.md describes, then re-run the workflow.",
+        ]
+      : []),
+  ].join("\n");
 }
 
 // A registry can list a version before its tarball is available. Once the version
@@ -413,8 +446,9 @@ async function main(args = process.argv.slice(2)) {
     }
   }
 
-  await verifyAndRetryPublishes(packages);
-  await verifyTarballs(packages);
+  const rejected = await verifyAndRetryPublishes(packages);
+  await verifyTarballs(packages.filter((pkg) => !rejected.some((entry) => entry.pkg === pkg)));
+  if (rejected.length > 0) throw new Error(describeRejectedPackages(rejected));
   run("pnpm", ["run", "dist-tags:promote-betas"]);
 }
 
@@ -426,6 +460,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  describeRejectedPackages,
   distTagForVersion,
   groupPackagesByDistTag,
   findStableCoreDependencyMismatches,
@@ -438,5 +473,6 @@ module.exports = {
   isRetryableStagedPublishError,
   parsePublishBetaArgs,
   publishArgs,
+  verifyAndRetryPublishes,
   verifyTarballs,
 };
