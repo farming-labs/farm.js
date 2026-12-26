@@ -749,6 +749,11 @@
       "import": "./dist/internal/navigation-neutral.mjs",
       "require": "./dist/internal/navigation-neutral.cjs"
     },
+    "./internal/i18n-client-neutral": {
+      "types": "./dist/internal/i18n-client-neutral.d.ts",
+      "import": "./dist/internal/i18n-client-neutral.mjs",
+      "require": "./dist/internal/i18n-client-neutral.cjs"
+    },
     "./internal/client-error-overlay": {
       "types": "./dist/internal/client-error-overlay.d.ts",
       "import": "./dist/internal/client-error-overlay.mjs",

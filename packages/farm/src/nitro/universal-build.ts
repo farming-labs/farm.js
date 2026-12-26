@@ -2496,7 +2496,7 @@ async function buildClient(
   const viteBuild = productionVite.build;
   const {
     farmIslandContainersPlugin,
-    farmNavigationPlugin,
+    farmRendererNeutralEntriesPlugin,
     farmPlugin,
     farmServerOnlyEntriesPlugin,
   } = await import("../vite");
@@ -3198,7 +3198,7 @@ async function buildClient(
             distDir: config.distDir || ".farm",
             sourceSnapshot,
           }),
-          farmNavigationPlugin(config.renderer),
+          farmRendererNeutralEntriesPlugin(config.renderer),
           farmDocsClientConfigPlugin(
             adapterOwnsDocsRuntime ? getFarmDocsAdapterConfigModule(config.docs) : undefined,
           ),
@@ -7531,7 +7531,7 @@ async function buildSSRInMemory(
   const viteBuild = productionVite.build;
   const {
     farmIslandContainersPlugin,
-    farmNavigationPlugin,
+    farmRendererNeutralEntriesPlugin,
     farmPlugin,
     farmServerOnlyEntriesPlugin,
   } = await import("../vite");
@@ -8000,7 +8000,7 @@ async function buildSSRInMemory(
           : []),
         { ...createReactProductionModePlugin(), enforce: "pre" as const },
         farmServerOnlyEntriesPlugin({ distDir: config.distDir || ".farm", sourceSnapshot }),
-        farmNavigationPlugin(config.renderer),
+        farmRendererNeutralEntriesPlugin(config.renderer),
         farmIslandContainersPlugin(config),
         farmPlugin(
           {

@@ -536,20 +536,24 @@ export function farmClientRootPlugin(): Plugin {
 
 /**
  * `@farm.js/core/navigation` exports React's router hooks next to `notFound()` and `redirect()`, so
- * loading it loads React. An app on another renderer doesn't install React, so the entry is an
- * alias there for the same functions without the hooks, on the server and in the browser, in
- * development and in builds. It is an alias, not a resolveId hook, because the development server
- * leaves a package import it externalizes for Node to resolve, unless the import matches an alias.
+ * loading it loads React. `@farm.js/core/i18n/client` has hooks next to `t()` and `format` in the
+ * same way, and Farm's own browser code imports it too. An app on another renderer doesn't install
+ * React, so both entries are aliases there for the same functions without the hooks, on the server
+ * and in the browser, in development and in builds. They are aliases, not a resolveId hook, because
+ * the development server leaves a package import it externalizes for Node to resolve, unless the
+ * import matches an alias.
  * `renderer: false` has no pages for these to act on and is left alone, and so is Preact, whose
  * plugin maps React's API to `preact/compat`, so the hooks run on Preact.
  */
-export function farmNavigationPlugin(renderer: FarmRenderer | false | undefined): Plugin {
+export function farmRendererNeutralEntriesPlugin(
+  renderer: FarmRenderer | false | undefined,
+): Plugin {
   const otherRenderer =
     !isFarmRendererDisabled(renderer) &&
     !isReactRenderer(renderer || undefined) &&
     (renderer || undefined)?.name !== "preact";
   return {
-    name: "farm:navigation",
+    name: "farm:renderer-neutral-entries",
     config() {
       if (!otherRenderer) return;
       return {
@@ -558,6 +562,10 @@ export function farmNavigationPlugin(renderer: FarmRenderer | false | undefined)
             {
               find: /^@farm\.js\/core\/navigation$/,
               replacement: "@farm.js/core/internal/navigation-neutral",
+            },
+            {
+              find: /^@farm\.js\/core\/i18n\/client$/,
+              replacement: "@farm.js/core/internal/i18n-client-neutral",
             },
           ],
         },
@@ -10147,7 +10155,7 @@ export async function defineConfig(config: FarmVitePluginOptions = {}): Promise<
       farmI18nClientBridgePlugin(),
       farmClientRootPlugin(),
       farmServerOnlyEntriesPlugin({ distDir: config.distDir || ".farm" }),
-      farmNavigationPlugin(config.renderer),
+      farmRendererNeutralEntriesPlugin(config.renderer),
       farmIslandContainersPlugin(config),
       farmPlugin(config),
       farmEnvironmentFunctionsPlugin(config),

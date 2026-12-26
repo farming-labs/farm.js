@@ -82,7 +82,10 @@ export function hydrateRoot() { return createRoot(); }
   "vite.js": "export function createFarmRendererPlugin() { return []; }\n",
 };
 
-async function createApp(config: Record<string, unknown>): Promise<string> {
+async function createApp(
+  config: Record<string, unknown>,
+  appFiles: Record<string, string> = {},
+): Promise<string> {
   const root = await fs.mkdtemp(path.join(packageRoot, ".tmp-navigation-without-react-"));
   roots.push(root);
   const coreLink = path.join(root, "node_modules", "@farm.js", "core");
@@ -98,6 +101,7 @@ export default function Crop({ params }) {
   return h("p", null, "Crop: " + params.name);
 }
 `,
+    ...appFiles,
     ...Object.fromEntries(
       Object.entries(rendererFiles).map(([file, source]) => [
         `node_modules/plain-renderer/${file}`,
@@ -112,11 +116,15 @@ export default function Crop({ params }) {
   return root;
 }
 
-async function resolveNavigation(server: ViteDevServer, root: string) {
+async function resolveEntry(
+  server: ViteDevServer,
+  root: string,
+  entry = "@farm.js/core/navigation",
+) {
   const page = path.join(root, "src", "app", "crops", "[name]", "page.js");
   const resolve = async (environment: "client" | "ssr") => {
     const { pluginContainer, depsOptimizer } = server.environments[environment];
-    const id = (await pluginContainer.resolveId("@farm.js/core/navigation", page))?.id ?? "";
+    const id = (await pluginContainer.resolveId(entry, page))?.id ?? "";
     // The browser gets a pre-bundled copy: compare the entry it was made from.
     const prebundled = depsOptimizer?.metadata.depInfoList.find(
       ({ file }) => file === id.split("?", 1)[0],
@@ -147,7 +155,7 @@ describe("@farm.js/core/navigation in an app on another renderer", () => {
     servers.push(server);
     await server.listen(await getAvailablePort());
 
-    expect(await resolveNavigation(server, root)).toEqual({
+    expect(await resolveEntry(server, root)).toEqual({
       client: "dist/internal/navigation-neutral.mjs",
       ssr: "dist/internal/navigation-neutral.mjs",
     });
@@ -195,13 +203,80 @@ describe("@farm.js/core/navigation in an app on another renderer", () => {
   }, 240_000);
 });
 
+/**
+ * `@farm.js/core/i18n/client` has React hooks next to `t()` and `format`. A build's browser entry
+ * imports it once `i18n` is configured, and so does what browser code gets for
+ * `@farm.js/core/i18n/server`, so `farm build` failed in every localized app without React.
+ */
+describe("@farm.js/core/i18n/client in an app on another renderer", () => {
+  const i18n = { locales: ["en", "fr"], defaultLocale: "en" };
+  const appFiles = {
+    "src/messages/en.json": '{"crop":"Wheat"}',
+    "src/messages/fr.json": '{"crop":"Bl\u00e9"}',
+    "src/app/market/page.js": `"use client";
+import { createElement as h } from "plain-renderer";
+import { format } from "@farm.js/core/i18n/client";
+import { t } from "@farm.js/core/i18n/server";
+export default function Market() {
+  return h("p", null, t("crop") + ": " + format.currency(49, "EUR"));
+}
+`,
+  };
+
+  it("resolves to the entry without React in development", async () => {
+    const root = await createApp({ renderer, i18n }, appFiles);
+    const server = await createServer({ root, renderer, i18n, images: { provider: "none" } });
+    servers.push(server);
+
+    expect(await resolveEntry(server, root, "@farm.js/core/i18n/client")).toEqual({
+      client: "dist/internal/i18n-client-neutral.mjs",
+      ssr: "dist/internal/i18n-client-neutral.mjs",
+    });
+  }, 60_000);
+
+  it("builds a localized app without importing React", async () => {
+    const root = await createApp({ renderer, i18n }, appFiles);
+    const config = await resolveConfig(
+      { ...(await loadConfig(root, undefined, "production")), root, srcDir: "src" },
+      "production",
+    );
+    const reactImports: string[] = [];
+    config.vite = {
+      ...config.vite,
+      plugins: [
+        ...(config.vite?.plugins ?? []),
+        {
+          name: "test:react-imports",
+          enforce: "pre",
+          resolveId(id: string, importer?: string) {
+            if (/^react(?:-dom)?(?:\/|$)/.test(id)) reactImports.push(`${importer} -> ${id}`);
+            return null;
+          },
+        },
+      ],
+    };
+    await build(config, { root, preset: "node-server" });
+    expect(reactImports).toEqual([]);
+
+    const server = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+    try {
+      const english = await fetch(`${server.origin}/market`);
+      expect(await english.text()).toContain("<p>Wheat: \u20ac49.00</p>");
+      const french = await fetch(`${server.origin}/fr/market`);
+      expect(await french.text()).toContain("<p>Bl\u00e9: 49,00\u00a0\u20ac</p>");
+    } finally {
+      await server.stop();
+    }
+  }, 240_000);
+});
+
 describe("@farm.js/core/navigation with React's API", () => {
   it("keeps the entry with React's hooks in a React app", async () => {
     const root = await createApp({});
     const server = await createServer({ root, images: { provider: "none" } });
     servers.push(server);
 
-    expect(await resolveNavigation(server, root)).toEqual({
+    expect(await resolveEntry(server, root)).toEqual({
       client: "dist/navigation.mjs",
       ssr: "dist/navigation.mjs",
     });
@@ -217,7 +292,7 @@ describe("@farm.js/core/navigation with React's API", () => {
     });
     servers.push(server);
 
-    expect(await resolveNavigation(server, root)).toEqual({
+    expect(await resolveEntry(server, root)).toEqual({
       client: "dist/navigation.mjs",
       ssr: "dist/navigation.mjs",
     });

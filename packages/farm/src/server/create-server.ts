@@ -10,7 +10,7 @@ import {
   farmClientRootPlugin,
   farmI18nClientBridgePlugin,
   farmIslandContainersPlugin,
-  farmNavigationPlugin,
+  farmRendererNeutralEntriesPlugin,
   farmPlugin,
   farmServerOnlyEntriesPlugin,
 } from "../vite";
@@ -566,7 +566,7 @@ export async function createServer(
                   ? readForProgrammaticRouteCache(programmaticRoutes, file, read)
                   : read(file),
             }),
-            farmNavigationPlugin(finalConfig.renderer),
+            farmRendererNeutralEntriesPlugin(finalConfig.renderer),
             farmIslandContainersPlugin(finalConfig),
             farmPlugin(finalConfig, pluginManager, deferredSetup, {
               programmaticRoutes,

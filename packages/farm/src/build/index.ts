@@ -446,7 +446,7 @@ async function createProjectModuleServer(
   root: string,
   buildLifetime: AbortSignal,
 ): Promise<ViteDevServer> {
-  const { farmNavigationPlugin, farmServerOnlyEntriesPlugin } = await import("../vite");
+  const { farmRendererNeutralEntriesPlugin, farmServerOnlyEntriesPlugin } = await import("../vite");
   const rendererVitePlugins = await loadFarmRendererVitePlugins(config.renderer, root, {
     ssr: true,
     buildLifetime,
@@ -478,7 +478,7 @@ async function createProjectModuleServer(
           prebundleServerPackages: true,
           distDir: config.distDir || ".farm",
         }),
-        farmNavigationPlugin(config.renderer),
+        farmRendererNeutralEntriesPlugin(config.renderer),
       ],
       server: {
         middlewareMode: true,
@@ -550,7 +550,7 @@ async function buildClient(
   const {
     farmI18nClientBridgePlugin,
     farmIslandContainersPlugin,
-    farmNavigationPlugin,
+    farmRendererNeutralEntriesPlugin,
     farmPlugin,
     farmServerOnlyEntriesPlugin,
   } = await import("../vite");
@@ -575,7 +575,7 @@ async function buildClient(
     plugins: [
       farmI18nClientBridgePlugin(),
       farmServerOnlyEntriesPlugin({ distDir: config.distDir || ".farm" }),
-      farmNavigationPlugin(config.renderer),
+      farmRendererNeutralEntriesPlugin(config.renderer),
       farmIslandContainersPlugin(config),
       farmPlugin(config, pluginManager),
       farmEnvironmentFunctionsPlugin(config),
