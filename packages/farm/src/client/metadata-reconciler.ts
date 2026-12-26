@@ -39,11 +39,8 @@ const OWNED_SELECTORS = [
  * an absent value means "keep what the document has", not "remove it". They
  * are only swept when the next page defines its own.
  */
-const ICON_SELECTORS = [
-  'link[rel="icon"]',
-  'link[rel="shortcut icon"]',
-  'link[rel="apple-touch-icon"]',
-].join(", ");
+// icon, shortcut icon, apple-touch-icon, and `icons.other` such as mask-icon.
+const ICON_SELECTOR = 'link[rel*="icon"]';
 const MANIFEST_SELECTOR = 'link[rel="manifest"]';
 
 const PAGE_JSON_LD_SELECTOR = `script[type="application/ld+json"][${MANAGED_ATTRIBUTE}]`;
@@ -88,7 +85,7 @@ export function applyFarmMetadataToDocument(metadata: NavigationMetadata, pathna
     document.head.insertBefore(element, charset ? charset.nextSibling : document.head.firstChild);
   }
   removeAll(PAGE_JSON_LD_SELECTOR);
-  if (metadata?.icons) removeAll(ICON_SELECTORS);
+  if (metadata?.icons) removeAll(ICON_SELECTOR);
   if (metadata?.manifest) removeAll(MANIFEST_SELECTOR);
 
   for (const element of Array.from(template.content.children)) {
