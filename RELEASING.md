@@ -84,6 +84,10 @@ version: `gh workflow run publish.yml --ref main -f tag=v<version>`.
 A package that npm rejects does not stop the others. The run publishes and verifies the rest, then
 fails with the names of the rejected packages. Fix those and re-run it.
 
+`@farm.js/create-app` is published last, because its starters pin the exact versions of the release.
+When a package is rejected it is not published at all, so new apps keep installing the previous
+release.
+
 During verification, only a missing version can trigger another publish. If `npm view`
 fails because of permissions, a network error or a registry outage, verification stops
 with the npm error. Resolve the lookup failure and rerun the workflow for the same tag.

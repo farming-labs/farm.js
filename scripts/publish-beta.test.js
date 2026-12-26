@@ -16,6 +16,7 @@ const {
   isRetryableStagedPublishError,
   parsePublishBetaArgs,
   publishArgs,
+  publishInOrder,
   verifyAndRetryPublishes,
   verifyTarballs,
 } = require("./publish-beta");
@@ -389,6 +390,33 @@ test("names the rejected packages when others stay invisible", async (t) => {
     /- @farm\.js\/msw@1\.0\.0 \(E403\)[\s\S]*Timed out waiting for 1 package\(s\)[\s\S]*- @farm\.js\/core@1\.0\.0/,
   );
   assert.equal(waits, 29);
+});
+
+test("publishes create-app after the packages its starters install", async () => {
+  const packages = ["core", "create-app", "solid"].map((name) => ({
+    name: `@farm.js/${name}`,
+    version: "1.0.0",
+  }));
+  const groups = [];
+  await publishInOrder(packages, async (group) => {
+    groups.push(group.map((pkg) => pkg.name));
+    return [];
+  });
+  assert.deepEqual(groups, [["@farm.js/core", "@farm.js/solid"], ["@farm.js/create-app"]]);
+});
+
+test("keeps create-app at the previous release when npm rejects a package", async () => {
+  const solid = { name: "@farm.js/solid", version: "1.0.0" };
+  const starters = { name: "@farm.js/create-app", version: "1.0.0" };
+  const groups = [];
+  await assert.rejects(
+    publishInOrder([starters, solid], async (group) => {
+      groups.push(group);
+      return [{ pkg: solid, error: new Error("npm error code ENEEDAUTH") }];
+    }),
+    /- @farm\.js\/solid@1\.0\.0 \(ENEEDAUTH\)[\s\S]*did not publish @farm\.js\/create-app/,
+  );
+  assert.deepEqual(groups, [[solid]]);
 });
 
 test("retries only the unavailable tarball and cleans up its isolated cache", async () => {
