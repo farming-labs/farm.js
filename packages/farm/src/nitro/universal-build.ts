@@ -5207,6 +5207,7 @@ ${layoutImports}
     ? `
 import { stripFarmLocaleFromPathname } from "@farm.js/core/i18n";
 import { _setFarmI18nClientSnapshot } from "@farm.js/core/i18n/client";
+import { isFarmLocaleChangeHref } from "@farm.js/core/internal/client-runtime";
 
 const farmI18nConfig = ${JSON.stringify(i18nRoutingConfig)};
 if (window.__FARM_I18N__) {
@@ -5215,6 +5216,10 @@ if (window.__FARM_I18N__) {
 
 function getFarmRoutePathname(pathname) {
   return stripFarmLocaleFromPathname(stripFarmBasePath(pathname), farmI18nConfig);
+}
+
+function isFarmLocaleChange(url) {
+  return isFarmLocaleChangeHref(url.href);
 }
 
 function isFarmLocaleDocumentChange(doc) {
@@ -5226,6 +5231,10 @@ function isFarmLocaleDocumentChange(doc) {
     : `
 function getFarmRoutePathname(pathname) {
   return stripFarmBasePath(pathname);
+}
+
+function isFarmLocaleChange() {
+  return false;
 }
 
 function isFarmLocaleDocumentChange() {
@@ -5316,7 +5325,11 @@ ${generateUniversalRouterStateProperties()}
       else window.location.href = href;
       return;
     }
-    if (isFarmDocsPath(url.pathname)) {
+    // Another locale's page loads as a document, so the page and its catalog change together.
+    if (
+      isFarmDocsPath(url.pathname) ||
+      (!options.refresh && options.action !== "pop" && isFarmLocaleChange(url))
+    ) {
       this.cancelActiveNavigation();
       if (options.replace || options.action === "replace") window.location.replace(href);
       else window.location.href = href;
@@ -5428,8 +5441,10 @@ ${generateUniversalRouterStateProperties()}
       this.finishNavigation(navigation);
       if (error?.name === "FarmDeploymentMismatchError") return;
       console.error("[Farm.js] Navigation error:", error);
-      if (action === "pop") window.location.reload();
-      else window.location.href = href;
+      // Assigning the URL the entry already shows loads nothing when it has a hash.
+      if (action === "pop" || (!options.refresh && window.location.href === url.href)) {
+        window.location.reload();
+      } else window.location.href = href;
     }
   },
 
@@ -5495,6 +5510,7 @@ ${generateUniversalRouterStateProperties()}
     const url = toFarmPageNavigationURL(requested);
     if (isFarmExternalNavigationURL(url, window.location.origin)) return;
     if (isFarmDocsPath(url.pathname)) return;
+    if (isFarmLocaleChange(url)) return;
     if (this.activeNavigation) {
       return this.whenNavigationSettles().then(() => {
         if (!isFarmCurrentPage(url, window.location)) {
@@ -6885,7 +6901,11 @@ ${
       else window.location.href = href;
       return;
     }
-    if (isFarmDocsPath(url.pathname)) {
+    // Another locale's page loads as a document, so the page and its catalog change together.
+    if (
+      isFarmDocsPath(url.pathname) ||
+      (!options.refresh && options.action !== "pop" && isFarmLocaleChange(url))
+    ) {
       this.cancelActiveNavigation();
       if (options.replace || options.action === "replace") window.location.replace(href);
       else window.location.href = href;
@@ -7203,8 +7223,10 @@ ${
       this.finishNavigation(navigation);
       if (error?.name === "FarmDeploymentMismatchError") return;
       console.error("[Farm.js] Navigation error:", error);
-      if (action === "pop") window.location.reload();
-      else window.location.href = href;
+      // Assigning the URL the entry already shows loads nothing when it has a hash.
+      if (action === "pop" || (!options.refresh && window.location.href === url.href)) {
+        window.location.reload();
+      } else window.location.href = href;
     }
   },
 
@@ -7427,6 +7449,7 @@ ${
     const url = toFarmPageNavigationURL(requested);
     if (isFarmExternalNavigationURL(url, window.location.origin)) return;
     if (isFarmDocsPath(url.pathname)) return;
+    if (isFarmLocaleChange(url)) return;
     if (this.activeNavigation) {
       return this.whenNavigationSettles().then(() => {
         if (!isFarmCurrentPage(url, window.location)) {

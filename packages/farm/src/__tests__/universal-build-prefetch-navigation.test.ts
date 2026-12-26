@@ -57,6 +57,7 @@ for (const [index, renderer] of ["html", "react"].entries()) {
         ${generateUniversalRouterStateRuntime()}
         const isFarmExternalNavigationURL = () => false;
         const isFarmDocsPath = () => false;
+        const isFarmLocaleChange = (url) => url.pathname.startsWith("/fr");
         const prefetchFarmClientRouteTable = () => {};
         return ({${generateUniversalRouterStateProperties()} prefetchCache: new Map(), ${methods[index]}${withPrefetch ? prefetchMethods[index] : ""}});
       `,
@@ -114,6 +115,12 @@ for (const [index, renderer] of ["html", "react"].entries()) {
       expect(fetch.mock.calls[0][0]).toBe(requested);
       requests[0].resolve(html("about"));
       await pending;
+    });
+
+    it("leaves a page in another locale to its document load", () => {
+      const { router, fetch } = setup(true);
+      expect(router.prefetch("/fr/about")).toBeUndefined();
+      expect(fetch).not.toHaveBeenCalled();
     });
 
     it("warms a link back to the outgoing page once navigation settles", async () => {
