@@ -78,14 +78,14 @@ export async function createFarmRendererPlugin(
     },
     // Farm's server build keeps react and react-dom external for non-React renderers, and a
     // bundler checks that list before any alias or resolveId hook. Rewrite the specifiers in
-    // Farm's own modules, the compiler runtime, and the app's modules instead, so Farm's hooks
-    // and compiled components run on the server with the same preact/compat they hydrate with,
-    // and an app without React installed still builds and starts.
+    // Farm's own modules, islx (which Farm's `Link` imports), the compiler runtime, and the app's
+    // modules instead, so Farm's hooks and compiled components run on the server with the same
+    // preact/compat they hydrate with, and an app without React installed still builds and starts.
     transform(code, id, transformOptions) {
       if (!transformOptions?.ssr) return null;
       const cleanId = normalizePath(id.split("?", 1)[0]);
       if (!/\.[cm]?[jt]sx?$/.test(cleanId)) return null;
-      const isFarmModule = /\/(?:farm|@farm\.js\/core|farm-react|@farm\.js\/react)\/dist\//.test(
+      const isFarmModule = /\/(?:farm|@farm\.js\/(?:core|islx|react)|farm-react)\/dist\//.test(
         cleanId,
       );
       const isAppModule =
@@ -97,13 +97,18 @@ export async function createFarmRendererPlugin(
       return rewriteReactSpecifiers(code, this.parse(code));
     },
     config: () => ({
-      // Load Farm, these bindings (which import Farm), and the compiler runtime through Vite on
-      // the server, so their react and react-dom imports take the preact/compat aliases there
+      // Load Farm, islx, these bindings (which import Farm), and the compiler runtime through Vite
+      // on the server, so their react and react-dom imports take the preact/compat aliases there
       // as they do in the browser. Left external, Node would load real React, which a Preact app
       // need not install, and server-rendered compiled components would mix React elements with
       // Preact ones.
       ssr: {
-        noExternal: ["@farm.js/core", "@farm.js/preact", ...(compiler ? ["@farm.js/react"] : [])],
+        noExternal: [
+          "@farm.js/core",
+          "@farm.js/islx",
+          "@farm.js/preact",
+          ...(compiler ? ["@farm.js/react"] : []),
+        ],
       },
     }),
   };
