@@ -403,6 +403,8 @@ test("generates a buildable starter application", async () => {
     assert.match(generatedPnpmWorkspace, /^packages:\n  - "\."$/m);
     assert.match(generatedPnpmWorkspace, /^allowBuilds:$/m);
     assert.match(generatedPnpmWorkspace, /^  "@prisma\/client": true$/m);
+    // `farm add integration better-auth` installs this driver, whose binding a script fetches.
+    assert.match(generatedPnpmWorkspace, /^  better-sqlite3: true$/m);
     assert.match(generatedPnpmWorkspace, /^  esbuild: true$/m);
     assert.match(generatedPnpmWorkspace, /^  sharp: true$/m);
     assert.match(generatedPnpmWorkspace, /^  vue-demi: true$/m);
@@ -524,6 +526,7 @@ test("generates the React Compiler starter with the shared dark starter UI", asy
       path.join(generatedDir, "pnpm-workspace.yaml"),
       "utf8",
     );
+    assert.match(generatedWorkspace, /^  better-sqlite3: true$/m);
     assert.match(generatedWorkspace, /^minimumReleaseAgeExclude:$/m);
     assert.match(generatedWorkspace, /^  - "@farm\.js\/\*"$/m);
 
