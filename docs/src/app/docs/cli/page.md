@@ -258,7 +258,8 @@ The Next.js migrator:
   folder to `public/`, and notes the metadata that links the icons and manifest
 - creates `farm.config.ts`, and a minimal root layout when needed
 - rewrites supported imports from `next`, `next/link`, `next/navigation`, `next/headers`,
-  `next/cache`, and `next/image`
+  `next/cache`, `next/image`, and `next/font/local`, whose fonts get the `family` that `localFont`
+  needs
 - names the copies of `.js` files that contain JSX `.jsx`, which Farm.js needs to compile them, and
   lists the files outside `app` to rename
 - updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`

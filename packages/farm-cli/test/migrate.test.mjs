@@ -459,6 +459,93 @@ test("rewrites Next imports in shared code outside the App Router", async () => 
   }
 });
 
+test("rewrites next/font/local to Farm.js's localFont", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  const kept = `import localFont from "next/font/local";
+
+export const old = localFont({ src: "./old.woff2", adjustFontFallback: "Times New Roman" });
+`;
+
+  try {
+    await mkdir(path.join(root, "app"));
+    await mkdir(path.join(root, "lib"));
+    await writeFile(
+      path.join(root, "app", "layout.tsx"),
+      `import localFont from "next/font/local";
+
+const geistSans = localFont({
+  src: "./fonts/geist.woff2",
+  variable: "--font-geist-sans",
+  weight: "100 900",
+});
+const brand = localFont({ src: "../public/brand.woff2", adjustFontFallback: false });
+
+export default function Layout({ children }) {
+  return <html className={geistSans.variable + brand.className}>{children}</html>;
+}
+`,
+    );
+    await writeFile(
+      path.join(root, "lib", "fonts.ts"),
+      `import loadFont from 'next/font/local'
+
+export const serif = loadFont({
+  src: [
+    { path: 'serif/regular.woff2', weight: '400', style: 'normal' },
+    { path: '../app/fonts/bold.woff2', weight: '700' },
+  ],
+  adjustFontFallback: false,
+  display: 'swap',
+})
+`,
+    );
+    await writeFile(path.join(root, "lib", "old.ts"), kept);
+
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    assert.deepEqual(
+      plan.manual.filter((note) => note.includes("next/font")),
+      ["Review lib/old.ts; it still imports next/font/local."],
+    );
+    await migrateFarm({ root, source: "next", write: true });
+
+    assert.equal(
+      await readFile(path.join(root, "src", "app", "layout.tsx"), "utf8"),
+      `import { localFont } from "@farm.js/core/font";
+
+const geistSans = localFont({
+  family: "geistSans",
+  src: "./fonts/geist.woff2",
+  variable: "--font-geist-sans",
+  weight: "100 900",
+});
+const brand = localFont({ family: "brand", src: "../../public/brand.woff2" });
+
+export default function Layout({ children }) {
+  return <html className={geistSans.variable + brand.className}>{children}</html>;
+}
+`,
+    );
+    // Next.js reads a src without a leading dot from the folder of the file.
+    assert.equal(
+      await readFile(path.join(root, "lib", "fonts.ts"), "utf8"),
+      `import { localFont as loadFont } from "@farm.js/core/font"
+
+export const serif = loadFont({
+  family: "serif",
+  src: [
+    { path: './serif/regular.woff2', weight: '400', style: 'normal' },
+    { path: '../src/app/fonts/bold.woff2', weight: '700' },
+  ],
+  display: 'swap',
+})
+`,
+    );
+    assert.equal(await readFile(path.join(root, "lib", "old.ts"), "utf8"), kept);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("leaves Next imports Farm does not export in place and names them", async () => {
   const root = await createTempProject({
     dependencies: { next: "latest", react: "latest", "react-dom": "latest" },
