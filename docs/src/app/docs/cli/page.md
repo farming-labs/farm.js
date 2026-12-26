@@ -264,9 +264,14 @@ regular-expression syntax that needs a `RegExp`.
 The TanStack migrator:
 
 - converts file routes from `src/routes` or `routes` into `src/app/**/page.tsx`
-- maps `$id` to `[id]` and `$` to `[...splat]`
+- maps `$id` to `[id]` and `$` to `[...splat]`, and follows TanStack's other file names, such as
+  `posts/route.tsx`, `posts.lazy.tsx`, `posts_.$id.tsx`, and `-components/`
 - adds a default export for simple `component: ComponentName` route files
 - updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`
+
+**Layouts and server routes.** A layout route such as `posts.tsx` with an `<Outlet />`, and a server
+route such as `api/users.ts`, are not copied. The migrator names the `layout.tsx` or `route.ts` file
+each one belongs in.
 
 **Route guards.** A pathless `_layout` (or `__root`) route whose `beforeLoad` guards child routes
 is flattened away, so the migrator warns that the check is not active until it moves into
