@@ -245,6 +245,10 @@ Both migrators, Next.js and TanStack, leave source files in place and print manu
 framework-specific APIs. A file that moves to another folder keeps its relative imports working:
 their paths are rewritten to reach the same files.
 
+The `farm.config.ts` they create also resolves the import paths in `tsconfig.json` or
+`jsconfig.json` that Farm.js does not know, such as `"@/*": ["./*"]`. When the project already has a
+config, a review note shows the lines to add.
+
 ### Next.js App Router
 
 The Next.js migrator:
