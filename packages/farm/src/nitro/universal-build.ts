@@ -8043,6 +8043,11 @@ async function buildSSRInMemory(
               createVercelOgFontInlinePlugin(edgeMetadataImageRuntime.runtime),
             ]
           : []),
+        // A Worker's React stays external for its own bundler. A CommonJS file bundled here would
+        // `require()` it while the Worker runs, where no module has that name.
+        ...(preset === "cloudflare-module" && isReactRenderer(config.renderer)
+          ? [productionVite.esmExternalRequirePlugin({ external: [/^react(?:-dom)?(?:\/|$)/] })]
+          : []),
         { ...createReactProductionModePlugin(), enforce: "pre" as const },
         farmServerOnlyEntriesPlugin({ distDir: config.distDir || ".farm", sourceSnapshot }),
         farmRendererNeutralEntriesPlugin(config.renderer),
