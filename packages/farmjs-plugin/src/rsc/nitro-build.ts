@@ -26,7 +26,6 @@ import {
   FARM_NODE_ENV_MODULE_SOURCE,
   type PrerenderCompressionQueue,
 } from "@farm.js/core/internal/production-node-env";
-import { resolveCloudflareProcessEnvFlags } from "@farm.js/core/deployment";
 import { resolveRscBuildOutputPath } from "./build-paths.js";
 import { isRscWorkersPreset } from "./presets.js";
 import {
@@ -973,15 +972,25 @@ async function startFromCodeCacheAsCore(serverDir: string): Promise<void> {
 }
 
 /**
- * Puts the worker's vars and secrets in `process.env`, as core's Cloudflare builds do: Nitro writes
- * a compatibility date from before Workers did that by default.
+ * Adds the compatibility flags core's Cloudflare builds add, since Nitro writes a compatibility date
+ * from before Workers did these by default: the worker's vars and secrets in `process.env`, and the
+ * Node.js modules that packages import. Loaded here, not with this module: older versions of
+ * @farm.js/core have fewer of them.
  */
-function populateWorkerProcessEnv(serverDir: string): void {
+async function addWorkerCompatibilityFlagsAsCore(serverDir: string): Promise<void> {
   const wranglerPath = path.join(serverDir, "wrangler.json");
   // `cloudflare.deployConfig: false` writes no Wrangler config.
   if (!existsSync(wranglerPath)) return;
+  const core = await import("@farm.js/core/deployment");
   const wrangler = JSON.parse(readFileSync(wranglerPath, "utf-8")) as Record<string, unknown>;
-  const flags = resolveCloudflareProcessEnvFlags(wrangler);
+  let flags: string[] | undefined;
+  for (const resolve of [
+    core.resolveCloudflareProcessEnvFlags,
+    core.resolveCloudflareNodeModuleFlags,
+  ]) {
+    if (typeof resolve !== "function") continue;
+    flags = resolve({ ...wrangler, ...(flags ? { compatibility_flags: flags } : {}) }) ?? flags;
+  }
   if (!flags) return;
   writeFileSync(
     wranglerPath,
@@ -1227,7 +1236,7 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   // Nitro may group the entry differently by builder. Make copied-dist imports
   // relative to the emitted chunk so output survives moving away from the project.
   rewriteRscEntryImports(serverDir, serverDistDir);
-  if (workers) populateWorkerProcessEnv(serverDir);
+  if (workers) await addWorkerCompatibilityFlagsAsCore(serverDir);
   // Last, once the server's files are as they will run.
   if (preset === "node-server") await startFromCodeCacheAsCore(serverDir);
 

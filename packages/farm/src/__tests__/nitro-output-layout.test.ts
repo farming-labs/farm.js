@@ -93,22 +93,30 @@ describe("Cloudflare process.env flag", () => {
   });
 });
 
-describe("Cloudflare node:fs and node:os flags", () => {
+describe("Cloudflare node:fs, node:os and node:process flags", () => {
   const resolve = (date: string, flags: string[]) =>
     resolveCloudflareNodeModuleFlags({ compatibility_date: date, compatibility_flags: flags });
 
-  it("enables both modules for a compatibility date before Workers had them", () => {
+  it("enables the modules for a compatibility date before Workers had them", () => {
     expect(resolve("2024-12-01", ["nodejs_compat"])).toEqual([
       "nodejs_compat",
       "enable_nodejs_fs_module",
       "enable_nodejs_os_module",
+      "enable_nodejs_process_v2",
     ]);
   });
 
   it("leaves a module the app already turned on or off", () => {
-    expect(resolve("2024-12-01", ["nodejs_compat", "disable_nodejs_fs_module"])).toEqual([
+    expect(
+      resolve("2024-12-01", [
+        "nodejs_compat",
+        "disable_nodejs_fs_module",
+        "disable_nodejs_process_v2",
+      ]),
+    ).toEqual([
       "nodejs_compat",
       "disable_nodejs_fs_module",
+      "disable_nodejs_process_v2",
       "enable_nodejs_os_module",
     ]);
     expect(
@@ -116,6 +124,7 @@ describe("Cloudflare node:fs and node:os flags", () => {
         "nodejs_compat",
         "enable_nodejs_fs_module",
         "disable_nodejs_os_module",
+        "enable_nodejs_process_v2",
       ]),
     ).toBeUndefined();
   });

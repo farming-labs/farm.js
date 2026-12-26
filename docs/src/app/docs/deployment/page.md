@@ -989,6 +989,11 @@ Farm.js adds the `nodejs_compat_populate_process_env` flag to it.
 It leaves the flags alone when your own Wrangler config sets a date from `2025-04-01` on, which
 fills `process.env` already, or opts out with `nodejs_compat_do_not_populate_process_env`.
 
+That date is also from before Workers had `node:fs`, `node:os` and all of `node:process`, which many
+packages import: react-markdown calls `process.cwd()`, for example. Farm.js turns them on with the
+`enable_nodejs_fs_module`, `enable_nodejs_os_module` and `enable_nodejs_process_v2` flags. A config
+with a date from `2025-09-15` on has them already, and the matching `disable_` flag keeps one off.
+
 ## Preview deployments
 
 Set `agent.noindexPreviews` to keep preview deployments out of search results:

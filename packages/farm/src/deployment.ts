@@ -289,18 +289,23 @@ export function resolveCloudflareProcessEnvFlags(wrangler: {
   return [...flags, CLOUDFLARE_POPULATE_PROCESS_ENV_FLAG];
 }
 
-/** Node.js modules Workers have only from this compatibility date, or with a flag of their own. */
-const CLOUDFLARE_DATED_NODE_MODULES = ["fs", "os"];
+/**
+ * Workers have these Node.js modules only from this compatibility date, or with a flag of their own.
+ * `node:process` exists before it, but without most of its members, such as `cwd()`.
+ */
+const CLOUDFLARE_DATED_NODE_MODULES = ["nodejs_fs_module", "nodejs_os_module", "nodejs_process_v2"];
 const CLOUDFLARE_DATED_NODE_MODULES_DATE = "2025-09-15";
 
 /**
  * The compatibility flags a generated Wrangler config needs so the worker starts when its code
- * imports `node:fs` or `node:os`, or undefined when it needs no change.
+ * imports `node:fs` or `node:os`, and gets the whole module from `node:process`, or undefined when
+ * it needs no change.
  *
  * Farm builds Workers at a compatibility date before Workers had these modules, and a static
  * import of a missing module stops the whole worker. Packages import them without needing them
- * there, as Better Auth's telemetry does. A module the app turns off stays off, since workerd
- * refuses to start with both flags.
+ * there, as Better Auth's telemetry does, and react-markdown calls `cwd()` of `node:process` for
+ * each document. A module the app turns off stays off, since workerd refuses to start with both
+ * flags.
  */
 export function resolveCloudflareNodeModuleFlags(wrangler: {
   compatibility_date?: unknown;
@@ -311,9 +316,7 @@ export function resolveCloudflareNodeModuleFlags(wrangler: {
   if (typeof date !== "string" || date >= CLOUDFLARE_DATED_NODE_MODULES_DATE) return undefined;
   if (!Array.isArray(flags) || !flags.includes("nodejs_compat")) return undefined;
   const added = CLOUDFLARE_DATED_NODE_MODULES.filter(
-    (name) =>
-      !flags.includes(`enable_nodejs_${name}_module`) &&
-      !flags.includes(`disable_nodejs_${name}_module`),
-  ).map((name) => `enable_nodejs_${name}_module`);
+    (name) => !flags.includes(`enable_${name}`) && !flags.includes(`disable_${name}`),
+  ).map((name) => `enable_${name}`);
   return added.length > 0 ? [...flags, ...added] : undefined;
 }
