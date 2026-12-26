@@ -81,6 +81,9 @@ the Actions tab, because versions already on npm are skipped. When the failure w
 scripts, fix them on `main` and publish the same tag again with those scripts, without a new
 version: `gh workflow run publish.yml --ref main -f tag=v<version>`.
 
+A package that npm rejects does not stop the others. The run publishes and verifies the rest, then
+fails with the names of the rejected packages. Fix those and re-run it.
+
 During verification, only a missing version can trigger another publish. If `npm view`
 fails because of permissions, a network error or a registry outage, verification stops
 with the npm error. Resolve the lookup failure and rerun the workflow for the same tag.

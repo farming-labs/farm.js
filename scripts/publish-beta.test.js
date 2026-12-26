@@ -5,6 +5,7 @@ const { test } = require("node:test");
 
 const {
   assertPackagesBuilt,
+  describeRejectedPackages,
   distTagForVersion,
   findMissingEntryFiles,
   manifestEntryFiles,
@@ -15,6 +16,7 @@ const {
   isRetryableStagedPublishError,
   parsePublishBetaArgs,
   publishArgs,
+  verifyAndRetryPublishes,
   verifyTarballs,
 } = require("./publish-beta");
 
@@ -330,6 +332,63 @@ test("refuses to publish a package whose build output is missing", () => {
   onDisk.add(path.join(dir, "dist", "index.js"));
   onDisk.add(path.join(dir, "dist", "index.d.ts"));
   assert.doesNotThrow(() => assertPackagesBuilt([ui], exists));
+});
+
+test("publishes the rest of a release when npm rejects a package", async (t) => {
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "error", () => {});
+  const packages = ["core", "msw", "polar"].map((name) => ({
+    name: `@farm.js/${name}`,
+    version: "1.0.0",
+  }));
+  const visible = new Set(["@farm.js/core"]);
+  const attempts = [];
+  let waits = 0;
+  const rejected = await verifyAndRetryPublishes(packages, {
+    isVisible: (name) => visible.has(name),
+    publish({ name }) {
+      attempts.push(name);
+      if (name === "@farm.js/msw") {
+        throw new Error(`Failed to republish ${name}@1.0.0:\nnpm error code ENEEDAUTH`);
+      }
+      visible.add(name);
+    },
+    wait: () => waits++,
+  });
+
+  assert.deepEqual(attempts, ["@farm.js/msw", "@farm.js/polar"]);
+  assert.equal(waits, 1);
+  assert.deepEqual(
+    rejected.map(({ pkg }) => pkg.name),
+    ["@farm.js/msw"],
+  );
+  assert.match(
+    describeRejectedPackages(rejected),
+    /^npm rejected 1 package\(s\):\n- @farm\.js\/msw@1\.0\.0 \(ENEEDAUTH\)\n.*trusted publisher.*RELEASING\.md/,
+  );
+});
+
+test("names the rejected packages when others stay invisible", async (t) => {
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "error", () => {});
+  let waits = 0;
+  await assert.rejects(
+    verifyAndRetryPublishes(
+      [
+        { name: "@farm.js/core", version: "1.0.0" },
+        { name: "@farm.js/msw", version: "1.0.0" },
+      ],
+      {
+        isVisible: () => false,
+        publish({ name }) {
+          if (name === "@farm.js/msw") throw new Error("npm error code E403");
+        },
+        wait: () => waits++,
+      },
+    ),
+    /- @farm\.js\/msw@1\.0\.0 \(E403\)[\s\S]*Timed out waiting for 1 package\(s\)[\s\S]*- @farm\.js\/core@1\.0\.0/,
+  );
+  assert.equal(waits, 29);
 });
 
 test("retries only the unavailable tarball and cleans up its isolated cache", async () => {
