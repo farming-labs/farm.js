@@ -20,7 +20,7 @@ export {
   readFarmLinkNavigateOptions,
   targetsCurrentContext,
 } from "./link-navigation";
-export { rememberFarmLinkLocale } from "../i18n/client-state";
+export { isFarmLocaleChangeHref, rememberFarmLinkLocale } from "../i18n/client-state";
 export { _hydrateFarmTheme, readFarmDocumentTheme } from "../theme/navigation";
 export { createFarmMetadataHeadReconciler, reconcileFarmDocumentHead } from "./document-head";
 export {

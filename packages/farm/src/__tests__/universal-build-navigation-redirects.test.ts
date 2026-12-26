@@ -72,6 +72,7 @@ for (const [index, renderer] of ["html", "react"].entries()) {
           const isFarmExternalNavigationURL = () => false;
           const isFarmBlockedNavigationURL = () => false;
           const isFarmDocsPath = () => false;
+          const isFarmLocaleChange = (url) => url.pathname.startsWith("/base/fr");
           const matchRoute = () => null;
           const loadFarmClientRouteTable = () => null;
           const cancelPendingPageHydration = () => {};
@@ -185,6 +186,40 @@ for (const [index, renderer] of ["html", "react"].entries()) {
         }
       },
     );
+
+    it.each(["push", "replace"])(
+      "opens a page in another locale as a document for %s, without fetching it",
+      async (action) => {
+        const { router, window, runtime, fetch } = setup();
+        await router.navigate("/base/fr/about#team", { action });
+        if (action === "replace") {
+          expect(window.location.replace).toHaveBeenCalledWith("/base/fr/about#team");
+        } else {
+          expect(window.location.href).toBe("/base/fr/about#team");
+        }
+        expect(fetch).not.toHaveBeenCalled();
+        // Client plugins see no failed navigation.
+        expect(runtime.beginNavigation).not.toHaveBeenCalled();
+        expect(router.activeNavigation).toBeNull();
+      },
+    );
+
+    it("reloads when a navigation fails after its URL is already shown", async () => {
+      const { router, window, runtime, fetch } = setup();
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        fetch.mockImplementation(async () => {
+          // Assigning this URL again would only scroll to its hash.
+          window.location.href = "https://example.test/base/broken#team";
+          throw new Error("the page could not be shown");
+        });
+        await router.navigate("/base/broken#team");
+        expect(window.location.reload).toHaveBeenCalledTimes(1);
+        expect(runtime.failNavigation).toHaveBeenCalledTimes(1);
+      } finally {
+        error.mockRestore();
+      }
+    });
 
     it("shares a pending redirect without a second speculative request", async () => {
       const { router, fetch, prefetch, window } = setup();
