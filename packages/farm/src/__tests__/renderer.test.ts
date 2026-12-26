@@ -356,7 +356,7 @@ describe("renderer configuration", () => {
             write: false,
             minify: false,
             lib: { entry: path.join(root, "page.tsx"), formats: ["es"] },
-            rolldownOptions: { external: /jsx-(?:dev-)?runtime$/ },
+            rolldownOptions: { external: /jsx-(?:dev-)?runtime$|^injected$/ },
           },
         });
         const [bundle] = [output].flat() as Array<{ output: Array<{ code?: string }> }>;
@@ -385,6 +385,19 @@ describe("renderer configuration", () => {
       ).toMatch(/from "@acme\/jsx\/jsx-(?:dev-)?runtime"/);
       expect(
         await compile(resolveFarmRenderer(), {}, { oxc: { jsx: { runtime: "classic" } } }),
+      ).toContain("React.createElement");
+    });
+
+    it("keeps the esbuild options that Vite turns into oxc ones", async () => {
+      const code = await compile(
+        resolveFarmRenderer(),
+        { jsx: "preserve" },
+        { esbuild: { jsxDev: true, jsxInject: 'import "injected";' } },
+      );
+      expect(code).toMatch(/from "react\/jsx-dev-runtime"/);
+      expect(code).toContain('import "injected"');
+      expect(
+        await compile(resolveFarmRenderer(), {}, { esbuild: { jsx: "transform", jsxDev: false } }),
       ).toContain("React.createElement");
     });
   });
