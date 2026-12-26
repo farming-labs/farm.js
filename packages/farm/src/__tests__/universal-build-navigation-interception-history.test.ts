@@ -129,6 +129,7 @@ function setup(
       const isFarmExternalNavigationURL = (url, origin) => url.origin !== origin;
       const isFarmBlockedNavigationURL = () => false;
       const isFarmDocsPath = () => false;
+      const toFarmPageNavigationURL = (url) => url;
       const matchRoute = () => null;
       const loadFarmClientRouteTable = () => null;
       const cancelPendingPageHydration = () => {};

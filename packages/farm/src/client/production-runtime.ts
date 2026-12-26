@@ -10,7 +10,7 @@ export { loadFarmTraversedPage } from "./early-traversal";
 export { createClientPluginManager } from "./plugin";
 export { createPluginlessClientRuntime } from "./pluginless-runtime";
 export { createFarmSearchParams, searchParamsToObject } from "../search-params";
-export { setFarmTrailingSlashPreference } from "../trailing-slash";
+export { setFarmTrailingSlashPreference, toFarmPageNavigationURL } from "../trailing-slash";
 export { setFarmBasePath, stripFarmBasePath } from "../base-path";
 export { getHashTargetElement } from "./hash-target";
 export { getFarmPrefetchHref } from "./link-prefetch-href";

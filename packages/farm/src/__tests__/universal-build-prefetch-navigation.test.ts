@@ -11,6 +11,7 @@ import {
   createFarmDeploymentRequestHeaders,
   isFarmDeploymentMismatchResponse,
 } from "../deployment";
+import { setFarmTrailingSlashPreference, toFarmPageNavigationURL } from "../trailing-slash";
 import {
   generateUniversalRouterStateProperties,
   generateUniversalRouterStateRuntime,
@@ -24,7 +25,10 @@ const prefetchMethods = [...source.matchAll(/  prefetch: function\(href\) \{[^]*
   ([method]) => method,
 );
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  setFarmTrailingSlashPreference(false);
+});
 
 const html = (body: string) =>
   new Response(body, { headers: { "Content-Type": "text/html; charset=utf-8" } });
@@ -48,6 +52,7 @@ for (const [index, renderer] of ["html", "react"].entries()) {
         "isFarmDeploymentMismatchResponse",
         "createFarmDeploymentMismatchError",
         "getFarmIslandValueHeaders",
+        "toFarmPageNavigationURL",
         `
         ${generateUniversalRouterStateRuntime()}
         const isFarmExternalNavigationURL = () => false;
@@ -64,6 +69,7 @@ for (const [index, renderer] of ["html", "react"].entries()) {
         isFarmDeploymentMismatchResponse,
         createFarmDeploymentMismatchError,
         getFarmIslandValueHeaders,
+        toFarmPageNavigationURL,
       );
       const requests: Array<{
         resolve(response: Response): void;
@@ -95,6 +101,18 @@ for (const [index, renderer] of ["html", "react"].entries()) {
       const pending = router.prefetch("/");
       expect(fetch).toHaveBeenCalledTimes(1);
       requests[0].resolve(html("home"));
+      await pending;
+    });
+
+    it.each([
+      [false, "/about/", "/about"],
+      [true, "/about", "/about/"],
+    ])("with trailingSlash %s, warms %s at %s", async (trailingSlash, href, requested) => {
+      const { router, fetch, requests } = setup(true);
+      setFarmTrailingSlashPreference(trailingSlash);
+      const pending = router.prefetch(href);
+      expect(fetch.mock.calls[0][0]).toBe(requested);
+      requests[0].resolve(html("about"));
       await pending;
     });
 

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // Exercise the expressions actually emitted for both production renderers,
 // including the public shallow-history helpers, rather than a copied resolver.
 const source = readFileSync(new URL("../nitro/universal-build.ts", import.meta.url), "utf8");
-const expressions = [...source.matchAll(/const url = (new URL\(href[^;]+);/g)];
+const expressions = [...source.matchAll(/const (?:url|requested) = (new URL\(href[^;]+);/g)];
 
 describe("production document-relative URLs", () => {
   it("covers navigation, prefetch and shallow history in the generated clients", () => {
