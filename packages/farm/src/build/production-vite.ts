@@ -1,6 +1,7 @@
 import type {
   build as viteBuild,
   createServer as createViteServer,
+  esmExternalRequirePlugin,
   loadEnv as viteLoadEnv,
 } from "vite";
 
@@ -10,6 +11,7 @@ export interface FarmProductionViteRuntime {
   build: typeof viteBuild;
   createServer: typeof createViteServer;
   loadEnv: typeof viteLoadEnv;
+  esmExternalRequirePlugin: typeof esmExternalRequirePlugin;
   builder: FarmProductionViteBuilder;
 }
 
@@ -32,6 +34,7 @@ export async function loadFarmProductionVite(): Promise<FarmProductionViteRuntim
     build: runtime.build,
     createServer: runtime.createServer,
     loadEnv: runtime.loadEnv,
+    esmExternalRequirePlugin: runtime.esmExternalRequirePlugin,
     builder: "rolldown",
   };
 }
