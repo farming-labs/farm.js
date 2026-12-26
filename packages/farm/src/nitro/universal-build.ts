@@ -199,6 +199,7 @@ import {
 } from "../docs/last-modified";
 import {
   generateFarmDocsSearchClientRuntime,
+  generateFarmDocsSearchRendererLoader,
   isFarmDocsSearchEnabled,
   resolveFarmDocsSearchClientModule,
 } from "../docs/search-client";
@@ -5256,7 +5257,8 @@ function isFarmDocsPath() {
     clientRouteSlots.length === 0 &&
     !providerClientCode.hasProviders
   ) {
-    // No client pages - just basic runtime with CSS and SPA navigation
+    // No client pages - just basic runtime with CSS and SPA navigation. It has no renderer, so docs
+    // search loads one.
     return `
 // Farm.js Client Runtime (no client components)
 ${cssImport}
@@ -5269,7 +5271,8 @@ ${clientCachePersistence.imports}
 ${i18nClientRuntime}
 ${docsNavigationRuntime}
 ${docsAdapterRuntime}
-${generateFarmDocsSearchClientRuntime(docsSearchEnabled, docsSearchModuleId)}
+${docsSearchEnabled && docsSearchModuleId ? generateFarmDocsSearchRendererLoader(isReactRenderer(renderer) ? undefined : renderer.client) : ""}
+${generateFarmDocsSearchClientRuntime(docsSearchEnabled, docsSearchModuleId, undefined, "loadFarmDocsSearchRenderer")}
 
 setFarmBasePath(${JSON.stringify(basePath)});
 setFarmTrailingSlashPreference(${JSON.stringify(trailingSlash)});
