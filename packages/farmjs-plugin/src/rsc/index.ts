@@ -96,6 +96,7 @@ import {
   transformFarmServerFns,
 } from "./server-fn-transform.js";
 import { transformAutomaticOptimizedBoundaries } from "./automatic-optimized-boundary.js";
+import { createFarmRscActionCallersPlugin } from "./action-callers.js";
 import { resolveRscBuildOutputPath } from "./build-paths.js";
 import {
   FARM_RSC_MOBILE_CLIENT_ENTRY_NAME,
@@ -1071,6 +1072,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
     farmEnvironmentFunctionsPlugin() as unknown as Plugin,
     rscPrivateClientSourcemaps(),
     createFarmRscMobileClientManifestPlugin(() => mobileClientRoot) as unknown as Plugin,
+    createFarmRscActionCallersPlugin(() => rscBuildRoot) as unknown as Plugin,
     {
       // A Worker bundles React and has no NODE_ENV of its own, and `wrangler pages dev` defines it
       // as "development": keep only React's production builds, as core's Workers builds do.

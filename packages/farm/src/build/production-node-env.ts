@@ -20,6 +20,14 @@ export {
   FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE,
   fitFarmCloudflareOutput,
 } from "../nitro/cloudflare-pages";
+// It tells the pages that post server actions apart from its own client build.
+export {
+  createFarmActionPageTest,
+  type FarmActionCallers,
+  findFarmActionCallers,
+  readFarmActionCallers,
+  writeFarmActionCallers,
+} from "../nitro/action-pages";
 export {
   createFarmPrerenderedPagesModule,
   FARM_PRERENDERED_PAGES_MODULE_FILE,

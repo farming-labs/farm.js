@@ -27,6 +27,7 @@ import {
   type PrerenderCompressionQueue,
 } from "@farm.js/core/internal/production-node-env";
 import { resolveCloudflareProcessEnvFlags } from "@farm.js/core/deployment";
+import { readFarmRscActionCallers } from "./action-callers.js";
 import { resolveRscBuildOutputPath } from "./build-paths.js";
 import { isRscWorkersPreset } from "./presets.js";
 import {
@@ -781,17 +782,36 @@ function addRouteHeaders(
 
 /**
  * Fits the header rules of the prerendered pages into Cloudflare's limits, as Farm.js's own build
- * does: the worker sends a page whose rule found no room, with its headers. Loaded here, not with
- * this module, because it came to @farm.js/core with the worker's handler for those pages.
+ * does: the worker sends a page whose rule found no room, with its headers, and a page that posts
+ * server actions, which a file refuses. Loaded here, not with this module, because it came to
+ * @farm.js/core with the worker's handler for those pages.
  */
-async function fitCloudflarePageHeaders(nitro: Nitro, pages: readonly string[]): Promise<void> {
-  const { fitFarmCloudflareOutput } = await import("@farm.js/core/internal/production-node-env");
+async function fitCloudflarePageHeaders(
+  nitro: Nitro,
+  files: readonly PrerenderedFile[],
+  root: string,
+): Promise<void> {
+  const { createFarmActionPageTest, fitFarmCloudflareOutput } =
+    await import("@farm.js/core/internal/production-node-env");
   if (typeof fitFarmCloudflareOutput !== "function") return;
   const { dir, publicDir } = nitro.options.output;
+  const fileNames = new Map(files.map(({ pathname, fileName }) => [pathname, fileName]));
   await fitFarmCloudflareOutput({
     // Pages reads the rules beside its worker, and Workers from the assets directory.
     outputDir: nitro.options.preset === "cloudflare-pages" ? dir : publicDir,
-    pages,
+    pages: [...fileNames.keys()],
+    postsActions:
+      typeof createFarmActionPageTest === "function"
+        ? createFarmActionPageTest({
+            callers: await readFarmRscActionCallers(root),
+            publicDir,
+            // Actions are posted to the page, never to its payload, which names its modules.
+            filesOf: (page) =>
+              page.endsWith(".rsc")
+                ? []
+                : [page, payloadPathname(page)].flatMap((name) => fileNames.get(name) ?? []),
+          })
+        : undefined,
     fs,
     warn: (message) => console.warn(message),
   });
@@ -1181,10 +1201,7 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     await build(nitro);
     await routeVercelPagesAsCore(nitro, pages, nativeScreens);
     if (workers) {
-      await fitCloudflarePageHeaders(
-        nitro,
-        files.map(({ pathname }) => pathname),
-      );
+      await fitCloudflarePageHeaders(nitro, files, root);
     }
     // Only pages with a Markdown URL are read there.
     await prerenderedFiles?.copyPages(
