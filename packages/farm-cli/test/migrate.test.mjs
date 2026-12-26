@@ -861,6 +861,41 @@ test("keeps the import paths of tsconfig.json working in the config it creates",
   }
 });
 
+test("adds Tailwind's Vite plugin when a project has none that Farm.js can load", async () => {
+  const added = async (devDependencies, files = {}) => {
+    const root = await createTempProject({ dependencies: { next: "latest" }, devDependencies });
+    try {
+      await writeProject(root, { "app/page.tsx": "export default () => null;\n", ...files });
+      const { operations, manual } = await createFrameworkMigrationPlan(root, "next");
+      const { content } = operations.find(({ kind }) => kind === "update-package");
+      return { version: JSON.parse(content).devDependencies["@tailwindcss/vite"], manual };
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+  // What create-next-app 16.5 writes.
+  const starter = { tailwindcss: "4.3.3", "@tailwindcss/turbopack": "4.3.3" };
+  assert.equal((await added(starter)).version, "4.3.3");
+  assert.equal(
+    (await added({ tailwindcss: "^4", "@tailwindcss/postcss": "^4" })).version,
+    undefined,
+  );
+  assert.equal(
+    (await added({ tailwindcss: "^4", "@tailwindcss/vite": "^4.1.0" })).version,
+    "^4.1.0",
+  );
+  assert.equal((await added({ tailwindcss: "catalog:" })).version, undefined);
+  assert.equal((await added({})).version, undefined);
+
+  const { version, manual } = await added(
+    { tailwindcss: "^3.4.1" },
+    { "tailwind.config.ts": 'export default { content: ["./app/**/*.tsx"] };\n' },
+  );
+  assert.equal(version, undefined);
+  assert.equal(manual.length, 1);
+  assert.match(manual[0], /^Add \.\/src\/app\/\*\* to content in tailwind\.config\.ts/);
+});
+
 test("lists every path of a jsconfig.json, which Vite does not read", async () => {
   const root = await createNextProject({
     "app/page.jsx": "export default () => null;\n",
