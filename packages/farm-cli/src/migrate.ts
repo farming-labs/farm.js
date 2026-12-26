@@ -271,7 +271,7 @@ async function planNextMigration(
 
   const allFiles = await collectFiles(sourceAppDir);
   const files = allFiles.filter(isMigratableTextFile);
-  const moved = { from: sourceAppDir, to: srcAppDir };
+  const moved = { from: sourceAppDir, to: srcAppDir, aliases: readTsconfigPaths(root).aliases };
   for (const file of allFiles) {
     if (!isMigratableTextFile(file)) {
       plan.manual.push(`Move or review non-code app asset ${toPosix(path.relative(root, file))}.`);
@@ -319,13 +319,6 @@ async function planNextMigration(
       description: `Update Next imports in ${toPosix(relative)}`,
       force: options.force,
     });
-  }
-
-  const sourceAlias = readTsconfigSourceAlias(root);
-  if (sourceAlias) {
-    plan.manual.push(
-      `tsconfig.json maps @/* to ${sourceAlias}, but Farm resolves @ to src/. Move the folders it points at under src/ and map @/* to ./src/*, or set an @ alias in farm.config.ts (vite.resolve.alias).`,
-    );
   }
 
   await planNextMiddleware(root, sourceAppDir, srcAppDir, plan, options);
@@ -410,6 +403,7 @@ async function planNextMiddleware(
     content: relocateRelativePaths(content ?? original, source, target, {
       from: sourceAppDir,
       to: srcAppDir,
+      aliases: readTsconfigPaths(root).aliases,
     }),
     description: `Copy ${relative(source)} to ${targetRelative}`,
     force: options.force,
@@ -749,19 +743,39 @@ function addSharedFarmFiles(
     .map((file) => path.join(root, file))
     .find((file) => existsSync(file));
 
+  const pathsConfig = readTsconfigPaths(root);
+  const viteResolve = createViteResolveOptions(root, pathsConfig);
   if (!farmConfigPath) {
-    const output = `import { defineConfig } from "@farm.js/core";
+    const usesPath = viteResolve.some((line) => line.includes("path.resolve("));
+    const output = `${usesPath ? 'import path from "node:path";\n' : ""}import { defineConfig } from "@farm.js/core";
 
-export default defineConfig({});
+export default defineConfig({${
+      viteResolve.length > 0
+        ? `
+  vite: {
+    resolve: {
+${viteResolve.map((line) => `      ${line}`).join("\n")}
+    },
+  },
+`
+        : ""
+    }});
 `;
 
     plan.operations.push({
       kind: "write-file",
       path: path.join(root, "farm.config.ts"),
-      description: "Create farm.config.ts",
+      description:
+        viteResolve.length > 0
+          ? `Create farm.config.ts with the import paths from ${pathsConfig.file}`
+          : "Create farm.config.ts",
       content: output,
       skipped: false,
     });
+  } else if (viteResolve.length > 0) {
+    plan.manual.push(
+      `${pathsConfig.file} maps imports that Farm.js does not resolve by itself. Add this to vite.resolve in ${path.basename(farmConfigPath)}: ${viteResolve.map((line) => line.trim()).join(" ")}`,
+    );
   }
 
   const layoutPath = path.join(root, "src", "app", "layout.tsx");
@@ -790,26 +804,44 @@ export default function Layout({ children }: LayoutProps) {
   }
 }
 
+interface MovedFolder {
+  from: string;
+  to: string;
+  aliases?: PathAlias[];
+}
+
 /**
  * Point the relative paths of a file that moves from `source` to `target` at the files they meant.
- * Files under `moved.from` are copied to `moved.to`, so paths to them follow the copy.
+ * Files under `moved.from` are copied to `moved.to`, so paths to them follow the copy, whether they
+ * are relative or start with an alias.
  */
 function relocateRelativePaths(
   content: string,
   source: string,
   target: string,
-  moved?: { from: string; to: string },
+  moved?: MovedFolder,
 ): string {
+  const follow = (file: string) =>
+    moved && isInside(moved.from, file)
+      ? path.join(moved.to, path.relative(moved.from, file))
+      : file;
   const relocate = (specifier: string) => {
     const [, file, suffix] = specifier.match(/^([^?#]*)(.*)$/)!;
-    let destination = path.resolve(path.dirname(source), file);
-    if (moved) {
-      const inside = path.relative(moved.from, destination);
-      if (!inside.startsWith("..") && !path.isAbsolute(inside)) {
-        destination = path.join(moved.to, inside);
+    const alias = moved?.aliases?.find(({ prefix }) => file.startsWith(prefix));
+    let destination: string;
+    if (alias) {
+      const meant = path.join(alias.directory, file.slice(alias.prefix.length));
+      destination = follow(meant);
+      if (destination === meant) return specifier;
+      if (isInside(alias.directory, destination)) {
+        return `${alias.prefix}${toPosix(path.relative(alias.directory, destination))}${suffix}`;
       }
+    } else if (/^\.\.?(\/|$)/.test(file)) {
+      destination = follow(path.resolve(path.dirname(source), file));
+      if (path.resolve(path.dirname(target), file) === destination) return specifier;
+    } else {
+      return specifier;
     }
-    if (path.resolve(path.dirname(target), file) === destination) return specifier;
     const relative = toPosix(path.relative(path.dirname(target), destination)) || ".";
     return `${/^\.\.?(\/|$)/.test(relative) ? "" : "./"}${relative}${
       file.endsWith("/") ? "/" : ""
@@ -825,7 +857,7 @@ function relocateRelativePaths(
     return replace(
       replace(
         content,
-        /(@(?:import|config|plugin|reference|source)\s+(?:not\s+)?)(["'])(\.\.?\/[^"'\n]*)\2/g,
+        /(@(?:import|config|plugin|reference|source)\s+(?:not\s+)?)(["'])([^"'\n]+)\2/g,
       ),
       /(\burl\(\s*)(["']?)(\.\.?\/[^"')\s]+)\2(?=\s*\))/g,
     );
@@ -838,10 +870,7 @@ function relocateRelativePaths(
       text.startsWith("```")
         ? text
         : replace(
-            replace(
-              text,
-              /(\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)(["'])(\.\.?(?:\/[^"'\n]*)?)\2/g,
-            ),
+            replace(text, /(\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)(["'])([^"'\n]+)\2/g),
             /(\bnew\s+URL\(\s*)(["'])(\.\.?\/[^"'\n]*)\2(?=\s*,\s*import\.meta\.url)/g,
           ),
     )
@@ -1072,27 +1101,79 @@ async function collectSharedSourceFiles(root: string, appDir: string): Promise<s
   return files.sort();
 }
 
-/** The `@/*` target from tsconfig.json when it points somewhere other than src/. */
-function readTsconfigSourceAlias(root: string): string | null {
-  const tsconfigPath = path.join(root, "tsconfig.json");
-  if (!existsSync(tsconfigPath)) return null;
+function isInside(folder: string, file: string): boolean {
+  const relative = path.relative(folder, file);
+  return !path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..";
+}
+
+interface PathAlias {
+  /** What an import starts with, such as `@/`. */
+  prefix: string;
+  directory: string;
+}
+
+interface TsconfigPaths {
+  file: string;
+  /** The `<prefix>/*` entries of `paths`, the longest prefix first. */
+  aliases: PathAlias[];
+  /** Whether it also maps imports that do not start with `@/`. */
+  mapsOtherImports: boolean;
+}
+
+/** The imports that tsconfig.json, or jsconfig.json, points at project folders. */
+function readTsconfigPaths(root: string): TsconfigPaths {
+  const file = ["tsconfig.json", "jsconfig.json"].find((name) => existsSync(path.join(root, name)));
+  const none = { file: file ?? "tsconfig.json", aliases: [], mapsOtherImports: false };
+  if (!file) return none;
   try {
-    const raw = stripJsonComments(readFileSync(tsconfigPath, "utf8")).replace(/,(\s*[}\]])/g, "$1");
-    const compilerOptions = JSON.parse(raw)?.compilerOptions;
-    const target = compilerOptions?.paths?.["@/*"]?.[0];
-    if (typeof target !== "string") return null;
-    const prefix = target === "*" ? "." : target.endsWith("/*") ? target.slice(0, -2) : null;
-    if (prefix === null) return target;
+    const source = stripJsonComments(readFileSync(path.join(root, file), "utf8"));
+    const { baseUrl, paths } = JSON.parse(source.replace(/,(\s*[}\]])/g, "$1")).compilerOptions;
     // `paths` resolve against `baseUrl` when it is set, as TypeScript does.
-    const baseUrl = typeof compilerOptions.baseUrl === "string" ? compilerOptions.baseUrl : ".";
-    const directory = path.resolve(root, baseUrl, prefix);
-    if (directory === path.resolve(root, "src")) return null;
-    const relative = toPosix(path.relative(root, directory));
-    if (!relative) return "./*";
-    return relative.startsWith("..") ? `${relative}/*` : `./${relative}/*`;
+    const base = path.resolve(root, typeof baseUrl === "string" ? baseUrl : ".");
+    const entries = Object.entries<string[]>(paths ?? {});
+    return {
+      file,
+      aliases: entries
+        .flatMap(([pattern, [target]]) =>
+          pattern.endsWith("/*") && /(?:^|\/)\*$/.test(target)
+            ? [{ prefix: pattern.slice(0, -1), directory: path.resolve(base, target.slice(0, -1)) }]
+            : [],
+        )
+        .sort((left, right) => right.prefix.length - left.prefix.length),
+      mapsOtherImports:
+        typeof baseUrl === "string" || entries.some(([pattern]) => !pattern.startsWith("@/")),
+    };
   } catch {
-    return null;
+    return none;
   }
+}
+
+/**
+ * The lines of `vite.resolve` that keep the project's import paths working. Farm.js itself maps
+ * `@/` to src/, ahead of tsconfig.json, so another target for `@/` has to be an alias. So does
+ * every entry of jsconfig.json, which Vite does not read.
+ */
+function createViteResolveOptions(
+  root: string,
+  { file, aliases, mapsOtherImports }: TsconfigPaths,
+): string[] {
+  const readByVite = file === "tsconfig.json";
+  const own = aliases.filter(({ prefix }) => !readByVite || prefix.startsWith("@/"));
+  const src = path.join(root, "src");
+  const lines: string[] = [];
+  if (own.some(({ prefix, directory }) => prefix !== "@/" || directory !== src)) {
+    lines.push("alias: {");
+    for (const { prefix, directory } of own) {
+      const relative = toPosix(path.relative(root, directory));
+      const target = relative
+        ? `path.resolve(import.meta.dirname, ${JSON.stringify(relative)})`
+        : "import.meta.dirname";
+      lines.push(`  ${JSON.stringify(prefix.slice(0, -1))}: ${target},`);
+    }
+    lines.push("},");
+  }
+  if (readByVite && mapsOtherImports) lines.push("tsconfigPaths: true,");
+  return lines;
 }
 
 /**

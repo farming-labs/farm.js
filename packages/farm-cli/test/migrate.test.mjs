@@ -338,7 +338,8 @@ test("rewrites Next imports in shared code outside the App Router", async () => 
     assert.ok(
       plan.manual.some((note) => note.includes("components/nav.tsx; rename the priority prop")),
     );
-    assert.ok(plan.manual.some((note) => note.includes("maps @/* to ./*")));
+    const config = plan.operations.find(({ path: file }) => file.endsWith("farm.config.ts"));
+    assert.match(config.content, /alias: \{\s+"@": import\.meta\.dirname,\s+\},/);
     assert.ok(plan.manual.some((note) => note.includes("next.config.*")));
 
     await migrateFarm({ root, source: "next", write: true });
@@ -521,6 +522,12 @@ async function writeProject(root, files) {
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, content, "utf8");
   }
+}
+
+async function createNextProject(files) {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  await writeProject(root, files);
+  return root;
 }
 
 test("keeps relative paths working in the files a Next migration moves", async () => {
@@ -813,32 +820,101 @@ test("walks shared code without following symlinks or skipping nested build fold
   }
 });
 
-test("resolves the tsconfig @/* alias against baseUrl", async () => {
-  for (const [baseUrl, note] of [
-    ["./src", null],
-    ["src/", null],
-    ["./lib", "maps @/* to ./lib/*"],
+test("keeps the import paths of tsconfig.json working in the config it creates", async () => {
+  const at = (target) => ({ "@/*": [target] });
+  const dirname = "import.meta.dirname";
+  for (const [compilerOptions, resolve] of [
+    [{ paths: at("./src/*") }, ""],
+    [{ paths: at("./*") }, `alias: { "@": ${dirname}, },`],
+    [{ paths: { "~/*": ["./src/*"] } }, "tsconfigPaths: true,"],
+    [
+      { paths: { ...at("./*"), "@/ui/*": ["../ui/src/*"], "#lib": ["./lib/index.ts"] } },
+      `alias: { "@/ui": path.resolve(${dirname}, "../ui/src"), "@": ${dirname}, }, tsconfigPaths: true,`,
+    ],
+    // `paths` start at baseUrl, which also resolves bare imports such as "components/nav".
+    [{ baseUrl: "./src", paths: at("./*") }, "tsconfigPaths: true,"],
+    [
+      { baseUrl: "lib", paths: at("./*") },
+      `alias: { "@": path.resolve(${dirname}, "lib"), }, tsconfigPaths: true,`,
+    ],
   ]) {
-    const root = await createTempProject({ dependencies: { next: "latest" } });
+    const root = await createNextProject({
+      "app/page.tsx": "export default () => null;\n",
+      "tsconfig.json": JSON.stringify({ compilerOptions }),
+    });
     try {
-      await mkdir(path.join(root, "app"), { recursive: true });
-      await writeFile(path.join(root, "app", "page.tsx"), "export default () => null;\n", "utf8");
-      await writeFile(
-        path.join(root, "tsconfig.json"),
-        JSON.stringify({ compilerOptions: { baseUrl, paths: { "@/*": ["./*"] } } }),
-        "utf8",
-      );
       const plan = await createFrameworkMigrationPlan(root, "next");
-      const aliasNotes = plan.manual.filter((entry) => entry.includes("maps @/* to"));
-      if (note)
-        assert.ok(
-          aliasNotes.some((entry) => entry.includes(note)),
-          baseUrl,
-        );
-      else assert.deepEqual(aliasNotes, [], baseUrl);
+      const { content } = plan.operations.find(({ path: file }) => file.endsWith("farm.config.ts"));
+      const written = /resolve: \{\n([\s\S]*?)\n {4}\},/.exec(content)?.[1] ?? "";
+      assert.equal(written.trim().replace(/\s+/g, " "), resolve);
+      assert.equal(content.includes('import path from "node:path"'), resolve.includes("path.res"));
+      assert.deepEqual(plan.manual, []);
+
+      // A config that exists is not edited.
+      await writeFile(path.join(root, "farm.config.ts"), "export default {};\n", "utf8");
+      const { manual } = await createFrameworkMigrationPlan(root, "next");
+      assert.equal(manual.length, resolve ? 1 : 0);
+      if (resolve) assert.ok(manual[0].endsWith(resolve), manual[0]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  }
+});
+
+test("lists every path of a jsconfig.json, which Vite does not read", async () => {
+  const root = await createNextProject({
+    "app/page.jsx": "export default () => null;\n",
+    "jsconfig.json": JSON.stringify({
+      compilerOptions: { paths: { "@/*": ["./*"], "lib/*": ["./lib/*"] } },
+    }),
+  });
+  try {
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    const { content } = plan.operations.find(({ path: file }) => file.endsWith("farm.config.ts"));
+    assert.match(content, /"lib": path\.resolve\(import\.meta\.dirname, "lib"\)/);
+    assert.match(content, /"@": import\.meta\.dirname/);
+    assert.doesNotMatch(content, /tsconfigPaths/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("points aliases into Next's app folder at the copy in src/app", async () => {
+  const root = await createNextProject({
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { paths: { "@/*": ["./*"], "routes/*": ["./app/*"] } },
+    }),
+    "app/globals.css": '@import "@/app/theme.css";\n@import "@/styles/base.css";\n',
+    "app/theme.css": "",
+    "app/layout.tsx":
+      'import { Provider } from "@/app/provider";\nimport { Nav } from "@/components/nav";\nexport default ({ children }) => <Provider><Nav />{children}</Provider>;\n',
+    "app/provider.tsx": "export const Provider = ({ children }) => children;\n",
+    "app/page.tsx":
+      'import { Provider } from "routes/provider";\nimport appRoot from "@/application";\nexport default () => <Provider>{appRoot}</Provider>;\n',
+    "components/nav.tsx":
+      'import { Provider } from "@/app/provider";\nexport const Nav = () => <Provider />;\n',
+    "middleware.ts":
+      'import { matcher } from "@/app/matcher";\nexport function middleware() { return matcher; }\n',
+    "app/matcher.ts": "export const matcher = undefined;\n",
+  });
+  try {
+    await migrateFarm({ root, source: "next", write: true });
+    const read = (file) => readFile(path.join(root, file), "utf8");
+    assert.equal(
+      await read("src/app/globals.css"),
+      '@import "@/src/app/theme.css";\n@import "@/styles/base.css";\n',
+    );
+    const layout = await read("src/app/layout.tsx");
+    assert.match(layout, /from "@\/src\/app\/provider"/);
+    assert.match(layout, /from "@\/components\/nav"/);
+    const page = await read("src/app/page.tsx");
+    // The alias names the old folder, so the copy is reached by its relative path.
+    assert.match(page, /from "\.\/provider"/);
+    assert.match(page, /from "@\/application"/);
+    assert.match(await read("components/nav.tsx"), /from "@\/src\/app\/provider"/);
+    assert.match(await read("src/app/middleware.ts"), /from "@\/src\/app\/matcher"/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 
