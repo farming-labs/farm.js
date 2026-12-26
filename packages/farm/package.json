@@ -749,6 +749,11 @@
       "import": "./dist/internal/root-neutral.mjs",
       "require": "./dist/internal/root-neutral.cjs"
     },
+    "./internal/client-neutral": {
+      "types": "./dist/internal/client-neutral.d.ts",
+      "import": "./dist/internal/client-neutral.mjs",
+      "require": "./dist/internal/client-neutral.cjs"
+    },
     "./internal/navigation-neutral": {
       "types": "./dist/internal/navigation-neutral.d.ts",
       "import": "./dist/internal/navigation-neutral.mjs",

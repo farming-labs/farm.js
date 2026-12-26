@@ -613,10 +613,10 @@ client. Database access, secrets, validation, cache invalidation, middleware, an
 server-function handler remain on the server.
 
 App code can import from `@farm.js/core` or from a subpath such as `@farm.js/core/api`. With Solid,
-Vue, Svelte, or a custom renderer, the root entry loads without React, and its React components and
-hooks, such as `Link` and `useAction()`, throw and point to the renderer's bindings. A package that
-apps install should import from a subpath: Node.js can load it directly, and then the root entry
-imports React.
+Vue, Svelte, or a custom renderer, the root entry and `@farm.js/core/client` load without React, and
+their React components and hooks, such as `Link` and `useAction()`, throw and point to the
+renderer's bindings. A package that apps install should import from a subpath that doesn't need
+React: Node.js can load it directly, and then these two entries import React.
 
 From `@farm.js/core/navigation`:
 

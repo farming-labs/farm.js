@@ -7,6 +7,8 @@
  *
  * `root-neutral.test.ts` compares the exports with `index.ts`. Add a new root export to both.
  */
+import { reactApi } from "./react-api";
+
 export { defineRenderer, REACT_RENDERER } from "./renderer";
 export * from "./utils";
 export * from "./storage";
@@ -94,8 +96,6 @@ export * from "./server-query";
 export {
   beginFarmServerQueryAction,
   completeFarmServerQueryAction,
-  fetchServerQuery,
-  prefetchServerQuery,
   shouldApplyFarmServerQueryActionResult,
 } from "./server-query-runtime";
 export * from "./server-action-security";
@@ -115,52 +115,7 @@ export async function build(
   const { build: runBuild } = await import("./build/index");
   return runBuild(...args);
 }
-export {
-  APIClientError,
-  createApiClients,
-  createAPIClient,
-  createServerAPIClient,
-} from "./api/client";
-export {
-  enableCrossTabCacheInvalidation,
-  FARM_CACHE_INVALIDATION_CHANNEL,
-} from "./cache-invalidation-broadcast";
-export { enableLiveCacheInvalidation } from "./cache-invalidation-event-source";
-export {
-  clearPersistedCache,
-  defineClientCacheAdapter,
-  FARM_CLIENT_CACHE_PERSIST_VERSION,
-  initConfiguredClientCachePersistence,
-  initPersistedClientCache,
-  storageClientCacheAdapter,
-} from "./client-cache-persistence";
-export { getFarmClientDataCache, normalizeFarmClientCacheKey } from "./client-cache";
-export {
-  createIntegrationApi,
-  createIntegrationClient,
-  createIntegrationClients,
-  createIntegrations,
-  createIntegrationServerClient,
-  getIntegrationAPIManifest,
-  IntegrationClientError,
-  integrationClients,
-  integrationsClient,
-  integrationsServer,
-} from "./integration-client";
-export { createStore } from "./store-core";
-export { getTheme, setTheme, toggleTheme } from "./theme/runtime";
-export {
-  SPARouter,
-  getRouter,
-  navigateTo,
-  prefetch,
-  pushState,
-  readPageState,
-  replaceState,
-} from "./client/spa-router";
-export { delegateNavigation } from "./client/navigation-delegate";
-export { installChunkErrorRecovery, isChunkLoadError } from "./client/chunk-recovery";
-export { createClientPluginManager, FarmClientPluginManager } from "./client/plugin";
+export * from "./client-neutral";
 export * from "./ssg";
 export * from "./cache";
 export {
@@ -182,30 +137,11 @@ export {
   permanentRedirect,
   redirect,
   usePathname,
-  useRouter,
   useSearchParams,
 } from "./navigation-neutral";
 export { cookies, getCspNonce, headers } from "./headers";
 
-function reactApi(name: string) {
-  return (): never => {
-    throw new Error(
-      `[Farm] ${name} from @farm.js/core is a React API, and this app's renderer is not React. Use your renderer's bindings instead, such as @farm.js/solid/bindings.`,
-    );
-  };
-}
-
 export const DocsRoute = /* @__PURE__ */ reactApi("DocsRoute");
 export const FarmProvider = /* @__PURE__ */ reactApi("FarmProvider");
-export const Link = /* @__PURE__ */ reactApi("Link");
 export const ScalarAPIDocumentation = /* @__PURE__ */ reactApi("ScalarAPIDocumentation");
-export const useAction = /* @__PURE__ */ reactApi("useAction()");
-export const useBlocker = /* @__PURE__ */ reactApi("useBlocker()");
-export const useFetcher = /* @__PURE__ */ reactApi("useFetcher()");
-export const useMutation = /* @__PURE__ */ reactApi("useMutation()");
-export const useNavigation = /* @__PURE__ */ reactApi("useNavigation()");
-export const usePageState = /* @__PURE__ */ reactApi("usePageState()");
-export const useScrollRestoration = /* @__PURE__ */ reactApi("useScrollRestoration()");
 export const useServerFn = /* @__PURE__ */ reactApi("useServerFn()");
-export const useServerQuery = /* @__PURE__ */ reactApi("useServerQuery()");
-export const useTheme = /* @__PURE__ */ reactApi("useTheme()");

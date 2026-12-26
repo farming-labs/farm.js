@@ -538,14 +538,14 @@ export function farmClientRootPlugin(): Plugin {
 }
 
 /**
- * `@farm.js/core`, `@farm.js/core/navigation` and `@farm.js/core/i18n/client` export React
- * components or hooks next to functions any app calls, such as `defineRoutes()`, `notFound()` and
- * `t()`, so loading them loads React. An app on another renderer doesn't install React, so they are
- * aliases there for the same functions without it, on the server and in the browser, in development
- * and in builds. Farm's own browser code imports the i18n one too. They are aliases, not a resolveId
- * hook, because the development server leaves a package import it externalizes for Node to resolve,
- * unless the import matches an alias.
- * `renderer: false` has no pages for the last two to act on and gets the first one alone. Preact is
+ * `@farm.js/core` and its `client`, `navigation` and `i18n/client` entries export React components
+ * or hooks next to functions any app calls, such as `defineRoutes()`, `createIntegrations()`,
+ * `notFound()` and `t()`, so loading them loads React. An app on another renderer doesn't install
+ * React, so they are aliases there for the same functions without it, on the server and in the
+ * browser, in development and in builds. Farm's own browser code imports the client and i18n ones
+ * too. They are aliases, not a resolveId hook, because the development server leaves a package
+ * import it externalizes for Node to resolve, unless the import matches an alias.
+ * `renderer: false` has no pages for the entries to act on and gets the first one alone. Preact is
  * left alone: its plugin maps React's API to `preact/compat`, so the components and hooks run on
  * Preact.
  */
@@ -567,6 +567,10 @@ export function farmRendererNeutralEntriesPlugin(
             { find: /^@farm\.js\/core$/, replacement: FARM_ROOT_NEUTRAL_ENTRY },
             ...(otherRenderer
               ? [
+                  {
+                    find: /^@farm\.js\/core\/client$/,
+                    replacement: "@farm.js/core/internal/client-neutral",
+                  },
                   {
                     find: /^@farm\.js\/core\/navigation$/,
                     replacement: "@farm.js/core/internal/navigation-neutral",

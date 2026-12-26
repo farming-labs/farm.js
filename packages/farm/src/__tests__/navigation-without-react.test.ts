@@ -347,6 +347,58 @@ export default function Field({ params }) {
   }, 60_000);
 });
 
+/**
+ * `@farm.js/core/client` exports `Link` and React hooks next to `createIntegrations()`,
+ * `navigateTo()` and more, so a page that imported any of them failed in an app without React. A
+ * build's browser entry imports it too once `cache.client.adapter` is set.
+ */
+describe("@farm.js/core/client in an app on another renderer", () => {
+  const cache = { client: { adapter: "./src/cache-adapter" } };
+  const appFiles = {
+    "src/cache-adapter.js": `import { defineClientCacheAdapter } from "@farm.js/core/client";
+const entries = new Map();
+export default defineClientCacheAdapter({
+  keys: async () => [...entries.keys()],
+  get: async (key) => entries.get(key) ?? null,
+  set: async (key, entry) => void entries.set(key, entry),
+  delete: async (key) => void entries.delete(key),
+  clear: async () => entries.clear(),
+});
+`,
+    "src/app/market/page.js": `"use client";
+import { createElement as h } from "plain-renderer";
+import { createIntegrations, navigateTo } from "@farm.js/core/client";
+export default function Market() {
+  return h("p", null, [typeof createIntegrations, typeof navigateTo].join(" "));
+}
+`,
+  };
+
+  it("resolves to the entry without React in development", async () => {
+    const root = await createApp({ renderer, cache }, appFiles);
+    const server = await createServer({ root, renderer, cache, images: { provider: "none" } });
+    servers.push(server);
+
+    expect(await resolveEntry(server, root, "@farm.js/core/client")).toEqual({
+      client: "dist/internal/client-neutral.mjs",
+      ssr: "dist/internal/client-neutral.mjs",
+    });
+  }, 60_000);
+
+  it("builds an app without importing React", async () => {
+    const root = await createApp({ renderer, cache }, appFiles);
+    expect(await buildAndCollectReactImports(root)).toEqual([]);
+
+    const server = await startProductionServer(path.join(root, ".farm", ".output", "server"));
+    try {
+      const response = await fetch(`${server.origin}/market`);
+      expect(await response.text()).toContain("<p>function function</p>");
+    } finally {
+      await server.stop();
+    }
+  }, 240_000);
+});
+
 describe("@farm.js/core/navigation with React's API", () => {
   it("keeps the entry with React's hooks in a React app", async () => {
     const root = await createApp({});
