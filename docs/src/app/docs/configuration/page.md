@@ -449,6 +449,11 @@ Farm.js keeps the options it needs to produce its production output:
 
 Use `basePath` and `publicDir` in Farm.js's config instead.
 
+Only the build reads `vite`. When the production server needs another part of the config, such as
+its middleware or plugins, `farm build` leaves `vite` out of the server's copy, with the imports and
+declarations that only `vite` uses, so a Vite plugin's packages are not needed there. This works for
+a `vite` key written in the exported config, or in a `const` that is only exported.
+
 ### Conditional Vite config
 
 `vite` can also be a function, as in Vite's own config. It may be async, and it receives Vite's
