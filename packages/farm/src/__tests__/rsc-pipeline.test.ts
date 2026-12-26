@@ -4,6 +4,7 @@ import path from "node:path";
 import { createServer, type HotUpdateOptions, type InlineConfig } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadFarmDevModule } from "../dev-module";
+import { getResolvedEnv, setEnv } from "../env";
 import {
   createFarmRscDevServer,
   createFarmRscViteConfig,
@@ -462,6 +463,47 @@ describe("experimental.serverComponents from farm.config", () => {
     )) as Record<string, any>;
     // The pipeline's config hook leaves the production server's responses uncompressed.
     expect(config.compress).toBe(false);
+  });
+
+  it("gives the bundles the app's declared env values", async () => {
+    vi.stubEnv("RSC_TEST_PORT", "42");
+    vi.stubEnv("RSC_TEST_URL", "https://example.com");
+    const required = (value?: string) => {
+      if (!value) throw new Error("required");
+      return value;
+    };
+    const userConfig = {
+      experimental: { serverComponents: { mode: "rsc" as const } },
+      env: { server: { RSC_TEST_PORT: Number }, public: { RSC_TEST_URL: required } },
+    };
+    const create = (command: "serve" | "build") =>
+      createFarmRscViteConfig(userConfig, { root: createApp(), command, preset: "node-server" });
+    try {
+      const { define, environments } = await create("build");
+      const publicEnv = { RSC_TEST_URL: "https://example.com" };
+      expect(JSON.parse(define!.__FARM_PUBLIC_ENV__)).toEqual(publicEnv);
+      for (const name of ["rsc", "ssr"]) {
+        // The server reads the value itself, so the bundle holds only its type.
+        expect(JSON.parse(environments![name]!.define!.__FARM_ENV__)).toEqual({
+          server: {},
+          public: publicEnv,
+          runtime: { server: { RSC_TEST_PORT: "number" } },
+        });
+      }
+      // The browser gets no server value, not even its name.
+      expect(JSON.stringify([define, environments!.client])).not.toContain("RSC_TEST_PORT");
+
+      setEnv({ server: {}, public: {} });
+      expect(JSON.parse((await create("serve")).define!.__FARM_PUBLIC_ENV__)).toEqual(publicEnv);
+      expect(getResolvedEnv().server).toEqual({ RSC_TEST_PORT: 42 });
+
+      vi.stubEnv("RSC_TEST_URL", "");
+      await expect(create("serve")).rejects.toThrow('Invalid public env "RSC_TEST_URL": required');
+      await expect(create("build")).rejects.toThrow('Invalid public env "RSC_TEST_URL": required');
+    } finally {
+      vi.unstubAllEnvs();
+      setEnv({ server: {}, public: {} });
+    }
   });
 
   it("hands config redirects(), rewrites() and headers() to the RSC pipeline", async () => {
