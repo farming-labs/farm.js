@@ -145,6 +145,7 @@ describe("browser entries", () => {
 const RENDERER_NEUTRAL_ENTRIES = [
   "renderer-client.ts",
   "store-core.ts",
+  "client-neutral.ts",
   "navigation-neutral.ts",
   "i18n/client-neutral.ts",
   "islx/actions-client.ts",
