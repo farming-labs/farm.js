@@ -306,6 +306,15 @@ async function planNextMigration(
     const content = await readFile(file, "utf8");
     const transformed = relocateRelativePaths(transformNextContent(content), file, file, moved);
     const relative = path.relative(root, file);
+    if (
+      sourceAppDir !== srcAppDir &&
+      /^tailwind\.config\.[cm]?[jt]s$/.test(relative) &&
+      /["'`](?:\.\/)?app\//.test(content)
+    ) {
+      plan.manual.push(
+        `Add ./src/app/** to content in ${relative}; it lists the old app folder, so classes used only in the copied files get no CSS once you delete that folder.`,
+      );
+    }
     // next.config.* has a review note of its own.
     if (!/^next\.config\.[cm]?[jt]s$/.test(relative)) {
       collectNextManualNotes(relative, transformed, plan);
@@ -1485,6 +1494,19 @@ function createMigratedPackageJson(packageJson: any, source: FarmFrameworkMigrat
     changes.push("devDependencies.@farm.js/cli -> latest");
   }
 
+  // Farm.js compiles Tailwind CSS 4 with its Vite plugin. Next.js apps have the PostCSS plugin,
+  // which works too, or the Turbopack one, which only Next.js can load.
+  const tailwind = findDependencyVersion(nextPackageJson, "tailwindcss");
+  if (
+    tailwind &&
+    /^(?:[~^]?4(?:\.\S*)?|latest)$/.test(tailwind) &&
+    !hasPackage(nextPackageJson, "@tailwindcss/vite") &&
+    !hasPackage(nextPackageJson, "@tailwindcss/postcss")
+  ) {
+    nextPackageJson.devDependencies["@tailwindcss/vite"] = tailwind;
+    changes.push(`devDependencies.@tailwindcss/vite -> ${tailwind}`);
+  }
+
   return { packageJson: nextPackageJson, changes };
 }
 
@@ -1495,10 +1517,15 @@ async function readPackageJson(root: string) {
 }
 
 function hasPackage(packageJson: any, packageName: string) {
-  return Boolean(
+  return findDependencyVersion(packageJson, packageName) !== undefined;
+}
+
+function findDependencyVersion(packageJson: any, packageName: string): string | undefined {
+  return (
     packageJson?.dependencies?.[packageName] ||
     packageJson?.devDependencies?.[packageName] ||
-    packageJson?.peerDependencies?.[packageName],
+    packageJson?.peerDependencies?.[packageName] ||
+    undefined
   );
 }
 

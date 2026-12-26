@@ -258,6 +258,7 @@ The Next.js migrator:
 - rewrites supported imports from `next`, `next/link`, `next/navigation`, `next/headers`,
   `next/cache`, and `next/image`
 - updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`
+- adds `@tailwindcss/vite` when the project uses Tailwind CSS 4 without the PostCSS plugin
 
 **Middleware.** It copies the `middleware.*` or Next 16 `proxy.*` file that sits next to the app
 directory (project root or `src/`) to `src/app/middleware.*`. It exposes a `proxy` or default
