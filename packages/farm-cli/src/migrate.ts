@@ -1,7 +1,7 @@
 import { loadConfig, logger } from "@farm.js/core/internal/cli-runtime";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { lstat, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 type FarmMigrationCommand =
@@ -35,7 +35,7 @@ interface ResolvedMigrationCommand {
 
 export type FarmFrameworkMigrationSource = "next" | "tanstack";
 
-type MigrationOperationKind = "write-file" | "update-package";
+type MigrationOperationKind = "write-file" | "copy-file" | "update-package";
 
 export interface FrameworkDetection {
   source: FarmFrameworkMigrationSource;
@@ -48,6 +48,8 @@ export interface FrameworkMigrationOperation {
   path: string;
   description: string;
   content?: string;
+  /** The file that a `copy-file` operation copies byte for byte. */
+  source?: string;
   skipped?: boolean;
   reason?: string;
   changes?: string[];
@@ -270,12 +272,30 @@ async function planNextMigration(
   }
 
   const allFiles = await collectFiles(sourceAppDir);
-  const files = allFiles.filter(isMigratableTextFile);
+  const publicFiles = allFiles.filter(
+    (file) => path.dirname(file) === sourceAppDir && isNextRootStaticFile(file),
+  );
+  const files = allFiles.filter(
+    (file) => isMigratableTextFile(file) && !publicFiles.includes(file),
+  );
   const moved = { from: sourceAppDir, to: srcAppDir, aliases: readTsconfigPaths(root).aliases };
+  planNextPublicFiles(root, publicFiles, plan, options);
   for (const file of allFiles) {
-    if (!isMigratableTextFile(file)) {
-      plan.manual.push(`Move or review non-code app asset ${toPosix(path.relative(root, file))}.`);
+    const name = path.basename(file);
+    if (isMigratableTextFile(file) || publicFiles.includes(file) || name.startsWith(".")) continue;
+    if (/^(?:(?:apple-)?icon\d?\.|favicon\.ico$|sitemap\.xml$)/.test(name)) {
+      plan.manual.push(
+        `Review ${toPosix(path.relative(root, file))}; Farm.js does not read this file name in a route folder. Move it to public/${name.startsWith("sitemap") ? "" : " and name it in that route's metadata"}.`,
+      );
     }
+    // Images and fonts that the code imports, and opengraph-image.png, keep their place.
+    if (sourceAppDir === srcAppDir) continue;
+    addCopyFileOperation(plan, {
+      root,
+      source: file,
+      target: path.join(srcAppDir, path.relative(sourceAppDir, file)),
+      force: options.force,
+    });
   }
 
   const jsxFiles: string[] = [];
@@ -364,6 +384,54 @@ async function planNextMigration(
   if (packageJson) {
     const migratedPackage = createMigratedPackageJson(packageJson, "next");
     addPackageOperation(root, plan, migratedPackage);
+  }
+}
+
+/** The static files of the app folder that Next.js serves at the root of the site. */
+function isNextRootStaticFile(file: string) {
+  return /^(?:favicon\.ico|icon\d?\.(?:ico|jpe?g|png|svg)|apple-icon\d?\.(?:jpe?g|png)|manifest\.(?:json|webmanifest)|robots\.txt|sitemap\.xml)$/.test(
+    path.basename(file),
+  );
+}
+
+/**
+ * Farm.js serves these files from public/, at the URLs they had. It links public/favicon.ico by
+ * itself; the metadata of the root layout names the other icons and the manifest.
+ */
+function planNextPublicFiles(
+  root: string,
+  files: string[],
+  plan: FrameworkMigrationPlan,
+  options: { force?: boolean },
+) {
+  for (const file of files) {
+    addCopyFileOperation(plan, {
+      root,
+      source: file,
+      target: path.join(root, "public", path.basename(file)),
+      force: options.force,
+    });
+  }
+
+  const urls = (pattern: RegExp) =>
+    files.map((file) => `/${path.basename(file)}`).filter((url) => pattern.test(url));
+  const value = (list: string[]) => JSON.stringify(list.length > 1 ? list : list[0]);
+  const icons = urls(/^\/icon/);
+  const appleIcons = urls(/^\/apple-icon/);
+  const [manifest] = urls(/^\/manifest/);
+  const iconFields = [
+    // Metadata icons replace the favicon.ico link, so name it with them.
+    icons.length > 0 && `icon: ${value([...urls(/^\/favicon/), ...icons])}`,
+    appleIcons.length > 0 && `apple: ${value(appleIcons)}`,
+  ].filter(Boolean);
+  const fields = [
+    iconFields.length > 0 && `icons: { ${iconFields.join(", ")} }`,
+    manifest && `manifest: ${value([manifest])}`,
+  ].filter(Boolean);
+  if (fields.length > 0) {
+    plan.manual.push(
+      `Add ${fields.join(" and ")} to the metadata in src/app/layout; Farm.js serves these files from public/ but does not link them by itself.`,
+    );
   }
 }
 
@@ -935,6 +1003,25 @@ async function addWriteFileOperation(
   });
 }
 
+function addCopyFileOperation(
+  plan: FrameworkMigrationPlan,
+  options: { root: string; source: string; target: string; force?: boolean },
+) {
+  const relative = (file: string) => toPosix(path.relative(options.root, file));
+  const skipped = existsSync(options.target) && !options.force;
+
+  plan.operations.push({
+    kind: "copy-file",
+    path: options.target,
+    source: options.source,
+    description: `Copy ${relative(options.source)} to ${relative(options.target)}`,
+    skipped,
+    reason: skipped
+      ? `${relative(options.target)} already exists; pass --force to overwrite.`
+      : undefined,
+  });
+}
+
 function addPackageOperation(
   root: string,
   plan: FrameworkMigrationPlan,
@@ -960,8 +1047,10 @@ async function applyFrameworkMigrationPlan(plan: FrameworkMigrationPlan) {
       continue;
     }
 
-    if (operation.kind === "write-file" || operation.kind === "update-package") {
-      await mkdir(path.dirname(operation.path), { recursive: true });
+    await mkdir(path.dirname(operation.path), { recursive: true });
+    if (operation.kind === "copy-file") {
+      if (operation.source) await copyFile(operation.source, operation.path);
+    } else {
       await writeFile(operation.path, operation.content || "", "utf8");
     }
   }

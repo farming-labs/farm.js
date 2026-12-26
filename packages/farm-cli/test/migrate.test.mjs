@@ -303,6 +303,86 @@ export default function AboutPage() {
   }
 });
 
+test("copies a Next app's icons to public and its images and fonts to src/app", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  // Not valid UTF-8, so a copy through text would change it.
+  const bytes = Buffer.from([0x89, 0x50, 0xff, 0xfe, 0x00, 0xc3, 0x28]);
+
+  try {
+    await mkdir(path.join(root, "app", "fonts"), { recursive: true });
+    await mkdir(path.join(root, "app", "blog"), { recursive: true });
+    await writeFile(
+      path.join(root, "app", "page.tsx"),
+      `import hero from "./hero.png";\n\nexport default () => <img src={hero.src} />;\n`,
+    );
+    const binaryFiles = {
+      "app/favicon.ico": "public/favicon.ico",
+      "app/icon.svg": "public/icon.svg",
+      "app/apple-icon.png": "public/apple-icon.png",
+      "app/hero.png": "src/app/hero.png",
+      "app/opengraph-image.png": "src/app/opengraph-image.png",
+      "app/fonts/geist.woff2": "src/app/fonts/geist.woff2",
+      // Next.js reads icon.png here as the icon of /blog only.
+      "app/blog/icon.png": "src/app/blog/icon.png",
+    };
+    for (const file of Object.keys(binaryFiles)) await writeFile(path.join(root, file), bytes);
+    await writeFile(path.join(root, "app", ".DS_Store"), bytes);
+    await writeFile(path.join(root, "app", "robots.txt"), "User-agent: *\n");
+    await writeFile(path.join(root, "app", "manifest.json"), "{}\n");
+    await mkdir(path.join(root, "public"));
+    await writeFile(path.join(root, "public", "robots.txt"), "User-agent: mine\n");
+
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    assert.deepEqual(
+      plan.manual.filter((note) => /favicon|icon|hero|geist/.test(note)),
+      [
+        'Add icons: { icon: ["/favicon.ico","/icon.svg"], apple: "/apple-icon.png" } and manifest: "/manifest.json" to the metadata in src/app/layout; Farm.js serves these files from public/ but does not link them by itself.',
+        "Review app/blog/icon.png; Farm.js does not read this file name in a route folder. Move it to public/ and name it in that route's metadata.",
+      ],
+    );
+
+    await migrateFarm({ root, source: "next", write: true });
+
+    for (const target of Object.values(binaryFiles)) {
+      assert.deepEqual(await readFile(path.join(root, target)), bytes, target);
+    }
+    assert.equal(await readFile(path.join(root, "public", "manifest.json"), "utf8"), "{}\n");
+    // A file that public/ already has stays as it is.
+    assert.equal(
+      await readFile(path.join(root, "public", "robots.txt"), "utf8"),
+      "User-agent: mine\n",
+    );
+    for (const file of ["favicon.ico", "icon.svg", "robots.txt", "manifest.json", ".DS_Store"]) {
+      assert.equal(existsSync(path.join(root, "src", "app", file)), false, file);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("copies only the icons of a Next app that already uses src/app", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+
+  try {
+    await mkdir(path.join(root, "src", "app"), { recursive: true });
+    await writeFile(path.join(root, "src", "app", "favicon.ico"), "icon");
+    await writeFile(path.join(root, "src", "app", "hero.png"), "hero");
+
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    assert.deepEqual(
+      plan.operations.filter(({ kind }) => kind === "copy-file").map((item) => item.description),
+      ["Copy src/app/favicon.ico to public/favicon.ico"],
+    );
+    // Farm.js links public/favicon.ico by itself, and hero.png is in its place.
+    assert.deepEqual(
+      plan.manual.filter((note) => /favicon|hero/.test(note)),
+      [],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("rewrites Next imports in shared code outside the App Router", async () => {
   const root = await createTempProject({
     scripts: { dev: "next dev", build: "next build" },

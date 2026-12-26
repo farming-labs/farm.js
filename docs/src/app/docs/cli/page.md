@@ -253,7 +253,9 @@ config, a review note shows the lines to add.
 
 The Next.js migrator:
 
-- copies `app` or `src/app` into Farm.js's `src/app`
+- copies `app` or `src/app` into Farm.js's `src/app`, with the images and fonts in it
+- copies the favicon, icons, `manifest.json`, `robots.txt`, and `sitemap.xml` at the top of the app
+  folder to `public/`, and notes the metadata that links the icons and manifest
 - creates `farm.config.ts`, and a minimal root layout when needed
 - rewrites supported imports from `next`, `next/link`, `next/navigation`, `next/headers`,
   `next/cache`, and `next/image`

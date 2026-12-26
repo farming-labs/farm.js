@@ -279,6 +279,7 @@ Farm.js's app directory is `src/app`, and the `@/` alias resolves to `src`.
 | `route.ts` outside `app/api`            | `defineRoutes` in `src/routes.ts`           |
 | `middleware.ts` or `proxy.ts` (Next 16) | `src/app/middleware.ts`                     |
 | `public/`                               | `public/`                                   |
+| `app/favicon.ico`, `app/icon.*`         | `public/`, and `icons` in the metadata      |
 | tsconfig `"@/*": ["./*"]`               | `"@/*": ["./src/*"]`                        |
 
 Farm.js writes `src/lib/api.generated.ts` once the app has API routes, so merge an existing `lib/`
