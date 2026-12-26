@@ -263,6 +263,7 @@ The Next.js migrator:
   lists the files outside `app` to rename
 - updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`
 - adds `@tailwindcss/vite` when the project uses Tailwind CSS 4 without the PostCSS plugin
+- points the `components.json` of shadcn/ui at the stylesheet in `src/app`
 
 **Middleware.** It copies the `middleware.*` or Next 16 `proxy.*` file that sits next to the app
 directory (project root or `src/`) to `src/app/middleware.*`. It exposes a `proxy` or default

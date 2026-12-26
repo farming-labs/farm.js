@@ -365,6 +365,7 @@ async function planNextMigration(
     );
   }
 
+  await planShadcnConfig(root, sourceAppDir, srcAppDir, plan);
   await planNextMiddleware(root, sourceAppDir, srcAppDir, plan, options);
 
   if (
@@ -433,6 +434,33 @@ function planNextPublicFiles(
       `Add ${fields.join(" and ")} to the metadata in src/app/layout; Farm.js serves these files from public/ but does not link them by itself.`,
     );
   }
+}
+
+/**
+ * components.json tells `shadcn add` which stylesheet to update. Left at app/globals.css, new
+ * theme colors go to the old file, which the migrated app no longer loads.
+ */
+async function planShadcnConfig(
+  root: string,
+  sourceAppDir: string,
+  srcAppDir: string,
+  plan: FrameworkMigrationPlan,
+) {
+  const file = path.join(root, "components.json");
+  if (sourceAppDir === srcAppDir || !existsSync(file)) return;
+  const content = await readFile(file, "utf8");
+  const updated = content.replace(
+    /("css"\s*:\s*")((?:\.\/)?app\/)/,
+    (_match, key) => `${key}src/app/`,
+  );
+  if (updated === content) return;
+  await addWriteFileOperation(plan, {
+    root,
+    source: file,
+    target: file,
+    content: updated,
+    description: "Point shadcn/ui at the stylesheet in src/app in components.json",
+  });
 }
 
 const MIDDLEWARE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx"];
