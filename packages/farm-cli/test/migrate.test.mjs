@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -319,7 +320,7 @@ test("rewrites Next imports in shared code outside the App Router", async () => 
     );
     await writeFile(
       path.join(root, "components", "nav.tsx"),
-      `import Link from "next/link";\nimport Image from "next/image";\nimport { usePathname } from "next/navigation";\n\nexport function Nav() {\n  usePathname();\n  return <Link href="/"><Image alt="" src="/a.png" width={1} height={1} /></Link>;\n}\n`,
+      `import Link from "next/link";\nimport Image from "next/image";\nimport { usePathname } from "next/navigation";\n\nexport function Nav() {\n  usePathname();\n  return <Link href="/"><Image alt="" src="/a.png" width={1} height={1} priority /></Link>;\n}\n`,
       "utf8",
     );
     // A docs page that shows Next.js code stays as written.
@@ -335,7 +336,7 @@ test("rewrites Next imports in shared code outside the App Router", async () => 
 
     const plan = await createFrameworkMigrationPlan(root, "next");
     assert.ok(
-      plan.manual.some((note) => note.includes("components/nav.tsx; it still imports next/image")),
+      plan.manual.some((note) => note.includes("components/nav.tsx; rename the priority prop")),
     );
     assert.ok(plan.manual.some((note) => note.includes("maps @/* to ./*")));
     assert.ok(plan.manual.some((note) => note.includes("next.config.*")));
@@ -345,7 +346,7 @@ test("rewrites Next imports in shared code outside the App Router", async () => 
     const nav = await readFile(path.join(root, "components", "nav.tsx"), "utf8");
     assert.match(nav, /import \{ Link \} from "@farm.js\/core\/client";/);
     assert.match(nav, /from "@farm.js\/core\/navigation";/);
-    assert.match(nav, /from "next\/image";/);
+    assert.match(nav, /import Image from "@farm.js\/core\/image";/);
     assert.equal(await readFile(path.join(root, "content", "guide.mdx"), "utf8"), guide);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -422,6 +423,139 @@ export default function Page() {
     ]) {
       assert.ok(migrated.includes(statement), `missing: ${statement}\n${migrated}`);
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("rewrites the next, next/cache, and next/image names that core shares", async () => {
+  const ts = require("typescript");
+  const sourceDir = path.resolve(testDir, "../../farm/src");
+  // The names a module exports, through `export * from "./x"` as well.
+  const exportedNames = async (entry) => {
+    const file = ts.createSourceFile(
+      entry,
+      await readFile(path.join(sourceDir, entry), "utf8"),
+      ts.ScriptTarget.Latest,
+    );
+    const names = [];
+    for (const statement of file.statements) {
+      if (ts.isExportAssignment(statement)) names.push("default");
+      else if (ts.isExportDeclaration(statement) && statement.exportClause) {
+        names.push(...statement.exportClause.elements.map((element) => element.name.text));
+      } else if (ts.isExportDeclaration(statement)) {
+        const target = statement.moduleSpecifier.text.replace("./", "");
+        if (existsSync(path.join(sourceDir, `${target}.ts`))) {
+          names.push(...(await exportedNames(`${target}.ts`)));
+        }
+      } else if (
+        statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) &&
+        statement.name
+      ) {
+        names.push(statement.name.text);
+      }
+    }
+    return names;
+  };
+
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  try {
+    await mkdir(path.join(root, "app"), { recursive: true });
+    await writeFile(
+      path.join(root, "next.config.ts"),
+      `import type { NextConfig } from "next";\nexport default {} satisfies NextConfig;\n`,
+      "utf8",
+    );
+    const imports = [
+      ["next", "@farm.js/core", "index.ts", ["Metadata", "MetadataRoute", "Viewport"]],
+      [
+        "next/cache",
+        "@farm.js/core/cache",
+        "cache.ts",
+        ["revalidatePath", "revalidateTag", "unstable_cache", "updateTag"],
+      ],
+      [
+        "next/image",
+        "@farm.js/core/image",
+        "image.tsx",
+        ["default", "ImageProps", "StaticImageData", "getImageProps"],
+      ],
+    ];
+    const page = (rewritten) =>
+      [
+        ...imports.map(([from, to, , names]) => {
+          const named = names.filter((name) => name !== "default").join(", ");
+          return `import ${names.includes("default") ? "Image, " : ""}{ ${named} } from "${rewritten ? to : from}";`;
+        }),
+        // Names only Next.js has keep their import, and the plan names them.
+        `import type { Metadata as M, ResolvingMetadata } from "next";`,
+        `import { revalidateTag as tag, cacheLife } from "next/cache";`,
+        `import NextAuth from "next-auth";`,
+        `export default () => <Image fill src="/a.png" alt="a priority image" />;`,
+        "",
+      ].join("\n");
+    await writeFile(path.join(root, "app", "page.tsx"), page(false), "utf8");
+
+    for (const [, target, entry, names] of imports) {
+      const exported = await exportedNames(entry);
+      for (const name of names) assert.ok(exported.includes(name), `${target} exports ${name}`);
+    }
+
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    assert.deepEqual(plan.manual, [
+      "Review page.tsx; it still imports next because @farm.js/core does not export ResolvingMetadata.",
+      "Review page.tsx; it still imports next/cache because @farm.js/core/cache does not export cacheLife.",
+      "Review next.config.* and move equivalent settings into farm.config.ts or Vite config.",
+    ]);
+
+    await migrateFarm({ root, source: "next", write: true });
+    assert.equal(await readFile(path.join(root, "src", "app", "page.tsx"), "utf8"), page(true));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("notes what Farm.js ignores behind a rewritten next/image or next/cache import", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  try {
+    await mkdir(path.join(root, "app"), { recursive: true });
+    const cases = {
+      "image.tsx": [
+        `import Img from "next/image";`,
+        `<Img src="/a.png" onLoad={() => 1} priority />`,
+      ],
+      "image-expression.tsx": [`import Img from "next/image";`, `<Img\n  priority={first}\n/>`],
+      "image-fine.tsx": [
+        `import Img from "next/image";`,
+        `<><Img src="/a.png" alt="a priority image" /> priority <Row priority /></>`,
+      ],
+      "pattern.ts": [
+        `import { revalidatePath } from "next/cache";`,
+        `revalidatePath("/blog/[slug]")`,
+      ],
+      "layout-type.ts": [
+        `import { revalidatePath } from "next/cache";`,
+        "revalidatePath(`/blog/${slug}`, 'layout')",
+      ],
+      "path-fine.ts": [
+        `import { revalidatePath } from "next/cache";`,
+        "revalidatePath(`/blog/${slug}`)",
+      ],
+    };
+    for (const [name, [statement, code]] of Object.entries(cases)) {
+      await writeFile(
+        path.join(root, "app", name),
+        `${statement}\nexport const value = () => ${code};\n`,
+        "utf8",
+      );
+    }
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    assert.deepEqual(plan.manual.map((note) => note.replace(/( to preload| takes).*/, "")).sort(), [
+      "Review image-expression.tsx; rename the priority prop of <Img>",
+      "Review image.tsx; rename the priority prop of <Img>",
+      "Review layout-type.ts; revalidatePath() in Farm.js",
+      "Review pattern.ts; revalidatePath() in Farm.js",
+    ]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

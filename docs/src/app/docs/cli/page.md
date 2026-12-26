@@ -250,7 +250,8 @@ The Next.js migrator:
 
 - copies `app` or `src/app` into Farm.js's `src/app`
 - creates `farm.config.ts`, and a minimal root layout when needed
-- rewrites supported imports from `next/link`, `next/navigation`, and `next/headers`
+- rewrites supported imports from `next`, `next/link`, `next/navigation`, `next/headers`,
+  `next/cache`, and `next/image`
 - updates package scripts to `farm dev`, `farm build`, and `node .farm/.output/server/index.mjs`
 
 **Middleware.** It copies the `middleware.*` or Next 16 `proxy.*` file that sits next to the app
