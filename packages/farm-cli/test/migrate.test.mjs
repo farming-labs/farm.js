@@ -360,6 +360,31 @@ test("copies a Next app's icons to public and its images and fonts to src/app", 
   }
 });
 
+test("points shadcn/ui at the stylesheet that a Next migration moves", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  const config = `{
+  "style": "new-york",
+  "tailwind": { "css": "app/globals.css", "baseColor": "neutral" },
+  "aliases": { "components": "@/components", "utils": "@/lib/utils" }
+}
+`;
+
+  try {
+    await mkdir(path.join(root, "app"));
+    await writeFile(path.join(root, "app", "page.tsx"), "export default () => null;\n");
+    await writeFile(path.join(root, "components.json"), config);
+
+    await migrateFarm({ root, source: "next", write: true });
+
+    assert.equal(
+      await readFile(path.join(root, "components.json"), "utf8"),
+      config.replace("app/globals.css", "src/app/globals.css"),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("copies only the icons of a Next app that already uses src/app", async () => {
   const root = await createTempProject({ dependencies: { next: "latest" } });
 
