@@ -1,7 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { toBakedMarkdownSourcePath } from "../markdown-source-path";
 import type { FarmSearchPreserveRoute } from "../client/search-preserve-routes";
-import { createFarmClientRootModule, FARM_CLIENT_ROOT_ID } from "../client-root-exports";
+import {
+  FARM_CLIENT_ROOT_ID,
+  FARM_CLIENT_ROOT_NEUTRAL_ID,
+  loadFarmClientRoot,
+  resolveFarmClientRoot,
+} from "../client-root-exports";
 import { FARM_NATIVE_TREE_CONTENT_TYPE } from "../mobile/native-tree-type";
 
 /** Replaced with the client CSS by href, for the native tier's tree (apps with a mobile block). */
@@ -3214,9 +3219,8 @@ async function buildClient(
               handler(id: string) {
                 // Redirect @farm.js/core to just export client-safe parts
                 // Don't redirect @farm.js/core/client - that's already client-safe
-                if (id === "@farm.js/core") {
-                  return { id: FARM_CLIENT_ROOT_ID, external: false };
-                }
+                const clientRoot = resolveFarmClientRoot(id);
+                if (clientRoot) return { id: clientRoot, external: false };
                 if (id === "@farm.js/core/i18n/server") {
                   return { id: "\0farm-i18n-client-bridge", external: false };
                 }
@@ -3263,6 +3267,7 @@ async function buildClient(
                   "\0empty-api-route",
                   "\0farm-i18n-client-bridge",
                   FARM_CLIENT_ROOT_ID,
+                  FARM_CLIENT_ROOT_NEUTRAL_ID,
                 ]),
               },
               handler(id: string) {
@@ -3276,10 +3281,7 @@ async function buildClient(
                 if (id === "\0farm-i18n-client-bridge") {
                   return 'export { createTranslator, format, getLocale, getLocaleSource, t } from "@farm.js/core/i18n/client";';
                 }
-                if (id === FARM_CLIENT_ROOT_ID) {
-                  return createFarmClientRootModule();
-                }
-                return null;
+                return loadFarmClientRoot(id);
               },
             },
           },

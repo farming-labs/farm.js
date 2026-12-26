@@ -744,6 +744,11 @@
       "import": "./dist/internal/viewport-prefetch.mjs",
       "require": "./dist/internal/viewport-prefetch.cjs"
     },
+    "./internal/root-neutral": {
+      "types": "./dist/internal/root-neutral.d.ts",
+      "import": "./dist/internal/root-neutral.mjs",
+      "require": "./dist/internal/root-neutral.cjs"
+    },
     "./internal/navigation-neutral": {
       "types": "./dist/internal/navigation-neutral.d.ts",
       "import": "./dist/internal/navigation-neutral.mjs",

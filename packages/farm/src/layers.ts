@@ -1,4 +1,6 @@
+import { FARM_ROOT_NEUTRAL_ENTRY } from "./client-root-exports";
 import { normalizeFarmServerComponentsConfig } from "./server-components-mode";
+import { findFarmAppPackageDir } from "./server-components-status";
 import { hasManagedMountSchema } from "./storage/mount-schema";
 import { logger } from "./utils";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -300,6 +302,13 @@ export function createFarmConfigResolutionPlugin(options: { transform: OxcTransf
           if (configEntry) {
             return { id: toExternalSpecifier(configEntry), external: true };
           }
+        }
+        // The rest of the root, such as `definePlugin`, comes with React. An app that doesn't
+        // install React gets the same functions from the entry without it.
+        const rootEntry = await resolveRuntimePath(FARM_CORE_PACKAGE);
+        if (rootEntry && !findFarmAppPackageDir(path.dirname(rootEntry), "react")) {
+          const neutralEntry = await resolveRuntimePath(FARM_ROOT_NEUTRAL_ENTRY);
+          if (neutralEntry) return { id: toExternalSpecifier(neutralEntry), external: true };
         }
       }
 

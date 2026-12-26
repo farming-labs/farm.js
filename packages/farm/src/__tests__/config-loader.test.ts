@@ -344,6 +344,7 @@ describe("Farm config helper import fast path", () => {
 
   it("keeps the root entry when any other runtime export is imported", async () => {
     const root = await createProject();
+    await installReact(root);
     await writeFile(
       path.join(root, "farm.config.ts"),
       [
@@ -353,6 +354,28 @@ describe("Farm config helper import fast path", () => {
       ].join("\n"),
     );
 
+    await expect(loadProjectConfig(root)).resolves.toEqual({
+      helperEntry: "root",
+      runtimeValue: "root-runtime",
+    });
+  });
+
+  it("loads the root entry without React when the app does not install React", async () => {
+    const root = await createProject();
+    await writeFile(
+      path.join(root, "farm.config.ts"),
+      [
+        'import { defineConfig, runtimeValue } from "@farm.js/core";',
+        "export default defineConfig({ runtimeValue });",
+      ].join("\n"),
+    );
+
+    await expect(loadProjectConfig(root)).resolves.toEqual({
+      helperEntry: "root-neutral",
+      runtimeValue: "root-neutral-runtime",
+    });
+
+    await installReact(root);
     await expect(loadProjectConfig(root)).resolves.toEqual({
       helperEntry: "root",
       runtimeValue: "root-runtime",
@@ -532,8 +555,16 @@ async function createProject(): Promise<string> {
       exports: {
         ".": "./index.js",
         "./config": "./config.js",
+        "./internal/root-neutral": "./root-neutral.js",
       },
     }),
+  );
+  await writeFile(
+    path.join(packageRoot, "root-neutral.js"),
+    [
+      'export const runtimeValue = "root-neutral-runtime";',
+      'export const defineConfig = (config) => ({ helperEntry: "root-neutral", ...config });',
+    ].join("\n"),
   );
   await writeFile(
     path.join(packageRoot, "index.js"),
@@ -552,6 +583,12 @@ async function createProject(): Promise<string> {
   );
 
   return root;
+}
+
+async function installReact(root: string): Promise<void> {
+  const packageRoot = path.join(root, "node_modules", "react");
+  await mkdir(packageRoot);
+  await writeFile(path.join(packageRoot, "package.json"), JSON.stringify({ name: "react" }));
 }
 
 // A pnpm workspace package: linked into node_modules from outside it, with a

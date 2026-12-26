@@ -124,8 +124,9 @@ export function middleware(request: Request, context: RequestMiddlewareContext) 
 ```
 
 Import from server entries such as `@farm.js/core/api`, `@farm.js/core/routes`, and
-`@farm.js/core/middleware`. The package root and `@farm.js/core/navigation` (`redirect()`,
-`notFound()`) are page APIs that load React; return a `Response` instead.
+`@farm.js/core/middleware`, or from the package root, which loads without React here.
+`@farm.js/core/navigation` (`redirect()`, `notFound()`) is a page API that loads React; return a
+`Response` instead.
 
 ## What changes
 
