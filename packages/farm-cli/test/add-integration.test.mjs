@@ -637,6 +637,41 @@ test("rejects duplicate integration keys", async () => {
   }
 });
 
+test("refuses React screens in apps that render with another framework", async () => {
+  for (const [renderer, name] of [
+    ["@farm.js/solid", "Solid"],
+    ["@farm.js/svelte", "Svelte"],
+    ["@farm.js/vue", "Vue"],
+  ]) {
+    const packageJson = { type: "module", dependencies: { [renderer]: "0.2.17" } };
+    const root = await createTempProject({ packageJson });
+    try {
+      for (const provider of ["stripe", "ai"]) {
+        await assert.rejects(
+          () => addFarmIntegration({ root, provider, ui: true }),
+          new RegExp(`--ui adds React components, and this app renders with ${name}\\.`),
+        );
+      }
+      // Nothing is left half done, and the integration alone still installs.
+      assert.deepEqual(await readdir(root), ["package.json"]);
+      const result = await addFarmIntegration({ root, provider: "stripe" });
+      assert.equal(result.ui, undefined);
+      assert.ok(result.created.length > 0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  const root = await createTempProject({
+    packageJson: { type: "module", dependencies: { "@farm.js/preact": "0.2.17" } },
+  });
+  try {
+    assert.ok((await addFarmIntegration({ root, provider: "stripe", ui: true })).ui);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 async function createTempProject(input) {
   const root = await mkdtemp(path.join(os.tmpdir(), "farm-cli-add-integration-"));
   await writeFile(
