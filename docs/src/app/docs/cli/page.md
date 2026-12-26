@@ -56,6 +56,10 @@ Consumers should accept additional fields in version 1. Project-specific command
 
 Run `farm agent commands` for a plain-text list.
 
+With `--json`, stdout carries only the result, so it can be piped into a parser. Anything your
+`farm.config` file, a plugin, or Farm.js logs while the app loads goes to stderr. The same holds for
+the JSON that `farm config inspect` prints and the SQL that `farm auth migrate --dry-run` prints.
+
 ## Common commands
 
 | Command                               | Purpose                                                               |

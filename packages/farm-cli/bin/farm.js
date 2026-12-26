@@ -101,6 +101,23 @@ function telemetryDeployTarget(commandPath, options) {
   return undefined;
 }
 
+// Prints a command's result. Keeps writing to stdout after the hook below moves the console.
+const print = console.log.bind(console);
+
+function printsData(commandPath, options) {
+  if (commandPath === "auth:migrate") return options.dryRun === true && !options.write;
+  if (commandPath === "config:inspect") return options.report !== true;
+  return options.json === true;
+}
+
+// Another program reads the output of these commands, so stdout carries only the result. What the
+// farm.config file, a plugin, or Farm.js logs while the app loads goes to stderr instead.
+program.hook("preAction", (_command, actionCommand) => {
+  if (printsData(telemetryCommandPath(actionCommand), actionCommand.opts())) {
+    globalThis.console = new console.Console(process.stderr);
+  }
+});
+
 program.hook("preAction", (_command, actionCommand) => {
   if (process.env.FARM_TELEMETRY_DISABLED === "1") return;
   const commandPath = telemetryCommandPath(actionCommand);
@@ -314,7 +331,7 @@ configCommand
           profile: options.profile,
           command: options.command,
         });
-        console.log(JSON.stringify(result, null, 2));
+        print(JSON.stringify(result, null, 2));
         return;
       }
       const { inspectFarmDesktopConfig } = require("../dist/desktop.js");
@@ -324,7 +341,7 @@ configCommand
         profile: options.profile,
         command: options.command,
       });
-      console.log(JSON.stringify(result, null, 2));
+      print(JSON.stringify(result, null, 2));
     } catch (error) {
       console.error("Failed to inspect config:", formatCommandError(error));
       process.exitCode = 1;
@@ -566,7 +583,7 @@ doctorCommand
         registry: options.registry,
         fix: options.fix,
       });
-      console.log(options.json ? JSON.stringify(report, null, 2) : formatFarmDoctorReport(report));
+      print(options.json ? JSON.stringify(report, null, 2) : formatFarmDoctorReport(report));
       if (report.health === "error") process.exitCode = 1;
     } catch (error) {
       console.error("Failed to inspect Farm app:", error);
@@ -613,7 +630,7 @@ agentCommand
   .action((options) => {
     const commands = listCommands(program);
     if (options.json) {
-      console.log(JSON.stringify({ schemaVersion: 1, cliVersion: version, commands }));
+      print(JSON.stringify({ schemaVersion: 1, cliVersion: version, commands }));
     } else {
       for (const command of commands) {
         console.log(`farm ${command.path.join(" ")}  ${command.description}`);
@@ -641,9 +658,7 @@ agentCommand
         mcpPath: options.mcp,
         timeoutMs,
       });
-      console.log(
-        options.json ? JSON.stringify(report, null, 2) : formatFarmAgentCheckReport(report),
-      );
+      print(options.json ? JSON.stringify(report, null, 2) : formatFarmAgentCheckReport(report));
       if (report.health === "error") process.exitCode = 1;
     } catch (error) {
       console.error("Failed to check the app:", error?.message ?? error);
@@ -664,7 +679,7 @@ program
         root: options.root,
         configPath: options.config,
       });
-      console.log(
+      print(
         options.json
           ? JSON.stringify(explanation, null, 2)
           : formatFarmRouteExplanation(explanation),
@@ -895,7 +910,7 @@ cronCommand
     try {
       const { syncFarmCronJobs } = require("../dist/index.js");
       const result = await syncFarmCronJobs(options);
-      console.log(
+      print(
         options.json
           ? JSON.stringify(result, null, 2)
           : [
@@ -935,7 +950,7 @@ cronCommand
         root: options.root,
         configPath: options.config,
       });
-      console.log(options.json ? JSON.stringify(jobs, null, 2) : formatFarmCronJobs(jobs));
+      print(options.json ? JSON.stringify(jobs, null, 2) : formatFarmCronJobs(jobs));
     } catch (error) {
       console.error("Failed to list cron routes:", error);
       process.exit(1);
@@ -964,7 +979,7 @@ cronCommand
         secret: options.secret,
       });
       if (options.json) {
-        console.log(JSON.stringify(result, null, 2));
+        print(JSON.stringify(result, null, 2));
       } else {
         console.log(
           `Cron ${result.job.name} completed with ${result.status} in ${result.durationMs}ms.`,
@@ -1131,7 +1146,7 @@ mcpCommand
         bearerTokenEnv: options.bearerTokenEnv,
       });
       if (options.json) {
-        console.log(
+        print(
           JSON.stringify(
             {
               profile: result.profile,
@@ -1182,7 +1197,7 @@ mcpCommand
         bearerTokenEnv: options.bearerTokenEnv,
       });
       if (options.json) {
-        console.log(JSON.stringify(status, null, 2));
+        print(JSON.stringify(status, null, 2));
         return;
       }
       if (!status.current) {
@@ -1233,7 +1248,7 @@ mcpCommand
         deep: Boolean(options.deep),
         bearerTokenEnv: options.bearerTokenEnv,
       });
-      console.log(formatSearchMatches(result, Boolean(options.json)));
+      print(formatSearchMatches(result, Boolean(options.json)));
     } catch (error) {
       console.error("Failed to search MCP catalog:", formatCommandError(error));
       process.exitCode = 1;
@@ -1252,7 +1267,7 @@ mcpCommand
         profile: options.profile,
         json: Boolean(options.json),
       });
-      console.log(result.text);
+      print(result.text);
     } catch (error) {
       console.error("Failed to show MCP tool help:", formatCommandError(error));
       process.exitCode = 1;
@@ -1286,11 +1301,11 @@ mcpCommand
         readStdin: readMcpCallStdin,
       });
       if (result.mode === "help") {
-        console.log(result.helpText);
+        print(result.helpText);
         return;
       }
       if (result.outputText) {
-        console.log(result.outputText);
+        print(result.outputText);
       }
       if (result.response?.isError) {
         process.exitCode = 1;
@@ -1317,7 +1332,7 @@ mcpCommand
         bearerTokenEnv: options.bearerTokenEnv,
         json: Boolean(options.json),
       });
-      console.log(result.outputText);
+      print(result.outputText);
     } catch (error) {
       console.error("Failed to read MCP resource:", formatCommandError(error));
       process.exitCode = 1;
@@ -1349,7 +1364,7 @@ mcpCommand
         farmBin: __filename,
       });
       if (options.json) {
-        console.log(JSON.stringify(result, null, 2));
+        print(JSON.stringify(result, null, 2));
         return;
       }
       if (result.mode === "fuse" || result.mode === "virtiofs") {
@@ -1471,7 +1486,7 @@ dispatchSchemaMigrate()
   .then((handled) => (handled ? undefined : program.parseAsync()))
   .catch((error) => {
     if (error instanceof CommanderError && error.code === "DOCTOR_INVALID_ARGUMENTS") {
-      console.log(
+      print(
         JSON.stringify({ schemaVersion: 1, error: { code: error.code, message: error.message } }),
       );
       process.exitCode = error.exitCode;
