@@ -1009,7 +1009,8 @@ properties the builder does not model, for example `{ ...jsonLd.product(input), 
 
 Left unset, `sitemap` serves `/sitemap.xml` listing every static page with a `<lastmod>`: the time
 the page's file last changed, read when the server builds. With the docs engine enabled it stays
-off, since the docs engine answers `/sitemap.xml` itself.
+off, since the docs engine answers `/sitemap.xml` itself with only the docs pages. Set
+`sitemap: true` to list the app's pages and the docs pages under `src/app` instead.
 
 These pages are left out:
 

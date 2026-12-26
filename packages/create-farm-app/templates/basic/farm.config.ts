@@ -14,4 +14,8 @@ export default defineConfig({
     // Docs change only with a deploy, so the build renders each page once.
     prerender: true,
   },
+  // The docs framework's /sitemap.xml lists only the docs. This one lists every public page.
+  agent: {
+    sitemap: true,
+  },
 });
