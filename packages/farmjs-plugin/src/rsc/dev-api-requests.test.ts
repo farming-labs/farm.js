@@ -12,9 +12,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import viteRsc from "@vitejs/plugin-rsc";
 import { createServer, type ViteDevServer } from "vite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeViteDevServer } from "../../../farm/src/server/dev-lifecycle";
-import { defineConfig } from "./index.js";
+import { defineConfig, type FarmRscConfig } from "./index.js";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -29,18 +29,25 @@ describe("API requests under farm dev of an RSC app", () => {
   }
   afterEach(cleanUpFixture);
 
-  type ServerOptions = { basePath?: string; server?: Record<string, unknown> };
+  type ServerOptions = {
+    basePath?: string;
+    middleware?: FarmRscConfig["middleware"];
+    server?: Record<string, unknown>;
+    files?: Record<string, string>;
+  };
+
+  function writeFixtureFile(root: string, file: string, source: string) {
+    const target = path.join(root, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, source);
+  }
 
   async function createDevServer(options: ServerOptions = {}): Promise<ViteDevServer> {
     const root = mkdtempSync(path.join(tmpdir(), "farm-rsc-dev-api-requests-"));
     cleanups.push(() =>
       rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
     );
-    const write = (file: string, source: string) => {
-      const target = path.join(root, file);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, source);
-    };
+    const write = (file: string, source: string) => writeFixtureFile(root, file, source);
     write("package.json", JSON.stringify({ name: "api-requests", private: true, type: "module" }));
     write("public/data.json", "{}");
     write(
@@ -55,6 +62,7 @@ export const OPTIONS = () => new Response(null, { status: 204, headers });
 export const GET = () => Response.json({ ok: true }, { headers });`,
     );
     write("src/app/api/closed/route.ts", "export const GET = () => Response.json({ ok: true });");
+    for (const [file, source] of Object.entries(options.files ?? {})) write(file, source);
     for (const packageName of [
       "@farm.js/core",
       "@vitejs/plugin-rsc",
@@ -78,6 +86,7 @@ export const GET = () => Response.json({ ok: true }, { headers });`,
     const config = defineConfig({
       srcDir: "src",
       ...(options.basePath ? { basePath: options.basePath } : {}),
+      ...(options.middleware ? { middleware: options.middleware } : {}),
       plugins: viteRsc({
         serverHandler: false,
         entries: {
@@ -105,7 +114,9 @@ export const GET = () => Response.json({ ok: true }, { headers });`,
     await server.listen();
     const address = server.httpServer?.address();
     if (!address || typeof address !== "object") throw new Error("Dev server did not listen");
-    return { origin: `http://127.0.0.1:${address.port}`, server };
+    const write = (file: string, source: string) =>
+      writeFixtureFile(server.config.root, file, source);
+    return { origin: `http://127.0.0.1:${address.port}`, server, write };
   }
 
   const preflight = (origin: string) => ({
@@ -206,4 +217,131 @@ export const GET = () => Response.json({ ok: true }, { headers });`,
     expect(response.status).toBe(200);
     expect(response.headers.get("access-control-allow-origin")).toBe("https://client.example");
   }, 60_000);
+
+  it("shares the app's modules between API routes and pages", async () => {
+    const { origin } = await startDevServer({
+      files: {
+        "src/lib/store.ts": "export const items: string[] = [];",
+        "src/app/api/items/route.ts": `import { items } from "../../../lib/store";
+export async function POST(request) { items.push(await request.text()); return Response.json(items); }`,
+        "src/app/page.tsx": `import { items } from "../lib/store";
+export default function Page() { return <main>{"Items: " + items.join(",")}</main>; }`,
+      },
+    });
+
+    expect(await (await fetch(`${origin}/`)).text()).toContain("Items: <");
+    await fetch(`${origin}/api/items`, { method: "POST", body: "first" });
+    const added = await fetch(`${origin}/api/items`, { method: "POST", body: "second" });
+    expect(await added.json()).toEqual(["first", "second"]);
+    expect(await (await fetch(`${origin}/`)).text()).toContain("Items: first,second");
+  }, 60_000);
+
+  it("runs middleware for API requests as for pages, once", async () => {
+    const { origin } = await startDevServer({
+      files: {
+        "src/app/middleware.ts": `import { notFound, redirect } from "@farm.js/core/navigation";
+export function middleware(request, context) {
+  context.set("user", "ada");
+  context.cookies.set("seen", "1");
+  if (context.pathname === "/api/private") redirect("/login");
+  if (context.pathname === "/api/hidden") notFound();
+  if (context.pathname === "/api/broken") throw new Error("private middleware failure");
+}`,
+        "src/app/api/user/route.ts": `import { getMiddlewareContext } from "@farm.js/core/middleware";
+export const GET = () => Response.json({ user: getMiddlewareContext().get("user") ?? null });`,
+      },
+    });
+    const get = (pathname: string) => fetch(origin + pathname, { redirect: "manual" });
+
+    const user = await get("/api/user");
+    expect(await user.json()).toEqual({ user: "ada" });
+    const redirected = await get("/api/private");
+    expect(redirected.status).toBe(307);
+    expect(redirected.headers.get("location")).toBe("/login");
+    expect((await get("/api/hidden")).status).toBe(404);
+    const broken = await get("/api/broken");
+    expect(broken.status).toBe(500);
+    expect(await broken.json()).toEqual({ error: "Internal Server Error" });
+    for (const pathname of ["/api/user", "/api/missing"]) {
+      const cookies = (await get(pathname)).headers.getSetCookie();
+      expect(
+        cookies.filter((cookie) => cookie.startsWith("seen=")),
+        pathname,
+      ).toHaveLength(1);
+    }
+  }, 60_000);
+
+  it("guards API requests with config and file middleware in an app with a basePath", async () => {
+    const { origin } = await startDevServer({
+      basePath: "/console",
+      // As `farm dev` passes the config below on.
+      middleware: {
+        matcher: "/api/admin/:path*",
+        handler: () => new Response("Unauthorized", { status: 401 }),
+      },
+      files: {
+        "farm.config.ts": `export default {
+  middleware: {
+    matcher: "/api/admin/:path*",
+    handler: () => new Response("Unauthorized", { status: 401 }),
+  },
+};`,
+        "src/app/api/admin/users/route.ts": "export const GET = () => Response.json(['ada']);",
+        "src/app/api/team/middleware.ts": `export function middleware(request, context) {
+  return new Response(context.pathname + " " + context.routePathname, { status: 403 });
+}`,
+        "src/app/api/team/route.ts": "export const GET = () => Response.json(['ada']);",
+      },
+    });
+
+    for (const pathname of ["/console/api/admin/users", "/api/admin/users"]) {
+      expect((await fetch(origin + pathname)).status, pathname).toBe(401);
+    }
+    for (const pathname of ["/console/api/team", "/api/team"]) {
+      const team = await fetch(origin + pathname);
+      expect(team.status, pathname).toBe(403);
+      expect(await team.text()).toBe(`${pathname} /api/team`);
+    }
+    // API routes answer at api.basePath, which a basePath does not move.
+    expect((await fetch(`${origin}/api/closed`)).status).toBe(200);
+  }, 60_000);
+
+  it("accepts a POST from another origin on an API route outside /api", async () => {
+    const { origin } = await startDevServer({
+      files: {
+        "src/routes.ts": `import { createEndpoint } from "@farm.js/core/api";
+export const paid = createEndpoint("/hooks/paid", { method: "POST" }, async () => Response.json({ ok: true }));`,
+      },
+    });
+    const response = await fetch(`${origin}/hooks/paid`, {
+      method: "POST",
+      headers: { origin: "https://pay.example" },
+      body: "{}",
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+  }, 60_000);
+
+  it("answers again once a file that failed to load is fixed", async () => {
+    const { origin, write } = await startDevServer();
+    const file = "src/app/api/closed/route.ts";
+    const statusBecomes = (status: number) =>
+      vi.waitFor(
+        async () => {
+          const response = await fetch(`${origin}/api/closed`);
+          expect(response.status).toBe(status);
+          return response.json();
+        },
+        { timeout: 10_000, interval: 5 },
+      );
+
+    await statusBecomes(200);
+    // The requests keep coming while each save is applied.
+    for (let version = 1; version <= 4; version++) {
+      write(file, `throw new Error("version ${version}"); export const GET = () => {};`);
+      expect(await statusBecomes(500)).toEqual({ error: "Internal Server Error" });
+      write(file, `export const GET = () => Response.json({ version: ${version} });`);
+      expect(await statusBecomes(200)).toEqual({ version });
+    }
+  }, 90_000);
 });

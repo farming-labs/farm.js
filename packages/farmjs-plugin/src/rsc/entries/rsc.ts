@@ -967,7 +967,15 @@ if (farmNativeMCPPlugin) {
 `
     : ""
 }
-async function handleAPIRequest(request) {
+${
+  ctx.development === true
+    ? `// farm dev asks before it reads a POST body: a server action has rules an API route doesn't.
+export function __farmHasAPIRoute(pathname) {
+  return Boolean(matchAPIRouteAtBasePath(apiRouteMap, pathname, farmApiBasePath));
+}
+`
+    : ""
+}async function handleAPIRequest(request) {
   const url = new URL(request.url);
   const match = matchAPIRouteAtBasePath(apiRouteMap, url.pathname, farmApiBasePath);
   if (!match) return null;
