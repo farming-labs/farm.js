@@ -189,6 +189,36 @@ test("an error in a layout renders the error.tsx above it", async ({ page }) => 
   await expect(page.getByTestId("inner-error")).toHaveCount(0);
 });
 
+// error-handling: "Uncaught Exceptions" in a part that streamed after the shell, or in the browser.
+for (const [name, path] of [
+  ["a server component that throws after the shell has streamed", "/next/broken/late"],
+  ["a client component that throws", "/next/broken/click"],
+]) {
+  test(`${name} shows error.tsx in place of the page`, async ({ page }) => {
+    test.skip(mode === "islands", "islands mode keeps the page around what failed");
+    const documents: string[] = [];
+    page.on("request", (request) => {
+      if (request.isNavigationRequest()) documents.push(request.url());
+    });
+    const errors = collectErrors(page);
+    expect((await page.goto(path))?.status()).toBe(200);
+    if (path.endsWith("/click")) {
+      await hydrated(page);
+      await page.getByRole("button", { name: "Fail" }).click();
+    }
+    await expect(page.getByTestId("error-boundary")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Contract pages" })).toBeVisible();
+    // Monitoring still sees the error, as one nothing caught.
+    expect(errors.length).toBeGreaterThan(0);
+    if (process.env.FARM_SERVER_COMPONENTS_SERVER === "dev") {
+      await page.getByRole("alertdialog").getByRole("button", { name: "Dismiss" }).click();
+    }
+    await page.getByRole("link", { name: "Leave the broken page" }).click();
+    await expect(page.getByRole("heading", { name: "Redirect target" })).toBeVisible();
+    expect(documents).toHaveLength(1);
+  });
+}
+
 // error-boundary-navigation: an error reached by a client navigation.
 test("a client navigation to a page that throws shows its error.tsx", async ({ page }) => {
   await page.goto("/next");
