@@ -1333,7 +1333,10 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
               signal: AbortSignal.timeout(10_000),
             });
             expect(badBoundary.status).toBe(500);
-            expect(await badBoundary.json()).toMatchObject({ message: "Internal Server Error" });
+            // The next error.tsx above it answers.
+            const badBoundaryPage = await badBoundary.text();
+            expect(badBoundaryPage, logs).toContain("Route error rendered");
+            expect(badBoundaryPage).not.toMatch(/private (?:original|boundary) failure/);
           }
         }
         const aliasedResponse = await fetch(`${origin}${mount}/root-runtime`);

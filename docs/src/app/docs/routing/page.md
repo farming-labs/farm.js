@@ -2238,9 +2238,11 @@ nearest `error.tsx` through RSC and SSR with status `500` and `Cache-Control: pr
   `/users/new/page.tsx`.
 - Failures before page selection, such as middleware errors, use only the root error boundary when
   one exists.
-- This fallback uses a standalone document shell, outside the failed page/layout tree, so a broken
-  layout cannot prevent the error UI from rendering.
-- With no matching boundary, or when the boundary itself fails, a browser gets Farm.js's default error
+- The error page renders inside the layouts of its folder and above, so navigation and styles stay.
+  When one of those layouts is what failed, the next `error.tsx` above it renders. With none, the
+  nearest one renders in a standalone document, so a broken layout cannot hide the error page.
+- An `error.tsx` that itself fails is replaced by the next one above it, too.
+- With no matching boundary, or when all of them fail, a browser gets Farm.js's default error
   page. In production, a request that does not accept `text/html` gets a JSON body instead.
 - Client boundaries receive a client-owned `reset()` that reloads the current URL.
 - Production responses show a generic error message; the original exception stays in server logs.
