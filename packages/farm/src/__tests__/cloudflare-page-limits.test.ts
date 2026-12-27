@@ -73,7 +73,13 @@ describe("Cloudflare's limit on header rules", () => {
       );
     const warnings: string[] = [];
     const fit = () =>
-      fitFarmCloudflareOutput({ outputDir, pages, fs, warn: (text) => warnings.push(text) });
+      fitFarmCloudflareOutput({
+        outputDir,
+        serverDir: outputDir,
+        pages,
+        fs,
+        warn: (text) => warnings.push(text),
+      });
 
     await writeHeaders();
     await fs.writeFile(

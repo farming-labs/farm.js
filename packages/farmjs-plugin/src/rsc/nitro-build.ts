@@ -793,11 +793,12 @@ async function fitCloudflarePageHeaders(
   const { createFarmActionPageTest, fitFarmCloudflareOutput } =
     await import("@farm.js/core/internal/production-node-env");
   if (typeof fitFarmCloudflareOutput !== "function") return;
-  const { dir, publicDir } = nitro.options.output;
+  const { dir, publicDir, serverDir } = nitro.options.output;
   const fileNames = new Map(files.map(({ pathname, fileName }) => [pathname, fileName]));
   await fitFarmCloudflareOutput({
     // Pages reads the rules beside its worker, and Workers from the assets directory.
     outputDir: nitro.options.preset === "cloudflare-pages" ? dir : publicDir,
+    serverDir,
     pages: [...fileNames.keys()],
     postsActions:
       typeof createFarmActionPageTest === "function"
@@ -890,7 +891,8 @@ async function writePrerenderedFilesModule(
  * Cloudflare Pages serves a file without the worker only when `_routes.json` names its URL, and
  * that file holds 100 rules, which an app with 50 prerendered pages and their payloads fills. As in
  * Farm.js's own build, the worker answers the others from their files too, instead of rendering
- * them. The handler reads their list from the module above.
+ * them. So it does on Workers for the pages that post server actions, which alone reach the worker
+ * there. The handler reads their list from the module above.
  */
 async function writeCloudflarePagesHandler(buildDir: string): Promise<string> {
   const { FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE } =
@@ -1068,9 +1070,7 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   const entryPath = writeRscEntryFile(buildDir, rendererPath, ssrPath, prerenderedFiles?.id);
   const azure = preset === "azure-swa" ? await writeAzureEntry(buildDir) : undefined;
   const cloudflarePagesHandler =
-    prerenderedFiles && preset === "cloudflare-pages"
-      ? await writeCloudflarePagesHandler(buildDir)
-      : undefined;
+    prerenderedFiles && workers ? await writeCloudflarePagesHandler(buildDir) : undefined;
   const registeredRuntimePackages = new Map(runtimePackagesByRoot.get(path.resolve(root)) ?? []);
   for (const [packageName, packageRoot] of detectBundledRscRuntimes(rendererPath)) {
     registeredRuntimePackages.set(packageName, packageRoot);
