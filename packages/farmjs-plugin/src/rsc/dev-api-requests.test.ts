@@ -18,6 +18,18 @@ import { defineConfig } from "./index.js";
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 /**
+ * Waits for Vite to pre-bundle what it found so far. A server closed before that removes the files
+ * the bundler is still writing, which rejects outside of any test.
+ */
+async function prebundled(server: ViteDevServer): Promise<void> {
+  for (const { depsOptimizer } of Object.values(server.environments)) {
+    await depsOptimizer?.scanProcessing;
+    const found = Object.values(depsOptimizer?.metadata.discovered ?? {});
+    await Promise.all(found.map((dependency) => dependency.processing));
+  }
+}
+
+/**
  * `farm dev` of an RSC app, on a real Vite server configured as `farm dev` configures it. The
  * requests here belong to the app's API, so Farm.js answers them as in production, not Vite.
  */
@@ -94,7 +106,10 @@ export const GET = () => Response.json({ ok: true }, { headers });`,
       customLogger: undefined,
       server: { ...config.server, ...options.server, host: "127.0.0.1", port: 0 },
     } as never);
-    cleanups.push(() => server.close());
+    cleanups.push(async () => {
+      await prebundled(server);
+      await server.close();
+    });
     await server.listen();
     const address = server.httpServer?.address();
     if (!address || typeof address !== "object") throw new Error("Dev server did not listen");
