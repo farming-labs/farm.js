@@ -12,6 +12,7 @@ const roots: string[] = [];
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -64,10 +65,21 @@ it("names the pages and layouts that have no default export", async () => {
     `  ${path.join("src", "app", "team", "layout.tsx")}`,
   ]);
 
-  const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const { default: server } = await import(
     pathToFileURL(path.join(root, "dist/rsc/index.js")).href
   );
+  // Nitro normally connects the two built entries for HTML requests.
+  vi.stubGlobal(
+    "__VITE_RSC_LOAD_SSR__",
+    () => import(pathToFileURL(path.join(root, "dist/ssr/index.js")).href),
+  );
+
+  // A layout without a default export should only warn. Its page still renders.
+  const team = await server.fetch(new Request("http://localhost/team"));
+  expect(team.status).toBe(200);
+  expect(await team.text()).toContain("<main>team</main>");
+
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const response = await server.fetch(new Request("http://localhost/about"));
   expect(response.status).toBe(500);
   expect(log.mock.calls.flat().map(String)).toContain(
