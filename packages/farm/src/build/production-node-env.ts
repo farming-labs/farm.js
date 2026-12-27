@@ -6,6 +6,7 @@ export {
   createFarmAzureEntry,
   resolveNitroAzureUtils,
 } from "../nitro/azure-entry";
+export { routeFarmAzureActions } from "../nitro/azure-routes";
 // It serves static files from the server as Farm.js's own build does, too.
 export { createNitroStaticRangePlugin } from "../nitro/static-range";
 export { startFarmClientBrotliAssets } from "../nitro/client-brotli-assets";
