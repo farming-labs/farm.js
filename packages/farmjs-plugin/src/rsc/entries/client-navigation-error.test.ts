@@ -207,6 +207,33 @@ return FarmNavigationErrorBoundary;`,
     expect(location.reload).not.toHaveBeenCalled();
   });
 
+  it("shows error.tsx in place of a page a navigation opened, once it is on screen", () => {
+    const { Boundary, location, showStandIn } = setup();
+    const page = new Boundary({ payload: {}, navigated: false, children: "page" });
+    page.componentDidMount();
+    const next = {};
+    page.props = { payload: next, navigated: true, children: "next page" };
+    page.state = { ...page.state, ...Boundary.getDerivedStateFromProps(page.props, page.state) };
+    page.componentDidUpdate();
+    fail(Boundary, page, new Error("client component failed"));
+    expect(showStandIn.mock.calls).toEqual([[next, false]]);
+    expect(location.reload).not.toHaveBeenCalled();
+  });
+
+  it("loads a page as a document when it fails while a navigation opens it", () => {
+    const { Boundary, location, showStandIn } = setup();
+    const page = new Boundary({ payload: {}, navigated: false, children: "page" });
+    page.componentDidMount();
+    page.props = { payload: {}, navigated: true, children: "next page" };
+    page.state = { ...page.state, ...Boundary.getDerivedStateFromProps(page.props, page.state) };
+    page.state = { ...page.state, ...Boundary.getDerivedStateFromError(new Error("failed")) };
+    // React commits the fallback before it reports the error.
+    page.componentDidUpdate();
+    page.componentDidCatch(new Error("failed"));
+    expect(location.reload).toHaveBeenCalledTimes(1);
+    expect(showStandIn).not.toHaveBeenCalled();
+  });
+
   it("shows a message when error.tsx can't be loaded, or fails too", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { Boundary, location, showStandIn, standIns, PageError } = setup();
