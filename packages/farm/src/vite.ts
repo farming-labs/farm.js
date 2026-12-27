@@ -9041,18 +9041,19 @@ function findLayoutBoundary(root, pattern) {
 }
 
 // A layout that renders the document itself has no boundary element: the document names it.
-function readDocumentLayoutPatterns() {
+function readDocumentLayoutPatterns(source) {
   try {
-    const patterns = JSON.parse(document.documentElement.getAttribute('data-farm-document-layouts') || '[]');
+    const patterns = JSON.parse(source.documentElement.getAttribute('data-farm-document-layouts') || '[]');
     return Array.isArray(patterns) ? patterns.filter((pattern) => typeof pattern === 'string') : [];
   } catch {
     return [];
   }
 }
 
-function readActiveLayoutPatterns() {
-  return readDocumentLayoutPatterns().concat(
-    Array.from(document.querySelectorAll('[data-farm-layout-boundary="true"]'))
+// Every layout a document shows, outermost first: this page, or one a navigation fetched.
+function readLayoutPatterns(source) {
+  return readDocumentLayoutPatterns(source).concat(
+    Array.from(source.querySelectorAll('[data-farm-layout-boundary="true"]'))
       .map((element) => element.getAttribute('data-farm-layout-pattern'))
       .filter(Boolean),
   );
@@ -9338,9 +9339,7 @@ async function fetchFarmNavigationDocument(path, context) {
     renderPlan: match.route.renderPlan,
     fragment: {
       html: nextRoot.innerHTML,
-      layoutPatterns: Array.from(nextRoot.querySelectorAll('[data-farm-layout-boundary="true"]'))
-        .map((boundary) => boundary.getAttribute('data-farm-layout-pattern'))
-        .filter(Boolean),
+      layoutPatterns: readLayoutPatterns(doc),
     },
     metadata: { title: doc.title, ...(description ? { description } : {}) },
     theme: readFarmDocumentTheme(doc),
@@ -9410,7 +9409,7 @@ async function streamFarmDevNavigation(stream, root, generation) {
     : ""
 }
 
-let activeLayoutPatterns = readActiveLayoutPatterns();
+let activeLayoutPatterns = readLayoutPatterns(document);
 let activeLayoutShouldHydrate = window.__FARM_LAYOUT_SHOULD_HYDRATE__ === true;
 
 // ====== MANIFEST-DRIVEN HTML-FRAGMENT NAVIGATION ======
@@ -9478,7 +9477,7 @@ async function renderPage(pageData, info) {
     // them. Load the complete route for that swap instead.
     const updatesInPlace = activeLayoutShouldHydrate && route.layoutShouldHydrate && (appRoot || reactRoot);
     if (
-      typeof fragmentHtml === 'string' &&
+      typeof fragmentHtml === 'string' &&${islandValues ? "\n      // A fetched document is whole when React owns the current layouts.\n      !pageData.farmDocument &&" : ""}
       (activeLayoutShouldHydrate || route.layoutShouldHydrate) &&
       !updatesInPlace &&
       nextLayoutPatterns.length > 0 &&
@@ -9503,9 +9502,7 @@ async function renderPage(pageData, info) {
       const nextRoot = doc.getElementById('root');
       if (!nextRoot) return false;
       fragmentHtml = nextRoot.innerHTML;
-      layoutPatterns = Array.from(
-        nextRoot.querySelectorAll('[data-farm-layout-boundary="true"]'),
-      ).map((element) => element.getAttribute('data-farm-layout-pattern')).filter(Boolean);
+      layoutPatterns = readLayoutPatterns(doc);
     }
 
     const fragment = parseNavigationFragment(fragmentHtml);
