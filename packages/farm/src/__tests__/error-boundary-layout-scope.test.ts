@@ -15,8 +15,10 @@ import { startProductionServer } from "./production-server";
  * An `error.tsx` handles errors from the pages below it, and renders inside the layouts of its own
  * segment and those above it. Both runtimes rendered it inside every layout of the page instead,
  * so when a layout below the boundary threw, it threw again around the boundary and the request
- * fell through to Farm's generic 500 page, though `routing` promises that page only when no
- * boundary applies or the boundary itself fails.
+ * fell through to Farm's generic 500 page.
+ *
+ * When a layout of the boundary's own segment throws, or the boundary itself, the next boundary
+ * above renders. Both runtimes answered with the generic page instead.
  */
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const roots: string[] = [];
@@ -57,6 +59,7 @@ async function createApp(): Promise<string> {
     "src/app/layout.tsx":
       "export default function Root({ children }) { return <html><body><nav>root layout</nav>{children}</body></html>; }",
     "src/app/page.tsx": "export default function Home() { return <main>home</main>; }",
+    "src/app/error.tsx": boundary("root"),
     "src/app/a/error.tsx": boundary("a"),
     "src/app/a/layout.tsx":
       "export default function A({ children }) { return <div>a layout {children}</div>; }",
@@ -68,6 +71,12 @@ async function createApp(): Promise<string> {
       "export default function CD({ children }) { return <div>c/d layout {children}</div>; }",
     "src/app/c/d/page.tsx":
       'export default function Page() { throw new Error("c/d page failed"); }',
+    "src/app/e/error.tsx": boundary("e"),
+    "src/app/e/layout.tsx": 'export default function E() { throw new Error("e layout failed"); }',
+    "src/app/e/page.tsx": "export default function Page() { return <main>e page</main>; }",
+    "src/app/f/error.tsx":
+      'export default function Boundary() { throw new Error("f boundary failed"); }',
+    "src/app/f/page.tsx": 'export default function Page() { throw new Error("f page failed"); }',
   };
   for (const [relativePath, source] of Object.entries(files)) {
     await fs.mkdir(path.dirname(path.join(root, relativePath)), { recursive: true });
@@ -92,6 +101,15 @@ async function expectBoundaryScopes(origin: string): Promise<void> {
   expect(pageErrorHtml).toContain("c boundary");
   expect(pageErrorHtml).toContain("root layout");
   expect(pageErrorHtml).not.toContain("c/d layout");
+
+  // A layout around the nearest boundary failed, and a boundary did: the one above renders.
+  for (const failed of ["/e", "/f"]) {
+    const response = await fetch(origin + failed);
+    const html = await response.text();
+    expect(response.status, failed).toBe(500);
+    expect(html, failed).toContain("root boundary");
+    expect(html, failed).toContain("root layout");
+  }
 }
 
 describe("an error boundary's layouts", () => {

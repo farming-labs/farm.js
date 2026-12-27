@@ -2050,7 +2050,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
     let middlewareMap: Map<string, any> = EMPTY_DEV_MAP;
     let middlewareContext: Map<string, any> = EMPTY_DEV_MAP;
     let pluginExposedContext: Map<string, any> = EMPTY_DEV_MAP;
-    let errorBoundaryEntry: { modulePath: string; pattern: string } | null = null;
+    let errorBoundaries: Array<{ modulePath: string; pattern: string }> = [];
     let pprRefreshRoute: string | null = null;
 
     const completeRender = (status = res.statusCode || 200, route = pathname) => {
@@ -2221,7 +2221,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
       }
 
       const loadingBoundaryEntry = this.routeManager.getMatchingLoading(pathname, route);
-      errorBoundaryEntry = this.routeManager.getMatchingError(pathname, route);
+      errorBoundaries = this.routeManager.getMatchingErrors(pathname, route);
 
       middlewareMap = toMiddlewareMap((req as any).__FARM_MIDDLEWARE_DATA__);
       middlewareContext = toMiddlewareMap((req as any).__FARM_MIDDLEWARE_CONTEXT__);
@@ -3007,7 +3007,9 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
         return;
       }
 
-      if (errorBoundaryEntry) {
+      // A boundary fails when one of its layouts is what threw, or by itself: the next one above
+      // renders then.
+      for (const boundary of errorBoundaries) {
         const rendered = await this.renderRouteErrorBoundary(req, res, {
           pathname,
           params,
@@ -3018,8 +3020,8 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           pluginExposedContext,
           error,
           statusCode: errorStatus,
-          errorModulePath: errorBoundaryEntry.modulePath,
-          errorPattern: errorBoundaryEntry.pattern,
+          errorModulePath: boundary.modulePath,
+          errorPattern: boundary.pattern,
         });
 
         if (rendered) {

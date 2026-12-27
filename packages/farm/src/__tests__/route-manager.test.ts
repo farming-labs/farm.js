@@ -1233,6 +1233,12 @@ export default function Layout({ children }) { return <><One /><Two /><Three />{
 
       const root = routeManager.getMatchingError("/outside/known/pages");
       expect(root?.route.filePath).toBe("error.tsx");
+
+      const all = routeManager.getMatchingErrors("/users/42/profile");
+      expect(all.map((entry) => entry.route.filePath)).toEqual([
+        "users/[id]/error.tsx",
+        "error.tsx",
+      ]);
     });
   });
 

@@ -181,7 +181,6 @@ test("an error in a server component renders the nearest error.tsx, and a link l
 
 // error.js: "To handle errors within a specific layout, place an error.js file in the parent segment".
 test("an error in a layout renders the error.tsx above it", async ({ page }) => {
-  test.skip(mode === "islands", "islands mode answers with Farm.js's default error page");
   const response = await page.goto("/next/broken-layout/inner");
   expect(response?.status()).toBe(500);
   await expect(page.getByTestId("outer-layout").getByTestId("outer-error")).toBeVisible();
