@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import viteRsc from "@vitejs/plugin-rsc";
 import { createServer, type ViteDevServer } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
+import { closeViteDevServer } from "../../../farm/src/server/dev-lifecycle";
 import { defineConfig } from "./index.js";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -23,15 +24,15 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
  */
 describe("API requests under farm dev of an RSC app", () => {
   const cleanups: Array<() => unknown> = [];
-  afterEach(async () => {
+  async function cleanUpFixture() {
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  });
+  }
+  afterEach(cleanUpFixture);
 
-  async function startDevServer(
-    options: { basePath?: string; server?: Record<string, unknown> } = {},
-  ): Promise<{ origin: string; server: ViteDevServer }> {
+  type ServerOptions = { basePath?: string; server?: Record<string, unknown> };
+
+  async function createDevServer(options: ServerOptions = {}): Promise<ViteDevServer> {
     const root = mkdtempSync(path.join(tmpdir(), "farm-rsc-dev-api-requests-"));
-    // Vite can still write its dependency cache for a moment after the server closed.
     cleanups.push(() =>
       rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
     );
@@ -94,7 +95,13 @@ export const GET = () => Response.json({ ok: true }, { headers });`,
       customLogger: undefined,
       server: { ...config.server, ...options.server, host: "127.0.0.1", port: 0 },
     } as never);
-    cleanups.push(() => server.close());
+    // Vite can remove the optimizer's cache directory while vite-rsc-metafile is still writing.
+    cleanups.push(() => closeViteDevServer(server, () => server.close()));
+    return server;
+  }
+
+  async function startDevServer(options?: ServerOptions) {
+    const server = await createDevServer(options);
     await server.listen();
     const address = server.httpServer?.address();
     if (!address || typeof address !== "object") throw new Error("Dev server did not listen");
@@ -105,6 +112,17 @@ export const GET = () => Response.json({ ok: true }, { headers });`,
     method: "OPTIONS",
     headers: { origin, "access-control-request-method": "GET" },
   });
+
+  it("finishes client dependency optimization before removing the RSC fixture", async () => {
+    const server = await createDevServer();
+    const optimizer = server.environments.client.depsOptimizer!;
+    await optimizer.init();
+    // The scan starts the bundle, but no browser request is waiting for its files.
+    await optimizer.scanProcessing;
+    await cleanUpFixture();
+    expect(optimizer.metadata.optimized).toHaveProperty("react");
+    expect(existsSync(server.config.root)).toBe(false);
+  }, 60_000);
 
   it("runs a route's OPTIONS handler and answers 405 without one", async () => {
     const { origin } = await startDevServer();
