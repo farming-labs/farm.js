@@ -172,9 +172,21 @@ test("an error in a server component renders the nearest error.tsx, and a link l
   const response = await page.goto("/next/broken");
   expect(response?.status()).toBe(500);
   await expect(page.getByTestId("error-boundary")).toBeVisible();
+  // Inside the layouts of its folder and above.
+  await expect(page.getByRole("navigation", { name: "Contract pages" })).toBeVisible();
   await hydrated(page);
   await page.getByRole("link", { name: "Leave the broken page" }).click();
   await expect(page.getByRole("heading", { name: "Redirect target" })).toBeVisible();
+});
+
+// error.js: "To handle errors within a specific layout, place an error.js file in the parent segment".
+test("an error in a layout renders the error.tsx above it", async ({ page }) => {
+  test.skip(mode === "islands", "islands mode answers with Farm.js's default error page");
+  const response = await page.goto("/next/broken-layout/inner");
+  expect(response?.status()).toBe(500);
+  await expect(page.getByTestId("outer-layout").getByTestId("outer-error")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Contract pages" })).toBeVisible();
+  await expect(page.getByTestId("inner-error")).toHaveCount(0);
 });
 
 // error-boundary-navigation: an error reached by a client navigation.
