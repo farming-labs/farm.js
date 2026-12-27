@@ -1866,7 +1866,8 @@ ${
   if (routeLoadError) throw routeLoadError;
   `
       : ""
-  }const LayoutModules = getLayoutModules(pattern);
+  }if (!Page) throw new Error('Route module ' + pattern + ' does not export a default component');
+  const LayoutModules = getLayoutModules(pattern);
   const configuredRoutesDir = ${ctx.routesDir === undefined ? "undefined" : JSON.stringify(ctx.routesDir)};
   const routesDir = configuredRoutesDir === undefined ? 'app' : configuredRoutesDir.trim();
   const routesPath = routesDir ? '/' + routesDir : '';

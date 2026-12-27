@@ -2042,6 +2042,31 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
     },
 
     {
+      name: "@farm.js/plugin/rsc:route-components",
+      apply: "build",
+      applyToEnvironment: (environment) => environment.name === "rsc",
+
+      async generateBundle() {
+        // @vitejs/plugin-rsc builds once to scan for references, without the files' exports.
+        if (this.environment.config.build.write === false) return;
+        const core = await import("@farm.js/core/internal/production-node-env");
+        // An older @farm.js/core has no such check.
+        if (typeof core.findRouteFilesWithoutComponent !== "function") return;
+        // The entry imports every page and layout of the app and its layers.
+        const routeFiles = [...this.getModuleIds()]
+          .map((id) => this.getModuleInfo(id))
+          .flatMap((info) => (info?.isEntry ? info.importedIds : []))
+          .filter((id) => /\/(?:page|layout)\.[jt]sx?$/.test(id));
+        const missing = core.findRouteFilesWithoutComponent(routeFiles, (id) =>
+          this.getModuleInfo(id),
+        );
+        if (missing.length === 0) return;
+        const { root } = this.environment.config;
+        this.environment.logger.warn(core.describeRouteFilesWithoutComponent(missing, root));
+      },
+    },
+
+    {
       name: "@farm.js/plugin/rsc:nitro-application-build",
       enforce: "post",
       apply: "build",

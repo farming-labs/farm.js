@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { build } from "vite";
 import { expect, it } from "vitest";
-import { findRouteFilesWithoutComponent } from "../nitro/universal-build";
+import { findRouteFilesWithoutComponent } from "../nitro/route-components";
 
 it("names the route files that bundle without a default export", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "farm-missing-component-")));

@@ -331,6 +331,10 @@ import {
   createFarmActionPageTest,
   readFarmActionCallers,
 } from "./action-pages";
+import {
+  describeRouteFilesWithoutComponent,
+  findRouteFilesWithoutComponent,
+} from "./route-components";
 import { writeFarmCloudflareEnvironment } from "../cloudflare-environment";
 import { FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE, fitFarmCloudflareOutput } from "./cloudflare-pages";
 import {
@@ -8219,13 +8223,7 @@ async function buildSSRInMemory(
                 (id) => this.getModuleInfo(id),
               );
               if (missing.length > 0) {
-                logger.warn(
-                  `${missing.length} route file${
-                    missing.length === 1 ? " has" : "s have"
-                  } no default export, so there is no component to render:\n${missing
-                    .map((file) => `  ${path.relative(root, file)}`)
-                    .join("\n")}`,
-                );
+                logger.warn(describeRouteFilesWithoutComponent(missing, root));
               }
             },
           },
@@ -19132,23 +19130,6 @@ function prepareSSRBundleFiles(
             : output.code,
     })),
   );
-}
-
-/**
- * Page, layout and slot files that compile to an ES module without a default export. Development
- * fails such a route by name; production has nothing to render and answers a page with a 404. A
- * module the bundler cannot describe, such as CommonJS, is left out.
- */
-export function findRouteFilesWithoutComponent(
-  modulePaths: readonly string[],
-  getModuleInfo: (id: string) => { exports?: string[] | null; inputFormat?: string } | null,
-): string[] {
-  return [...new Set(modulePaths)].filter((modulePath) => {
-    const info = getModuleInfo(modulePath.replace(/\\/g, "/"));
-    if (!info?.exports || info.exports.includes("default")) return false;
-    // An empty file has no format of its own, and no exports either.
-    return info.exports.length > 0 || info.inputFormat === "es" || info.inputFormat === "unknown";
-  });
 }
 
 async function writeSSRBundleFiles(
