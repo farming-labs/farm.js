@@ -226,6 +226,21 @@ test("a client navigation to a page that throws shows its error.tsx", async ({ p
   await expect(page.getByTestId("error-boundary")).toBeVisible();
 });
 
+test("a page opened by a link that fails later shows its error.tsx in place", async ({ page }) => {
+  test.skip(mode === "islands", "islands mode keeps the page around what failed");
+  await page.goto("/next");
+  await hydrated(page);
+  const documents: string[] = [];
+  page.on("request", (request) => {
+    if (request.isNavigationRequest()) documents.push(request.url());
+  });
+  await page.getByRole("link", { name: "To failing button" }).click();
+  await page.getByRole("button", { name: "Fail" }).click();
+  await expect(page.getByTestId("error-boundary")).toBeVisible();
+  // A document would start the page over, as if the click had done nothing.
+  expect(documents).toEqual([]);
+});
+
 // navigation: "should handle unicode search params".
 test("unicode search params reach the page, on a load and on a client navigation", async ({
   page,

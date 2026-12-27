@@ -19,6 +19,9 @@ export default function NextBehaviors() {
           <Link href="/next/broken">To broken</Link>
         </li>
         <li>
+          <Link href="/next/broken/click">To failing button</Link>
+        </li>
+        <li>
           <Link href="/next/target">To target</Link>
         </li>
         <li>

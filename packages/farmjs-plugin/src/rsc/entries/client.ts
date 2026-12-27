@@ -341,11 +341,11 @@ function debug(...args) {
 ${clientPluginRuntime}
 // A server component that fails while a client navigation renders it: a redirect() becomes a
 // client navigation to its target, a notFound() shows the not-found page in its place, and anything
-// else loads the URL as a document, so the server answers with its status and error.tsx. In the
-// page a document loaded with, a notFound() or a redirect() comes from a Suspense boundary that
-// streamed after the 200 shell, and is handled the same way. Anything else there, a client component
-// that throws included, shows the page's error.tsx in its place: loading the document again would
-// only fail again.
+// else loads the URL as a document, so the server answers with its status and error.tsx. In a page
+// already on screen, a notFound() or a redirect() comes from a Suspense boundary that streamed after
+// its shell, and is handled the same way. Anything else there, a client component that throws
+// included, shows the page's error.tsx in its place: a document would only fail again, or would
+// hide the error by starting the page over.
 class FarmNavigationErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -356,6 +356,12 @@ class FarmNavigationErrorBoundary extends React.Component {
   }
   static getDerivedStateFromError(error) {
     return { error };
+  }
+  componentDidMount() {
+    this.componentDidUpdate();
+  }
+  componentDidUpdate() {
+    if (!this.state.error) this.shown = this.props.payload;
   }
   componentDidCatch(error) {
     const digest = error && typeof error.digest === 'string' ? error.digest : '';
@@ -368,7 +374,8 @@ class FarmNavigationErrorBoundary extends React.Component {
     const { payload, navigated } = this.props;
     const notFound = digest === 'FARM_NOT_FOUND';
     const standIn = farmStandIns.has(payload);
-    if (!notFound && !standIn && (navigated${ctx.development ? " || farmEditedRef.current" : ""})) {
+    const opening = navigated && this.shown !== payload;
+    if (!notFound && !standIn && (opening${ctx.development ? " || farmEditedRef.current" : ""})) {
       location.reload();
       return;
     }
