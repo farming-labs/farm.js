@@ -26,7 +26,7 @@ import {
   FARM_NODE_ENV_MODULE_SOURCE,
   type PrerenderCompressionQueue,
 } from "@farm.js/core/internal/production-node-env";
-import { readFarmRscActionCallers } from "./action-callers.js";
+import { hasFarmRscActions, readFarmRscActionCallers } from "./action-callers.js";
 import { resolveRscBuildOutputPath } from "./build-paths.js";
 import { isRscWorkersPreset } from "./presets.js";
 import {
@@ -937,15 +937,18 @@ async function writeCloudflarePagesHandler(buildDir: string): Promise<string> {
 /**
  * Vercel answers a prerendered page's URL with its file before the server runs. As in Farm.js's own
  * build, send the server the requests a file can't answer: one that asks for the page's Markdown
- * or native views, and one for the page's other slash spelling, which redirects.
+ * or native views, one that posts a server action, and one for the page's other slash spelling,
+ * which redirects.
  */
 async function routeVercelPagesAsCore(
   nitro: Nitro,
   pages: Map<string, PrerenderedPage>,
   nativeScreens: boolean,
+  root: string,
 ): Promise<void> {
   if (nitro.options.preset !== "vercel" || pages.size === 0) return;
   const {
+    createFarmVercelActionRoutes,
     createFarmVercelCanonicalSlashRoutes,
     createFarmVercelMarkdownRoutes,
     orderFarmVercelSourceRoutes,
@@ -965,9 +968,14 @@ async function routeVercelPagesAsCore(
   );
   const toServer = <T extends object>(route: T) => ({ ...route, dest });
   const sourceRoutes = config.routes.slice(0, files);
-  const markdownRoutes = createFarmVercelMarkdownRoutes(negotiatedPages, {
-    nativeScreens,
-  }).map(toServer);
+  const actionRoutes =
+    typeof createFarmVercelActionRoutes === "function" && (await hasFarmRscActions(root))
+      ? createFarmVercelActionRoutes([...pages.keys()])
+      : [];
+  const markdownRoutes = [
+    ...createFarmVercelMarkdownRoutes(negotiatedPages, { nativeScreens }),
+    ...actionRoutes,
+  ].map(toServer);
   const canonicalSlashRoutes = createFarmVercelCanonicalSlashRoutes([...pages.keys()]).map(
     toServer,
   );
@@ -1239,7 +1247,7 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     // The final build indexes the files in Nitro's public output.
     await pendingClientBrotli?.writeTo([nitro.options.output.publicDir]);
     await build(nitro);
-    await routeVercelPagesAsCore(nitro, pages, nativeScreens);
+    await routeVercelPagesAsCore(nitro, pages, nativeScreens, root);
     if (workers) {
       await fitCloudflarePageHeaders(nitro, files, root);
     }

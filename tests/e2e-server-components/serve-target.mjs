@@ -6,7 +6,8 @@
 // cloudflare: the Pages output in workerd (Miniflare), with the static files as assets and the
 // compatibility date and flags the build wrote. As on Pages, a URL that _routes.json excludes gets
 // its file, and any other URL the worker.
-// vercel: the Build Output API directory: config.json routes, static files, then the function.
+// vercel: the Build Output API directory: config.json routes, static files (which answer GET and
+// HEAD only), then the function.
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -125,6 +126,7 @@ function routeMatches(route, pathname, request) {
   const source = route.src.replace(/^\^/, "").replace(/\$$/, "");
   const match = new RegExp(`^(?:${source})$`, route.caseSensitive ? "" : "i").exec(pathname);
   if (!match) return null;
+  if (route.methods && !route.methods.includes(request.method)) return null;
   for (const condition of route.has ?? []) {
     if (condition.type !== "header") return null;
     const value = request?.headers.get(condition.key);
@@ -159,7 +161,8 @@ async function vercel() {
   const filesystem = routes.findIndex((route) => route.handle === "filesystem");
   const beforeFilesystem = filesystem < 0 ? routes : routes.slice(0, filesystem);
   const staticDir = path.join(outputDir, "static");
-  const functionEntry = path.join(outputDir, "functions/__nitro.func/index.mjs");
+  // The last route sends every request without a file to the function.
+  const functionEntry = path.join(outputDir, `functions${routes.at(-1).dest}.func/index.mjs`);
   const handler = (await import(pathToFileURL(functionEntry).href)).default;
 
   return async (request) => {
@@ -176,11 +179,10 @@ async function vercel() {
       }
     }
     let response;
-    const file =
-      request.method === "GET" || request.method === "HEAD"
-        ? await findStatic(staticDir, pathname)
-        : null;
-    if (file) {
+    const file = await findStatic(staticDir, pathname);
+    if (file && request.method !== "GET" && request.method !== "HEAD") {
+      response = new Response("Method Not Allowed", { status: 405 });
+    } else if (file) {
       const type = contentTypes[path.extname(file)] ?? "application/octet-stream";
       response = new Response(Readable.toWeb(createReadStream(file)), {
         headers: { "content-type": type },

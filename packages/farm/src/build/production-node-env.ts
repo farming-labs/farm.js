@@ -38,6 +38,7 @@ export {
 // Its Node server starts from V8's code cache, as Farm.js's own build's does.
 export { installFarmCompileCacheLauncher, prewarmFarmCompileCache } from "../nitro/compile-cache";
 export {
+  createFarmVercelActionRoutes,
   createFarmVercelCanonicalSlashRoutes,
   createFarmVercelMarkdownRoutes,
   orderFarmVercelSourceRoutes,
