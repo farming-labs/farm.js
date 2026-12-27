@@ -98,6 +98,10 @@ Client navigation keeps every layout the two pages share. Moving from `/sign-in`
 the `(auth)` layout mounted, so state in a `"use client"` group layout survives the navigation.
 Moving from `/sign-in` to a page in another group swaps the group layout and keeps the root layout.
 
+A layout under a dynamic folder belongs to its params. With `teams/[id]/layout.tsx`, moving from
+`/teams/1` to `/teams/1/members` keeps the layout, and moving to `/teams/2` renders it for the new
+team.
+
 A URL that matches no page belongs to no group, so the not-found page renders with the ungrouped
 layouts only (the root layout, when there is one). An app can skip the top-level `layout.tsx` and
 give each group its own layout instead.

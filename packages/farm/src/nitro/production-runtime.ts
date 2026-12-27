@@ -9,6 +9,7 @@ export {
 } from "../middleware/may-handle";
 export { farmSecretsMatch } from "../secret-compare";
 export { createFarmLayoutSelector } from "../routing/layout-selector";
+export { getFarmDynamicLayoutKey } from "../navigation/segment-navigation";
 export {
   createFarmDocsLayoutTree,
   createFarmLayoutBoundary,

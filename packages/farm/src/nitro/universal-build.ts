@@ -6670,8 +6670,8 @@ function preloadFarmNavigationRenderer() {
 function preloadFarmNavigationRenderer() {}
 `
 }
-// A layout boundary is the same layout when its key matches: islands mode keys it by pattern and
-// params, so a layout whose params change renders again. Other modes compare patterns.
+// A layout boundary is the same layout when its key matches. The key has the layout's params in it,
+// so a layout whose params change renders again. Without a key, the pattern names it.
 function getLayoutIdentity(boundary) {
   return boundary.getAttribute("data-farm-layout-key") || boundary.getAttribute("data-farm-layout-pattern");
 }
@@ -9529,7 +9529,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   cloneFarmRequestWithContext,
   createDefaultErrorMarkup,
   createFarmLayoutSelector,
-  createFarmLayoutBoundary,${
+  createFarmLayoutBoundary,${farmIslandsMode ? "" : "\n  getFarmDynamicLayoutKey,"}${
     config.docs?.enabled
       ? "\n  createFarmDocsLayoutTree,\n  farmDocsLayoutsWrapPage,\n  placeFarmDocsLayoutRoot,\n  registerFarmMCPServer,\n  _listFarmRegisteredMCPServerTools,\n  _observeFarmRegisteredMCPResponse,\n  _readFarmRegisteredMCPCalls,"
       : ""
@@ -13187,7 +13187,7 @@ ${
     layoutKey: ${
       farmIslandsMode
         ? "function(pattern) { return getFarmLayoutKey(pattern, params); }"
-        : "undefined"
+        : "function(pattern) { return getFarmDynamicLayoutKey(pattern, params); }"
     },
   });
 
@@ -14596,7 +14596,7 @@ ${
           request.headers.get("f-stream") === "flush" && farmDeferredData.records.length === 0
             ? createFarmFlushToken()
             : "";`
-            : `const farmLayoutKeyOf = null;
+            : `const farmLayoutKeyOf = getFarmDynamicLayoutKey;
         const farmPayloadOnlyNavigation = false;
         const farmFlushToken = "";`
         }
@@ -14722,9 +14722,7 @@ ${
                 wrappedElement = createFarmLayoutBoundary(
                   React,
                   layout.pattern,
-                  farmLayoutKeyOf && !shouldHydrateLayout
-                    ? farmLayoutKeyOf(layout.pattern, params)
-                    : undefined,
+                  shouldHydrateLayout ? undefined : farmLayoutKeyOf(layout.pattern, params),
                   wrappedElement,
                 );
               }

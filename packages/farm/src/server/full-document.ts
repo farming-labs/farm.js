@@ -23,21 +23,23 @@ export const HOISTED_HEAD_ELEMENT =
 function peelDocumentPrefix(markup: string): {
   inner: string;
   hoisted: string;
-  layoutPatterns: string[];
+  layoutKeys: string[];
 } {
   let inner = markup.replace(/^\s+/, "");
   let hoisted = "";
-  const layoutPatterns: string[] = [];
+  const layoutKeys: string[] = [];
   let match: RegExpExecArray | null;
   while ((match = CONTENTS_WRAPPER.exec(inner) ?? HOISTED_HEAD_ELEMENT.exec(inner))) {
     if (!/^<div/i.test(match[0])) hoisted += match[0];
     else {
-      const pattern = /\sdata-farm-layout-pattern="([^"]*)"/i.exec(match[0])?.[1];
-      if (pattern !== undefined) layoutPatterns.push(pattern);
+      const key =
+        /\sdata-farm-layout-key="([^"]*)"/i.exec(match[0])?.[1] ??
+        /\sdata-farm-layout-pattern="([^"]*)"/i.exec(match[0])?.[1];
+      if (key !== undefined) layoutKeys.push(key);
     }
     inner = inner.slice(match[0].length).replace(/^\s+/, "");
   }
-  return { inner, hoisted, layoutPatterns };
+  return { inner, hoisted, layoutKeys };
 }
 
 /** Keep the requested outlet and any resources React hoisted before the layout boundaries. */
@@ -62,11 +64,11 @@ export function takeFarmNavigationOutlet(markup: string, tag: string): string {
  * document comes back unchanged.
  */
 export function markFarmDocumentLayouts(markup: string): string {
-  const { inner, layoutPatterns } = peelDocumentPrefix(markup);
-  if (layoutPatterns.length === 0) return markup;
+  const { inner, layoutKeys } = peelDocumentPrefix(markup);
+  if (layoutKeys.length === 0) return markup;
   const html = /^(?:<!doctype[^>]*>\s*)?<html\b/i.exec(inner);
   if (!html) return markup;
-  const value = JSON.stringify(layoutPatterns).replace(/&/g, "&amp;").replace(/'/g, "&#39;");
+  const value = JSON.stringify(layoutKeys).replace(/&/g, "&amp;").replace(/'/g, "&#39;");
   const at = markup.length - inner.length + html[0].length;
   return `${markup.slice(0, at)} data-farm-document-layouts='${value}'${markup.slice(at)}`;
 }

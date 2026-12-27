@@ -376,6 +376,7 @@ import {
   getFarmFragmentCacheControl,
   parseFarmLayoutChainHeader,
 } from "./navigation/render-plan";
+import { getFarmLayoutKey } from "./navigation/segment-navigation";
 import { resolveFarmPageDataFailure } from "./navigation/page-data-error";
 import {
   createFarmPageDataRedirectResponse,
@@ -5535,10 +5536,13 @@ export function farmPlugin(
                   islandStrategy: hydrationIslandStrategy,
                   rendering: resolveRouteRenderingConfig(routeModule as any),
                 });
-                const destinationLayoutPatterns = layouts.map((layout) => layout.pattern);
+                // The key each layout's boundary carries, as the browser names the ones it shows.
+                const destinationLayoutKeys = layouts.map((layout) =>
+                  shouldHydrateLayout ? layout.pattern : getFarmLayoutKey(layout.pattern, params),
+                );
                 const layoutStartIndex = getSharedLayoutPrefixLength(
                   parseFarmLayoutChainHeader(request.headers.get("x-farm-layout-chain")),
-                  destinationLayoutPatterns,
+                  destinationLayoutKeys,
                 );
                 const renderer = farmApp.getServerRenderer();
                 const fragmentHtml = await _runWithMiddlewareData(middlewareMap, () =>
@@ -5605,7 +5609,8 @@ export function farmPlugin(
                   renderPlan,
                   fragment: {
                     html: fragmentHtml,
-                    layoutPatterns: destinationLayoutPatterns,
+                    layoutPatterns: layouts.map((layout) => layout.pattern),
+                    layoutKeys: destinationLayoutKeys,
                   },
                   // The full merged metadata, not a title/description
                   // projection: client navigation reconciles the same head
@@ -9059,33 +9064,40 @@ async function tryHydrateImportedPage(
   return true;
 }
 
-function findLayoutBoundary(root, pattern) {
+// A boundary is the same layout when its key matches: a layout whose params change renders again.
+function readLayoutKey(boundary) {
+  return boundary.getAttribute('data-farm-layout-key') || boundary.getAttribute('data-farm-layout-pattern');
+}
+
+function findLayoutBoundary(root, key) {
   const boundaries = root.querySelectorAll
     ? root.querySelectorAll('[data-farm-layout-boundary="true"]')
     : [];
   for (const boundary of boundaries) {
-    if (boundary.getAttribute('data-farm-layout-pattern') === pattern) return boundary;
+    if (readLayoutKey(boundary) === key) return boundary;
   }
   return null;
 }
 
 // A layout that renders the document itself has no boundary element: the document names it.
-function readDocumentLayoutPatterns(source) {
+function readDocumentLayoutKeys(source) {
   try {
-    const patterns = JSON.parse(source.documentElement.getAttribute('data-farm-document-layouts') || '[]');
-    return Array.isArray(patterns) ? patterns.filter((pattern) => typeof pattern === 'string') : [];
+    const keys = JSON.parse(source.documentElement.getAttribute('data-farm-document-layouts') || '[]');
+    return Array.isArray(keys) ? keys.filter((key) => typeof key === 'string') : [];
   } catch {
     return [];
   }
 }
 
+function readBoundaryLayoutKeys(root) {
+  return Array.from(root.querySelectorAll ? root.querySelectorAll('[data-farm-layout-boundary="true"]') : [])
+    .map(readLayoutKey)
+    .filter(Boolean);
+}
+
 // Every layout a document shows, outermost first: this page, or one a navigation fetched.
-function readLayoutPatterns(source) {
-  return readDocumentLayoutPatterns(source).concat(
-    Array.from(source.querySelectorAll('[data-farm-layout-boundary="true"]'))
-      .map((element) => element.getAttribute('data-farm-layout-pattern'))
-      .filter(Boolean),
-  );
+function readLayoutKeys(source) {
+  return readDocumentLayoutKeys(source).concat(readBoundaryLayoutKeys(source));
 }
 
 ${FARM_NAVIGATION_SCRIPT_SOURCE}
@@ -9125,11 +9137,11 @@ function removeSuspenseContent(root) {
 
 // A layout's own server output, without what it wraps and without its islands, whose live DOM
 // always differs from fresh HTML.
-function getLayoutShell(root, patterns, index, find) {
-  const shell = find(root, patterns[index])?.cloneNode(true);
+function getLayoutShell(root, keys, index) {
+  const shell = findLayoutBoundary(root, keys[index])?.cloneNode(true);
   if (!shell) return null;
-  const inner = index + 1 < patterns.length
-    ? find(shell, patterns[index + 1])
+  const inner = index + 1 < keys.length
+    ? findLayoutBoundary(shell, keys[index + 1])
     : shell.querySelector('#__farm_page__');
   inner?.replaceChildren();
   removeSuspenseContent(shell);
@@ -9150,36 +9162,35 @@ function getLayoutShell(root, patterns, index, find) {
 ${islandValues ? FARM_REFRESH_FIELDS_SOURCE : ""}function replaceNavigationBoundary(
   container,
   fragment,
-  currentPatterns,
-  nextPatterns,
+  currentKeys,
+  nextKeys,
   refresh = false,
-  find = findLayoutBoundary,
 ) {
   // A refresh keeps the islands still on the page: the ones in streamed Suspense content too.
   if (refresh) revealFarmStreamedContent(fragment);
   let sharedCount = 0;
   while (
-    sharedCount < currentPatterns.length &&
-    sharedCount < nextPatterns.length &&
-    currentPatterns[sharedCount] === nextPatterns[sharedCount] &&
+    sharedCount < currentKeys.length &&
+    sharedCount < nextKeys.length &&
+    currentKeys[sharedCount] === nextKeys[sharedCount] &&
     // A refresh renders every layout again: start at the first one whose output changed.
     (!refresh ||
-      getLayoutShell(container, currentPatterns, sharedCount, find) ===
-        getLayoutShell(fragment, nextPatterns, sharedCount, find))
+      getLayoutShell(container, currentKeys, sharedCount) ===
+        getLayoutShell(fragment, nextKeys, sharedCount))
   ) {
     sharedCount++;
   }
   // After the comparison: a noscript turned to text serializes escaped in the template's document.
   adoptFarmParsedNodes(fragment);
 
-  const fragmentTreeRoot = nextPatterns.length > 0
-    ? find(fragment, nextPatterns[0])
+  const fragmentTreeRoot = nextKeys.length > 0
+    ? findLayoutBoundary(fragment, nextKeys[0])
     : fragment.querySelector('#__farm_page__');
-  const currentTarget = sharedCount < currentPatterns.length
-    ? find(container, currentPatterns[sharedCount])
+  const currentTarget = sharedCount < currentKeys.length
+    ? findLayoutBoundary(container, currentKeys[sharedCount])
     : container.querySelector('#__farm_page__');
-  const nextTarget = sharedCount < nextPatterns.length
-    ? find(fragment, nextPatterns[sharedCount])
+  const nextTarget = sharedCount < nextKeys.length
+    ? findLayoutBoundary(fragment, nextKeys[sharedCount])
     : fragment.querySelector('#__farm_page__');
 
   if (!currentTarget || !nextTarget) {
@@ -9244,25 +9255,6 @@ ${FARM_EARLY_NAVIGATION_SOURCE}
 // layouts it shows by key (F-Layouts), and asks for flush markers (F-Stream), so the shell arrives
 // before slow Suspense content. Other pages (a client page, a layout that hydrates, route slots)
 // keep the page-data request.
-function farmLayoutIdentity(boundary) {
-  return boundary.getAttribute('data-farm-layout-key') || boundary.getAttribute('data-farm-layout-pattern');
-}
-
-function findLayoutBoundaryByIdentity(root, identity) {
-  const boundaries = root.querySelectorAll
-    ? root.querySelectorAll('[data-farm-layout-boundary="true"]')
-    : [];
-  for (const boundary of boundaries) {
-    if (farmLayoutIdentity(boundary) === identity) return boundary;
-  }
-  return null;
-}
-
-function readLayoutIdentities(root) {
-  return Array.from(root.querySelectorAll ? root.querySelectorAll('[data-farm-layout-boundary="true"]') : [])
-    .map(farmLayoutIdentity)
-    .filter(Boolean);
-}
 
 // A segment response leaves out the layouts the browser said it shows. It fits this page only if
 // the page still shows each of them, at the same depth.
@@ -9272,9 +9264,9 @@ function fitsFarmSegment(currentRoot, nextRoot) {
     .map((boundary) => boundary.getAttribute('data-farm-layout-kept') === 'true')
     .lastIndexOf(true);
   if (lastKept === -1) return true;
-  const current = readLayoutIdentities(currentRoot);
+  const current = readBoundaryLayoutKeys(currentRoot);
   for (let index = 0; index <= lastKept; index++) {
-    if (current[index] !== farmLayoutIdentity(nextBoundaries[index])) return false;
+    if (current[index] !== readLayoutKey(nextBoundaries[index])) return false;
   }
   return true;
 }
@@ -9307,9 +9299,9 @@ async function fetchFarmNavigationDocument(path, context) {
   const request = async (keepLayouts) => {
     // A refresh renders every layout; so does a page whose layout React owns, which the swap
     // replaces whole.
-    const identities =
+    const keys =
       keepLayouts && !context.refresh && !activeLayoutShouldHydrate
-        ? readLayoutIdentities(container)
+        ? readBoundaryLayoutKeys(container)
         : [];
     const headers = createFarmDeploymentRequestHeaders(deploymentId, {
       Accept: 'text/html',
@@ -9319,7 +9311,7 @@ async function fetchFarmNavigationDocument(path, context) {
       ...getFarmIslandValueHeaders(container),
       // A prefetch names its layouts even when it keeps none: that marks it as a navigation,
       // which the server answers without loading.tsx.
-      ...(identities.length || context.prefetch ? { 'F-Layouts': JSON.stringify(identities) } : {}),
+      ...(keys.length || context.prefetch ? { 'F-Layouts': JSON.stringify(keys) } : {}),
     });
     const target = url.pathname + url.search;
     const response = await (
@@ -9368,7 +9360,8 @@ async function fetchFarmNavigationDocument(path, context) {
     renderPlan: match.route.renderPlan,
     fragment: {
       html: nextRoot.innerHTML,
-      layoutPatterns: readLayoutPatterns(doc),
+      layoutPatterns: match.layouts.map((layout) => layout.pattern),
+      layoutKeys: readLayoutKeys(doc),
     },
     metadata: { title: doc.title, ...(description ? { description } : {}) },
     theme: readFarmDocumentTheme(doc),
@@ -9438,7 +9431,7 @@ async function streamFarmDevNavigation(stream, root, generation) {
     : ""
 }
 
-let activeLayoutPatterns = readLayoutPatterns(document);
+let activeLayoutKeys = readLayoutKeys(document);
 let activeLayoutShouldHydrate = window.__FARM_LAYOUT_SHOULD_HYDRATE__ === true;
 
 // ====== MANIFEST-DRIVEN HTML-FRAGMENT NAVIGATION ======
@@ -9484,9 +9477,8 @@ async function renderPage(pageData, info) {
   const params = pageData.props?.params || {};
   // Page data carries middleware data as JSON, the way a full load embeds it.
   const pageProps = pageData.props ? normalizeServerProps(pageData.props) : pageData.props;
-  const nextLayoutPatterns = Array.isArray(pageData.fragment?.layoutPatterns)
-    ? pageData.fragment.layoutPatterns
-    : [];
+  const nextLayoutPatterns = pageData.fragment?.layoutPatterns || [];
+  const nextLayoutKeys = pageData.fragment?.layoutKeys || nextLayoutPatterns;
   const layouts = (pageData.layoutModules || []).map((modulePath, index) => ({
     modulePath,
     pattern: nextLayoutPatterns[index] || (index === 0 ? '/' : modulePath),
@@ -9498,7 +9490,7 @@ async function renderPage(pageData, info) {
   // second network round trip.
   const fetchAndSwapHTML = async () => {
     let fragmentHtml = pageData.fragment?.html;
-    let layoutPatterns = nextLayoutPatterns;
+    let layoutKeys = nextLayoutKeys;
 
     // The fragment leaves out the layouts both routes share. When the swap below replaces
     // the whole container (React owns the current layouts and will not keep rendering them,
@@ -9509,8 +9501,8 @@ async function renderPage(pageData, info) {
       typeof fragmentHtml === 'string' &&${islandValues ? "\n      // A fetched document is whole when React owns the current layouts.\n      !pageData.farmDocument &&" : ""}
       (activeLayoutShouldHydrate || route.layoutShouldHydrate) &&
       !updatesInPlace &&
-      nextLayoutPatterns.length > 0 &&
-      !findLayoutBoundary(parseNavigationFragment(fragmentHtml), nextLayoutPatterns[0])
+      nextLayoutKeys.length > 0 &&
+      !findLayoutBoundary(parseNavigationFragment(fragmentHtml), nextLayoutKeys[0])
     ) {
       fragmentHtml = undefined;
     }
@@ -9531,7 +9523,7 @@ async function renderPage(pageData, info) {
       const nextRoot = doc.getElementById('root');
       if (!nextRoot) return false;
       fragmentHtml = nextRoot.innerHTML;
-      layoutPatterns = readLayoutPatterns(doc);
+      layoutKeys = readLayoutKeys(doc);
     }
 
     const fragment = parseNavigationFragment(fragmentHtml);
@@ -9588,11 +9580,11 @@ async function renderPage(pageData, info) {
         ${
           isolatedHydrationEnabled
             ? islandValues
-              ? "isolatedHydrationScope = (pageData.farmDocument ? replaceNavigationBoundary(container, fragment, readLayoutIdentities(container), readLayoutIdentities(fragment), info?.refresh === true, findLayoutBoundaryByIdentity) : replaceNavigationBoundary(container, fragment, activeLayoutPatterns, layoutPatterns, info?.refresh === true)) || container;"
-              : "isolatedHydrationScope = replaceNavigationBoundary(container, fragment, activeLayoutPatterns, layoutPatterns, info?.refresh === true) || container;"
+              ? "isolatedHydrationScope = (pageData.farmDocument ? replaceNavigationBoundary(container, fragment, readBoundaryLayoutKeys(container), readBoundaryLayoutKeys(fragment), info?.refresh === true) : replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true)) || container;"
+              : "isolatedHydrationScope = replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys, info?.refresh === true) || container;"
             : islandValues
-              ? "if (pageData.farmDocument) replaceNavigationBoundary(container, fragment, readLayoutIdentities(container), readLayoutIdentities(fragment), false, findLayoutBoundaryByIdentity); else replaceNavigationBoundary(container, fragment, activeLayoutPatterns, layoutPatterns);"
-              : "replaceNavigationBoundary(container, fragment, activeLayoutPatterns, layoutPatterns);"
+              ? "if (pageData.farmDocument) replaceNavigationBoundary(container, fragment, readBoundaryLayoutKeys(container), readBoundaryLayoutKeys(fragment)); else replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys);"
+              : "replaceNavigationBoundary(container, fragment, activeLayoutKeys, layoutKeys);"
         }
       }
       ${islandValues ? "keepValues();" : ""}
@@ -9656,7 +9648,7 @@ async function renderPage(pageData, info) {
       }
     }
 
-    activeLayoutPatterns = layoutPatterns;
+    activeLayoutKeys = layoutKeys;
     activeLayoutShouldHydrate = layoutShouldHydrate;
     window.__FARM_LOADING_MODULE__ = route.loadingModulePath || null;
     ${islandValues ? "if (pageData.farmDocument?.stream) void streamFarmDevNavigation(pageData.farmDocument.stream, container, farmStreamGeneration);" : ""}

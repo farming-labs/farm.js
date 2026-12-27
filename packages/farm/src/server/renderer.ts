@@ -137,6 +137,7 @@ import {
   countFarmKeptLayouts,
   createFarmFlushToken,
   farmFlushMarker,
+  getFarmDynamicLayoutKey,
   getFarmLayoutKey,
 } from "../navigation/segment-navigation";
 import { sendWebResponse } from "./response";
@@ -1097,21 +1098,21 @@ export class ServerRenderer {
   }
 
   /**
-   * A layout's boundary. Islands mode keys it (the pattern with its params, as the production
-   * server does), so a navigation can name the layouts the browser shows; a layout the browser
-   * keeps is sent as its boundary alone (`kept`).
+   * A layout's boundary. Its key is the pattern with its params, as on the production server, so
+   * a navigation renders the layout again when they change; islands mode keys every boundary. A
+   * layout the browser keeps is sent as its boundary alone (`kept`).
    */
   private createLayoutBoundary(
     pattern: string,
     layoutElement: unknown,
-    segment?: { key: string; kept?: boolean },
+    segment?: { key: string | undefined; kept?: boolean },
   ): unknown {
     return this.rendererRuntime.createElement(
       "div",
       {
         "data-farm-layout-boundary": "true",
         "data-farm-layout-pattern": pattern,
-        ...(segment ? { "data-farm-layout-key": segment.key } : {}),
+        ...(segment?.key !== undefined ? { "data-farm-layout-key": segment.key } : {}),
         ...(segment?.kept ? { "data-farm-layout-kept": "true" } : {}),
         style: { display: "contents" },
       },
@@ -1340,7 +1341,8 @@ export class ServerRenderer {
     });
 
     const sharedCount = Math.max(0, Math.min(input.layoutStartIndex ?? 0, input.layouts.length));
-    // Page data names patterns, not parameter values. A dynamic layout tree may have a new key.
+    // Page data names a layout chain that hydrates by its patterns, without parameter values. A
+    // dynamic layout tree may have a new key.
     const dynamicTreeIndex = input.layouts.findIndex(
       (layout, index) => index < sharedCount && layout.serverTree && layout.pattern.includes("["),
     );
@@ -1395,7 +1397,13 @@ export class ServerRenderer {
               params: input.params,
               ...outlets,
             });
-      element = this.createLayoutBoundary(layout.pattern, element);
+      element = this.createLayoutBoundary(
+        layout.pattern,
+        element,
+        input.layoutShouldHydrate
+          ? undefined
+          : { key: getFarmDynamicLayoutKey(layout.pattern, input.params) },
+      );
     }
 
     if (input.pageShouldHydrate && !input.layoutShouldHydrate && this.reactRenderer) {
@@ -1485,7 +1493,8 @@ export class ServerRenderer {
               pattern,
             )
         : undefined,
-      layoutKey: islandsMode ? (pattern) => getFarmLayoutKey(pattern, matched.params) : undefined,
+      layoutKey: (pattern) =>
+        (islandsMode ? getFarmLayoutKey : getFarmDynamicLayoutKey)(pattern, matched.params),
     });
     // Only a layout that hydrates renders as one client root; otherwise its client components
     // render as islands, as on an app page.
@@ -1833,7 +1842,13 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
               children: pageElement,
               params: page.params,
             });
-            pageElement = this.createLayoutBoundary(layouts[i]!.pattern, pageElement);
+            pageElement = this.createLayoutBoundary(
+              layouts[i]!.pattern,
+              pageElement,
+              layoutShouldHydrate
+                ? undefined
+                : { key: getFarmDynamicLayoutKey(layouts[i]!.pattern, page.params) },
+            );
           }
 
           if (pageMetadata.shouldHydrate && !layoutShouldHydrate && this.reactRenderer) {
@@ -2754,10 +2769,14 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
               // A layout chain that hydrates is rendered by React in the browser
               // (document-layout-client.ts), which draws its boundaries without a key, as
               // the production server leaves them.
-              const segment =
-                islandsSegments && !shouldHydrateLayout
-                  ? { key: getFarmLayoutKey(layoutEntry.pattern, params) }
-                  : undefined;
+              const segment = shouldHydrateLayout
+                ? undefined
+                : {
+                    key: (islandsSegments ? getFarmLayoutKey : getFarmDynamicLayoutKey)(
+                      layoutEntry.pattern,
+                      params,
+                    ),
+                  };
               if (LayoutComponent && i > 0 && i < keptLayouts) {
                 wrappedElement = this.createLayoutBoundary(layoutEntry.pattern, wrappedElement, {
                   key: segment!.key,
