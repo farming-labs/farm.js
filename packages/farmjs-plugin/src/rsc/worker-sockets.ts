@@ -12,7 +12,8 @@ export function createWorkerSocketsPlugin(): Plugin {
     applyToEnvironment: (environment) => environment.name !== "client",
     resolveId: {
       filter: { id: new RegExp(`^${WORKER_SOCKETS}$`) },
-      handler: (id) => ({ id, external: true }),
+      // Older builders ignore the filter and call the handler even for the entry module.
+      handler: (id) => (id === WORKER_SOCKETS ? { id, external: true } : null),
     },
   };
 }

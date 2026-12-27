@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { generateSsrEntry } from "./entries/ssr.js";
 import farmRsc from "./index.js";
 import { linkRscFixtureDependencies } from "./test-fixture-dependencies.js";
+import { createWorkerSocketsPlugin } from "./worker-sockets.js";
 
 const fixtures: string[] = [];
 
@@ -60,6 +61,14 @@ describe("RSC builds for Cloudflare Workers", () => {
     });
     // Nothing is left for a node_modules the worker doesn't have.
     expect(resolved.ssr).toBeUndefined();
+  });
+
+  it("leave only cloudflare:sockets external when the builder ignores hook filters", () => {
+    const { handler } = createWorkerSocketsPlugin().resolveId as { handler(id: string): unknown };
+    expect(handler("./entry.rsc.tsx")).toBeNull();
+    expect(handler("postgres")).toBeNull();
+    expect(handler("cloudflare:sockets-extra")).toBeNull();
+    expect(handler("cloudflare:sockets")).toEqual({ id: "cloudflare:sockets", external: true });
   });
 
   it("ship only React's production builds, which Node builds and dev load from node_modules", () => {
