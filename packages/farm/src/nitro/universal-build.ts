@@ -17846,8 +17846,12 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       }),
     );
   }
+  // On Workers, only the prerendered pages that post server actions reach the worker.
   const farmCloudflarePagesPath =
-    preset === "cloudflare-pages" ? path.join(ssrOutputDir, "farm-cloudflare-pages.mjs") : null;
+    preset === "cloudflare-pages" ||
+    (isCloudflareWorker && resolveFarmIslxActionsMode(config) !== null)
+      ? path.join(ssrOutputDir, "farm-cloudflare-pages.mjs")
+      : null;
   if (farmCloudflarePagesPath) {
     await fs.writeFile(farmCloudflarePagesPath, FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE);
   }
@@ -18777,13 +18781,14 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
     );
     await fitFarmCloudflareOutput({
       // Pages reads the rules beside its worker, and Workers from the assets directory.
-      outputDir: farmCloudflarePagesPath ? dir : publicDir,
+      outputDir: preset === "cloudflare-pages" ? dir : publicDir,
+      serverDir,
       pages: [...pageFiles.keys()],
       postsActions: createFarmActionPageTest({
         callers:
-          resolveFarmIslxActionsMode(config) === null
-            ? null
-            : await readFarmActionCallers(path.join(root, distDir)),
+          farmCloudflarePagesPath && resolveFarmIslxActionsMode(config) !== null
+            ? await readFarmActionCallers(path.join(root, distDir))
+            : null,
         publicDir,
         filesOf: (page) => [pageFiles.get(page)!],
       }),

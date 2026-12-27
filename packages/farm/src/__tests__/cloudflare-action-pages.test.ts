@@ -13,12 +13,12 @@ import {
   findFarmActionCallers,
   readFarmActionCallers,
 } from "../nitro/action-pages";
-import { fitFarmCloudflareOutput } from "../nitro/cloudflare-pages";
+import { addFarmWorkerFirstRules, fitFarmCloudflareOutput } from "../nitro/cloudflare-pages";
 
 /**
- * The browser posts a server action to the URL of its page, and Cloudflare Pages answers a page
- * that `_routes.json` excludes from its file, which refuses a POST (405). Every action called from
- * a prerendered page failed there.
+ * The browser posts a server action to the URL of its page. Cloudflare Pages answers a page that
+ * `_routes.json` excludes from its file, and Workers every page that has one, and a file refuses a
+ * POST (405). Every action called from a prerendered page failed there.
  */
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const cleanups: Array<() => Promise<unknown>> = [];
@@ -110,7 +110,46 @@ describe("the modules that can call a server action", () => {
   });
 });
 
-describe("a Cloudflare Pages build whose prerendered pages post actions", () => {
+describe("the pages a Worker answers ahead of their files", () => {
+  it("are added to the app's own rules, without a rule that another one covers", () => {
+    expect(
+      addFarmWorkerFirstRules(["/api/*", "!/docs/raw/*", "/blog/a"], ["/", "/api/x", "/blog/a"]),
+    ).toEqual(["/api/*", "!/docs/raw/*", "/blog/a", "/"]);
+  });
+
+  it("stay within Cloudflare's limits: 100 rules of 100 characters", () => {
+    const long = `/${"a".repeat(150)}`;
+    expect(addFarmWorkerFirstRules([], [long, "/b"])).toEqual([`${long.slice(0, 99)}*`, "/b"]);
+
+    const posts = Array.from({ length: 120 }, (_, index) => `/blog/p${index}`);
+    expect(addFarmWorkerFirstRules(["/blog/p1", "!/raw/*"], [...posts, "/contact"])).toEqual([
+      "!/raw/*",
+      "/blog/*",
+      "/contact",
+    ]);
+    const roots = posts.map((page) => page.slice("/blog".length));
+    expect(addFarmWorkerFirstRules(["/api/*", "!/raw/*"], roots)).toEqual(["!/raw/*", "/*"]);
+  });
+
+  it("leave a config alone that has no assets or runs the worker first for all of them", async () => {
+    const directory = await createDir(os.tmpdir());
+    const file = path.join(directory, "wrangler.json");
+    for (const wrangler of [{ name: "a" }, { assets: { run_worker_first: true } }]) {
+      await fs.writeFile(file, JSON.stringify(wrangler));
+      await fitFarmCloudflareOutput({
+        outputDir: directory,
+        serverDir: directory,
+        pages: ["/contact"],
+        postsActions: async () => true,
+        fs,
+        warn: () => {},
+      });
+      expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual(wrangler);
+    }
+  });
+});
+
+describe("a Cloudflare build whose prerendered pages post actions", () => {
   it("excludes a page from the worker only when it posts none", async () => {
     const outputDir = await createDir(os.tmpdir());
     const routesFile = path.join(outputDir, "_routes.json");
@@ -120,6 +159,7 @@ describe("a Cloudflare Pages build whose prerendered pages post actions", () => 
     const asked: string[] = [];
     await fitFarmCloudflareOutput({
       outputDir,
+      serverDir: outputDir,
       pages,
       postsActions: async (page) => asked.push(page) > 0 && page !== "/",
       fs,
@@ -134,81 +174,102 @@ describe("a Cloudflare Pages build whose prerendered pages post actions", () => 
     expect(asked).toEqual(["/", "/contact", "/docs/a"]);
   });
 
-  it("finds each way a page can post one", async () => {
-    const root = await createDir(packageRoot);
-    await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
-    await fs.symlink(packageRoot, path.join(root, "node_modules", "@farm.js", "core"), "junction");
-    const page = (body: string, imports = "") =>
-      `${imports}\nexport const dynamic = "force-static";
+  it.each(["cloudflare-pages", "cloudflare-module"])(
+    "finds each way a page can post one (%s)",
+    async (preset) => {
+      const root = await createDir(packageRoot);
+      await fs.mkdir(path.join(root, "node_modules", "@farm.js"), { recursive: true });
+      await fs.symlink(
+        packageRoot,
+        path.join(root, "node_modules", "@farm.js", "core"),
+        "junction",
+      );
+      const page = (body: string, imports = "") =>
+        `${imports}\nexport const dynamic = "force-static";
 export default function Page() { return <main>${body}</main>; }`;
-    const files: Record<string, string> = {
-      "package.json": '{"name":"cf-actions","type":"module","private":true}',
-      "src/app/layout.tsx":
-        "export default function Layout({ children }) { return <html><body>{children}</body></html>; }",
-      "src/actions.ts": '"use server";\nexport async function save() { return "saved"; }',
-      "src/counter.tsx": `"use client";
+      const files: Record<string, string> = {
+        "package.json": '{"name":"cf-actions","type":"module","private":true}',
+        "src/app/layout.tsx":
+          "export default function Layout({ children }) { return <html><body>{children}</body></html>; }",
+        "src/actions.ts": '"use server";\nexport async function save() { return "saved"; }',
+        "src/counter.tsx": `"use client";
 import { useState } from "react";
 export function Counter() { const [n, set] = useState(0); return <button onClick={() => set(n + 1)}>{n}</button>; }`,
-      "src/save.tsx": `"use client";
+        "src/save.tsx": `"use client";
 import { save } from "./actions";
 export function Save() { return <button onClick={() => save()}>Save</button>; }`,
-      "src/lazy-save.tsx": `"use client";
+        "src/lazy-save.tsx": `"use client";
 export function LazySave() { return <button onClick={async () => (await import("./save-later")).run()}>Save</button>; }`,
-      "src/save-later.ts": 'import { save } from "./actions";\nexport const run = () => save();',
-      "src/run.tsx": `"use client";
+        "src/save-later.ts": 'import { save } from "./actions";\nexport const run = () => save();',
+        "src/run.tsx": `"use client";
 export function Run({ action }) { return <button onClick={() => action()}>Run</button>; }`,
-      "src/app/page.tsx": page("home"),
-      "src/app/counter/page.tsx": page("<Counter />", 'import { Counter } from "../../counter";'),
-      "src/app/call/page.tsx": page("<Save />", 'import { Save } from "../../save";'),
-      "src/app/lazy/page.tsx": page("<LazySave />", 'import { LazySave } from "../../lazy-save";'),
-      "src/app/prop/page.tsx": page(
-        "<Run action={save} />",
-        'import { Run } from "../../run";\nimport { save } from "../../actions";',
-      ),
-      "src/app/form/page.tsx": page(
-        "<form action={save}><button>Save</button></form>",
-        'import { save } from "../../actions";',
-      ),
-      "src/app/client/page.tsx": `"use client";
+        "src/app/page.tsx": page("home"),
+        "src/app/counter/page.tsx": page("<Counter />", 'import { Counter } from "../../counter";'),
+        "src/app/call/page.tsx": page("<Save />", 'import { Save } from "../../save";'),
+        "src/app/lazy/page.tsx": page(
+          "<LazySave />",
+          'import { LazySave } from "../../lazy-save";',
+        ),
+        "src/app/prop/page.tsx": page(
+          "<Run action={save} />",
+          'import { Run } from "../../run";\nimport { save } from "../../actions";',
+        ),
+        "src/app/form/page.tsx": page(
+          "<form action={save}><button>Save</button></form>",
+          'import { save } from "../../actions";',
+        ),
+        "src/app/client/page.tsx": `"use client";
 import { save } from "../../actions";
 export const dynamic = "force-static";
 export default function Page() { return <button onClick={() => save()}>Save</button>; }`,
-      "src/app/inner/layout.tsx": `"use client";
+        "src/app/inner/layout.tsx": `"use client";
 import { save } from "../../actions";
 export default function Layout({ children }) { return <div><button onClick={() => save()}>Save</button>{children}</div>; }`,
-      "src/app/inner/page.tsx": page("inner"),
-    };
-    for (const [file, source] of Object.entries(files)) {
-      await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
-      await fs.writeFile(path.join(root, file), source);
-    }
-    const config = await resolveConfig(
-      {
-        root,
-        srcDir: "src",
-        telemetry: false,
-        images: { provider: "none" },
-        serverComponents: { mode: "islands" },
-        deploy: { target: "cloudflare" },
-      } as any,
-      "production",
-    );
-    await build(config, { root, preset: "cloudflare-pages" });
+        "src/app/inner/page.tsx": page("inner"),
+      };
+      for (const [file, source] of Object.entries(files)) {
+        await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+        await fs.writeFile(path.join(root, file), source);
+      }
+      const config = await resolveConfig(
+        {
+          root,
+          srcDir: "src",
+          telemetry: false,
+          images: { provider: "none" },
+          serverComponents: { mode: "islands" },
+          deploy: { preset },
+        } as any,
+        "production",
+      );
+      await build(config, { root, preset });
 
-    const output = path.join(root, ".farm", ".output");
-    const { exclude } = JSON.parse(await fs.readFile(path.join(output, "_routes.json"), "utf8"));
-    const pages = ["/", "/counter", "/call", "/lazy", "/prop", "/form", "/client", "/inner"];
-    for (const pathname of pages) {
-      await fs.access(path.join(output, pathname === "/" ? "index.html" : `${pathname}.html`));
-    }
-    expect(pages.filter((pathname) => exclude.includes(pathname))).toEqual(["/", "/counter"]);
+      const workers = preset === "cloudflare-module";
+      const output = path.join(root, ".farm", ".output", workers ? "public" : "");
+      const readJson = async (file: string) =>
+        JSON.parse(await fs.readFile(path.join(root, ".farm", ".output", file), "utf8"));
+      const pages = ["/", "/counter", "/call", "/lazy", "/prop", "/form", "/client", "/inner"];
+      for (const pathname of pages) {
+        await fs.access(path.join(output, pathname === "/" ? "index.html" : `${pathname}.html`));
+      }
+      const posting = pages.slice(2);
+      if (workers) {
+        const { assets } = await readJson("server/wrangler.json");
+        expect(assets).toMatchObject({ binding: "ASSETS" });
+        expect([...assets.run_worker_first].sort()).toEqual([...posting].sort());
+      } else {
+        const { exclude } = await readJson("_routes.json");
+        expect(pages.filter((pathname) => !exclude.includes(pathname))).toEqual(posting);
+      }
 
-    // Without what the client build wrote, no page counts as one that posts actions.
-    const test = createFarmActionPageTest({
-      callers: await readFarmActionCallers(path.join(root, "missing")),
-      publicDir: output,
-      filesOf: () => ["call.html"],
-    });
-    expect(await test("/call")).toBe(false);
-  }, 240_000);
+      // Without what the client build wrote, no page counts as one that posts actions.
+      const test = createFarmActionPageTest({
+        callers: await readFarmActionCallers(path.join(root, "missing")),
+        publicDir: output,
+        filesOf: () => ["call.html"],
+      });
+      expect(await test("/call")).toBe(false);
+    },
+    240_000,
+  );
 });

@@ -95,7 +95,7 @@ async function createApp(files: Record<string, string> = FILES): Promise<string>
 
 const OUTPUT = path.join(".farm", ".output");
 
-async function buildApp(root: string) {
+async function buildApp(root: string, preset = "cloudflare-pages") {
   // As `farm build` runs it: vitest sets NODE_ENV to "test", which builds React's development JSX.
   const nodeEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = "production";
@@ -103,7 +103,7 @@ async function buildApp(root: string) {
     const userConfig = await loadConfig(root, undefined, "production");
     await buildFarmRsc(userConfig as Record<string, unknown>, {
       root,
-      preset: "cloudflare-pages",
+      preset,
       outputDir: OUTPUT,
     });
   } finally {
@@ -208,5 +208,12 @@ export function Run({ action }) { return <button onClick={() => action()}>Run</b
     expect(pages.filter((pathname) => exclude.includes(pathname))).toEqual(["/counter"]);
     // A payload is only read, so Cloudflare still sends it.
     expect(exclude).toEqual(expect.arrayContaining(pages.map((pathname) => `${pathname}.rsc`)));
+
+    // Workers has no such file: its Wrangler config names the pages that skip their files.
+    await buildApp(root, "cloudflare-module");
+    const { assets } = JSON.parse(
+      await fs.readFile(path.join(root, OUTPUT, "server", "wrangler.json"), "utf8"),
+    );
+    expect([...assets.run_worker_first].sort()).toEqual(["/call", "/form", "/prop"]);
   }, 300_000);
 });
