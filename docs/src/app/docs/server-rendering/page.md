@@ -694,6 +694,12 @@ Commit the updated `package.json` and lockfile.
 Fast Refresh works in development without more setup; an app that installs `@vitejs/plugin-react`
 gets its own copy instead of Farm.js's.
 
+#### Turning on server actions
+
+`"use server"` functions need `experimental.serverActions: true` here, which islands mode doesn't.
+Without it, forms and client components can't call them, and `farm dev` and `farm build` print a
+warning that names each file with such a function.
+
 #### Vite config and build output
 
 The app's `vite` options and plugins apply as in other Farm.js apps, and so does built-in Tailwind.

@@ -948,6 +948,8 @@ async function resolveSsrDevEntry(server: ViteDevServer): Promise<string | undef
 export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
   let rscEnabled = false;
   let actionsEnabled = false;
+  /** Files whose server actions nothing can call, each named in one warning. */
+  const filesWithActionsOff = new Set<string>();
   let optimizedBoundaryEnabled = false;
   let bodySizeLimit = resolveFarmServerConfig(undefined).bodySizeLimit;
 
@@ -2013,6 +2015,29 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           code: result.code,
           map: null,
         };
+      },
+    },
+
+    {
+      name: "@farm.js/plugin/rsc:server-actions-off",
+      enforce: "post",
+
+      // @vitejs/plugin-rsc registers the functions of a "use server" module with actions off too, so
+      // its forms render. Nothing answers them: a click throws in the browser, and a form posted
+      // without JavaScript renders the page again.
+      transform(code, id) {
+        if (!rscEnabled || actionsEnabled || this.environment.name !== "rsc") return null;
+        if (!code.includes("$$ReactServer.registerServerReference(")) return null;
+        const { root } = this.environment.config;
+        const file = path.relative(root, id.split("?", 1)[0]!).replaceAll("\\", "/");
+        if (filesWithActionsOff.has(file)) return null;
+        filesWithActionsOff.add(file);
+        console.warn(
+          `[FARM] ${file} has "use server" functions, which forms and client components can't call: ` +
+            "server actions are off in this app. Set experimental.serverActions: true in " +
+            "farm.config.ts to turn them on.",
+        );
+        return null;
       },
     },
 
