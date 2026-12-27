@@ -48,6 +48,7 @@ import type {
   FarmRscMobileClient,
 } from "./types.js";
 import { isRscWorkersPreset } from "./presets.js";
+import { createWorkerSocketsPlugin } from "./worker-sockets.js";
 import * as productionNodeEnv from "@farm.js/core/internal/production-node-env";
 import type { FarmServerActionsConfig } from "@farm.js/core/server-action-security";
 import type { FarmAPIConfig } from "@farm.js/core/api";
@@ -1085,6 +1086,10 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
       ...productionNodeEnv.createWorkerProcessRequirePlugin?.(),
       name: "farm-worker-process-require",
       enforce: "pre",
+      apply: (_config, env) => env.command === "build" && isRscWorkersPreset(resolveNitroPreset()),
+    },
+    {
+      ...createWorkerSocketsPlugin(),
       apply: (_config, env) => env.command === "build" && isRscWorkersPreset(resolveNitroPreset()),
     },
     {
