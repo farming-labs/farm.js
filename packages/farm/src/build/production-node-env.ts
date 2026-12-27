@@ -32,6 +32,11 @@ export {
   readFarmActionCallers,
   writeFarmActionCallers,
 } from "../nitro/action-pages";
+// It names the pages and layouts that have nothing to render, too.
+export {
+  describeRouteFilesWithoutComponent,
+  findRouteFilesWithoutComponent,
+} from "../nitro/route-components";
 export {
   createFarmPrerenderedPagesModule,
   FARM_PRERENDERED_PAGES_MODULE_FILE,
