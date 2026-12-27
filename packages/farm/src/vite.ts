@@ -256,7 +256,7 @@ import {
   createServerFnBoundaryDiagnostic,
   createUseServerBoundaryDiagnostic,
   findClientServerFnViolation,
-  findClientUseServerDirective,
+  findUseServerDirective,
 } from "./server-query-boundary";
 import { farmBrowserServerFnsEnabled, resolveFarmIslxActionsMode } from "./server-actions-mode";
 
@@ -1991,6 +1991,26 @@ const VITE_CONFIG_FILENAMES = new Set([
 ]);
 
 const warnedClientBoundaryIds = new Set<string>();
+const warnedServerActionsOffRoots = new Set<string>();
+
+/**
+ * Warn once per app about `"use server"` code on the server of an app that runs no server actions.
+ * A form with such a function as its action renders, and does nothing when submitted.
+ */
+function warnServerActionsOffOnce(id: string, code: string, config: FarmVitePluginOptions): void {
+  const root = config.root || process.cwd();
+  if (warnedServerActionsOffRoots.has(root) || !findUseServerDirective(code, id)) return;
+  warnedServerActionsOffRoots.add(root);
+  const file = path.relative(root, id.split("?", 1)[0]!).replace(/\\/g, "/");
+  const setting = isReactRenderer(config.renderer || undefined)
+    ? "serverComponents: true"
+    : "experimental.serverActions: true";
+  logger.warn(
+    `Server actions are off in this app, so a form that uses a "use server" function, such as ` +
+      `those in ${file}, does nothing. Set ${setting} in farm.config.ts to turn them on, or use ` +
+      "an API route.",
+  );
+}
 
 /**
  * Warn once per module about server-only access in client-compiled code:
@@ -6352,7 +6372,7 @@ export const getManifest = () => ({
         }
         // Only islx's actions and @farm.js/plugin/rsc turn a "use server" module into references.
         if (islxActionsMode() === null && !serverFnTransformActive) {
-          const directive = findClientUseServerDirective(code, id);
+          const directive = findUseServerDirective(code, id);
           if (directive) {
             const locate = createFarmSourceLocator(code, () => this.getCombinedSourcemap());
             const message = formatFarmDiagnostic(
@@ -6365,6 +6385,15 @@ export const getManifest = () => ({
             clientUseServerModules.set(id, { message, inline: directive.inline });
           }
         }
+      }
+
+      if (
+        transformOptions?.ssr &&
+        !rendererDisabled &&
+        islxActionsMode() === null &&
+        !serverFnTransformActive
+      ) {
+        warnServerActionsOffOnce(id, code, farmApp?.getConfig() ?? options);
       }
 
       if (!transformOptions?.ssr && shouldInspectClientBoundary(id, code)) {
@@ -10017,7 +10046,7 @@ export async function defineConfig(config: FarmVitePluginOptions = {}): Promise<
     ssr: true,
   });
   // Development-only: these plugins do nothing in a build.
-  const reactRefreshPlugins = isReactRenderer(config.renderer)
+  const reactRefreshPlugins = isReactRenderer(config.renderer || undefined)
     ? await createFarmReactRefreshPlugins()
     : [];
   // Node.js built-in module stubs for browser

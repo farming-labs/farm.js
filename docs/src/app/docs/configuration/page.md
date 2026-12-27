@@ -1869,6 +1869,9 @@ In a React app, server actions run with server components, which `serverComponen
 `experimental.serverActions` without `serverComponents` does not make server functions callable
 from the browser, and Farm.js keeps rejecting client imports of server-function modules.
 
+Without server actions, a form that uses a `"use server"` function renders and does nothing when
+submitted. `farm dev` and `farm build` warn once when an app has such a function.
+
 Apps on the Preact, Solid, Vue, Svelte, or a custom renderer need only
 `experimental.serverActions`; see
 [callable actions in other renderers](/docs/renderers#native-client-bindings).

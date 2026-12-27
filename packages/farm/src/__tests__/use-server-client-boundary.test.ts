@@ -3,10 +3,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { build } from "../build";
 import { resolveConfig } from "../config";
-import { findClientUseServerDirective } from "../server-query-boundary";
+import { findUseServerDirective } from "../server-query-boundary";
 
 /**
  * Without an engine for server actions, a client import of a `"use server"` module brought the
@@ -16,6 +16,7 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const roots: string[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const root of roots.splice(0)) {
     await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
@@ -103,21 +104,50 @@ export const label = "from the barrel";`,
   }, 120_000);
 });
 
-describe("findClientUseServerDirective", () => {
+// React renders such a form with an action that throws, so a click does nothing.
+describe("a form on a server page with a server action", () => {
+  const files = {
+    "src/app/page.tsx": `import { save } from "../actions";
+export default function Page() {
+  async function remove() { "use server"; }
+  return <main><form action={save} /><form action={remove} /></main>;
+}`,
+  };
+  const warnings = async (config?: Record<string, unknown>) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await buildClient(files, config);
+    return warn.mock.calls
+      .flat()
+      .map(String)
+      .filter((text) => text.includes("Server actions are"));
+  };
+
+  it("gets one warning that names the setting in an app without server actions", async () => {
+    expect(await warnings()).toEqual([
+      expect.stringMatching(/such as those in src\/.+, does nothing\. Set serverComponents: true/),
+    ]);
+  }, 120_000);
+
+  it("gets none with server components on", async () => {
+    expect(await warnings({ serverComponents: true })).toEqual([]);
+  }, 120_000);
+});
+
+describe("findUseServerDirective", () => {
   it("finds the directive of an app's module, and nothing else", () => {
     const commented = `// Actions\n${ACTIONS}`;
-    expect(findClientUseServerDirective(commented, "/app/src/actions.ts")).toEqual({
+    expect(findUseServerDirective(commented, "/app/src/actions.ts")).toEqual({
       start: 11,
       inline: false,
     });
     const inline = 'export const save = async (form: FormData) => { "use server"; };';
-    expect(findClientUseServerDirective(inline, "/app/src/form.tsx?v=1")).toEqual({
+    expect(findUseServerDirective(inline, "/app/src/form.tsx?v=1")).toEqual({
       start: inline.indexOf('"use server"'),
       inline: true,
     });
-    expect(findClientUseServerDirective(ACTIONS, "/app/node_modules/lib/actions.js")).toBeNull();
-    expect(findClientUseServerDirective(ACTIONS, "/app/src/guide.md")).toBeNull();
+    expect(findUseServerDirective(ACTIONS, "/app/node_modules/lib/actions.js")).toBeNull();
+    expect(findUseServerDirective(ACTIONS, "/app/src/guide.md")).toBeNull();
     const text = 'export const help = "add \\"use server\\" to the file";';
-    expect(findClientUseServerDirective(text, "/app/src/help.ts")).toBeNull();
+    expect(findUseServerDirective(text, "/app/src/help.ts")).toBeNull();
   });
 });
