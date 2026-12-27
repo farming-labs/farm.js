@@ -315,6 +315,7 @@ import {
   createFarmAzureEntry,
   resolveNitroAzureUtils,
 } from "./azure-entry";
+import { routeFarmAzureActions } from "./azure-routes";
 import {
   installFarmCompileCacheLauncher,
   startFarmCompileCacheWarmer,
@@ -18790,6 +18791,22 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
             : null,
         publicDir,
         filesOf: (page) => [pageFiles.get(page)!],
+      }),
+      fs,
+      warn: (message) => logger.warn(message),
+    });
+  }
+
+  if (preset === AZURE_PRESET && resolveFarmIslxActionsMode(config) !== null) {
+    const { publicDir } = nitroInstance.options.output;
+    const files = new Map(prerenderedPages.map(({ pathname, fileName }) => [pathname, fileName]));
+    await routeFarmAzureActions({
+      rootDir: nitroInstance.options.rootDir,
+      files,
+      postsActions: createFarmActionPageTest({
+        callers: await readFarmActionCallers(path.join(root, distDir)),
+        publicDir,
+        filesOf: (page) => [files.get(page)!],
       }),
       fs,
       warn: (message) => logger.warn(message),

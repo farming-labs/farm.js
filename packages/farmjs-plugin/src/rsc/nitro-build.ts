@@ -780,6 +780,15 @@ function addRouteHeaders(
 }
 
 /**
+ * The files that tell whether a page can post an action: its HTML, and its payload, which names its
+ * modules. Actions are posted to the page, never to the payload's own URL.
+ */
+function actionPageFiles(page: string, fileNames: ReadonlyMap<string, string>): string[] {
+  if (page.endsWith(".rsc")) return [];
+  return [page, payloadPathname(page)].flatMap((name) => fileNames.get(name) ?? []);
+}
+
+/**
  * Fits the header rules of the prerendered pages into Cloudflare's limits, as Farm.js's own build
  * does: the worker sends a page whose rule found no room, with its headers, and a page that posts
  * server actions, which a file refuses. Loaded here, not with this module, because it came to
@@ -805,13 +814,35 @@ async function fitCloudflarePageHeaders(
         ? createFarmActionPageTest({
             callers: await readFarmRscActionCallers(root),
             publicDir,
-            // Actions are posted to the page, never to its payload, which names its modules.
-            filesOf: (page) =>
-              page.endsWith(".rsc")
-                ? []
-                : [page, payloadPathname(page)].flatMap((name) => fileNames.get(name) ?? []),
+            filesOf: (page) => actionPageFiles(page, fileNames),
           })
         : undefined,
+    fs,
+    warn: (message) => console.warn(message),
+  });
+}
+
+/**
+ * Azure Static Web Apps answers every method of a prerendered page's URL from its file, which
+ * refuses a POST. As in Farm.js's own build, send the server the actions such a page posts.
+ */
+async function routeAzureActionsAsCore(
+  nitro: Nitro,
+  files: readonly PrerenderedFile[],
+  root: string,
+): Promise<void> {
+  const { createFarmActionPageTest, routeFarmAzureActions } =
+    await import("@farm.js/core/internal/production-node-env");
+  if (typeof routeFarmAzureActions !== "function") return;
+  const fileNames = new Map(files.map(({ pathname, fileName }) => [pathname, fileName]));
+  await routeFarmAzureActions({
+    rootDir: nitro.options.rootDir,
+    files: fileNames,
+    postsActions: createFarmActionPageTest({
+      callers: await readFarmRscActionCallers(root),
+      publicDir: nitro.options.output.publicDir,
+      filesOf: (page) => actionPageFiles(page, fileNames),
+    }),
     fs,
     warn: (message) => console.warn(message),
   });
@@ -1212,6 +1243,7 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
     if (workers) {
       await fitCloudflarePageHeaders(nitro, files, root);
     }
+    if (azure) await routeAzureActionsAsCore(nitro, files, root);
     // Only pages with a Markdown URL are read there.
     await prerenderedFiles?.copyPages(
       nitro,

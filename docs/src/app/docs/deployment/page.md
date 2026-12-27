@@ -186,6 +186,13 @@ which Vercel compresses as before.
 
 On farmjs.dev this cut a docs page's scripts and stylesheets from 423 KB to 351 KB.
 
+### Server actions on static pages on Azure
+
+Azure Static Web Apps refuses a POST to a static file too. For each prerendered page that can call a
+server action, an `azure-swa` build adds a rule to `staticwebapp.config.json` that sends its POST
+requests to the server function. Azure takes a config file of 20 KB at most. When the rules don't
+fit, the build warns and leaves them out: render those pages on request instead.
+
 ### Static 404 page on Vercel
 
 By default every URL that isn't a static file reaches the server function on Vercel, so a
