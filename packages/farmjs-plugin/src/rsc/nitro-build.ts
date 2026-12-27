@@ -29,6 +29,7 @@ import {
 import { hasFarmRscActions, readFarmRscActionCallers } from "./action-callers.js";
 import { resolveRscBuildOutputPath } from "./build-paths.js";
 import { isRscWorkersPreset } from "./presets.js";
+import { standInForWorkerSockets } from "./worker-sockets.js";
 import {
   farmRscMobileClientManifestPath,
   finalizeFarmRscMobileClient,
@@ -636,7 +637,11 @@ async function prerenderRscPages(
   // the prebuilt bundles at the Vite output, as the server output's are pointed at their copies.
   nitro.hooks.hook("prerender:init", (prerenderer) => {
     prerenderer.hooks.hook("compiled", () => {
-      rewriteRscEntryImports(prerenderer.options.output.serverDir, viteDistDir);
+      const { serverDir } = prerenderer.options.output;
+      rewriteRscEntryImports(serverDir, viteDistDir);
+      if (isRscWorkersPreset(nitro.options.preset)) {
+        standInForWorkerSockets(path.join(serverDir, "index.mjs"));
+      }
     });
   });
   let seedError: { message?: string } | undefined;
