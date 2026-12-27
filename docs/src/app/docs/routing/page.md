@@ -2160,7 +2160,9 @@ export default function DashboardError({ error, reset }: ErrorProps) {
 ```
 
 `error.tsx` receives `error`, `reset`, `params`, `path`, `search`, `searchParams`, middleware data,
-and plugin context. The closest route error boundary handles normal render/data failures.
+and plugin context. The closest route error boundary handles normal render/data failures. It renders
+inside the layouts of its folder and above, so when one of those is what failed, or the boundary fails
+too, the next `error.tsx` above it renders.
 Redirects and `notFound()` still escape to Farm.js's redirect and not-found handling.
 
 During server rendering `error` is the original error, in production too, so everything the
@@ -2224,7 +2226,7 @@ every lazy component, `use()` read, or other Suspense boundary in the page and i
 resolved, in development and production. A document that does not suspend renders in one
 synchronous pass.
 
-If no boundary exists, or the boundary itself fails during SSR, Farm.js returns a generic
+If no boundary exists, or every one above the page fails during SSR, Farm.js returns a generic
 non-cacheable 500 response. Failures after streaming starts cannot change the already-sent status
 code and remain subject to React's streaming recovery behavior.
 

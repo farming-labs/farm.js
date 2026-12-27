@@ -9689,7 +9689,7 @@ const loadingRoutes = [${loadingRegistrations.join(",")}
  */
 function resolveFarmMobileShellRender(request, route, routePathname) {
   if (!_isFarmMobileShellRenderRequest(request, farmMobileShellToken)) return null;
-  const loading = getMatchingErrorBoundary(routePathname, loadingRoutes);
+  const loading = getMatchingErrorBoundaries(routePathname, loadingRoutes)[0];
   const reason = _checkFarmMobileShellRoute({
     requested: request.headers.get("x-farm-shell-route"),
     route: route.pattern,
@@ -12299,10 +12299,10 @@ function withFarmDocsRequestCache(response, request, farmLocaleResolution, middl
 
 ${generateRuntimePathMatcherSource()}
 
-// The nearest boundary file for a page path. Page shells pass their loading files.
-function getMatchingErrorBoundary(pathname, boundaries = errorRoutes) {
+// The boundary files for a page path, nearest first. Page shells pass their loading files.
+function getMatchingErrorBoundaries(pathname, boundaries = errorRoutes) {
   const pathSegments = splitRuntimePath(pathname);
-  let bestMatch = null;
+  const matches = [];
   let directory;
 
   for (const errorRoute of boundaries) {
@@ -12319,16 +12319,10 @@ function getMatchingErrorBoundary(pathname, boundaries = errorRoutes) {
     }
 
     const directoryDepth = errorRoute.directoryDepth ?? patternDepth;
-    if (
-      !bestMatch ||
-      patternDepth > bestMatch.depth ||
-      (patternDepth === bestMatch.depth && directoryDepth > bestMatch.directoryDepth)
-    ) {
-      bestMatch = { route: errorRoute, params, depth: patternDepth, directoryDepth };
-    }
+    matches.push({ route: errorRoute, params, depth: patternDepth, directoryDepth });
   }
 
-  return bestMatch;
+  return matches.sort((a, b) => b.depth - a.depth || b.directoryDepth - a.directoryDepth);
 }
 
 function getMatchingMetadataImage(pathname, kind) {
@@ -15597,8 +15591,10 @@ ${
     const errorStatus = resolveDefaultErrorStatus(error);
     const errorStatusText = getDefaultErrorStatusText(errorStatus);
 
-    const errorBoundaryMatch = getMatchingErrorBoundary(errorRoutePathname);
-    if (errorBoundaryMatch?.route.module?.default) {
+    // A boundary fails when one of its layouts is what threw, or by itself: the next one above
+    // renders then.
+    for (const errorBoundaryMatch of getMatchingErrorBoundaries(errorRoutePathname)) {
+      if (!errorBoundaryMatch.route.module?.default) continue;
       try {
         const searchParamsObj = searchParamsToObject(url.searchParams);
         const ErrorComponent = errorBoundaryMatch.route.module.default;
