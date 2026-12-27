@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { buffer } from "node:stream/consumers";
 import * as zlib from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildRscNitro, rewriteRscEntryImports } from "./nitro-build";
 
 const delay = (milliseconds: number) =>
@@ -351,14 +351,29 @@ export default {
       writeFileSync(path.join(ssrDir, "index.js"), "export function renderHTML() {}");
 
       const outputDir = path.join(fixtureRoot, ".output");
-      await buildRscNitro({
-        root: fixtureRoot,
-        rendererPath: path.join(rscDir, "index.js"),
-        ssrPath: path.join(ssrDir, "index.js"),
-        publicDir: clientDir,
-        outputDir,
-        preset: "node-server",
-      });
+      const written = [
+        vi.spyOn(process.stdout, "write").mockReturnValue(true),
+        vi.spyOn(process.stderr, "write").mockReturnValue(true),
+        ...(["log", "info", "warn", "error"] as const).map((method) =>
+          vi.spyOn(console, method).mockImplementation(() => {}),
+        ),
+      ];
+      try {
+        await buildRscNitro({
+          root: fixtureRoot,
+          rendererPath: path.join(rscDir, "index.js"),
+          ssrPath: path.join(ssrDir, "index.js"),
+          publicDir: clientDir,
+          outputDir,
+          preset: "node-server",
+        });
+        // The bundler's notices about Nitro's own chunk groups are nothing an app can act on.
+        const output = written.flatMap((spy) => spy.mock.calls.map((call) => String(call[0])));
+        expect(output.join("\n")).toContain("Building RSC server with Nitro");
+        expect(output.join("\n")).not.toContain("MISSING_CODE_SPLITTING_GROUP_DEBUG_NAME");
+      } finally {
+        for (const spy of written) spy.mockRestore();
+      }
 
       const publicDir = path.join(outputDir, "public");
       expect(readFileSync(path.join(publicDir, "about", "index.html"), "utf-8")).toBe(

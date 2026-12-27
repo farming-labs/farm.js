@@ -876,6 +876,20 @@ async function serveStaticFilesAsCore(
   });
 }
 
+/**
+ * Names Nitro's chunk groups in the server's build and the prerenderer's, as Farm.js's own build
+ * does: the bundler prints a notice about unnamed ones. An older @farm.js/core has no such helper.
+ */
+async function nameChunkGroupsAsCore(nitro: Nitro): Promise<void> {
+  const { nameCodeSplittingGroups } = await import("@farm.js/core/internal/production-node-env");
+  if (typeof nameCodeSplittingGroups !== "function") return;
+  const nameGroups = (build: Nitro) => {
+    build.hooks.hook("rollup:before", (_nitro, config) => nameCodeSplittingGroups(config));
+  };
+  nameGroups(nitro);
+  nitro.hooks.hook("prerender:init", nameGroups);
+}
+
 interface PrerenderedFilesModule {
   /** The import the server's entry reads a prerendered page through. */
   id: string;
@@ -1236,6 +1250,7 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   let nitro: Nitro;
   try {
     nitro = await createNitro(config);
+    await nameChunkGroupsAsCore(nitro);
     if (azure) {
       // The prerender server takes requests from the build, not from Azure.
       nitro.hooks.hook("prerender:config", (prerendererConfig) => {
