@@ -35,15 +35,18 @@ async function resolveConfig(
   );
 }
 
-function keepsReactProductionOnly(preset: string, command: "build" | "serve") {
-  const plugin = farmRsc({ preset }).find(
-    (candidate) => candidate.name === "farm-react-production-mode",
-  );
-  const apply = plugin?.apply as (
-    config: Record<string, unknown>,
-    env: { command: "build" | "serve"; mode: string },
-  ) => boolean;
-  return apply({}, { command, mode: command === "build" ? "production" : "development" });
+function expectWorkersBuildOnly(name: string) {
+  function applies(preset: string, command: "build" | "serve") {
+    const plugin = farmRsc({ preset }).find((candidate) => candidate.name === name);
+    if (typeof plugin?.apply !== "function") throw new Error(`Missing apply hook for ${name}`);
+    return plugin.apply({}, { command, mode: command === "build" ? "production" : "development" });
+  }
+
+  expect(applies("cloudflare", "build")).toBe(true);
+  expect(applies("cloudflare-pages", "build")).toBe(true);
+  expect(applies("cloudflare-module", "build")).toBe(true);
+  expect(applies("node-server", "build")).toBe(false);
+  expect(applies("cloudflare-pages", "serve")).toBe(false);
 }
 
 describe("RSC builds for Cloudflare Workers", () => {
@@ -63,10 +66,11 @@ describe("RSC builds for Cloudflare Workers", () => {
   });
 
   it("ship only React's production builds, which Node builds and dev load from node_modules", () => {
-    expect(keepsReactProductionOnly("cloudflare-pages", "build")).toBe(true);
-    expect(keepsReactProductionOnly("cloudflare-module", "build")).toBe(true);
-    expect(keepsReactProductionOnly("node-server", "build")).toBe(false);
-    expect(keepsReactProductionOnly("cloudflare-pages", "serve")).toBe(false);
+    expectWorkersBuildOnly("farm-react-production-mode");
+  });
+
+  it("apply the createRequire URL fallback only to Workers builds", () => {
+    expectWorkersBuildOnly("@farm.js/plugin/rsc:workers-require");
   });
 
   it("refuse the optimized boundary, whose Strata loader needs Node", async () => {
