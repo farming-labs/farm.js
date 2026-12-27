@@ -55,6 +55,7 @@ export type RoutePath =
   | "/redirect-e2e/render"
   | "/redirect-e2e/target"
   | `/repos/${string}/${string}`
+  | "/repos/trending"
   | "/runtime-error-demo"
   | "/sign-in"
   | "/sign-up"
@@ -105,6 +106,7 @@ export type RoutePattern =
   | "/redirect-e2e/render"
   | "/redirect-e2e/target"
   | "/repos/[owner]/[repo]"
+  | "/repos/trending"
   | "/runtime-error-demo"
   | "/sign-in"
   | "/sign-up"
@@ -156,6 +158,7 @@ export type RouteModulePattern =
   | "/redirect-e2e/target"
   | "/repos/[owner]"
   | "/repos/[owner]/[repo]"
+  | "/repos/trending"
   | "/runtime-error-demo"
   | "/sign-in"
   | "/sign-up"

@@ -17,7 +17,7 @@ export {
   placeFarmDocsLayoutRoot,
 } from "../server/docs-layout-tree";
 export {
-  isInRouteGroupScope as isInFarmRouteGroupScope,
+  isInRouteFolderScope as isInFarmRouteFolderScope,
   routeBoundaryCoversDirectory,
 } from "../routing/route-groups";
 export {

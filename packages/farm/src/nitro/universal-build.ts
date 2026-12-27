@@ -92,10 +92,13 @@ import {
   layoutsCanCoverSamePage,
 } from "../routing/layout-selector";
 import {
+  generateFarmLayoutScopeSource,
+  getFarmClientLayoutScope,
   getRouteDirectoryDepth,
-  getRouteGroupScope,
+  getRouteFolderScope,
   routeBoundaryCoversDirectory,
   stripRouteGroups,
+  type FarmClientLayoutScope,
 } from "../routing/route-groups";
 import type { APIRouteManager } from "../api/route-manager";
 import { resolveFarmAPIServerBasePath } from "../api/server-path";
@@ -3708,37 +3711,35 @@ onFarmLinkIntent(["pointerover", "pointerdown", "focusin", "touchstart"], prefet
 }
 
 /** The fields of a client layout (`layoutRoutes`) that selectFarmClientLayouts reads. */
-export interface FarmClientLayoutMatch {
+export interface FarmClientLayoutMatch extends FarmClientLayoutScope {
   pattern: string;
-  /** A route group's layout: its URL without the groups, and the group directory it covers. */
-  urlPattern?: string;
-  groupScope?: string;
 }
 
 export function getFarmClientLayoutMatch(pattern: string): FarmClientLayoutMatch {
-  const groupScope = getRouteGroupScope(pattern);
-  return groupScope ? { pattern, urlPattern: stripRouteGroups(pattern), groupScope } : { pattern };
+  return { pattern, ...getFarmClientLayoutScope(pattern) };
 }
 
 /**
  * Which of the client's layouts apply at a route path, in table order: each whose URL pattern
- * covers the path, and a route group's layout only for the pages inside its group directory
+ * covers the path, and a layout in a route group or a dynamic folder only for the pages inside it
  * (`readDirectory`, read once and only for such a layout). The client entry selects with it, and
  * in islands mode the server too, for the layouts a document names (getFarmClientBootRoutes).
+ * `dynamic` when a layout sits in a dynamic folder.
  */
-export function generateFarmClientLayoutSelectionSource(): string {
-  return `function selectFarmClientLayouts(layouts, routePathname, readDirectory) {
+export function generateFarmClientLayoutSelectionSource(options: { dynamic: boolean }): string {
+  return `${generateFarmLayoutScopeSource(options)}
+
+function selectFarmClientLayouts(layouts, routePathname, readDirectory) {
   const normalizedPath = routePathname.replace(/\\/$/, '') || '/';
   let directory;
   return layouts.filter(function(layout) {
-    // Route groups add no URL segment: match the layout's URL, then keep a
-    // grouped layout to the pages inside its group directory.
+    // Route groups add no URL segment: match the layout's URL, then keep a layout in a
+    // group or a dynamic folder to the pages inside it.
     const urlPattern = layout.urlPattern || layout.pattern;
     if (urlPattern !== '/' && !isFarmRouteActive(urlPattern, normalizedPath, { exact: false })) return false;
-    if (!layout.groupScope) return true;
+    if (!layout.groupScope${options.dynamic ? " && !layout.dynamicScope" : ""}) return true;
     if (directory === undefined) directory = readDirectory();
-    return typeof directory === 'string' &&
-      (directory === layout.groupScope || directory.startsWith(layout.groupScope + '/'));
+    return isInFarmLayoutScope(layout, directory);
   });
 }`;
 }
@@ -3748,12 +3749,14 @@ export function generateFarmClientLayoutSelectionSource(): string {
  * a path. With `lazyMatcher` (generateFarmClientRouteTableRuntime), both answer for the document's
  * own path from what it names until the table and its matcher load.
  */
-export function generateFarmClientRouteMatchSource(
-  options: { lazyMatcher?: boolean } = {},
-): string {
+export function generateFarmClientRouteMatchSource(options: {
+  lazyMatcher?: boolean;
+  /** Whether a layout sits in a dynamic folder (generateFarmClientLayoutSelectionSource). */
+  dynamicLayouts: boolean;
+}): string {
   const select =
     "selectFarmClientLayouts(layoutRoutes, path, function() { return getFarmPageDirectory(pathname); })";
-  return `${generateFarmClientLayoutSelectionSource()}
+  return `${generateFarmClientLayoutSelectionSource({ dynamic: options.dynamicLayouts })}
 ${
   options.lazyMatcher
     ? `
@@ -3852,7 +3855,7 @@ ${
 // The client's layouts (layoutRoutes in the client entry), of which a document names those that
 // apply at its path.
 const farmClientLayoutTable = ${JSON.stringify(layouts)};
-${generateFarmClientLayoutSelectionSource()}
+${generateFarmClientLayoutSelectionSource({ dynamic: layouts.some((layout) => layout.dynamicScope) })}
 
 // The layouts that apply at a route path, with the page directory the client's
 // getFarmPageDirectory reads from the route matched there.
@@ -5194,17 +5197,18 @@ export function generateClientHydrationEntry(
         hydratingLayoutPatterns.some((pattern) =>
           layoutsCanCoverSamePage(layout.pattern, pattern),
         ));
-    const { urlPattern, groupScope } = getFarmClientLayoutMatch(layout.pattern);
-    const lazyLayout = rendersOnClient && !treeLayout && (urlPattern ?? layout.pattern) !== "/";
+    const scope = getFarmClientLayoutScope(layout.pattern);
+    const lazyLayout =
+      rendersOnClient && !treeLayout && (scope.urlPattern ?? layout.pattern) !== "/";
     // Islands mode: a server-tree layout renders from its tree; its module stays on the server.
     if (rendersOnClient && !treeLayout) {
       (lazyLayout ? lazyLayoutImportStatements : layoutImportStatements).push(
         `import Layout${index} from "${relativePath}";`,
       );
     }
-    const groupFields = groupScope
-      ? `, urlPattern: ${JSON.stringify(urlPattern)}, groupScope: ${JSON.stringify(groupScope)}`
-      : "";
+    const scopeFields = Object.entries(scope)
+      .map(([name, value]) => `, ${name}: ${JSON.stringify(value)}`)
+      .join("");
     const component =
       rendersOnClient && !lazyLayout
         ? treeLayout
@@ -5216,7 +5220,7 @@ export function generateClientHydrationEntry(
       : "";
     layoutComponents.push(component);
     layoutRegistrations.push(
-      `  { pattern: ${JSON.stringify(layout.pattern)}${groupFields}, Component: ${lazyRoot ? "null" : component}${loader}, shouldHydrate: ${JSON.stringify(layout.shouldHydrate)}, islandStrategy: ${JSON.stringify(layout.islandStrategy)}${treeLayout ? ", serverTree: true" : ""} }`,
+      `  { pattern: ${JSON.stringify(layout.pattern)}${scopeFields}, Component: ${lazyRoot ? "null" : component}${loader}, shouldHydrate: ${JSON.stringify(layout.shouldHydrate)}, islandStrategy: ${JSON.stringify(layout.islandStrategy)}${treeLayout ? ", serverTree: true" : ""} }`,
     );
   });
 
@@ -5968,7 +5972,12 @@ const layoutRoutes = [
 ${layoutRegistrations.join(",\n")}
 ];
 
-${generateFarmClientRouteMatchSource({ lazyMatcher })}
+${generateFarmClientRouteMatchSource({
+  lazyMatcher,
+  dynamicLayouts: layoutRoutes.some(
+    (layout) => getFarmClientLayoutScope(layout.pattern).dynamicScope,
+  ),
+})}
 
 ${layoutComponentsRuntime}/*farm-root-start*/
 ${FARM_LAYOUT_ELEMENT_CLIENT_SOURCE}
@@ -8936,15 +8945,10 @@ function generateVirtualEntryCode(
   const hasThemeRuntime = Boolean(config.theme && config.theme.enabled !== false);
   const hasI18nRuntime = Boolean(config.i18n?.enabled);
   const hasInstrumentation = Boolean(instrumentationPath);
-  const hasGroupScopedErrorRoutes = errorRoutes.some((route) =>
-    Boolean(getRouteGroupScope(route.pattern)),
-  );
-  const needsGroupScopeCheck =
-    hasGroupScopedErrorRoutes ||
-    Boolean(
-      farmMobileShells &&
-      mobileShellLoadingRoutes.some((route) => Boolean(getRouteGroupScope(route.pattern))),
-    );
+  const needsFolderScopeCheck = [
+    ...errorRoutes,
+    ...(farmMobileShells ? mobileShellLoadingRoutes : []),
+  ].some((route) => getRouteFolderScope(route.pattern) !== null);
   const hasPluginRuntime = hasRuntimeIntegrationConfig || hasServerRuntimePlugins;
   // Decided when the server starts, from its environment; see createFarmInfraAnalyticsPlugin.
   const hasInfraAnalyticsRuntime =
@@ -9421,21 +9425,22 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   const errorImports: string[] = [];
   const errorRegistrations: string[] = [];
 
+  const renderScopeFields = (pattern: string): string => {
+    const scope = getRouteFolderScope(pattern);
+    return scope
+      ? `\n    scope: ${JSON.stringify(scope)},\n    directoryDepth: ${getRouteDirectoryDepth(pattern)},`
+      : "";
+  };
   errorRoutes.forEach((errorRoute, index) => {
     const varName = `errorRoute${index}`;
     errorImports.push(
       `import * as ${varName} from ${toVirtualEntryImportSpecifier(errorRoute.modulePath)};`,
     );
-    // The runtime matches the URL; a boundary inside a route group also needs the
-    // page to sit in that group, and beats its parent at the same URL.
-    const groupScope = getRouteGroupScope(errorRoute.pattern);
+    // The runtime matches the URL; a boundary inside a route group or a dynamic folder also
+    // needs the page to sit in it. A group's beats its parent at the same URL.
     errorRegistrations.push(`
   {
-    pattern: ${JSON.stringify(stripRouteGroups(errorRoute.pattern))},${
-      groupScope
-        ? `\n    groupScope: ${JSON.stringify(groupScope)},\n    directoryDepth: ${getRouteDirectoryDepth(errorRoute.pattern)},`
-        : ""
-    }
+    pattern: ${JSON.stringify(stripRouteGroups(errorRoute.pattern))},${renderScopeFields(errorRoute.pattern)}
     module: ${varName},
   }`);
   });
@@ -9449,14 +9454,9 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
       loadingImports.push(
         `import * as ${varName} from ${toVirtualEntryImportSpecifier(loadingRoute.modulePath)};`,
       );
-      const groupScope = getRouteGroupScope(loadingRoute.pattern);
       loadingRegistrations.push(`
   {
-    pattern: ${JSON.stringify(stripRouteGroups(loadingRoute.pattern))},${
-      groupScope
-        ? `\n    groupScope: ${JSON.stringify(groupScope)},\n    directoryDepth: ${getRouteDirectoryDepth(loadingRoute.pattern)},`
-        : ""
-    }
+    pattern: ${JSON.stringify(stripRouteGroups(loadingRoute.pattern))},${renderScopeFields(loadingRoute.pattern)}
     module: ${varName},
   }`);
     });
@@ -9563,7 +9563,7 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
     config.docs?.enabled
       ? "\n  createFarmDocsLayoutTree,\n  farmDocsLayoutsWrapPage,\n  placeFarmDocsLayoutRoot,\n  registerFarmMCPServer,\n  _listFarmRegisteredMCPServerTools,\n  _observeFarmRegisteredMCPResponse,\n  _readFarmRegisteredMCPCalls,"
       : ""
-  }${needsGroupScopeCheck ? "\n  isInFarmRouteGroupScope," : ""}
+  }${needsFolderScopeCheck ? "\n  isInFarmRouteFolderScope," : ""}
   routeBoundaryCoversDirectory,
   createFarmCacheKey,${hasMetadataRouteResponse ? "\n  createFarmMetadataRouteResponse," : ""}${
     servesAgentRobotsTxt ? "\n  createFarmAgentRobots," : ""
@@ -12313,9 +12313,9 @@ function getMatchingErrorBoundary(pathname, boundaries = errorRoutes) {
       : "/" + pathSegments.slice(0, patternDepth).join("/");
     const params = matchRuntimePathPattern(errorRoute.pattern, candidatePath);
     if (params === null) continue;
-    if (errorRoute.groupScope) {
+    if (errorRoute.scope) {
       if (directory === undefined) directory = getMatchedPageDirectory(pathname);
-      if (!isInFarmRouteGroupScope(directory, errorRoute.groupScope)) continue;
+      if (!isInFarmRouteFolderScope(directory, errorRoute.scope)) continue;
     }
 
     const directoryDepth = errorRoute.directoryDepth ?? patternDepth;
@@ -13171,7 +13171,7 @@ function labelFarmRequestOptions(options) {
 `
     : ""
 }
-/** The directory of the page a pathname selects, or null; route groups confine layouts to it. */
+/** The directory of the page a pathname selects, or null; groups and dynamic folders confine layouts to theirs. */
 function getMatchedPageDirectory(pathname) {
   const match = matchPageRoute(pathname);
   return match ? match.route.directory || match.route.pattern : null;

@@ -28,6 +28,7 @@ import {
   isFarmAPIRouteFileName,
   isPolyrouteRouteDeclarationFileName,
 } from "./api/route-files";
+import { generateFarmLayoutScopeSource } from "./routing/route-groups";
 import { isAppMetadataRouteFileName } from "./routing/scan-app-dir";
 import { initSync as initModuleLexer, parse as lexModule } from "es-module-lexer";
 import type {
@@ -8152,6 +8153,8 @@ function findRoute(pathname) {
   return null;
 }
 
+${generateFarmLayoutScopeSource({ dynamic: true })}
+
 function findLayouts(pathname) {
   pathname = stripFarmBasePath(pathname);
   const manifest = getManifest();
@@ -8160,19 +8163,16 @@ function findLayouts(pathname) {
   let directory;
   
   for (const layout of layouts) {
-    // Route groups add no URL segment: match the layout's URL, then keep a
-    // grouped layout to the pages inside its group directory.
+    // Route groups add no URL segment: match the layout's URL, then keep a layout in a
+    // group or a dynamic folder to the pages inside it.
     const urlPattern = layout.urlPattern || layout.pattern;
     if (urlPattern !== '/' && !isFarmRouteActive(urlPattern, pathname, { exact: false })) continue;
-    if (layout.groupScope) {
+    if (layout.groupScope || layout.dynamicScope) {
       if (directory === undefined) {
         const route = findRoute(pathname)?.route;
         directory = route ? route.directory || route.pattern : null;
       }
-      if (
-        typeof directory !== 'string' ||
-        (directory !== layout.groupScope && !directory.startsWith(layout.groupScope + '/'))
-      ) continue;
+      if (!isInFarmLayoutScope(layout, directory)) continue;
     }
     matchingLayouts.push(layout);
   }
