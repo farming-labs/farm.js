@@ -64,10 +64,11 @@ export default function Page() {
   return <main>{"cwd " + process.cwd() + ", missing file " + existsSync("/missing") +
     ", http " + typeof http.request + ", client " + typeof new Client().on}</main>;
 }`,
-  // CommonJS, as ws is: its `require` runs in the worker.
+  // CommonJS, as ws is: its `require` runs in the worker, which can only import node:process.
   "node_modules/legacy-client/package.json": '{"name":"legacy-client","version":"1.0.0"}',
   "node_modules/legacy-client/index.js": `const EventEmitter = require("events");
-exports.Client = class Client extends EventEmitter {};`,
+const { nextTick } = require("process");
+exports.Client = class Client extends EventEmitter { ready = nextTick(() => {}); };`,
   "src/app/api/secret/route.ts": `export function GET() {
   return Response.json({ secret: process.env.FARM_TEST_SECRET ?? null });
 }`,

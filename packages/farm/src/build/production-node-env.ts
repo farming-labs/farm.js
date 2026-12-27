@@ -135,3 +135,28 @@ export function createReactProductionModePlugin() {
     },
   };
 }
+
+/**
+ * Gives a CommonJS package that requires `process` the global one. Workers can import the module,
+ * but `require("process")` throws "No such module" there at every compatibility date.
+ *
+ * @internal
+ */
+export function createWorkerProcessRequirePlugin() {
+  return {
+    name: "farm-worker-process-require",
+    transform: {
+      filter: {
+        id: /[\\/]node_modules[\\/]/,
+        code: /\brequire\(\s*["'](?:node:)?process["']\s*\)/,
+      },
+      handler(code: string) {
+        const replaced = code.replace(
+          /\brequire\(\s*(["'])(?:node:)?process\1\s*\)/g,
+          "globalThis.process",
+        );
+        return replaced === code ? null : { code: replaced, map: null };
+      },
+    },
+  };
+}
