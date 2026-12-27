@@ -55,6 +55,34 @@ describe("SPA router page-data cache eviction", () => {
     expect(cache.size).toBe(2);
   });
 
+  // A fragment leaves out the layouts the page showed when it was requested, so a page that shows
+  // others cannot use it.
+  it("reuses page data only on a page that shows the same layouts", async () => {
+    const show = (...keys: Array<[pattern: string, key?: string]>) => {
+      document.body.innerHTML = keys
+        .map(
+          ([pattern, key]) =>
+            `<div data-farm-layout-boundary="true" data-farm-layout-pattern="${pattern}"${key ? ` data-farm-layout-key="${key}"` : ""}></div>`,
+        )
+        .join("");
+    };
+    const router = new SPARouter({ scrollRestoration: false, cacheMaxAge: 30_000 });
+    const requested = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.map(([, init]) => new Headers(init?.headers).get("x-farm-layout-chain"));
+
+    show(["/"], ["/teams/[id]", "/teams/1"]);
+    await router.prefetch("/teams/1/members");
+    await router.prefetch("/teams/1/members");
+    show(["/"], ["/teams/[id]", "/teams/2"]);
+    await router.prefetch("/teams/1/members");
+    show(["/"]);
+    await router.prefetch("/teams/1/members");
+    expect(requested()).toEqual(['["/","/teams/1"]', '["/","/teams/2"]', '["/"]']);
+    document.body.innerHTML = "";
+  });
+
   it("does not cache deferred page data until its stream completes", async () => {
     let resolveValue!: (value: string) => void;
     const pending = new Promise<string>((resolve) => {

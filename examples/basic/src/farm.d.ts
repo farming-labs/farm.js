@@ -154,6 +154,7 @@ export type RouteModulePattern =
   | "/redirect-e2e/guarded"
   | "/redirect-e2e/render"
   | "/redirect-e2e/target"
+  | "/repos/[owner]"
   | "/repos/[owner]/[repo]"
   | "/runtime-error-demo"
   | "/sign-in"

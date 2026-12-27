@@ -2372,7 +2372,7 @@ export function Chart() {}
     expect(source).toContain("MANIFEST-DRIVEN HTML-FRAGMENT NAVIGATION");
     expect(source).toContain("pageData.fragment?.html");
     expect(source).toContain("replaceNavigationBoundary(");
-    expect(source).toContain("activeLayoutPatterns");
+    expect(source).toContain("activeLayoutKeys");
     expect(source).not.toContain("async function moduleLooksClient(");
     expect(source).toContain(
       "if (document.documentElement.dataset.farmDocsRuntime === 'true') return;",
