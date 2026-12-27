@@ -471,10 +471,8 @@ function warnSuppressedAsyncHydrationOnce(modulePath: string, reason?: string): 
   logger.warn(describeSuppressedAsyncHydration(modulePath, reason));
 }
 
-// Routes whose layout was observed to render a full `<html>` document. The
-// streaming path can't rewrite a document after its shell is flushed, so once a
-// route is seen to be full-document it is served through the buffered path
-// (which composes the document correctly) on every subsequent request.
+// Routes whose layout was observed to render a full `<html>` document, for layouts that
+// `rootLayoutRendersDocument` cannot check before the render.
 const fullDocumentRoutes = new Set<string>();
 /** Whether a root layout function returns its own `<html>` document. */
 const documentLayouts = new WeakMap<object, boolean>();
@@ -4166,8 +4164,9 @@ window.__FARM_I18N__ = ${serializedI18n};
   /**
    * Whether the root layout returns its own `<html>` document, checked as the client's layout
    * boundary checks it: call a plain synchronous layout and look at what it returns. Knowing
-   * this up front keeps a route's first request on the buffered path too; a layout this cannot
-   * call (async, a class, or one using hooks) falls back to detection from the stream.
+   * this up front keeps a static-shell capture on the buffered path from the first request; a
+   * layout this cannot call (async, a class, or one using hooks) is recognized from the first
+   * chunk of its render.
    */
   private async rootLayoutRendersDocument(req: FarmRequest): Promise<boolean> {
     const modulePath =
@@ -4281,7 +4280,7 @@ window.__FARM_I18N__ = ${serializedI18n};
       // per-request response would be cached as a shared shell, so skip the
       // shell entirely rather than guess.
       const findStaticShellBoundary = this.rendererRuntime.findStaticShellBoundary;
-      const staticShellParts: string[] | undefined =
+      let staticShellParts: string[] | undefined =
         options.captureStaticShell && findStaticShellBoundary ? [] : undefined;
       let staticShellClosed = false;
       let suspenseHoleEmitted = false;
@@ -4509,52 +4508,52 @@ window.__FARM_I18N__ = ${serializedI18n};
                   ),
                 }
               : document;
-          const documentTransform = streamDocument
-            ? createFarmStreamedDocumentTransform(
-                (opening) =>
-                  withEarlyClient(
-                    openFarmStreamedDocument(
-                      markFarmDocumentLayouts(
-                        hasExplicitTitle ? removeFarmDocumentTitles(opening) : opening,
-                      ),
-                      {
-                        fallbackIcon,
-                        viewport: viewportTags,
-                        htmlAttributes: `${
-                          i18nSnapshot
-                            ? ` lang="${escapeHtmlAttribute(i18nSnapshot.locale)}" dir="${escapeHtmlAttribute(i18nSnapshot.direction)}"`
-                            : ""
-                        }${themeDocument.attributes}`,
-                        replaceHtmlAttributes: [
-                          ...(i18nSnapshot ? ["lang", "dir"] : []),
-                          ...(themeDocument.attributes ? ["data-theme"] : []),
-                        ],
-                        headAssets: stampDocumentHTML(
-                          [
-                            themeDocument.head,
-                            `<meta name="farm-deployment-id" content="${escapeHtmlAttribute(deploymentId)}">`,
-                            hasExplicitTitle ? `<title>${title}</title>` : "",
-                            metaTags,
-                            i18nAlternateTags,
-                            fontHead,
-                            globalStylesheetLink,
-                            ...devStyleLinks,
-                            `<script type="module" src="/@vite/client"></script>`,
-                            rendererHydrationScript,
-                            propsScript,
-                            hydrationClickQueueScript,
-                          ]
-                            .filter(Boolean)
-                            .join("\n  "),
-                        ),
-                        // The footer follows the streamed body.
-                        bodyFooter: "",
-                      },
+          const createDocumentTransform = () =>
+            createFarmStreamedDocumentTransform(
+              (opening) =>
+                withEarlyClient(
+                  openFarmStreamedDocument(
+                    markFarmDocumentLayouts(
+                      hasExplicitTitle ? removeFarmDocumentTitles(opening) : opening,
                     ),
+                    {
+                      fallbackIcon,
+                      viewport: viewportTags,
+                      htmlAttributes: `${
+                        i18nSnapshot
+                          ? ` lang="${escapeHtmlAttribute(i18nSnapshot.locale)}" dir="${escapeHtmlAttribute(i18nSnapshot.direction)}"`
+                          : ""
+                      }${themeDocument.attributes}`,
+                      replaceHtmlAttributes: [
+                        ...(i18nSnapshot ? ["lang", "dir"] : []),
+                        ...(themeDocument.attributes ? ["data-theme"] : []),
+                      ],
+                      headAssets: stampDocumentHTML(
+                        [
+                          themeDocument.head,
+                          `<meta name="farm-deployment-id" content="${escapeHtmlAttribute(deploymentId)}">`,
+                          hasExplicitTitle ? `<title>${title}</title>` : "",
+                          metaTags,
+                          i18nAlternateTags,
+                          fontHead,
+                          globalStylesheetLink,
+                          ...devStyleLinks,
+                          `<script type="module" src="/@vite/client"></script>`,
+                          rendererHydrationScript,
+                          propsScript,
+                          hydrationClickQueueScript,
+                        ]
+                          .filter(Boolean)
+                          .join("\n  "),
+                      ),
+                      // The footer follows the streamed body.
+                      bodyFooter: "",
+                    },
                   ),
-                stampDocumentHTML(shell),
-              )
-            : undefined;
+                ),
+              stampDocumentHTML(shell),
+            );
+          let documentTransform = streamDocument ? createDocumentTransform() : undefined;
 
           let firstChunk = true;
           let checkedFullDocument = false;
@@ -4624,19 +4623,29 @@ window.__FARM_I18N__ = ${serializedI18n};
               let held = false;
               if (pendingShell) {
                 heldHead += securedChunkText;
-                const body = releaseShell(false);
-                if (body === null) {
-                  callback();
-                  return;
+                if (classifyFarmDocumentPrefix(heldHead) === "document") {
+                  // A document that rootLayoutRendersDocument() could not foresee, on its route's
+                  // first request. Farm's shell has not gone out, so the document replaces it.
+                  // A document has no static shell to capture.
+                  documentTransform = createDocumentTransform();
+                  staticShellParts = undefined;
+                  securedChunkText = heldHead;
+                  pendingShell = "";
+                  heldHead = "";
+                } else {
+                  const body = releaseShell(false);
+                  if (body === null) {
+                    callback();
+                    return;
+                  }
+                  securedChunkText = body;
+                  held = true;
                 }
-                securedChunkText = body;
-                held = true;
               }
               const outputText = documentTransform
                 ? documentTransform.write(securedChunkText)
                 : securedChunkText;
-              // A shell already flushed nests a document this request found; record the route
-              // so later requests stream it as a document.
+              // Record a route that renders a document, so later requests know it from the start.
               recordRenderedChunk(outputText, securedChunkText);
 
               const onWrite = () => {
