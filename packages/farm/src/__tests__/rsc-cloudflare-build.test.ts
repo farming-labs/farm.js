@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../config";
 import { buildFarmRsc } from "../rsc-pipeline";
 
@@ -17,6 +17,7 @@ const roots = new Set<string>();
 const disposers = new Set<() => Promise<void>>();
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const dispose of disposers) await dispose();
   disposers.clear();
   await Promise.all(
@@ -285,5 +286,22 @@ export default function Page() { return <main>home</main>; }`,
     expect(await fs.readFile(path.join(root, OUTPUT, "index.html"), "utf8")).toContain("home");
     const response = await (await startWorker(root))("/api/open");
     expect(await response.json()).toEqual({ startTls: "function" });
+  }, 240_000);
+
+  it("writes the Wrangler config of the environment that CLOUDFLARE_ENV names", async () => {
+    const root = await createApp({
+      "package.json": FILES["package.json"],
+      "farm.config.ts": FILES["farm.config.ts"],
+      "src/app/layout.tsx": FILES["src/app/layout.tsx"],
+      "src/app/page.tsx": "export default function Page() { return <main>home</main>; }",
+      "wrangler.jsonc": `{ "name": "shop", "env": { "staging": { "vars": { "MODE": "staging" } } } }`,
+    });
+    vi.stubEnv("CLOUDFLARE_ENV", "staging");
+    await buildApp(root, "cloudflare-module");
+
+    const file = path.join(root, OUTPUT, "server", "wrangler.json");
+    const wrangler = JSON.parse(await fs.readFile(file, "utf8"));
+    expect(wrangler).toMatchObject({ name: "shop-staging", vars: { MODE: "staging" } });
+    expect(wrangler).not.toHaveProperty("env");
   }, 240_000);
 });

@@ -327,6 +327,7 @@ import {
   createFarmActionPageTest,
   readFarmActionCallers,
 } from "./action-pages";
+import { writeFarmCloudflareEnvironment } from "../cloudflare-environment";
 import { FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE, fitFarmCloudflareOutput } from "./cloudflare-pages";
 import {
   createFarmPrerenderedPagesModule,
@@ -18784,6 +18785,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
 
   if (preset.startsWith("cloudflare")) {
     const { dir, publicDir, serverDir } = nitroInstance.options.output;
+    await writeFarmCloudflareEnvironment(nitroInstance.options, logger);
     await addCloudflareCompatibilityFlags(serverDir, fs);
     const pageFiles = new Map(
       prerenderedPages.map(({ pathname, fileName }) => [pathname, fileName]),
