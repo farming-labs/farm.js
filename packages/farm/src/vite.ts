@@ -254,7 +254,9 @@ import {
 } from "./dev-static";
 import {
   createServerFnBoundaryDiagnostic,
+  createUseServerBoundaryDiagnostic,
   findClientServerFnViolation,
+  findClientUseServerDirective,
 } from "./server-query-boundary";
 import { farmBrowserServerFnsEnabled, resolveFarmIslxActionsMode } from "./server-actions-mode";
 
@@ -2252,6 +2254,8 @@ export function farmPlugin(
   // no @farm.js/plugin/rsc needed.
   const islxActionsMode = () =>
     resolveFarmIslxActionsMode((farmApp?.getConfig() ?? options) as FarmVitePluginOptions);
+  /** The `"use server"` modules client code imports with no engine to run them, and what to say. */
+  const clientUseServerModules = new Map<string, string>();
   const islandsServerFns = () =>
     farmBrowserServerFnsEnabled((farmApp?.getConfig() ?? options) as FarmVitePluginOptions);
   let reactRefreshActive = false;
@@ -6346,6 +6350,20 @@ export const getManifest = () => ({
             );
           }
         }
+        // Only islx's actions and @farm.js/plugin/rsc turn a "use server" module into references.
+        if (islxActionsMode() === null && !serverFnTransformActive) {
+          const directive = findClientUseServerDirective(code, id);
+          if (directive !== null) {
+            const locate = createFarmSourceLocator(code, () => this.getCombinedSourcemap());
+            const message = formatFarmDiagnostic(
+              createUseServerBoundaryDiagnostic(id, locate(directive)),
+              currentConfig.root,
+            );
+            // Tree shaking may drop the module, so a build waits for its output to fail.
+            if (!isBuild && clientUseServerModules.get(id) !== message) logger.warn(message);
+            clientUseServerModules.set(id, message);
+          }
+        }
       }
 
       if (!transformOptions?.ssr && shouldInspectClientBoundary(id, code)) {
@@ -6588,6 +6606,13 @@ if (import.meta.hot) {
     async generateBundle(options, bundle) {
       if (typeof fontImports.generateBundle === "function") {
         await fontImports.generateBundle.call(this, options, bundle, false);
+      }
+      for (const chunk of clientUseServerModules.size > 0 ? Object.values(bundle) : []) {
+        if (chunk.type !== "chunk") continue;
+        for (const [id, module] of Object.entries(chunk.modules)) {
+          const message = module.renderedLength > 0 && clientUseServerModules.get(id);
+          if (message) this.error(message);
+        }
       }
       // `renderer: false` has no browser client; the server bundle's chunks are not public.
       if (rendererDisabled) return;
