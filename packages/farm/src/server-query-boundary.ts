@@ -1,4 +1,5 @@
 import { createFarmDiagnostic, type FarmDiagnostic, type FarmSourceLocation } from "./diagnostics";
+import { hasUseServerDirective } from "./form-actions-transform";
 
 const SERVER_FN_FACTORIES = ["createServerQuery", "createServerFn"] as const;
 
@@ -24,11 +25,7 @@ export function findClientServerFnViolation(
   code: string,
   id: string,
 ): ServerFnBoundaryViolation | null {
-  if (id.startsWith("\0") || id.startsWith("virtual:") || id.includes("node_modules")) return null;
-  // Markdown modules never execute import statements: matched text is
-  // documentation (fenced code examples), not code, before and after the
-  // markdown transform (fences compile to string content).
-  if (/\.(md|mdx)(\?|$)/.test(id)) return null;
+  if (!isAppModule(id)) return null;
   if (!code.includes("@farm.js/core")) return null;
 
   for (const match of code.matchAll(FARM_CORE_IMPORT_RE)) {
@@ -42,6 +39,39 @@ export function findClientServerFnViolation(
     }
   }
   return null;
+}
+
+function isAppModule(id: string): boolean {
+  if (id.startsWith("\0") || id.startsWith("virtual:") || id.includes("node_modules")) return false;
+  // Markdown modules never execute import statements: matched text is
+  // documentation (fenced code examples), not code, before and after the
+  // markdown transform (fences compile to string content).
+  return !/\.(md|mdx)(\?|$)/.test(id);
+}
+
+/**
+ * The offset of an app module's `"use server"` directive, or null. Where no server actions engine
+ * turns such a module into references, a client import of it brings the module's own code to the
+ * browser, and its functions run there.
+ */
+export function findClientUseServerDirective(code: string, id: string): number | null {
+  if (!code.includes("use server") || !isAppModule(id) || !hasUseServerDirective(code)) return null;
+  return code.indexOf("use server") - 1;
+}
+
+export function createUseServerBoundaryDiagnostic(
+  id: string,
+  location?: FarmSourceLocation,
+): FarmDiagnostic {
+  return {
+    ...createFarmDiagnostic(
+      "CLIENT_SERVER_FUNCTION",
+      id,
+      'this "use server" module is bundled into the client, so its code is public and its functions run in the browser instead of on the server.',
+      location,
+    ),
+    fix: "Turn on server actions so client imports become server references (serverComponents: true in a React app, experimental.serverActions: true with another renderer), or expose an API route and call it with createAPIClient.",
+  };
 }
 
 export function createServerFnBoundaryDiagnostic(
