@@ -41,12 +41,13 @@ test("a server action that ends after its page was left keeps the page on screen
     return true;
   });
   await page.goto("/action-element");
-  // Islands replay every click. A retry queues a second action that posts to /static/a
-  // when the first one finishes. RSC needs its event handlers attached before the click.
+  const summarize = page.getByRole("button", { name: "Summarize" });
+  // RSC can start hydrating the root before this button's code arrives. Islands replay
+  // early clicks, so retrying the click would queue a second action.
   if (process.env.FARM_SERVER_COMPONENTS_MODE !== "islands") {
-    await page.waitForFunction(() => "__FARM_RSC_HYDRATED" in globalThis);
+    await expect(summarize).toHaveAttribute("data-hydrated", "true");
   }
-  await page.getByRole("button", { name: "Summarize" }).click();
+  await summarize.click();
   await action.held();
 
   await page.getByRole("link", { name: "Static", exact: true }).click();
