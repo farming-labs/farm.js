@@ -48,7 +48,7 @@ import type {
   FarmRscMobileClient,
 } from "./types.js";
 import { isRscWorkersPreset } from "./presets.js";
-import { createReactProductionModePlugin } from "@farm.js/core/internal/production-node-env";
+import * as productionNodeEnv from "@farm.js/core/internal/production-node-env";
 import type { FarmServerActionsConfig } from "@farm.js/core/server-action-security";
 import type { FarmAPIConfig } from "@farm.js/core/api";
 import type { FarmMiddlewareConfig } from "@farm.js/core/middleware";
@@ -1076,7 +1076,14 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
     {
       // A Worker bundles React and has no NODE_ENV of its own, and `wrangler pages dev` defines it
       // as "development": keep only React's production builds, as core's Workers builds do.
-      ...createReactProductionModePlugin(),
+      ...productionNodeEnv.createReactProductionModePlugin(),
+      enforce: "pre",
+      apply: (_config, env) => env.command === "build" && isRscWorkersPreset(resolveNitroPreset()),
+    },
+    {
+      // Older versions of @farm.js/core have no such plugin.
+      ...productionNodeEnv.createWorkerProcessRequirePlugin?.(),
+      name: "farm-worker-process-require",
       enforce: "pre",
       apply: (_config, env) => env.command === "build" && isRscWorkersPreset(resolveNitroPreset()),
     },

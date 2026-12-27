@@ -345,7 +345,10 @@ import {
   recordFarmBuildPrerender,
 } from "../build/build-record";
 import { farmPackageImportsPlugin, resolveFarmOptimizedPackageImports } from "../package-imports";
-import { createReactProductionModePlugin } from "../build/production-node-env";
+import {
+  createReactProductionModePlugin,
+  createWorkerProcessRequirePlugin,
+} from "../build/production-node-env";
 import { runFarmBuildFailureHook } from "../build/failure-hooks";
 import type { FarmPlatform } from "../platform";
 import {
@@ -8070,6 +8073,9 @@ async function buildSSRInMemory(
           ? [productionVite.esmExternalRequirePlugin({ external: [/^react(?:-dom)?(?:\/|$)/] })]
           : []),
         { ...createReactProductionModePlugin(), enforce: "pre" as const },
+        ...(preset.startsWith("cloudflare")
+          ? [{ ...createWorkerProcessRequirePlugin(), enforce: "pre" as const }]
+          : []),
         farmServerOnlyEntriesPlugin({ distDir: config.distDir || ".farm", sourceSnapshot }),
         farmRendererNeutralEntriesPlugin(config.renderer),
         farmIslandContainersPlugin(config),
@@ -18119,7 +18125,9 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
         // Workers bundle React here rather than loading it from node_modules.
         // Unenv rewrites `process` before Nitro's own replacements run, so
         // React's development builds would otherwise ship next to production.
-        ...(isCloudflareWorker ? [createReactProductionModePlugin()] : []),
+        ...(isCloudflareWorker
+          ? [createReactProductionModePlugin(), createWorkerProcessRequirePlugin()]
+          : []),
       ],
     },
     // Keep the public Nitro boolean intact for build hooks. Farm replaces
