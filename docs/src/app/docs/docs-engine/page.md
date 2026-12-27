@@ -146,8 +146,23 @@ These do not take the base path:
 - **Links you write in a docs page** are rendered as written.
 - **The routes `@farming-labs/docs` lists** in `AGENTS.md`, `SKILL.md`, the agent manifest, and a
   page's `LLM index` line are root-relative, and answer at the origin root.
-- **An external docs adapter** such as `@farming-labs/farmjs` routes and links its pages itself,
-  and does not apply the base path.
+- **An external docs adapter** such as `@farming-labs/farmjs` routes and links its pages itself, and
+  does not apply the base path. Set the full path in its config, as below.
+
+With `@farming-labs/farmjs`, `docsPath` is the public path and `entry` stays the content folder:
+
+```ts title="docs.config.ts"
+import { defineDocs } from "@farming-labs/docs";
+
+export default defineDocs({
+  entry: "docs",
+  docsPath: "/console/docs",
+  nav: { title: "Console docs", url: "/console" },
+});
+```
+
+Its pages, navigation, and search then work at `/console/docs`. With `docsPath: "/docs"`, they stay at
+`/docs`, and `/console/docs` shows the same Markdown without the docs layout or search.
 
 ### Config and diagnostics endpoints
 
