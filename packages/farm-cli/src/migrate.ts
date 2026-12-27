@@ -1557,11 +1557,39 @@ function collectNextManualNotes(relative: string, content: string, plan: Framewo
     );
   }
 
+  if (writesRequestCookies(content)) {
+    plan.manual.push(
+      `Review ${file}; it sets or deletes a cookie, and cookies() in Farm.js only reads. Return a Set-Cookie header from an API route, or call context.cookies.set() in middleware.`,
+    );
+  }
+
   if (/getServerSideProps|getStaticProps|getInitialProps/.test(content)) {
     plan.manual.push(
       `Review ${toPosix(relative)}; Pages Router data functions need manual App Router/Farm conversion.`,
     );
   }
+}
+
+/** Whether `content` calls set() or delete() on cookies(), directly or through a variable. */
+function writesRequestCookies(content: string): boolean {
+  const names = content.match(
+    /\bimport\s*\{([^}]*)\}\s*from\s*["'](?:@farm\.js\/core|next)\/headers["']/,
+  )?.[1];
+  const imported = names?.match(/(?:^|,)\s*cookies(?:\s+as\s+([\w$]+))?\s*(?=,|$)/);
+  if (!imported) return false;
+
+  const call = `${(imported[1] ?? "cookies").replace(/\$/g, "\\$")}\\s*\\(\\s*\\)`;
+  const stores = [
+    ...content.matchAll(
+      new RegExp(
+        `\\b(?:const|let|var)\\s+([\\w$]+)[^=;]*=\\s*(?:await\\s+)?${call}(?!\\s*[.?])`,
+        "g",
+      ),
+    ),
+  ].map((match) => match[1].replace(/\$/g, "\\$"));
+  return new RegExp(
+    `(?<![\\w$.])(?:${[call, ...stores].join("|")})\\s*\\)?\\s*\\.\\s*(?:set|delete)\\s*\\(`,
+  ).test(content);
 }
 
 /** Whether a `<tag ...>` in `content` sets `prop`, not counting text in quotes. */

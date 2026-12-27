@@ -415,7 +415,7 @@ functions in the browser.
 `farm migrate next` sets `serverComponents: true` when the app has a `"use server"` function. In that
 mode its actions keep their code: modules, inline and bound actions, `useActionState`, and forms that
 post before JavaScript loads. `cookies()` only reads, though. An action that sets a cookie needs an
-API route that returns `Set-Cookie` instead.
+API route that returns `Set-Cookie` instead. The command lists the files that set or delete one.
 
 ## Route handlers and middleware
 
