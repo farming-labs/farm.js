@@ -2555,6 +2555,8 @@ async function buildClient(
     /** A docs route without a page module, which matches before the app's pages. */
     docs?: true;
   }> = [];
+  // The pages with nothing for the client (createFarmClientRouteTable).
+  const serverOnlyPatterns: string[] = [];
 
   const integrationProviders = getIntegrationProviders(config.integrations).filter(
     (provider) => provider.component || provider.type === "clerk",
@@ -2777,7 +2779,10 @@ async function buildClient(
       // The adapter imports and hydrates its compiled MDX modules itself. Keeping
       // the same files in Farm's generic route table duplicates the docs runtime
       // and can pull server-only Markdown dependencies into the browser bundle.
-      if (isAdapterDocsRoute(route.pattern)) continue;
+      if (isAdapterDocsRoute(route.pattern)) {
+        serverOnlyPatterns.push(route.pattern);
+        continue;
+      }
 
       try {
         const applicableClientLayouts = clientLayouts.filter(
@@ -2841,9 +2846,12 @@ async function buildClient(
           if (process.env.FARM_VERBOSE) {
             logger.info(`📱 Found hydratable route: ${route.pattern} -> ${route.modulePath}`);
           }
+        } else {
+          serverOnlyPatterns.push(route.pattern);
         }
       } catch (error) {
         logger.warn(`⚠️  Could not inspect route file ${route.modulePath}: ${error}`);
+        serverOnlyPatterns.push(route.pattern);
         uninspectedRouteFile = true;
       }
     }
@@ -2925,7 +2933,7 @@ async function buildClient(
     `📱 Total hydratable routes detected: ${clientPages.length} pages, ${clientLayouts.filter((layout) => layout.shouldHydrate || layout.hasIsolatedClientBoundaries).length} layouts, and ${clientRouteSlots.length} slots`,
   );
   // One table for the client's lazy chunk and the server, which names each document's entries.
-  const clientRouteTable = createFarmClientRouteTable(clientPages);
+  const clientRouteTable = createFarmClientRouteTable(clientPages, serverOnlyPatterns);
   // The client and the server match with this table; an ambiguous one would leave every page
   // without its client routes, so it fails the build here instead.
   createFarmRouter(clientRouteTable.map((route) => ({ path: route.pattern, meta: route })));
@@ -3793,12 +3801,14 @@ ${
     // Without the document's route either (the table did not load), nothing matches, as with no table.
     if (!farmClientBootRoute) return null;
     const boot = readFarmClientBootRoute(path);
-    return clientRoutes.length > 0 ? { route: clientRoutes[0], params: boot.params } : null;
+    return clientRoutes.length > 0 && !clientRoutes[0].serverOnly
+      ? { route: clientRoutes[0], params: boot.params }
+      : null;
   }
 `
     : ""
 }  const matched = clientRouteMatcher.match(path);
-  return matched
+  return matched && !matched.route.meta.serverOnly
     ? { route: matched.route.meta, params: matched.params }
     : null;
 }`;
