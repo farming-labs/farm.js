@@ -195,6 +195,7 @@ import {
 } from "../route-rules";
 import { findFarmConfigFile, getFarmAppDirectories, getFarmConfigSourceFiles } from "../layers";
 import { HOISTED_HEAD_ELEMENT } from "../server/full-document";
+import { farmCloudflareModulesPlugin } from "../cloudflare-modules";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import type { ProgrammaticClientRoutes } from "../programmatic-routes-client";
 import {
@@ -8089,6 +8090,7 @@ async function buildSSRInMemory(
           pluginManager,
         ),
         farmEnvironmentFunctionsPlugin({ ...config, sourceSnapshot }),
+        ...(preset.startsWith("cloudflare") ? [farmCloudflareModulesPlugin("worker")] : []),
         farmPackageImportsPlugin({
           root,
           packages: resolveFarmOptimizedPackageImports(config.experimental?.optimizePackageImports),
@@ -18129,6 +18131,7 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
         ...(isCloudflareWorker
           ? [createReactProductionModePlugin(), createWorkerProcessRequirePlugin()]
           : []),
+        ...(preset.startsWith("cloudflare") ? [farmCloudflareModulesPlugin("worker")] : []),
       ],
     },
     // Keep the public Nitro boolean intact for build hooks. Farm replaces
@@ -18527,6 +18530,8 @@ ${hasNitroCacheRouteRules ? "  let farmGuardedResponse = false\n  let farmGuardM
       // ids from Nitro's own package context so they bundle like the rest.
       const configuredPlugins = rollupConfig.plugins;
       rollupConfig.plugins = [
+        // First: the plugins of a Worker's build, which this server shares, leave them to the Worker.
+        farmCloudflareModulesPlugin("node"),
         ...(Array.isArray(configuredPlugins)
           ? configuredPlugins
           : configuredPlugins

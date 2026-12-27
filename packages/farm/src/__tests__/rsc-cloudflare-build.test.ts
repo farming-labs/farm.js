@@ -265,8 +265,8 @@ export function Client() { return <p>{"client: " + build()}</p>; }`,
     expect(browser.join("\n")).not.toContain("dual as an ES module");
   }, 240_000);
 
-  // postgres has such a build. Node.js, which prerenders the pages, has no cloudflare:sockets.
-  it("lets a package connect with cloudflare:sockets, and still prerenders the static pages", async () => {
+  // postgres connects with cloudflare:sockets. Node.js, which prerenders the pages, has no such module.
+  it("imports the modules only a Worker has, and still prerenders the static pages", async () => {
     const root = await createApp({
       "package.json": FILES["package.json"],
       "farm.config.ts": FILES["farm.config.ts"],
@@ -276,16 +276,19 @@ export function Client() { return <p>{"client: " + build()}</p>; }`,
       "node_modules/driver/worker.js": `import { connect } from "cloudflare:sockets";
 export const open = () => typeof connect({ hostname: "127.0.0.1", port: 1 }).startTls;`,
       "node_modules/driver/node.js": 'export const open = () => "the build for Node.js";',
-      "src/app/api/open/route.ts": `import { open } from "driver";
-export function GET() { return Response.json({ startTls: open() }); }`,
-      "src/app/page.tsx": `export const dynamic = "force-static";
-export default function Page() { return <main>home</main>; }`,
+      "src/app/api/open/route.ts": `import { env } from "cloudflare:workers";
+import { open } from "driver";
+export function GET() { return Response.json({ startTls: open(), env: env.FARM_TEST_SECRET }); }`,
+      "src/app/page.tsx": `import { RpcTarget } from "cloudflare:workers";
+class Target extends RpcTarget {}
+export const dynamic = "force-static";
+export default function Page() { return <main>{"home " + Target.name}</main>; }`,
     });
     await buildApp(root);
 
     expect(await fs.readFile(path.join(root, OUTPUT, "index.html"), "utf8")).toContain("home");
     const response = await (await startWorker(root))("/api/open");
-    expect(await response.json()).toEqual({ startTls: "function" });
+    expect(await response.json()).toEqual({ startTls: "function", env: "from the worker env" });
   }, 240_000);
 
   it("writes the Wrangler config of the environment that CLOUDFLARE_ENV names", async () => {

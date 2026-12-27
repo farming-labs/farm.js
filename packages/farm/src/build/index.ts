@@ -20,6 +20,7 @@ import { hasPolyroutePluginOption } from "../api/route-files";
 import { PluginManager } from "../plugin";
 import { emitAPIRouteDiscovery, emitPageRouteDiscovery } from "../plugin-route-discovery";
 import { warnOnRuntimeEndpointShadows } from "../plugin-runtime-endpoint-shadows";
+import { farmCloudflareModulesPlugin } from "../cloudflare-modules";
 import { farmEnvironmentFunctionsPlugin } from "../environment-vite";
 import { farmFontImportsPlugin, isFarmLayoutModule } from "../font-vite";
 import { createFarmSourceAlias, mergeFarmViteConfig } from "../server/vite-config";
@@ -463,6 +464,7 @@ async function createProjectModuleServer(
           isLayoutModule: (id) => isFarmLayoutModule(id, getFarmAppDirectories(config)),
         }),
         farmEnvironmentFunctionsPlugin({ renderer: config.renderer }),
+        farmCloudflareModulesPlugin("node"),
         // Route modules load here at build time (rendering config, prerendering): `server-only`
         // resolves as it does in the server build. Module-entry packages load pre-bundled, as in
         // `farm dev`: unbundled, lucide-react alone is ~1,750 modules through the module runner,

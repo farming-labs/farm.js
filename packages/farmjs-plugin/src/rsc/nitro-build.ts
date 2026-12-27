@@ -29,7 +29,7 @@ import {
 import { hasFarmRscActions, readFarmRscActionCallers } from "./action-callers.js";
 import { resolveRscBuildOutputPath } from "./build-paths.js";
 import { isRscWorkersPreset } from "./presets.js";
-import { standInForWorkerSockets } from "./worker-sockets.js";
+import { standInForWorkerModules } from "./worker-modules.js";
 import {
   farmRscMobileClientManifestPath,
   finalizeFarmRscMobileClient,
@@ -640,7 +640,7 @@ async function prerenderRscPages(
       const { serverDir } = prerenderer.options.output;
       rewriteRscEntryImports(serverDir, viteDistDir);
       if (isRscWorkersPreset(nitro.options.preset)) {
-        standInForWorkerSockets(path.join(serverDir, "index.mjs"));
+        standInForWorkerModules(path.join(serverDir, "index.mjs"));
       }
     });
   });
