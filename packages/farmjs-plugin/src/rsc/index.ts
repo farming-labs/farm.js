@@ -186,7 +186,7 @@ const { getResolvedEnv } = require_("@farm.js/core/env") as typeof import("@farm
 
 export type { FarmRscPluginOptions, EntryContext };
 export { buildRscNitro, waitForRscManifest, waitForRscOutputs } from "./nitro-build.js";
-import { registerRscNitroRuntimePackage } from "./nitro-build.js";
+import { registerRscNitroRuntimePackage, RSC_ASSETS_DIR } from "./nitro-build.js";
 export type { BuildRscNitroOptions } from "./nitro-build.js";
 export { default as nitro } from "./vite-plugin-nitro.js";
 export type { NitroPluginOptions } from "./vite-plugin-nitro.js";
@@ -1842,6 +1842,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           ...(this?.meta?.rolldownVersion
             ? {}
             : { esbuild: { jsx: "automatic" as const, jsxImportSource: "react" } }),
+          build: { assetsDir: c.build?.assetsDir ?? RSC_ASSETS_DIR },
           server: {
             ...(farmOwnsDevCors ? { cors: false } : {}),
             ...(c.layers?.length

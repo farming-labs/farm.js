@@ -27,6 +27,7 @@ export type RoutePath =
   | `/address/${string}`
   | "/after"
   | "/api-callers"
+  | `/assets/${string}`
   | "/async"
   | "/battle/action-error"
   | "/battle/crash"
@@ -146,6 +147,7 @@ export type RoutePattern =
   | "/address/[page]"
   | "/after"
   | "/api-callers"
+  | "/assets/[name]"
   | "/async"
   | "/battle/action-error"
   | "/battle/crash"
@@ -266,6 +268,7 @@ export type RouteModulePattern =
   | "/address/[page]"
   | "/after"
   | "/api-callers"
+  | "/assets/[name]"
   | "/async"
   | "/battle/action-error"
   | "/battle/crash"

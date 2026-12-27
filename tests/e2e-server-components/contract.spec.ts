@@ -2130,3 +2130,19 @@ test("one module with createApiClients serves server components and the browser"
   }).toPass();
   expect(errors).toEqual([]);
 });
+
+test("the app owns /assets: its pages and public files", async ({ page, request }) => {
+  await page.goto("/assets/42");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Asset 42");
+  await expect(page.locator('link[href$="banner.css"]')).toHaveCount(0);
+
+  const file = await request.get("/assets/banner.css");
+  expect(file.status()).toBe(200);
+  expect(file.headers()["content-type"]).toContain("text/css");
+  // Its name stays the same when its content changes, so a browser asks for it again.
+  expect(file.headers()["cache-control"] ?? "").not.toContain("immutable");
+  if (dev || target) return;
+  const href = await page.locator('link[rel="stylesheet"]').first().getAttribute("href");
+  const hashed = await request.get(href!);
+  expect(hashed.headers()["cache-control"]).toContain("immutable");
+});
