@@ -1,3 +1,4 @@
+export { CLOUDFLARE_NODE_STAND_INS } from "../cloudflare-modules";
 export { FARM_NODE_ENV_MODULE_FILE, FARM_NODE_ENV_MODULE_SOURCE } from "../nitro/node-server-entry";
 // The RSC build writes the same Azure function entry as Farm.js's own build.
 export {

@@ -1021,6 +1021,55 @@ the opposite flag, such as `disable_nodejs_http_modules`, keeps one off.
 To preview the build locally, use Wrangler 4.72 or later: an older one refuses to start with flags
 it doesn't know.
 
+### Cloudflare bindings
+
+`env` from `cloudflare:workers` holds the worker's bindings: D1 databases, KV namespaces, R2 buckets
+and the rest. Pages, API routes, server functions and middleware can import it, and read it at module
+scope too.
+
+Name the bindings in a Wrangler config next to `farm.config.ts`, or in a folder above it. The build
+adds them to the config it generates.
+
+**wrangler.jsonc**
+
+```json
+{
+  "d1_databases": [
+    { "binding": "DB", "database_name": "app", "database_id": "<the id Wrangler printed>" }
+  ]
+}
+```
+
+**src/app/api/users/route.ts**
+
+```ts
+import { env } from "cloudflare:workers";
+
+export async function GET() {
+  const { results } = await env.DB.prepare("SELECT id, name FROM users").all();
+  return Response.json(results);
+}
+```
+
+`npx wrangler types` writes the type of `env`.
+
+`farm dev` runs the bindings on your machine when `wrangler` is installed in the app
+(`npm install -D wrangler`). They share their data with Wrangler's local commands, so this creates
+the tables `farm dev` reads:
+
+```bash
+npx wrangler d1 execute app --local --file schema.sql
+```
+
+A Workers build takes your own Durable Object and Workflow classes from `exports.cloudflare.ts`, next
+to `farm.config.ts`. `farm dev` can't run them, so a call to one fails there. Run `wrangler dev` on a
+build instead.
+
+A page that uses a binding needs `export const dynamic = "force-dynamic"`. The build renders static
+pages in Node.js, where `env` has the build's environment variables and no bindings.
+
+Only Cloudflare builds have this module. A build for another host stops at the import.
+
 ## Preview deployments
 
 Set `agent.noindexPreviews` to keep preview deployments out of search results:
