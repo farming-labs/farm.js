@@ -323,7 +323,7 @@ export const paid = createEndpoint("/hooks/paid", { method: "POST" }, async () =
   }, 60_000);
 
   it("answers again once a file that failed to load is fixed", async () => {
-    const { origin, write } = await startDevServer();
+    const { origin, server, write } = await startDevServer({ server: { watch: null } });
     const file = "src/app/api/closed/route.ts";
     const statusBecomes = (status: number) =>
       vi.waitFor(
@@ -336,9 +336,11 @@ export const paid = createEndpoint("/hooks/paid", { method: "POST" }, async () =
       );
 
     await statusBecomes(200);
-    // The requests keep coming while each save is applied.
+    // File watchers can coalesce rapid saves. Report the broken edit, then require the
+    // failed module to reload on request even without a second event for the fix.
     for (let version = 1; version <= 4; version++) {
       write(file, `throw new Error("version ${version}"); export const GET = () => {};`);
+      server.watcher.emit("change", path.join(server.config.root, file));
       expect(await statusBecomes(500)).toEqual({ error: "Internal Server Error" });
       write(file, `export const GET = () => Response.json({ version: ${version} });`);
       expect(await statusBecomes(200)).toEqual({ version });
