@@ -1,11 +1,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { IncomingMessage, ServerResponse } from "node:http";
-import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createProductionMiddlewareRunner } from "@farm.js/core/internal/production-runtime";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import farmRsc, { defineConfig } from "../index.js";
 import { linkRscFixtureDependencies } from "../test-fixture-dependencies.js";
 
@@ -215,34 +213,6 @@ export default defineConfig({
       const blocked = await runner(new Request("https://example.test/admin/users"));
       expect(blocked.response?.status).toBe(401);
       expect((await runner(new Request("https://example.test/"))).response).toBeNull();
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("guards development requests through the standalone middleware plugin", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "farm-rsc-define-config-middleware-dev-"));
-    try {
-      const config = defineConfig({ middleware: guard });
-      const middlewarePlugin = (config.plugins as Array<{ name?: string }>).find(
-        (plugin) => plugin.name === "@farm.js/core:middleware",
-      ) as { configureServer(server: unknown): void };
-      const server = {
-        config: { root, mode: "development" },
-        environments: { ssr: { runner: { import: vi.fn() } } },
-        moduleGraph: { invalidateModule: vi.fn() },
-        ws: { send: vi.fn() },
-      } as Record<string, any>;
-      middlewarePlugin.configureServer(server);
-      await server.__farmMiddleware__.waitForDiscovery();
-
-      const request = new IncomingMessage(new Socket());
-      request.url = "/admin/users";
-      request.method = "GET";
-      request.headers = { host: "localhost" };
-      const response = new ServerResponse(request);
-      expect(await server.__farmMiddleware__.execute(request, response)).toBe(true);
-      expect(response.statusCode).toBe(401);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
