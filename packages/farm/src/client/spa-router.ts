@@ -68,6 +68,8 @@ interface PageData {
     layoutPatterns: string[];
     /** The key each layout's boundary carries in `html`: its pattern with the params in it. */
     layoutKeys?: string[];
+    /** Whether `html` starts with the `<html>` of a root layout the page does not show. */
+    opensDocument?: boolean;
   };
   metadata?: NavigationMetadata;
   layoutModules?: string[];

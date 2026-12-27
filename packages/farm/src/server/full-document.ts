@@ -7,6 +7,8 @@
 // `<html>`/`<head>`/`<body>`. This mirrors the production (Nitro) build's
 // `hasFullDocument` path so dev and prod agree.
 
+import { getFarmLayoutKey, type FarmLayoutParams } from "../navigation/segment-navigation";
+
 // Preact serializes the style with a trailing semicolon (`display:contents;`).
 const CONTENTS_WRAPPER = /^<div\b[^>]*style=["']display\s*:\s*contents;?\s*["'][^>]*>/i;
 
@@ -20,7 +22,10 @@ export const HOISTED_HEAD_ELEMENT =
 /** Peel Farm's leading `display:contents` wrapper divs (the stream root and any layout-boundary
  * divs) and the head elements React hoisted in front of them, so the layout's own markup is
  * exposed. The hoisted elements come back in order, to return to the document's head. */
-function peelDocumentPrefix(markup: string): {
+function peelDocumentPrefix(
+  markup: string,
+  params?: FarmLayoutParams,
+): {
   inner: string;
   hoisted: string;
   layoutKeys: string[];
@@ -32,10 +37,8 @@ function peelDocumentPrefix(markup: string): {
   while ((match = CONTENTS_WRAPPER.exec(inner) ?? HOISTED_HEAD_ELEMENT.exec(inner))) {
     if (!/^<div/i.test(match[0])) hoisted += match[0];
     else {
-      const key =
-        /\sdata-farm-layout-key="([^"]*)"/i.exec(match[0])?.[1] ??
-        /\sdata-farm-layout-pattern="([^"]*)"/i.exec(match[0])?.[1];
-      if (key !== undefined) layoutKeys.push(key);
+      const pattern = /\sdata-farm-layout-pattern="([^"]*)"/i.exec(match[0])?.[1];
+      if (pattern !== undefined) layoutKeys.push(getFarmLayoutKey(pattern, params));
     }
     inner = inner.slice(match[0].length).replace(/^\s+/, "");
   }
@@ -57,14 +60,15 @@ export function takeFarmNavigationOutlet(markup: string, tag: string): string {
 }
 
 /**
- * Name, on its `<html>`, each layout whose boundary div wraps a rendered document. Such a layout
- * renders the document itself, so the page has no boundary element for it: development client
- * navigation reads this to know the layout is already there, keeping it and swapping only what
- * changes instead of nesting a second copy of the layout inside the page. Markup that is not a
+ * Name, on its `<html>`, each layout whose boundary div wraps a rendered document, by its key: its
+ * pattern with `params` in it. Such a layout renders the document itself, so the page has no
+ * boundary element for it. Development client navigation reads this to know the layout is already
+ * there, keeping it and swapping only what changes instead of nesting a second copy of the layout
+ * inside the page, and to load a page that another layout's document wraps. Markup that is not a
  * document comes back unchanged.
  */
-export function markFarmDocumentLayouts(markup: string): string {
-  const { inner, layoutKeys } = peelDocumentPrefix(markup);
+export function markFarmDocumentLayouts(markup: string, params?: FarmLayoutParams): string {
+  const { inner, layoutKeys } = peelDocumentPrefix(markup, params);
   if (layoutKeys.length === 0) return markup;
   const html = /^(?:<!doctype[^>]*>\s*)?<html\b/i.exec(inner);
   if (!html) return markup;
