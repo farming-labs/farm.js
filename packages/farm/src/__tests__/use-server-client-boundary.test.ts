@@ -73,9 +73,21 @@ describe('a "use server" module that client code imports', () => {
     ).rejects.toThrow(/src\/actions\.ts:1:1 - error CLIENT_SERVER_FUNCTION: this "use server"/);
   }, 120_000);
 
+  it("fails for a function with the directive in a client component", async () => {
+    const source = form(
+      'async function save() { "use server"; return "insert into users"; }',
+      "save",
+    );
+    await expect(buildClient({ "src/form.tsx": source })).rejects.toThrow(
+      /src\/form\.tsx:3:25 - error CLIENT_SERVER_FUNCTION: this "use server" function/,
+    );
+  }, 120_000);
+
   it("is no error when none of its code ships", async () => {
     const scripts = await buildClient({
-      "src/lib.ts": 'export * from "./actions";\nexport const label = "from the barrel";',
+      "src/lib.ts": `export * from "./actions";
+export async function count() { "use server"; return "insert into users, too"; }
+export const label = "from the barrel";`,
       "src/form.tsx": form('import { label } from "./lib";', "() => alert(label)"),
     });
     expect(scripts).toContain("from the barrel");
@@ -94,7 +106,15 @@ describe('a "use server" module that client code imports', () => {
 describe("findClientUseServerDirective", () => {
   it("finds the directive of an app's module, and nothing else", () => {
     const commented = `// Actions\n${ACTIONS}`;
-    expect(findClientUseServerDirective(commented, "/app/src/actions.ts")).toBe(11);
+    expect(findClientUseServerDirective(commented, "/app/src/actions.ts")).toEqual({
+      start: 11,
+      inline: false,
+    });
+    const inline = 'export const save = async (form: FormData) => { "use server"; };';
+    expect(findClientUseServerDirective(inline, "/app/src/form.tsx?v=1")).toEqual({
+      start: inline.indexOf('"use server"'),
+      inline: true,
+    });
     expect(findClientUseServerDirective(ACTIONS, "/app/node_modules/lib/actions.js")).toBeNull();
     expect(findClientUseServerDirective(ACTIONS, "/app/src/guide.md")).toBeNull();
     const text = 'export const help = "add \\"use server\\" to the file";';
