@@ -493,6 +493,7 @@ describe("the route matcher that loads with the table", () => {
   const layouts = [
     "/",
     "/blog",
+    "/blog/[slug]",
     "/(home)",
     "/(home)/blog",
     "/(docs)/docs",
@@ -530,7 +531,7 @@ describe("the route matcher that loads with the table", () => {
       "layoutRoutes",
       `${runtime}
 ${generateClientPageDirectorySource()}
-${generateFarmClientRouteMatchSource({ lazyMatcher: options.lazy })}
+${generateFarmClientRouteMatchSource({ lazyMatcher: options.lazy, dynamicLayouts: true })}
 return {
   boot: farmClientRoutesBoot,
   load: loadFarmClientRouteTable,
@@ -596,7 +597,10 @@ return getFarmClientBootRoutes;`,
     expect(full.match("/blog/about")).toBeNull();
     // A grouped layout covers only the pages in its group directory.
     expect(full.layouts("/blog")).toEqual(["/", "/blog", "/(home)", "/(home)/blog"]);
-    expect(full.layouts("/blog/hello")).toEqual(["/", "/blog"]);
+    // A dynamic folder's layout covers only the pages in that folder.
+    expect(full.layouts("/blog/hello")).toEqual(["/", "/blog", "/blog/[slug]"]);
+    expect(full.layouts("/blog/featured")).toEqual(["/", "/blog"]);
+    expect(full.layouts("/blog/about")).toEqual(["/", "/blog"]);
   });
 
   it("matches another path only once the table and its matcher have loaded", async () => {

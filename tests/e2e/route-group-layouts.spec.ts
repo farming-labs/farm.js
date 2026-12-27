@@ -116,6 +116,23 @@ test.describe("route group layouts", () => {
   });
 });
 
+test("a dynamic folder's layout does not wrap the page beside it", async ({ page }) => {
+  // examples/basic: repos/trending/page.tsx sits beside repos/[owner]/layout.tsx.
+  const title = page.getByTestId("trending-title");
+  const layout = page.getByTestId("owner-layout");
+  await page.goto("/repos/trending");
+  await expect(title).toHaveText("Trending repositories");
+  await expect(layout).toHaveCount(0);
+
+  await page.getByTestId("trending-link").click();
+  await expect(page.getByTestId("repo-title")).toHaveText("kinfish/farm.js");
+  await expect(layout).toHaveCount(1);
+
+  await page.goBack();
+  await expect(title).toHaveText("Trending repositories");
+  await expect(layout).toHaveCount(0);
+});
+
 test("a layout renders again when its own params change", async ({ page }) => {
   // examples/basic: repos/[owner]/layout.tsx is a server layout that shows the owner.
   await page.goto("/repos/kinfish/farm.js");

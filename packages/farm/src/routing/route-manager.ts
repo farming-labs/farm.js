@@ -142,9 +142,10 @@ import {
   createRouteDirectoryPattern,
   formatRouteSegment,
   getRouteDirectoryDepth,
-  getRouteGroupScope,
-  isInRouteGroupScope,
+  getRouteFolderScope,
+  isInRouteFolderScope,
   routeBoundaryCoversDirectory,
+  type RouteFolderScope,
 } from "./route-groups";
 import {
   getFarmRendererComponentExtensions,
@@ -207,10 +208,10 @@ interface RouteEntry {
   sourceRoot: string;
 }
 
-/** A layout in nesting order, with the group directory that confines it, if any. */
+/** A layout in nesting order, with the folders that confine it, if any. */
 interface OrderedLayoutEntry {
   entry: RouteEntry;
-  groupScope: string | null;
+  scope: RouteFolderScope | null;
 }
 
 function getRouteEntryDirectory(entry: RouteEntry): string {
@@ -609,7 +610,7 @@ export class RouteManager {
         (left, right) =>
           getRouteDirectoryDepth(left.pattern) - getRouteDirectoryDepth(right.pattern),
       )
-      .map((entry) => ({ entry, groupScope: getRouteGroupScope(entry.pattern) }));
+      .map((entry) => ({ entry, scope: getRouteFolderScope(entry.pattern) }));
     for (const slot of this.routeSlots.values()) {
       if (!this.routeSlotOwnerSegments.has(slot.ownerPattern)) {
         this.routeSlotOwnerSegments.set(
@@ -2307,8 +2308,8 @@ export class RouteManager {
   }
 
   /**
-   * Find all layouts that should wrap a given path. A layout inside a route group
-   * wraps only the pages in that group, so it needs the selected page.
+   * Find all layouts that should wrap a given path. A layout inside a route group or a
+   * dynamic folder wraps only the pages in it, so it needs the selected page.
    */
   private findMatchingLayouts(
     pathnameParts: readonly string[],
@@ -2316,12 +2317,9 @@ export class RouteManager {
   ): RouteEntry[] {
     const matchingLayouts: RouteEntry[] = [];
 
-    for (const { entry, groupScope } of this.orderedLayouts) {
+    for (const { entry, scope } of this.orderedLayouts) {
       if (!matchRoutePrefixParts(pathnameParts, entry.route.segments)) continue;
-      if (
-        groupScope !== null &&
-        !isInRouteGroupScope(route && getRouteEntryDirectory(route), groupScope)
-      ) {
+      if (scope !== null && !isInRouteFolderScope(route && getRouteEntryDirectory(route), scope)) {
         continue;
       }
       matchingLayouts.push(entry);
@@ -2470,10 +2468,10 @@ export class RouteManager {
 
     for (const boundaryEntry of boundaries.values()) {
       if (!matchRoutePrefix(normalizedPath, boundaryEntry.route.segments)) continue;
-      const groupScope = getRouteGroupScope(boundaryEntry.pattern);
-      if (groupScope !== null) {
+      const scope = getRouteFolderScope(boundaryEntry.pattern);
+      if (scope !== null) {
         if (page === undefined) page = this.matchPageRoute(splitRoutePath(normalizedPath));
-        if (!isInRouteGroupScope(page && getRouteEntryDirectory(page), groupScope)) continue;
+        if (!isInRouteFolderScope(page && getRouteEntryDirectory(page), scope)) continue;
       }
 
       // The deepest URL wins; a group boundary beats its parent at the same URL.
