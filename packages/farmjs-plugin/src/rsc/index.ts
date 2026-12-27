@@ -1081,6 +1081,23 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
       apply: (_config, env) => env.command === "build" && isRscWorkersPreset(resolveNitroPreset()),
     },
     {
+      // A CommonJS package's `require` of a Node.js module becomes a call of `createRequire`, which
+      // needs a URL, and a Worker's modules have none. Nitro adds this fallback to its own chunks,
+      // which load these bundles as they are.
+      name: "@farm.js/plugin/rsc:workers-require",
+      apply: (_config, env) => env.command === "build" && isRscWorkersPreset(resolveNitroPreset()),
+      renderChunk: {
+        order: "post",
+        handler(code) {
+          const guarded = code.replace(
+            /\b(createRequire[\w$]*)\(import\.meta\.url\)/g,
+            '$1(import.meta.url || "file:///")',
+          );
+          return guarded === code ? null : { code: guarded, map: null };
+        },
+      },
+    },
+    {
       name: "@farm.js/plugin/rsc:middleware-config",
       enforce: "pre",
 

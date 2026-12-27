@@ -58,11 +58,16 @@ export function Counter() {
   "src/app/node/page.tsx": `import { existsSync } from "node:fs";
 import http from "node:http";
 import process from "node:process";
+import { Client } from "legacy-client";
 export const dynamic = "force-dynamic";
 export default function Page() {
   return <main>{"cwd " + process.cwd() + ", missing file " + existsSync("/missing") +
-    ", http " + typeof http.request}</main>;
+    ", http " + typeof http.request + ", client " + typeof new Client().on}</main>;
 }`,
+  // CommonJS, as ws is: its `require` runs in the worker.
+  "node_modules/legacy-client/package.json": '{"name":"legacy-client","version":"1.0.0"}',
+  "node_modules/legacy-client/index.js": `const EventEmitter = require("events");
+exports.Client = class Client extends EventEmitter {};`,
   "src/app/api/secret/route.ts": `export function GET() {
   return Response.json({ secret: process.env.FARM_TEST_SECRET ?? null });
 }`,
@@ -163,7 +168,9 @@ describe("an RSC build for Cloudflare Pages", () => {
     expect(html).toContain("<p>react production</p>");
 
     const node = await fetchWorker("/node");
-    expect(await node.text()).toMatch(/cwd \/[^,]*, missing file false, http function/);
+    expect(await node.text()).toMatch(
+      /cwd \/[^,]*, missing file false, http function, client function/,
+    );
     expect(node.status).toBe(200);
 
     const secret = await fetchWorker("/api/secret");
