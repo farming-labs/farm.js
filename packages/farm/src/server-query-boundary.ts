@@ -62,21 +62,21 @@ export type UseServerDirective = {
  * actions engine turns such a module into references, a client import of it brings the module's own
  * code to the browser, and its functions run there.
  */
-export function findClientUseServerDirective(code: string, id: string): UseServerDirective | null {
+export function findUseServerDirective(code: string, id: string): UseServerDirective | null {
   if (!code.includes("use server") || !isAppModule(id)) return null;
   if (hasUseServerDirective(code)) return { start: code.indexOf("use server") - 1, inline: false };
   const file = id.split("?", 1)[0]!;
   if (!/\.[cm]?[jt]sx?$/.test(file)) return null;
-  const start = findUseServerDirective(parseSync(file, code).program);
+  const start = findInlineDirective(parseSync(file, code).program);
   return start === null ? null : { start, inline: true };
 }
 
-function findUseServerDirective(node: unknown): number | null {
+function findInlineDirective(node: unknown): number | null {
   if (typeof node !== "object" || node === null) return null;
   const { directive, start } = node as { directive?: unknown; start?: unknown };
   if (directive === "use server" && typeof start === "number") return start;
   for (const child of Object.values(node)) {
-    const found = findUseServerDirective(child);
+    const found = findInlineDirective(child);
     if (found !== null) return found;
   }
   return null;
