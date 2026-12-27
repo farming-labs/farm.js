@@ -926,6 +926,63 @@ test("notes what Farm.js ignores behind a rewritten next/image or next/cache imp
   }
 });
 
+test("names the files that set or delete cookies with cookies()", async () => {
+  const root = await createTempProject({ dependencies: { next: "latest" } });
+  try {
+    await mkdir(path.join(root, "app"), { recursive: true });
+    const cases = {
+      "direct.ts": ["cookies", `cookies().set("theme", "dark");`],
+      "awaited.ts": ["cookies", `(await cookies()).delete("theme");`],
+      "variable.ts": [
+        "cookies",
+        `const store = await cookies();\n  for (const name of store.getAll()) store.set(name);`,
+      ],
+      "promise.ts": [
+        "cookies",
+        `const jar = cookies();\n  (await jar)\n    .set("theme", "dark");`,
+      ],
+      "renamed.ts": ["headers, cookies as nextCookies", `nextCookies().set("theme", "dark");`],
+      // The import stays on next/headers because of draftMode.
+      "kept-import.ts": ["cookies, draftMode", `(await cookies()).set("theme", "dark");`],
+      "read-fine.ts": [
+        "cookies",
+        `const theme = (await cookies()).get("theme");\n  const seen = new Map();\n  seen.set(theme?.value, theme);`,
+      ],
+      "value-fine.ts": [
+        "cookies",
+        `const items = cookies().getAll();\n  const store = new Set(items);\n  store.delete(items[0]);`,
+      ],
+      "headers-fine.ts": [
+        "headers",
+        `const cookies = () => new Map();\n  cookies().set("a", "b");`,
+      ],
+    };
+    for (const [name, [names, code]] of Object.entries(cases)) {
+      await writeFile(
+        path.join(root, "app", name),
+        `import { ${names} } from "next/headers";\n\nexport async function run() {\n  ${code}\n}\n`,
+        "utf8",
+      );
+    }
+    const plan = await createFrameworkMigrationPlan(root, "next");
+    const notes = plan.manual.filter((note) => note.includes("sets or deletes a cookie"));
+    assert.deepEqual(notes.map((note) => note.split(";")[0]).sort(), [
+      "Review awaited.ts",
+      "Review direct.ts",
+      "Review kept-import.ts",
+      "Review promise.ts",
+      "Review renamed.ts",
+      "Review variable.ts",
+    ]);
+    assert.match(
+      notes[0],
+      /cookies\(\) in Farm\.js only reads.*Set-Cookie.*context\.cookies\.set\(\)/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("rewrites next/navigation and next/headers names exactly as core exports them", async () => {
   const ts = require("typescript");
   const migrateSource = await readFile(path.resolve(testDir, "../src/migrate.ts"), "utf8");
