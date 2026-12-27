@@ -2441,6 +2441,7 @@ function createFarmLlmsTxtContext(request, context, full) {
             clientAddress: FARM_MARKDOWN_ANONYMOUS_CLIENT_ADDRESS,
             readPrerenderedPage: context && context.readPrerenderedPage,
           }),
+          origin,
         )
       : async () => null,
   };

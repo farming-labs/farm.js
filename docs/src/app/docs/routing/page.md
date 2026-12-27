@@ -1799,7 +1799,8 @@ An `llms.ts` replaces `agent.llmsTxt` at its path.
   link that has one.
 - A string is served as the complete file, with a final newline added when missing.
 - Its function also receives `markdown(url)`, which reads a page's mirror without the request's
-  cookies and returns `null` when the page is unavailable.
+  cookies and returns `null` when the page is unavailable. The URL can be a path, such as
+  `/pricing`.
 
 ```ts
 // src/app/llms-full.ts: reuse the llms.txt structure and let Farm.js inline each page
