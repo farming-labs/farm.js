@@ -237,22 +237,24 @@ export async function createFrameworkMigrationPlan(
     manual: [],
   };
 
+  let serverActionFile: string | undefined;
   if (source === "next") {
-    await planNextMigration(root, packageJson, plan, options);
+    serverActionFile = await planNextMigration(root, packageJson, plan, options);
   } else {
     await planTanStackMigration(root, packageJson, plan, options);
   }
 
-  addSharedFarmFiles(root, packageJson, plan, options);
+  addSharedFarmFiles(root, packageJson, plan, { ...options, serverActionFile });
   return plan;
 }
 
+/** Plans the migration of a Next.js app and returns the first file with a server action, if any. */
 async function planNextMigration(
   root: string,
   packageJson: any,
   plan: FrameworkMigrationPlan,
   options: { force?: boolean },
-) {
+): Promise<string | undefined> {
   const rootAppDir = path.join(root, "app");
   const srcAppDir = path.join(root, "src", "app");
   const sourceAppDir = existsSync(rootAppDir)
@@ -299,10 +301,14 @@ async function planNextMigration(
   }
 
   const jsxFiles: string[] = [];
+  let serverActionFile: string | undefined;
   for (const file of files) {
     const relative = path.relative(sourceAppDir, file);
     let target = path.join(srcAppDir, relative);
     const content = await readFile(file, "utf8");
+    if (hasUseServerDirective(file, content)) {
+      serverActionFile ??= toPosix(path.relative(root, target));
+    }
     if (hasJsxInJsFile(file, content)) {
       if (sourceAppDir === srcAppDir) jsxFiles.push(file);
       else target = `${target}x`;
@@ -329,6 +335,9 @@ async function planNextMigration(
   // through the modules they import.
   for (const file of await collectSharedSourceFiles(root, sourceAppDir)) {
     const content = await readFile(file, "utf8");
+    if (hasUseServerDirective(file, content)) {
+      serverActionFile ??= toPosix(path.relative(root, file));
+    }
     if (hasJsxInJsFile(file, content)) jsxFiles.push(file);
     const transformed = relocateRelativePaths(transformNextContent(content), file, file, moved);
     const relative = path.relative(root, file);
@@ -386,6 +395,7 @@ async function planNextMigration(
     const migratedPackage = createMigratedPackageJson(packageJson, "next");
     addPackageOperation(root, plan, migratedPackage);
   }
+  return serverActionFile;
 }
 
 /** The static files of the app folder that Next.js serves at the root of the site. */
@@ -857,7 +867,7 @@ function addSharedFarmFiles(
   root: string,
   packageJson: any,
   plan: FrameworkMigrationPlan,
-  options: { force?: boolean },
+  options: { force?: boolean; serverActionFile?: string },
 ) {
   const farmConfigPath = ["farm.config.ts", "farm.config.mts", "farm.config.js", "farm.config.mjs"]
     .map((file) => path.join(root, file))
@@ -867,32 +877,47 @@ function addSharedFarmFiles(
   const viteResolve = createViteResolveOptions(root, pathsConfig);
   if (!farmConfigPath) {
     const usesPath = viteResolve.some((line) => line.includes("path.resolve("));
+    const settings = [
+      ...(options.serverActionFile
+        ? ["  // Runs the app's server actions.", "  serverComponents: true,"]
+        : []),
+      ...(viteResolve.length > 0
+        ? [
+            "  vite: {",
+            "    resolve: {",
+            ...viteResolve.map((line) => `      ${line}`),
+            "    },",
+            "  },",
+          ]
+        : []),
+    ];
     const output = `${usesPath ? 'import path from "node:path";\n' : ""}import { defineConfig } from "@farm.js/core";
 
-export default defineConfig({${
-      viteResolve.length > 0
-        ? `
-  vite: {
-    resolve: {
-${viteResolve.map((line) => `      ${line}`).join("\n")}
-    },
-  },
-`
-        : ""
-    }});
+export default defineConfig({${settings.length > 0 ? `\n${settings.join("\n")}\n` : ""}});
 `;
+    const reasons = [
+      ...(options.serverActionFile ? ["serverComponents, which its server actions need"] : []),
+      ...(viteResolve.length > 0 ? [`the import paths from ${pathsConfig.file}`] : []),
+    ];
 
     plan.operations.push({
       kind: "write-file",
       path: path.join(root, "farm.config.ts"),
-      description:
-        viteResolve.length > 0
-          ? `Create farm.config.ts with the import paths from ${pathsConfig.file}`
-          : "Create farm.config.ts",
+      description: `Create farm.config.ts${reasons.length > 0 ? ` with ${reasons.join(" and ")}` : ""}`,
       content: output,
       skipped: false,
     });
-  } else if (viteResolve.length > 0) {
+  }
+  if (
+    farmConfigPath &&
+    options.serverActionFile &&
+    !/\bserverComponents\b/.test(readFileSync(farmConfigPath, "utf8"))
+  ) {
+    plan.manual.push(
+      `Set serverComponents: true in ${path.basename(farmConfigPath)}; ${options.serverActionFile} has a "use server" function, and Farm.js runs server actions only with server components on.`,
+    );
+  }
+  if (farmConfigPath && viteResolve.length > 0) {
     plan.manual.push(
       `${pathsConfig.file} maps imports that Farm.js does not resolve by itself. Add this to vite.resolve in ${path.basename(farmConfigPath)}: ${viteResolve.map((line) => line.trim()).join(" ")}`,
     );
@@ -1549,6 +1574,11 @@ function usesJsxProp(content: string, tag: string, prop: string): boolean {
 
 function isMigratableTextFile(file: string) {
   return /\.(ts|tsx|js|jsx|mjs|cjs|md|mdx|css|json|txt)$/.test(file);
+}
+
+/** Whether a module, or a function in it, has the `"use server"` directive. */
+function hasUseServerDirective(file: string, content: string) {
+  return /\.[jt]sx?$/.test(file) && /(?:^|[{;])\s*(["'])use server\1\s*(?:;|$)/m.test(content);
 }
 
 /** Next.js compiles JSX in .js files. Vite, and so Farm.js, does it only in .jsx and .tsx files. */

@@ -412,6 +412,11 @@ RSC engine, then see
 Setting `experimental.serverActions` without `serverComponents` does not enable server
 functions in the browser.
 
+`farm migrate next` sets `serverComponents: true` when the app has a `"use server"` function. In that
+mode its actions keep their code: modules, inline and bound actions, `useActionState`, and forms that
+post before JavaScript loads. `cookies()` only reads, though. An action that sets a cookie needs an
+API route that returns `Set-Cookie` instead.
+
 ## Route handlers and middleware
 
 Route handlers under `src/app/api` keep their exported HTTP methods. Replace `NextRequest` with
