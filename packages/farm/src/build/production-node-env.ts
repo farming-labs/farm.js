@@ -21,6 +21,8 @@ export {
   FARM_CLOUDFLARE_PAGES_HANDLER_SOURCE,
   fitFarmCloudflareOutput,
 } from "../nitro/cloudflare-pages";
+// Its Wrangler config is for one environment of the app's, too.
+export { writeFarmCloudflareEnvironment } from "../cloudflare-environment";
 // It tells the pages that post server actions apart from its own client build.
 export {
   createFarmActionPageTest,

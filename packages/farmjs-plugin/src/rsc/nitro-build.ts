@@ -1038,6 +1038,18 @@ async function startFromCodeCacheAsCore(serverDir: string): Promise<void> {
 }
 
 /**
+ * Makes the Wrangler config one for the environment the build is for, as core's Cloudflare builds
+ * do. Loaded here, not with this module: older versions of @farm.js/core don't have it.
+ */
+async function writeWorkerEnvironmentAsCore(nitro: Nitro): Promise<void> {
+  const core = await import("@farm.js/core/internal/production-node-env");
+  await core.writeFarmCloudflareEnvironment?.(nitro.options, {
+    info: (message) => console.log(`[FARM] ${message}`),
+    warn: (message) => console.warn(message),
+  });
+}
+
+/**
  * Adds the compatibility flags core's Cloudflare builds add, since Nitro writes a compatibility date
  * from before Workers did these by default: the worker's vars and secrets in `process.env`, and the
  * Node.js modules that packages import. Loaded here, not with this module: older versions of
@@ -1298,7 +1310,10 @@ export async function buildRscNitro(options: BuildRscNitroOptions): Promise<void
   // Nitro may group the entry differently by builder. Make copied-dist imports
   // relative to the emitted chunk so output survives moving away from the project.
   rewriteRscEntryImports(serverDir, serverDistDir);
-  if (workers) await addWorkerCompatibilityFlagsAsCore(serverDir);
+  if (workers) {
+    await writeWorkerEnvironmentAsCore(nitro);
+    await addWorkerCompatibilityFlagsAsCore(serverDir);
+  }
   // Last, once the server's files are as they will run.
   if (preset === "node-server") await startFromCodeCacheAsCore(serverDir);
 

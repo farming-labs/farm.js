@@ -998,6 +998,24 @@ boolean. When a parser does more than convert the raw string to a string, number
 value, such as splitting a list or scaling a number, Farm.js cannot repeat it at runtime, so that
 parsed value stays in the build output.
 
+### Cloudflare environments
+
+A build is for one environment of your Wrangler config. Name it with `CLOUDFLARE_ENV`, the variable
+Wrangler reads too:
+
+```bash
+CLOUDFLARE_ENV=staging farm build --preset cloudflare-module
+npx wrangler deploy
+```
+
+The Wrangler config Farm.js generates then has what `env.staging` sets. As with Wrangler, an
+environment doesn't inherit `vars` or bindings from the top level, and the build names the ones it
+leaves out.
+
+Without `CLOUDFLARE_ENV`, a Workers build is for the top level, and Wrangler refuses to deploy it
+with `--env staging`. A Pages build needs the variable when the config has `env.production` or
+`env.preview`: Wrangler refuses to deploy the build until you choose one.
+
 ### Cloudflare vars and secrets
 
 On Cloudflare Pages and Workers, server code reads the worker's vars and secrets through `getEnv`,
