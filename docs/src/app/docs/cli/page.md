@@ -257,6 +257,8 @@ The Next.js migrator:
 - copies the favicon, icons, `manifest.json`, `robots.txt`, and `sitemap.xml` at the top of the app
   folder to `public/`, and notes the metadata that links the icons and manifest
 - creates `farm.config.ts`, and a minimal root layout when needed
+- sets `serverComponents: true` in that config when the app has a `"use server"` function, so its
+  server actions keep working in [islands mode](/docs/server-rendering/islands)
 - rewrites supported imports from `next`, `next/link`, `next/navigation`, `next/headers`,
   `next/cache`, `next/image`, and `next/font/local`, whose fonts get the `family` that `localFont`
   needs

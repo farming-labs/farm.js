@@ -1053,6 +1053,44 @@ test("keeps the import paths of tsconfig.json working in the config it creates",
   }
 });
 
+test("turns server components on for a Next app that has server actions", async () => {
+  const page = "export default () => null;\n";
+  const actions = '"use server";\nexport async function add() {}\n';
+  const inline = "export default () => <form action={async () => {\n  'use server'\n}} />;\n";
+  for (const [files, actionFile] of [
+    [{ "app/page.tsx": page, "app/todos/actions.ts": actions }, "src/app/todos/actions.ts"],
+    [{ "src/app/page.tsx": page, "src/lib/actions.ts": actions }, "src/lib/actions.ts"],
+    [{ "app/page.tsx": inline }, "src/app/page.tsx"],
+    // The words alone, in a string or a comment, are no server action.
+    [{ "app/page.tsx": `// "use server"\nexport default () => <p>{"use server"}</p>;\n` }, null],
+  ]) {
+    const root = await createNextProject(files);
+    try {
+      const plan = await createFrameworkMigrationPlan(root, "next");
+      const config = plan.operations.find(({ path: file }) => file.endsWith("farm.config.ts"));
+      assert.equal(config.content.includes("  serverComponents: true,\n"), Boolean(actionFile));
+      assert.equal(config.description.includes("serverComponents"), Boolean(actionFile));
+      assert.deepEqual(plan.manual, []);
+
+      // A config that exists is not edited.
+      const configPath = path.join(root, "farm.config.ts");
+      await writeFile(configPath, "export default {};\n", "utf8");
+      const { manual } = await createFrameworkMigrationPlan(root, "next");
+      assert.equal(manual.length, actionFile ? 1 : 0);
+      if (actionFile) assert.ok(manual[0].includes(`farm.config.ts; ${actionFile} has`), manual[0]);
+
+      await writeFile(
+        configPath,
+        'export default { serverComponents: { mode: "rsc" } };\n',
+        "utf8",
+      );
+      assert.deepEqual((await createFrameworkMigrationPlan(root, "next")).manual, []);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
 test("adds Tailwind's Vite plugin when a project has none that Farm.js can load", async () => {
   const added = async (devDependencies, files = {}) => {
     const root = await createTempProject({ dependencies: { next: "latest" }, devDependencies });
