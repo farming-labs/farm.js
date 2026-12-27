@@ -2244,6 +2244,10 @@ nearest `error.tsx` through RSC and SSR with status `500` and `Cache-Control: pr
 - An `error.tsx` that itself fails is replaced by the next one above it, too.
 - With no matching boundary, or when all of them fail, a browser gets Farm.js's default error
   page. In production, a request that does not accept `text/html` gets a JSON body instead.
+- With `{ mode: "rsc" }`, a part that fails after the shell streamed, or a client component that
+  throws in the browser outside an error boundary of its own, also shows the page's `error.tsx` in
+  its place. The status is already `200` then, and `window` still gets its `error` event. Without
+  an `error.tsx`, and on a prerendered page, a short message with a button to try again shows instead.
 - Client boundaries receive a client-owned `reset()` that reloads the current URL.
 - Production responses show a generic error message; the original exception stays in server logs.
   Development responses can show the error message.

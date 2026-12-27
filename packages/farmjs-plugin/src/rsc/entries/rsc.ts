@@ -1845,6 +1845,19 @@ ${
     if (notFoundPage) return applyProductionMiddlewareHeaders(notFoundPage, middlewareHeaders);
     return new Response('Not Found', { status: 404 });
   }
+
+  // The browser asks for the error page when the page it shows failed there: in a client component,
+  // or in a part that streamed after the 200 shell. Its error is logged where it was thrown.
+  if (request.headers.get('x-farm-error') === '1') {
+    const errorPage = await renderFarmNearestErrorPage(request, {
+      matchedPage,
+      err: new Error('Internal Server Error'),
+      errorData,
+      errorContext,
+      errorHeaders,
+    });
+    return errorPage ?? new Response(null, { status: 500, headers: { 'cache-control': 'private, no-store' } });
+  }
   
   const { Page, pattern, params, module: pageModule } = matched;
   ${
@@ -2139,23 +2152,8 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
         },
       });
     }
-    // error.tsx renders inside its layouts. One of them can be what failed: an error.tsx further up
-    // renders then, and without one the nearest, outside every layout.
-    const boundaries = getErrorBoundaries(matchedPage?.pattern);
-    if (boundaries[0]?.layoutModules.length > 0) boundaries.push({ ...boundaries[0], layoutModules: [] });
-    for (const boundary of boundaries) {
-      try {
-        return await _runWithCurrentRequest(request, () =>
-          _runWithMiddlewareData(errorData, () =>
-            _runWithMiddlewareContext(errorContext, () =>
-              renderFarmErrorPage(request, { ...boundary, err, errorData, errorHeaders, params: matchedPage?.params ?? {} })
-            )
-          )
-        );
-      } catch (fallbackError) {
-        console.error('[RSC] Error boundary render failed:', fallbackError);
-      }
-    }
+    const errorPage = await renderFarmNearestErrorPage(request, { matchedPage, err, errorData, errorContext, errorHeaders });
+    if (errorPage) return errorPage;
 ${
   ctx.development === true
     ? "    throw err;"
@@ -2238,6 +2236,29 @@ function createFarmStandInDocument(content, layoutModules, { params, head }) {
     ),
     rootContent: rootInner,${standsIn}${i18n ? "\n    i18n: farmI18nSnapshot," : ""}
   };
+}
+
+/**
+ * The page's error.tsx, inside its layouts. One of them can be what failed: an error.tsx further up
+ * renders then, and without one the nearest, outside every layout. Null when none can render.
+ */
+async function renderFarmNearestErrorPage(request, { matchedPage, err, errorData, errorContext, errorHeaders }) {
+  const boundaries = getErrorBoundaries(matchedPage?.pattern);
+  if (boundaries[0]?.layoutModules.length > 0) boundaries.push({ ...boundaries[0], layoutModules: [] });
+  for (const boundary of boundaries) {
+    try {
+      return await _runWithCurrentRequest(request, () =>
+        _runWithMiddlewareData(errorData, () =>
+          _runWithMiddlewareContext(errorContext, () =>
+            renderFarmErrorPage(request, { ...boundary, err, errorData, errorHeaders, params: matchedPage?.params ?? {} })
+          )
+        )
+      );
+    } catch (fallbackError) {
+      console.error('[RSC] Error boundary render failed:', fallbackError);
+    }
+  }
+  return null;
 }
 
 /**
