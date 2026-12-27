@@ -241,6 +241,47 @@ test("finds pages and layouts with the renderer's component extensions", async (
   }
 });
 
+test("reports how docs pages render", async () => {
+  const cases = [
+    ["{ docs: { enabled: true, prerender: true } }", "static", "docs.prerender"],
+    ["{ docs: { enabled: true } }", "dynamic", "docs pages render on request"],
+    [
+      "{ docs: { enabled: true, prerender: true }, preset: 'cloudflare-module' }",
+      "dynamic",
+      "docs.prerender writes no files on an edge target",
+    ],
+    [
+      "{ docs: { enabled: true, prerender: true }, routeRules: { '/docs': { prerender: false } } }",
+      "dynamic",
+      "routeRules /docs",
+    ],
+    [
+      "{ basePath: '/console', docs: { enabled: true, prerender: true } }",
+      "static",
+      "docs.prerender",
+    ],
+    // The docs live at another URL, so this Markdown file is an ordinary page.
+    [
+      "{ docs: { enabled: true, prerender: true, entry: '/guide' } }",
+      "dynamic",
+      "default server rendering",
+    ],
+  ];
+
+  for (const [config, mode, reason] of cases) {
+    const root = await mkdtemp(path.join(os.tmpdir(), "farm-cli-explain-docs-"));
+    try {
+      await mkdir(path.join(root, "src/app/docs"), { recursive: true });
+      await writeFile(path.join(root, "farm.config.mjs"), `export default ${config};\n`);
+      await writeFile(path.join(root, "src/app/docs/page.md"), "# Docs\n");
+      const { rendering } = await explainFarmRoute("/docs", { root });
+      assert.deepEqual(rendering, { mode, reason, ppr: false }, config);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
 test("explains routes from --root even when farm.config sets another root", async () => {
   const root = await createExplainProject();
   const elsewhere = await mkdtemp(path.join(os.tmpdir(), "farm-cli-explain-elsewhere-"));

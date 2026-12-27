@@ -466,6 +466,7 @@ farm explain /products/42 --json
 - the matching page file, route pattern, parameters, and source layer;
 - inherited layouts and file- or config-based middleware;
 - route-rule and module runtime controls, rendering mode, PPR, and cache settings;
+- for a docs page, whether [`docs.prerender`](/docs/docs-engine) makes it static;
 - static or generated metadata and the nearest Open Graph and Twitter images;
 - the deployment target, preset, runtime compatibility, and actionable warnings.
 
