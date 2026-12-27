@@ -380,7 +380,7 @@ export const schema = z.string();`;
           writeRoute(
             "middleware.ts",
             `export function middleware(request, context) {
-            if (new URL(request.url).pathname === "/middleware-failure") throw new Error("private middleware failure");
+            if (new URL(request.url).pathname.endsWith("/middleware-failure")) throw new Error("private middleware failure");
             context.headers.set("cache-control", "public, max-age=60");
           }`,
           );
@@ -1314,6 +1314,17 @@ export const echo = createEndpoint("/api/echo", { method: "POST" }, async ({ bod
           });
           expect(postFailure.status).toBe(500);
           expect(await postFailure.text()).toBe("Server function failed");
+          // An API client gets the JSON a throwing API route answers, never a page.
+          for (const init of [
+            { headers: { accept: "text/html,*/*;q=0.8" } },
+            { method: "POST", headers: { origin }, body: "x" },
+          ]) {
+            const apiFailure = await fetch(`${origin}${mount}/middleware-failure`, init);
+            expect(apiFailure.status, logs).toBe(500);
+            expect(apiFailure.headers.get("content-type")).toBe("application/json");
+            expect(apiFailure.headers.get("cache-control")).toBe("private, no-store");
+            expect(await apiFailure.json()).toEqual({ error: "Internal Server Error" });
+          }
           if (name === "default") {
             const flight = await fetch(origin + "/broken", {
               headers: { accept: "text/x-component" },

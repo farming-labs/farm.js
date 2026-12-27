@@ -1503,6 +1503,7 @@ async function resolveFarmRequest(farmCacheGuard, request, context${configRoutes
   let url = new URL(request.url);
   const isFarmPayloadRequest = farmPayloadRequests.has(request);
   let matchedPage = null;
+  let isInitialApiRequest = false;
   let errorData = new Map();
   let errorContext = new Map();
   let errorHeaders = new Headers();${ctx.development === true ? "\n  const farmRenderErrors = [];" : ""}
@@ -1532,7 +1533,7 @@ ${
   }
 
   const initialApiMatch = matchAPIRouteAtBasePath(apiRouteMap, url.pathname, farmApiBasePath);
-  const isInitialApiRequest = Boolean(initialApiMatch) ||
+  isInitialApiRequest = Boolean(initialApiMatch) ||
     isFarmAPIPathname(url.pathname, farmApiBasePath) || isFarmAPIPathname(url.pathname);
 
   ${
@@ -2127,6 +2128,12 @@ ${i18n ? "    i18n: farmI18nSnapshot,\n" : ""}`;
       );
       if (notFoundPage) return applyProductionMiddlewareHeaders(notFoundPage, errorHeaders);
       return new Response('Not Found', { status: 404, headers: { 'cache-control': 'no-store' } });
+    }
+    // Middleware failed an API request: its client gets the JSON a throwing API route answers.
+    if (isInitialApiRequest) {
+      console.error('[API Error] ' + url.pathname + ':', err);
+      const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' };
+      return new Response(JSON.stringify({ error: 'Internal Server Error' }), { status: 500, headers });
     }${
       ctx.development === true
         ? `

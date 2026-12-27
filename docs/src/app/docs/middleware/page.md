@@ -118,6 +118,8 @@ files.
   answering at the path as received
   ([precedence](/docs/server-rendering#react-server-components)). Middleware matching either path
   runs for them.
+- **Errors.** When middleware throws, a request under the API base path gets the JSON `500` a
+  throwing API route gets, and a page gets its `error.*` boundary.
 
 ### Middleware edits in development
 
