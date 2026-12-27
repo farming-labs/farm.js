@@ -53,13 +53,15 @@ export function Counter() {
   const [count, setCount] = useState(0);
   return <button onClick={() => setCount(count + 1)}>count {count}</button>;
 }`,
-  // Workers had neither module in full at the compatibility date the build writes: importing the
-  // first stopped the worker, and the second had no cwd(), which react-markdown calls.
+  // Workers had none of these modules in full at the compatibility date the build writes: importing
+  // a missing one stopped the worker, and node:process had no cwd(), which react-markdown calls.
   "src/app/node/page.tsx": `import { existsSync } from "node:fs";
+import http from "node:http";
 import process from "node:process";
 export const dynamic = "force-dynamic";
 export default function Page() {
-  return <main>{"cwd " + process.cwd() + ", missing file " + existsSync("/missing")}</main>;
+  return <main>{"cwd " + process.cwd() + ", missing file " + existsSync("/missing") +
+    ", http " + typeof http.request}</main>;
 }`,
   "src/app/api/secret/route.ts": `export function GET() {
   return Response.json({ secret: process.env.FARM_TEST_SECRET ?? null });
@@ -161,7 +163,7 @@ describe("an RSC build for Cloudflare Pages", () => {
     expect(html).toContain("<p>react production</p>");
 
     const node = await fetchWorker("/node");
-    expect(await node.text()).toMatch(/cwd \/[^,]*, missing file false/);
+    expect(await node.text()).toMatch(/cwd \/[^,]*, missing file false, http function/);
     expect(node.status).toBe(200);
 
     const secret = await fetchWorker("/api/secret");

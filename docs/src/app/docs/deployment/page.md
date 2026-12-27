@@ -1005,10 +1005,15 @@ Farm.js adds the `nodejs_compat_populate_process_env` flag to it.
 It leaves the flags alone when your own Wrangler config sets a date from `2025-04-01` on, which
 fills `process.env` already, or opts out with `nodejs_compat_do_not_populate_process_env`.
 
-That date is also from before Workers had `node:fs`, `node:os` and all of `node:process`, which many
-packages import: react-markdown calls `process.cwd()`, for example. Farm.js turns them on with the
-`enable_nodejs_fs_module`, `enable_nodejs_os_module` and `enable_nodejs_process_v2` flags. A config
-with a date from `2025-09-15` on has them already, and the matching `disable_` flag keeps one off.
+That date is also from before Workers had most Node.js modules, such as `node:http`, `node:fs` and
+`node:tty`, and before `require("events")` returned the class that packages extend. A package that
+needs one of these, as axios, stripe and ioredis do, stops the whole worker. Farm.js therefore adds
+the flags that turn them on, such as `enable_nodejs_http_modules` and
+`require_returns_default_export`. A config with a date from `2026-03-17` on needs none of them, and
+the opposite flag, such as `disable_nodejs_http_modules`, keeps one off.
+
+To preview the build locally, use Wrangler 4.72 or later: an older one refuses to start with flags
+it doesn't know.
 
 ## Preview deployments
 
