@@ -2254,8 +2254,8 @@ export function farmPlugin(
   // no @farm.js/plugin/rsc needed.
   const islxActionsMode = () =>
     resolveFarmIslxActionsMode((farmApp?.getConfig() ?? options) as FarmVitePluginOptions);
-  /** The `"use server"` modules client code imports with no engine to run them, and what to say. */
-  const clientUseServerModules = new Map<string, string>();
+  /** The client's modules with `"use server"` code and no engine to run it, and what to say. */
+  const clientUseServerModules = new Map<string, { message: string; inline: boolean }>();
   const islandsServerFns = () =>
     farmBrowserServerFnsEnabled((farmApp?.getConfig() ?? options) as FarmVitePluginOptions);
   let reactRefreshActive = false;
@@ -6353,15 +6353,16 @@ export const getManifest = () => ({
         // Only islx's actions and @farm.js/plugin/rsc turn a "use server" module into references.
         if (islxActionsMode() === null && !serverFnTransformActive) {
           const directive = findClientUseServerDirective(code, id);
-          if (directive !== null) {
+          if (directive) {
             const locate = createFarmSourceLocator(code, () => this.getCombinedSourcemap());
             const message = formatFarmDiagnostic(
-              createUseServerBoundaryDiagnostic(id, locate(directive)),
+              createUseServerBoundaryDiagnostic(directive, id, locate(directive.start)),
               currentConfig.root,
             );
-            // Tree shaking may drop the module, so a build waits for its output to fail.
-            if (!isBuild && clientUseServerModules.get(id) !== message) logger.warn(message);
-            clientUseServerModules.set(id, message);
+            // Tree shaking may drop the code, so a build waits for its output to fail.
+            const known = clientUseServerModules.get(id);
+            if (!isBuild && known?.message !== message) logger.warn(message);
+            clientUseServerModules.set(id, { message, inline: directive.inline });
           }
         }
       }
@@ -6610,8 +6611,10 @@ if (import.meta.hot) {
       for (const chunk of clientUseServerModules.size > 0 ? Object.values(bundle) : []) {
         if (chunk.type !== "chunk") continue;
         for (const [id, module] of Object.entries(chunk.modules)) {
-          const message = module.renderedLength > 0 && clientUseServerModules.get(id);
-          if (message) this.error(message);
+          const found = module.renderedLength > 0 && clientUseServerModules.get(id);
+          // A function keeps its directive in the output, which may have only the module's others.
+          if (!found || (found.inline && !module.code?.includes("use server"))) continue;
+          this.error(found.message);
         }
       }
       // `renderer: false` has no browser client; the server bundle's chunks are not public.
