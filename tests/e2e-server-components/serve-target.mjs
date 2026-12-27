@@ -3,8 +3,9 @@
 //
 //   node tests/e2e-server-components/serve-target.mjs <cloudflare|vercel> <outputDir> <port>
 //
-// cloudflare: the Pages output in workerd (Miniflare), with the static files as assets. As on
-// Pages, a URL that _routes.json excludes gets its file, and any other URL the worker.
+// cloudflare: the Pages output in workerd (Miniflare), with the static files as assets and the
+// compatibility date and flags the build wrote. As on Pages, a URL that _routes.json excludes gets
+// its file, and any other URL the worker.
 // vercel: the Build Output API directory: config.json routes, static files, then the function.
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -80,9 +81,11 @@ async function cloudflare() {
   const { Miniflare } = await import("miniflare");
   const workerDirectory = path.join(outputDir, "_worker.js");
   const routes = JSON.parse(await readFile(path.join(outputDir, "_routes.json"), "utf8"));
+  // A newer date here would turn on what Cloudflare leaves off for a deployed build.
+  const wrangler = JSON.parse(await readFile(path.join(workerDirectory, "wrangler.json"), "utf8"));
   const runtime = new Miniflare({
-    compatibilityDate: "2026-07-01",
-    compatibilityFlags: ["nodejs_compat"],
+    compatibilityDate: wrangler.compatibility_date,
+    compatibilityFlags: wrangler.compatibility_flags,
     modules: true,
     modulesRoot: workerDirectory,
     // Pages loads every .js and .mjs file in `_worker.js/` as an ES module, as wrangler does.
