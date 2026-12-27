@@ -346,4 +346,39 @@ export const paid = createEndpoint("/hooks/paid", { method: "POST" }, async () =
       expect(await statusBecomes(200)).toEqual({ version });
     }
   }, 90_000);
+
+  it("runs each save while requests keep coming", async () => {
+    const { origin, server, write } = await startDevServer({ server: { watch: null } });
+    const file = "src/app/api/closed/route.ts";
+    // One event for each save, whatever the operating system reports.
+    const save = (source: string) => {
+      write(file, source);
+      server.watcher.emit("change", path.join(server.config.root, file));
+    };
+    const read = async () => {
+      const response = await fetch(`${origin}/api/closed`);
+      return `${response.status} ${await response.text()}`;
+    };
+    const answers = (expected: string) =>
+      vi.waitFor(async () => expect(await read()).toBe(expected), { timeout: 5_000, interval: 5 });
+    await answers('200 {"ok":true}');
+
+    const pending = new Set<Promise<unknown>>();
+    const requests = setInterval(() => {
+      if (pending.size > 6) return;
+      const request = read().finally(() => pending.delete(request));
+      pending.add(request);
+    }, 5);
+    try {
+      for (let version = 1; version <= 20; version++) {
+        save(`throw new Error("version ${version}"); export const GET = () => {};`);
+        await answers('500 {"error":"Internal Server Error"}');
+        save(`export const GET = () => Response.json({ version: ${version} });`);
+        await answers(`200 {"version":${version}}`);
+      }
+    } finally {
+      clearInterval(requests);
+      await Promise.all(pending);
+    }
+  }, 120_000);
 });
