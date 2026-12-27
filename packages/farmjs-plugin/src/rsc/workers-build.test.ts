@@ -51,11 +51,11 @@ describe("RSC builds for Cloudflare Workers", () => {
     const resolved = await resolveConfig("cloudflare-pages", "build");
 
     expect(resolved.environments.rsc.resolve).toMatchObject({
-      conditions: ["react-server", "workerd", "worker", "import", "module"],
+      conditions: ["react-server", "workerd", "worker", "module"],
       noExternal: true,
     });
     expect(resolved.environments.ssr.resolve).toEqual({
-      conditions: ["workerd", "worker", "import", "module"],
+      conditions: ["workerd", "worker", "module"],
       noExternal: true,
     });
     // Nothing is left for a node_modules the worker doesn't have.
@@ -82,13 +82,9 @@ describe("RSC builds for Cloudflare Workers", () => {
       await resolveConfig("node-server", "build"),
       await resolveConfig("cloudflare-pages", "serve"),
     ]) {
-      expect(resolved.environments.rsc.resolve.conditions).toEqual([
-        "react-server",
-        "node",
-        "import",
-      ]);
+      expect(resolved.environments.rsc.resolve.conditions).toEqual(["react-server", "node"]);
       expect(resolved.environments.rsc.resolve.noExternal).toBeUndefined();
-      expect(resolved.environments.ssr.resolve).toEqual({ conditions: ["node", "import"] });
+      expect(resolved.environments.ssr.resolve).toEqual({ conditions: ["node"] });
       expect(resolved.ssr.external).toEqual(expect.arrayContaining(["react", "react-dom/server"]));
     }
   });

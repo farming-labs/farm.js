@@ -1836,9 +1836,11 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
                 rollupOptions: { input: { index: entryRsc } },
               },
               resolve: {
+                // Vite adds "import" or "require" for each import itself. With "import" listed here, a
+                // package's `require` would get the ES module build of the package it requires.
                 conditions: workersBuild
-                  ? ["react-server", "workerd", "worker", "import", "module"]
-                  : ["react-server", "node", "import"],
+                  ? ["react-server", "workerd", "worker", "module"]
+                  : ["react-server", "node"],
                 ...(workersBuild ? { noExternal: true } : {}),
                 // Strata is a native CommonJS loader: Node must load it, not Vite's
                 // module runner. ssr.external does not reach this environment.
@@ -1855,8 +1857,8 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
                 rollupOptions: { input: { index: entrySsr } },
               },
               resolve: workersBuild
-                ? { conditions: ["workerd", "worker", "import", "module"], noExternal: true }
-                : { conditions: ["node", "import"] },
+                ? { conditions: ["workerd", "worker", "module"], noExternal: true }
+                : { conditions: ["node"] },
             },
             client: {
               build: {
@@ -1870,7 +1872,7 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
                   },
                 },
               },
-              resolve: { conditions: ["browser", "import"] },
+              resolve: { conditions: ["browser"] },
               // Optimize what the browser entry needs up front. A dependency first
               // found on page load makes Vite re-optimize and reload, and until the
               // reload client components can see two React copies ("Invalid hook call").
