@@ -377,6 +377,7 @@ import {
   parseFarmLayoutChainHeader,
 } from "./navigation/render-plan";
 import { getFarmLayoutKey } from "./navigation/segment-navigation";
+import { classifyFarmDocumentPrefix } from "./server/full-document";
 import { resolveFarmPageDataFailure } from "./navigation/page-data-error";
 import {
   createFarmPageDataRedirectResponse,
@@ -5536,13 +5537,21 @@ export function farmPlugin(
                   islandStrategy: hydrationIslandStrategy,
                   rendering: resolveRouteRenderingConfig(routeModule as any),
                 });
-                // The key each layout's boundary carries, as the browser names the ones it shows.
+                // The browser names the layouts it shows by key. Those of a chain that hydrates
+                // have none on their boundaries, so they go by their pattern.
                 const destinationLayoutKeys = layouts.map((layout) =>
-                  shouldHydrateLayout ? layout.pattern : getFarmLayoutKey(layout.pattern, params),
+                  getFarmLayoutKey(layout.pattern, params),
+                );
+                const activeLayoutChain = parseFarmLayoutChainHeader(
+                  request.headers.get("x-farm-layout-chain"),
                 );
                 const layoutStartIndex = getSharedLayoutPrefixLength(
-                  parseFarmLayoutChainHeader(request.headers.get("x-farm-layout-chain")),
-                  destinationLayoutKeys,
+                  activeLayoutChain,
+                  layouts.map((layout, index) =>
+                    shouldHydrateLayout && activeLayoutChain[index] === layout.pattern
+                      ? layout.pattern
+                      : destinationLayoutKeys[index]!,
+                  ),
                 );
                 const renderer = farmApp.getServerRenderer();
                 const fragmentHtml = await _runWithMiddlewareData(middlewareMap, () =>
@@ -5611,6 +5620,9 @@ export function farmPlugin(
                     html: fragmentHtml,
                     layoutPatterns: layouts.map((layout) => layout.pattern),
                     layoutKeys: destinationLayoutKeys,
+                    opensDocument:
+                      layoutStartIndex === 0 &&
+                      classifyFarmDocumentPrefix(fragmentHtml) === "document",
                   },
                   // The full merged metadata, not a title/description
                   // projection: client navigation reconciles the same head
@@ -9095,6 +9107,18 @@ function readBoundaryLayoutKeys(root) {
     .filter(Boolean);
 }
 
+// Whether other layouts render the next page's <html>: a route group's, or [lang]/layout.tsx with
+// another language. A swap would keep this page's <html> and <body>, so such a page loads.
+function needsAnotherDocument(pageData) {
+  const current = readDocumentLayoutKeys(document);
+  const next = pageData.${islandValues ? "farmDocument?.layoutKeys || pageData." : ""}fragment?.layoutKeys;
+  if (!next) return false;
+  return (
+    current.some((key, index) => next[index] !== key) ||
+    ${islandValues ? "(pageData.farmDocument ? next.length > current.length : pageData.fragment.opensDocument === true)" : "pageData.fragment.opensDocument === true"}
+  );
+}
+
 // Every layout a document shows, outermost first: this page, or one a navigation fetched.
 function readLayoutKeys(source) {
   return readDocumentLayoutKeys(source).concat(readBoundaryLayoutKeys(source));
@@ -9366,7 +9390,7 @@ async function fetchFarmNavigationDocument(path, context) {
     metadata: { title: doc.title, ...(description ? { description } : {}) },
     theme: readFarmDocumentTheme(doc),
     layoutModules: match.layouts.map((layout) => layout.modulePath),
-    farmDocument: { stream: stream.next ? stream : null },
+    farmDocument: { stream: stream.next ? stream : null, layoutKeys: readDocumentLayoutKeys(doc) },
   };
 }
 
@@ -9453,6 +9477,13 @@ async function renderPage(pageData, info) {
     return;
   }
 
+  if (needsAnotherDocument(pageData)) {
+    // The URL already changed. Assigning the same one loads nothing when it has a hash.
+    if (window.location.hash) window.location.reload();
+    else window.location.assign(destination);
+    return;
+  }
+
   // Page data carries the route's render plan, which the manifest entry only backs up. Islands
   // mode also reads which layouts render as server trees (loadLayoutComponents).
   if (${islandValues ? "true" : "!pageData.renderPlan"}) await ensureFarmManifest();
@@ -9501,8 +9532,10 @@ async function renderPage(pageData, info) {
       typeof fragmentHtml === 'string' &&${islandValues ? "\n      // A fetched document is whole when React owns the current layouts.\n      !pageData.farmDocument &&" : ""}
       (activeLayoutShouldHydrate || route.layoutShouldHydrate) &&
       !updatesInPlace &&
-      nextLayoutKeys.length > 0 &&
-      !findLayoutBoundary(parseNavigationFragment(fragmentHtml), nextLayoutKeys[0])
+      nextLayoutPatterns.length > 0 &&
+      parseNavigationFragment(fragmentHtml)
+        .querySelector('[data-farm-layout-boundary="true"]')
+        ?.getAttribute('data-farm-layout-pattern') !== nextLayoutPatterns[0]
     ) {
       fragmentHtml = undefined;
     }

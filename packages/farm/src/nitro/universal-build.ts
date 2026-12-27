@@ -5230,6 +5230,24 @@ ${layoutImports}
     defaultLocale: i18nConfig.defaultLocale,
     routing: i18nConfig.routing,
   };
+  // The root layout wraps every page. Only another layout can render an <html> of its own for some
+  // pages, or for some params.
+  const documentLayoutsClientRuntime = layoutRoutes.some((layout) => layout.pattern !== "/")
+    ? `
+// A document names the layouts that render it when they are not the root layout alone
+// (nameFarmDocumentLayouts). A swap keeps this page's <html> and <body>, so a page that other
+// layouts render loads as a document.
+function requireFarmSameDocument(doc) {
+  const name = "data-farm-document-layouts";
+  if (doc.documentElement.getAttribute(name) === document.documentElement.getAttribute(name)) return;
+  const error = new Error("Farm navigation requires a document load");
+  error.name = "FarmNavigationRedirect";
+  throw error;
+}
+`
+    : `
+function requireFarmSameDocument() {}
+`;
   const i18nClientRuntime = i18nConfig.enabled
     ? `
 import { stripFarmLocaleFromPathname } from "@farm.js/core/i18n";
@@ -5319,7 +5337,7 @@ import { createClientCancellation, createClientPluginManager, createPluginlessCl
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
-${i18nClientRuntime}
+${i18nClientRuntime}${documentLayoutsClientRuntime}
 ${docsNavigationRuntime}
 ${docsAdapterRuntime}
 ${docsSearchEnabled && docsSearchModuleId ? generateFarmDocsSearchRendererLoader(isReactRenderer(renderer) ? undefined : renderer.client) : ""}
@@ -5493,6 +5511,7 @@ ${generateUniversalRouterStateProperties()}
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, "text/html");
     if (isFarmLocaleDocumentChange(doc)) return false;
+    requireFarmSameDocument(doc);
     if (doc.getElementById("nd-docs-layout")) return false;
     
     reconcileFarmDocumentHead(doc);
@@ -5895,7 +5914,7 @@ import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, 
 ${lazyMatcher ? "" : `import { createFarmRouter, isFarmRouteActive${hasClientRouteSlots ? ", matchFarmRoute" : ""} } from "@farm.js/core/router";`}
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
-${i18nClientRuntime}
+${i18nClientRuntime}${documentLayoutsClientRuntime}
 ${docsNavigationRuntime}
 ${docsAdapterRuntime}
 
@@ -7275,6 +7294,7 @@ ${
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, "text/html");
     if (isFarmLocaleDocumentChange(doc)) return false;
+    requireFarmSameDocument(doc);
     if (doc.getElementById("nd-docs-layout")) return false;
     const isNavigationCurrent = () =>
       this.isCurrentNavigation(navigation, clientNavigation);
@@ -11620,6 +11640,7 @@ function stripFarmDocumentWrappers(markup) {
 function peelFarmDocumentPrefix(markup) {
   let inner = markup.replace(/^\\s+/, "");
   let hoisted = "";
+  const layoutPatterns = [];
   const wrapper = /^<div\\b[^>]*style=["']display\\s*:\\s*contents;?\\s*["'][^>]*>/i;
   const hoistable = /${HOISTED_HEAD_ELEMENT.source}/i;
   while (inner.length > 0) {
@@ -11633,9 +11654,23 @@ function peelFarmDocumentPrefix(markup) {
     const match = wrapper.exec(inner) || hoistable.exec(inner);
     if (!match) break;
     if (!/^<div/i.test(match[0])) hoisted += match[0];
+    else {
+      const pattern = /\\sdata-farm-layout-pattern="([^"]*)"/i.exec(match[0]);
+      if (pattern) layoutPatterns.push(pattern[1]);
+    }
     inner = inner.slice(match[0].length).replace(/^\\s+/, "");
   }
-  return { inner: inner, hoisted: hoisted };
+  return { inner: inner, hoisted: hoisted, layoutPatterns: layoutPatterns };
+}
+
+// The attribute that names the layouts around an app's <html>, by pattern with the params in it.
+// The root layout alone needs none: it wraps every page.
+function nameFarmDocumentLayouts(markup, layoutKeyOf, params) {
+  const patterns = peelFarmDocumentPrefix(markup).layoutPatterns;
+  if (patterns.every(function(pattern) { return pattern === "/"; })) return "";
+  const keys = patterns.map(function(pattern) { return layoutKeyOf(pattern, params) || pattern; });
+  return " data-farm-document-layouts='" +
+    JSON.stringify(keys).replace(/&/g, "&amp;").replace(/'/g, "&#39;") + "'";
 }
 
 function restoreFarmHoistedHead(document, hoisted) {
@@ -15022,6 +15057,9 @@ ${
         // Check if the layout already rendered a full HTML document
         const initialHtml = html !== undefined ? html : renderedPage.shellHtml || "";
         const hasFullDocument = opensFarmFullDocument(initialHtml);
+        const farmDocumentLayouts = hasFullDocument
+          ? nameFarmDocumentLayouts(initialHtml, farmLayoutKeyOf, params)
+          : "";
 
         const rendererHead = renderedPage.head || "";
         const rendererHasTitle = /<title[\\s>]/i.test(rendererHead);
@@ -15074,6 +15112,9 @@ ${
         // \`listed\` collects what the head preloads, for a streamed body's preloads.
         const composeFarmFullDocument = function(markup, listed) {
           let headTarget = ensureFarmDocumentHead(markup);
+          if (farmDocumentLayouts) {
+            headTarget = headTarget.replace(/<html\\b/i, function(open) { return open + farmDocumentLayouts; });
+          }
           const closeHeadIdx = headTarget.indexOf("</head>");
           if (closeHeadIdx !== -1) {
             let headPart = addFarmFallbackIcon(headTarget.slice(0, closeHeadIdx + 7), hasFavicon);

@@ -2619,6 +2619,7 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           path: pathname,
         },
       }));
+      (req as any).__FARM_LAYOUT_PARAMS__ = params;
       // Store pageProps for client-side hydration (serializable version - no Promises)
       (req as any).__FARM_PROPS__ = {
         params: pageProps.params,
@@ -4076,7 +4077,9 @@ window.__FARM_I18N__ = ${serializedI18n};
       // A layout that returns its own full `<html>` document is composed as the
       // document (Farm assets merged in) rather than nested inside the shell,
       // matching the production build and avoiding invalid nested documents.
-      const fullDocument = extractFarmFullDocument(markFarmDocumentLayouts(content));
+      const fullDocument = extractFarmFullDocument(
+        markFarmDocumentLayouts(content, (req as any).__FARM_LAYOUT_PARAMS__),
+      );
       let html: string;
       const globalStylesheetLink = this.devGlobalStylesheetLink(false, globalHref);
       const devStyleLinks = this.collectDevStyleLinks(styleHrefs);
@@ -4534,6 +4537,7 @@ window.__FARM_I18N__ = ${serializedI18n};
                   openFarmStreamedDocument(
                     markFarmDocumentLayouts(
                       hasExplicitTitle ? removeFarmDocumentTitles(opening) : opening,
+                      (req as any).__FARM_LAYOUT_PARAMS__,
                     ),
                     {
                       fallbackIcon,

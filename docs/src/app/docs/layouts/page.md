@@ -106,6 +106,10 @@ A URL that matches no page belongs to no group, so the not-found page renders wi
 layouts only (the root layout, when there is one). An app can skip the top-level `layout.tsx` and
 give each group its own layout instead.
 
+When a layout below the root renders the `<html>` document, such as a group's layout or
+`[lang]/layout.tsx`, a link to a page with another document loads that page instead of swapping it
+in. Links between pages of the same document stay client navigations.
+
 ## Route boundaries
 
 - `loading.*` provides pending UI for a route segment.
