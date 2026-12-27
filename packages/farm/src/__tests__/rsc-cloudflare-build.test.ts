@@ -226,4 +226,41 @@ export function Run({ action }) { return <button onClick={() => action()}>Run</b
     );
     expect([...assets.run_worker_first].sort()).toEqual(["/call", "/form", "/prop"]);
   }, 300_000);
+
+  // pg requires pg-pool, and json-bigint requires bignumber.js: both have a build for each.
+  it("give a package that requires another one its CommonJS build", async () => {
+    const root = await createApp({
+      ...FILES,
+      "node_modules/dual/package.json": `{"name":"dual","version":"1.0.0",
+        "exports":{"import":"./index.mjs","require":"./index.cjs"}}`,
+      "node_modules/dual/index.mjs":
+        'export default class Dual { build = "dual as an ES module"; }',
+      "node_modules/dual/index.cjs": 'module.exports = class Dual { build = "dual as CommonJS"; };',
+      "node_modules/legacy/package.json": '{"name":"legacy","version":"1.0.0"}',
+      "node_modules/legacy/index.js":
+        'const Dual = require("dual");\nexports.build = () => new Dual().build;',
+      "src/app/page.tsx": `import { build } from "legacy";
+import { Client } from "./client";
+export const dynamic = "force-dynamic";
+export default function Page() { return <main><p>{"server: " + build()}</p><Client /></main>; }`,
+      "src/app/client.tsx": `"use client";
+import { build } from "legacy";
+export function Client() { return <p>{"client: " + build()}</p>; }`,
+    });
+    await buildApp(root);
+
+    const html = await (await (await startWorker(root))("/")).text();
+    expect(html).toContain("<p>server: dual as CommonJS</p>");
+    expect(html).toContain("<p>client: dual as CommonJS</p>");
+
+    const output = path.join(root, OUTPUT);
+    const scripts = (await fs.readdir(output, { recursive: true })).filter(
+      (file) => file.endsWith(".js") && !file.startsWith("_worker.js"),
+    );
+    const browser = await Promise.all(
+      scripts.map((file) => fs.readFile(path.join(output, file), "utf8")),
+    );
+    expect(browser.join("\n")).toContain("dual as CommonJS");
+    expect(browser.join("\n")).not.toContain("dual as an ES module");
+  }, 240_000);
 });
