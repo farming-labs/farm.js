@@ -57,7 +57,8 @@ function cleanUrl(url: string): string {
   return url.replace(/[?#].*$/s, "");
 }
 
-function stripViteBase(url: string, base: string | undefined): string {
+/** `url` without Vite's base, as Vite's base middleware passes it on. */
+export function stripViteBase(url: string, base: string | undefined): string {
   if (!base || base === "/") return url;
   const devBase = base.endsWith("/") ? base : `${base}/`;
   if (cleanUrl(url) === devBase.slice(0, -1)) return "/";

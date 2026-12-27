@@ -1,4 +1,8 @@
-import { loadFarmDevModule, FarmDevEnvironmentError } from "@farm.js/core/plugin";
+import {
+  loadFarmDevModule,
+  FarmDevEnvironmentError,
+  _createFarmDevViteCorsMiddleware,
+} from "@farm.js/core/plugin";
 /**
  * Farm.js RSC Plugin
  *
@@ -118,8 +122,8 @@ import {
 import type { FarmMCPUserConfig } from "@farm.js/core/server";
 import fs from "fs/promises";
 import path from "path";
-import { devServableFileExists } from "../dev-static.js";
-import { createDevRequestHeaders, resolveDevRequestURL } from "../dev-request.js";
+import { isViteDevPathname } from "../dev-static.js";
+import { createDevRequestHeaders, resolveDevRequestURL, stripViteBase } from "../dev-request.js";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 // Use API and middleware plugins from @farm.js/core (require so CJS build resolves when ESM .mjs is missing)
@@ -947,6 +951,8 @@ async function resolveSsrDevEntry(server: ViteDevServer): Promise<string | undef
 
 export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
   let rscEnabled = false;
+  // Whether this dev server turned Vite's `server.cors` off (see the `config` hook).
+  let farmOwnsDevCors = false;
   let actionsEnabled = false;
   /** Files whose server actions nothing can call, each named in one warning. */
   const filesWithActionsOff = new Set<string>();
@@ -1608,6 +1614,10 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           ? createRscConfigRouteMatchers(configRoutes, { i18n, basePath: c.basePath ?? "/" })
           : undefined;
         devConfigRoutes = env.command === "serve" ? configRouteMatchers : undefined;
+        // Vite's CORS middleware runs ahead of every plugin's: it ends each OPTIONS request, so a
+        // route's own OPTIONS export never ran, and it adds headers production does not send. As in
+        // core's dev server, it applies only to what Vite serves. An app's server.cors wins.
+        farmOwnsDevCors = env.command === "serve" && c.server?.cors === undefined;
         // A build inlines the catalogs, read and validated as core's build reads them (a strict
         // mismatch fails the build), so the server needs no catalog files.
         let i18nCatalogs: EntryContext["i18nCatalogs"];
@@ -1832,15 +1842,12 @@ export default function farmRsc(options: FarmRscPluginOptions = {}): Plugin[] {
           ...(this?.meta?.rolldownVersion
             ? {}
             : { esbuild: { jsx: "automatic" as const, jsxImportSource: "react" } }),
-          ...(c.layers?.length
-            ? {
-                server: {
-                  fs: {
-                    allow: [root, ...c.layers.map((layer) => layer.root)],
-                  },
-                },
-              }
-            : {}),
+          server: {
+            ...(farmOwnsDevCors ? { cors: false } : {}),
+            ...(c.layers?.length
+              ? { fs: { allow: [root, ...c.layers.map((layer) => layer.root)] } }
+              : {}),
+          },
           environments: {
             rsc: {
               ...(env.command === "serve" ? getRscDevEnvironmentOptions(c, "rsc") : {}),
@@ -2274,7 +2281,21 @@ if (document.readyState === 'loading') {
       configureServer: {
         order: "pre",
         handler(server) {
-          if (!rscEnabled || !devConfigRoutes) return;
+          if (!rscEnabled) return;
+          // Vite's modules and files get the CORS policy Vite would give them, unless a later
+          // plugin turned Vite's own back on.
+          if (farmOwnsDevCors && server.config.server.cors === false) {
+            const viteCors = _createFarmDevViteCorsMiddleware();
+            server.middlewares.use((req, res, next) => {
+              const pathname = stripViteBase(req.url || "/", server.config.base).split("?")[0];
+              if (isViteDevPathname(pathname, [server.config.publicDir, server.config.root])) {
+                viteCors(req, res, next);
+              } else {
+                next();
+              }
+            });
+          }
+          if (!devConfigRoutes) return;
           server.middlewares.use(
             createRscConfigRoutesMiddleware({
               routes: () => devConfigRoutes,
@@ -2365,18 +2386,9 @@ if (document.readyState === 'loading') {
             const pathname = url.split("?")[0];
             const method = req.method || "GET";
 
-            // Dotted paths only skip RSC rendering when they map to a real
-            // file on disk — route segments may legitimately contain dots.
-            if (
-              pathname.startsWith("/@") ||
-              pathname.startsWith("/__") ||
-              pathname.startsWith("/node_modules") ||
-              pathname.startsWith("/src/") ||
-              pathname.startsWith("/api/") ||
-              (pathname.includes(".") &&
-                !pathname.endsWith("/") &&
-                devServableFileExists(pathname, [server.config.publicDir, server.config.root]))
-            ) {
+            // An API request the API plugin passed on has no route: the RSC entry answers it, as
+            // in production.
+            if (isViteDevPathname(pathname, [server.config.publicDir, server.config.root])) {
               return next();
             }
 
