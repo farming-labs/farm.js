@@ -7,15 +7,13 @@ const root = path.resolve(__dirname, "..");
 
 // The suites that take minutes. Every shard runs part of each with Vitest's own --shard: a whole one
 // makes its shard the slowest of the leg. Core's vitest.config.ts decides which files a shard gets.
-const SPLIT_BY_FILE = new Set([
-  "@farm.js/core",
-  "@farm.js/react test:unit",
-  "@farm.js/react test:stress",
-]);
+const SPLIT_BY_FILE = new Set(["@farm.js/core", "@farm.js/react test:unit"]);
 
 // Seconds each suite over 5s takes on a CI runner. They balance the shards and keep these suites
 // from running next to another one. An outdated number makes a shard slower, it never skips a suite.
 const SUITE_SECONDS = {
+  // One of its eight files is most of it, so splitting it by file would not even out the shards.
+  "@farm.js/react test:stress": 100,
   "@farm.js/plugin": 65,
   "@farm.js/cli": 50,
   "@farm.js/mobile": 15,
