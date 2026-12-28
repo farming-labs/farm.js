@@ -372,9 +372,11 @@ function BenchmarkAreaChart() {
               <span
                 className={
                   "h-0.5 w-5 " +
-                  (framework.id === "farm" || framework.id === "tanstack"
-                    ? "bg-current"
-                    : "border-t border-dashed border-current")
+                  (framework.id === "farm"
+                    ? "bg-(--farm-accent)"
+                    : framework.id === "tanstack"
+                      ? "bg-current"
+                      : "border-t border-dashed border-current")
                 }
               />
               {framework.label}
@@ -507,7 +509,7 @@ function BenchmarkAreaChart() {
             const isFarm = framework.id === "farm";
 
             return (
-              <g key={framework.id} className="benchmark-series group">
+              <g key={framework.id} className="benchmark-series group" data-series={framework.id}>
                 <path
                   className="benchmark-series-line"
                   d={path}
