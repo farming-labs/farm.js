@@ -6,6 +6,8 @@ import type { IsolatedClientBoundaryReference } from "../utils/client-component"
 export interface FarmClientStatusPage {
   /** Names the page in its document (`__farmStatus`). */
   key: string;
+  /** An error page's folder. */
+  errorPattern?: string;
   modulePath?: string;
   pageShouldHydrate: boolean;
   isolatedBoundaries: IsolatedClientBoundaryReference[];

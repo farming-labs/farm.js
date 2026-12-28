@@ -5,7 +5,7 @@ import {
   type FarmClientStatusPage,
 } from "../nitro/client-status-module";
 import { generateClientHydrationEntry } from "../nitro/universal-build";
-import { REACT_RENDERER } from "../renderer";
+import { REACT_RENDERER, type FarmRenderer } from "../renderer";
 import {
   createFarmStatusRoute,
   createFarmStatusTree,
@@ -169,9 +169,70 @@ describe("the route of an error or not-found page", () => {
   });
 });
 
+describe("the client of an app with pages that run in the browser", () => {
+  const generate = (statusPages: FarmClientStatusPage[], renderer?: FarmRenderer) => {
+    // Everything between the renderer and the status pages.
+    const defaults = Array.from({ length: 10 }, () => undefined) as [];
+    return generateClientHydrationEntry(
+      [
+        {
+          pattern: "/",
+          modulePath: "/app/src/app/page.tsx",
+          relativePath: "page.tsx",
+          pageShouldHydrate: true,
+          islandStrategy: "load",
+          hasIsolatedClientBoundaries: false,
+          isolatedBoundaries: [],
+        },
+      ],
+      [],
+      [],
+      "/app",
+      "src",
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [],
+      renderer,
+      ...defaults,
+      statusPages,
+    );
+  };
+  const page = (fields: Partial<FarmClientStatusPage>): FarmClientStatusPage => ({
+    key: "error:/shop",
+    errorPattern: "/shop",
+    modulePath: "/app/src/app/shop/error.tsx",
+    pageShouldHydrate: true,
+    isolatedBoundaries: [],
+    serverTree: false,
+    ...fields,
+  });
+
+  it("puts the error pages it can render around a page React would remove", () => {
+    const entry = generate([page({})]);
+    expect(entry).toContain(
+      '{ ...{"pattern":"/shop"}, load: farmStatusPageLoaders["error:/shop"] }',
+    );
+    expect(entry).toContain("createFarmErrorPageWrapper(React, {");
+    for (const other of [
+      generate([page({ key: "not-found", errorPattern: undefined })]),
+      // All of it is server HTML; an island or a layout of it runs in the browser.
+      generate([page({ pageShouldHydrate: false })]),
+      // The other renderers leave a failed page's DOM as it was.
+      generate([page({})], { ...REACT_RENDERER, name: "preact" }),
+      generate([]),
+    ]) {
+      expect(other).not.toContain("ErrorPage");
+    }
+  });
+});
+
 describe("the client of an app whose pages are server HTML", () => {
   const errorPage = {
     key: "error:/",
+    errorPattern: "/",
     modulePath: "/app/src/app/error.tsx",
     pageShouldHydrate: true,
     isolatedBoundaries: [],

@@ -1516,6 +1516,7 @@ window.__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ = ${JSON.stringify(page.islands)}
 window.__FARM_ISLAND_STRATEGY__ = ${serializeInlineValue(page.islandStrategy)};
 window.__FARM_PAGE_MODULE__ = ${serializeInlineValue(page.pageModule)};
 window.__FARM_LOADING_MODULE__ = null;
+window.__FARM_ERROR_PAGES__ = [];
 window.__FARM_MANIFEST__ = ${serializeInlineValue(clientManifest)};
 window.__FARM_INTEGRATION_API_MANIFEST__ = ${serializeInlineValue(getRegisteredIntegrationAPIManifest())};
 window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "null"};
@@ -2754,6 +2755,11 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
       (req as any).__FARM_LOADING_MODULE_PATH__ = loadingBoundaryEntry?.modulePath
         ? toViteModuleId(loadingBoundaryEntry.modulePath, this.config.root)
         : null;
+      (req as any).__FARM_ERROR_PAGES__ = this.routeManager.getClientErrorPages(
+        pathname,
+        route,
+        this.config.root,
+      );
       (req as any).__FARM_ROUTE_SLOTS__ = renderedRouteSlots.map((slot) => ({
         name: slot.name,
         ownerPattern: slot.ownerPattern,
@@ -4194,6 +4200,7 @@ window.__FARM_HAS_ISOLATED_CLIENT_BOUNDARIES__ = ${
 window.__FARM_ISLAND_STRATEGY__ = ${JSON.stringify((req as any).__FARM_ISLAND_STRATEGY__ || "load")};
 window.__FARM_PAGE_MODULE__ = ${JSON.stringify(relativePath)};
 window.__FARM_LOADING_MODULE__ = ${JSON.stringify((req as any).__FARM_LOADING_MODULE_PATH__ || null)};
+window.__FARM_ERROR_PAGES__ = ${JSON.stringify((req as any).__FARM_ERROR_PAGES__ || [])};
 window.__FARM_MANIFEST__ = ${JSON.stringify(clientManifest)};
 window.__FARM_INTEGRATION_API_MANIFEST__ = ${serializePlainEmptyOrJson(getRegisteredIntegrationAPIManifest())};
 window.__FARM_I18N__ = ${serializedI18n};
@@ -4551,6 +4558,7 @@ window.__FARM_PAGE_MODULE__ = ${JSON.stringify(relativePath)};
 window.__FARM_LOADING_MODULE__ = ${JSON.stringify(
         (req as any).__FARM_LOADING_MODULE_PATH__ || null,
       )};
+window.__FARM_ERROR_PAGES__ = ${JSON.stringify((req as any).__FARM_ERROR_PAGES__ || [])};
 window.__FARM_MANIFEST__ = ${JSON.stringify(clientManifest)};
 window.__FARM_INTEGRATION_API_MANIFEST__ = ${serializePlainEmptyOrJson(getRegisteredIntegrationAPIManifest())};
 window.__FARM_I18N__ = ${serializedI18n};

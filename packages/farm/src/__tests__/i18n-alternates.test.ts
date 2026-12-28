@@ -335,6 +335,7 @@ function createDevRenderer(
     }),
     getMatchingLoading: () => null,
     getMatchingErrors: () => [],
+    getClientErrorPages: () => [],
     getMatchingMetadataImage: () => null,
     getMatchingMetadataRoute: () => null,
     resolveMetadataRoutePath: () => "",

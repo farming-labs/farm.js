@@ -688,15 +688,23 @@ function resolveBrowserSourceLocation(
   sourceEvent: Event | undefined,
   clientWindow: Window,
 ): BrowserSourceLocation | undefined {
-  if (sourceEvent && "filename" in sourceEvent) {
-    const event = sourceEvent as ErrorEvent;
-    if (event.filename && event.lineno) {
-      return createSourceLocation(event.filename, event.lineno, event.colno || 1, clientWindow);
-    }
-  }
+  const event = sourceEvent && "filename" in sourceEvent ? (sourceEvent as ErrorEvent) : undefined;
+  const fromEvent =
+    event?.filename && event.lineno
+      ? createSourceLocation(event.filename, event.lineno, event.colno || 1, clientWindow)
+      : undefined;
+  // reportError() names its caller, not the line that threw, once something has read the stack, as
+  // React does to log an error a boundary caught. That line is not in the stack.
+  if (fromEvent && error.stack?.includes(`${fromEvent.url}:${fromEvent.line}:`)) return fromEvent;
+  return resolveStackLocation(error.stack, clientWindow) ?? fromEvent;
+}
 
-  if (!error.stack) return undefined;
-  for (const stackLine of error.stack.split("\n").slice(1)) {
+function resolveStackLocation(
+  stack: string | undefined,
+  clientWindow: Window,
+): BrowserSourceLocation | undefined {
+  if (!stack) return undefined;
+  for (const stackLine of stack.split("\n").slice(1)) {
     const match = stackLine
       .trim()
       .match(/\(?((?:[a-z][a-z\d+.-]*):\/\/[^)\s]+|\/[^)\s]+):(\d+):(\d+)\)?$/i);

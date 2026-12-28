@@ -155,6 +155,10 @@ export default function DashboardError({ error, reset }: { error: Error; reset: 
 The error page renders inside its folder's layouts and those above. Both run in the browser, as on
 any other page. `reset()` loads the page from the server again.
 
+With React, it also takes the page's place when the page fails in the browser, on a click for
+example. The layouts around it keep their state, and `reset()` shows the page again without a
+request. See [errors in the browser](/docs/routing#errors-in-the-browser).
+
 In production, the browser gets `error.message` only when your error page shows it. Otherwise
 `error.message` is `Internal Server Error` there, so a detail from the server stays on the server.
 Log the error on the server to see it.

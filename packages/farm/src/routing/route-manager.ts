@@ -1860,6 +1860,20 @@ export class RouteManager {
     return this.clientManifestCache?.statusPlans.get(modulePath);
   }
 
+  /** @internal The error pages the browser can show when the page at `pathname` fails there. */
+  getClientErrorPages(
+    pathname: string,
+    route: RouteEntry | null,
+    projectRoot: string = this.config.root,
+  ): Array<{ pattern: string; modulePath: string }> {
+    return this.getMatchingErrors(pathname, route)
+      .filter((entry) => this.getStatusPagePlan(entry.modulePath, projectRoot)?.shouldHydrate)
+      .map((entry) => ({
+        pattern: entry.pattern,
+        modulePath: toViteModuleId(entry.modulePath, projectRoot),
+      }));
+  }
+
   /**
    * @internal Islands-mode pages with a client component that cannot become an island. Hydrating
    * such a page whole would ship its server code to the browser, so it stays static instead.

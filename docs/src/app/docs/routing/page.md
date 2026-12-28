@@ -2171,6 +2171,28 @@ component prints reaches the visitor. A failed database call can name hosts, tab
 the message only in development, as above, or for errors your app writes for visitors. In `rsc` mode,
 production passes a generic error instead.
 
+#### Errors in the browser
+
+A client component can also fail after the page has loaded: while it renders again, or in an effect.
+With React, the nearest `error.tsx` then takes the page's place, in development and production:
+
+- The layouts of its folder and above stay on screen and keep their state. A client layout below it
+  that fails is replaced too.
+- `error` is what the component threw. `reset()` renders the page again, with fresh state.
+- The other props are `params`, `path`, `search`, and `searchParams`. Middleware data and plugin
+  context stay on the server.
+- `window` still gets its `error` event, so error monitoring works as before.
+- When the error page fails too, the next `error.tsx` above it shows.
+
+The error page has to run in the browser: add `"use client"`, as above. The browser downloads it only
+when a page fails. Errors in event handlers and promises do not reach it, as with any React error
+boundary.
+
+A client component that hydrates as an [island](/docs/server-rendering/islands) of its own is not
+part of the page, so only that island stops when it fails, and its server HTML stays. The other
+renderers leave a failed page as it was. For `{ mode: "rsc" }`, see
+[below](#with-react-server-components).
+
 ### redirect() and notFound()
 
 Import `redirect()`, `permanentRedirect()`, and `notFound()` from `@farm.js/core` or

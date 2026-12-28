@@ -2023,7 +2023,9 @@ export function Chart() {}
       "async function loadLayoutComponents(layouts = [], params = {}, source)",
     );
     expect(source).toContain("for (const layout of layouts)");
-    expect(source).toContain("function wrapWithLoadedLayouts(element, loadedLayouts, params)");
+    expect(source).toContain(
+      "function wrapWithLoadedLayouts(element, loadedLayouts, params, errorPages)",
+    );
     expect(source).toContain("for (let index = loadedLayouts.length - 1; index >= 0; index--)");
     expect(source).toContain("const layouts = Array.isArray(window.__FARM_LAYOUTS__)");
     expect(source).toContain("? window.__FARM_LAYOUTS__");

@@ -1887,6 +1887,7 @@ function createRenderer(
         ? [{ pattern: "/dashboard", modulePath: errorModulePath }]
         : [];
     },
+    getClientErrorPages: () => [],
     getMatchingMetadataImage(_pathname: string, kind: string) {
       if (!options.opengraphImage || kind !== "opengraph") {
         return null;
