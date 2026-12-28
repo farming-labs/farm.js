@@ -21,6 +21,7 @@
     "test:packed-islands": "node scripts/smoke-packed-islands.js",
     "test:packed-compiler": "node scripts/smoke-packed-app.js --template react-compiler",
     "test:ci": "node scripts/run-tests.js",
+    "test:benchmark-harness": "node benchmarks/frameworks/run.mjs --self-check && node --test benchmarks/compiler-analysis/run.test.mjs && node --test examples/react-compiler-js-framework-benchmark/scripts/prepare-metadata.test.mjs examples/react-compiler-js-framework-benchmark/scripts/summarize-official.test.mjs",
     "test:deploy-runtimes": "pnpm --filter @farm.js/core build:runtime && pnpm --dir packages/farm exec vitest run --config vitest.deploy-runtimes.config.ts",
     "test:e2e": "playwright test",
     "test:e2e:build": "pnpm --filter @farm.js/core --filter @farm.js/cli --filter @farm.js/plugin --filter @farm.js/mobile build",

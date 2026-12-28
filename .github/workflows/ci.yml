@@ -283,12 +283,9 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=12288
 
   benchmark-harness:
-    name: Benchmark Harness (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+    # The Lint job runs the same checks on Linux.
+    name: Benchmark Harness (Windows)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -300,16 +297,13 @@ jobs:
       - name: Install harness-only dependencies
         run: pnpm --dir benchmarks/frameworks --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
         env:
-          # Hard links on Windows for the reason given in the test job.
-          npm_config_package_import_method: ${{ runner.os == 'Windows' && 'hardlink' || 'auto' }}
+          # Hard links for the reason given in the test job.
+          npm_config_package_import_method: hardlink
       - name: Verify benchmark correctness and reporting guards
-        run: |
-          node benchmarks/frameworks/run.mjs --self-check
-          node --test benchmarks/compiler-analysis/run.test.mjs
-          node --test examples/react-compiler-js-framework-benchmark/scripts/prepare-metadata.test.mjs examples/react-compiler-js-framework-benchmark/scripts/summarize-official.test.mjs
+        run: pnpm test:benchmark-harness
 
   lint:
-    name: Lint
+    name: Lint and Benchmark Harness
     runs-on: ubuntu-latest
 
     steps:
@@ -336,6 +330,19 @@ jobs:
         run: |
           pnpm lint
           pnpm format:check
+
+      # The Benchmark Harness job runs these checks on Windows.
+      - name: Setup Node.js 24
+        if: ${{ !cancelled() }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+
+      - name: Verify benchmark correctness and reporting guards
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm --dir benchmarks/frameworks --filter farmjs-framework-benchmarks install --frozen-lockfile --ignore-scripts
+          pnpm test:benchmark-harness
 
   commit-attribution:
     name: Commit Attribution
@@ -443,12 +450,8 @@ jobs:
           retention-days: 7
 
   react-compiler-compat:
-    name: React Compiler (React ${{ matrix.react-version }})
+    name: React Compiler (React 18.3, 19.2, 19.3)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        react-version: [18.3.1, 19.2.8, 19.3.1]
 
     steps:
       - name: Checkout
@@ -468,26 +471,30 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build React renderer
+        id: build
         run: pnpm --filter @farm.js/react build
 
-      - name: Verify compiler runtime size budget
-        if: matrix.react-version == '19.2.8'
-        run: pnpm --filter @farm.js/react test:runtime-size
+      # The versions share one build. Each has its own step, and a failure does not skip the
+      # steps after it, so a run names every version that fails.
+      - name: Verify packaged renderer on React 18.3.1
+        run: node packages/farm-react/scripts/test-react-version.mjs 18.3.1
 
-      - name: Verify packaged renderer
-        run: node packages/farm-react/scripts/test-react-version.mjs ${{ matrix.react-version }}
+      - name: Verify packaged renderer on React 19.2.8
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node packages/farm-react/scripts/test-react-version.mjs 19.2.8
+
+      - name: Verify packaged renderer on React 19.3.1
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node packages/farm-react/scripts/test-react-version.mjs 19.3.1
+
+      # Last, because it builds the package again.
+      - name: Verify compiler runtime size budget
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: pnpm --filter @farm.js/react test:runtime-size
 
   build-examples:
     name: Build Examples
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - node-version: "22.13"
-            build_args: --skip-incompatible
-          - node-version: "24"
-            build_args: --skip-incompatible --only-with-node-engine
 
     steps:
       - name: Checkout
@@ -498,7 +505,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: "22.13"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
@@ -507,12 +514,29 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build packages
+        id: packages
         run: pnpm build
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
       - name: Build examples
-        run: pnpm build:examples -- ${{ matrix.build_args }}
+        run: pnpm build:examples -- --skip-incompatible
+
+      # The examples that declare a Node engine also build on Node 24, with the packages built
+      # above.
+      - name: Setup Node.js 24
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+
+      # Removes the first build's output, which could hide a Node 24 failure. The patterns keep
+      # only installed dependencies: a server output can hold a node_modules of its own.
+      - name: Build examples with a Node engine on Node 24
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: |
+          git clean -ffdxq -e '/examples/*/node_modules' -e '/examples/*/*/node_modules' examples
+          pnpm build:examples -- --only-with-node-engine
 
   # `pnpm test:e2e:apps` runs these suites one after another. CI splits them between this job and
   # renderer-e2e, and scripts/browser-tests-in-ci.test.js checks that every one is in ci.yml.
