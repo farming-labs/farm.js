@@ -33,6 +33,10 @@ export function warmUpRscDevEntries(
     // A module that fails to compile is reported by the request that imports it. Vite would log it
     // here too, before any page asked for it.
     environment.warmupRequest = async (url) => {
+      // The module runner takes a compiled module for one that has not changed since it ran it, so
+      // it has to be the one that compiles a changed module.
+      const known = await environment.moduleGraph.getModuleByUrl(url).catch(() => undefined);
+      if (known?.lastInvalidationTimestamp) return;
       await environment.transformRequest(url).catch(() => {});
     };
   }
