@@ -3025,6 +3025,12 @@ function toFarmPayloadRequest(request) {
   const page = url.pathname.slice(0, -'.rsc'.length);
   url.pathname = page.endsWith('/index') ? page.slice(0, -'index'.length) : page;
   const headers = new Headers(request.headers);
+  // The browser asks for the error or not-found page of the page it shows (farmShowStandInRef).
+  const standIn = /^(.*)\\/__farm_(error|not_found)(\\/?)$/.exec(url.pathname);
+  if (standIn) {
+    url.pathname = standIn[1] + standIn[3];
+    headers.set(standIn[2] === 'error' ? 'x-farm-error' : 'x-farm-not-found', '1');
+  }
   headers.set('accept', 'text/x-component');
   const payloadRequest = new Request(url, { method: request.method, headers, signal: request.signal });
   farmPayloadRequests.add(payloadRequest);

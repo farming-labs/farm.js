@@ -148,10 +148,21 @@ test("a page that fails on screen without an error.tsx shows a short message", a
   await expect(page.getByRole("heading", { name: "Works until the click" })).toBeVisible();
 });
 
+// errors: the page's own URL answers with its file, whatever the browser asks it for.
+test("a prerendered page that fails on screen shows its error.tsx", async ({ page }) => {
+  test.skip(mode === "islands", "islands mode keeps the page around what failed");
+  await page.goto("/next/prerendered");
+  await hydrated(page);
+  await page.getByRole("button", { name: "Crash" }).click();
+  await expect(page.getByTestId("prerendered-error")).toBeVisible();
+  await expect(page).toHaveURL(/\/next\/prerendered$/);
+});
+
 // not-found: a client component that calls notFound() after the page has loaded.
 for (const [where, path] of [
   ["a client page", "/next/not-found-click"],
   ["a client component of a server page", "/next/not-found-island"],
+  ["a client component of a prerendered page", "/next/prerendered"],
 ]) {
   test(`notFound() in ${where} on screen shows the not-found page`, async ({ page }) => {
     await page.goto("/next");
