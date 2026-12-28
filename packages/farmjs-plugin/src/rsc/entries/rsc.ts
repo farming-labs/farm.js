@@ -1663,9 +1663,17 @@ ${
 
   // A page answers at one spelling of its URL, as in core's servers: '/about/' with trailingSlash,
   // '/about' without. Any other spelling gets a 308 to it, before a server action runs, and a
-  // '<page>.rsc' request is sent to the payload URL of that page.
+  // '<page>.rsc' request is sent to the payload URL of that page. A rewrite keeps the URL the
+  // visitor asked for, so its destination answers at either spelling.
   const trailingSlashLocation = resolveFarmTrailingSlashRedirect(url, ${JSON.stringify(ctx.trailingSlash === true)});
-  if (trailingSlashLocation && matchRoute(url.pathname)) {
+  if (trailingSlashLocation && ${
+    // farm dev applies the config rewrites before this entry.
+    configRoutes
+      ? "!farmConfigRewritten && "
+      : ctx.development === true
+        ? "!context?.configRewritten && "
+        : ""
+  }url.pathname === initialPathname && matchRoute(url.pathname)) {
     const target = new URL(trailingSlashLocation, url);
     return applyProductionMiddlewareHeaders(new Response(null, {
       status: 308,

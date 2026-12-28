@@ -14461,7 +14461,8 @@ ${
       url,
       ${JSON.stringify(config.trailingSlash)}
     );
-    if (trailingSlashLocation) {
+    // A rewrite keeps the URL the visitor asked for, so its destination answers at either spelling.
+    if (trailingSlashLocation && new URL(farmRequestedUrl).pathname === pathname) {
       return applyProductionMiddlewareHeaders(
         farmOwnedResponse(null, {
           status: 308,

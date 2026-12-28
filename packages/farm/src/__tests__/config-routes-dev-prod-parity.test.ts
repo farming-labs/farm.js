@@ -85,12 +85,17 @@ const BASE_PATH_APP: Fixture = {
   rewrites: () => [
     { source: "/rw-about", destination: "/about" },
     { source: "/rw-slash/", destination: "/about" },
+    { source: "/rw-to-slash", destination: "/about/" },
   ],
   headers: () => [
     { source: "/about", headers: [{ key: "x-about", value: "on" }] },
     { source: "/about/", headers: [{ key: "x-about-slash", value: "on" }] },
   ],
 };`,
+  "src/app/middleware.ts": `export default async function middleware(ctx, next) {
+  if (ctx.pathname.endsWith("/mw-to-slash")) return ctx.rewrite("/console/about/");
+  return next();
+}`,
   "src/app/layout.tsx": `export default function Layout({ children }) { return <main>{children}</main>; }`,
   "src/app/page.tsx": `export default function Page() { return <h1>home page</h1>; }`,
   "src/app/about/page.tsx": `export default function Page() { return <h1>about page</h1>; }`,
@@ -301,6 +306,17 @@ const expectBasePathApp: Run = async (origin) => {
     const rewrittenSlash = await get(origin, `/console/rw-slash${slash}`);
     expect(rewrittenSlash.response.status, `/console/rw-slash${slash}`).toBe(200);
     expect(rewrittenSlash.body).toContain("about page");
+  }
+
+  // The page's other spelling redirects to it when a visitor asks for it, not behind a rewrite,
+  // which keeps the requested URL.
+  const otherSpelling = await get(origin, "/console/about/");
+  expect(otherSpelling.response.status, "/console/about/").toBe(308);
+  expect(otherSpelling.response.headers.get("location")).toBe("/console/about");
+  for (const pathname of ["/console/rw-to-slash", "/console/mw-to-slash"]) {
+    const kept = await get(origin, `${pathname}?q=1`);
+    expect(kept.response.status, pathname).toBe(200);
+    expect(kept.body).toContain("about page");
   }
 };
 

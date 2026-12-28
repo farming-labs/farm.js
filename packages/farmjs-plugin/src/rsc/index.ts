@@ -41,6 +41,7 @@ import type { HeaderConfig, RedirectConfig, RewriteConfig } from "./types.js";
 import {
   createRscConfigRouteMatchers,
   createRscConfigRoutesMiddleware,
+  isRscConfigRewritten,
   resolveRscConfigRoutes,
   type RscConfigRouteList,
   type RscDevConfigRoutes,
@@ -2429,6 +2430,7 @@ if (document.readyState === 'loading') {
                 // The rebuilt Request has no socket; the default rate-limit key
                 // needs the peer address, as the Nitro handler passes it.
                 clientAddress: req.socket?.remoteAddress,
+                configRewritten: isRscConfigRewritten(req),
               });
 
               await sendRscDevelopmentResponse(res, response);
