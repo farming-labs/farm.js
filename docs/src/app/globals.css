@@ -7,7 +7,6 @@
  * current theme runtime owns browser navigation and hydration behavior. */
 @import "@farming-labs/theme-production/pixel-border/css";
 @import "./docs-overrides.css";
-@import "./accent.css";
 @import "tailwindcss/theme.css";
 @import "tailwindcss/preflight.css" layer(preflight);
 @import "./tailwind-v3-preflight.css" layer(preflight);
