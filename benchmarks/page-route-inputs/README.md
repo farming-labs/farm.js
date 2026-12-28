@@ -123,15 +123,14 @@ if they were the same workload.
 
 ## Isolated runner
 
-Manually dispatch the existing `CI` workflow with `page-route-inputs-benchmark` enabled. Select
+Manually dispatch the `Benchmark Diagnostics` workflow with `page-route-inputs-benchmark` enabled. Select
 `page-route-baseline: segments` for the fixed-length follow-up, or leave `inputs` for the earlier
 split/decode comparison. The
 `Page Route Inputs Diagnostic` job runs focused correctness tests, then two full timing comparisons,
 two isolated short catch-all comparisons and two warmed catch-all comparisons sequentially without
 other work in that job. Two warmed comparisons each also isolate the static-hit and generic-matcher
 controls. Artifact `page-route-inputs-<commit>` retains all ten JSON
-files for 14 days. This optional job is skipped on ordinary PR/push runs. The workflow also runs its
-normal CI jobs. A successful diagnostic means it ran and its controls passed; inspect distributions,
+files for 14 days. A successful diagnostic means it ran and its controls passed; inspect distributions,
 static/generic controls and setup costs before claiming a speedup.
 
 Do not run builds/tests beside local timings. An initial shared-M1 run at load 19.60 → 55.41 produced
