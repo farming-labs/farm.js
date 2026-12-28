@@ -1342,6 +1342,20 @@ test("the app's stylesheet loads", async ({ page }) => {
   );
 });
 
+test("a reload keeps the page state", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto("/hooks");
+  await hydrated(page);
+  await expect(page.getByTestId("probe-page-state")).toHaveAttribute("data-ready", "true");
+  await page.getByRole("button", { name: "page state: none" }).click();
+  await expect(page.getByRole("button", { name: "page state: details" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("probe-page-state")).toHaveAttribute("data-ready", "true");
+  await expect(page.getByRole("button", { name: "page state: details" })).toBeVisible();
+  // The server renders the page without it. React would report HTML that does not match.
+  expect(errors).toEqual([]);
+});
+
 test("client components use Farm's router hooks, page state, blocker and Link", async ({
   page,
 }) => {

@@ -293,6 +293,19 @@ test.describe("Framework feature integration", () => {
     await expect(page).toHaveURL(/\/feature-lab\/products\/44\?locale=am$/);
   });
 
+  test("a reload keeps the page state", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto("/feature-lab");
+    await page.getByTestId("push-page-state").click();
+    await expect(page.getByTestId("page-state")).toHaveText("details");
+    await page.reload();
+    await expect(page.getByTestId("client-runtime-boundary")).toHaveText("runtime:client");
+    await expect(page.getByTestId("page-state")).toHaveText("details");
+    // The server renders the page without it. React would report HTML that does not match.
+    expect(errors).toEqual([]);
+  });
+
   test("supports page state, blocking, pending navigation, and view transitions", async ({
     page,
   }) => {
