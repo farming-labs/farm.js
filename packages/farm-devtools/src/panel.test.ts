@@ -165,7 +165,7 @@ describe("Traffic view", () => {
   it("explains how to enable traffic classification when disabled", async () => {
     const root = await openTraffic({
       enabled: false,
-      counts: { "training-crawler": 0, "search-crawler": 0, agent: 0, human: 0 },
+      counts: { "training-crawler": 0, "search-crawler": 0, agent: 0, unknown: 0 },
       recent: [],
     });
     expect(root.textContent).toContain("observability.tracing.classifyTraffic");
@@ -174,7 +174,7 @@ describe("Traffic view", () => {
   it("renders counts, escapes values, and filters by category and query", async () => {
     const root = await openTraffic({
       enabled: true,
-      counts: { "training-crawler": 1, "search-crawler": 1, agent: 1, human: 2 },
+      counts: { "training-crawler": 1, "search-crawler": 1, agent: 1, script: 2 },
       recent: [
         {
           timestamp: "2026-12-20T10:00:00.000Z",
@@ -199,7 +199,7 @@ describe("Traffic view", () => {
           pathname: "/<script>alert(1)</script>",
           status: 200,
           durationMs: 5,
-          traffic: { category: "human" },
+          traffic: { category: "script" },
         },
       ],
     });
@@ -208,6 +208,11 @@ describe("Traffic view", () => {
     expect(root.querySelector('[data-count="traffic"]')?.textContent).toBe("3");
     expect(root.textContent).toContain("GPTBot");
     expect(root.textContent).toContain("ChatGPT-User");
+    expect(root.querySelector(".fd-stat-value")?.textContent).toBe("5");
+    expect(root.textContent).not.toContain("Human");
+    root.querySelector<HTMLButtonElement>('[data-traffic-category="script"]')!.click();
+    expect(root.querySelectorAll(".fd-traffic-row")).toHaveLength(1);
+    expect(root.querySelector(".fd-traffic-row")?.textContent).toContain("Script");
 
     root.querySelector<HTMLButtonElement>('[data-traffic-category="agent"]')!.click();
     expect(root.querySelectorAll(".fd-traffic-row")).toHaveLength(1);

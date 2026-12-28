@@ -57,7 +57,7 @@ the separate Hints plugin.
 | Systems     | Integration routes, middleware/provider/model counts, request middleware, and KV mount metadata.                                |
 | Plugins     | Active Farm.js plugins in execution order, with versions and declared server/client hook names.                                 |
 | Runtime     | Deployment target, Nitro preset, output directory, schedules, workflows, layers, feature switches, and environment key names.   |
-| Traffic     | Classified AI crawler, user-triggered agent, and human requests when `observability.tracing.classifyTraffic` is enabled.        |
+| Traffic     | Local request counts and the last 100 classified requests, with filters by category and path.                                   |
 | Inspect     | Source and served JavaScript for already-transformed browser modules, with imports and importers.                               |
 | Diagnostics | Runtime configuration checks shared with `farm doctor`. These are not TypeScript or accessibility checks.                       |
 | Snapshot    | The current JSON snapshot, with syntax highlighting and copy support.                                                           |
@@ -65,7 +65,25 @@ the separate Hints plugin.
 Use **Refresh** to capture the latest workspace state. The footer pairs Hints-style
 **Development only** and **Esc to close** labels with the snapshot time and copy feedback.
 If the server becomes unavailable, DevTools identifies the stale snapshot instead
-of silently presenting it as current. Press `/` in Routes or API to focus its filter.
+of silently presenting it as current. Press `/` in Routes, API or Traffic to focus its filter.
+
+### Inspect local traffic
+
+Set [`observability.tracing.classifyTraffic`](/docs/observability#tag-ai-crawler-and-agent-traffic-in-request-spans)
+to `true` and start `farm dev`. To simulate a request from an AI crawler, use your development URL.
+
+```bash
+curl -A "GPTBot/1.2" http://localhost:3000/
+```
+
+Open **Traffic**, select **Refresh**, then filter by **Training crawler**. The totals cover
+this server's current session. Filters apply to the 100 most recent requests. A row shows the method,
+path, category, known AI client, status and duration. With an active OpenTelemetry span, the
+snapshot can also include a matched route and trace ID.
+
+The development server skips DevTools requests and ignored paths. It keeps paths in memory
+without query strings or raw headers. Reconfiguring tracing or restarting the server clears
+the history. Production traces go to your configured exporter and never appear here.
 
 ### Plugin registration
 

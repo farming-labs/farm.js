@@ -3,10 +3,9 @@ import {
   classifyFarmTraffic,
   type FarmTrafficCategory,
   type FarmTrafficClassification,
-} from "./agent-crawlers";
+} from "./agent-identity";
 import { FARM_DEVTOOLS_PATH } from "./devtools-config";
 import type { FarmEvent } from "./observability";
-import { isFarmDeployedRuntime } from "./utils/runtime-env";
 
 type OtelApiModule = typeof import("@opentelemetry/api");
 
@@ -69,10 +68,9 @@ export interface FarmTracingConfig {
   /** Path prefixes that should not create request spans. */
   ignorePaths?: readonly string[];
   /**
-   * Classify request `User-Agent` headers using `FARM_AI_CRAWLERS` into
-   * `training-crawler`, `search-crawler`, `agent`, or `human`, attach
-   * `farm.traffic.category` (and `farm.traffic.agent`) to request spans, and
-   * buffer recent requests for DevTools outside production.
+   * Tag request spans with the declared client category and known AI client name.
+   * Only the development server keeps recent requests for DevTools.
+   * @default false
    */
   classifyTraffic?: boolean;
 }
@@ -147,8 +145,10 @@ const DEFAULT_IGNORED_PATHS = [
 ];
 
 const TRACING_RUNTIME = Symbol.for("@farm.js/core/tracing-runtime/v1");
+const TRAFFIC_RUNTIME = Symbol.for("@farm.js/core/traffic-runtime/v1");
 const runtime = globalThis as typeof globalThis & {
   [TRACING_RUNTIME]?: FarmResolvedTracingConfig;
+  [TRAFFIC_RUNTIME]?: Set<TrafficSession>;
 };
 // Match the shared event bus across separately loaded core entries. Otherwise an
 // external plugin's events would reach listeners but silently lose trace context.
@@ -156,48 +156,100 @@ const tracingState = (runtime[TRACING_RUNTIME] ??= normalizeFarmTracingConfig(fa
 
 const MAX_RECENT_TRAFFIC_REQUESTS = 100;
 
-interface SharedTrafficState {
+interface TrafficHistory {
   counts: Record<FarmTrafficCategory, number>;
   recent: FarmTracedRequestRecord[];
-  spanRoutes: WeakMap<Span, string>;
 }
 
-const TRAFFIC_RUNTIME = Symbol.for("@farm.js/core/traffic-runtime/v1");
-const trafficRuntime = globalThis as typeof globalThis & {
-  [TRAFFIC_RUNTIME]?: SharedTrafficState;
-};
+interface TrafficSession {
+  history?: TrafficHistory;
+}
+
+type TracedRequestOptions = FarmRequestSpanOptions & { [TRAFFIC_RUNTIME]?: TrafficSession };
+
+// Only requests handled by this Vite server belong to its history. Other servers
+// and production handlers can share its process, even with NODE_ENV unset.
+export function startFarmDevtoolsTraffic() {
+  const sessions = (runtime[TRAFFIC_RUNTIME] ??= new Set<TrafficSession>());
+  const session: TrafficSession = {};
+  sessions.add(session);
+  const options: TracedRequestOptions = { [TRAFFIC_RUNTIME]: session };
+  return {
+    options,
+    summary: () => trafficSummary(session),
+    dispose() {
+      sessions.delete(session);
+      delete session.history;
+      if (!sessions.size && runtime[TRAFFIC_RUNTIME] === sessions) delete runtime[TRAFFIC_RUNTIME];
+    },
+  };
+}
+
+function clearTrafficHistory(): void {
+  // In-flight requests keep their original history and cannot repopulate a new one.
+  runtime[TRAFFIC_RUNTIME]?.forEach((session) => {
+    delete session.history;
+  });
+}
 
 function emptyTrafficCounts(): Record<FarmTrafficCategory, number> {
   return {
     "training-crawler": 0,
     "search-crawler": 0,
+    crawler: 0,
     agent: 0,
-    human: 0,
+    harness: 0,
+    search: 0,
+    preview: 0,
+    monitor: 0,
+    bot: 0,
+    script: 0,
+    browser: 0,
+    unknown: 0,
   };
 }
 
-const trafficState = (trafficRuntime[TRAFFIC_RUNTIME] ??= {
-  counts: emptyTrafficCounts(),
-  recent: [],
-  spanRoutes: new WeakMap<Span, string>(),
-});
-
-function recordTrafficRequest(record: FarmTracedRequestRecord): void {
-  trafficState.counts[record.traffic.category] += 1;
-  trafficState.recent.unshift(record);
-  if (trafficState.recent.length > MAX_RECENT_TRAFFIC_REQUESTS) {
-    trafficState.recent.length = MAX_RECENT_TRAFFIC_REQUESTS;
-  }
+function trafficHistory(
+  session: TrafficSession | undefined,
+  pathname: string,
+): TrafficHistory | undefined {
+  if (!session || !runtime[TRAFFIC_RUNTIME]?.has(session)) return;
+  if (
+    pathname === FARM_DEVTOOLS_PATH ||
+    pathname === `${FARM_DEVTOOLS_PATH}.json` ||
+    pathname.startsWith(`${FARM_DEVTOOLS_PATH}/`)
+  )
+    return;
+  return (session.history ??= { counts: emptyTrafficCounts(), recent: [] });
 }
 
+function recordTrafficRequest(history: TrafficHistory, record: FarmTracedRequestRecord): void {
+  history.counts[record.traffic.category] += 1;
+  history.recent.unshift(record);
+  if (history.recent.length > MAX_RECENT_TRAFFIC_REQUESTS) history.recent.pop();
+}
+
+/** A copy of local traffic, empty unless exactly one DevTools server is active. */
 export function getFarmTrafficSummary(): FarmTrafficSummary {
+  const sessions = runtime[TRAFFIC_RUNTIME];
+  return trafficSummary(sessions?.size === 1 ? sessions.values().next().value : undefined);
+}
+
+function trafficSummary(session?: TrafficSession): FarmTrafficSummary {
+  const active = session && runtime[TRAFFIC_RUNTIME]?.has(session);
+  const history = active ? session.history : undefined;
   return {
-    enabled: tracingState.enabled && tracingState.classifyTraffic,
-    counts: { ...trafficState.counts },
-    recent: trafficState.recent.map((entry) => ({
-      ...entry,
-      traffic: { ...entry.traffic },
-    })),
+    enabled:
+      !!active &&
+      tracingState.enabled &&
+      tracingState.classifyTraffic &&
+      tracingState.spans.has("request"),
+    counts: history ? { ...history.counts } : emptyTrafficCounts(),
+    recent:
+      history?.recent.map((entry) => ({
+        ...entry,
+        traffic: { ...entry.traffic },
+      })) ?? [],
   };
 }
 
@@ -232,13 +284,14 @@ export function normalizeFarmTracingConfig(
     recordEvents: config.recordEvents ?? true,
     attributes: { ...config.attributes },
     ignorePaths: [...DEFAULT_IGNORED_PATHS, ...(config.ignorePaths ?? [])],
-    classifyTraffic: config.classifyTraffic ?? false,
+    classifyTraffic: config.classifyTraffic === true,
   };
 }
 
 export function configureFarmTracing(
   config: FarmTracingUserConfig | FarmResolvedTracingConfig | undefined,
 ): void {
+  clearTrafficHistory();
   if (isResolvedFarmTracingConfig(config)) {
     Object.assign(tracingState, {
       ...config,
@@ -280,8 +333,7 @@ export function hasActiveFarmTracing(): boolean {
 
 export function resetFarmTracing(): void {
   Object.assign(tracingState, normalizeFarmTracingConfig(false));
-  trafficState.counts = emptyTrafficCounts();
-  trafficState.recent.length = 0;
+  clearTrafficHistory();
 }
 
 // Where @opentelemetry/api 1.x registers its globals, and the context key of the active span. Both
@@ -343,7 +395,7 @@ export async function runWithFarmSpan<T>(
 export async function _runWithFarmRequestSpan<T>(
   request: Request,
   handler: () => T | Promise<T>,
-  options: FarmRequestSpanOptions = {},
+  options: TracedRequestOptions = {},
 ): Promise<T> {
   const startedAt = Date.now();
   const url =
@@ -363,6 +415,8 @@ export async function _runWithFarmRequestSpan<T>(
     }
   }
 
+  const traffic = tracingState.classifyTraffic ? classifyFarmTraffic(request) : undefined;
+  const history = traffic && trafficHistory(options[TRAFFIC_RUNTIME], url.pathname);
   const otel = await loadOtelApi();
   const extractedContext = otel.propagation.extract(otel.context.active(), request.headers, {
     keys(carrier) {
@@ -372,10 +426,12 @@ export async function _runWithFarmRequestSpan<T>(
       return carrier.get(key) ?? undefined;
     },
   });
-  const requestContext = extractedContext.setValue(
+  let requestContext = extractedContext.setValue(
     otelRuntime.requestMethodContextKey!,
     request.method,
   );
+  const matchedRoute: { route?: string } | undefined = history ? {} : undefined;
+  if (matchedRoute) requestContext = requestContext.setValue(TRAFFIC_RUNTIME, matchedRoute);
   const tracer = otel.trace.getTracer(FARM_TRACER_NAME);
   const attributes: Attributes = {
     ...tracingState.attributes,
@@ -385,65 +441,44 @@ export async function _runWithFarmRequestSpan<T>(
     "server.address": url.hostname,
   };
   if (url.port) attributes["server.port"] = Number(url.port);
-  const traffic = tracingState.classifyTraffic
-    ? classifyFarmTraffic(request.headers.get("user-agent"))
-    : undefined;
   if (traffic) {
     attributes["farm.traffic.category"] = traffic.category;
     if (traffic.agent) attributes["farm.traffic.agent"] = traffic.agent;
   }
-  const shouldRecordTraffic =
-    traffic !== undefined &&
-    !isFarmDeployedRuntime() &&
-    !url.pathname.startsWith(FARM_DEVTOOLS_PATH);
 
   return await tracer.startActiveSpan(
     `${request.method} ${url.pathname}`,
     { kind: OTEL_SPAN_KIND_SERVER, attributes },
     requestContext,
     async (span) => {
-      options.onStart?.();
+      let status = 500;
       try {
+        options.onStart?.();
         const result = await handler();
-        const status = resolveResultStatus(result, options);
-        const durationMs = Date.now() - startedAt;
+        status = resolveResultStatus(result, options);
         setResponseStatus(span, status);
-        if (shouldRecordTraffic) {
-          const route = trafficState.spanRoutes.get(span);
+        options.onComplete?.(status, Date.now() - startedAt);
+        return result;
+      } catch (error) {
+        status = 500;
+        recordSpanError(span, error);
+        options.onError?.(error, Date.now() - startedAt);
+        throw error;
+      } finally {
+        if (traffic && history) {
+          const route = matchedRoute?.route;
           const traceId = getSpanTraceContext(otel, span)?.traceId;
-          recordTrafficRequest({
+          recordTrafficRequest(history, {
             timestamp: new Date(startedAt).toISOString(),
             method: request.method,
             pathname: url.pathname,
             ...(route ? { route } : {}),
             status,
-            durationMs,
+            durationMs: Date.now() - startedAt,
             traffic,
             ...(traceId ? { traceId } : {}),
           });
         }
-        options.onComplete?.(status, durationMs);
-        return result;
-      } catch (error) {
-        const durationMs = Date.now() - startedAt;
-        recordSpanError(span, error);
-        if (shouldRecordTraffic) {
-          const route = trafficState.spanRoutes.get(span);
-          const traceId = getSpanTraceContext(otel, span)?.traceId;
-          recordTrafficRequest({
-            timestamp: new Date(startedAt).toISOString(),
-            method: request.method,
-            pathname: url.pathname,
-            ...(route ? { route } : {}),
-            status: 500,
-            durationMs,
-            traffic,
-            ...(traceId ? { traceId } : {}),
-          });
-        }
-        options.onError?.(error, durationMs);
-        throw error;
-      } finally {
         span.end();
       }
     },
@@ -466,7 +501,8 @@ export function recordFarmEventTrace(event: FarmEvent): FarmTraceContext | undef
       activeSpan.updateName(`${method} ${event.route}`);
       activeSpan.setAttribute("http.route", event.route);
       activeSpan.setAttribute("farm.route", event.route);
-      trafficState.spanRoutes.set(activeSpan, event.route);
+      const match = activeContext.getValue(TRAFFIC_RUNTIME) as { route?: string } | undefined;
+      if (match) match.route = event.route;
     }
 
     if (tracingState.recordEvents) {

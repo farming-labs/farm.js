@@ -13,11 +13,7 @@ import type { FarmConfig } from "./types";
 import type { IgnoredRouteFile } from "./routing/route-manager";
 import { describeIgnoredAppRouteFile } from "./routing/scan-app-dir";
 import type { FarmPlugin } from "./plugin";
-import {
-  getFarmTrafficSummary,
-  normalizeFarmObservabilityConfig,
-  type FarmTrafficSummary,
-} from "./observability";
+import type { FarmTrafficSummary } from "./observability";
 import type { FarmDiscoveredWorkflow } from "./workflows";
 
 type RouteMapEntry = {
@@ -624,19 +620,6 @@ export async function createFarmDevtoolsSnapshot(
   const docsEnabled = featureEnabled(docs);
   const allRoutes = sortByPath([...pageRoutes, ...layoutRoutes, ...loadingRoutes, ...errorRoutes]);
   const plugins = collectPlugins(input.plugins ?? []);
-  const resolvedTracing = normalizeFarmObservabilityConfig(config.observability).tracing;
-  const trafficClassification = resolvedTracing.enabled && resolvedTracing.classifyTraffic;
-  const trafficSummary = input.traffic ?? getFarmTrafficSummary();
-  const traffic: FarmTrafficSummary = {
-    enabled: input.traffic
-      ? input.traffic.enabled
-      : trafficSummary.enabled || trafficClassification,
-    counts: { ...trafficSummary.counts },
-    recent: trafficSummary.recent.map((entry) => ({
-      ...entry,
-      traffic: { ...entry.traffic },
-    })),
-  };
 
   return {
     generatedAt: (input.now?.() || new Date()).toISOString(),
@@ -692,9 +675,9 @@ export async function createFarmDevtoolsSnapshot(
       serverActions: Boolean(config.experimental?.serverActions),
       optimizedBoundary: Boolean(config.experimental?.optimizedBoundary),
       observability: featureEnabled(config.observability),
-      trafficClassification,
+      trafficClassification: input.traffic?.enabled ?? false,
     },
-    traffic,
+    traffic: input.traffic,
     diagnostics,
   };
 }

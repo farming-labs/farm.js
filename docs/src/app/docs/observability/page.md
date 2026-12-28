@@ -299,9 +299,9 @@ reports them.
 
 ## Tag AI crawler and agent traffic in request spans
 
-Request span traffic classification is opt-in. Enable `classifyTraffic` under `observability.tracing`
-to tag incoming request spans with `farm.traffic.category` and, when a known AI token matches,
-`farm.traffic.agent`:
+Set `observability.tracing.classifyTraffic` to label request spans in **development and
+production**. It defaults to `false`, including when you set `tracing: true`. If you select
+specific span types, include `"request"`. Paths in `ignorePaths` have no request span.
 
 ```ts title="farm.config.ts"
 import { defineConfig } from "@farm.js/core";
@@ -315,24 +315,35 @@ export default defineConfig({
 });
 ```
 
-`classifyFarmTraffic(userAgent)` reads from the shared `FARM_AI_CRAWLERS` list used by
-`agent.crawlers` `robots.txt` generation so robots rules and span tags never drift apart.
-User-triggered agents (`FARM_AI_USER_AGENTS`: `ChatGPT-User`, `Claude-User`, and `Perplexity-User`)
-are split out of the `search` group for tracing while remaining in `FARM_AI_CRAWLERS.search` so
-generated `robots.txt` output is unchanged.
+With an [OpenTelemetry exporter](#opentelemetry-quick-start), you can filter production
+requests by `farm.traffic.category` and, for known AI clients, `farm.traffic.agent`.
+For example, a request to `/pricing` from `ChatGPT-User/1.0` gets the category `agent`
+and the name `ChatGPT-User`. Farm.js keeps no production request history for DevTools.
 
-| Category           | Meaning                                                                                    |
-| ------------------ | ------------------------------------------------------------------------------------------ |
-| `training-crawler` | AI training crawlers (`GPTBot`, `ClaudeBot`, `Google-Extended`, `CCBot`, and similar).     |
-| `search-crawler`   | AI search index crawlers (`OAI-SearchBot`, `Claude-SearchBot`, `PerplexityBot`).           |
-| `agent`            | User-triggered AI fetchers (`ChatGPT-User`, `Claude-User`, `Perplexity-User`).             |
-| `human`            | Requests whose `User-Agent` does not match a known AI crawler or agent token (no `agent`). |
+`classifyFarmTraffic(request)` from `@farm.js/core` or `@farm.js/core/observability` returns
+the same labels. It uses [the client identity Farm.js Infra reads from request headers](/docs/infra-analytics#which-client-sent-a-request).
+Pass a full `Request` when possible. With only a User-Agent string, it cannot see browser
+fetch metadata, MCP headers or `Signature-Agent`.
 
-Raw `User-Agent` headers are never attached to spans. Outside production, Farm.js also keeps a
-bounded list of the 100 most recent classified requests (path only, never query strings) for the
-**Traffic** view in `@farm.js/devtools`. Requests under `/__farm/devtools` and `ignorePaths` are
-excluded. The matched route pattern and trace ID are recorded only while an OpenTelemetry SDK is
-registered, for example through `@farm.js/otel`; without one, the view shows the request path.
+| `farm.traffic.category`                                               | Example `farm.traffic.agent`                                                 |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `training-crawler`                                                    | `GPTBot`, `ClaudeBot`, `CCBot`                                               |
+| `search-crawler`                                                      | `OAI-SearchBot`, `Claude-SearchBot`, `PerplexityBot`                         |
+| `crawler`                                                             | `Amazonbot` and other recognized AI crawlers without a specific policy group |
+| `agent`                                                               | `ChatGPT-User`, `MistralAI-User`, `Claude-User`                              |
+| `harness`                                                             | `Claude Code`, `Codex`, `MCP client`                                         |
+| `browser`, `search`, `preview`, `monitor`, `bot`, `script`, `unknown` | Omitted                                                                      |
+
+Only recognized AI crawlers get a more specific label from the `FARM_AI_CRAWLERS`
+groups used for `robots.txt`. User-triggered fetchers in the search policy
+(`FARM_AI_USER_AGENTS`) keep their `agent` category. Missing or conflicting identities
+stay `unknown`. Any client can send these headers. Never use them to grant access.
+
+**During development**, the [Traffic view](/docs/plugins/devtools#inspect-local-traffic)
+works without an exporter. `getFarmTrafficSummary()` from `@farm.js/core/observability`
+returns a copy of the counts and up to 100 recent requests. It returns an empty summary
+when no DevTools server is active or when more than one shares the process. Each server
+shows only its own requests. The labels and history omit raw headers and query strings.
 
 ## Middleware event payloads
 

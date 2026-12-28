@@ -1,11 +1,26 @@
 import "@fontsource-variable/geist/index.css";
 import "@fontsource-variable/geist-mono/index.css";
 import "./panel.css";
-import type { FarmDevtoolsSnapshot } from "@farm.js/core";
+import type { FarmDevtoolsSnapshot, FarmTrafficCategory } from "@farm.js/core";
 import type { InspectedModule, ModuleDetails } from "./types.js";
 import { DEVTOOLS_PATH } from "./types.js";
 import { codeBlock, createShortcutMatcher, escapeHtml as esc, heading, property } from "./ui.js";
 import { icon } from "./icons.js";
+
+const trafficLabels: Record<FarmTrafficCategory, string> = {
+  "training-crawler": "Training crawler",
+  "search-crawler": "AI search crawler",
+  crawler: "Other AI crawler",
+  agent: "Agent",
+  harness: "Coding agent or MCP",
+  search: "Search engine",
+  preview: "Link preview",
+  monitor: "Monitor",
+  bot: "Bot",
+  script: "Script",
+  browser: "Browser",
+  unknown: "Unknown",
+};
 
 export function startPanel(root: HTMLElement) {
   const window = root.ownerDocument.defaultView!;
@@ -33,8 +48,7 @@ export function startPanel(root: HTMLElement) {
   let snapshot: FarmDevtoolsSnapshot | undefined;
   let selectedRoute = 0;
   let selectedApi = 0;
-  let selectedTrafficCategory: "all" | "training-crawler" | "search-crawler" | "agent" | "human" =
-    "all";
+  let selectedTrafficCategory: "all" | FarmTrafficCategory = "all";
   let trafficQuery = "";
   let selectedModule = "";
   let modules: InspectedModule[] = [];
@@ -288,56 +302,43 @@ export function startPanel(root: HTMLElement) {
       const snippet = `observability: {\n  tracing: {\n    classifyTraffic: true,\n  },\n}`;
       copyValues.set("traffic-config", snippet);
       main.innerHTML =
-        heading(
-          "Traffic",
-          "Classified AI crawler, user-triggered agent, and human requests.",
-          "Disabled",
-        ) +
+        heading("Traffic", "Inspect requests to this development server.", "Disabled") +
         `<section class="fd-section fd-flush-top">${empty(
-          "Traffic classification is off. Enable observability.tracing.classifyTraffic in farm.config.ts to tag request spans and inspect recent requests here.",
+          "Enable observability.tracing.classifyTraffic in farm.config.ts and include request spans if you select specific span types.",
         )}${codeBlock(snippet, "farm.config.ts", "traffic-config")}</section>`;
       return;
     }
-    const categories = [
-      ["all", "All"],
-      ["training-crawler", "Training crawler"],
-      ["search-crawler", "Search crawler"],
-      ["agent", "Agent"],
-      ["human", "Human"],
-    ] as const;
-    const labelFor = (category: string) =>
-      category === "training-crawler"
-        ? "Training crawler"
-        : category === "search-crawler"
-          ? "Search crawler"
-          : category === "agent"
-            ? "Agent"
-            : "Human";
+    const { counts, recent } = traffic;
+    const present = new Set(recent.map((entry) => entry.traffic.category));
+    const categories = Object.entries(trafficLabels).filter(([value]) =>
+      present.has(value as FarmTrafficCategory),
+    );
+    categories.unshift(["all", "All"]);
+    if (selectedTrafficCategory !== "all" && !present.has(selectedTrafficCategory))
+      selectedTrafficCategory = "all";
     const toneFor = (category: string) =>
       category === "training-crawler"
         ? ' data-tone="warn"'
         : category === "search-crawler" || category === "agent"
           ? ' data-tone="info"'
           : "";
-    const counts = traffic.counts;
-    const recent = traffic.recent;
     main.innerHTML =
       heading(
         "Traffic",
-        "Classified AI crawler, user-triggered agent, and human requests.",
-        "Tracing active",
+        "Session totals and the last 100 requests to this development server.",
+        "Local history",
       ) +
       `<div class="fd-stats fd-stats-4">${(
         [
+          ["All requests", Object.values(counts).reduce((total, count) => total + count, 0)],
           ["Training crawlers", counts["training-crawler"]],
-          ["Search crawlers", counts["search-crawler"]],
-          ["Agents", counts.agent],
-          ["Human", counts.human],
+          ["AI search crawlers", counts["search-crawler"]],
+          ["Agent fetches", counts.agent],
         ] as const
       )
         .map(
           ([label, value]) =>
-            `<div class="fd-stat"><span class="fd-label">${esc(label)}</span><span class="fd-stat-value">${value}</span></div>`,
+            `<div class="fd-stat"><span class="fd-label">${esc(label)}</span><span class="fd-stat-value">${esc(value)}</span></div>`,
         )
         .join(
           "",
@@ -348,7 +349,7 @@ export function startPanel(root: HTMLElement) {
         )
         .join(
           "",
-        )}</div><label class="fd-search">${icon("search")}<input type="search" aria-label="Filter traffic requests" placeholder="Filter by path, route, agent, or method…" value="${esc(trafficQuery)}" data-filter><kbd>/</kbd></label></div><section class="fd-section fd-flush-top" data-traffic-list></section>`;
+        )}</div><label class="fd-search">${icon("search")}<input type="search" aria-label="Filter traffic requests" placeholder="Filter by path, agent, or method…" value="${esc(trafficQuery)}" data-filter><kbd>/</kbd></label></div><section class="fd-section fd-flush-top" data-traffic-list></section>`;
 
     const filter = main.querySelector<HTMLInputElement>("[data-filter]")!;
     const list = main.querySelector<HTMLElement>("[data-traffic-list]")!;
@@ -365,6 +366,7 @@ export function startPanel(root: HTMLElement) {
           entry.pathname,
           entry.route ?? "",
           entry.traffic.category,
+          trafficLabels[entry.traffic.category],
           entry.traffic.agent ?? "",
         ]
           .join(" ")
@@ -375,7 +377,7 @@ export function startPanel(root: HTMLElement) {
         filtered
           .map(
             (entry) =>
-              `<div class="fd-traffic-row"><span class="fd-mono">${esc(entry.method)}</span><div class="fd-traffic-path">${inlineCode(entry.route || entry.pathname)}${entry.route && entry.route !== entry.pathname ? `<p class="fd-subtitle">${esc(entry.pathname)}</p>` : ""}</div><span class="fd-tag"${toneFor(entry.traffic.category)}>${esc(labelFor(entry.traffic.category))}</span><span class="fd-preview-meta">${esc(entry.traffic.agent || "—")}</span><span class="fd-mono fd-preview-meta">${entry.status} · ${entry.durationMs}ms</span></div>`,
+              `<div class="fd-traffic-row"><span class="fd-mono fd-traffic-method">${esc(entry.method)}</span><div class="fd-traffic-path">${inlineCode(entry.route || entry.pathname)}${entry.route && entry.route !== entry.pathname ? `<p class="fd-subtitle">${esc(entry.pathname)}</p>` : ""}</div><span class="fd-tag"${toneFor(entry.traffic.category)}>${esc(trafficLabels[entry.traffic.category] ?? "Unknown")}</span><span class="fd-traffic-name">${esc(entry.traffic.agent ?? "")}</span><span class="fd-mono fd-traffic-status">${esc(entry.status)} · ${esc(entry.durationMs)}ms</span></div>`,
           )
           .join("") ||
         empty(

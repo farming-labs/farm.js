@@ -27,3 +27,6 @@ implementation changes default behavior.
 | [0020: Merge islands' shared client code by the routes that load it](./0020-route-chunk-groups.md)       | Implemented (islands mode)                 |                                                            |
 | [0021: Let layouts size the page](./0021-page-layout.md)                                                 | Implemented                                |                                                            |
 | [0022: Keep the current page when a resource hint fails](./0022-preload-recovery.md)                     | Implemented                                |                                                            |
+| [0023: Request traffic in tracing and DevTools](./0023-request-traffic.md)                               | Implemented                                | [#1803][traffic]                                           |
+
+[traffic]: https://github.com/farming-labs/farm.js/issues/1803

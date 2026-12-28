@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { PluginManager } from "../plugin";
 import { createFarmDevtoolsSnapshot } from "../devtools";
+import { getFarmTrafficSummary } from "../observability";
 import { renderFarmDevtoolsHtml } from "../devtools-ui";
 
 describe("farm devtools", () => {
@@ -271,13 +272,19 @@ describe("farm devtools", () => {
     expect(snapshot.features.openapi).toBe(true);
     expect(snapshot.features.optimizedBoundary).toBe(true);
     expect(snapshot.features.trafficClassification).toBe(false);
-    expect(snapshot.traffic?.enabled).toBe(false);
+    expect(snapshot.traffic).toBeUndefined();
   });
 
   it("reports traffic classification state and summary when enabled", async () => {
     const traffic = {
       enabled: true,
-      counts: { "training-crawler": 1, "search-crawler": 2, agent: 3, human: 4 },
+      counts: {
+        ...getFarmTrafficSummary().counts,
+        "training-crawler": 1,
+        "search-crawler": 2,
+        agent: 3,
+        browser: 4,
+      },
       recent: [
         {
           timestamp: "2026-07-20T10:00:00.000Z",

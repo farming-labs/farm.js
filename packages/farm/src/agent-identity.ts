@@ -1,4 +1,4 @@
-import { emitFarmEvent } from "./observability";
+import { FARM_AI_CRAWLERS } from "./agent-crawlers";
 
 /**
  * Recognizes the client behind a request from what it declares: its User-Agent token, an
@@ -259,27 +259,63 @@ export function classifyFarmAgent(userAgent: string | null | undefined): FarmAge
  * A client that declares none of these, or two vendors at once, is `unknown`.
  */
 export function classifyFarmClient(request: Request): FarmClientIdentity {
-  const { headers } = request;
-  const client = _classifyFarmMCPSession(headers.get("mcp-session-id"));
+  return classifyClient(request.headers.get("user-agent"), request);
+}
+
+function classifyClient(header: string | null | undefined, request?: Request): FarmClientIdentity {
+  const headers = request?.headers;
+  const client = _classifyFarmMCPSession(headers?.get("mcp-session-id"));
   if (client) return client;
-  const userAgent = (headers.get("user-agent") ?? "").slice(0, 2048);
+  const userAgent = (header ?? "").slice(0, 2048);
   const match = matchToken(userAgent);
   if (match === false) return { ...UNKNOWN };
   if (match && AI_CATEGORIES.has(match.category)) return declared(match);
   // ChatGPT agent browses with a Chrome user-agent and signs its requests (Web Bot Auth).
-  if (/"https:\/\/chatgpt\.com\/?"/i.test(headers.get("signature-agent") ?? ""))
+  if (/"https:\/\/chatgpt\.com\/?"/i.test(headers?.get("signature-agent") ?? ""))
     return declared({ name: "ChatGPT agent", family: "openai", category: "agent" });
-  if (isMcpRequest(request))
+  if (request && isMcpRequest(request))
     return declared({ name: "MCP client", family: "unknown", category: "harness" });
   if (match) return declared(match);
   const browser = browserName(userAgent);
   // Browsers send Sec-Fetch-Site and Sec-Fetch-Dest with every request from a secure context.
   // Node's fetch sends neither, so a browser user-agent without them is another client.
-  if (browser !== undefined && headers.has("sec-fetch-site") && headers.has("sec-fetch-dest"))
+  if (browser !== undefined && headers?.has("sec-fetch-site") && headers.has("sec-fetch-dest"))
     return declared({ name: browser, family: "unknown", category: "browser" });
   if (BOT_WORD.test(userAgent) || userAgent.includes("://"))
     return declared({ name: "", family: "unknown", category: "bot" });
   return { ...UNKNOWN };
+}
+
+/** User-triggered agents in the robots.txt search policy. */
+export const FARM_AI_USER_AGENTS: readonly string[] = FARM_AI_CRAWLERS.search.filter((name) =>
+  CLIENT_TOKENS.some(([, client, , category]) => client === name && category === "agent"),
+);
+
+export type FarmTrafficCategory = Category | "training-crawler" | "search-crawler";
+
+export interface FarmTrafficClassification {
+  category: FarmTrafficCategory;
+  /** An AI client name from the same list as Farm.js Infra analytics. */
+  agent?: string;
+}
+
+/**
+ * Classify the declared client of a request. A User-Agent alone cannot identify
+ * a browser, a signed agent or an MCP client that relies on other headers.
+ */
+export function classifyFarmTraffic(
+  input: Request | string | null | undefined,
+): FarmTrafficClassification {
+  const { category, name } =
+    typeof input === "object" && input !== null ? classifyFarmClient(input) : classifyClient(input);
+  if (!name || !AI_CATEGORIES.has(category)) return { category };
+  if (category === "crawler") {
+    if (FARM_AI_CRAWLERS.training.some((token) => token === name))
+      return { category: "training-crawler", agent: name };
+    if (FARM_AI_CRAWLERS.search.some((token) => token === name))
+      return { category: "search-crawler", agent: name };
+  }
+  return { category, agent: name };
 }
 
 function declared({ name, family, category }: TokenMatch): FarmClientIdentity {
@@ -351,30 +387,3 @@ function browserName(userAgent: string): string | undefined {
 
 /** Marks Farm's own reads, such as llms-full.txt reading each page, which are not agent traffic. */
 export const FARM_INTERNAL_READ_HEADER = "x-farm-internal-read";
-
-/**
- * Reports a read of an agent surface as an `agent.read` event, with the agent
- * the request declares. The route is the path only, never the query string.
- */
-export function emitFarmAgentRead(
-  request: Request,
-  surface: "markdown" | "llms" | "llms-full" | "api-catalog" | "ai-catalog" | "mcp-server-card",
-  status: number,
-  view?: "outline" | "section" | "parts" | "actions",
-): void {
-  if (request.headers.has(FARM_INTERNAL_READ_HEADER)) return;
-  let route: string;
-  try {
-    route = new URL(request.url).pathname;
-  } catch {
-    return;
-  }
-  emitFarmEvent({
-    type: "agent.read",
-    surface,
-    route,
-    ...(view ? { view } : {}),
-    status,
-    agent: classifyFarmAgent(request.headers.get("user-agent")),
-  });
-}

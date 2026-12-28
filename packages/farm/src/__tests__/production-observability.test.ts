@@ -118,7 +118,7 @@ export function register(context) {
           root,
           srcDir: "src",
           images: { provider: "none" },
-          observability: { tracing: true },
+          observability: { tracing: { classifyTraffic: true } },
           generateBuildId: () => "production-otel-test",
         },
         "production",
@@ -131,11 +131,15 @@ export function register(context) {
       );
       const { origin, output, process: serverProcess } = productionServer;
 
-      const response = await fetch(`${origin}/`);
+      const response = await fetch(`${origin}/?private=1`, {
+        headers: { "user-agent": "GPTBot/1.2" },
+      });
       expect(response.status).toBe(200);
       expect(await response.text()).toContain('data-instrumentation="production:nodejs"');
 
-      const apiResponse = await fetch(`${origin}/api/health`);
+      const apiResponse = await fetch(`${origin}/api/health`, {
+        headers: { "user-agent": "MistralAI-User/1.0" },
+      });
       expect(apiResponse.status).toBe(200);
       expect(await apiResponse.json()).toEqual({ ok: true });
 
@@ -167,8 +171,12 @@ export function register(context) {
           "http.request.method": "GET",
           "http.response.status_code": 200,
           "http.route": "/",
+          "farm.traffic.category": "training-crawler",
+          "farm.traffic.agent": "GPTBot",
         },
       });
+      expect(JSON.stringify(requestSpan.attributes)).not.toContain("private=1");
+      expect(JSON.stringify(requestSpan.attributes)).not.toContain("GPTBot/1.2");
       expect(requestSpan.events).toEqual(
         expect.arrayContaining(["request.start", "route.matched", "request.complete"]),
       );
@@ -179,6 +187,8 @@ export function register(context) {
           "http.request.method": "GET",
           "http.response.status_code": 200,
           "http.route": "/api/health",
+          "farm.traffic.category": "agent",
+          "farm.traffic.agent": "MistralAI-User",
         },
       });
       expect(apiRequestSpan.events).toEqual(

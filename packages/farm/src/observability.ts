@@ -1,11 +1,11 @@
+import { FARM_AI_CRAWLERS } from "./agent-crawlers";
 import {
-  FARM_AI_CRAWLERS,
   FARM_AI_USER_AGENTS,
   classifyFarmTraffic,
   type FarmTrafficCategory,
   type FarmTrafficClassification,
-} from "./agent-crawlers";
-import type { FarmAgentIdentity } from "./agent-identity";
+  type FarmAgentIdentity,
+} from "./agent-identity";
 import {
   _runWithFarmRequestSpan,
   configureFarmTracing,

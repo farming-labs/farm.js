@@ -440,74 +440,82 @@ test("Plugins shows active registration order and separate lifecycle hooks", asy
   }
 });
 
-test("Traffic explains opt-in config and filters classified requests without overflow", async ({
+test("Traffic filters requests to the development server and keeps private values out", async ({
   page,
+  request,
 }, info) => {
   test.skip(info.project.name !== "development");
   const panel = await openPanel(page);
   await panel.getByRole("button", { name: /^Traffic/ }).click();
   await expect(panel.getByRole("heading", { name: "Traffic", exact: true })).toBeVisible();
+  for (const agent of ["GPTBot", "OAI-SearchBot", "MistralAI-User", "curl"]) {
+    const response = await request.get("/api/status?private=secret", {
+      headers: { "user-agent": agent + "/1.0" },
+    });
+    expect(response.status()).toBe(200);
+  }
+  const snapshot = await (await request.get("/__farm/devtools.json")).json();
+  expect(snapshot.features.trafficClassification).toBe(true);
+  expect(snapshot.traffic.recent).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ pathname: "/api/status", traffic: { category: "script" } }),
+      expect.objectContaining({
+        pathname: "/api/status",
+        traffic: { category: "agent", agent: "MistralAI-User" },
+      }),
+    ]),
+  );
+  expect(JSON.stringify(snapshot.traffic)).not.toMatch(
+    /private=secret|MistralAI-User\/1\.0|__farm\/devtools/,
+  );
+  await panel.getByRole("button", { name: "Refresh DevTools" }).click();
+  const rows = panel.locator(".fd-traffic-row");
+  await expect(rows.filter({ hasText: "MistralAI-User" }).first()).toBeVisible();
+  await expect(rows.filter({ hasText: "GPTBot" }).first()).toContainText("Training crawler");
+  await expect(rows.filter({ hasText: "OAI-SearchBot" }).first()).toContainText(
+    "AI search crawler",
+  );
+  const filter = panel.getByRole("searchbox", { name: "Filter traffic requests" });
+  await filter.fill("/api/status");
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const region of [panel.locator("body"), panel.getByRole("main")]) {
+      expect(await region.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+    if (width === 390) {
+      await rows.filter({ hasText: "GPTBot" }).first().scrollIntoViewIfNeeded();
+      await expect(rows.filter({ hasText: "GPTBot" }).first()).toBeInViewport();
+    }
+    await info.attach("traffic-" + width, {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
+  }
+  await panel.getByRole("button", { name: "Agent", exact: true }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("MistralAI-User");
+  await filter.fill("GPTBot");
+  await expect(panel.getByText("No requests match the current filter.")).toBeVisible();
+  await panel.getByRole("button", { name: "All", exact: true }).click();
+  await expect(rows.first()).toContainText("GPTBot");
+
+  // Check the opt-in instructions against the same snapshot with history disabled.
+  await page.route("**/__farm/devtools.json", (route) =>
+    route.fulfill({
+      json: {
+        ...snapshot,
+        features: { ...snapshot.features, trafficClassification: false },
+        traffic: undefined,
+      },
+    }),
+  );
+  await panel.getByRole("button", { name: "Refresh DevTools" }).click();
   await expect(panel.getByRole("main")).toContainText("observability.tracing.classifyTraffic");
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
-    expect(
-      await panel.locator("body").evaluate((body) => body.scrollWidth <= body.clientWidth),
-    ).toBe(true);
-  }
-
-  await page.route("**/__farm/devtools.json", async (route) => {
-    const response = await route.fetch();
-    const snapshot = await response.json();
-    await route.fulfill({
-      response,
-      json: {
-        ...snapshot,
-        features: { ...snapshot.features, trafficClassification: true },
-        traffic: {
-          enabled: true,
-          counts: { "training-crawler": 1, "search-crawler": 1, agent: 2, human: 5 },
-          recent: [
-            {
-              timestamp: "2026-12-20T10:00:02.000Z",
-              method: "GET",
-              pathname: "/pricing",
-              status: 200,
-              durationMs: 9,
-              traffic: { category: "agent", agent: "ChatGPT-User" },
-            },
-            {
-              timestamp: "2026-12-20T10:00:01.000Z",
-              method: "GET",
-              pathname: "/docs/observability",
-              route: "/docs/:slug",
-              status: 200,
-              durationMs: 14,
-              traffic: { category: "training-crawler", agent: "GPTBot" },
-            },
-            {
-              timestamp: "2026-12-20T10:00:00.000Z",
-              method: "GET",
-              pathname: "/",
-              status: 200,
-              durationMs: 6,
-              traffic: { category: "human" },
-            },
-          ],
-        },
-      },
-    });
-  });
-  await page.setViewportSize({ width: 1280, height: 844 });
-  await panel.getByRole("button", { name: "Refresh DevTools" }).click();
-  await expect(panel.locator(".fd-traffic-row")).toHaveCount(3);
-  await panel.getByRole("button", { name: "Agent", exact: true }).click();
-  await expect(panel.locator(".fd-traffic-row")).toHaveCount(1);
-  await expect(panel.locator(".fd-traffic-row")).toContainText("ChatGPT-User");
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    expect(
-      await panel.locator("body").evaluate((body) => body.scrollWidth <= body.clientWidth),
-    ).toBe(true);
+    expect(await panel.getByRole("main").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
   }
 });
 

@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   FARM_AI_CRAWLERS,
-  FARM_AI_USER_AGENTS,
-  classifyFarmTraffic,
   createFarmAgentRobots,
   resolveFarmAgentCrawlers,
   type FarmAgentCrawlers,
   type FarmAgentRobotsOptions,
 } from "../agent-crawlers";
+import { FARM_AI_USER_AGENTS, classifyFarmTraffic } from "../agent-identity";
 import { createFarmMetadataRouteResponse } from "../metadata-route";
 
 async function renderRobots(
@@ -58,8 +57,14 @@ describe("FARM_AI_CRAWLERS", () => {
 });
 
 describe("classifyFarmTraffic", () => {
-  it("classifies every training token as training-crawler", () => {
+  it("separates training crawlers from robots.txt policy directives", () => {
     for (const token of FARM_AI_CRAWLERS.training) {
+      if (token === "Google-Extended" || token === "Applebot-Extended") {
+        expect(classifyFarmTraffic(token)).toEqual({
+          category: token === "Google-Extended" ? "unknown" : "bot",
+        });
+        continue;
+      }
       expect(
         classifyFarmTraffic(`Mozilla/5.0 (compatible; ${token}/1.0; +https://example.com/bot)`),
       ).toEqual({ category: "training-crawler", agent: token });
@@ -94,24 +99,25 @@ describe("classifyFarmTraffic", () => {
     });
   });
 
-  it("classifies browsers, scripts, empty values, and look-alikes as human", () => {
+  it("does not infer a human from a browser string, a script, missing data or a look-alike", () => {
+    expect(classifyFarmTraffic("curl/8.7.1")).toEqual({ category: "script" });
+    expect(classifyFarmTraffic("NotGPTBot/1.0")).toEqual({ category: "bot" });
     for (const ua of [
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0 Safari/537.36",
-      "curl/8.7.1",
-      "NotGPTBot/1.0",
       "MyChatGPT-UserX/1.0",
       "",
       null,
       undefined,
     ]) {
-      expect(classifyFarmTraffic(ua)).toEqual({ category: "human" });
+      expect(classifyFarmTraffic(ua)).toEqual({ category: "unknown" });
     }
   });
 
-  it("prefers agent over search-crawler over training-crawler", () => {
+  it("keeps the shared client name and rejects conflicting vendors", () => {
+    expect(classifyFarmTraffic("GPTBot/1.0 ClaudeBot/1.0")).toEqual({ category: "unknown" });
     expect(classifyFarmTraffic("GPTBot/1.0 OAI-SearchBot/1.0")).toEqual({
-      category: "search-crawler",
-      agent: "OAI-SearchBot",
+      category: "training-crawler",
+      agent: "GPTBot",
     });
     expect(classifyFarmTraffic("GPTBot/1.0 OAI-SearchBot/1.0 ChatGPT-User/1.0")).toEqual({
       category: "agent",
@@ -121,7 +127,7 @@ describe("classifyFarmTraffic", () => {
 
   it("caps long user-agent headers at 2048 characters", () => {
     const padding = "x".repeat(2100);
-    expect(classifyFarmTraffic(`${padding} GPTBot/1.0`)).toEqual({ category: "human" });
+    expect(classifyFarmTraffic(`${padding} GPTBot/1.0`)).toEqual({ category: "unknown" });
   });
 });
 

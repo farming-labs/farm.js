@@ -838,7 +838,7 @@ body {
 }
 
 /* Tags carry a tone; the page heading's tag gets a live dot. */
-#farm-devtools .fd-tag[data-tone="info"] {
+#farm-devtools .fd-traffic-row .fd-tag[data-tone="info"] {
   border-color: color-mix(in srgb, var(--fd-purple) 55%, transparent);
   color: var(--fd-purple);
 }
@@ -917,15 +917,26 @@ body {
   gap: 6px;
 }
 #farm-devtools .fd-filter-chip {
-  min-height: 28px;
+  min-height: 32px;
   padding: 4px 10px;
   border: 1px solid var(--fd-line);
   border-radius: var(--fd-radius);
   background: transparent;
   color: var(--fd-muted);
   font:
-    400 11px/1.4 "Geist Mono",
+    400 11px/1.4 "Geist Mono Variable",
     monospace;
+}
+@media (hover: hover) {
+  #farm-devtools .fd-filter-chip:hover {
+    color: var(--fd-fg);
+    background: var(--fd-raised);
+  }
+}
+@media (pointer: coarse) {
+  #farm-devtools .fd-filter-chip {
+    min-height: 44px;
+  }
 }
 #farm-devtools .fd-filter-chip[aria-pressed="true"] {
   color: var(--fd-fg);
@@ -935,7 +946,8 @@ body {
 }
 #farm-devtools .fd-traffic-row {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) auto auto auto;
+  grid-template-columns: 52px minmax(0, 1fr) auto minmax(0, 120px) 100px;
+  overflow-wrap: anywhere;
   gap: 12px;
   align-items: center;
   padding: 12px 0;
@@ -946,6 +958,14 @@ body {
 }
 #farm-devtools .fd-traffic-path {
   min-width: 0;
+}
+#farm-devtools .fd-traffic-name,
+#farm-devtools .fd-traffic-status {
+  font-size: 11px;
+  color: var(--fd-muted);
+}
+#farm-devtools .fd-traffic-status {
+  text-align: right;
 }
 #farm-devtools .fd-traffic-path .fd-subtitle {
   margin-top: 2px;
@@ -961,8 +981,22 @@ body {
     border-top: var(--fd-rule);
   }
   #farm-devtools .fd-traffic-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px 10px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  #farm-devtools .fd-traffic-path {
+    grid-column: 2 / -1;
+  }
+  #farm-devtools .fd-traffic-row .fd-tag {
+    grid-column: 1 / 3;
+    justify-self: start;
+  }
+  #farm-devtools .fd-traffic-name {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+  #farm-devtools .fd-traffic-name:empty {
+    display: none;
   }
 }
 @media (max-width: 500px) {

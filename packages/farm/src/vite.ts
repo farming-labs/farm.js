@@ -350,6 +350,7 @@ import {
   type FarmSearchParams,
 } from "./search-params";
 import { emitFarmEvent, hasActiveFarmEvents, runWithFarmRequestSpan } from "./observability";
+import { startFarmDevtoolsTraffic } from "./tracing";
 import {
   getFarmRendererCapabilities,
   isFarmRendererDisabled,
@@ -986,6 +987,7 @@ export function withFarmRequestTracing(
   apiRuntime?: APIRequestRuntime,
   resolveTraceUrl: (request: Connect.IncomingMessage) => URL = (request) =>
     resolveFarmRequestURL(request as FarmRequest),
+  traffic?: ReturnType<typeof startFarmDevtoolsTraffic>,
 ): Connect.NextHandleFunction {
   const middleware = _withAfterNodeMiddleware(handler);
   return (req, res, next) => {
@@ -995,6 +997,7 @@ export function withFarmRequestTracing(
       }
       const traceRequest = createRequestFromNodeRequest(req, resolveTraceUrl(req));
       return runWithFarmRequestSpan(traceRequest, () => middleware(req, res, next), {
+        ...traffic?.options,
         getStatusCode: () => res.statusCode || 200,
       });
     };
@@ -2323,6 +2326,7 @@ export function farmPlugin(
   let farmOwnsDevCors = false;
   // MCP servers the docs runtime lists in the AI catalog, removed when the dev server closes.
   const docsMCPServerDisposers = new Set<() => void>();
+  let devtoolsTraffic: ReturnType<typeof startFarmDevtoolsTraffic> | undefined;
   const releaseDocsMCPServers = () => {
     for (const dispose of docsMCPServerDisposers) dispose();
     docsMCPServerDisposers.clear();
@@ -2559,6 +2563,9 @@ export function farmPlugin(
       await farmApp.initialize();
 
       const farmConfig = farmApp.getConfig();
+      devtoolsTraffic?.dispose();
+      const traffic = farmConfig.devtools.enabled ? startFarmDevtoolsTraffic() : undefined;
+      devtoolsTraffic = traffic;
       let farmAppPackages: Record<string, string> | undefined;
       // agent.noindexPreviews marks every dev response, Vite's own included, when
       // the environment says this is a preview (`FARM_PREVIEW=1 farm dev`).
@@ -3385,6 +3392,7 @@ export function farmPlugin(
               trustProxy: currentServerConfig.trustProxy,
             });
           },
+          traffic,
         );
       // Production serves public files before middleware and routes; see resolveFarmPublicFilePath.
       const publicFileIndex = createFarmPublicFileIndex(() => server.config.publicDir);
@@ -3661,6 +3669,7 @@ export function farmPlugin(
 
             const { createFarmDevtoolsSnapshot } = await loadFarmDevtoolsSnapshotRuntime();
             const snapshot = await createFarmDevtoolsSnapshot({
+              traffic: traffic?.summary(),
               root: farmConfig.root,
               srcDir: farmConfig.srcDir,
               routeManager: farmApp.getRouteManager(),
@@ -6692,7 +6701,10 @@ if (import.meta.hot) {
     async closeBundle() {
       // SSG: Pre-render static pages at build time. Vite also runs this hook
       // when a dev server closes, after its SSR module runner has stopped.
-      if (!isBuild) releaseDocsMCPServers();
+      if (!isBuild) {
+        devtoolsTraffic?.dispose();
+        releaseDocsMCPServers();
+      }
       if (!farmApp || !isBuild) return;
 
       try {

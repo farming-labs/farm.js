@@ -1,4 +1,4 @@
-import { emitFarmAgentRead } from "./agent-identity";
+import { emitFarmAgentRead } from "./agent-read";
 import {
   serializeFarmLlmsTxt,
   type FarmLlmsTxt,
