@@ -183,23 +183,22 @@ describe("error and not-found pages in farm dev", () => {
         page.on("pageerror", (error) => errors.push(error.message));
         await page.goto(`${origin}/crash`);
         const main = page.locator("#root main");
-        // The error overlay covers a failed page, so its buttons take no pointer. A click before the
-        // page hydrates does nothing.
-        const crash = async () => {
-          const button = page.locator("[data-crash]");
-          if (await button.count()) await button.dispatchEvent("click");
-          return main.textContent();
-        };
+        // Islands mode replays the first click after hydration. Retrying the click can leave
+        // Playwright waiting for a button the error page has already replaced.
+        const crash = page.locator("[data-crash]");
         const failed = "Error: crashed in the browser0Try again";
-        await expect.poll(crash, { timeout: 20_000 }).toBe(failed);
+        await crash.dispatchEvent("click");
+        await expect.poll(() => main.textContent(), { timeout: 20_000 }).toBe(failed);
         expect(await page.locator('[data-counter="layout"]').count()).toBe(1);
         // Error monitoring sees it, as an error nothing caught.
         expect(errors).toEqual(["crashed in the browser"]);
 
+        // The error overlay covers the page, so its buttons take no pointer.
         await page.locator("[data-reset]").dispatchEvent("click");
         await expect.poll(() => main.textContent()).toBe("crash page crash");
 
-        await expect.poll(crash).toBe(failed);
+        await crash.dispatchEvent("click");
+        await expect.poll(() => main.textContent()).toBe(failed);
         const button = path.join(root, "src/app/crash/button.tsx");
         await fs.writeFile(
           button,

@@ -11,6 +11,7 @@ export { createClientPluginManager } from "./plugin";
 export { createPluginlessClientRuntime } from "./pluginless-runtime";
 export { createFarmSearchParams, searchParamsToObject } from "../search-params";
 export { createFarmStatusPageProps, readFarmStatusRoute } from "./status-page";
+export { setFarmRedirectLocalizer } from "./client-redirect";
 export { createFarmPageBoundaryWrapper } from "./error-page-boundary";
 export { setFarmTrailingSlashPreference, toFarmPageNavigationURL } from "../trailing-slash";
 export { setFarmBasePath, stripFarmBasePath } from "../base-path";

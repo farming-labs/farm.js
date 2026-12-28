@@ -102,6 +102,7 @@ export type RoutePath =
   | "/next/recovers"
   | "/next/redirect"
   | "/next/redirect-click"
+  | "/next/redirect-island"
   | "/next/redirect-stream"
   | `/next/segment/${string}`
   | "/next/styled"
@@ -226,6 +227,7 @@ export type RoutePattern =
   | "/next/recovers"
   | "/next/redirect"
   | "/next/redirect-click"
+  | "/next/redirect-island"
   | "/next/redirect-stream"
   | "/next/segment/[id]"
   | "/next/styled"
@@ -355,6 +357,7 @@ export type RouteModulePattern =
   | "/next/recovers"
   | "/next/redirect"
   | "/next/redirect-click"
+  | "/next/redirect-island"
   | "/next/redirect-stream"
   | "/next/segment/[id]"
   | "/next/styled"
