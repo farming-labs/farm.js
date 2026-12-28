@@ -2227,6 +2227,24 @@ Next.js, Farm.js finishes the document so it recovers in the browser:
 The layouts are already on screen, so the not-found page renders without them; if it needs context
 a layout provides, Farm.js shows its built-in not-found page instead.
 
+**After the page has loaded,** a client component of a React app can still call `redirect()` while it
+renders again or in an effect, for example in a layout whose user signed out:
+
+```tsx
+"use client";
+import { redirect } from "@farm.js/core/navigation";
+
+export default function AccountLayout({ children }: { children: React.ReactNode }) {
+  const { user } = useSession();
+  if (!user) redirect("/sign-in");
+  return children;
+}
+```
+
+The target opens as with a link, in the page's place in the history, and the layouts above stay on
+screen. In an event handler, use [`useRouter()`](#imperative-navigation) instead. The other renderers
+do not follow a `redirect()` in the browser.
+
 #### Not-found and error pages
 
 Place `not-found.*` at the app root to customize unmatched URLs. When the component lives

@@ -215,7 +215,7 @@ describe("the client of an app with pages that run in the browser", () => {
     expect(entry).toContain(
       '{ ...{"pattern":"/shop"}, load: farmStatusPageLoaders["error:/shop"] }',
     );
-    expect(entry).toContain("createFarmErrorPageWrapper(React, {");
+    expect(entry).toContain("createFarmPageBoundaryWrapper(React, {");
     for (const other of [
       generate([page({ key: "not-found", errorPattern: undefined })]),
       // All of it is server HTML; an island or a layout of it runs in the browser.
@@ -226,6 +226,11 @@ describe("the client of an app with pages that run in the browser", () => {
     ]) {
       expect(other).not.toContain("ErrorPage");
     }
+    // A redirect() in the browser needs a boundary in every app, but only React's.
+    expect(generate([])).toContain("createFarmPageBoundaryWrapper(React, {");
+    expect(generate([page({})], { ...REACT_RENDERER, name: "preact" })).not.toContain(
+      "createFarmPageBoundaryWrapper",
+    );
   });
 });
 

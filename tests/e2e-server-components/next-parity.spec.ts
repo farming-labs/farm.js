@@ -146,6 +146,24 @@ test("redirect() after the shell has streamed lands on its target", async ({ pag
   await expect(page.getByRole("heading", { name: "Redirect target" })).toBeVisible();
 });
 
+// redirect: "In Client Components, it can be called during the rendering process".
+test("redirect() in a client component of a page on screen opens its target", async ({ page }) => {
+  await page.goto("/next");
+  await page.goto("/next/redirect-click");
+  await hydrated(page);
+  const documents: string[] = [];
+  page.on("request", (request) => {
+    if (request.isNavigationRequest()) documents.push(request.url());
+  });
+  await page.getByRole("button", { name: "Leave" }).click();
+  await expect(page.getByRole("heading", { name: "Redirect target" })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/next/target");
+  expect(documents).toEqual([]);
+  // The target took the page's history entry.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/next$/);
+});
+
 // navigation: "should redirect client-side".
 test("a client navigation to a page that redirects lands on its target", async ({ page }) => {
   await page.goto("/next");
