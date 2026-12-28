@@ -8,7 +8,7 @@ import { compile } from "svelte/compiler";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FarmClientStore } from "@farm.js/core/renderer-client";
 import type { ServerQuery } from "@farm.js/core/server-query";
-import { createReadable, createServerQuery } from "../bindings";
+import { createReadable, createRouter, createServerQuery } from "../bindings";
 import { createElement, createRoot, hydrateRoot } from "../client";
 
 const fixtureDirectory = path.join(
@@ -78,6 +78,30 @@ describe("Farm stores while Svelte hydrates", () => {
     await vi.waitFor(() => expect(container.querySelector("b")?.textContent).toBe("wheat"));
     expect(read).toHaveBeenCalledTimes(1);
     root.unmount();
+  });
+
+  it("renders the router without the page state a reload kept, then with it", async () => {
+    const source = [
+      "<script>",
+      "  let { router } = $props();",
+      "</script>",
+      "<i class={$router.pageState ? 'open' : 'closed'}>{$router.pageState ? 'open' : 'closed'}</i>",
+    ].join("\n");
+    container.innerHTML = await serverHtml("cart", source, { router: createRouter() });
+    expect(container.textContent).toBe("closed");
+    const serverElement = container.querySelector("i");
+
+    const Cart = await compileComponent("cart", source);
+    createRouter().replaceState({ modal: "cart" });
+    const root = hydrateRoot(container, createElement(Cart, { router: createRouter() }));
+    expect(container.textContent).toBe("closed");
+    await Promise.resolve();
+    flushSync();
+    expect(container.querySelector("i")).toBe(serverElement);
+    expect(serverElement?.className).toBe("open");
+    expect(serverElement?.textContent).toBe("open");
+    root.unmount();
+    window.history.replaceState(null, "");
   });
 
   it("starts from the server's snapshot and moves on once hydrated", async () => {
