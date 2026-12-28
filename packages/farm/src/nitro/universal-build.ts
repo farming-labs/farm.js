@@ -5378,10 +5378,6 @@ if (window.__FARM_I18N__) {
   _setFarmI18nClientSnapshot(window.__FARM_I18N__);
 }
 
-function getFarmRoutePathname(pathname) {
-  return stripFarmLocaleFromPathname(stripFarmBasePath(pathname), farmI18nConfig);
-}
-
 function isFarmLocaleChange(url) {
   return isFarmLocaleChangeHref(url.href);
 }
@@ -5393,10 +5389,6 @@ function isFarmLocaleDocumentChange(doc) {
 }
 `
     : `
-function getFarmRoutePathname(pathname) {
-  return stripFarmBasePath(pathname);
-}
-
 function isFarmLocaleChange() {
   return false;
 }
@@ -5405,6 +5397,10 @@ function isFarmLocaleDocumentChange() {
   return false;
 }
 `;
+  const toRoutePathname = (pathname: string) =>
+    i18nConfig.enabled
+      ? `stripFarmLocaleFromPathname(stripFarmBasePath(${pathname}), farmI18nConfig)`
+      : `stripFarmBasePath(${pathname})`;
   const docsEntryPaths =
     typeof docsEntryPath === "string" ? [docsEntryPath] : (docsEntryPath ?? []);
   const docsNavigationRuntime =
@@ -5456,7 +5452,11 @@ import { createClientCancellation, createClientPluginManager, createPluginlessCl
 import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, isFarmDeploymentMismatchResponse } from "@farm.js/core/deployment";
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
-${i18nClientRuntime}${documentLayoutsClientRuntime}
+${i18nClientRuntime}
+function getFarmRoutePathname(pathname) {
+  return ${toRoutePathname("pathname")};
+}
+${documentLayoutsClientRuntime}
 ${docsNavigationRuntime}
 ${docsAdapterRuntime}
 ${docsSearchEnabled && docsSearchModuleId ? generateFarmDocsSearchRendererLoader(isReactRenderer(renderer) ? undefined : renderer.client) : ""}
@@ -6076,7 +6076,21 @@ import { createFarmDeploymentMismatchError, createFarmDeploymentRequestHeaders, 
 ${lazyMatcher ? "" : `import { createFarmRouter, isFarmRouteActive${hasClientRouteSlots ? ", matchFarmRoute" : ""} } from "@farm.js/core/router";`}
 ${clientPluginEntry.imports}
 ${clientCachePersistence.imports}
-${i18nClientRuntime}${documentLayoutsClientRuntime}
+${i18nClientRuntime}
+// A rewrite shows a page at another URL than its own. Each document's props name the path its page
+// rendered at, which finds the page's route while the address bar keeps the requested URL.
+let farmRewrittenPage = null;
+function setFarmRewrittenPage(props, pathname) {
+  const path = props && !props.__farmCanonicalPath && props.path;
+  farmRewrittenPage = typeof path === "string" && path !== pathname ? { pathname, path } : null;
+}
+setFarmRewrittenPage(window.__FARM_PROPS__, window.location.pathname);
+
+function getFarmRoutePathname(pathname) {
+  const path = farmRewrittenPage && farmRewrittenPage.pathname === pathname ? farmRewrittenPage.path : pathname;
+  return ${toRoutePathname("path")};
+}
+${documentLayoutsClientRuntime}
 ${docsNavigationRuntime}
 ${docsAdapterRuntime}
 
@@ -7509,6 +7523,7 @@ ${
     }
     const targetUrl = new URL(targetPath || window.location.href, window.location.origin);
     const newPathname = targetUrl.pathname;
+    setFarmRewrittenPage(nextPageProps, newPathname);
     ${statusPages.length > 0 ? "setFarmStatusRoute(nextPageProps, newPathname);\n    " : ""}const matched = matchRoute(newPathname);
     const hydrateLayouts = hasHydratableLayout(newPathname);
     // A server form or a late island can be absent from the route table.
