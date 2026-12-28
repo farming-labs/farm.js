@@ -39,7 +39,7 @@ async function slowModuleServer(useFarmEnvironment: boolean) {
     logLevel: "silent",
     appType: "custom",
     plugins: [slow],
-    server: { middlewareMode: true, hmr: false, watch: null },
+    server: { middlewareMode: true, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
     ...(useFarmEnvironment
       ? { environments: { ssr: await createFarmProjectModuleSsrEnvironment() } }
@@ -84,7 +84,7 @@ export function stack(): string | undefined {
       configFile: false,
       logLevel: "silent",
       appType: "custom",
-      server: { middlewareMode: true, hmr: false, watch: null },
+      server: { middlewareMode: true, ws: false, watch: null },
       optimizeDeps: { noDiscovery: true },
       environments: { ssr: await createFarmProjectModuleSsrEnvironment() },
     });
@@ -137,7 +137,7 @@ export function stack(): string | undefined {
           },
         },
       ],
-      server: { ...config.server, middlewareMode: true, hmr: false, watch: null },
+      server: { ...config.server, middlewareMode: true, ws: false, watch: null },
       optimizeDeps: { noDiscovery: true },
       environments: { ssr: await createFarmProjectModuleSsrEnvironment(config) },
     });

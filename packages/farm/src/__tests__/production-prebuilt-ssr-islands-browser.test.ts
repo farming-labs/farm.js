@@ -229,6 +229,29 @@ export default function SecondPage() {
               }
             });
             page.on("pageerror", (error) => browserErrors.push(error.message));
+            const readLifecycle = () =>
+              page.evaluate(
+                () =>
+                  (
+                    globalThis as typeof globalThis & {
+                      __farmIsolatedLifecycle?: Array<{
+                        type: string;
+                        name: string;
+                        connected?: boolean;
+                      }>;
+                    }
+                  ).__farmIsolatedLifecycle ?? [],
+              );
+            // A page shows its heading before its islands mount. Leaving it in between skips the mount
+            // that the lifecycle counts below expect, so each visit waits for its own.
+            const waitForMounts = (name: string, count: number) =>
+              expect
+                .poll(async () => {
+                  const events = await readLifecycle();
+                  return events.filter((event) => event.type === "mount" && event.name === name)
+                    .length;
+                })
+                .toBe(count);
             await page.goto(response.url);
             const first = page.locator('[data-isolated-counter="first"]');
             const second = page.locator('[data-isolated-counter="second"]');
@@ -268,8 +291,10 @@ export default function SecondPage() {
 
             await page.goBack();
             await expect.poll(() => page.locator("h1").textContent()).toBe("First page");
+            await waitForMounts("first-page", 2);
             await page.goForward();
             await expect.poll(() => page.locator("h1").textContent()).toBe("Second page");
+            await waitForMounts("second-page", 2);
             await page.evaluate(() =>
               (
                 window as typeof window & {
@@ -280,6 +305,7 @@ export default function SecondPage() {
               ).__FARM_SPA_ROUTER__.navigate("/", { replace: true }),
             );
             await expect.poll(() => page.locator("h1").textContent()).toBe("First page");
+            await waitForMounts("first-page", 3);
 
             let releaseInterruptedRequest: (() => void) | undefined;
             const interruptedRequest = new Promise<void>((resolve) => {
@@ -328,18 +354,7 @@ export default function SecondPage() {
               .poll(() => page.locator('f-island[data-farm-hydrated="true"]').count())
               .toBe(4);
 
-            const lifecycle = await page.evaluate(
-              () =>
-                (
-                  globalThis as typeof globalThis & {
-                    __farmIsolatedLifecycle?: Array<{
-                      type: string;
-                      name: string;
-                      connected?: boolean;
-                    }>;
-                  }
-                ).__farmIsolatedLifecycle ?? [],
-            );
+            const lifecycle = await readLifecycle();
             const mounts = lifecycle.filter((event) => event.type === "mount");
             const unmounts = lifecycle.filter((event) => event.type === "unmount");
             expect(mounts.filter((event) => event.name === "first")).toHaveLength(1);
