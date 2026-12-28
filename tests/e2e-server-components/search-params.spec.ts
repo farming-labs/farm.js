@@ -16,7 +16,7 @@ for (const routerLoaded of [false, true]) {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("/search");
-    const filter = page.getByRole("button", { name: /^Filter/ });
+    const filter = page.getByRole("button", { name: /^Filter:/ });
     const address = page.locator("section").getByTestId("address");
     const clear = page.getByRole("link", { name: "Clear filter" });
     if (routerLoaded) {
@@ -37,3 +37,22 @@ for (const routerLoaded of [false, true]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("a query write that is not shallow renders the page on the server", async ({ page }) => {
+  await page.goto("/search");
+  const filter = page.getByRole("button", { name: /^Server filter/ });
+  await expect(async () => {
+    await filter.click();
+    await expect(filter).toHaveText("Server filter: rye", { timeout: 250 });
+  }).toPass();
+  await expect(page).toHaveURL("/search?token=rye");
+  await expect(page.getByTestId("search-direct")).toHaveText("rye");
+  await expect(page.locator("section").getByTestId("address")).toHaveText(
+    "/search /search token=rye",
+  );
+
+  await page.goBack();
+  await expect(page).toHaveURL("/search");
+  await expect(page.getByTestId("search-direct")).toHaveText("none");
+  await expect(filter).toHaveText("Server filter: none");
+});
