@@ -491,23 +491,56 @@ jobs:
           retention-days: 14
 
   test:
-    name: Test (${{ matrix.os }}, Node ${{ matrix.node-version }})
+    name: Test (${{ matrix.os }}, Node ${{ matrix.node-version }}, ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
 
     strategy:
       fail-fast: false
       matrix:
+        # Every package runs on Linux and on Windows. The Node 22.13 leg adds
+        # only the packages that declare a Node engine.
+        # scripts/test-packages.js divides a leg's suites between its shards, so
+        # each leg lists shards 1/N to N/N.
         include:
           - os: ubuntu-latest
             node-version: "22.13"
+            shard: "1/3"
             test_args: --skip-incompatible --only-with-node-engine
-          # Every package runs on Linux and on Windows. The Node 22.13 leg adds
-          # only the packages that declare a Node engine.
+          - os: ubuntu-latest
+            node-version: "22.13"
+            shard: "2/3"
+            test_args: --skip-incompatible --only-with-node-engine
+          - os: ubuntu-latest
+            node-version: "22.13"
+            shard: "3/3"
+            test_args: --skip-incompatible --only-with-node-engine
           - os: ubuntu-latest
             node-version: "24"
+            shard: "1/3"
+            test_args: --skip-incompatible
+          - os: ubuntu-latest
+            node-version: "24"
+            shard: "2/3"
+            test_args: --skip-incompatible
+          - os: ubuntu-latest
+            node-version: "24"
+            shard: "3/3"
             test_args: --skip-incompatible
           - os: windows-latest
             node-version: "24"
+            shard: "1/4"
+            test_args: --skip-incompatible
+          - os: windows-latest
+            node-version: "24"
+            shard: "2/4"
+            test_args: --skip-incompatible
+          - os: windows-latest
+            node-version: "24"
+            shard: "3/4"
+            test_args: --skip-incompatible
+          - os: windows-latest
+            node-version: "24"
+            shard: "4/4"
             test_args: --skip-incompatible
 
     steps:
@@ -540,19 +573,8 @@ jobs:
         with:
           deno-version: "2.4.0"
 
-      - name: Get pnpm store directory
-        shell: bash
-        run: |
-          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
-
-      - name: Setup pnpm cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-
+      # No pnpm store cache: on Linux the cache steps and the install took 54s,
+      # and installing without a cache takes about 30s.
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         env:
@@ -567,27 +589,36 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=12288
 
+      # These four run on the last shard, because the longest suite is on the first.
       - name: Smoke-test packed integration artifacts
-        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '22.13'
+        if: matrix.node-version == '22.13' && matrix.shard == '3/3'
         run: pnpm test:packed-integrations
 
       - name: Smoke-test the default app from packed artifacts
-        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '22.13'
+        if: matrix.node-version == '22.13' && matrix.shard == '3/3'
         run: pnpm test:packed-app
 
       - name: Smoke-test the renderer starters from packed artifacts
-        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '22.13'
+        if: matrix.node-version == '22.13' && matrix.shard == '3/3'
         run: |
           for renderer in preact solid vue svelte; do
             pnpm test:packed-app --renderer "$renderer"
           done
 
       - name: Check committed generated types
-        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '22.13'
+        if: matrix.node-version == '22.13' && matrix.shard == '3/3'
         run: pnpm --dir docs exec farm generate --check
 
+      - name: Run script tests
+        if: startsWith(matrix.shard, '1/')
+        run: pnpm test:scripts
+        env:
+          # As for the workspace tests below.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+
       - name: Run tests
-        run: pnpm test -- ${{ matrix.test_args }}
+        run: node scripts/test-packages.js ${{ matrix.test_args }} --shard=${{ matrix.shard }} --jobs=2
         env:
           # The Windows runner points TEMP at the short name C:\Users\RUNNER~1, and
           # Vite cannot resolve a dynamic import whose path it percent-encodes.
