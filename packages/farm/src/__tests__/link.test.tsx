@@ -434,6 +434,20 @@ describe("Link", () => {
       expect(el?.getAttribute("href")).toBe("#bottom");
     });
 
+    it("leaves a search-only href on the current page, under a base path too", () => {
+      setFarmBasePath("/console");
+      setFarmTrailingSlashPreference(true);
+      const hrefOf = (props: object) =>
+        render(createElement(Link, props as any))?.getAttribute("href");
+      expect(hrefOf({ href: "?tab=settings" })).toBe("?tab=settings");
+      expect(hrefOf({ href: "?tab=settings", query: { page: 2 }, hash: "people" })).toBe(
+        "?tab=settings&page=2#people",
+      );
+      // Without its "?", the link would keep the search the page has.
+      expect(hrefOf({ href: "?" })).toBe("?");
+      expect(hrefOf({ href: "?#people" })).toBe("?#people");
+    });
+
     it("inherits the app trailing-slash preference", () => {
       setFarmTrailingSlashPreference(true);
       const el = render(
@@ -683,6 +697,27 @@ describe("Link", () => {
       ) as HTMLAnchorElement;
 
       expect(el.getAttribute("href")).toBe("/products/123?locale=en");
+    });
+
+    it("preserves the current route's search params in a search-only href", () => {
+      setFarmBasePath("/console");
+      window.history.replaceState(null, "", "/console/products/123?locale=am&tab=info");
+      (window as any).__FARM_MANIFEST__ = {
+        routes: {
+          "/products/[id]": {
+            pattern: "/products/[id]",
+            search: { preserve: ["locale"] },
+            segments: [
+              { segment: "products", isDynamic: false },
+              { segment: "id", isDynamic: true },
+            ],
+          },
+        },
+      };
+
+      const el = render(createElement(Link, { href: "?tab=reviews#top" as any }));
+
+      expect(el?.getAttribute("href")).toBe("?tab=reviews&locale=am#top");
     });
 
     it("external href has correct attribute and is not intercepted", () => {
