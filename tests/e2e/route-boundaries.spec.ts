@@ -128,4 +128,26 @@ test.describe("Route-level boundaries", () => {
     await expect(layoutCount).toHaveText("1");
     expect(errors).toEqual([]);
   });
+
+  test("notFound() in a page on screen shows the 404 page at its URL", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto("/boundaries/recover/click");
+    await page.goto("/boundaries/recover/gone?from=mail#top");
+    const layoutCount = page.getByTestId("recover-layout-count");
+    await expect(async () => {
+      if ((await layoutCount.innerText()) === "0") await layoutCount.click();
+      await expect(layoutCount).toHaveText("1", { timeout: 250 });
+    }).toPass();
+
+    const answered = page.waitForResponse((response) => response.status() === 404);
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    expect((await answered).request().isNavigationRequest()).toBe(true);
+    await expect(page.getByRole("heading", { name: "Lost in the Fields" })).toBeVisible();
+    await expect(page.locator("code")).toHaveText("/boundaries/recover/gone");
+    await expect(page).toHaveURL(/\/boundaries\/recover\/gone\?from=mail#top$/);
+    expect(errors).toEqual([]);
+    await page.goBack();
+    await expect(page.getByRole("heading", { name: "Not failed yet" })).toBeVisible();
+  });
 });

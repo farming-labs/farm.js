@@ -385,6 +385,7 @@ import {
   getFarmPageDataRedirectFromResponse,
   type FarmPageDataRedirect,
 } from "./navigation/page-data-redirect";
+import { readFarmNotFoundPathname } from "./navigation/not-found-request";
 import {
   addMetadataMarkdownAlternate,
   FARM_VIDEO_PLAYER_PATH,
@@ -3393,6 +3394,16 @@ export function farmPlugin(
       // Dotted paths handed to Vite's file serving, by the URL they had then. One that nothing in
       // Vite answered comes back through the post hook below and is routed like any other path.
       const deferredDottedRequests = new WeakMap<Connect.IncomingMessage, string>();
+      // A notFound() in the browser asks for the page's 404 document, as in production.
+      farmMiddlewares.use((req, _res, next) => {
+        const [pathname, ...search] = (req.url || "/").split("?");
+        const notFoundPathname = readFarmNotFoundPathname(pathname!);
+        if (notFoundPathname !== null) {
+          (req as FarmRequest).__FARM_NOT_FOUND__ = true;
+          req.url = req.originalUrl = [notFoundPathname, ...search].join("?");
+        }
+        next();
+      });
       // A configured rewrite re-enters this handler with the destination URL, as the production
       // entry re-enters its request handler, so every route and guard sees the destination.
       farmMiddlewares.use(

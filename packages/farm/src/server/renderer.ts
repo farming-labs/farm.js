@@ -102,6 +102,7 @@ import {
   getFarmPageDataRedirect,
   type FarmPageDataRedirect,
 } from "../navigation/page-data-redirect";
+import { FARM_NOT_FOUND_LOCATION_SCRIPT } from "../navigation/not-found-request";
 import {
   addMetadataImageReference,
   addMetadataMarkdownAlternate,
@@ -2269,6 +2270,13 @@ window.__FARM_I18N__ = ${i18nSnapshot ? serializeInlineValue(i18nSnapshot) : "nu
           ...metadataImageMatch,
         });
         completeRender(res.statusCode || 200, pathname);
+        return;
+      }
+
+      if (req.__FARM_NOT_FOUND__) {
+        if (hasActiveFarmEvents()) emitFarmEvent({ type: "route.notFound", pathname });
+        await this.render404(req, res);
+        completeRender(res.statusCode);
         return;
       }
 
@@ -5092,13 +5100,17 @@ window.__FARM_I18N__ = ${serializedI18n};
 
   /** The not-found document's head: layout and not-found metadata, as production renders it. */
   private async notFoundMetadataHead(
+    req: FarmRequest,
     layoutModule: Record<string, any> | null,
     notFoundModule: Record<string, any> | null,
   ): Promise<{ head: string; metadata: Record<string, any> }> {
     const metadata = await resolveFarmNotFoundMetadata([layoutModule], notFoundModule);
     const { title, tags, hasFavicon } = renderMetadataHead(metadata);
+    const location = req.__FARM_NOT_FOUND__
+      ? this.stampFarmScripts(req, FARM_NOT_FOUND_LOCATION_SCRIPT)
+      : "";
     return {
-      head: `${hasFavicon ? "" : `${renderFarmFallbackIconLink(this.config)}\n  `}<title>${title}</title>${tags}`,
+      head: `${hasFavicon ? "" : `${renderFarmFallbackIconLink(this.config)}\n  `}<title>${title}</title>${tags}${location}`,
       metadata,
     };
   }
@@ -5261,7 +5273,11 @@ window.__FARM_I18N__ = ${serializedI18n};
           // Suspense boundary as a buffered page render does.
           const content = await this.renderElementToCompleteHTML(page.element);
 
-          const { head, metadata } = await this.notFoundMetadataHead(layoutModule, notFoundModule);
+          const { head, metadata } = await this.notFoundMetadataHead(
+            req,
+            layoutModule,
+            notFoundModule,
+          );
           const html = this.createFullHTML(content, page.bootstrap !== null, pathname, head, {
             req,
             metadata,
@@ -5280,7 +5296,7 @@ window.__FARM_I18N__ = ${serializedI18n};
     // Render the shared adaptive fallback when the app does not provide its own page.
     const defaultContent = this.defaultNotFoundContent();
 
-    const { head, metadata } = await this.notFoundMetadataHead(layoutModule, null);
+    const { head, metadata } = await this.notFoundMetadataHead(req, layoutModule, null);
     const html = this.createFullHTML(defaultContent, false, pathname, head, { req, metadata });
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.write(this.secureDocumentHTML(req, html));

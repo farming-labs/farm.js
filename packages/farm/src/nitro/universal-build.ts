@@ -9940,6 +9940,8 @@ function renderFarmServerTreeLayout(Layout, props, outlets) {
   stripFarmBasePath,
   withFarmRouteContext,
   createLateNotFoundRecovery,
+  FARM_NOT_FOUND_LOCATION_SCRIPT,
+  readFarmNotFoundPathname,
   createLateRedirectRecovery,
   _withFarmDeploymentCookie,
   _withFarmResponseHeaders,
@@ -14078,6 +14080,7 @@ ${
   };
   `
   }
+  if (adapterContext?.notFoundPage) return renderFarmNotFoundResponse();
 
   ${
     servesAiCatalog
@@ -16189,7 +16192,10 @@ ${
         hasCustomNotFound ? CustomNotFoundModule : null,
       ),
       { pathname },
-    );${
+    );
+    if (adapterContext?.notFoundPage${farmStaticNotFoundBuild ? " || isFarmStaticNotFoundPrerender(pathname)" : ""}) {
+      notFoundMetadata.tags += stampFarmCspNonce(FARM_NOT_FOUND_LOCATION_SCRIPT);
+    }${
       farmStaticNotFoundBuild
         ? `
     // experimental.staticNotFound: Vercel serves this render to every missing URL. A render that
@@ -16469,6 +16475,13 @@ async function handleFarmFetch(request, context) {${
   }
   // Parse after proxy handling. Plugin replacements and rewrites get their own URL.
   const requestUrl = new URL(request.url);
+  // A notFound() in the browser asks for the page's 404 document (navigation/not-found-request.ts).
+  const farmNotFoundPathname = readFarmNotFoundPathname(requestUrl.pathname);
+  if (farmNotFoundPathname !== null) {
+    requestUrl.pathname = farmNotFoundPathname;
+    request = new Request(requestUrl, request);
+    context = { ...context, notFoundPage: true };
+  }
   const healthResponse = await farmProductionLifecycle.handleHealthRequest(request, requestUrl);
   if (healthResponse) return healthResponse;
 

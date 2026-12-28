@@ -54,6 +54,10 @@ export {
   createLateRedirectRecovery,
 } from "../navigation/late-navigation-recovery";
 export {
+  FARM_NOT_FOUND_LOCATION_SCRIPT,
+  readFarmNotFoundPathname,
+} from "../navigation/not-found-request";
+export {
   resolveFarmDocsEngineRouteLabel,
   resolveFarmDocsRouteLabel,
   resolveFarmMarkdownRouteLabel,
