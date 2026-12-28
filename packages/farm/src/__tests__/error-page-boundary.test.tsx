@@ -295,14 +295,35 @@ describe("the error pages around a page in the browser", () => {
     expect(window.location.hash).toBe("#items");
   });
 
-  it("leaves an error to React without an error page", async () => {
-    const Broken = () => {
-      throw new Error("page failed");
+  it("shows a short message inside the layouts above when no error page is there", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { pathname: "/shop/cart", href: "/shop/cart", reload });
+    const options = { layouts: ["/", "/shop"], errorPages: {} };
+    await render(<Page />, options);
+    await click("fail");
+    const message = '<h1>Something went wrong</h1><button type="button">Try again</button>';
+    expect(container.querySelector('[role="alert"]')!.innerHTML).toBe(message);
+    expect(container.textContent).toBe("/(/shop(Something went wrongTry again))");
+    expect(reported).toEqual([expect.objectContaining({ message: "page failed" })]);
+    await act(async () => container.querySelector("button")!.click());
+    expect(reload).toHaveBeenCalledTimes(1);
+    await render(<p>orders</p>, { ...options, path: "/shop/orders" });
+    expect(container.textContent).toBe("/(/shop(orders))");
+  });
+
+  it("shows it for an error page that fails with none above it, and for a failed root layout", async () => {
+    const failsToRender = () => {
+      throw new Error("error page failed");
     };
-    // React reports what no boundary caught, and act() throws it.
-    await expect(render(<Broken />, { layouts: ["/"], errorPages: {} })).rejects.toThrow(
-      "page failed",
-    );
-    expect(container.innerHTML).toBe("");
+    await render(<Page />, { layouts: ["/", "/shop"], errorPages: { "/shop": failsToRender } });
+    await click("fail");
+    expect(container.textContent).toBe("/(/shop(Something went wrongTry again))");
+
+    await render(<Page error={new Error("root layout failed")} key="root" />, {
+      errorPages: {},
+      path: "/other",
+    });
+    await click("fail");
+    expect(container.textContent).toBe("Something went wrongTry again");
   });
 });

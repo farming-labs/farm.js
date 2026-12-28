@@ -2188,6 +2188,9 @@ The error page has to run in the browser: add `"use client"`, as above. The brow
 when a page fails. Errors in event handlers and promises do not reach it, as with any React error
 boundary.
 
+Without an `error.tsx` that runs in the browser, a short message with a "Try again" button that loads
+the page again takes the page's place, inside its layouts.
+
 A client component that hydrates as an [island](/docs/server-rendering/islands) of its own is not
 part of the page, so only that island stops when it fails, and its server HTML stays. The other
 renderers leave a failed page as it was. For `{ mode: "rsc" }`, see
