@@ -1,14 +1,26 @@
 // @vitest-environment node
 
+import { tracingChannel } from "node:diagnostics_channel";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createLogger, createServer, type Plugin, type UserConfig, type ViteDevServer } from "vite";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFarmProjectModuleSsrEnvironment } from "../build/project-module-runner";
 
 const servers: ViteDevServer[] = [];
 const roots: string[] = [];
+
+beforeEach(() => {
+  // Vite can still bind port 24678 with HMR disabled. Catch the attempt even when the port is free.
+  const listen = tracingChannel("net.server.listen").asyncStart;
+  const onListen = vi.fn().mockName("net.Server.listen");
+  listen.subscribe(onListen);
+  return () => {
+    listen.unsubscribe(onListen);
+    expect(onListen).not.toHaveBeenCalled();
+  };
+});
 
 afterEach(async () => {
   vi.useRealTimers();
