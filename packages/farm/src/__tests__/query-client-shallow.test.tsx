@@ -843,6 +843,28 @@ describe("useQueryState shallow routing", () => {
     );
   });
 
+  it("gives a pushed entry no scroll key of the entry it leaves without the SPA router", () => {
+    const state = { __farmHistoryKey: "left", __farmPageState: { modal: "cart" }, path: "/" };
+    window.history.replaceState(state, "", "/");
+    let push!: (value: string | null) => void;
+    let replace!: (value: string | null) => void;
+    function App() {
+      push = useQueryState("a", asString)[1];
+      replace = useQueryState("b", asString, { history: "replaceState" })[1];
+      return null;
+    }
+    root = createRoot(container);
+    act(() => root?.render(createElement(App)));
+
+    act(() => replace("1"));
+    expect(window.history.state).toEqual({ ...state, path: "/?b=1" });
+    act(() => push("1"));
+    expect(window.history.state).toEqual({
+      __farmPageState: { modal: "cart" },
+      path: "/?b=1&a=1",
+    });
+  });
+
   it("advances the SPA router history index for shallow query pushes", () => {
     vi.useFakeTimers();
     spaRouter = new SPARouter({ scrollRestoration: false });

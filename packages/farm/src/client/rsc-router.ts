@@ -103,6 +103,8 @@ export function installFarmRscRouter(
     prefetch: () => Promise.resolve(),
     pushState(pageState, href) {
       writeFallbackPageState("push", pageState, href);
+      // The entry it leaves keeps where the page is scrolled now.
+      scrollMemory.move();
       notifyHistoryChange("page-state");
     },
     replaceState(pageState, href) {

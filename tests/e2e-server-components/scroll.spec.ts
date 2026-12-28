@@ -66,3 +66,33 @@ test("a link can name an element on the next page, or keep the scroll position",
   await expectScroll(page, 600);
   expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
 });
+
+for (const [change, button, url] of [
+  ["a query write", "Write query: none", "/late-address?token=wheat"],
+  ["pushState()", "Push state: closed", "/late-address?tab=2"],
+] as const) {
+  test(`Back returns to where the page was before ${change}, and Forward to after it`, async ({
+    page,
+  }) => {
+    await open(page, "/late-address");
+    await scrollTo(page, 1500);
+    await expect(async () => {
+      if (!page.url().endsWith(url)) {
+        // Without scrolling to the button first, as a shortcut key would press it.
+        await page.getByRole("button", { name: button }).evaluate((element) => {
+          (element as HTMLElement).click();
+        });
+      }
+      await expect(page).toHaveURL(url, { timeout: 250 });
+    }).toPass();
+    await expectScroll(page, 1500);
+    await scrollTo(page, 300);
+
+    await page.goBack();
+    await expect(page).toHaveURL("/late-address");
+    await expectScroll(page, 1500);
+    await page.goForward();
+    await expect(page).toHaveURL(url);
+    await expectScroll(page, 300);
+  });
+}
